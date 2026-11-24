@@ -327,7 +327,10 @@ still describes the call by the model's arguments. A denial answers the model wi
   and resolves links at access time, so links can reach only granted targets. The
   workspace repository's Git metadata stays read-only under every grant, as in Codex:
   commands can inspect the repository but cannot stage, commit, or move references, and
-  the host commits what they change. Unsupported policy fails closed on enforcing
+  the host commits what they change. `sandbox::run_command` runs one host-chosen command
+  under the same configuration outside a turn, so a host can run programs that read
+  command-written content, such as Git hooks, inside the sandbox rather than with its
+  own access. Unsupported policy fails closed on enforcing
   executors, and a command the native sandbox refuses to start returns to the model as a
   rejected tool call. For coding sessions the policy follows Claude Code's and Codex's
   sandboxes: optional full-disk reads minus hidden paths, which always include the
