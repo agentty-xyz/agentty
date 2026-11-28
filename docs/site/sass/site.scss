@@ -263,6 +263,19 @@ svg {
     flex-shrink: 0;
 }
 
+/* The star count sits after the version, set apart by a gap wider than the
+   fact's own. */
+.github-repo-stars {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2xs);
+    margin-left: var(--space-xs);
+}
+
+.github-repo-stars[hidden] {
+    display: none;
+}
+
 /* The theme toggle: one square icon button showing the current theme's glyph.
    Both glyphs are in the page, and the `theme-dark` class the head script sets
    before the first paint picks one. The glyph is drawn 1/12 of its size in

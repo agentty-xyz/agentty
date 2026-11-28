@@ -33,9 +33,12 @@ Applies to site configuration, templates, content, and static assets.
 ## Header
 
 - The repository widget shows `extra.agentty_version` from `docs/site/config.toml` as
-  the version, and no page requests anything from GitHub. The `bump-version` skill sets
-  the value, and the `docs-site-tests` hook, which runs `docs/site/tests`, fails while
-  it differs from the workspace version in the root `Cargo.toml`.
+  the version. The `bump-version` skill sets the value, and the `docs-site-tests` hook,
+  which runs `docs/site/tests`, fails while it differs from the workspace version in the
+  root `Cargo.toml`.
+- The star count is the one thing the header asks GitHub for, from the browser after the
+  page loads. It stays hidden until the request succeeds; never render a placeholder or
+  a build-time number.
 - The theme toggle holds one glyph per theme, and CSS shows the one for the `theme-dark`
   class that the head script sets before the first paint. Keep it hidden without
   JavaScript, and keep its `agentty-themechange` event for the scripts that repaint.

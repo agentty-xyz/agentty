@@ -123,6 +123,24 @@
                                         </svg>
                                         <span class="sr-only">version</span>
                                         v{{ config.extra.agentty_version }}
+                                        {# Hidden until the script has the star count, so the widget
+                                           never shows a placeholder or a wrong number. #}
+                                        <span class="github-repo-stars" data-github-stars hidden>
+                                            <svg xmlns="http://www.w3.org/2000/svg"
+                                                 width="12"
+                                                 height="12"
+                                                 viewBox="0 0 16 16"
+                                                 fill="none"
+                                                 stroke="currentColor"
+                                                 stroke-width="1.5"
+                                                 stroke-linecap="round"
+                                                 stroke-linejoin="round"
+                                                 aria-hidden="true">
+                                                <path d="M8 1.5l1.95 4.1 4.55.6-3.3 3.1.85 4.45L8 11.5l-4.05 2.25.85-4.45-3.3-3.1 4.55-.6z" />
+                                            </svg>
+                                            <span class="sr-only">stars</span>
+                                            <span data-github-stars-count></span>
+                                        </span>
                                     </span>
                                 </span>
                             </a>
@@ -252,6 +270,9 @@
       var STORAGE_KEY = 'agentty-theme';
       var root = document.documentElement;
       var themeToggle = document.querySelector('[data-theme-toggle]');
+      var githubStars = document.querySelector('[data-github-stars]');
+      var githubStarsCount = document.querySelector('[data-github-stars-count]');
+      var githubRepoSlug = {{ config.extra.github_repo_slug | default(value="agentty-xyz/agentty") | json_encode() | safe }};
       var searchDialog = document.querySelector('[data-search-dialog]');
       var searchInput = document.querySelector('[data-search-input]');
       var searchResults = document.querySelector('[data-search-results]');
@@ -262,6 +283,41 @@
       var searchIndexUrl = document.body.dataset.searchIndexUrl;
       var mobileDocsQuery = globalThis.matchMedia('(max-width: 860px)');
       var reducedMotionQuery = globalThis.matchMedia('(prefers-reduced-motion: reduce)');
+
+      /** Format a star count compactly for the header (`950`, `1.2k`, `3m`). */
+      function formatStarCount(starCount) {
+        if (starCount >= 1000000) {
+          return (starCount / 1000000).toFixed(1).replace(/\.0$/, '') + 'm';
+        }
+
+        if (starCount >= 1000) {
+          return (starCount / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+        }
+
+        return String(starCount);
+      }
+
+      /** Show the repository's star count once GitHub has answered; stay hidden otherwise. */
+      async function loadGithubStars() {
+        if (!githubStars || !githubStarsCount) {
+          return;
+        }
+
+        try {
+          var response = await fetch('https://api.github.com/repos/' + githubRepoSlug);
+          if (!response.ok) {
+            return;
+          }
+
+          var repoData = await response.json();
+          if (typeof repoData.stargazers_count === 'number') {
+            githubStarsCount.textContent = formatStarCount(repoData.stargazers_count);
+            githubStars.hidden = false;
+          }
+        } catch (error) {
+          console.debug('GitHub star count request failed; leaving it out.', error);
+        }
+      }
 
       /**
        * Apply a theme by name (`green` or `dark`), name the toggle after the
@@ -466,6 +522,7 @@
       applyTheme(root.classList.contains('theme-dark') ? 'dark' : 'green');
       syncResponsiveDetails();
       hydrateMotionDemos();
+      loadGithubStars();
 
       themeToggle.addEventListener('click', function () {
         applyTheme(root.classList.contains('theme-dark') ? 'green' : 'dark');
