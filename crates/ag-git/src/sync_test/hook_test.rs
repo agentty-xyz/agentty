@@ -7,8 +7,8 @@ use std::os::unix::fs::PermissionsExt;
 use tempfile::tempdir;
 
 use super::support::{
-    git_command_stdout, run_git_command, setup_test_git_repo, write_executable_hook,
-    write_executable_pre_commit_hook,
+    git_command_output, git_command_stdout, run_git_command, setup_test_git_repo,
+    write_executable_hook, write_executable_pre_commit_hook,
 };
 use crate::error::GitError;
 use crate::hook_support::HostHooks;
@@ -223,6 +223,53 @@ async fn run_pre_commit_hook_returns_hook_failure_output() {
         }) if command == "git hook run pre-commit"
             && stderr.contains("resolved conflict rejected")
     ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn run_pre_commit_hook_stages_into_a_throwaway_index_and_object_directory() {
+    // Arrange
+    let temp_dir = tempdir().expect("failed to create temp dir");
+    // Git splits `GIT_ALTERNATE_OBJECT_DIRECTORIES` at colons; the hook's
+    // reads of existing objects must not depend on it.
+    let repo_path = temp_dir.path().join("repo:with-colon");
+    fs::create_dir(&repo_path).expect("failed to create repository directory");
+    setup_test_git_repo(&repo_path);
+    fs::write(repo_path.join("README.md"), "staged\n").expect("failed to write change");
+    run_git_command(&repo_path, &["add", "README.md"]);
+    let hook_path = repo_path.join(git_command_stdout(
+        &repo_path,
+        &["rev-parse", "--git-path", "hooks/pre-commit"],
+    ));
+    // Stages a file of its own and writes a tree, recording both outside
+    // the repository.
+    write_executable_hook(
+        &hook_path,
+        "#!/bin/sh\nset -e\nprintf 'hook\\n' > hook-file.txt\ngit add hook-file.txt\ngit diff \
+         --cached --name-only > ../hook-staged\ngit write-tree > ../hook-tree\n",
+    );
+    let index_path = repo_path.join(".git/index");
+    let index_before = fs::read(&index_path).expect("failed to read index");
+
+    // Act
+    let result = run_pre_commit_hook(repo_path.clone(), HostHooks::shared()).await;
+
+    // Assert
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        fs::read_to_string(temp_dir.path().join("hook-staged")).expect("hook-staged"),
+        "README.md\nhook-file.txt\n"
+    );
+    assert_eq!(
+        fs::read(&index_path).expect("failed to read index"),
+        index_before
+    );
+    let tree = fs::read_to_string(temp_dir.path().join("hook-tree")).expect("hook-tree");
+    let tree_lookup = git_command_output(&repo_path, &["cat-file", "-e", tree.trim()]);
+    assert!(
+        !tree_lookup.status.success(),
+        "the hook's tree reached the repository"
+    );
 }
 
 #[tokio::test]

@@ -216,6 +216,39 @@ async fn commit_all_preserves_hook_rejection_output() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn commit_all_commits_the_fixes_a_passing_hook_stages_itself() {
+    // Arrange
+    let temp_dir = tempdir().expect("failed to create temp dir");
+    let repo_path = temp_dir.path().join("repo");
+    configure_counting_pre_commit_hook(
+        temp_dir.path(),
+        &repo_path,
+        "printf 'fixed\\n' > README.md\ngit add README.md\n",
+    );
+    fs::write(repo_path.join("README.md"), "changed\n").expect("failed to write worktree change");
+
+    // Act
+    let result = commit_all(
+        repo_path.clone(),
+        "Change README".to_string(),
+        HostHooks::shared(),
+    )
+    .await;
+
+    // Assert
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        git_command_stdout(&repo_path, &["show", "HEAD:README.md"]),
+        "fixed"
+    );
+    assert_eq!(
+        git_command_stdout(&repo_path, &["status", "--porcelain"]),
+        ""
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn commit_all_runs_no_worktree_written_hook_on_the_host() {
     // Arrange
     let temp_dir = tempdir().expect("failed to create temp dir");

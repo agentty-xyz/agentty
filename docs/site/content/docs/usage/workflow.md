@@ -290,8 +290,14 @@ Agentty's own Git commands run no other hooks: `commit-msg`, `prepare-commit-msg
 `git lfs push <remote> <branch>` yourself if the project stores files with Git LFS. Hook
 tools keep their caches in the sandbox's temporary directory, so a session's first
 commit and each squash merge set up hook environments again. Both sandboxes keep the
-repository's Git metadata read-only, so hooks that stage or stash changes fail; files a
-hook rewrites are staged by Agentty when it retries the commit.
+repository's Git metadata read-only and give the hook a throwaway copy of the index and
+an empty object directory instead, so hook managers such as prek and pre-commit can set
+unstaged changes aside and restore them. Whatever the hook stages goes to that copy and
+is discarded. A session commit stages the worktree again after the hook passes, so files
+the hook rewrote are part of it; the squash merge commits only what was staged before
+the hook ran. Hooks that write references, such as `git stash`, still fail, and tools a
+hook starts must clear `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` before running Git in
+another repository.
 
 For an unlinked session, `m` queues a local squash merge using the session commit
 message, followed by the titles of any commits added after publishing. The target

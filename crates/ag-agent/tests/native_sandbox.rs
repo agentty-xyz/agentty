@@ -14,6 +14,7 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ag_agent::{
@@ -23,6 +24,10 @@ use ag_contracts::{
     AgentDefinitionPrompt, AgentRequestKind, CommandScope, ContextCompaction, ExecutionPolicy,
     HostCacheSharing, PermissionMode, ReasoningLevel, ResponseStyle, SessionCommandRequest,
     SpeedMode, TurnContinuation, TurnEvent, TurnNotice, TurnRequest,
+};
+use ag_git::{
+    CommitHookRunner, GitClient as _, GitError, GitFuture, HookOutput, PRE_COMMIT_HOOK_COMMAND,
+    RealGitClient,
 };
 use ag_harness::bash::Enforcement;
 use ag_harness::tool::ToolDefinition;
@@ -39,7 +44,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 /// The tests this harness runs.
-const TEST_NAMES: [&str; 2] = [
+const TEST_NAMES: [&str; 3] = [
+    "commit_hooks_update_a_throwaway_index_but_not_git_metadata",
     "session_commands_write_a_linked_worktree_but_not_its_git_metadata",
     "session_gets_verified_copies_and_cannot_reach_the_cache",
 ];
@@ -53,6 +59,47 @@ const SESSION_BRANCH: &str = "wt/session";
 const API_KEY_FILE: &str = "auth/api_keys.json";
 /// Archive the host `cargo` stores for the locked crate.
 const CACHED_ARCHIVE: &[u8] = b"leaf archive";
+/// `pre-commit` hook that works as prek and pre-commit do: it writes the
+/// index's tree, sets unstaged changes aside with `git checkout` when the
+/// patch of them is not empty (stat-only differences, such as the device
+/// numbers inside a Linux sandbox, leave it empty), reports
+/// whether it saw the staged `README.md`, and restores them with `git
+/// apply`. Then it tries to write the real index, a reference, the
+/// configuration, and the hooks, printing a marker for each write that
+/// succeeds.
+const HOOK_MANAGER_SCRIPT: &str = r#"#!/bin/sh
+set -eu
+tree=$(git write-tree)
+patch="$TMPDIR/hook-$$.patch"
+stashed=
+if ! git diff-index --ignore-submodules --binary --exit-code --no-color --no-ext-diff "$tree" -- > "$patch" && [ -s "$patch" ]; then
+  git checkout -- .
+  stashed=1
+fi
+git diff --quiet
+grep -qx staged README.md && echo 'hook saw the staged file'
+if [ -n "$stashed" ]; then git apply --whitespace=nowarn "$patch"; fi
+rm -f "$patch"
+admin=$(git rev-parse --path-format=absolute --git-dir)
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+printf x >> "$admin/index" 2>/dev/null && echo wrote-index
+git update-ref refs/heads/planted HEAD 2>/dev/null && echo wrote-ref
+printf x >> "$common/config" 2>/dev/null && echo wrote-config
+touch "$common/hooks/planted" 2>/dev/null && echo wrote-hooks
+exit 0
+"#;
+/// prek configuration with one local hook that reports whether it saw the
+/// staged `README.md`; prek sets unstaged changes aside around it.
+const PREK_CONFIG: &str = r#"repos:
+  - repo: local
+    hooks:
+      - id: staged-readme
+        name: staged README
+        language: system
+        verbose: true
+        pass_filenames: false
+        entry: sh -c 'if grep -qx staged README.md; then echo "hook saw the staged file"; fi'
+"#;
 
 fn main() -> ExitCode {
     if let Some(helper) = dispatch_sandbox_helper() {
@@ -156,6 +203,9 @@ impl Invocation {
 async fn run(selected: &[&str]) -> TestResult {
     for name in selected {
         let outcome = match *name {
+            "commit_hooks_update_a_throwaway_index_but_not_git_metadata" => {
+                commit_hooks_update_a_throwaway_index_but_not_git_metadata().await
+            }
             "session_gets_verified_copies_and_cannot_reach_the_cache" => {
                 session_gets_verified_copies_and_cannot_reach_the_cache().await
             }
@@ -165,6 +215,170 @@ async fn run(selected: &[&str]) -> TestResult {
     }
 
     Ok(())
+}
+
+/// Runs the hook flows of [`commit_through_hooks`] with
+/// [`HOOK_MANAGER_SCRIPT`] as the `pre-commit` hook, then with a real prek
+/// installation and [`PREK_CONFIG`] on macOS: both pass inside the native
+/// sandbox without writing the repository's Git metadata.
+async fn commit_hooks_update_a_throwaway_index_but_not_git_metadata() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let repository = fixture.repository.path();
+    for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
+        git(repository, &["config", key, value])?;
+    }
+    let hook = repository.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(repository.join(".git/hooks"))?;
+    std::fs::write(&hook, HOOK_MANAGER_SCRIPT)?;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))?;
+    let server = MockServer::start().await;
+    let config = fixture.config(&server, BTreeMap::new());
+
+    // Act, Assert
+    commit_through_hooks(&fixture, &config, "scripted hook").await?;
+    // The Linux sandbox's seccomp filter refuses Unix-domain sockets, which
+    // prek's runtime creates at start, so prek cannot run inside it at all,
+    // index or not.
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+
+    // Arrange
+    for folder in [repository, fixture.worktree.as_path()] {
+        std::fs::write(folder.join(".pre-commit-config.yaml"), PREK_CONFIG)?;
+    }
+    let installed = Command::new("prek")
+        .args(["install", "--force"])
+        .env("PREK_HOME", fixture.outside.path().join("prek"))
+        .current_dir(repository)
+        .output()
+        .map_err(|error| format!("`prek` must be on PATH: {error}"))?;
+    if !installed.status.success() {
+        return Err(format!("prek install failed: {installed:?}").into());
+    }
+
+    // Act, Assert
+    commit_through_hooks(&fixture, &config, "prek").await
+}
+
+/// Commits a session worktree change through the shared commit path every
+/// agent backend uses, running the repository's `pre-commit` hook in the
+/// session's sandbox, then runs the hook in a workspace sandbox of the main
+/// checkout with a partially staged file, as a squash merge or project sync
+/// would. `label` names the change. The hook passes both times and the
+/// unstaged change survives, while the real index, references,
+/// configuration, and hooks stay unchanged.
+async fn commit_through_hooks(
+    fixture: &Fixture,
+    config: &NativeHarnessConfig,
+    label: &str,
+) -> TestResult {
+    // Arrange
+    let common = fixture.repository.path().join(".git");
+    let config_before = std::fs::read(common.join("config"))?;
+    let session_hooks = Arc::new(SandboxedHooks {
+        config: config.clone(),
+        scope: CommandScope::Session {
+            host_caches: HostCacheSharing::PerSession,
+            session_id: SESSION_ID.to_string(),
+        },
+    });
+    let change = format!("{label} change\n");
+    std::fs::write(fixture.worktree.join("README.md"), &change)?;
+
+    // Act
+    let committed = RealGitClient
+        .commit_all(fixture.worktree.clone(), change.clone(), session_hooks)
+        .await;
+
+    // Assert
+    committed.map_err(|error| format!("{label}: {error}"))?;
+    let show = Command::new("git")
+        .args(["show", "HEAD:README.md"])
+        .current_dir(&fixture.worktree)
+        .output()?;
+    assert_eq!(String::from_utf8_lossy(&show.stdout), change);
+    assert_metadata_unchanged(&common, &config_before)?;
+
+    // Arrange
+    let checkout = fixture.repository.path();
+    std::fs::write(checkout.join("README.md"), "staged\n")?;
+    git(checkout, &["add", "README.md"])?;
+    std::fs::write(checkout.join("README.md"), "staged\nunstaged\n")?;
+    let index_before = std::fs::read(common.join("index"))?;
+
+    // Act
+    let workspace = config
+        .run_session_command(SessionCommandRequest {
+            command: PRE_COMMIT_HOOK_COMMAND.to_string(),
+            folder: checkout.to_path_buf(),
+            scope: CommandScope::Workspace,
+        })
+        .await?;
+
+    // Assert
+    assert_eq!(workspace.sandbox, TurnNotice::SandboxAvailable);
+    assert!(workspace.succeeded(), "{label}: {}", workspace.output);
+    assert!(
+        workspace.output.contains("hook saw the staged file"),
+        "{label}: {}",
+        workspace.output
+    );
+    assert!(
+        !workspace.output.contains("wrote-"),
+        "{label}: {}",
+        workspace.output
+    );
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("README.md"))?,
+        "staged\nunstaged\n"
+    );
+    assert_eq!(std::fs::read(common.join("index"))?, index_before);
+    assert_metadata_unchanged(&common, &config_before)
+}
+
+/// Asserts that a hook wrote no reference, configuration, or hook into the
+/// repository's common Git directory `common`, whose configuration held
+/// `config_before`.
+fn assert_metadata_unchanged(common: &Path, config_before: &[u8]) -> TestResult {
+    assert!(!common.join("refs/heads/planted").exists());
+    assert!(!common.join("hooks/planted").exists());
+    assert_eq!(std::fs::read(common.join("config"))?, config_before);
+
+    Ok(())
+}
+
+/// Runs the repository's `pre-commit` hook in the sandbox `scope` selects,
+/// as Agentty's commit workflows do for every agent backend.
+struct SandboxedHooks {
+    config: NativeHarnessConfig,
+    scope: CommandScope,
+}
+
+impl CommitHookRunner for SandboxedHooks {
+    fn run_pre_commit(&self, repo_path: PathBuf) -> GitFuture<Result<HookOutput, GitError>> {
+        let config = self.config.clone();
+        let request = SessionCommandRequest {
+            command: PRE_COMMIT_HOOK_COMMAND.to_string(),
+            folder: repo_path,
+            scope: self.scope.clone(),
+        };
+
+        Box::pin(async move {
+            let output = config.run_session_command(request).await.map_err(|error| {
+                GitError::CommandFailed {
+                    command: "git hook run".to_string(),
+                    stderr: error,
+                }
+            })?;
+
+            Ok(HookOutput {
+                success: output.succeeded() && output.sandbox == TurnNotice::SandboxAvailable,
+                output: output.output,
+            })
+        })
+    }
 }
 
 /// Runs a scripted session turn whose one command writes a file in a linked
