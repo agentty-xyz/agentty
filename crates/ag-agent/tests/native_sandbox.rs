@@ -219,8 +219,8 @@ async fn run(selected: &[&str]) -> TestResult {
 
 /// Runs the hook flows of [`commit_through_hooks`] with
 /// [`HOOK_MANAGER_SCRIPT`] as the `pre-commit` hook, then with a real prek
-/// installation and [`PREK_CONFIG`]: both pass inside the native sandbox
-/// without writing the repository's Git metadata.
+/// installation and [`PREK_CONFIG`] on macOS: both pass inside the native
+/// sandbox without writing the repository's Git metadata.
 async fn commit_hooks_update_a_throwaway_index_but_not_git_metadata() -> TestResult {
     // Arrange
     let fixture = Fixture::new()?;
@@ -237,6 +237,12 @@ async fn commit_hooks_update_a_throwaway_index_but_not_git_metadata() -> TestRes
 
     // Act, Assert
     commit_through_hooks(&fixture, &config, "scripted hook").await?;
+    // The Linux sandbox's seccomp filter refuses Unix-domain sockets, which
+    // prek's runtime creates at start, so prek cannot run inside it at all,
+    // index or not.
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
 
     // Arrange
     for folder in [repository, fixture.worktree.as_path()] {
