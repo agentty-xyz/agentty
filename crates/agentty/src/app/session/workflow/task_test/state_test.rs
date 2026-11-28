@@ -187,6 +187,7 @@ async fn test_status_transition_from_services_updates_handle_and_persistence() {
         )),
         app_event_tx,
         AppServiceDeps {
+            agentty_root: PathBuf::from("/tmp/agentty-tests"),
             session_run_factory: Arc::new(
                 crate::app::service::test_support::TestSessionRunFactory::default(),
             ),

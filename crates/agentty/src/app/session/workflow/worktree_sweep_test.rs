@@ -104,6 +104,7 @@ impl SweepFixture {
             Arc::new(crate::infra::clock::RealClock),
             event_tx,
             crate::app::service::AppServiceDeps {
+                agentty_root: self.base.clone(),
                 session_run_factory: Arc::new(
                     crate::app::service::test_support::TestSessionRunFactory::default(),
                 ),

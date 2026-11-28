@@ -613,6 +613,9 @@ impl ag_worker::WorkerHost for SessionWorkerHost {
 
 /// Shared state threaded through all worker turn executions.
 pub(super) struct SessionWorkerContext {
+    /// Agentty's data directory, whose `tmp/` holds the prompt images a
+    /// finished turn releases.
+    pub(super) agentty_root: PathBuf,
     pub(super) app_event_tx: mpsc::UnboundedSender<AppEvent>,
     /// Locally installed agent CLIs that title and auto-commit utility
     /// prompts may target.
@@ -668,6 +671,7 @@ impl SessionWorkerContext {
         session_run: SessionRunClient,
     ) -> Self {
         Self {
+            agentty_root: services.agentty_root().to_path_buf(),
             app_event_tx: services.event_sender(),
             available_agent_kinds: services.available_agent_kinds().into(),
             branch_operation_lock: Arc::clone(&runtime.branch_operation_lock),

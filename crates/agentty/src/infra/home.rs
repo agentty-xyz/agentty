@@ -8,6 +8,10 @@ use std::path::PathBuf;
 /// The `AGENTTY_ROOT` environment variable takes precedence when set to a
 /// non-empty path. Otherwise the resolver falls back to `~/.agentty`, then to
 /// a relative `.agentty` directory when no home directory is available.
+///
+/// Only the binary entry point resolves it, then passes the root to
+/// [`App::new`](crate::app::App::new), so tests never reach the user's real
+/// Agentty data; the `agentty-home-resolution` ast-grep rule enforces this.
 pub fn agentty_home() -> PathBuf {
     let agentty_root = env::var_os("AGENTTY_ROOT").map(PathBuf::from);
     let home_dir = env::home_dir();

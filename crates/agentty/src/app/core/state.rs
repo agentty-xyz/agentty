@@ -203,12 +203,12 @@ impl AppClients {
     }
 
     /// Keeps the per-project Cargo caches Harness sessions copy from under
-    /// `agentty_home`: the same root names where the fetch outside the
+    /// `agentty_root`: the same root names where the fetch outside the
     /// sandbox stores packages and where session turns copy them from.
     /// Call it after [`Self::with_harness_data_root`].
     #[must_use]
-    pub(crate) fn with_trusted_cargo_cache(mut self, agentty_home: &Path) -> Self {
-        let cache_root = agentty_home.join(CARGO_CACHE_DIRECTORY);
+    pub(crate) fn with_trusted_cargo_cache(mut self, agentty_root: &Path) -> Self {
+        let cache_root = agentty_root.join(CARGO_CACHE_DIRECTORY);
         self.cargo_cache_client = Some(Arc::new(RealCargoCacheClient::new(
             cache_root.clone(),
             CARGO_EXECUTABLE,
@@ -2201,7 +2201,9 @@ impl App {
     /// Reloads project list snapshots from persistence, and drops the viewed
     /// pages of projects that left the list.
     pub(in crate::app) async fn reload_projects(&mut self) {
-        let project_items = Self::load_project_items(self.services.db()).await;
+        let session_worktree_root = self.services.agentty_root().join(AGENTTY_WT_DIR);
+        let project_items =
+            Self::load_project_items(self.services.db(), &session_worktree_root).await;
         self.projects.replace_project_items(project_items);
         self.drop_unlisted_viewed_pages();
     }

@@ -1293,7 +1293,7 @@ async fn a_kept_prompt_whose_start_fails_keeps_its_images_for_a_retry() {
     .await;
     let session_id = create_session(&mut app, &runs).await;
     // Only images under Agentty's own temporary folder are ever removed.
-    let managed_root = crate::app::agentty_home().join("tmp");
+    let managed_root = app.services.agentty_root().join("tmp");
     std::fs::create_dir_all(&managed_root).expect("managed tmp root");
     let image_directory = tempfile::tempdir_in(managed_root).expect("image directory");
     let images = image_directory.path().join("images");

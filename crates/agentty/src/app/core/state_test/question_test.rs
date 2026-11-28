@@ -2,7 +2,7 @@
 //! reconciliation unit tests.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::support::{
@@ -21,18 +21,12 @@ use crate::presentation::app_mode::AppMode;
 async fn terminal_input_reconciliation_discards_prompt_and_cleans_all_owned_images() {
     // Arrange
     for status in [Status::Done, Status::Canceled] {
-        let mut app =
+        let (mut app, _base_dir) =
             test_app_viewing_reconcile_session(status, Vec::new(), "terminal-input").await;
-        let managed_root = crate::app::agentty_home().join("tmp");
-        fs::create_dir_all(&managed_root).expect("managed tmp root");
-        let temp = tempfile::tempdir_in(managed_root).expect("image fixture");
-        let images = temp.path().join("images");
-        fs::create_dir(&images).expect("images");
-        let paths =
-            ["active.png", "undo.png", "saved.png", "late.png"].map(|name| images.join(name));
-        for path in &paths {
-            fs::write(path, "image").expect("image fixture");
-        }
+        let (_images, paths) = managed_images(
+            app.services.agentty_root(),
+            ["active.png", "undo.png", "saved.png", "late.png"],
+        );
         let mut saved = test_prompt_mode_snapshot("session-1".into());
         saved
             .attachment_state
@@ -77,9 +71,12 @@ async fn terminal_input_reconciliation_discards_prompt_and_cleans_all_owned_imag
 async fn terminal_input_reconciliation_discards_partial_question_answers() {
     // Arrange
     for status in [Status::Done, Status::Canceled] {
-        let mut app =
+        let (mut app, _base_dir) =
             test_app_viewing_reconcile_session(status, Vec::new(), "terminal-question").await;
-        let (_images, paths) = managed_images(["answered.png", "draft.png", "saved.png"]);
+        let (_images, paths) = managed_images(
+            app.services.agentty_root(),
+            ["answered.png", "draft.png", "saved.png"],
+        );
         app.enter_question_mode("session-1", vec![QuestionItem::new("Continue?")]);
         if let AppMode::Question {
             attachment_state,
@@ -128,9 +125,9 @@ async fn terminal_input_reconciliation_discards_partial_question_answers() {
 #[tokio::test]
 async fn reopening_questions_removes_images_saved_with_stale_answers() {
     // Arrange
-    let mut app =
+    let (mut app, _base_dir) =
         test_app_viewing_reconcile_session(Status::Question, Vec::new(), "stale-images").await;
-    let (_images, paths) = managed_images(["stale.png"]);
+    let (_images, paths) = managed_images(app.services.agentty_root(), ["stale.png"]);
     let mut saved_attachments = QuestionAttachmentState::default();
     saved_attachments
         .answered
@@ -162,9 +159,9 @@ async fn reopening_questions_removes_images_saved_with_stale_answers() {
 #[tokio::test]
 async fn new_turn_questions_remove_images_from_replaced_answers() {
     // Arrange
-    let mut app =
+    let (mut app, _base_dir) =
         test_app_viewing_reconcile_session(Status::Question, Vec::new(), "replaced-images").await;
-    let (_images, paths) = managed_images(["open.png", "saved.png"]);
+    let (_images, paths) = managed_images(app.services.agentty_root(), ["open.png", "saved.png"]);
     app.enter_question_mode("session-1", vec![QuestionItem::new("Old question?")]);
     if let AppMode::Question {
         attachment_state, ..
@@ -208,12 +205,13 @@ async fn new_turn_questions_remove_images_from_replaced_answers() {
     assert!(paths.iter().all(|path| !path.exists()));
 }
 
-/// Creates pasted-image files inside Agentty's managed tmp root, where
-/// attachment cleanup may remove them.
+/// Creates pasted-image files inside the managed tmp root of
+/// `agentty_root`, where attachment cleanup may remove them.
 fn managed_images<const COUNT: usize>(
+    agentty_root: &Path,
     file_names: [&str; COUNT],
 ) -> (tempfile::TempDir, [PathBuf; COUNT]) {
-    let managed_root = crate::app::agentty_home().join("tmp");
+    let managed_root = agentty_root.join("tmp");
     fs::create_dir_all(&managed_root).expect("managed tmp root");
     let temp = tempfile::tempdir_in(managed_root).expect("image fixture");
     let images = temp.path().join("images");
@@ -229,7 +227,7 @@ fn managed_images<const COUNT: usize>(
 #[tokio::test]
 async fn terminal_input_reconciliation_preserves_active_or_unloaded_composers() {
     // Arrange
-    let mut app =
+    let (mut app, _base_dir) =
         test_app_viewing_reconcile_session(Status::Review, Vec::new(), "active-input").await;
     for session_id in ["session-1", "not-loaded"] {
         app.mode = test_prompt_mode_snapshot(session_id.into()).into_prompt_mode();
@@ -253,7 +251,7 @@ async fn reconcile_open_session_question_mode_enters_question_mode_from_view() {
         QuestionItem::with_options("Need a target branch?", vec!["main".to_string()]),
         QuestionItem::new("Need integration tests?"),
     ];
-    let mut app = test_app_viewing_reconcile_session(
+    let (mut app, _base_dir) = test_app_viewing_reconcile_session(
         Status::Question,
         pending_questions.clone(),
         "session-question-reconcile",
@@ -278,7 +276,7 @@ async fn reconcile_open_session_question_mode_enters_question_mode_from_view() {
 #[tokio::test]
 async fn reconcile_open_session_question_mode_ignores_non_question_status() {
     // Arrange — the viewed session is in `Review`, not awaiting a question.
-    let mut app =
+    let (mut app, _base_dir) =
         test_app_viewing_reconcile_session(Status::Review, Vec::new(), "session-review-reconcile")
             .await;
 
@@ -296,7 +294,7 @@ async fn reconcile_open_session_question_mode_ignores_non_question_status() {
 async fn reconcile_open_session_question_mode_ignores_non_view_modes() {
     // Arrange — a `Question` session exists, but the user is on the list, not
     // viewing that session, so the panel must not steal focus.
-    let mut app = test_app_viewing_reconcile_session(
+    let (mut app, _base_dir) = test_app_viewing_reconcile_session(
         Status::Question,
         vec![QuestionItem::new("Need integration tests?")],
         "session-list-reconcile",
@@ -316,7 +314,7 @@ async fn reconcile_open_session_question_mode_reloads_detail_at_most_once_when_s
     // Arrange — a viewed session reports `Question` status but carries no
     // questions in the snapshot, and no persisted detail exists to reload, so
     // the reconciliation cannot open the panel.
-    let mut app =
+    let (mut app, _base_dir) =
         test_app_viewing_reconcile_session(Status::Question, Vec::new(), "session-question-empty")
             .await;
 
@@ -344,7 +342,7 @@ async fn reconcile_open_session_question_mode_reloads_detail_at_most_once_when_s
 async fn reconcile_open_session_question_mode_clears_reload_guard_when_leaving_view() {
     // Arrange — a stuck `Question` view records the reload guard, then the user
     // navigates back to the list.
-    let mut app = test_app_viewing_reconcile_session(
+    let (mut app, _base_dir) = test_app_viewing_reconcile_session(
         Status::Question,
         Vec::new(),
         "session-question-guard-reset",
@@ -367,7 +365,7 @@ async fn reconcile_open_session_question_mode_clears_reload_guard_when_leaving_v
 #[tokio::test]
 async fn restore_prompt_progress_retains_snapshot_for_question_session() {
     // Arrange
-    let mut app = test_app_viewing_reconcile_session(
+    let (mut app, _base_dir) = test_app_viewing_reconcile_session(
         Status::Question,
         vec![QuestionItem::new("Continue?")],
         "question-prompt-progress",

@@ -49,6 +49,8 @@ pub struct AppServices {
         Arc<Mutex<HashMap<String, super::graph_proposal::ProposalGeneration>>>,
     /// Proposals whose chat reply is waiting for its background decision.
     pub(super) proposal_reply_decisions: super::graph_reply_decision::ReplyDecisions,
+    /// Agentty's data directory, holding pasted images and Harness history.
+    agentty_root: PathBuf,
     analytics: Option<Analytics>,
     available_agent_clis: Arc<Mutex<Vec<AgentCliInfo>>>,
     available_agent_kinds: Arc<[AgentKind]>,
@@ -86,6 +88,7 @@ impl AppServices {
         available_agent_clis: Vec<AgentCliInfo>,
     ) -> Self {
         let AppServiceDeps {
+            agentty_root,
             runtime_config,
             available_agent_kinds,
             clipboard_image_client_override,
@@ -99,6 +102,7 @@ impl AppServices {
         } = deps;
         let clipboard_image_client = clipboard_image_client_override.unwrap_or_else(|| {
             Arc::new(RealClipboardImageClient::new(
+                agentty_root.clone(),
                 Arc::clone(&clock),
                 Arc::clone(&fs_client),
             ))
@@ -128,6 +132,7 @@ impl AppServices {
             output_reply_decisions: Arc::default(),
             proposal_generations: Arc::default(),
             proposal_reply_decisions: Arc::default(),
+            agentty_root,
             analytics: None,
             available_agent_clis: Arc::new(Mutex::new(available_agent_clis)),
             available_agent_kinds: Arc::<[AgentKind]>::from(available_agent_kinds),
@@ -263,6 +268,12 @@ impl AppServices {
     /// Returns the session base path.
     pub(crate) fn base_path(&self) -> &Path {
         self.base_path.as_path()
+    }
+
+    /// Returns Agentty's data directory, which holds pasted prompt images
+    /// under `tmp/` and Harness session history.
+    pub(crate) fn agentty_root(&self) -> &Path {
+        self.agentty_root.as_path()
     }
 
     /// Returns the cached locally runnable agent kinds.
@@ -540,6 +551,7 @@ impl AppServices {
             }
             SessionManager::cleanup_prompt_attachment_paths(
                 self.fs_client(),
+                self.agentty_root(),
                 unapplied_image_paths,
             )
             .await;
@@ -751,6 +763,8 @@ impl HarnessModels {
 /// External clients and cached machine-scoped availability injected into
 /// [`AppServices`].
 pub(crate) struct AppServiceDeps {
+    /// Agentty's data directory, holding pasted images and Harness history.
+    pub(crate) agentty_root: PathBuf,
     /// Cached locally runnable backends used to scope model selection.
     pub(crate) available_agent_kinds: Vec<AgentKind>,
     /// Optional clipboard image client override used by tests and injected

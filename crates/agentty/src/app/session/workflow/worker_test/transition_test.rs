@@ -92,6 +92,7 @@ async fn test_should_skip_worker_command_without_cancel_request() {
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(fs::MockFsClient::new()),
         git_client: Arc::new(MockGitClient::new()),
@@ -170,6 +171,7 @@ async fn test_should_skip_worker_command_when_cancel_is_requested() {
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(fs::MockFsClient::new()),
         git_client: Arc::new(MockGitClient::new()),
@@ -262,6 +264,7 @@ async fn test_should_skip_worker_command_allows_new_operation_after_cancel() {
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(fs::MockFsClient::new()),
         git_client: Arc::new(MockGitClient::new()),
@@ -376,6 +379,7 @@ async fn test_apply_turn_result_reports_background_push_failures() {
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().join("sess1"),
         fs_client: Arc::new(fs::MockFsClient::new()),
         git_client: Arc::new(mock_git_client),
@@ -487,7 +491,8 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         .await
         .expect("failed to persist questions");
 
-    let attachment_path = crate::app::agentty_home()
+    let attachment_path = base_dir
+        .path()
         .join("tmp")
         .join("sess1")
         .join("images")
@@ -534,6 +539,7 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(fs_client),
         git_client: Arc::new(mock_git_client),
@@ -591,23 +597,20 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
 
     let turn_started = Arc::new(Notify::new());
     let mut mock_channel = MockAgentChannel::new();
+    let started = Arc::clone(&turn_started);
     mock_channel
         .expect_run_turn()
         .withf(|_session_id, request, _events| {
             request.permission_mode == PermissionMode::AutoEdit
                 && request.host_caches == HostCacheSharing::PerSession
         })
-        .returning({
-            let turn_started = Arc::clone(&turn_started);
+        .returning(move |_session_id, _req, _events| {
+            let turn_started = Arc::clone(&started);
 
-            move |_session_id, _req, _events| {
-                let turn_started = Arc::clone(&turn_started);
-
-                Box::pin(async move {
-                    turn_started.notify_one();
-                    pending().await
-                })
-            }
+            Box::pin(async move {
+                turn_started.notify_one();
+                pending().await
+            })
         });
     mock_channel
         .expect_shutdown_session()
@@ -632,6 +635,7 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(mock_fs_client_with_existing_directories()),
         git_client: Arc::new(mock_git_client),
@@ -777,6 +781,7 @@ async fn test_run_channel_turn_proceeds_after_previous_cancellation() {
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(mock_fs_client_with_existing_directories()),
         git_client: Arc::new(mock_git_client),
@@ -881,6 +886,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_is_clean_after_t
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(mock_fs_client_with_existing_directories()),
         git_client: Arc::new(mock_git_client),
@@ -974,6 +980,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_stays_dirty() {
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(mock_fs_client_with_existing_directories()),
         git_client: Arc::new(mock_git_client),
@@ -1073,6 +1080,7 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(mock_fs_client_with_existing_directories()),
         git_client: Arc::new(mock_git_client),
@@ -1152,6 +1160,7 @@ async fn test_run_turn_with_cancellation_honours_pre_turn_cancel() {
         child_pid: Arc::new(Mutex::new(Some(recycled_pid))),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: AppRepositories::in_memory().await.expect("db should open"),
+        agentty_root: PathBuf::from("/agentty-root"),
         folder: std::env::temp_dir(),
         fs_client: Arc::new(fs::MockFsClient::new()),
         git_client: Arc::new(MockGitClient::new()),
@@ -1274,6 +1283,7 @@ async fn test_run_turn_with_cancellation_returns_stopped_after_drain_timeout() {
             child_pid: Arc::new(Mutex::new(Some(recycled_pid))),
             clock: Arc::new(crate::infra::clock::RealClock),
             db: AppRepositories::in_memory().await.expect("db should open"),
+            agentty_root: PathBuf::from("/agentty-root"),
             folder: std::env::temp_dir(),
             fs_client: Arc::new(fs::MockFsClient::new()),
             git_client: Arc::new(MockGitClient::new()),

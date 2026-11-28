@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ag_session::GraphNodeContinuation;
+use ag_store::MockGraphRepository;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tempfile::TempDir;
 
@@ -16,10 +17,10 @@ use crate::domain::turn_prompt::TurnPromptAttachment;
 use crate::infra::clipboard_image::{MockClipboardImageClient, PersistedClipboardImage};
 use crate::presentation::app_mode::{AppMode, ChatFocus};
 
-/// Creates one pasted-image file inside Agentty's managed tmp root, where
-/// attachment cleanup is allowed to remove it.
-fn managed_image(file_name: &str) -> (TempDir, PathBuf) {
-    let managed_root = crate::app::agentty_home().join("tmp");
+/// Creates one pasted-image file inside the managed tmp root of `app`'s
+/// Agentty data directory, where attachment cleanup is allowed to remove it.
+fn managed_image(app: &App, file_name: &str) -> (TempDir, PathBuf) {
+    let managed_root = app.services.agentty_root().join("tmp");
     std::fs::create_dir_all(&managed_root).expect("managed tmp root");
     let directory = tempfile::tempdir_in(managed_root).expect("session directory");
     let images = directory.path().join("images");
@@ -111,7 +112,8 @@ fn enter() -> KeyEvent {
 #[tokio::test]
 async fn pasted_answer_images_reach_the_asking_graph_node() {
     // Arrange
-    let (_directory, image_path) = managed_image("answer.png");
+    let (mut app, _app_directory) = viewing_app(MockGraphRepository::new()).await;
+    let (_directory, image_path) = managed_image(&app, "answer.png");
     let expected_attachment = TurnPromptAttachment {
         local_image_path: image_path.clone(),
         placeholder: "[Image #1]".to_string(),
@@ -128,7 +130,7 @@ async fn pasted_answer_images_reach_the_asking_graph_node() {
                 }
         })
         .returning(|_| Ok(true));
-    let (mut app, _app_directory) = viewing_app(repository).await;
+    app.services.set_graph_repository(Arc::new(repository));
     app.reconcile_graph_question_mode().await;
     if let AppMode::Question { input, .. } = &mut app.mode {
         *input = InputState::with_text("Docs ".to_string());
@@ -165,13 +167,13 @@ async fn pasted_answer_images_reach_the_asking_graph_node() {
 #[tokio::test]
 async fn retryable_graph_rejection_reopens_the_answer_with_its_image() {
     // Arrange
-    let (_directory, image_path) = managed_image("retry.png");
     let (mut repository, _execution) = awaiting_node_repository(usize::MAX);
     repository
         .expect_continue_node()
         .once()
         .returning(|_| Err(unavailable()));
     let (mut app, _app_directory) = viewing_app(repository).await;
+    let (_directory, image_path) = managed_image(&app, "retry.png");
     paste_graph_answer_image(&mut app, "Docs ", &image_path).await;
 
     // Act
@@ -195,13 +197,13 @@ async fn retryable_graph_rejection_reopens_the_answer_with_its_image() {
 #[tokio::test]
 async fn stale_graph_answers_and_ended_graph_turns_remove_pasted_images() {
     // Arrange
-    let (_stale_directory, stale_image) = managed_image("stale.png");
-    let (_ended_directory, ended_image) = managed_image("ended.png");
     let (stale_repository, _execution) = awaiting_node_repository(1);
     let (mut stale_app, _stale_app_directory) = viewing_app(stale_repository).await;
+    let (_stale_directory, stale_image) = managed_image(&stale_app, "stale.png");
     paste_graph_answer_image(&mut stale_app, "Docs ", &stale_image).await;
     let (ended_repository, _execution) = awaiting_node_repository(usize::MAX);
     let (mut ended_app, _ended_app_directory) = viewing_app(ended_repository).await;
+    let (_ended_directory, ended_image) = managed_image(&ended_app, "ended.png");
     paste_graph_answer_image(&mut ended_app, "Docs ", &ended_image).await;
 
     // Act
@@ -267,8 +269,8 @@ fn marking_a_running_capture_leaves_other_modes_unchanged() {
 #[tokio::test]
 async fn choosing_an_option_removes_images_pasted_into_the_free_text_answer() {
     // Arrange
-    let (_directory, image_path) = managed_image("unused.png");
-    let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    let (mut app, _app_directory) = crate::test_support::new_test_app().await;
+    let (_directory, image_path) = managed_image(&app, "unused.png");
     app.mode = AppMode::Question {
         at_mention_state: None,
         attachment_state: QuestionAttachmentState::default(),
@@ -353,8 +355,8 @@ async fn text_paste_keeps_image_placeholders_attached_to_the_answer() {
 #[tokio::test]
 async fn ending_a_session_turn_removes_pasted_answer_images() {
     // Arrange
-    let (_directory, image_path) = managed_image("ended-session.png");
-    let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    let (mut app, _app_directory) = crate::test_support::new_test_app().await;
+    let (_directory, image_path) = managed_image(&app, "ended-session.png");
     app.mode = AppMode::Question {
         at_mention_state: None,
         attachment_state: QuestionAttachmentState::default(),

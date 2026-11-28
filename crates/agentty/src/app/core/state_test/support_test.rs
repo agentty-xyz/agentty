@@ -85,15 +85,15 @@ pub(in crate::app::core) fn test_prompt_mode_snapshot(session_id: SessionId) -> 
     }
 }
 
+/// Builds an app viewing `session-1` in `status`, with the temporary
+/// directory that holds its Agentty data.
 pub(super) async fn test_app_viewing_reconcile_session(
     status: Status,
     questions: Vec<QuestionItem>,
     folder_name: &str,
-) -> App {
-    let mut app = crate::test_support::new_test_app_with_tmux_client_without_retained_base_dir(
-        Arc::new(MockTmuxClient::new()),
-    )
-    .await;
+) -> (App, tempfile::TempDir) {
+    let (mut app, base_dir) =
+        crate::test_support::new_test_app_with_tmux_client(Arc::new(MockTmuxClient::new())).await;
     app.sessions.push_session(
         crate::test_support::SessionFixtureBuilder::new()
             .id("session-1")
@@ -104,7 +104,7 @@ pub(super) async fn test_app_viewing_reconcile_session(
     );
     app.mode = test_view_app_mode("session-1");
 
-    app
+    (app, base_dir)
 }
 
 /// Seeds one materialized session row for project-switching tests.

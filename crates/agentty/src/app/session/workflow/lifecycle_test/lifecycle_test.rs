@@ -662,16 +662,20 @@ async fn harness_directory_cleanup_tolerates_missing_history() {
 
     // Act
     for session_id in ["removed", "missing", "denied"] {
-        SessionManager::cleanup_session_harness_directory(Arc::clone(&filesystem), session_id)
-            .with_subscriber(TestSubscriber)
-            .await;
+        SessionManager::cleanup_session_harness_directory(
+            Arc::clone(&filesystem),
+            Path::new("/agentty-root"),
+            session_id,
+        )
+        .with_subscriber(TestSubscriber)
+        .await;
     }
 
     // Assert
     let removed_paths = removed_paths.lock().expect("paths lock");
     assert_eq!(removed_paths.len(), 3);
-    assert!(removed_paths[0].ends_with("harness/removed"));
-    assert!(removed_paths[2].ends_with("harness/denied"));
+    assert_eq!(removed_paths[0], Path::new("/agentty-root/harness/removed"));
+    assert_eq!(removed_paths[2], Path::new("/agentty-root/harness/denied"));
 }
 
 /// One rejected session-creation precondition.

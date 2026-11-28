@@ -506,10 +506,16 @@ impl App {
             .into_iter()
             .map(|attachment| attachment.local_image_path)
             .collect();
-        let cleanup_task = spawn::spawn_detached(SessionManager::cleanup_prompt_attachment_paths(
-            self.services.fs_client(),
-            attachment_paths,
-        ));
+        let agentty_root = self.services.agentty_root().to_path_buf();
+        let fs_client = self.services.fs_client();
+        let cleanup_task = spawn::spawn_detached(async move {
+            SessionManager::cleanup_prompt_attachment_paths(
+                fs_client,
+                &agentty_root,
+                attachment_paths,
+            )
+            .await;
+        });
 
         self.services.track_cleanup_task(cleanup_task);
     }

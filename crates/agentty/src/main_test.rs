@@ -4,11 +4,12 @@
 use std::collections::BTreeSet;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::Duration;
 use std::{env, fs};
 
 use agentty::analytics::Analytics;
-use agentty::app::{App, AppError, Tab, agentty_home};
+use agentty::app::{App, AppError, Tab};
 use agentty::infra::db::{DB_DIR, DB_FILE, acquire_instance_lock};
 use agentty::infra::platform::DEFAULT_PLATFORM_URL;
 use clap::Parser;
@@ -463,7 +464,8 @@ async fn run_releases_instance_lock_after_database_open_failure() {
 
         // Assert
         assert!(matches!(error, AppError::Db(_)));
-        let _owner = acquire_instance_lock(&agentty_home())
+        let root = env::var_os("AGENTTY_ROOT").expect("the parent names the Agentty root");
+        let _owner = acquire_instance_lock(Path::new(&root))
             .await
             .expect("failed startup must release ownership");
 

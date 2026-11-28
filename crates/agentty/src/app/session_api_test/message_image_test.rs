@@ -116,7 +116,9 @@ async fn message_images_reach_the_agent_as_attachments_stored_by_the_host() {
         app.session_service()
             .supports(SessionOperation::MessageImages)
     );
-    let image_directory = clipboard_image_directory(session_id.as_str()).expect("directory");
+    let image_directory =
+        clipboard_image_directory(app.services.agentty_root(), session_id.as_str())
+            .expect("directory");
     let written = files.written();
     assert_eq!(written.len(), 2);
     assert!(

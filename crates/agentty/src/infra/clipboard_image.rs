@@ -14,7 +14,6 @@ use image::{ExtendedColorType, ImageEncoder};
 
 use crate::infra::clock::Clock;
 use crate::infra::fs::{self, FsClient};
-use crate::infra::home;
 
 /// Process-wide capture sequence that keeps pasted image paths unique when
 /// two captures share an attachment number and clock millisecond.
@@ -113,6 +112,7 @@ pub(crate) trait ClipboardImageClient: Send + Sync {
 /// Production [`ClipboardImageClient`] backed by `ag-clipboard`, the injected
 /// filesystem boundary, and the injected wall clock.
 pub(crate) struct RealClipboardImageClient {
+    agentty_root: PathBuf,
     clock: Arc<dyn Clock>,
     fs_client: Arc<dyn FsClient>,
     open_clipboard: ClipboardOpener,
@@ -120,19 +120,26 @@ pub(crate) struct RealClipboardImageClient {
 
 impl RealClipboardImageClient {
     /// Creates a clipboard-image adapter from shared infrastructure
-    /// dependencies that reads the system clipboard.
-    pub(crate) fn new(clock: Arc<dyn Clock>, fs_client: Arc<dyn FsClient>) -> Self {
-        Self::with_clipboard_opener(clock, fs_client, Arc::new(Clipboard::new))
+    /// dependencies that reads the system clipboard and stores images under
+    /// `agentty_root`.
+    pub(crate) fn new(
+        agentty_root: PathBuf,
+        clock: Arc<dyn Clock>,
+        fs_client: Arc<dyn FsClient>,
+    ) -> Self {
+        Self::with_clipboard_opener(agentty_root, clock, fs_client, Arc::new(Clipboard::new))
     }
 
     /// Creates a clipboard-image adapter that reads clipboards produced by
     /// `open_clipboard`.
     fn with_clipboard_opener(
+        agentty_root: PathBuf,
         clock: Arc<dyn Clock>,
         fs_client: Arc<dyn FsClient>,
         open_clipboard: ClipboardOpener,
     ) -> Self {
         Self {
+            agentty_root,
             clock,
             fs_client,
             open_clipboard,
@@ -146,12 +153,14 @@ impl ClipboardImageClient for RealClipboardImageClient {
         session_id: String,
         attachment_number: usize,
     ) -> ClipboardImageFuture<Result<PersistedClipboardImage, ClipboardError>> {
+        let agentty_root = self.agentty_root.clone();
         let clock = Arc::clone(&self.clock);
         let fs_client = Arc::clone(&self.fs_client);
         let open_clipboard = Arc::clone(&self.open_clipboard);
 
         Box::pin(async move {
             persist_clipboard_image(
+                &agentty_root,
                 &session_id,
                 attachment_number,
                 fs_client.as_ref(),
@@ -164,13 +173,14 @@ impl ClipboardImageClient for RealClipboardImageClient {
 }
 
 /// Reads one clipboard image and persists it as a PNG under the session temp
-/// image directory.
+/// image directory inside `agentty_root`.
 ///
 /// # Errors
 /// Returns a [`ClipboardError`] when clipboard access fails, the clipboard
 /// does not expose an image payload, or the PNG cannot be persisted through
 /// the filesystem boundary.
 async fn persist_clipboard_image(
+    agentty_root: &Path,
     session_id: &str,
     attachment_number: usize,
     fs_client: &dyn FsClient,
@@ -178,7 +188,7 @@ async fn persist_clipboard_image(
     open_clipboard: ClipboardOpener,
 ) -> Result<PersistedClipboardImage, ClipboardError> {
     let image_output_path =
-        build_clipboard_image_path(session_id, attachment_number, "png", clock)?;
+        build_clipboard_image_path(agentty_root, session_id, attachment_number, "png", clock)?;
     let clipboard_payload = read_clipboard_payload(open_clipboard).await?;
 
     persist_clipboard_payload(fs_client, &image_output_path, clipboard_payload).await?;
@@ -189,14 +199,15 @@ async fn persist_clipboard_image(
 }
 
 /// Persists one image a remote device sent with a message under the
-/// session temp image directory, where pasted images live, and returns its
-/// absolute path.
+/// session temp image directory inside `agentty_root`, where pasted images
+/// live, and returns its absolute path.
 ///
 /// # Errors
 /// Returns a [`ClipboardError`] when the image cannot be written or its path
 /// resolved through the filesystem boundary. The output file is removed
 /// first, since no caller learns its path to remove it.
 pub(crate) async fn persist_message_image(
+    agentty_root: &Path,
     fs_client: &dyn FsClient,
     clock: &dyn Clock,
     session_id: &str,
@@ -204,6 +215,7 @@ pub(crate) async fn persist_message_image(
     image: MessageImage,
 ) -> Result<PathBuf, ClipboardError> {
     let image_output_path = build_clipboard_image_path(
+        agentty_root,
         session_id,
         attachment_number,
         image.format().extension(),
@@ -252,14 +264,16 @@ pub(crate) fn normalize_clipboard_image_error(error: &ClipboardError) -> String 
     }
 }
 
-/// Returns the temp directory used for pasted prompt images for one session
-/// identifier.
+/// Returns the temp directory under `agentty_root` used for pasted prompt
+/// images for one session identifier.
 ///
 /// # Errors
 /// Returns [`ClipboardError::EmptySessionId`] when `session_id` is empty.
-pub(crate) fn clipboard_image_directory(session_id: &str) -> Result<PathBuf, ClipboardError> {
+pub(crate) fn clipboard_image_directory(
+    agentty_root: &Path,
+    session_id: &str,
+) -> Result<PathBuf, ClipboardError> {
     let session_id = session_temp_directory_name(session_id)?;
-    let agentty_root = home::agentty_home();
 
     Ok(agentty_root.join("tmp").join(session_id).join("images"))
 }
@@ -271,6 +285,7 @@ pub(crate) fn clipboard_image_directory(session_id: &str) -> Result<PathBuf, Cli
 /// Returns an error when the session id cannot be used as a temp directory
 /// name.
 fn build_clipboard_image_path(
+    agentty_root: &Path,
     session_id: &str,
     attachment_number: usize,
     extension: &str,
@@ -285,7 +300,7 @@ fn build_clipboard_image_path(
     let file_name =
         format!("image-{attachment_number:03}-{timestamp_millis}-{sequence}.{extension}");
 
-    Ok(clipboard_image_directory(session_id)?.join(file_name))
+    Ok(clipboard_image_directory(agentty_root, session_id)?.join(file_name))
 }
 
 /// Returns the directory-name fragment used for one session image temp root.

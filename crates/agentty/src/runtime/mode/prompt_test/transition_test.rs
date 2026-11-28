@@ -86,7 +86,9 @@ async fn test_handle_apply_command_submits_suggestions_when_diff_hash_matches() 
             text: "## Review\n### Suggestions\n- Fix the typo in `README.md`.".to_string(),
         },
     );
-    let image_path = crate::infra::home::agentty_home()
+    let image_path = app
+        .services
+        .agentty_root()
         .join("tmp")
         .join(session_id.as_str())
         .join("images")

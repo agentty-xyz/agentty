@@ -1387,8 +1387,12 @@ impl App {
                     .iter()
                     .any(|attachment| &attachment.local_image_path == path)
             });
-            SessionManager::cleanup_prompt_attachment_paths(self.services.fs_client(), image_paths)
-                .await;
+            SessionManager::cleanup_prompt_attachment_paths(
+                self.services.fs_client(),
+                self.services.agentty_root(),
+                image_paths,
+            )
+            .await;
         }
 
         result
@@ -1408,6 +1412,7 @@ impl App {
         for (index, image) in images.into_iter().enumerate() {
             let attachment_number = index + 1;
             match persist_message_image(
+                self.services.agentty_root(),
                 fs_client.as_ref(),
                 clock.as_ref(),
                 session_id.as_str(),
@@ -1425,7 +1430,12 @@ impl App {
                         .into_iter()
                         .map(|attachment| attachment.local_image_path)
                         .collect();
-                    SessionManager::cleanup_prompt_attachment_paths(fs_client, stored).await;
+                    SessionManager::cleanup_prompt_attachment_paths(
+                        fs_client,
+                        self.services.agentty_root(),
+                        stored,
+                    )
+                    .await;
 
                     return Err(ApiSessionError::Operation(format!(
                         "Cannot store the message's images: {error}"

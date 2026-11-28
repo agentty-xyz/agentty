@@ -1076,6 +1076,7 @@ async fn focused_review_records_its_usage_as_review_work() {
         Arc::new(RealClock),
         app_event_tx,
         AppServiceDeps {
+            agentty_root: PathBuf::from("/tmp/agentty-tests"),
             session_run_factory: Arc::new(
                 crate::app::service::test_support::TestSessionRunFactory::default(),
             ),

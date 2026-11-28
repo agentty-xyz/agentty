@@ -16,9 +16,12 @@ use super::{
     read_clipboard_payload,
 };
 use crate::infra::clock::Clock;
-use crate::infra::{fs, home};
+use crate::infra::fs;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// Agentty data directory that path-only tests resolve image paths under.
+const AGENTTY_ROOT: &str = "/agentty-root";
 
 struct FixedClock {
     system_time: std::time::SystemTime,
@@ -87,16 +90,15 @@ impl Clock for FixedClock {
 fn test_clipboard_image_directory_uses_agentty_tmp_path_for_session_id() {
     // Arrange
     let session_id = "session-123";
-    let agentty_root = home::agentty_home();
 
     // Act
-    let image_directory =
-        clipboard_image_directory(session_id).expect("image directory should resolve");
+    let image_directory = clipboard_image_directory(Path::new(AGENTTY_ROOT), session_id)
+        .expect("image directory should resolve");
 
     // Assert
     assert_eq!(
         image_directory,
-        agentty_root.join("tmp").join("session-123").join("images")
+        Path::new("/agentty-root/tmp/session-123/images")
     );
 }
 
@@ -104,20 +106,20 @@ fn test_clipboard_image_directory_uses_agentty_tmp_path_for_session_id() {
 fn test_build_clipboard_image_path_uses_png_extension_in_images_directory() {
     // Arrange
     let session_id = "session-123";
-    let expected_directory = home::agentty_home()
-        .join("tmp")
-        .join("session-123")
-        .join("images");
     let clock = FixedClock {
         system_time: std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(42),
     };
 
     // Act
-    let image_path = build_clipboard_image_path(session_id, 2, "png", &clock)
-        .expect("image path should resolve");
+    let image_path =
+        build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 2, "png", &clock)
+            .expect("image path should resolve");
 
     // Assert
-    assert_eq!(image_path.parent(), Some(expected_directory.as_path()));
+    assert_eq!(
+        image_path.parent(),
+        Some(Path::new("/agentty-root/tmp/session-123/images"))
+    );
     assert!(image_path.file_name().is_some_and(|name| {
         let name = name.to_string_lossy();
 
@@ -134,10 +136,12 @@ fn test_build_clipboard_image_path_stays_unique_within_one_clock_millisecond() {
     };
 
     // Act
-    let first_path = build_clipboard_image_path(session_id, 1, "png", &clock)
-        .expect("image path should resolve");
-    let second_path = build_clipboard_image_path(session_id, 1, "png", &clock)
-        .expect("image path should resolve");
+    let first_path =
+        build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 1, "png", &clock)
+            .expect("image path should resolve");
+    let second_path =
+        build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 1, "png", &clock)
+            .expect("image path should resolve");
 
     // Assert
     assert_ne!(first_path, second_path);
@@ -152,7 +156,7 @@ fn test_build_clipboard_image_path_rejects_pre_epoch_clock_values() {
     };
 
     // Act
-    let result = build_clipboard_image_path(session_id, 2, "png", &clock);
+    let result = build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 2, "png", &clock);
 
     // Assert
     assert!(matches!(result, Err(ClipboardError::SystemClock(_))));
@@ -164,7 +168,7 @@ fn test_clipboard_image_directory_rejects_empty_session_id() {
     let session_id = "";
 
     // Act
-    let result = clipboard_image_directory(session_id);
+    let result = clipboard_image_directory(Path::new(AGENTTY_ROOT), session_id);
 
     // Assert
     assert!(matches!(result, Err(ClipboardError::EmptySessionId)));
@@ -275,7 +279,8 @@ async fn test_persist_message_image_writes_device_image_under_its_extension() {
     // Arrange
     let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2];
     let image = MessageImage::new(jpeg.clone()).expect("JPEG image");
-    let expected_directory = clipboard_image_directory("session-123").expect("image directory");
+    let expected_directory =
+        clipboard_image_directory(Path::new(AGENTTY_ROOT), "session-123").expect("image directory");
     let clock = FixedClock {
         system_time: std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(42),
     };
@@ -308,7 +313,15 @@ async fn test_persist_message_image_writes_device_image_under_its_extension() {
         .returning(|path| Box::pin(async move { Ok(path) }));
 
     // Act
-    let persisted = persist_message_image(&fs_client, &clock, "session-123", 3, image).await;
+    let persisted = persist_message_image(
+        Path::new(AGENTTY_ROOT),
+        &fs_client,
+        &clock,
+        "session-123",
+        3,
+        image,
+    )
+    .await;
 
     // Assert
     let persisted = persisted.expect("image should persist");
@@ -357,7 +370,15 @@ async fn test_persist_message_image_removes_its_file_when_persisting_fails() {
             });
 
         // Act
-        let persisted = persist_message_image(&fs_client, &clock, "session-123", 1, image).await;
+        let persisted = persist_message_image(
+            Path::new(AGENTTY_ROOT),
+            &fs_client,
+            &clock,
+            "session-123",
+            1,
+            image,
+        )
+        .await;
 
         // Assert
         if is_write_failing {
@@ -519,8 +540,8 @@ async fn test_persist_clipboard_image_copies_png_from_clipboard_file_list() {
     // Arrange
     let source_image_path = PathBuf::from("/tmp/copied.png");
     let resolved_image_path = PathBuf::from("/resolved/image.png");
-    let expected_directory =
-        clipboard_image_directory("session-123").expect("image directory should resolve");
+    let expected_directory = clipboard_image_directory(Path::new(AGENTTY_ROOT), "session-123")
+        .expect("image directory should resolve");
     let clipboard = FakeClipboardBackend {
         file_list: Some(vec![
             PathBuf::from("/tmp/notes.txt"),
@@ -569,6 +590,7 @@ async fn test_persist_clipboard_image_copies_png_from_clipboard_file_list() {
         Box::pin(async move { Ok(canonical_path) })
     });
     let client = RealClipboardImageClient::with_clipboard_opener(
+        PathBuf::from(AGENTTY_ROOT),
         Arc::new(FixedClock {
             system_time: std::time::SystemTime::UNIX_EPOCH,
         }),

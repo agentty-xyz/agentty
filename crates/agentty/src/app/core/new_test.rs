@@ -12,7 +12,7 @@ use tempfile::tempdir;
 use tokio::process::Command;
 
 use super::super::state::{App, AppClients};
-use super::{E2E_DISPLAY_VERSION, current_version_display_text};
+use super::{AppRoots, E2E_DISPLAY_VERSION, current_version_display_text};
 use crate::app::AppError;
 use crate::app::startup::AppStartup;
 use crate::domain::agent::AgentModel;
@@ -460,6 +460,10 @@ async fn test_new_with_clients_retries_recovery_after_operation_update_failure()
 impl App {
     /// Builds app state from persisted data with explicit external clients.
     ///
+    /// `base_path` also serves as Agentty's data directory, so each test app
+    /// keeps its pasted images and Harness history inside the temporary
+    /// directory its test owns rather than the user's Agentty home.
+    ///
     /// Auto-update is disabled by default; use [`App::new`] with an explicit
     /// `auto_update` flag for production startup.
     ///
@@ -474,9 +478,14 @@ impl App {
         repositories: impl Into<AppRepositories>,
         clients: AppClients,
     ) -> Result<Self, AppError> {
+        let roots = AppRoots {
+            agentty_root: base_path.clone(),
+            base_path,
+        };
+
         Box::pin(Self::new_with_options(
             false,
-            base_path,
+            roots,
             working_dir,
             git_branch,
             format!("v{}", env!("CARGO_PKG_VERSION")),
@@ -484,15 +493,6 @@ impl App {
             clients,
         ))
         .await
-    }
-
-    /// Loads project list entries with one caller-provided session worktree
-    /// root for filtering.
-    pub(in crate::app::core) async fn load_project_items_with_session_worktree_root(
-        db: &AppRepositories,
-        session_worktree_root: &Path,
-    ) -> Vec<crate::domain::project::ProjectListItem> {
-        AppStartup::load_project_items_with_session_worktree_root(db, session_worktree_root).await
     }
 
     /// Returns whether a persisted project path points to an agentty session
