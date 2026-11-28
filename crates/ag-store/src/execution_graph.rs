@@ -14,10 +14,12 @@ mod proposal_reply;
 mod repository;
 mod result;
 mod task_turn;
+mod withdrawal;
 
 pub use model::{
     GRAPH_NODE_ACTIVITY_OPERATION_KIND, GraphEvidence, GraphExecutionRecord, GraphNodeHistory,
     GraphOutputReplyRecord, GraphProposalReplyRecord, StoredGraphEvidence, StoredGraphResult,
+    WithdrawnGraphNodes,
 };
 pub use proposal::GraphProposalRepository;
 #[cfg(any(test, feature = "test-utils"))]

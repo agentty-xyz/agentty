@@ -756,10 +756,29 @@ name its parent or its children. Opening it never starts work. See
 Available controls appear below the graph. `a` accepts the displayed output, `e` sends
 revision guidance to that node's task conversation, `t` retries a failed node, `s`
 resumes paused dispatch, and `x` cancels the whole graph permanently after you type
-`cancel`. Answer node questions in session chat. Retry and answers record intent; they
-do not resume a stopped graph, unlike a chat reply to an output awaiting approval. A
-rejected reply keeps its draft: press `Ctrl+r` to refresh and resubmit, or `Esc` to
-discard it.
+`cancel`. `d` withdraws a node that has not started, together with the nodes that depend
+on it; a parent also takes its children. A child takes only its own dependents, which
+include its parent, and through it the other children, when the parent depends on it.
+Nothing that started can be withdrawn: if any of these nodes started, the inspector says
+which one and through which nodes, and withdraws nothing. A withdrawal of one node that
+leaves other work pending happens at once; one that takes more, or that leaves nothing
+to run, first lists what it takes and asks you to press `Enter`. The notice lists the
+children, then the other nodes it took.
+
+Withdrawal is permanent. Once nothing is left to run, the graph completes: its driver
+stops, a deferred automatic review can start, and it can no longer gain nodes, so a
+pending `/graph` expansion of it is refused and a later `/graph` starts a new graph that
+cannot use its outputs. To replace a step, approve its replacement first, then withdraw
+the old step.
+
+`c` stops one running task node after you type `cancel`, while the rest of the graph,
+including that node's children, keeps running; its dependents then wait until you retry
+it. A fresh utility node stops only with its graph, which the controls say. A node
+stopped after its turn applied changes leaves them in the session worktree, and a retry
+runs on top of them. Answer node questions in session chat. Retry and answers record
+intent; they do not resume a stopped graph, unlike a chat reply to an output awaiting
+approval. A rejected reply keeps its draft: press `Ctrl+r` to refresh and resubmit, or
+`Esc` to discard it.
 
 Provider-call limits are fixed when a graph first launches, and resuming continues from
 the calls that remain; a node whose budget is spent stays blocked. To continue it, press
@@ -770,8 +789,8 @@ Focused-review graphs can be inspected and canceled here; regenerate them with `
 
 Programmatic integrations can track outcomes through the
 [Task API](@/docs/core-components/durable-components/task.md) and query, answer, retry,
-resume, extend, or cancel graphs through `SessionService`; see
-[Execution Graphs](@/docs/architecture/execution-graphs.md).
+resume, extend, or cancel graphs, and withdraw or stop their nodes, through
+`SessionService`; see [Execution Graphs](@/docs/architecture/execution-graphs.md).
 
 ## Telemetry
 

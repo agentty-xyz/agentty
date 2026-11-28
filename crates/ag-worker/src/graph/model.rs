@@ -49,7 +49,8 @@ pub struct GraphDispatch {
 pub enum GraphAdmission {
     /// First and only dispatch of a static node.
     Claimed(Box<GraphDispatch>),
-    /// Dependencies or conflicting Env work are unfinished.
+    /// Dependencies or conflicting Env work are unfinished, or the graph was
+    /// canceled or the node withdrawn, so it is never claimed.
     Blocked,
     /// An earlier call admitted this node; explicit recovery is separate.
     Existing(GraphExecutionRecord),

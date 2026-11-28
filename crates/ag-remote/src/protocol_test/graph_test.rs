@@ -444,6 +444,8 @@ fn every_graph_state_has_a_snake_case_name() {
         (GraphNodeStatus::Queued, "queued"),
         (GraphNodeStatus::Running, "running"),
         (GraphNodeStatus::Succeeded, "succeeded"),
+        // No wire status names a withdrawal yet; the node never runs.
+        (GraphNodeStatus::Withdrawn, "cancelled"),
     ];
     let phases = [
         (SessionGraphProposalPhase::Approved, "approved"),

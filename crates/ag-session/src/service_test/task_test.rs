@@ -65,7 +65,22 @@ async fn existing_hosts_reject_graph_capabilities_without_admitting_work() {
             action_id: "extension".into(),
             additional_calls: 4,
             budget_id: "calls".into(),
+            graph: control.clone(),
+        })
+        .await;
+    let withdrawn = service
+        .withdraw_execution_graph_node(crate::WithdrawGraphNodeRequest {
+            action_id: "withdrawal".into(),
+            actor: "user".into(),
+            graph: control.clone(),
+            node_id: "node".into(),
+        })
+        .await;
+    let node_cancelled = service
+        .cancel_execution_graph_node(crate::CancelGraphNodeRequest {
+            execution: reference.execution.clone(),
             graph: control,
+            node_id: "node".into(),
         })
         .await;
     let continued = service.continue_execution_graph_node(action).await;
@@ -78,6 +93,8 @@ async fn existing_hosts_reject_graph_capabilities_without_admitting_work() {
     assert_eq!(cancelled, Err(expected.clone()));
     assert_eq!(resumed, Err(expected.clone()));
     assert_eq!(extended, Err(expected.clone()));
+    assert_eq!(withdrawn, Err(expected.clone()));
+    assert_eq!(node_cancelled, Err(expected.clone()));
     assert_eq!(continued, Err(expected.clone()));
     assert_eq!(accepted, Err(expected));
 }

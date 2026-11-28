@@ -169,6 +169,14 @@ pub(crate) enum SessionMutation {
     CancelExecutionGraph {
         request: ag_session::GraphControlRequest,
     },
+    /// Withdraws a node that never started, with its unstarted dependents.
+    WithdrawExecutionGraphNode {
+        request: ag_session::WithdrawGraphNodeRequest,
+    },
+    /// Cancels one running node while the rest of its graph keeps running.
+    CancelExecutionGraphNode {
+        request: Box<ag_session::CancelGraphNodeRequest>,
+    },
     ResumeExecutionGraph {
         request: ag_session::ResumeExecutionGraphRequest,
     },
@@ -282,6 +290,8 @@ impl SessionMutation {
                 ("start_execution_graph", Some(&request.graph.session_id))
             }
             Self::CancelExecutionGraph { .. } => ("cancel_execution_graph", None),
+            Self::WithdrawExecutionGraphNode { .. } => ("withdraw_execution_graph_node", None),
+            Self::CancelExecutionGraphNode { .. } => ("cancel_execution_graph_node", None),
             Self::ResumeExecutionGraph { .. } => ("resume_execution_graph", None),
             Self::ExtendExecutionGraphBudget { .. } => ("extend_execution_graph_budget", None),
             Self::ContinueExecutionGraphNode { .. } => ("continue_execution_graph_node", None),
@@ -343,6 +353,8 @@ impl SessionMutation {
             }
             | Self::AnswerQuestions { .. }
             | Self::CancelExecutionGraph { .. }
+            | Self::WithdrawExecutionGraphNode { .. }
+            | Self::CancelExecutionGraphNode { .. }
             | Self::ResumeExecutionGraph { .. }
             | Self::ExtendExecutionGraphBudget { .. }
             | Self::ContinueExecutionGraphNode { .. }
@@ -366,6 +378,8 @@ impl SessionMutation {
             self,
             Self::GraphProposal { .. }
                 | Self::CancelExecutionGraph { .. }
+                | Self::WithdrawExecutionGraphNode { .. }
+                | Self::CancelExecutionGraphNode { .. }
                 | Self::ResumeExecutionGraph { .. }
                 | Self::ExtendExecutionGraphBudget { .. }
                 | Self::ContinueExecutionGraphNode { .. }

@@ -17,10 +17,11 @@ mod test_support;
 pub use error::GraphContractError;
 pub use graph::ExecutionGraph;
 pub use lifecycle::{
-    ContinueGraphNodeRequest, ExecutionGraphProgress, ExecutionGraphStatus,
+    CancelGraphNodeRequest, ContinueGraphNodeRequest, ExecutionGraphProgress, ExecutionGraphStatus,
     ExpandExecutionGraphRequest, ExtendGraphBudgetRequest, GraphBlockedReason, GraphControlRequest,
-    GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphQuestionAnswer,
-    ResumeExecutionGraphRequest,
+    GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphNodeWithdrawal,
+    GraphQuestionAnswer, GraphWithdrawalLink, GraphWithdrawalStep, ResumeExecutionGraphRequest,
+    WithdrawGraphNodeRequest,
 };
 pub use node::{
     GraphCompletionGate, GraphContext, GraphDependency, GraphExecutionProfile, GraphInputBinding,

@@ -1,6 +1,6 @@
 //! Initial graph generation through the scoped utility worker, before approval.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -8,7 +8,7 @@ use ag_contracts::{AgentRequestKind, OneShotRequest, PermissionMode, ProviderCal
 use ag_protocol::{GraphProposalOutcome, GraphProposalResponse, TurnPrompt};
 use ag_session::{
     AgentDefinition, AgentSelection, ExecutionGraph, ExecutionGraphStatus,
-    GenerateGraphProposalRequest, GraphProposalAction, GraphProposalLimits,
+    GenerateGraphProposalRequest, GraphNodeStatus, GraphProposalAction, GraphProposalLimits,
     GraphProposalResolution, GraphProposalState, GraphProposalVersion, GraphProposalVersionOutcome,
     SessionError, StartExecutionGraphRequest,
 };
@@ -515,11 +515,13 @@ async fn run_graph_proposal_generation(
         .environment(&ag_session::EnvId::SessionWorktree(
             state.input.session_id.clone(),
         ));
+    let withdrawn = base_withdrawals(services, state).await;
     let outcome = tokio::select! {
         biased;
         () = cancellation.cancelled() => return,
         lease = environment.read_owned() => {
-            ag_worker::with_execution_resource(lease, generate(state, folder, client)).await
+            ag_worker::with_execution_resource(lease, generate(state, &withdrawn, folder, client))
+                .await
         }
     };
     if services
@@ -568,12 +570,33 @@ fn finish_proposal_generation(
     }
 }
 
+/// Nodes of the graph `state` expands that were withdrawn, read now so a
+/// regeneration sees withdrawals made since the request. An unreadable
+/// graph reads as having none; approval checks the stored withdrawals
+/// again.
+async fn base_withdrawals(services: &AppServices, state: &GraphProposalState) -> BTreeSet<String> {
+    let Some(base) = &state.base else {
+        return BTreeSet::new();
+    };
+    let progress = services.db().graphs().progress(&base.id).await;
+
+    progress.ok().flatten().map_or_default(|progress| {
+        progress
+            .nodes
+            .into_iter()
+            .filter(|node| node.status == GraphNodeStatus::Withdrawn)
+            .map(|node| node.node_id)
+            .collect()
+    })
+}
+
 async fn generate(
     state: &GraphProposalState,
+    withdrawn: &BTreeSet<String>,
     folder: PathBuf,
     client: &dyn ag_worker::RunClient,
 ) -> GraphProposalVersionOutcome {
-    match generate_inner(state, folder, client).await {
+    match generate_inner(state, withdrawn, folder, client).await {
         Ok(outcome) => outcome,
         Err(error) => GraphProposalVersionOutcome::Failed(error),
     }
@@ -581,6 +604,7 @@ async fn generate(
 
 async fn generate_inner(
     state: &GraphProposalState,
+    withdrawn: &BTreeSet<String>,
     folder: PathBuf,
     client: &dyn ag_worker::RunClient,
 ) -> Result<GraphProposalVersionOutcome, String> {
@@ -590,7 +614,7 @@ async fn generate_inner(
         serde_json::json!({"limits": state.limits, "permission": state.permission.label()})
             .to_string();
     let answers = serde_json::json!(state.version.answers).to_string();
-    let graph = expansion_graph_data(state);
+    let graph = expansion_graph_data(state, withdrawn);
     let mut prompt = TurnPrompt::from_agent_data(
         GraphProposalPrompt {
             answers: &answers,
@@ -648,26 +672,34 @@ async fn generate_inner(
             None
         }
         GraphProposalOutcome::Proposal { proposal } => {
-            Some(Box::new(resolve_launch(state, proposal)?))
+            Some(Box::new(resolve_launch(state, proposal, withdrawn)?))
         }
     };
 
     Ok(GraphProposalVersionOutcome::Generated { launch, response })
 }
 
-/// The existing nodes an expansion extends, as generation input; `null` for
-/// a new graph.
-fn expansion_graph_data(state: &GraphProposalState) -> String {
-    serde_json::json!(state.base.as_ref().map(ExecutionGraph::proposal_input)).to_string()
+/// The existing nodes an expansion extends, with the `withdrawn` ones
+/// marked, as generation input; `null` for a new graph.
+fn expansion_graph_data(state: &GraphProposalState, withdrawn: &BTreeSet<String>) -> String {
+    serde_json::json!(
+        state
+            .base
+            .as_ref()
+            .map(|base| base.proposal_input(withdrawn))
+    )
+    .to_string()
 }
 
 /// Resolves `proposal` into the launch an approval of `state` starts: a new
 /// graph with its fixed budget, or the expanded next revision of the
 /// captured base, whose added nodes spend from the budgets fixed when it
-/// launched.
+/// launched. An expansion that uses a `withdrawn` node fails here, as its
+/// approval would.
 fn resolve_launch(
     state: &GraphProposalState,
     proposal: &ag_protocol::GraphProposal,
+    withdrawn: &BTreeSet<String>,
 ) -> Result<StartExecutionGraphRequest, String> {
     let graph_id = state.base.as_ref().map_or_else(
         || format!("proposal:{}:{}", state.input.id, state.version.number),
@@ -685,10 +717,16 @@ fn resolve_launch(
         session_id: &state.input.session_id,
     };
     let (graph, provider_call_limits) = match &state.base {
-        Some(base) => (
-            resolution.resolve_expansion(base, proposal)?,
-            BTreeMap::new(),
-        ),
+        Some(base) => {
+            let expanded = resolution.resolve_expansion(base, proposal)?;
+            ExecutionGraph::refuse_withdrawn_references(
+                &expanded.nodes[base.nodes.len()..],
+                withdrawn,
+            )
+            .map_err(|error| error.to_string())?;
+
+            (expanded, BTreeMap::new())
+        }
         None => (
             resolution.resolve(proposal)?,
             BTreeMap::from([(format!("{graph_id}:calls"), state.limits.provider_calls)]),

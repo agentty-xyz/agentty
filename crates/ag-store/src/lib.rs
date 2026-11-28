@@ -32,7 +32,7 @@ pub(crate) use error::DbResultExt;
 pub use execution_graph::{
     GRAPH_NODE_ACTIVITY_OPERATION_KIND, GraphEvidence, GraphExecutionRecord, GraphNodeHistory,
     GraphOutputReplyRecord, GraphProposalReplyRecord, GraphProposalRepository, GraphRepository,
-    StoredGraphEvidence, StoredGraphResult,
+    StoredGraphEvidence, StoredGraphResult, WithdrawnGraphNodes,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use execution_graph::{MockGraphProposalRepository, MockGraphRepository};

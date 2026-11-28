@@ -187,9 +187,10 @@ ordinary session work, merges, and focused-review readers.
 `ExecutionGraph::expand` keeps every existing node unchanged; appended nodes may depend
 on existing ones, may be children of existing top-level nodes, and pass the usual
 validation. The change is checked against the expected current revision and is
-idempotent by its expansion ID. Canceled and completed graphs are refused, and appended
-nodes must spend from the graph's existing budgets, so an expansion never adds provider
-calls.
+idempotent by its expansion ID. Canceled and completed graphs are refused, appended
+nodes can neither depend on nor be children of a
+[withdrawn](#lifecycle-and-explicit-recovery) node, and they must spend from the graph's
+existing budgets, so an expansion never adds provider calls.
 
 Because no node changes, work addressed to an earlier revision that only expansions
 followed continues under the current one: admission, settlement, acceptance,
@@ -226,12 +227,43 @@ review checkpoints.
 `SessionService::get_execution_graph` returns node progress, unsatisfied gates, exact
 outputs, clarification questions, execution history, failures, and whether dispatch
 needs an explicit resume or a budget is exhausted. A graph completes only when every
-node has settled successfully without questions; this does not accept outputs or
-complete tasks.
+node has settled successfully without questions or was withdrawn; this does not accept
+outputs or complete tasks.
 
 `cancel_execution_graph` closes durable admission before signaling workers and is
 terminal for that graph, including nodes not yet started. Workers keep their resources
 through cleanup, and late responses or acceptances cannot advance a canceled graph.
+
+`withdraw_execution_graph_node` takes a node that never started out of a live graph,
+together with every unstarted node that depends on it, since none of them could run any
+more. A parent and its children are one deliverable, so withdrawing a parent also takes
+its children, and everything that depends on them. A child takes only its own
+dependents; when its parent depends on it, those include the parent, and through it the
+other children. `ExecutionGraph::withdrawal_closure` defines this order, which the store
+records and the inspector previews. Like cancellation, the withdrawal is recorded beside
+the snapshots, so no revision changes and lineage and pinned inputs stay exact. It
+shares the claim's writer lock, so a node is either claimed or withdrawn, and a started
+node, child, or dependent refuses the whole withdrawal with a reason naming it and the
+nodes that link it to the request. Each action ID is recorded once across all graphs;
+canceled, completed, and focused-review graphs refuse it, and executions cannot be
+linked to a withdrawn node. Progress reports each withdrawn node as `Withdrawn`, with
+who withdrew it and the node the withdrawal named, and its driver is woken to complete
+the graph once nothing else remains. An output that only withdrawn nodes waited for no
+longer awaits approval, and the session chat says so.
+
+Expansion proposals see withdrawn nodes marked as such in their generation input, and a
+preview whose new nodes depend on or are children of a withdrawn node fails before it
+can be approved, with the check approval applies.
+
+`cancel_execution_graph_node` stops the exact running or queued task execution of one
+node while the rest of its graph keeps running. It checks that the execution still runs,
+flags its operation as canceled, and interrupts its turn, so the worker settles it as
+canceled through the ordinary cleanup path and releases its leases; its dependents then
+wait on a failed prerequisite until a retry. A turn stopped after its effects applied
+leaves them in the worktree. A parent's children are ordinary nodes, so cancelling the
+parent leaves them running. Fresh utility nodes stop only with their graph. Neither
+method asks for confirmation; callers own it, as the terminal inspector does, and remote
+control does not serve them.
 
 `continue_execution_graph_node` records a retry, complete clarification answers, or a
 free-form reply to a settled task turn against the current revision and exact source

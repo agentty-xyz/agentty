@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT node_id, actor, requested_node_id FROM execution_graph_node_withdrawal WHERE execution_graph_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "node_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "execution_graph_node_withdrawal",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "name": "actor",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "execution_graph_node_withdrawal",
+            "name": "actor"
+          }
+        }
+      },
+      {
+        "name": "requested_node_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "execution_graph_node_withdrawal",
+            "name": "requested_node_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "60b7680c49472a6640f75ead677cf2b31f3b0220f489cad0afe1b910a2ddf159"
+}

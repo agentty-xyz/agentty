@@ -44,6 +44,9 @@ mod boundary;
 #[path = "execution_graph_lifecycle_test.rs"]
 mod lifecycle;
 
+#[path = "execution_graph_control_test.rs"]
+mod control;
+
 #[tokio::test]
 async fn graph_launch_rejects_missing_budgets_and_unsupported_profiles_before_persistence() {
     // Arrange

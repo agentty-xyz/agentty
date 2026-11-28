@@ -93,7 +93,11 @@ impl SqliteGraphRepository {
             .iter()
             .find(|node| node.id == node_id)
             .ok_or_else(|| Self::invalid("Dispatch node does not exist"))?;
-        if Self::cancelled(&mut transaction, graph_id).await? {
+        // A withdrawal holds the same writer lock, so it either precedes this
+        // claim and blocks it or finds the execution this claim creates.
+        if Self::cancelled(&mut transaction, graph_id).await?
+            || Self::is_withdrawn(&mut transaction, graph_id, node_id).await?
+        {
             return Ok(GraphAdmission::Blocked);
         }
         let previous = Self::node_execution(&mut transaction, &graph, node_id).await?;

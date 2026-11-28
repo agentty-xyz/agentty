@@ -253,6 +253,12 @@ impl App {
             SessionMutation::CancelExecutionGraph { request } => {
                 self.cancel_api_execution_graph(request).await
             }
+            SessionMutation::WithdrawExecutionGraphNode { request } => {
+                self.withdraw_api_execution_graph_node(request).await
+            }
+            SessionMutation::CancelExecutionGraphNode { request } => {
+                self.cancel_api_execution_graph_node(*request).await
+            }
             SessionMutation::ResumeExecutionGraph { request } => {
                 self.resume_api_execution_graph(request).await
             }
@@ -281,14 +287,7 @@ impl App {
             SessionMutation::AcceptAgentPlan {
                 request,
                 session_id,
-            } => self
-                .services
-                .db()
-                .tasks()
-                .accept_agent_plan(&session_id, &request)
-                .await
-                .map(|_| ())
-                .map_err(|error| SessionError::Operation(error.to_string())),
+            } => self.accept_api_agent_plan(&session_id, &request).await,
             SessionMutation::Prompt {
                 session_id,
                 intent,

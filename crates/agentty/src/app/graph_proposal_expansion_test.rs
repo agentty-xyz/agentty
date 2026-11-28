@@ -13,8 +13,9 @@ use ag_protocol::{
 };
 use ag_session::test_support::{graph_proposal, graph_proposal_state};
 use ag_session::{
-    ExecutionGraph, ExecutionGraphStatus, GenerateGraphProposalRequest, GraphExecutionRef,
-    GraphNodeStatus, GraphProposalState, GraphProposalVersionOutcome, StartExecutionGraphRequest,
+    ExecutionGraph, ExecutionGraphStatus, GenerateGraphProposalRequest, GraphControlRequest,
+    GraphExecutionRef, GraphNodeStatus, GraphProposalState, GraphProposalVersionOutcome,
+    StartExecutionGraphRequest, WithdrawGraphNodeRequest,
 };
 use ag_worker::test_support::{AppServerTurnResponse, MockAppServerClient};
 use ag_worker::{GraphAdmission, GraphEnvLocation, RunState};
@@ -80,6 +81,125 @@ async fn expansion_proposals_append_nodes_and_run_them_in_the_same_graph() {
     assert_paused_graph_resumes_for_added_nodes(&mut app, &stored).await;
     app.services.stop_graph_drivers(None);
     app.services.wait_for_cleanup_tasks(None).await;
+}
+
+#[tokio::test]
+async fn expansion_previews_mark_withdrawn_nodes_and_fail_when_they_use_one() {
+    // Arrange: the base graph's `gated` is withdrawn while `kept` still
+    // waits, so the graph can still gain nodes.
+    let clients =
+        test_app_clients().with_app_server_client_override(Arc::new(withdrawal_provider()));
+    let (mut app, _directory) = new_test_app_with_clients(clients).await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let service = app.session_service();
+    app.drive_session_request(
+        service.generate_graph_proposal(graph_proposal_state("base", "sess").input),
+    )
+    .await
+    .expect("generate base");
+    proposal(&app, "base").await;
+    app.drive_session_request(service.approve_graph_proposal("base", 1))
+        .await
+        .expect("approve base");
+    let graph_id = "proposal:base:1";
+    wait_for_node(&app, graph_id, "inspect", GraphNodeStatus::Succeeded).await;
+    app.drive_session_request(
+        service.withdraw_execution_graph_node(WithdrawGraphNodeRequest {
+            action_id: "withdraw-gated".into(),
+            actor: "user".into(),
+            graph: GraphControlRequest {
+                graph_id: graph_id.into(),
+                revision: NonZeroU64::MIN,
+            },
+            node_id: "gated".into(),
+        }),
+    )
+    .await
+    .expect("withdraw gated");
+
+    // Act: the provider answers with a node that waits for `gated`.
+    let input = GenerateGraphProposalRequest::from_text(
+        "replace".into(),
+        "sess".into(),
+        "Replace the gated step".into(),
+    );
+    app.drive_session_request(service.generate_graph_proposal(input))
+        .await
+        .expect("generate replacement");
+    let replacement = proposal(&app, "replace").await;
+
+    // Assert: the preview fails before anyone can approve it.
+    assert!(matches!(
+        &replacement.version.outcome,
+        GraphProposalVersionOutcome::Failed(error)
+            if error.contains("depends on withdrawn node `gated`")
+    ));
+    app.services.stop_graph_drivers(None);
+    app.services.wait_for_cleanup_tasks(None).await;
+}
+
+/// Answers the base generation with `inspect` and two nodes that wait for
+/// acceptance of its output, and the expansion, which must see `gated`
+/// marked withdrawn, with a node that still waits for `gated`.
+fn withdrawal_provider() -> MockAppServerClient {
+    let mut provider = MockAppServerClient::new();
+    provider.expect_run_isolated_turn().returning(|request, _| {
+        let answer = match request.request_kind {
+            AgentRequestKind::GraphProposal => {
+                let mut proposal = graph_proposal();
+                proposal.nodes[0].agent_id = "planner".into();
+                let waiting = |id: &str, on: &str, gate| {
+                    let mut node = proposal.nodes[0].clone();
+                    node.id = id.into();
+                    node.dependencies.push(GraphProposalDependency {
+                        gate,
+                        node_id: on.into(),
+                    });
+
+                    node
+                };
+                let accepted = || GraphProposalGate::ResultAccepted {
+                    output_name: "report".into(),
+                };
+                if request
+                    .prompt
+                    .contains("or null for a new graph (JSON data): null")
+                {
+                    let (gated, kept) = (
+                        waiting("gated", "inspect", accepted()),
+                        waiting("kept", "inspect", accepted()),
+                    );
+                    proposal.nodes.extend([gated, kept]);
+                } else {
+                    assert!(request.prompt.contains(r#""withdrawn":true"#));
+                    proposal.nodes = vec![waiting(
+                        "replacement",
+                        "gated",
+                        GraphProposalGate::ExecutionSucceeded {},
+                    )];
+                }
+                let outcome = GraphProposalOutcome::Proposal { proposal };
+
+                serde_json::json!(GraphProposalResponse { outcome }).to_string()
+            }
+            _ => r#"{"answer":"Graph node finished"}"#.into(),
+        };
+
+        Box::pin(async move {
+            Ok(AppServerTurnResponse {
+                assistant_message: answer,
+                context_reset: false,
+                pid: None,
+                provider_conversation_id: None,
+                usage: ag_contracts::TurnUsage::default(),
+            })
+        })
+    });
+    provider
+        .expect_shutdown_session()
+        .returning(|_| Box::pin(async {}));
+
+    provider
 }
 
 /// Approving nodes for a graph whose driver stopped resumes it, so the added

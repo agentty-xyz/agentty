@@ -210,6 +210,140 @@ printf '{{"type":"result","subtype":"success","result":"{{\\"answer\\":\\"\\",\\
     install_claude_stub(env, &script)
 }
 
+/// Seeds a restored graph whose `plan` finished: `extra` and its children
+/// `extra-tests` and `extra-docs` wait for the user to accept `plan`'s
+/// output, and `extra-check` needs `extra`, so none of them started.
+async fn seed_withdrawable_graph(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let definition = AgentDefinition::bundled("planner").ok_or("Bundled planner missing")?;
+    let agent = AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeHaiku55);
+    let mut extra = reader_node(agent, &definition, "extra");
+    extra.dependencies.push(GraphDependency {
+        node_id: "plan".into(),
+        gate: GraphCompletionGate::ResultAccepted {
+            output_name: "response".into(),
+        },
+    });
+    // Children are ordinary nodes, so each waits for the same acceptance.
+    let child = |id: &str| {
+        let mut child = reader_node(agent, &definition, id);
+        child.parent_id = Some("extra".into());
+        child.dependencies.clone_from(&extra.dependencies);
+
+        child
+    };
+    let (tests, docs) = (child("extra-tests"), child("extra-docs"));
+    let mut check = reader_node(agent, &definition, "extra-check");
+    check.dependencies.push(GraphDependency {
+        node_id: "extra".into(),
+        gate: GraphCompletionGate::ExecutionSucceeded,
+    });
+    let graph = ExecutionGraph {
+        id: "withdraw-extra".into(),
+        nodes: vec![
+            reader_node(agent, &definition, "plan"),
+            extra,
+            tests,
+            docs,
+            check,
+        ],
+        revision: NonZeroU64::MIN,
+        session_id: SESSION.into(),
+    };
+    launch_restored(&database, &graph).await?;
+    let (dispatch, operation_id) = claim_running(env, &database, &graph, "plan", 0).await?;
+    database
+        .operations()
+        .mark_session_operation_done(&operation_id)
+        .await?;
+    let plan = serde_json::json!({
+        "answer": "Plan ready.",
+        "questions": [],
+        "review_comment_outcomes": []
+    });
+    database
+        .graph_dispatch()
+        .finish(&dispatch, &plan.to_string())
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds a restored graph of two independent readers and `after-alpha`,
+/// which needs `alpha`, waiting for an explicit resume. Each provider stub
+/// turn marks its start in `markers`; `alpha`'s then runs until it is
+/// stopped, and `beta`'s waits for `release` before asking in chat whether
+/// it finished.
+async fn seed_cancellable_readers_graph(
+    env: &BuilderEnv,
+    markers: &std::path::Path,
+    release: &str,
+) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let definition = AgentDefinition::bundled("planner").ok_or("Bundled planner missing")?;
+    let agent = AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeHaiku55);
+    let mut after = reader_node(agent, &definition, "after-alpha");
+    after.dependencies.push(GraphDependency {
+        node_id: "alpha".into(),
+        gate: GraphCompletionGate::ExecutionSucceeded,
+    });
+    let graph = ExecutionGraph {
+        id: "cancel-alpha".into(),
+        nodes: vec![
+            reader_node(agent, &definition, "alpha"),
+            reader_node(agent, &definition, "beta"),
+            after,
+        ],
+        revision: NonZeroU64::MIN,
+        session_id: SESSION.into(),
+    };
+    database
+        .graphs()
+        .launch_graph(&graph, &BTreeMap::from([("calls".into(), 3)]))
+        .await?;
+    let markers = markers.to_str().ok_or("UTF-8 marker path")?;
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = "update" ]; then exit 0; fi
+if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
+IFS= read -r prompt
+case "$prompt" in
+  *'Inspect alpha'*)
+    touch "{markers}/alpha"
+    while [ -d "{markers}" ]; do sleep 0.05; done
+    exit 1 ;;
+esac
+touch "{markers}/beta"
+{release}
+printf '%s\n' '{{"type":"system","subtype":"init"}}'
+printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"\",\"questions\":[{{\"text\":\"Did beta finish?\",\"options\":[\"Yes\",\"No\"]}}]}}","usage":{{"input_tokens":5,"output_tokens":9}}}}'
+"#
+    );
+
+    install_claude_stub(env, &script)
+}
+
+/// Waits until both readers of [`seed_cancellable_readers_graph`] are inside
+/// their turns, which their operations reach only once they run.
+fn wait_for_running_readers(markers: std::path::PathBuf) -> Step {
+    Step::eventually(
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        move |frame| {
+            if markers.join("alpha").is_file() && markers.join("beta").is_file() {
+                return Ok(());
+            }
+
+            // Retries on the next poll; on timeout the failure names the wait.
+            assertion::match_text_in_region(
+                frame,
+                "both readers started",
+                &Region::full(frame.cols(), frame.rows()),
+            )
+        },
+    )
+}
+
 /// Seeds the Claude session whose `wt/graph-ui` worktree graph turns run in.
 async fn seed_claude_worktree_session(
     env: &BuilderEnv,
@@ -886,6 +1020,163 @@ async fn added_provider_calls_let_an_exhausted_graph_continue() -> E2eResult {
             },
         )
         .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdrawn_parent_takes_its_children_and_the_graph_completes_without_them() -> E2eResult {
+    // Arrange
+    FeatureTest::new("withdrawn_graph_node")
+        .with_git()
+        .with_terminal_size(120, 30)
+        .setup(|env| Box::pin(seed_withdrawable_graph(env)))
+        .run(
+            |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("withdraw-extra", 5000)
+                    .wait_for_text("s resume graph", 5000)
+                    .press_key("s")
+                    .wait_for_text("Action admitted", 5000)
+                    .press_key("j")
+                    .wait_for_text("d withdraw node", 5000)
+                    .press_key("d")
+                    .wait_for_text("Withdraw extra; its children extra-tests, extra-docs", 5000)
+                    .capture_labeled("confirm", "A withdrawal that takes more asks first")
+                    .press_key("Enter")
+                    .wait_for_text(
+                        "Withdrew extra; its children extra-tests, extra-docs; the nodes that \
+                         could no longer run: extra-check.",
+                        5000,
+                    )
+                    .wait_for_text("Completed", 5000)
+                    .capture_labeled(
+                        "withdrawn",
+                        "The graph completes without its withdrawn nodes",
+                    )
+                    .press_key("j")
+                    .wait_for_text("Withdrawn by user along with extra", 5000)
+                    .capture_labeled("child", "A child names the parent it went with")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert: nothing went before the confirmation.
+                    let confirm = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(confirm.cols(), confirm.rows());
+                    for expected in ["extra: Pending", "Graph input"] {
+                        assertion::assert_text_in_region(&confirm, expected, &full);
+                    }
+                    let withdrawn = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(withdrawn.cols(), withdrawn.rows());
+                    for expected in [
+                        "plan: Succeeded",
+                        "extra: Withdrawn",
+                        "extra-tests: Withdrawn",
+                        "extra-docs: Withdrawn",
+                        "extra-check: Withdrawn",
+                        "Withdrawn by user",
+                        "Completed",
+                    ] {
+                        assertion::assert_text_in_region(&withdrawn, expected, &full);
+                    }
+                    assertion::assert_not_visible(&withdrawn, "Blocked:");
+                    assertion::assert_not_visible(&withdrawn, "d withdraw node");
+                    assertion::assert_not_visible(&withdrawn, "x cancel graph");
+                    let child = common::frame_from_capture(&report.captures[2]);
+                    let full = Region::full(child.cols(), child.rows());
+                    for expected in ["Status: Withdrawn | Attempts: 0", "Parent: extra"] {
+                        assertion::assert_text_in_region(&child, expected, &full);
+                    }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_graph_node_stops_while_its_sibling_keeps_running() -> E2eResult {
+    // Arrange
+    // Outlives the scenario, so the stubs' marker directory stays until the
+    // end of the test.
+    let markers = tempfile::tempdir()?;
+    let marker_path = markers.path().to_path_buf();
+    let ready_markers = marker_path.clone();
+    let beta = ReleaseGate::new()?;
+    let hold_beta = beta.shell_wait();
+    FeatureTest::new("cancelled_graph_node")
+        .with_git()
+        .with_terminal_size(120, 30)
+        .setup(move |env| {
+            Box::pin(
+                async move { seed_cancellable_readers_graph(env, &marker_path, &hold_beta).await },
+            )
+        })
+        .run(
+            move |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("cancel-alpha", 5000)
+                    .wait_for_text("s resume graph", 5000)
+                    .press_key("s")
+                    .wait_for_text("Action admitted", 5000)
+                    .step(wait_for_running_readers(ready_markers.clone()))
+                    .press_key("r")
+                    .wait_for_text("beta: Running", 5000)
+                    .wait_for_text("c cancel node", 5000)
+                    .press_key("c")
+                    .wait_for_text("stop running node alpha", 5000)
+                    .capture_labeled("confirm", "Cancelling a running node asks first")
+                    .write_text("cancel")
+                    .press_key("Enter")
+                    .wait_for_text(
+                        "Stopping node alpha; the rest of the graph keeps running",
+                        5000,
+                    )
+                    .compose(&beta.release())
+                    .press_key("q")
+                    .wait_for_text("Did beta finish?", 15000)
+                    .compose(&close_graph_question())
+                    .press_key("w")
+                    .wait_for_text("alpha: Cancelled", 5000)
+                    .press_key("j")
+                    .press_key("j")
+                    .wait_for_text("Blocked: alpha: successful execution", 5000)
+                    .capture_labeled("settled", "The sibling finished and the dependent waits")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let confirm = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(confirm.cols(), confirm.rows());
+                    for expected in ["alpha: Running", "beta: Running", "Graph input"] {
+                        assertion::assert_text_in_region(&confirm, expected, &full);
+                    }
+                    let settled = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(settled.cols(), settled.rows());
+                    for expected in [
+                        "alpha: Cancelled",
+                        "beta: AwaitingAnswers",
+                        "after-alpha: Pending",
+                        "Failed",
+                    ] {
+                        assertion::assert_text_in_region(&settled, expected, &full);
+                    }
+                })
+            },
+        )
+        .await?;
+    drop(markers);
 
     Ok(())
 }

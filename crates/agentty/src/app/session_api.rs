@@ -134,6 +134,20 @@ impl SessionBackend for SessionRuntimeHandle {
         SessionRuntimeHandle::cancel_execution_graph(self, request).await
     }
 
+    async fn withdraw_execution_graph_node(
+        &self,
+        request: ag_session::WithdrawGraphNodeRequest,
+    ) -> Result<(), ApiSessionError> {
+        SessionRuntimeHandle::withdraw_execution_graph_node(self, request).await
+    }
+
+    async fn cancel_execution_graph_node(
+        &self,
+        request: ag_session::CancelGraphNodeRequest,
+    ) -> Result<(), ApiSessionError> {
+        SessionRuntimeHandle::cancel_execution_graph_node(self, request).await
+    }
+
     async fn resume_execution_graph(
         &self,
         request: ag_session::ResumeExecutionGraphRequest,
@@ -1605,6 +1619,21 @@ impl App {
             .sessions()
             .update_session_focused_review(session_id, None, None, None)
             .await
+            .map_err(|error| ApiSessionError::Operation(error.to_string()))
+    }
+
+    /// Accepts one exact standalone Planner version without dispatching work.
+    pub(super) async fn accept_api_agent_plan(
+        &self,
+        session_id: &SessionId,
+        request: &ag_session::AcceptTaskPlanRequest,
+    ) -> Result<(), ApiSessionError> {
+        self.services
+            .db()
+            .tasks()
+            .accept_agent_plan(session_id, request)
+            .await
+            .map(|_| ())
             .map_err(|error| ApiSessionError::Operation(error.to_string()))
     }
 

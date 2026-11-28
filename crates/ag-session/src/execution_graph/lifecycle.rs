@@ -60,6 +60,74 @@ pub struct ExpandExecutionGraphRequest {
     pub nodes: Vec<super::GraphNode>,
 }
 
+/// Withdraws a node that never started, together with every unstarted node
+/// that depends on it, since none of them could run any more. A parent takes
+/// its children too, since they are one deliverable. A child takes only its
+/// own dependents and leaves its parent, unless the parent depends on it: the
+/// parent then goes as a dependent, and its other children with it. Like
+/// cancellation, a withdrawal is recorded beside the
+/// graph and changes no revision, so lineage and pinned inputs stay exact. A
+/// withdrawn node is never dispatched and no longer keeps its graph from
+/// completing.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithdrawGraphNodeRequest {
+    /// Idempotency identity: redelivering the same withdrawal records it
+    /// once, and reusing it for a different one is rejected.
+    pub action_id: String,
+    /// Who or what asked for the withdrawal, such as `user`; progress shows
+    /// it on every node the withdrawal took.
+    pub actor: String,
+    /// Graph to withdraw from, at the revision the action was chosen from.
+    pub graph: GraphControlRequest,
+    /// Node to withdraw; it must have no execution.
+    pub node_id: String,
+}
+
+/// Who withdrew a node, as its progress reports it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GraphNodeWithdrawal {
+    /// Who or what asked for the withdrawal, such as `user`.
+    pub actor: String,
+    /// The node the withdrawal named: this node, or the parent or
+    /// prerequisite it was withdrawn with.
+    pub requested_node_id: String,
+}
+
+/// One node a withdrawal takes, as
+/// [`super::ExecutionGraph::withdrawal_closure`] orders them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GraphWithdrawalStep {
+    /// How the node joins, or `None` for the node the withdrawal names.
+    pub link: Option<GraphWithdrawalLink>,
+    /// The node taken.
+    pub node_id: String,
+}
+
+/// The node through which another node joins a withdrawal.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GraphWithdrawalLink {
+    /// Whether the node goes as a child of `via`, rather than as a node that
+    /// depends on it.
+    pub is_child: bool,
+    /// The node it goes with.
+    pub via: String,
+}
+
+/// Cancels one running or queued node of a graph that keeps running. The
+/// node's execution ends as canceled through its operation, as cancelling
+/// the whole graph would end it; its dependents then wait on a failed
+/// prerequisite, and an explicit retry may run it again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CancelGraphNodeRequest {
+    /// Exact execution to cancel, the node's latest; a request chosen before
+    /// a retry never cancels the retry.
+    pub execution: GraphExecutionRef,
+    /// Graph of the node, at the revision the action was chosen from.
+    pub graph: GraphControlRequest,
+    /// Node to cancel.
+    pub node_id: String,
+}
+
 /// An explicit action against the exact latest execution of a node.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ContinueGraphNodeRequest {
@@ -124,7 +192,8 @@ pub struct ExecutionGraphProgress {
     pub status: ExecutionGraphStatus,
 }
 
-/// Graph completion means every node settled without clarification.
+/// Graph completion means every node that was not withdrawn settled without
+/// clarification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExecutionGraphStatus {
     /// Dispatch is eligible or work is queued/running.
@@ -133,7 +202,8 @@ pub enum ExecutionGraphStatus {
     Blocked,
     /// No live driver; an explicit resume is required.
     Paused,
-    /// Every node settled successfully without pending questions.
+    /// Every node settled successfully without pending questions or was
+    /// withdrawn.
     Completed,
     /// At least one node requires an explicit retry.
     Failed,
@@ -144,7 +214,8 @@ pub enum ExecutionGraphStatus {
 /// One node's latest state plus immutable attempt/run history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphNodeProgress {
-    /// Exact unsatisfied requirements for pending work.
+    /// Exact unsatisfied requirements for pending work, or the withdrawal
+    /// that keeps a withdrawn node from ever dispatching.
     pub blocked: Vec<GraphBlockedReason>,
     /// Every admitted execution in order; retries append rather than replace.
     pub executions: Vec<GraphExecutionRef>,
@@ -177,9 +248,12 @@ pub enum GraphNodeStatus {
     Failed,
     /// This execution or its graph was canceled.
     Cancelled,
+    /// Withdrawn before it started, so it never runs; its blocked reasons
+    /// name who withdrew it.
+    Withdrawn,
 }
 
-/// Stable reasons why a pending node cannot currently dispatch.
+/// Stable reasons why a node cannot currently dispatch.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GraphBlockedReason {
     /// A declared predecessor gate has not been satisfied.
@@ -197,4 +271,6 @@ pub enum GraphBlockedReason {
     BudgetExhausted(String),
     /// Explicit resume is required after the driver stops or restarts.
     ResumeRequired,
+    /// The node was withdrawn and never dispatches.
+    Withdrawn(GraphNodeWithdrawal),
 }

@@ -3,9 +3,9 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ag_session::{
-    ContinueGraphNodeRequest, ExecutionGraph, ExecutionGraphProgress, ExtendGraphBudgetRequest,
-    GraphControlRequest, GraphNode, GraphNodeContinuation, GraphProposalState,
-    ResumeExecutionGraphRequest,
+    CancelGraphNodeRequest, ContinueGraphNodeRequest, ExecutionGraph, ExecutionGraphProgress,
+    ExtendGraphBudgetRequest, GraphControlRequest, GraphNode, GraphNodeContinuation,
+    GraphProposalState, ResumeExecutionGraphRequest, WithdrawGraphNodeRequest,
 };
 use uuid::Uuid;
 
@@ -199,6 +199,12 @@ impl App {
         match editor.kind {
             GraphEditKind::Cancel if text == "cancel" => Ok(GraphViewAction::Cancel),
             GraphEditKind::Cancel => Err("Type cancel to confirm graph cancellation".into()),
+            GraphEditKind::Withdraw => Ok(GraphViewAction::Withdraw),
+            GraphEditKind::CancelNode if text == "cancel" => Ok(GraphViewAction::CancelNode),
+            GraphEditKind::CancelNode => Err(format!(
+                "Type cancel to confirm stopping node {}",
+                view.node().map_or_default(|node| node.node_id.as_str())
+            )),
             GraphEditKind::ExtendBudget => text
                 .parse::<usize>()
                 .map_err(|_| GraphViewAction::budget_range_error())
@@ -215,13 +221,22 @@ pub(crate) const GRAPH_CHANGED: &str =
 /// Refusal of an action its target does not take.
 pub(crate) const ACTION_UNAVAILABLE: &str = "Action unavailable for this snapshot";
 
+/// Who the terminal records as withdrawing a node.
+const USER_ACTOR: &str = "user";
+
 pub(crate) enum GraphViewAction {
     Accept,
     Cancel,
+    /// Cancels the selected node's running execution after its typed
+    /// confirmation.
+    CancelNode,
     Continue(GraphNodeContinuation),
     /// Adds this many provider calls to the exhausted budget.
     ExtendBudget(usize),
     Resume,
+    /// Withdraws the selected node, which never started, with its unstarted
+    /// dependents.
+    Withdraw,
 }
 
 impl GraphViewAction {
@@ -266,6 +281,32 @@ impl GraphViewAction {
             }
             Self::Cancel if target.can_cancel() => {
                 SessionMutation::CancelExecutionGraph { request: control }
+            }
+            Self::Withdraw
+                if let Some(node) = target.node_progress().filter(|_| target.can_withdraw()) =>
+            {
+                SessionMutation::WithdrawExecutionGraphNode {
+                    request: WithdrawGraphNodeRequest {
+                        action_id: Uuid::new_v4().to_string(),
+                        actor: USER_ACTOR.to_string(),
+                        graph: control,
+                        node_id: node.node_id.clone(),
+                    },
+                }
+            }
+            Self::CancelNode
+                if let Some((node, execution)) = target
+                    .node_progress()
+                    .filter(|_| target.can_cancel_node())
+                    .and_then(|node| Some((node, node.executions.last()?))) =>
+            {
+                SessionMutation::CancelExecutionGraphNode {
+                    request: Box::new(CancelGraphNodeRequest {
+                        execution: execution.clone(),
+                        graph: control,
+                        node_id: node.node_id.clone(),
+                    }),
+                }
             }
             Self::Resume if target.can_resume() => SessionMutation::ResumeExecutionGraph {
                 request: ResumeExecutionGraphRequest { graph: control },

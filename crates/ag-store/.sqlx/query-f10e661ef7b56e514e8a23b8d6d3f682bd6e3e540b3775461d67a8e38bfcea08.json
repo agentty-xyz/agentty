@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT execution_graph_id, node_id, actor, requested_node_id FROM execution_graph_node_withdrawal WHERE action_id = ? ORDER BY rowid",
+  "describe": {
+    "columns": [
+      {
+        "name": "execution_graph_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "execution_graph_node_withdrawal",
+            "name": "execution_graph_id"
+          }
+        }
+      },
+      {
+        "name": "node_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "execution_graph_node_withdrawal",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "name": "actor",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "execution_graph_node_withdrawal",
+            "name": "actor"
+          }
+        }
+      },
+      {
+        "name": "requested_node_id",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "execution_graph_node_withdrawal",
+            "name": "requested_node_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f10e661ef7b56e514e8a23b8d6d3f682bd6e3e540b3775461d67a8e38bfcea08"
+}

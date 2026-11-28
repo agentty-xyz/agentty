@@ -237,6 +237,7 @@ impl NodeStatus {
             Self::Live(GraphNodeStatus::Succeeded) => "Done",
             Self::Live(GraphNodeStatus::Failed) => "Failed",
             Self::Live(GraphNodeStatus::Cancelled) => "Canceled",
+            Self::Live(GraphNodeStatus::Withdrawn) => "Withdrawn",
         }
     }
 }
@@ -331,6 +332,8 @@ impl ChildrenProgress {
                     })
                     .map_or(GraphNodeStatus::Pending, |state| state.status)
             })
+            // A withdrawn child is no longer part of the deliverable.
+            .filter(|status| *status != GraphNodeStatus::Withdrawn)
             .collect::<Vec<_>>();
         if statuses.is_empty() {
             return None;
@@ -452,10 +455,35 @@ pub(crate) fn graph_summary(
         .iter()
         .filter(|state| state.status == GraphNodeStatus::Succeeded)
         .count();
+    summary.total = summary
+        .total
+        .saturating_sub(withdrawn_count(Some(progress)));
     summary.label = graph_status_label(progress.status).to_string();
     summary.status = Some(progress.status);
 
     summary
+}
+
+/// Nodes `progress` reports withdrawn, which progress counters leave out:
+/// they never run, so they are neither done nor still to do.
+pub(crate) fn withdrawn_count(progress: Option<&ExecutionGraphProgress>) -> usize {
+    progress.map_or(0, |progress| {
+        progress
+            .nodes
+            .iter()
+            .filter(|state| state.status == GraphNodeStatus::Withdrawn)
+            .count()
+    })
+}
+
+/// Tells the user that `node_id`'s output no longer awaits approval because
+/// the work waiting for it was withdrawn, so a chat reply reaches the
+/// session as usual.
+pub(crate) fn withdrawn_approval_notice(node_id: &str) -> String {
+    format!(
+        "`{node_id}` no longer awaits your approval: the work waiting for its output was \
+         withdrawn, so chat replies now go to the session."
+    )
 }
 
 /// Returns the resolved nodes of a proposal that is not cancelled, or none.

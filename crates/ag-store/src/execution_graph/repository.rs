@@ -31,6 +31,32 @@ pub trait GraphRepository: Send + Sync {
     /// active workers still own cleanup and resource release.
     async fn cancel(&self, request: &ag_session::GraphControlRequest) -> Result<(), DbError>;
 
+    /// Withdraws a node with no execution, together with its children when
+    /// it is a parent and every node that depends on any withdrawn node, in
+    /// the writer transaction a claim also takes, so a node is either claimed
+    /// or withdrawn. No revision changes. A redelivered action returns the
+    /// nodes it took with `is_recorded` false. Rejects stale, canceled, or
+    /// completed graphs, unknown or withdrawn nodes, a started node, child,
+    /// or dependent (named in the reason with the nodes that link it), and an
+    /// identity reused for another withdrawal.
+    async fn withdraw_node(
+        &self,
+        request: &ag_session::WithdrawGraphNodeRequest,
+    ) -> Result<super::WithdrawnGraphNodes, DbError>;
+
+    /// Requests cancellation of the node's exact latest execution while it
+    /// is queued or running, through its operation's durable cancel flag;
+    /// its worker still owns cleanup and settles it as canceled. Returns the
+    /// flagged operation, whose running turn the host interrupts, or `None`
+    /// when cancellation was already requested while it still runs. Rejects
+    /// stale or canceled graphs, an execution that is not the node's latest
+    /// or no longer runs, and utility runs, which only graph cancellation
+    /// stops.
+    async fn cancel_node(
+        &self,
+        request: &ag_session::CancelGraphNodeRequest,
+    ) -> Result<Option<String>, DbError>;
+
     /// Records one explicit retry/answer against the latest execution. It is
     /// consumed by a later atomic claim, retaining the original exact inputs.
     async fn continue_node(
@@ -87,8 +113,9 @@ pub trait GraphRepository: Send + Sync {
     /// inputs stay valid, and work addressed to earlier revisions continues
     /// under the new one. Appended nodes spend from the existing budgets and
     /// never add credit. Returns `false` for an identical redelivery; rejects
-    /// a stale revision, canceled or completed graphs, invalid expanded
-    /// graphs, and an identity reused for a different expansion.
+    /// a stale revision, canceled or completed graphs, appended nodes that
+    /// depend on a withdrawn node, invalid expanded graphs, and an identity
+    /// reused for a different expansion.
     async fn expand_graph(
         &self,
         request: &ag_session::ExpandExecutionGraphRequest,
@@ -317,6 +344,20 @@ impl GraphRepository for SqliteGraphRepository {
 
     async fn cancel(&self, request: &ag_session::GraphControlRequest) -> Result<(), DbError> {
         self.cancel_graph(request).await
+    }
+
+    async fn withdraw_node(
+        &self,
+        request: &ag_session::WithdrawGraphNodeRequest,
+    ) -> Result<super::WithdrawnGraphNodes, DbError> {
+        self.record_withdrawal(request).await
+    }
+
+    async fn cancel_node(
+        &self,
+        request: &ag_session::CancelGraphNodeRequest,
+    ) -> Result<Option<String>, DbError> {
+        self.cancel_graph_node(request).await
     }
 
     async fn continue_node(

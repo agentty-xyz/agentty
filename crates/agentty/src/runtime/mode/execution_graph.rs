@@ -9,7 +9,9 @@ use crate::app::App;
 use crate::app::graph_view::GraphViewAction;
 use crate::domain::input::InputState;
 use crate::presentation::app_mode::AppMode;
-use crate::presentation::execution_graph::{GraphEditKind, GraphEditor, GraphView};
+use crate::presentation::execution_graph::{
+    GraphEditKind, GraphEditor, GraphView, withdrawal_notice,
+};
 use crate::runtime::EventResult;
 
 pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
@@ -44,6 +46,7 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
             };
         }
         GraphKeyAction::Submit(action) => {
+            let admitted = AdmittedAction::of(&action, &view);
             let result = app.apply_graph_view_action(&view, action).await;
             if let Err(error) = &result
                 && let Some(editor) = &mut view.editor
@@ -56,7 +59,7 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
                 let refresh = app.load_graph_view(&mut view).await;
                 view.notice = match (result, refresh) {
                     (Err(error), _) | (_, Err(error)) => error,
-                    _ => "Action admitted. Refresh to inspect progress.".into(),
+                    _ => admitted.notice(&view),
                 };
             }
         }
@@ -80,6 +83,42 @@ enum GraphKeyAction {
     Reconcile,
     Refresh,
     Submit(GraphViewAction),
+}
+
+/// An admitted action whose notice names the node it acted on.
+enum AdmittedAction {
+    /// The running node that was asked to stop.
+    CancelNode(String),
+    Other,
+    /// The node whose withdrawal may also have taken its dependents.
+    Withdraw(String),
+}
+
+impl AdmittedAction {
+    /// Captures the node `action` applies to in `view` before it runs.
+    fn of(action: &GraphViewAction, view: &GraphView) -> Self {
+        match (action, view.node()) {
+            (GraphViewAction::CancelNode, Some(node)) => Self::CancelNode(node.node_id.clone()),
+            (GraphViewAction::Withdraw, Some(node)) => Self::Withdraw(node.node_id.clone()),
+            _ => Self::Other,
+        }
+    }
+
+    /// What the inspector says once the action was admitted, read from the
+    /// refreshed `view`: every node a withdrawal took with it, or that the
+    /// rest of the graph keeps running while a node stops.
+    fn notice(&self, view: &GraphView) -> String {
+        match self {
+            Self::CancelNode(node_id) => format!(
+                "Stopping node {node_id}; the rest of the graph keeps running. Refresh to inspect \
+                 progress."
+            ),
+            Self::Other => "Action admitted. Refresh to inspect progress.".into(),
+            Self::Withdraw(node_id) => {
+                withdrawal_notice(view.graph(), view.progress.as_ref(), node_id)
+            }
+        }
+    }
 }
 
 /// Resolves navigation and editing without database or terminal access.
@@ -134,6 +173,23 @@ fn resolve_key(view: &mut GraphView, key: KeyEvent) -> GraphKeyAction {
         }
         KeyCode::Char('t') if view.can_retry() => {
             return GraphKeyAction::Submit(GraphViewAction::Continue(GraphNodeContinuation::Retry));
+        }
+        KeyCode::Char('d') if view.can_withdraw() => {
+            // A withdrawal that takes more than the node, or completes the
+            // graph, asks first; one pending node among others goes at once.
+            if view
+                .withdrawal_preview()
+                .is_some_and(|preview| preview.needs_confirmation())
+            {
+                open_editor(view, GraphEditKind::Withdraw);
+
+                return GraphKeyAction::None;
+            }
+
+            return GraphKeyAction::Submit(GraphViewAction::Withdraw);
+        }
+        KeyCode::Char('c') if view.can_cancel_node() => {
+            open_editor(view, GraphEditKind::CancelNode);
         }
         KeyCode::Char('e') if view.can_continue() => open_editor(view, GraphEditKind::Reply),
         KeyCode::Char('x') if view.can_cancel() => open_editor(view, GraphEditKind::Cancel),
