@@ -23,7 +23,7 @@ use tempfile::tempdir;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::super::super::post_turn::{PostTurnContext, apply_turn_result};
+use super::super::super::post_turn::{BranchEffects, PostTurnContext, apply_turn_result};
 use super::super::super::published_branch;
 use super::super::{ScheduledSessionCommand, SessionCommand, SessionWorkerContext, TurnMetadata};
 use crate::app::AppEvent;
@@ -268,6 +268,7 @@ pub(super) async fn apply_worker_turn_result(
         turn_metadata,
         turn_result,
         &crate::app::session::workflow::activity::TurnActivity::default(),
+        BranchEffects::Run,
     )
     .await
 }

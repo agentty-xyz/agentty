@@ -41,6 +41,17 @@ pub(super) enum TurnEffectPolicy {
     Task,
 }
 
+/// Whether a completed session turn's commit and publish effects run after
+/// its response is persisted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum BranchEffects {
+    /// Commit and publish the turn's changes.
+    Run,
+    /// Keep the response but leave its changes uncommitted, as when the
+    /// session's base branch moved during the turn.
+    Withheld,
+}
+
 /// Narrow dependency set used to apply a completed provider turn.
 ///
 /// This context intentionally excludes channel execution, filesystem diff
@@ -284,14 +295,21 @@ impl TurnPersistence<'_> {
 ///
 /// If canonical metadata persistence fails, the worker appends a recovery
 /// error, triggers `RefreshSessions`, and skips reducer projection emission.
+///
+/// [`BranchEffects::Withheld`] persists a successful response, including its
+/// questions, without auto-commit, review-comment replies, or auto-push.
 pub(super) async fn apply_turn_result(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
     turn_result: Result<TurnResult, AgentError>,
     activity: &super::activity::TurnActivity,
+    branch_effects: BranchEffects,
 ) -> Result<Status, SessionError> {
     match turn_result {
-        Ok(result) => apply_successful_turn_result(context, turn_metadata, result, activity).await,
+        Ok(result) => {
+            apply_successful_turn_result(context, turn_metadata, result, activity, branch_effects)
+                .await
+        }
         Err(AgentError::InterruptedByUser(message)) => {
             append_turn_summary(context, activity).await;
             append_turn_error(context, &message).await;
@@ -428,14 +446,15 @@ async fn append_turn_summary(context: &PostTurnContext, activity: &super::activi
     }
 }
 
-/// Persists the successful turn payload, emits the reducer projection, and
-/// runs the auto-commit workflow with the project's fast-model default before
-/// returning the next session status.
+/// Persists the successful turn payload, emits the reducer projection, and,
+/// unless `branch_effects` withholds them, runs the auto-commit workflow with
+/// the project's fast-model default before returning the next session status.
 async fn apply_successful_turn_result(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
     result: TurnResult,
     activity: &super::activity::TurnActivity,
+    branch_effects: BranchEffects,
 ) -> Result<Status, SessionError> {
     let TurnResult {
         assistant_message,
@@ -461,16 +480,18 @@ async fn apply_successful_turn_result(
         .await;
     }
     activity.clear_live(&context.app_event_tx, &context.session_id);
-    let review_comment_resolutions = if assistant_message.questions.is_empty() {
-        prepare_review_comment_resolutions(
-            context,
-            &turn_metadata.review_comment_thread_ids,
-            &assistant_message.review_comment_outcomes,
-        )
-        .await?
-    } else {
-        Vec::new()
-    };
+    // Review-comment replies cite the commit the withheld effects never make.
+    let review_comment_resolutions =
+        if assistant_message.questions.is_empty() && branch_effects == BranchEffects::Run {
+            prepare_review_comment_resolutions(
+                context,
+                &turn_metadata.review_comment_thread_ids,
+                &assistant_message.review_comment_outcomes,
+            )
+            .await?
+        } else {
+            Vec::new()
+        };
     let persistence = Span::child("turn.persist");
     let turn_applied_state = match (TurnPersistence {
         context,
@@ -506,14 +527,16 @@ async fn apply_successful_turn_result(
         session_id: context.session_id.clone(),
         turn_applied_state,
     });
-    apply_successful_turn_effects(
-        context,
-        turn_metadata,
-        &review_comment_resolutions,
-        target_status,
-        TurnEffectPolicy::Ordinary,
-    )
-    .await?;
+    if branch_effects == BranchEffects::Run {
+        apply_successful_turn_effects(
+            context,
+            turn_metadata,
+            &review_comment_resolutions,
+            target_status,
+            TurnEffectPolicy::Ordinary,
+        )
+        .await?;
+    }
 
     Ok(target_status)
 }

@@ -1,5 +1,5 @@
-//! Base branch snapshot tests covering capture, moved and deleted bases, and
-//! the sessions the check covers.
+//! Base branch snapshot tests covering capture, moved and deleted bases, the
+//! moved-base notice, and the sessions the check covers.
 
 use std::path::Path;
 
@@ -47,6 +47,41 @@ async fn harness_turns_that_move_or_delete_the_base_fail_before_publishing() {
     assert!(matches!(failed, Err(AgentError::Backend(message)) if message == "provider"));
     assert!(deleted.is_err());
     assert!(without_snapshot.is_ok());
+}
+
+#[tokio::test]
+async fn moved_bases_are_reported_with_how_to_restore_them() {
+    // Arrange
+    let db = session_database("origin/main").await;
+    // Capture, unchanged, then moved; no snapshot reads nothing.
+    let git_client = base_git(
+        "origin/main",
+        &[Some("base-1"), Some("base-1"), Some("moved")],
+    );
+    let scope = scope(&db, &git_client, "worker");
+    let snapshot = BaseBranchSnapshot::capture(&scope, AgentKind::Harness)
+        .await
+        .expect("capture")
+        .expect("base branch snapshot");
+
+    // Act
+    let unchanged = BaseBranchSnapshot::moved(Some(&snapshot), &scope).await;
+    let moved = BaseBranchSnapshot::moved(Some(&snapshot), &scope).await;
+    let without_snapshot = BaseBranchSnapshot::moved(None, &scope).await;
+    let notice = snapshot.moved_notice();
+
+    // Assert
+    assert_eq!(unchanged, None);
+    assert_eq!(moved, Some(&snapshot));
+    assert_eq!(without_snapshot, None);
+    assert!(
+        notice.contains("[Commit Warning] The base branch `origin/main` moved"),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("git branch --force origin/main base-1"),
+        "{notice}"
+    );
 }
 
 #[tokio::test]

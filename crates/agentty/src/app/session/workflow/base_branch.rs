@@ -5,9 +5,11 @@
 //! shared repository. Moving the base under the session would hide the
 //! session's changes from the review diff that Agentty commits, merges, and
 //! pushes from, so every Harness turn that is followed by commit or publish
-//! effects records the base before it runs and fails when it moved. It does
-//! not check where the worktree's `HEAD` points, as Agentty does not for
-//! agent CLIs either.
+//! effects records the base before it runs and withholds those effects when
+//! it moved. A session turn keeps its response, because the Harness keeps the
+//! turn in its own history either way; task, graph, and rebase-assist turns
+//! fail. It does not check where the worktree's `HEAD` points, as Agentty
+//! does not for agent CLIs either.
 
 use std::path::Path;
 
@@ -16,6 +18,7 @@ use ag_git::GitClient;
 
 use crate::app::session::SessionError;
 use crate::domain::agent::AgentKind;
+use crate::domain::transcript_notice::TranscriptNotice;
 use crate::infra::db::AppRepositories;
 
 /// The session and repository whose base branch a turn must leave in place.
@@ -84,33 +87,57 @@ impl BaseBranchSnapshot {
         scope: &BaseBranchScope<'_>,
         turn_result: Result<TurnResult, AgentError>,
     ) -> Result<TurnResult, AgentError> {
-        let Some(snapshot) = snapshot else {
-            return turn_result;
-        };
         let result = turn_result?;
-        let current = scope
-            .git_client
-            .ref_hash(scope.folder.to_path_buf(), snapshot.reference.clone())
-            .await
-            .ok();
-        if current.as_deref() != Some(snapshot.commit.as_str()) {
-            return Err(Self::moved_base(snapshot));
+        if let Some(moved) = Self::moved(snapshot, scope).await {
+            return Err(AgentError::Backend(format!(
+                "The base branch `{reference}` moved during this turn, so Agentty stopped before \
+                 committing or publishing the session. {restore} If you moved it yourself, send \
+                 the prompt again.",
+                reference = moved.reference,
+                restore = moved.restore_hint(),
+            )));
         }
 
         Ok(result)
     }
 
-    /// Returns the error of a turn that moved or deleted the base `snapshot`
-    /// recorded.
-    fn moved_base(snapshot: &Self) -> AgentError {
-        AgentError::Backend(format!(
-            "The base branch `{reference}` moved during this turn, so Agentty stopped before \
-             committing or publishing the session. If the session's commands moved it, restore it \
-             to `{commit}` in the repository, for example with `git branch --force {reference} \
-             {commit}` for a local branch; if you moved it yourself, send the prompt again.",
-            reference = snapshot.reference,
-            commit = snapshot.commit,
+    /// Returns `snapshot` when the base it recorded moved or no longer
+    /// resolves; `None` when it is unchanged or there is no snapshot.
+    pub(super) async fn moved<'a>(
+        snapshot: Option<&'a Self>,
+        scope: &BaseBranchScope<'_>,
+    ) -> Option<&'a Self> {
+        let snapshot = snapshot?;
+        let current = scope
+            .git_client
+            .ref_hash(scope.folder.to_path_buf(), snapshot.reference.clone())
+            .await
+            .ok();
+
+        (current.as_deref() != Some(snapshot.commit.as_str())).then_some(snapshot)
+    }
+
+    /// Returns the transcript notice for a completed session turn whose
+    /// response Agentty kept although the base moved, without committing or
+    /// publishing its changes.
+    pub(super) fn moved_notice(&self) -> String {
+        TranscriptNotice::CommitWarning.format(format!(
+            "The base branch `{reference}` moved during this turn, so Agentty kept the response \
+             but did not commit or publish the session's changes. {restore} Agentty commits the \
+             changes after the next turn.",
+            reference = self.reference,
+            restore = self.restore_hint(),
         ))
+    }
+
+    /// Explains how to restore the base when the session's commands moved it.
+    fn restore_hint(&self) -> String {
+        format!(
+            "If the session's commands moved it, restore it to `{commit}` in the repository, for \
+             example with `git branch --force {reference} {commit}` for a local branch.",
+            reference = self.reference,
+            commit = self.commit,
+        )
     }
 }
 

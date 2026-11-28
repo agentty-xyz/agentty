@@ -280,18 +280,17 @@ pub(super) async fn run_channel_turn(
         append_transcript_notice(context, notice).await;
     }
 
-    let turn_result =
-        add_main_checkout_warning(context, workspace.snapshot.as_ref(), turn_result).await;
-    let turn_result = BaseBranchSnapshot::verify(
-        workspace.base_branch.as_ref(),
-        &base_branch_scope(context),
-        turn_result,
-    )
-    .await;
+    let (turn_result, branch_effects) = workspace.verify_after_turn(context, turn_result).await;
     let finalizer = post_turn::TurnFinalizerContext::from_worker(context);
     let result = Span::child("postprocess")
         .run(
-            post_turn::apply_turn_result(&post_turn_context, turn_metadata, turn_result, &activity),
+            post_turn::apply_turn_result(
+                &post_turn_context,
+                turn_metadata,
+                turn_result,
+                &activity,
+                branch_effects,
+            ),
             |error| match error {
                 SessionError::StoppedByUser(_) => Outcome::Canceled,
                 _ => Outcome::Failed,
@@ -314,6 +313,24 @@ struct PreparedTurnWorkspace {
     base_branch: Option<BaseBranchSnapshot>,
     env: ResolvedEnv,
     snapshot: Option<MainCheckoutSnapshot>,
+}
+
+impl PreparedTurnWorkspace {
+    /// Warns about main-checkout changes after a turn and returns whether its
+    /// commit and publish effects may run, given the base it recorded.
+    async fn verify_after_turn(
+        &self,
+        context: &SessionWorkerContext,
+        turn_result: Result<TurnResult, AgentError>,
+    ) -> (Result<TurnResult, AgentError>, post_turn::BranchEffects) {
+        let turn_result =
+            add_main_checkout_warning(context, self.snapshot.as_ref(), turn_result).await;
+        let branch_effects =
+            withhold_branch_effects_on_moved_base(context, self.base_branch.as_ref(), &turn_result)
+                .await;
+
+        (turn_result, branch_effects)
+    }
 }
 
 /// Waits for earlier branch effects, resolves the Env, and restores
@@ -530,6 +547,7 @@ async fn finalize_turn_setup_failure(
             _ => AgentError::Backend(error.to_string()),
         }),
         &super::activity::TurnActivity::default(),
+        post_turn::BranchEffects::Run,
     )
     .await;
     post_turn::finalize_channel_turn(&finalizer_context, &result).await;
@@ -925,6 +943,29 @@ async fn add_main_checkout_warning(
         Ok(None) => Ok(result),
         Err(error) => Err(AgentError::Backend(error.to_string())),
     }
+}
+
+/// Withholds commit and publish effects of a successful turn after which the
+/// base `snapshot` recorded moved or no longer resolves, and tells the user
+/// why in the transcript.
+///
+/// The turn's response is still applied: the Harness keeps the turn in its
+/// own history, so discarding its answer and questions would make the next
+/// turn ask them again.
+async fn withhold_branch_effects_on_moved_base(
+    context: &SessionWorkerContext,
+    snapshot: Option<&BaseBranchSnapshot>,
+    turn_result: &Result<TurnResult, AgentError>,
+) -> post_turn::BranchEffects {
+    if turn_result.is_err() {
+        return post_turn::BranchEffects::Run;
+    }
+    let Some(moved) = BaseBranchSnapshot::moved(snapshot, &base_branch_scope(context)).await else {
+        return post_turn::BranchEffects::Run;
+    };
+    append_transcript_notice(context, &moved.moved_notice()).await;
+
+    post_turn::BranchEffects::Withheld
 }
 
 /// Replaces the shared cancellation token for a new turn and returns the

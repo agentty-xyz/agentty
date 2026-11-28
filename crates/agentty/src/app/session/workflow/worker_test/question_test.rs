@@ -2,19 +2,25 @@
 //! session worker.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use ag_contracts::{AgentRequestKind, MockAgentChannel};
+use ag_git::{DiffStats, MockGitClient};
 use ag_protocol::AgentResponse;
 use tokio::sync::{Notify, mpsc};
 
 use super::super::super::post_turn::build_assistant_message_content;
 use super::super::super::turn::run_channel_turn;
 use super::super::{ScheduledSessionCommand, SessionCommand, SessionWorkerService};
-use super::support::{auto_commit_run_client, default_turn_metadata, queue_test_context};
+use super::support::{
+    auto_commit_run_client, default_turn_metadata, queue_test_context, successful_turn_result,
+    transcript_text,
+};
 use crate::app::AppEvent;
+use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::domain::question::QuestionItem;
 use crate::domain::session::{SessionId, Status};
 use crate::domain::turn_prompt::TurnPrompt;
@@ -191,4 +197,113 @@ async fn test_non_session_turn_keeps_questions_and_status_before_provider_work()
         .expect("load")
         .expect("row");
     assert_eq!(session.questions.as_deref(), Some("retained questions"));
+}
+
+#[tokio::test]
+/// Verifies a Harness turn that asks a question keeps it when the base
+/// branch moves meanwhile, while Agentty leaves its changes uncommitted.
+async fn test_harness_turn_keeps_questions_without_committing_when_the_base_moves() {
+    // Arrange
+    let mut channel = MockAgentChannel::new();
+    channel.expect_run_turn().once().returning(|_, _, _| {
+        Box::pin(async {
+            let mut result = successful_turn_result("I need one decision.");
+            result.assistant_message.questions = vec![QuestionItem::new("Which branch?")];
+            result.provider_conversation_id = Some("harness-conversation".to_string());
+
+            Ok(result)
+        })
+    });
+    let (mut context, db, _queue, directory) =
+        queue_test_context(channel, VecDeque::new(), Status::InProgress).await;
+    let harness = AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3);
+    context.session_agent = harness;
+    context.git_client = Arc::new(moved_base_git_client(directory.path().join("main")));
+    let mut turn_metadata = default_turn_metadata();
+    turn_metadata.session_agent = harness;
+
+    // Act
+    let result = run_channel_turn(
+        &context,
+        auto_commit_run_client(),
+        turn_metadata,
+        AgentRequestKind::SessionStart,
+        None,
+        TurnPrompt::from_text("Implement the feature".to_string()),
+    )
+    .await;
+
+    // Assert
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(*context.status.lock().expect("status"), Status::Question);
+    let session = db
+        .sessions()
+        .load_session("sess1")
+        .await
+        .expect("load")
+        .expect("row");
+    assert!(
+        session
+            .questions
+            .as_deref()
+            .is_some_and(|questions| questions.contains("Which branch?")),
+        "{:?}",
+        session.questions
+    );
+    let provider_conversation_id = db
+        .sessions()
+        .get_session_provider_conversation_id("sess1")
+        .await
+        .expect("conversation id");
+    assert_eq!(
+        provider_conversation_id.as_deref(),
+        Some("harness-conversation")
+    );
+    let transcript = transcript_text(&context.transcript);
+    assert!(
+        transcript.contains("[Commit Warning] The base branch `main` moved during this turn"),
+        "{transcript}"
+    );
+    assert!(
+        transcript.contains("restore it to `base-1`"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("I need one decision."), "{transcript}");
+}
+
+/// Returns a Git client for a worktree of `main_checkout` whose base branch
+/// `main` moves after it is first resolved and whose worktree status is never
+/// read, because Agentty must not auto-commit.
+fn moved_base_git_client(main_checkout: PathBuf) -> MockGitClient {
+    let mut git_client = MockGitClient::new();
+    git_client
+        .expect_detect_git_info()
+        .returning(|_| Box::pin(async { Some("wt/sess1".to_string()) }));
+    git_client
+        .expect_main_checkout_working_tree()
+        .returning(move |_| {
+            let main_checkout = main_checkout.clone();
+
+            Box::pin(async move { Ok(Some(main_checkout)) })
+        });
+    git_client
+        .expect_tracked_worktree_status()
+        .returning(|_| Box::pin(async { Ok(String::new()) }));
+    git_client
+        .expect_diff_stats()
+        .returning(|_, _| Box::pin(async { Ok(DiffStats::default()) }));
+    let mut resolved = 0;
+    git_client
+        .expect_ref_hash()
+        .withf(|_, reference| reference == "main")
+        .times(2)
+        .returning(move |_, _| {
+            resolved += 1;
+            let commit = if resolved == 1 { "base-1" } else { "moved" };
+
+            Box::pin(async move { Ok(commit.to_string()) })
+        });
+    git_client.expect_is_worktree_clean().never();
+
+    git_client
 }
