@@ -25,9 +25,11 @@ use crate::db::AppRepositories;
 use crate::domain::agent::{
     AgentCliInfo, AgentKind, AgentModel, AgentSelection, HarnessModelOption,
 };
+use crate::domain::graph_resource::GraphWriterLimit;
 use crate::domain::harness::{HarnessAvailability, HarnessModelCatalog};
 use crate::domain::session::SessionId;
 use crate::infra::agent_profile::{AgentCatalogClient, RealAgentCatalogClient};
+use crate::infra::build_host::BuildHost;
 use crate::infra::cargo_cache::CargoCacheClient;
 use crate::infra::clipboard_image::{ClipboardImageClient, RealClipboardImageClient};
 use crate::infra::clock::Clock;
@@ -55,6 +57,7 @@ pub struct AppServices {
     available_agent_clis: Arc<Mutex<Vec<AgentCliInfo>>>,
     available_agent_kinds: Arc<[AgentKind]>,
     base_path: PathBuf,
+    build_host: Arc<BuildHost>,
     cargo_cache: CargoCacheWarmer,
     cleanup_task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
     clipboard_image_client: Arc<dyn ClipboardImageClient>,
@@ -91,6 +94,7 @@ impl AppServices {
             agentty_root,
             runtime_config,
             available_agent_kinds,
+            build_host,
             clipboard_image_client_override,
             fs_client,
             git_client,
@@ -120,12 +124,17 @@ impl AppServices {
         let agent_profile_catalog_client = agent_profile_catalog_client_override
             .unwrap_or_else(|| Arc::new(RealAgentCatalogClient));
 
+        let cores = build_host.cores();
+
         Self {
             graph_activity: crate::app::graph_activity::GraphActivityRegistry::default(),
-            graph_resources: Arc::new(ag_worker::GraphResources::new(
-                NonZeroUsize::new(8).unwrap_or(NonZeroUsize::MIN),
-                HashMap::new(),
-            )),
+            graph_resources: Arc::new(
+                ag_worker::GraphResources::new(
+                    crate::domain::graph_resource::GRAPH_DISPATCH_CAPACITY,
+                    HashMap::new(),
+                )
+                .with_writers(GraphWriterLimit::default().resolve(cores), cores),
+            ),
             graph_wake: tokio::sync::watch::channel(0).0,
             graph_budget_writers: crate::app::graph_budget::GraphBudgetWriters::default(),
             graph_drivers: Arc::default(),
@@ -137,6 +146,7 @@ impl AppServices {
             available_agent_clis: Arc::new(Mutex::new(available_agent_clis)),
             available_agent_kinds: Arc::<[AgentKind]>::from(available_agent_kinds),
             base_path,
+            build_host: Arc::new(build_host),
             cargo_cache: CargoCacheWarmer::default(),
             cleanup_task_handles: Arc::default(),
             creation_task_handles: Arc::default(),
@@ -274,6 +284,19 @@ impl AppServices {
     /// under `tmp/` and Harness session history.
     pub(crate) fn agentty_root(&self) -> &Path {
         self.agentty_root.as_path()
+    }
+
+    /// Returns the host's cores and the user's environment, which size the
+    /// build work of graph writers.
+    pub(crate) fn build_host(&self) -> &BuildHost {
+        &self.build_host
+    }
+
+    /// Resizes the writer pool every graph of this application shares to
+    /// `limit` on this host; running writers keep their slots.
+    pub(crate) fn set_graph_writer_limit(&self, limit: GraphWriterLimit) {
+        self.graph_resources
+            .set_writer_limit(limit.resolve(self.build_host.cores()));
     }
 
     /// Returns the cached locally runnable agent kinds.
@@ -768,6 +791,8 @@ pub(crate) struct AppServiceDeps {
     pub(crate) agentty_root: PathBuf,
     /// Cached locally runnable backends used to scope model selection.
     pub(crate) available_agent_kinds: Vec<AgentKind>,
+    /// Host cores and user environment that size graph build work.
+    pub(crate) build_host: BuildHost,
     /// Optional clipboard image client override used by tests and injected
     /// environments.
     pub(crate) clipboard_image_client_override: Option<Arc<dyn ClipboardImageClient>>,

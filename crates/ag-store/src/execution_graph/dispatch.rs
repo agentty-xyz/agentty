@@ -3,6 +3,7 @@
 
 use std::num::NonZeroU64;
 use std::path::Path;
+use std::sync::Arc;
 
 use ag_contracts::OneShotError;
 use ag_protocol::parse_protocol_response_strict;
@@ -12,8 +13,8 @@ use ag_session::{
     GraphWorkspaceAccess, SubmitTaskRequest,
 };
 use ag_worker::{
-    GraphAdmission, GraphDispatch, GraphDispatchRepository, GraphEnvLocation, GraphExecutionRecord,
-    GraphInputValue,
+    GraphAdmission, GraphAdmissionGate, GraphDispatch, GraphDispatchRepository, GraphEnvLocation,
+    GraphExecutionRecord, GraphInputValue,
 };
 use async_trait::async_trait;
 use sqlx::SqliteConnection;
@@ -49,6 +50,33 @@ impl GraphDispatchRepository for SqliteGraphRepository {
             node_id,
             (execution_id, folder.as_path()),
             false,
+            None,
+        )
+        .await
+        .map_err(Self::dispatch_error)
+    }
+
+    /// Asks `gate` inside the claim transaction, after every check that
+    /// could leave the node unclaimed, so a node that cannot run never takes
+    /// the resource.
+    async fn claim_gated(
+        &self,
+        graph_id: &str,
+        revision: NonZeroU64,
+        node_id: &str,
+        execution_id: &str,
+        location: &GraphEnvLocation,
+        gate: Arc<dyn GraphAdmissionGate>,
+    ) -> Result<GraphAdmission, OneShotError> {
+        let GraphEnvLocation::Folder(folder) = location;
+
+        self.claim_node(
+            graph_id,
+            revision,
+            node_id,
+            (execution_id, folder.as_path()),
+            false,
+            Some(gate.as_ref()),
         )
         .await
         .map_err(Self::dispatch_error)
@@ -79,6 +107,7 @@ impl SqliteGraphRepository {
         node_id: &str,
         delivery: (&str, &Path),
         cancel_before_dispatch: bool,
+        gate: Option<&dyn GraphAdmissionGate>,
     ) -> Result<GraphAdmission, DbError> {
         let (execution_id, folder) = delivery;
         if execution_id.trim().is_empty() || folder.as_os_str().is_empty() {
@@ -113,18 +142,8 @@ impl SqliteGraphRepository {
             if continuation.is_none() {
                 return Ok(GraphAdmission::Existing(record.clone()));
             }
-            let mut inputs = Vec::new();
-            for reference in &record.inputs {
-                let result = Self::result(&mut transaction, &reference.result.id)
-                    .await?
-                    .ok_or_else(|| Self::invalid("Pinned input is missing"))?;
-                inputs.push(GraphInputValue {
-                    body: result.body,
-                    reference: reference.clone(),
-                });
-            }
 
-            inputs
+            Self::pinned_inputs(&mut transaction, record).await?
         } else {
             let Some(inputs) = Self::ready_inputs(&mut transaction, &graph, node).await? else {
                 return Ok(GraphAdmission::Blocked);
@@ -133,6 +152,9 @@ impl SqliteGraphRepository {
             inputs
         };
         if !cancel_before_dispatch && Self::env_busy(&mut transaction, &graph, node).await? {
+            return Ok(GraphAdmission::Blocked);
+        }
+        if gate.is_some_and(|gate| !gate.admit()) {
             return Ok(GraphAdmission::Blocked);
         }
         let execution_id = continuation.as_deref().unwrap_or(execution_id);
@@ -294,6 +316,26 @@ impl SqliteGraphRepository {
         Ok(Self::execution(connection, &reference)
             .await?
             .map(|(_, record)| record))
+    }
+
+    /// Loads the bodies of the inputs `record` pinned, for a continuation
+    /// that reuses them.
+    async fn pinned_inputs(
+        connection: &mut SqliteConnection,
+        record: &GraphExecutionRecord,
+    ) -> Result<Vec<GraphInputValue>, DbError> {
+        let mut inputs = Vec::new();
+        for reference in &record.inputs {
+            let result = Self::result(connection, &reference.result.id)
+                .await?
+                .ok_or_else(|| Self::invalid("Pinned input is missing"))?;
+            inputs.push(GraphInputValue {
+                body: result.body,
+                reference: reference.clone(),
+            });
+        }
+
+        Ok(inputs)
     }
 
     pub(super) async fn ready_inputs(

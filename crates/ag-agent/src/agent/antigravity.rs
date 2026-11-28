@@ -109,6 +109,7 @@ impl AgentBackend for AntigravityBackend {
             .current_dir(folder)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        request.apply_tool_environment(&mut command);
 
         Ok(command)
     }

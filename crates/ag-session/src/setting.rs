@@ -41,6 +41,12 @@ pub enum SettingName {
     DefaultSmartReasoningLevel,
     /// Persists the response speed paired with the smart-model default.
     DefaultSmartSpeedMode,
+    /// Persists the free disk space, in GiB, below which the host creates no
+    /// further graph worktree.
+    FreeDiskFloor,
+    /// Persists the global cap on graph writer nodes that run at once across
+    /// every session.
+    GraphWriterLimit,
     /// Persists whether generated session commits append the Agentty coauthor
     /// trailer.
     IncludeCoauthoredByAgentty,
@@ -91,6 +97,8 @@ impl SettingName {
             Self::DefaultSmartModel => "DefaultSmartModel",
             Self::DefaultSmartReasoningLevel => "DefaultSmartReasoningLevel",
             Self::DefaultSmartSpeedMode => "DefaultSmartSpeedMode",
+            Self::FreeDiskFloor => "FreeDiskFloor",
+            Self::GraphWriterLimit => "GraphWriterLimit",
             Self::IncludeCoauthoredByAgentty => "IncludeCoauthoredByAgentty",
             Self::LaunchConfiguration => "LaunchConfiguration",
             Self::LastUsedModelAsDefault => "LastUsedModelAsDefault",

@@ -30,6 +30,8 @@ pub(super) struct AntigravityRuntimeState {
     protocol_profile: ProtocolRequestProfile,
     reasoning_level: ReasoningLevel,
     restored_context: bool,
+    /// Tool environment the process started with, which its commands keep.
+    tool_environment: ag_contracts::ToolEnvironment,
 }
 
 impl AntigravityRuntimeState {
@@ -45,6 +47,7 @@ impl AntigravityRuntimeState {
             protocol_profile: request.request_kind.protocol_profile(),
             reasoning_level: request.reasoning_level,
             restored_context: request.provider_conversation_id.is_some(),
+            tool_environment: request.tool_environment.clone(),
         }
     }
 
@@ -58,6 +61,7 @@ impl AntigravityRuntimeState {
             && self.permission_mode == request.permission_mode
             && self.protocol_profile == request.request_kind.protocol_profile()
             && self.reasoning_level == request.reasoning_level
+            && self.tool_environment == request.tool_environment
             && required_directories
                 .iter()
                 .all(|directory| self.access_directories.contains(directory))
@@ -124,6 +128,7 @@ fn start_runtime_with_backend(
             reasoning_level: request.reasoning_level,
             request_kind: &request.request_kind,
             speed_mode: request.speed_mode,
+            tool_environment: &request.tool_environment,
         })
         .map_err(|error| {
             AppServerError::Provider(format!(

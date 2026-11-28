@@ -114,9 +114,14 @@ fn build_request<'a>(
         reasoning_level: ReasoningLevel::default(),
         request_kind,
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: &NO_TOOL_ENVIRONMENT,
         replay_transcript: None,
     }
 }
+
+/// Tool environment of executor test requests, which add no variables.
+static NO_TOOL_ENVIRONMENT: std::sync::LazyLock<ag_contracts::ToolEnvironment> =
+    std::sync::LazyLock::new(ag_contracts::ToolEnvironment::default);
 
 /// Builds a shell command for deterministic subprocess output.
 fn shell_command(script: &str) -> Command {

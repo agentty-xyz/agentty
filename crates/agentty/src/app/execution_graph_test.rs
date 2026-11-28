@@ -28,6 +28,7 @@ use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionManager;
 use crate::domain::session::{QueuedMessage, SessionHandles, Status};
 use crate::domain::session_message::{SessionMessageKind, SessionTranscript};
+use crate::infra::build_host::BuildHost;
 use crate::infra::db::{AppRepositories, StoredGraphResult};
 use crate::infra::fs::MockFsClient;
 use crate::presentation::execution_graph::tests::acceptance_gated_view;
@@ -275,6 +276,7 @@ async fn task_graph_preserves_context_and_waits_for_acceptance_and_ordered_effec
     );
     assert_eq!(second.permission_mode, PermissionMode::AutoEdit);
     assert!(second.prompt.agent_text().contains("result @decorator"));
+    assert_writer_build_job_caps(&first, &second);
     assert!(
         app.services
             .graph_resources
@@ -637,6 +639,27 @@ async fn assert_ordinary_context(db: &AppRepositories) {
     );
 }
 
+/// Asserts that only the `writer` turn of [`GraphScenario`] got build job
+/// caps, two jobs on its twelve cores, which only lower the user's values.
+fn assert_writer_build_job_caps(reader: &TurnRequest, writer: &TurnRequest) {
+    assert_eq!(
+        reader.tool_environment,
+        ag_contracts::ToolEnvironment::default()
+    );
+    assert_eq!(
+        [
+            "CARGO_BUILD_JOBS",
+            "MAKEFLAGS",
+            "RUST_TEST_THREADS",
+            ag_contracts::BUILD_JOBS_VARIABLE,
+        ]
+        .map(|name| writer.tool_environment.get(name)),
+        // The user's lower Cargo limit is inherited unchanged; their
+        // unlimited `make` gets the cap.
+        [None, Some("-j -j2"), Some("2"), Some("2")]
+    );
+}
+
 struct GraphScenario {
     app: App,
     directory: tempfile::TempDir,
@@ -702,7 +725,17 @@ impl GraphScenario {
                 ))
             },
         );
-        let clients = test_app_clients().with_session_run_factory(Arc::new(factory));
+        // Twelve cores give the default six writer slots two build jobs each.
+        let build_host = BuildHost::new(
+            std::num::NonZeroUsize::new(12).expect("cores"),
+            BTreeMap::from([
+                ("CARGO_BUILD_JOBS".to_string(), "1".to_string()),
+                ("MAKEFLAGS".to_string(), "-j".to_string()),
+            ]),
+        );
+        let clients = test_app_clients()
+            .with_session_run_factory(Arc::new(factory))
+            .with_build_host(build_host);
         let (mut app, directory) = new_test_app_with_clients(clients).await;
         install_graph_environment(&mut app, &effects_entered, &effects_release);
         seed_session(&mut app.sessions, app.services.db()).await;
@@ -893,6 +926,7 @@ async fn claimed_handoff_request(app: &mut App) -> ag_worker::GraphRunRequest {
             .expect("claim"),
     );
     ag_worker::GraphRunRequest {
+        build_jobs: None,
         dispatch,
         location: ag_worker::GraphEnvLocation::Folder("workspace".into()),
         permission_mode: PermissionMode::ReadOnly,
@@ -1016,6 +1050,7 @@ pub(crate) fn graph() -> ExecutionGraph {
 
 pub(crate) fn run_request() -> ag_worker::GraphRunRequest {
     ag_worker::GraphRunRequest {
+        build_jobs: None,
         dispatch: ag_worker::GraphDispatch {
             inputs: Vec::new(),
             node: graph().nodes.remove(0),

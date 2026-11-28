@@ -1615,6 +1615,8 @@ fn tab_page_marker(tab_name: &str) -> &'static str {
 pub(crate) enum SettingsRow {
     Theme,
     MaxSubagents,
+    GraphWriters,
+    FreeDiskFloor,
     DefaultSmartModel,
     DefaultFastModel,
     DefaultReviewModel,
@@ -1628,9 +1630,11 @@ pub(crate) enum SettingsRow {
 impl SettingsRow {
     /// Rows in on-screen order, global rows first. Keep aligned with the
     /// Settings tab.
-    const ORDER: [Self; 10] = [
+    const ORDER: [Self; 12] = [
         Self::Theme,
         Self::MaxSubagents,
+        Self::GraphWriters,
+        Self::FreeDiskFloor,
         Self::DefaultSmartModel,
         Self::DefaultFastModel,
         Self::DefaultReviewModel,
@@ -1646,6 +1650,8 @@ impl SettingsRow {
         match self {
             Self::Theme => "theme",
             Self::MaxSubagents => "max_subagents",
+            Self::GraphWriters => "graph_writers",
+            Self::FreeDiskFloor => "free_disk_floor",
             Self::DefaultSmartModel => "default_smart_model",
             Self::DefaultFastModel => "default_fast_model",
             Self::DefaultReviewModel => "default_review_model",

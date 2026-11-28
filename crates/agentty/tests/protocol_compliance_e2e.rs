@@ -298,6 +298,7 @@ fn build_turn_request(folder: PathBuf, model: AgentModel) -> TurnRequest {
         host_caches: ag_contracts::HostCacheSharing::PerSession,
         speed_mode: ag_contracts::SpeedMode::default(),
         task_milestone: None,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
 

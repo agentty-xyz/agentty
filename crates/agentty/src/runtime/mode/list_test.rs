@@ -90,7 +90,9 @@ impl SettingsFixture {
             default_smart_reasoning_level: ReasoningLevel::High,
             default_smart_selection: selection,
             default_smart_speed_mode: SpeedMode::Normal,
+            disk_space_floor: crate::domain::graph_resource::DiskSpaceFloor::default(),
             fast_harness_models: Vec::new(),
+            graph_writer_limit: crate::domain::graph_resource::GraphWriterLimit::default(),
             include_coauthored_by_agentty: false,
             launch_configuration: launch_configuration.unwrap_or_default().to_string(),
             max_concurrent_subagents: SubagentLimit::Two,
@@ -781,7 +783,7 @@ async fn test_settings_previous_key_wraps_to_share_host_caches_row() {
         app.settings_presentation
             .snapshot(&app.settings.view())
             .selected_row_index,
-        Some(9)
+        Some(11)
     );
 }
 

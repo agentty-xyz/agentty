@@ -19,6 +19,7 @@ mod session;
 #[cfg(any(test, feature = "test-utils"))]
 #[path = "test_support_test.rs"]
 pub mod test_support;
+mod tool_environment;
 mod transcript;
 mod usage;
 
@@ -51,6 +52,7 @@ pub use provider_call_budget::{ProviderCallBudget, ProviderCallLedger};
 pub use reasoning::ReasoningLevel;
 pub use sandbox_escape::{SandboxEscapeRequest, SandboxEscapeScope, SandboxEscapes};
 pub use session::{ResponseStyle, SessionDiffState, SessionStats, SpeedMode};
+pub use tool_environment::{BUILD_JOB_VARIABLES, BUILD_JOBS_VARIABLE, ToolEnvironment};
 #[cfg(any(test, feature = "test-utils"))]
 pub use transcript::MockSessionTranscriptClient;
 pub use transcript::{

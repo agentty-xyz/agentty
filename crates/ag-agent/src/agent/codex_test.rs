@@ -59,6 +59,7 @@ fn build_command_builds_app_server_runtime_for_start_requests() {
             reasoning_level: ag_contracts::ReasoningLevel::High,
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command build should succeed");
@@ -95,6 +96,7 @@ fn build_command_builds_app_server_runtime_for_resume_requests() {
             reasoning_level: ag_contracts::ReasoningLevel::High,
             request_kind: &session_resume_request_kind(Some("previous assistant output")),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("resume command build should succeed");
@@ -140,6 +142,7 @@ fn build_command_accepts_gpt_56_luna_model() {
             reasoning_level: ag_contracts::ReasoningLevel::Medium,
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("luna model command build should succeed");
@@ -185,6 +188,7 @@ fn build_command_builds_app_server_runtime_for_utility_prompts() {
             reasoning_level: ag_contracts::ReasoningLevel::Low,
             request_kind: &AgentRequestKind::UtilityPrompt,
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("utility command build should succeed");

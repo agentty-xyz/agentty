@@ -93,6 +93,14 @@ pub trait FsClient: Send + Sync {
     /// Returns an error when path resolution fails.
     fn canonicalize(&self, path: PathBuf) -> FsFuture<Result<PathBuf, FsError>>;
 
+    /// Returns the bytes an unprivileged process can still write on the
+    /// volume holding `path`.
+    ///
+    /// # Errors
+    /// Returns an error when the volume cannot be inspected, such as for a
+    /// missing path.
+    fn available_space(&self, path: PathBuf) -> FsFuture<Result<u64, FsError>>;
+
     /// Returns whether `path` currently resolves to an existing filesystem
     /// entry of any kind.
     fn exists(&self, path: PathBuf) -> bool;
@@ -187,6 +195,16 @@ impl FsClient for RealFsClient {
         Box::pin(async move { tokio::fs::canonicalize(path).await.map_err(FsError::from) })
     }
 
+    fn available_space(&self, path: PathBuf) -> FsFuture<Result<u64, FsError>> {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || available_bytes(&path))
+                .await
+                .map_err(std::io::Error::other)
+                .flatten()
+                .map_err(FsError::from)
+        })
+    }
+
     fn exists(&self, path: PathBuf) -> bool {
         path.exists()
     }
@@ -202,6 +220,25 @@ impl FsClient for RealFsClient {
     fn is_symlink(&self, path: PathBuf) -> bool {
         path.is_symlink()
     }
+}
+
+/// Bytes an unprivileged process can still write on the volume of `path`.
+///
+/// Apple's `statvfs` reports block counts in 32 bits, which understates a
+/// large volume, so Apple targets read the 64-bit counts of `statfs`.
+#[cfg(target_vendor = "apple")]
+fn available_bytes(path: &std::path::Path) -> std::io::Result<u64> {
+    let stats = rustix::fs::statfs(path)?;
+
+    Ok(stats.f_bavail.saturating_mul(u64::from(stats.f_bsize)))
+}
+
+/// Bytes an unprivileged process can still write on the volume of `path`.
+#[cfg(not(target_vendor = "apple"))]
+fn available_bytes(path: &std::path::Path) -> std::io::Result<u64> {
+    let stats = rustix::fs::statvfs(path)?;
+
+    Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
 }
 
 #[cfg(test)]

@@ -59,6 +59,7 @@ fn test_harness_build_command_fails_closed() {
         replay_transcript: None,
         request_kind: &AgentRequestKind::SessionStart,
         speed_mode: SpeedMode::Normal,
+        tool_environment: &ag_contracts::ToolEnvironment::default(),
     });
 
     // Assert

@@ -3,6 +3,7 @@
 
 use std::num::NonZeroU64;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use ag_contracts::{OneShotError, PermissionMode, ProviderCallBudget};
 use ag_session::{ExecutionGraph, GraphExecutionRef, GraphNode, GraphResolvedInput};
@@ -79,6 +80,31 @@ pub trait GraphDispatchRepository: Send + Sync {
         location: &GraphEnvLocation,
     ) -> Result<GraphAdmission, OneShotError>;
 
+    /// Claims like [`Self::claim`], asking `gate` whether a shared resource
+    /// lets the node start only once the node could otherwise be claimed:
+    /// every gate holds and no execution exists or conflicts. A refusal
+    /// creates nothing and returns [`GraphAdmission::Blocked`].
+    ///
+    /// The default asks `gate` before claiming, for adapters that cannot ask
+    /// inside their admission; storage adapters ask inside it, so a node that
+    /// cannot run never takes the resource.
+    async fn claim_gated(
+        &self,
+        graph_id: &str,
+        revision: NonZeroU64,
+        node_id: &str,
+        execution_id: &str,
+        location: &GraphEnvLocation,
+        gate: Arc<dyn GraphAdmissionGate>,
+    ) -> Result<GraphAdmission, OneShotError> {
+        if !gate.admit() {
+            return Ok(GraphAdmission::Blocked);
+        }
+
+        self.claim(graph_id, revision, node_id, execution_id, location)
+            .await
+    }
+
     /// Saves the complete response only after authoritative successful
     /// settlement, including ordered effects. Publishes declared outputs and
     /// validates question-free responses; never accepts outputs for the user.
@@ -86,6 +112,16 @@ pub trait GraphDispatchRepository: Send + Sync {
 
     /// Settles delivery/provider failures without reopening terminal work.
     async fn fail(&self, record: &GraphExecutionRecord, error: &str) -> Result<(), OneShotError>;
+}
+
+/// A shared resource a node must take to start, which
+/// [`GraphDispatchRepository::claim_gated`] asks for at most once per claim.
+/// It must not block: it either takes the resource for the claim's node or
+/// refuses.
+pub trait GraphAdmissionGate: Send + Sync {
+    /// Takes the resource and returns `true`, or returns `false` when the
+    /// node must wait for it.
+    fn admit(&self) -> bool;
 }
 
 /// Where one node's run happens, as the host's [`GraphEnvResolver`] located
@@ -162,6 +198,13 @@ pub trait GraphEnvResolver: Send + Sync {
 
 /// Enforced resource ceilings passed to a trusted worker adapter.
 pub struct GraphRunRequest {
+    /// Parallel build and test jobs a writer's tool commands may use, from
+    /// the writer pool [`crate::GraphResources::with_writers`] sized; `None`
+    /// for readers and for a pool sized without the host's cores. Host
+    /// runners pass it to the turn, as `ag_contracts::ToolEnvironment`
+    /// build job caps. [`crate::GraphUtilityRunner`] runs fresh utilities,
+    /// whose requests carry no tool environment, so it ignores the cap.
+    pub build_jobs: Option<std::num::NonZeroUsize>,
     /// Durable claim, captured definition, and exact input bodies.
     pub dispatch: GraphDispatch,
     /// Prepared Env location, the same one the claim received.
@@ -193,3 +236,7 @@ pub trait GraphNodeRunner: Send + Sync {
     /// Executes one freshly claimed node under the executor's resource lease.
     async fn run(&self, request: GraphRunRequest) -> Result<String, OneShotError>;
 }
+
+#[cfg(test)]
+#[path = "model_test.rs"]
+mod tests;

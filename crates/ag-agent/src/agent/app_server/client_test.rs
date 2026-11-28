@@ -142,6 +142,7 @@ fn make_request() -> AppServerTurnRequest {
         replay_transcript: None,
         session_id: "session-1".to_string(),
         speed_mode: SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
 

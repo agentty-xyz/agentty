@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::Path;
 use std::process::Command;
 
-use ag_contracts::{AgentRequestKind, PermissionMode, ReasoningLevel, SpeedMode};
+use ag_contracts::{AgentRequestKind, PermissionMode, ReasoningLevel, SpeedMode, ToolEnvironment};
 use ag_protocol::TurnPromptAttachment;
 
 /// Transport runtime used to execute turns for one backend.
@@ -80,6 +80,17 @@ pub struct BuildCommandRequest<'a> {
     pub request_kind: &'a AgentRequestKind,
     /// Response-speed preference for this turn.
     pub speed_mode: SpeedMode,
+    /// Host-chosen variables the provider's tool commands receive, set in
+    /// the environment of the provider process.
+    pub tool_environment: &'a ToolEnvironment,
+}
+
+impl BuildCommandRequest<'_> {
+    /// Sets the turn's tool environment on the provider `command`, whose
+    /// tool commands inherit it.
+    pub(crate) fn apply_tool_environment(&self, command: &mut Command) {
+        command.envs(self.tool_environment.iter());
+    }
 }
 
 /// Error type for backend setup and command construction failures.

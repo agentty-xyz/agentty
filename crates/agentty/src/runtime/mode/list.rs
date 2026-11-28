@@ -252,7 +252,7 @@ async fn apply_settings_action(app: &mut App, action: SettingsAction) {
     };
 
     if let Some(operation) = operation {
-        app.settings.apply_operation(operation).await;
+        app.apply_settings_operation(operation).await;
     }
 }
 

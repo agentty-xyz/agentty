@@ -272,6 +272,7 @@ async fn start_runtime_omits_agent_profile_from_the_process_command() {
         reasoning_level: ReasoningLevel::High,
         session_id: "session-1".to_string(),
         speed_mode: SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     // Act
@@ -307,6 +308,7 @@ async fn start_runtime_with_built_command_bootstraps_thread_start_with_the_reque
         reasoning_level: ReasoningLevel::High,
         session_id: "session-1".to_string(),
         speed_mode: SpeedMode::Fast,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     // Act
@@ -345,6 +347,7 @@ async fn runtime_bootstrap_bills_fresh_threads_but_establishes_a_baseline_for_re
             reasoning_level: ReasoningLevel::High,
             session_id: "session-1".to_string(),
             speed_mode: SpeedMode::Fast,
+            tool_environment: ag_contracts::ToolEnvironment::default(),
         };
         let script = r#"while IFS= read -r request; do
             case "$request" in *'"method":"initialized"'*) continue ;; esac

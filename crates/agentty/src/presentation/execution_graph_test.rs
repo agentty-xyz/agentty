@@ -20,6 +20,43 @@ use super::{
 use crate::domain::input::InputState;
 use crate::presentation::app_mode::ConfirmationViewMode;
 
+#[test]
+fn resource_waits_name_their_counts_for_the_user() {
+    // Arrange
+    let gib = 1_u64 << 30;
+    let cases = [
+        (
+            GraphBlockedReason::WriterCapacity {
+                limit: 2,
+                running: 2,
+            },
+            "Waiting for build capacity (2 of 2 writers running)",
+        ),
+        (
+            GraphBlockedReason::DiskSpace {
+                free: 12 * gib,
+                needed: 20 * gib,
+            },
+            "Waiting for disk space (12 GiB free, 20 GiB needed)",
+        ),
+        (
+            GraphBlockedReason::DiskSpace {
+                free: gib / 2,
+                needed: 40 * gib,
+            },
+            "Waiting for disk space (0.5 GiB free, 40 GiB needed)",
+        ),
+    ];
+
+    for (reason, expected) in cases {
+        // Act
+        let label = blocked_reason_label("writer", &reason);
+
+        // Assert
+        assert_eq!(label, expected);
+    }
+}
+
 pub(crate) fn graph_view() -> GraphView {
     let mut view = GraphView::new(ConfirmationViewMode {
         session_id: "sess".into(),

@@ -34,7 +34,7 @@ fn next_and_previous_do_not_move_selection_while_launch_configuration_editor_is_
             .presentation
             .snapshot(&manager.view)
             .selected_row_index,
-        Some(6)
+        Some(8)
     );
     assert!(manager.is_launch_configuration_list_editor_open());
 }
@@ -75,7 +75,7 @@ fn previous_wraps_to_share_host_caches_row_from_theme_row() {
             .presentation
             .snapshot(&manager.view)
             .selected_row_index,
-        Some(9)
+        Some(11)
     );
 }
 

@@ -908,6 +908,7 @@ async fn graph_task_command(
         factory: Arc::new(factory),
         operation_id,
         request: GraphRunRequest {
+            build_jobs: None,
             dispatch,
             location: GraphEnvLocation::Folder(context.folder.clone()),
             permission_mode: if scenario == "readonly" {
@@ -919,6 +920,10 @@ async fn graph_task_command(
                 .then(|| ProviderCallBudget::new(2)),
         },
         resources: test_graph_resources(),
+        tool_environment: ag_contracts::ToolEnvironment::with_build_jobs(
+            std::num::NonZeroUsize::MIN,
+            |_| None,
+        ),
     };
     if scenario == "utility" {
         task.request.dispatch.record.execution = ag_session::GraphExecutionRef::UtilityRun {
@@ -961,6 +966,7 @@ fn graph_factory(
                     request.prompt.text.contains("Session document (version"),
                     scenario != "unreadable-notes"
                 );
+                assert_eq!(request.tool_environment.get("CARGO_BUILD_JOBS"), Some("1"));
                 Box::pin(async move {
                     if scenario == "provider" {
                         return Err(AgentError::Backend("provider failed".into()));
@@ -1056,6 +1062,7 @@ async fn abandoned_graph_commands_notify_their_waiting_executor() {
             operation_id: "operation".into(),
             request: run_request(),
             resources: test_graph_resources(),
+            tool_environment: ag_contracts::ToolEnvironment::default(),
         },
     )));
     let context = queue_helper_context(Arc::new(Mutex::new(VecDeque::new()))).await;

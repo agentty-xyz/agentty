@@ -655,6 +655,7 @@ async fn review_nodes_reject_foreign_profiles_and_task_attempts() {
     // Act
     let result = runner
         .run(GraphRunRequest {
+            build_jobs: None,
             dispatch,
             location: GraphEnvLocation::Folder(PathBuf::from(".")),
             permission_mode: PermissionMode::ReadOnly,

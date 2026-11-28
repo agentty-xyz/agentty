@@ -884,6 +884,7 @@ impl SessionWorkerRebaseAssistClient {
             speed_mode,
             // Utility prompts carry no session context.
             task_milestone: None,
+            tool_environment: ag_contracts::ToolEnvironment::default(),
         };
         let (event_tx, relayed_rx) = mpsc::unbounded_channel::<TurnEvent>();
         let (relay_tx, event_rx) = mpsc::unbounded_channel::<TurnEvent>();
@@ -2449,6 +2450,13 @@ impl SessionManager {
                 &operation_id,
                 &cancellation,
             );
+            // The executor caps writers only, and the caps only ever lower
+            // what the user's environment asks for.
+            let tool_environment = request.build_jobs.map_or_default(|jobs| {
+                ag_contracts::ToolEnvironment::with_build_jobs(jobs, |name| {
+                    services.build_host().variable(name)
+                })
+            });
             let task = graph_turn::GraphTaskCommand {
                 cancellation,
                 completion: completion.clone(),
@@ -2456,6 +2464,7 @@ impl SessionManager {
                 operation_id,
                 request,
                 resources: services.graph_resources.clone(),
+                tool_environment,
             };
             let is_reader = task.is_reader();
             let command = SessionCommand::RunGraphTask(Box::new(task));

@@ -157,6 +157,46 @@ spawning, though provider exceptions such as resumed subagents can exceed it.
 Enforcement depends on the installed CLI. Antigravity subagents are not capped. These
 are per-session provider limits, not host-wide CPU or memory limits.
 
+## Build Job Caps
+
+A [graph](@/docs/usage/workflow.md#generated-graph-proposals) node that changes files
+runs its commands with parallel build and test work capped at your cores divided by the
+global `Graph Writers` setting, and at least one. The caps only ever lower what the
+environment you started Agentty with asks for:
+
+- `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `RUST_TEST_THREADS`, and
+  `AGENTTY_BUILD_JOBS` get the cap when they are unset or set to a larger whole number.
+  A smaller number, and a value that is not a positive whole number, are left as they
+  are.
+- `MAKEFLAGS` gets `-j` with the cap, keeping its other options and placed before any
+  `--`, only when it asks for more jobs than the cap or for unlimited jobs. It is left
+  as it is when it asks for fewer jobs or none, when it carries a running `make`
+  jobserver, and when it cannot be read with certainty, such as with backslash escapes.
+
+Wrappers of other toolchains can read `AGENTTY_BUILD_JOBS`. An environment variable
+overrides a configuration file, so a writer's cap also overrides a smaller job count
+pinned in a project's `.cargo/config.toml` or `.config/nextest.toml`. To keep such a
+limit, set the variable to it in the environment you start Agentty with, or lower
+`Graph Writers` until the cap is no larger.
+
+| Backend     | How commands receive the caps                                              |
+| ----------- | -------------------------------------------------------------------------- |
+| Harness     | Granted to `bash` in the native sandbox                                    |
+| Claude      | Environment of the `claude` process, which its `Bash` tool inherits        |
+| Codex       | Environment of `codex app-server`, also set in `shell_environment_policy`  |
+| Antigravity | Environment of the `agy` process; not verified to reach sandboxed commands |
+
+Codex applies `shell_environment_policy.include_only` after the values Agentty sets, so
+an `include_only` list in your Codex configuration that omits these variables removes
+the caps from its commands. The values also appear on the `codex app-server` command
+line.
+
+The caps are environment variables, not enforced limits: a command that picks its own
+job count, or a tool that reads none of them, is not capped. Only graph writer turns are
+capped, not chat turns, one-shot assistance such as commit messages and rebase help, or
+the Git commit hooks Agentty runs itself. A writer that is already running keeps the cap
+it started with when `Graph Writers` changes.
+
 ## Token Usage Reporting
 
 <a id="backends-usage-reporting"></a> Agentty records the tokens each session uses per

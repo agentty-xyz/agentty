@@ -10,7 +10,7 @@ use ag_session::{
     AgentDefinition, AgentKind, AgentModel, AgentSelection, ContinueGraphNodeRequest, EnvId,
     ExecutionGraph, GraphCompletionGate, GraphContext, GraphDependency, GraphExecutionProfile,
     GraphExecutionRef, GraphNode, GraphNodeContinuation, GraphOutput, GraphPostProcessing,
-    GraphWorkspaceAccess, test_support as model_fixture,
+    GraphWorkspaceAccess, SettingName, test_support as model_fixture,
 };
 use ag_worker::{GraphAdmission, GraphDispatch, GraphEnvLocation};
 use agentty::db::{Database, GraphOutputReplyRecord};
@@ -160,6 +160,84 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"{\"answer\":\"Chec
 "#;
 
     install_claude_stub(env, script)
+}
+
+/// Session whose graph holds the one writer slot in the build capacity
+/// scenario.
+const HOLDER_SESSION: &str = "holder-session";
+
+/// Seeds two sessions, each with a restored one-writer graph that waits for
+/// an explicit resume, and room for one graph writer at a time. The provider
+/// stub holds the `first` writer's turn, in the `Holding writer` session,
+/// until `gate` opens; the `second` writer's turn, in `Graph controls`, asks
+/// a question, which shows in chat that it ran.
+async fn seed_queued_writers_graph(env: &BuilderEnv, gate: &ReleaseGate) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let holder_workspace = env.agentty_root.join("wt").join("holder-s");
+    run_git(
+        &env.workdir,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "wt/holder-s",
+            holder_workspace
+                .to_str()
+                .ok_or("UTF-8 fixture worktree path")?,
+        ],
+    )?;
+    common::seed_session(
+        env,
+        SessionSeed::regular(HOLDER_SESSION, "claude-haiku-5-5", "main", "Review")
+            .with_title("Holding writer"),
+    )
+    .await?;
+    database
+        .settings()
+        .upsert_setting(SettingName::GraphWriterLimit, "1")
+        .await?;
+    let definition =
+        AgentDefinition::bundled("implementer").ok_or("Bundled implementer missing")?;
+    let agent = AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeHaiku55);
+    let writer_graph = |graph_id: &str, session_id: &str, node_id: &str| {
+        let mut node = reader_node(agent, &definition, node_id);
+        node.env_id = EnvId::SessionWorktree(session_id.into());
+        node.execution.workspace_access = GraphWorkspaceAccess::ExclusiveWrite;
+        node.objective = format!("Build {node_id}");
+
+        ExecutionGraph {
+            id: graph_id.into(),
+            nodes: vec![node],
+            revision: NonZeroU64::MIN,
+            session_id: session_id.into(),
+        }
+    };
+    for graph in [
+        writer_graph("holding-writer", HOLDER_SESSION, "first"),
+        writer_graph("queued-writers", SESSION, "second"),
+    ] {
+        database
+            .graphs()
+            .launch_graph(&graph, &BTreeMap::from([("calls".into(), 1)]))
+            .await?;
+    }
+    let hold_first = gate.shell_wait();
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = "update" ]; then exit 0; fi
+if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
+IFS= read -r prompt
+printf '%s\n' '{{"type":"system","subtype":"init"}}'
+case "$prompt" in
+  *'Build first'*)
+    {hold_first}
+    printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"Built.\"}}","usage":{{"input_tokens":5,"output_tokens":9}}}}' ;;
+  *) printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"Built.\",\"questions\":[{{\"text\":\"Did second build?\",\"options\":[\"Yes\",\"No\"]}}]}}","usage":{{"input_tokens":5,"output_tokens":9}}}}' ;;
+esac
+"#
+    );
+
+    install_claude_stub(env, &script)
 }
 
 /// Seeds a restored graph of two independent readers that waits for an
@@ -1256,6 +1334,72 @@ async fn independent_graph_readers_run_at_the_same_time() -> E2eResult {
                         assertion::assert_text_in_region(&overlapped, expected, &full);
                     }
                     assertion::assert_not_visible(&overlapped, "ran alone");
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// With room for one graph writer, a writer of one session shows why it
+/// waits while another session's writer runs, then runs once that one
+/// finishes.
+#[tokio::test]
+async fn graph_writer_waits_for_build_capacity_then_runs() -> E2eResult {
+    // Arrange
+    let gate = ReleaseGate::new()?;
+    let seed_gate = gate.clone();
+    FeatureTest::new("graph_writer_waits_for_build_capacity")
+        .with_git()
+        .with_terminal_size(120, 30)
+        .setup(move |env| Box::pin(async move { seed_queued_writers_graph(env, &seed_gate).await }))
+        .run(
+            move |scenario| {
+                // Act: resume the holding session's graph; the gate keeps its
+                // writer running.
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Holding writer", 5000)
+                    .wait_for_text("Graph controls", 5000)
+                    .press_key("j")
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("holding-writer", 5000)
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .press_key("q")
+                    .wait_for_text("Working...", 10000)
+                    .compose(&common::return_to_session_list())
+                    // Then resume the other session's graph.
+                    .press_key("k")
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("queued-writers", 5000)
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .wait_for_stable_frame(500, 5000)
+                    // Reopening the inspector reads the driver's waits.
+                    .press_key("q")
+                    .press_key("w")
+                    .wait_for_text("queued-writers", 5000)
+                    .wait_for_text("Waiting for build capacity (1 of 1 writers running)", 5000)
+                    .capture_labeled("waiting", "The writer waits for build capacity")
+                    .compose(&gate.release())
+                    .press_key("q")
+                    .wait_for_text("Did second build?", 20000)
+                    .capture_labeled("ran", "The writer ran once the other session's finished")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let waiting = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(waiting.cols(), waiting.rows());
+                    assertion::assert_text_in_region(&waiting, "second: Pending", &full);
+                    assertion::assert_not_visible(&waiting, "Workspace is busy");
+                    let ran = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(ran.cols(), ran.rows());
+                    assertion::assert_text_in_region(&ran, "second needs your input", &full);
                 })
             },
         )

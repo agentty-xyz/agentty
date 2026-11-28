@@ -133,6 +133,21 @@ pub(crate) fn accepting_session_commands() -> Arc<dyn SessionCommandClient> {
 }
 
 impl AppServices {
+    /// Aborts every tracked background task, such as graph drivers, as a
+    /// shutdown past its deadline does, and waits until each has stopped.
+    pub(crate) async fn abort_cleanup_tasks(&self) {
+        let handles = std::mem::take(
+            &mut *self
+                .cleanup_task_handles
+                .lock()
+                .expect("cleanup task handles"),
+        );
+        for handle in handles {
+            handle.abort();
+            let _ = handle.await;
+        }
+    }
+
     /// Replaces session runtime composition, including workspace setup.
     pub(crate) fn set_session_run_factory(&mut self, factory: Arc<dyn SessionRunFactory>) {
         self.session_run_factory = factory;

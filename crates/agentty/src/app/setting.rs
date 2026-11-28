@@ -4,11 +4,12 @@
 use ag_contracts::{ContextCompaction, HostCacheSharing};
 use tracing::warn;
 
-use crate::app::AppServices;
+use crate::app::{App, AppServices};
 use crate::domain::agent::{
     AgentKind, AgentModel, AgentSelection, AgentSelectionMetadata, HarnessModelOption,
     ReasoningLevel, ResponseStyle, SpeedMode,
 };
+use crate::domain::graph_resource::{DiskSpaceFloor, GraphWriterLimit};
 use crate::domain::setting::SettingName;
 use crate::domain::subagent::SubagentLimit;
 use crate::domain::theme::ColorTheme;
@@ -333,6 +334,17 @@ async fn load_model_role_defaults(
     }
 }
 
+impl App {
+    /// Applies and persists one settings-screen change, then resizes the
+    /// writer pool every graph shares, so a new `Graph Writers` value applies
+    /// at once.
+    pub(crate) async fn apply_settings_operation(&mut self, operation: SettingsOperation) {
+        self.settings.apply_operation(operation).await;
+        self.services
+            .set_graph_writer_limit(self.settings.graph_writer_limit);
+    }
+}
+
 /// Manages user-configurable application settings.
 pub struct SettingsManager {
     /// Default reasoning level used by fast-path workflows.
@@ -355,6 +367,12 @@ pub struct SettingsManager {
     pub default_smart_selection: AgentSelection,
     /// Default response speed used when creating new sessions.
     pub default_smart_speed_mode: SpeedMode,
+    /// Free disk space below which the host creates no further graph
+    /// worktree.
+    pub disk_space_floor: DiskSpaceFloor,
+    /// Graph writer nodes that run at once across every session; a change
+    /// resizes the shared writer pool at once.
+    pub graph_writer_limit: GraphWriterLimit,
     /// Optional command run in tmux when opening a session worktree.
     pub launch_configuration: String,
     /// Saved cap on concurrent provider-native subagents; workers read it
@@ -458,6 +476,18 @@ impl SettingsManager {
         let toggles = ProjectToggles::load(&repositories, project_id).await;
         let theme = load_theme_setting_from_repositories(&repositories).await;
         let max_concurrent_subagents = load_max_concurrent_subagents_setting(&repositories).await;
+        let disk_space_floor = load_global_setting(
+            &repositories,
+            SettingName::FreeDiskFloor,
+            DiskSpaceFloor::parse_persisted,
+        )
+        .await;
+        let graph_writer_limit = load_global_setting(
+            &repositories,
+            SettingName::GraphWriterLimit,
+            GraphWriterLimit::parse_persisted,
+        )
+        .await;
 
         Self {
             default_fast_reasoning_level: default_fast.reasoning_level,
@@ -470,6 +500,8 @@ impl SettingsManager {
             default_smart_reasoning_level: default_smart.reasoning_level,
             default_smart_selection: default_smart.selection,
             default_smart_speed_mode: default_smart.speed_mode,
+            disk_space_floor,
+            graph_writer_limit,
             launch_configuration,
             max_concurrent_subagents,
             theme,
@@ -542,6 +574,8 @@ impl SettingsManager {
             default_smart_reasoning_level: self.default_smart_reasoning_level,
             default_smart_selection: self.default_smart_selection,
             default_smart_speed_mode: self.default_smart_speed_mode,
+            disk_space_floor: self.disk_space_floor,
+            graph_writer_limit: self.graph_writer_limit,
             include_coauthored_by_agentty: self.include_coauthored_by_agentty,
             launch_configuration: self.launch_configuration.clone(),
             max_concurrent_subagents: self.max_concurrent_subagents,
@@ -592,6 +626,16 @@ impl SettingsManager {
                 self.default_smart_speed_mode = normalized_speed_mode(selection, speed_mode);
                 self.use_last_used_model_as_default = use_last_used_model_as_default;
                 self.persist_default_smart_model_settings().await;
+            }
+            SettingsOperation::DiskSpaceFloor(value) => {
+                self.disk_space_floor = value;
+                self.persist_global_setting(SettingName::FreeDiskFloor, &value.to_persisted())
+                    .await;
+            }
+            SettingsOperation::GraphWriterLimit(value) => {
+                self.graph_writer_limit = value;
+                self.persist_global_setting(SettingName::GraphWriterLimit, &value.to_persisted())
+                    .await;
             }
             SettingsOperation::IncludeCoauthoredByAgentty(value) => {
                 self.include_coauthored_by_agentty = value;
@@ -848,6 +892,16 @@ impl SettingsManager {
                 SettingName::MaxConcurrentSubagents,
                 self.max_concurrent_subagents.as_str(),
             )
+            .await;
+    }
+
+    /// Persists `value` as the global setting `name`.
+    async fn persist_global_setting(&self, name: SettingName, value: &str) {
+        // Best-effort: settings persistence failure is non-critical.
+        let _ = self
+            .repositories
+            .settings()
+            .upsert_setting(name, value)
             .await;
     }
 
@@ -1143,6 +1197,22 @@ pub(crate) async fn load_max_concurrent_subagents_setting(
         .await
         .unwrap_or(None)
         .and_then(|setting_value| SubagentLimit::parse_persisted(&setting_value))
+        .unwrap_or_default()
+}
+
+/// Loads the global setting `name` through `parse`, falling back to the
+/// default when it is unset, invalid, or storage is unavailable.
+async fn load_global_setting<T: Default>(
+    repositories: &AppRepositories,
+    name: SettingName,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> T {
+    repositories
+        .settings()
+        .get_setting(name)
+        .await
+        .unwrap_or(None)
+        .and_then(|setting_value| parse(&setting_value))
         .unwrap_or_default()
 }
 

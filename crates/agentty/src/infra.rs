@@ -4,6 +4,8 @@
 pub mod agent_profile;
 /// Default-browser boundary for sign-in pages.
 pub mod browser;
+/// Host cores and user environment that size graph build work.
+pub(crate) mod build_host;
 /// Trusted Cargo cache refreshes for native sandboxed sessions.
 pub(crate) mod cargo_cache;
 /// Clipboard image capture and persistence boundary for prompt attachments.

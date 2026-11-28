@@ -124,11 +124,13 @@ pub(crate) async fn run_one_shot(
     let (sandbox, _temporary_directory) = config
         .utility_sandbox(&request.folder, &environment)
         .await?;
-    // Utility runs have no question to ask the user through.
+    // One-shot requests carry no tool environment, and utility runs have
+    // no question to ask the user through.
     let options = RunOptions::new(
         profile,
         request.permission_mode,
         &environment,
+        &ag_contracts::ToolEnvironment::default(),
         &sandbox,
         false,
     )?;

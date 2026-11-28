@@ -1,15 +1,16 @@
 //! Execution graph driver relaunch, capacity reuse, and wakeup unit tests.
 
 use std::collections::{BTreeMap, HashMap};
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ag_contracts::{OneShotError, ProviderCallBudget};
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::{
-    ExecutionGraph, ExecutionGraphStatus, GraphCompletionGate, GraphContext, GraphDependency,
-    GraphExecutionRef, GraphNode, GraphNodeStatus, GraphPostProcessing, StartExecutionGraphRequest,
+    ExecutionGraph, ExecutionGraphStatus, GraphBlockedReason, GraphCompletionGate, GraphContext,
+    GraphDependency, GraphExecutionRef, GraphNode, GraphNodeStatus, GraphPostProcessing,
+    StartExecutionGraphRequest,
 };
 use ag_worker::{
     GraphAdmission, GraphDispatch, GraphDispatchRepository, GraphEnvLocation, GraphExecutionRecord,
@@ -25,8 +26,10 @@ use crate::app::execution_graph::{
 };
 use crate::app::test_support::start_fake_remote_control;
 use crate::app::{App, AppServices};
+use crate::domain::graph_resource::GraphWriterLimit;
 use crate::domain::session::Status;
 use crate::infra::db::GRAPH_NODE_ACTIVITY_OPERATION_KIND;
+use crate::presentation::setting::SettingsOperation;
 
 #[tokio::test]
 async fn explicit_relaunch_preserves_failed_receipts_and_remaining_budget() {
@@ -511,6 +514,542 @@ async fn each_settled_node_updates_the_session_before_the_dispatch_pass_ends() {
     // Assert: the update arrives while `second` still runs in the same pass.
     updated.expect("settling `first` must update the session");
     app.services.wait_for_cleanup_tasks(None).await;
+}
+
+#[tokio::test]
+async fn a_writer_waiting_for_its_busy_workspace_reports_that_instead_of_a_writer_slot() {
+    // Arrange: one writer slot; `second` shares `first`'s session worktree,
+    // and `after` also waits for `first`.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    app.apply_settings_operation(SettingsOperation::GraphWriterLimit(
+        GraphWriterLimit::Fixed(NonZeroUsize::MIN),
+    ))
+    .await;
+    let mut snapshot = utility_graph("writers", &["first", "second", "after"]);
+    for node in &mut snapshot.nodes {
+        node.definition.read_only = false;
+        node.execution.context = GraphContext::TaskConversation {
+            task_id: format!("task-{}", node.id),
+        };
+        node.execution.response_profile = ProtocolRequestProfile::SessionTurn;
+        node.execution.workspace_access = ag_session::GraphWorkspaceAccess::ExclusiveWrite;
+    }
+    snapshot.nodes[2].dependencies.push(GraphDependency {
+        gate: GraphCompletionGate::ExecutionSucceeded,
+        node_id: "first".into(),
+    });
+    app.services
+        .db()
+        .graphs()
+        .save_graph(&snapshot, None)
+        .await
+        .expect("graph");
+    let (started, mut started_rx) = mpsc::unbounded_channel();
+    let runner = Arc::new(WriterRunner {
+        release: Notify::new(),
+        started,
+    });
+    spawn_driver(
+        &app.services,
+        snapshot,
+        app.services.db().graph_dispatch(),
+        runner.clone(),
+    );
+    assert_eq!(started_rx.recv().await.as_deref(), Some("first"));
+
+    // Act
+    let progress = app
+        .execution_graph_progress("writers")
+        .await
+        .expect("progress")
+        .expect("graph");
+
+    // Assert: the workspace refuses `second` before the writer pool is
+    // asked, so it neither takes nor waits for a slot.
+    let blocked = |node_id: &str| {
+        progress
+            .nodes
+            .iter()
+            .find(|node| node.node_id == node_id)
+            .map(|node| (node.status, node.blocked.clone()))
+            .expect("node progress")
+    };
+    let waits_for_a_slot = |reasons: &[GraphBlockedReason]| {
+        reasons
+            .iter()
+            .any(|reason| matches!(reason, GraphBlockedReason::WriterCapacity { .. }))
+    };
+    let (second_status, second_blocked) = blocked("second");
+    assert_eq!(second_status, GraphNodeStatus::Pending);
+    assert!(
+        second_blocked.contains(&GraphBlockedReason::EnvironmentBusy),
+        "{second_blocked:?}"
+    );
+    assert!(!waits_for_a_slot(&second_blocked), "{second_blocked:?}");
+    assert!(!waits_for_a_slot(&blocked("after").1));
+    assert_eq!(progress.status, ExecutionGraphStatus::Running);
+    runner.release.notify_one();
+    app.services.wait_for_cleanup_tasks(None).await;
+}
+
+#[tokio::test]
+async fn a_session_waiting_for_the_writer_slot_runs_before_another_sessions_next_writer() {
+    // Arrange: one writer slot; `sess` runs `first` then `second`, and the
+    // `other` session's writer waits for the slot while `first` runs.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let project = app
+        .services
+        .db()
+        .projects()
+        .upsert_project("project", None)
+        .await
+        .expect("project");
+    app.services
+        .db()
+        .sessions()
+        .insert_session("other", "gpt-6.1-sol", "main", "Review", project)
+        .await
+        .expect("other session");
+    app.apply_settings_operation(SettingsOperation::GraphWriterLimit(
+        GraphWriterLimit::Fixed(NonZeroUsize::MIN),
+    ))
+    .await;
+    let mut chain = writer_graph("chain", "sess", &["first", "second"]);
+    chain.nodes[1].dependencies.push(GraphDependency {
+        gate: GraphCompletionGate::ExecutionSucceeded,
+        node_id: "first".into(),
+    });
+    let queued = writer_graph("queued", "other", &["other"]);
+    for graph in [&chain, &queued] {
+        app.services
+            .db()
+            .graphs()
+            .save_graph(graph, None)
+            .await
+            .expect("graph");
+    }
+    let (started, mut started_rx) = mpsc::unbounded_channel();
+    let runner = Arc::new(ReleasedRunner {
+        runs: app.services.db().runs(),
+        started,
+    });
+    spawn_driver(
+        &app.services,
+        chain,
+        app.services.db().graph_dispatch(),
+        runner.clone(),
+    );
+    let next_start = async |started_rx: &mut mpsc::UnboundedReceiver<_>| {
+        tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
+            .await
+            .expect("a writer starts in time")
+            .expect("runner alive")
+    };
+    let (first, release_first) = next_start(&mut started_rx).await;
+    let held = Arc::new(HeldRescan {
+        hold: std::sync::atomic::AtomicBool::new(false),
+        repository: app.services.db().graph_dispatch(),
+        resume: Notify::new(),
+    });
+    spawn_session_driver(&app.services, queued, "other", held.clone(), runner);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !waits_for_a_writer(&app, "queued", "other").await {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the other session waits for the slot");
+    // The other driver's next scan waits until the chain has asked for
+    // `second`, so the chain sees the free slot first.
+    held.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    // Act: `first` settles, so `second` is ready as the slot frees.
+    release_first.send(()).expect("first finishes");
+    let second_waits = tokio::time::timeout(Duration::from_secs(5), async {
+        while !waits_for_a_writer(&app, "chain", "second").await {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .is_ok();
+    held.resume.notify_one();
+    let (served, release_served) = next_start(&mut started_rx).await;
+    release_served.send(()).expect("served writer finishes");
+    let (last, release_last) = next_start(&mut started_rx).await;
+    release_last.send(()).expect("last writer finishes");
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert_eq!(first, "first");
+    assert_eq!(served, "other", "the earlier waiter is served first");
+    assert!(second_waits);
+    assert_eq!(last, "second");
+}
+
+#[tokio::test]
+async fn a_session_that_stops_dispatching_gives_its_writer_queue_place_to_the_next() {
+    // Arrange: one writer slot held by `sess`; `parked` and then `other`
+    // wait for it.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let db = app.services.db().clone();
+    let project = db
+        .projects()
+        .upsert_project("project", None)
+        .await
+        .expect("project");
+    for session_id in ["parked", "other"] {
+        db.sessions()
+            .insert_session(session_id, "gpt-6.1-sol", "main", "Review", project)
+            .await
+            .expect("session");
+    }
+    app.apply_settings_operation(SettingsOperation::GraphWriterLimit(
+        GraphWriterLimit::Fixed(NonZeroUsize::MIN),
+    ))
+    .await;
+    let holding = writer_graph("holding", "sess", &["holder"]);
+    let parked = writer_graph("parked", "parked", &["parked"]);
+    let queued = writer_graph("queued", "other", &["other"]);
+    for graph in [&holding, &parked, &queued] {
+        db.graphs().save_graph(graph, None).await.expect("graph");
+    }
+    let (started, mut started_rx) = mpsc::unbounded_channel();
+    let runner = Arc::new(ReleasedRunner {
+        runs: db.runs(),
+        started,
+    });
+    let next_start = async |started_rx: &mut mpsc::UnboundedReceiver<_>| {
+        tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
+            .await
+            .expect("a writer starts in time")
+            .expect("runner alive")
+    };
+    spawn_driver(&app.services, holding, db.graph_dispatch(), runner.clone());
+    let (_, release_holder) = next_start(&mut started_rx).await;
+    for (graph, session_id, node_id) in [(parked, "parked", "parked"), (queued, "other", "other")] {
+        let graph_id = graph.id.clone();
+        spawn_session_driver(
+            &app.services,
+            graph,
+            session_id,
+            db.graph_dispatch(),
+            runner.clone(),
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !waits_for_a_writer(&app, &graph_id, node_id).await {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the session waits for the slot");
+    }
+
+    // Act: the first waiting session stops dispatching, then the slot frees.
+    db.sessions()
+        .update_session_status_with_timing_at("parked", "Question", 0)
+        .await
+        .expect("question");
+    app.services.wake_graphs();
+    release_holder.send(()).expect("holder finishes");
+    let (served, release_served) = next_start(&mut started_rx).await;
+    release_served.send(()).expect("served writer finishes");
+    db.sessions()
+        .update_session_status_with_timing_at("parked", "Review", 0)
+        .await
+        .expect("answered");
+    app.services.wake_graphs();
+    let (resumed, release_resumed) = next_start(&mut started_rx).await;
+    release_resumed.send(()).expect("resumed writer finishes");
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert_eq!(served, "other", "a parked session holds no queue place");
+    assert_eq!(resumed, "parked");
+}
+
+#[tokio::test]
+async fn an_aborted_driver_gives_its_writer_queue_place_to_the_next() {
+    // Arrange: one writer slot; an untracked pass of `sess` holds it, the
+    // `parked` session's driver queues first, then an untracked `other`.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let db = app.services.db().clone();
+    let project = db
+        .projects()
+        .upsert_project("project", None)
+        .await
+        .expect("project");
+    for session_id in ["parked", "other"] {
+        db.sessions()
+            .insert_session(session_id, "gpt-6.1-sol", "main", "Review", project)
+            .await
+            .expect("session");
+    }
+    app.apply_settings_operation(SettingsOperation::GraphWriterLimit(
+        GraphWriterLimit::Fixed(NonZeroUsize::MIN),
+    ))
+    .await;
+    let holding = writer_graph("holding", "sess", &["holder"]);
+    let parked = writer_graph("parked", "parked", &["parked"]);
+    let queued = writer_graph("queued", "other", &["other"]);
+    for graph in [&holding, &parked, &queued] {
+        db.graphs().save_graph(graph, None).await.expect("graph");
+    }
+    let (started, mut started_rx) = mpsc::unbounded_channel();
+    let runner = Arc::new(ReleasedRunner {
+        runs: db.runs(),
+        started,
+    });
+    let untracked = || {
+        Arc::new(GraphExecutor::new(
+            db.graph_dispatch(),
+            Arc::new(app.services.graph_resources.with_budgets(HashMap::new())),
+            runner.clone(),
+        ))
+    };
+    // One pass of `graph` by `executor`, outside any tracked driver task.
+    let pass = |executor: &Arc<GraphExecutor>, graph: &ExecutionGraph| {
+        let executor = Arc::clone(executor);
+        let graph_id = graph.id.clone();
+        let environments = crate::app::execution_graph::SessionWorktreeEnvs::resolver(
+            graph.session_id.clone(),
+            std::path::PathBuf::from(graph.session_id.as_str()),
+        );
+
+        tokio::spawn(async move {
+            executor
+                .run_ready(
+                    &graph_id,
+                    NonZeroU64::MIN,
+                    &environments,
+                    ag_contracts::PermissionMode::AutoEdit,
+                )
+                .await
+        })
+    };
+    let within = Duration::from_secs(5);
+    let holder = untracked();
+    let holder_pass = pass(&holder, &holding);
+    let (_, release_holder) = tokio::time::timeout(within, started_rx.recv())
+        .await
+        .expect("holder starts")
+        .expect("runner alive");
+    spawn_session_driver(
+        &app.services,
+        parked,
+        "parked",
+        db.graph_dispatch(),
+        runner.clone(),
+    );
+    tokio::time::timeout(within, async {
+        while !waits_for_a_writer(&app, "parked", "parked").await {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the parked session waits for the slot");
+    let other = untracked();
+    pass(&other, &queued)
+        .await
+        .expect("pass")
+        .expect("other queues");
+
+    // Act: the queued driver's task is aborted, then the slot frees.
+    app.services.abort_cleanup_tasks().await;
+    release_holder.send(()).expect("holder finishes");
+    let woken = tokio::time::timeout(within, other.capacity_released())
+        .await
+        .is_ok();
+    let other_pass = pass(&other, &queued);
+    let served = tokio::time::timeout(within, started_rx.recv()).await;
+
+    // Assert
+    assert!(woken, "the aborted driver held the head of the queue");
+    let (served, release_served) = served.expect("other starts").expect("runner alive");
+    release_served.send(()).expect("other finishes");
+    assert_eq!(served, "other");
+    holder_pass.await.expect("pass").expect("holder admitted");
+    other_pass.await.expect("pass").expect("other admitted");
+}
+
+/// Writer utility graph `id` of session `session_id` with `nodes`, whose
+/// utility runs can succeed, so a dependent writer becomes ready.
+fn writer_graph(id: &str, session_id: &str, nodes: &[&str]) -> ExecutionGraph {
+    let mut snapshot = utility_graph(id, nodes);
+    snapshot.session_id = session_id.into();
+    for node in &mut snapshot.nodes {
+        node.env_id = ag_session::EnvId::SessionWorktree(session_id.into());
+        node.definition.read_only = false;
+        node.execution.workspace_access = ag_session::GraphWorkspaceAccess::ExclusiveWrite;
+    }
+
+    snapshot
+}
+
+/// Whether node `node_id` of graph `graph_id` waits for a writer slot.
+async fn waits_for_a_writer(app: &App, graph_id: &str, node_id: &str) -> bool {
+    let progress = app
+        .execution_graph_progress(graph_id)
+        .await
+        .expect("progress")
+        .expect("graph");
+
+    progress.nodes.iter().any(|node| {
+        node.node_id == node_id
+            && node
+                .blocked
+                .iter()
+                .any(|reason| matches!(reason, GraphBlockedReason::WriterCapacity { .. }))
+    })
+}
+
+/// Starts the driver of `snapshot` in session `session_id`'s worktree over
+/// `repository`.
+fn spawn_session_driver(
+    services: &AppServices,
+    snapshot: ExecutionGraph,
+    session_id: &str,
+    repository: Arc<dyn GraphDispatchRepository>,
+    runner: Arc<dyn GraphNodeRunner>,
+) {
+    let executor = GraphExecutor::new(
+        repository,
+        Arc::new(services.graph_resources.with_budgets(HashMap::new())),
+        runner,
+    );
+    services.spawn_graph_driver(
+        StartExecutionGraphRequest {
+            graph: snapshot,
+            provider_call_limits: BTreeMap::new(),
+        },
+        CancellationToken::new(),
+        executor,
+        GraphDriverSession {
+            environments: crate::app::execution_graph::SessionWorktreeEnvs::resolver(
+                session_id.into(),
+                std::path::PathBuf::from(session_id),
+            ),
+            leases: GraphNodeLeases::default(),
+            transcript: Arc::new(Mutex::new(
+                crate::domain::session_message::SessionTranscript::ephemeral(Vec::new()),
+            )),
+        },
+    );
+}
+
+/// Storage dispatch whose next graph load, once `hold` is set, waits for
+/// `resume`, holding back the driver's next scan.
+struct HeldRescan {
+    hold: std::sync::atomic::AtomicBool,
+    repository: Arc<dyn GraphDispatchRepository>,
+    resume: Notify,
+}
+
+#[async_trait]
+impl GraphDispatchRepository for HeldRescan {
+    async fn graph(&self, id: &str, revision: NonZeroU64) -> Result<ExecutionGraph, OneShotError> {
+        if self.hold.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.resume.notified().await;
+        }
+
+        self.repository.graph(id, revision).await
+    }
+
+    async fn claim(
+        &self,
+        graph_id: &str,
+        revision: NonZeroU64,
+        node_id: &str,
+        execution_id: &str,
+        location: &GraphEnvLocation,
+    ) -> Result<GraphAdmission, OneShotError> {
+        self.repository
+            .claim(graph_id, revision, node_id, execution_id, location)
+            .await
+    }
+
+    async fn claim_gated(
+        &self,
+        graph_id: &str,
+        revision: NonZeroU64,
+        node_id: &str,
+        execution_id: &str,
+        location: &GraphEnvLocation,
+        gate: Arc<dyn ag_worker::GraphAdmissionGate>,
+    ) -> Result<GraphAdmission, OneShotError> {
+        self.repository
+            .claim_gated(graph_id, revision, node_id, execution_id, location, gate)
+            .await
+    }
+
+    async fn finish(&self, dispatch: &GraphDispatch, body: &str) -> Result<(), OneShotError> {
+        self.repository.finish(dispatch, body).await
+    }
+
+    async fn fail(&self, record: &GraphExecutionRecord, error: &str) -> Result<(), OneShotError> {
+        self.repository.fail(record, error).await
+    }
+}
+
+/// Runs writer utility nodes, each until the test releases it, reporting
+/// its start with the release, and completes their runs.
+struct ReleasedRunner {
+    runs: Arc<dyn RunRepository>,
+    started: mpsc::UnboundedSender<(String, tokio::sync::oneshot::Sender<()>)>,
+}
+
+#[async_trait]
+impl GraphNodeRunner for ReleasedRunner {
+    fn supports(&self, _node: &GraphNode) -> bool {
+        true
+    }
+
+    async fn run(&self, request: GraphRunRequest) -> Result<String, OneShotError> {
+        let (release, released) = tokio::sync::oneshot::channel();
+        self.started
+            .send((request.dispatch.node.id, release))
+            .expect("observe start");
+        let _ = released.await;
+        let GraphExecutionRef::UtilityRun { run_id } = request.dispatch.record.execution else {
+            return Err(OneShotError::new("expected utility run"));
+        };
+        self.runs
+            .transition(&run_id, RunState::Completed, None)
+            .await?;
+
+        Ok(serde_json::json!({"answer": "done"}).to_string())
+    }
+}
+
+/// Runs writer task nodes that manage their own Env: `first` until
+/// released, then every node fails at once.
+struct WriterRunner {
+    release: Notify,
+    started: mpsc::UnboundedSender<String>,
+}
+
+#[async_trait]
+impl GraphNodeRunner for WriterRunner {
+    fn supports(&self, _node: &GraphNode) -> bool {
+        true
+    }
+
+    fn manages_environment(&self, _node: &GraphNode) -> bool {
+        true
+    }
+
+    async fn run(&self, request: GraphRunRequest) -> Result<String, OneShotError> {
+        let id = request.dispatch.node.id;
+        self.started.send(id.clone()).expect("observe start");
+        if id == "first" {
+            self.release.notified().await;
+        }
+
+        Err(OneShotError::new("writer stopped"))
+    }
 }
 
 /// Returns the session's in-memory and stored status with its unfinished

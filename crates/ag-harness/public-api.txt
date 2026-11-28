@@ -222,6 +222,7 @@ pub fn ag_harness::bash::BashConfig::with_host_information(self) -> Self
 pub fn ag_harness::bash::BashConfig::with_linux_bubblewrap(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
 pub fn ag_harness::bash::BashConfig::with_network(self) -> Self
 pub fn ag_harness::bash::BashConfig::with_read(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
+pub fn ag_harness::bash::BashConfig::with_reserved_environment(self, alloc::string::String, alloc::string::String) -> core::result::Result<Self, ag_harness::bash::BashError>
 pub fn ag_harness::bash::BashConfig::with_system_reads(self) -> Self
 pub fn ag_harness::bash::BashConfig::with_temporary_directory(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
 pub fn ag_harness::bash::BashConfig::with_unix_socket(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>

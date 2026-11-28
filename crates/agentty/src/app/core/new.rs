@@ -147,6 +147,7 @@ impl App {
             .await?;
         let settings =
             Self::load_settings(&repositories, &services, startup.active_project_id).await;
+        services.set_graph_writer_limit(settings.graph_writer_limit);
         let (sessions, review_cache, recoverable, review_watch) =
             Self::load_startup_sessions_and_reviews(&services, &clients, &startup).await?;
         let projects = crate::app::project::ProjectManager::new(
@@ -521,6 +522,7 @@ impl App {
                 agentty_root,
                 runtime_config: clients.runtime_config.clone(),
                 available_agent_kinds,
+                build_host: clients.build_host.clone(),
                 clipboard_image_client_override: None,
                 fs_client: Arc::clone(&clients.fs_client),
                 git_client: Arc::clone(&clients.git_client),

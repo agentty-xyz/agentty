@@ -112,6 +112,7 @@ impl SweepFixture {
                     crate::test_support::mock_app_server(),
                 ),
                 available_agent_kinds: AgentKind::ALL.to_vec(),
+                build_host: crate::test_support::test_build_host(),
                 clipboard_image_client_override: None,
                 fs_client: Arc::new(RealFsClient),
                 git_client: Arc::new(git_client),

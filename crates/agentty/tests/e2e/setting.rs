@@ -202,6 +202,8 @@ async fn settings_selection_highlight() {
                     .wait_for_stable_frame(200, 3000)
                     .capture_labeled("global", "Highlight on Max Subagents")
                     .press_key("j")
+                    .press_key("j")
+                    .press_key("j")
                     .wait_for_stable_frame(200, 3000)
                     .capture_labeled("project", "Highlight on Default Smart Model")
                     .press_key("j")
@@ -264,6 +266,10 @@ async fn settings_jk_navigation() {
                     .wait_for_text("Default Smart Model", 5000)
                     .viewing_pause_ms(2000)
                     .capture_labeled("initial", "Settings tab at first row")
+                    .press_key("j")
+                    .viewing_pause_ms(1500)
+                    .press_key("j")
+                    .viewing_pause_ms(1500)
                     .press_key("j")
                     .viewing_pause_ms(1500)
                     .press_key("j")
@@ -536,6 +542,92 @@ async fn settings_max_subagents_selects_limit() {
                     }
 
                     assertion::assert_match_count(frame, "4 (applies after restart)", 1);
+                    assertion::assert_match_count(frame, "Select setting value", 0);
+                })
+            },
+        )
+        .await
+        .expect("feature test failed");
+}
+
+/// Verify that the global `Graph Writers` and `Free Disk Floor` rows offer
+/// their values, start at `Auto` and 20 GiB, and save a new choice each.
+#[tokio::test]
+async fn settings_graph_resource_limits_select_values() {
+    // Arrange, Act, Assert
+    FeatureTest::new("settings_graph_resource_limits")
+        .with_git()
+        .setup(|env| Box::pin(async move { seed_settings_tab(env).await }))
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph Writers", 5000)
+                    .capture_labeled("defaults", "Graph limits at their defaults")
+                    .compose(&common::move_to_settings_row(SettingsRow::GraphWriters))
+                    .press_key("Enter")
+                    .wait_for_text("Select setting value", 3000)
+                    .wait_for_stable_frame(200, 3000)
+                    .capture_labeled("writer_dropdown", "Choose the writer limit")
+                    .press_key("j")
+                    .press_key("Enter")
+                    .wait_for_stable_frame(200, 3000)
+                    .capture_labeled("writers_selected", "One graph writer saved")
+                    // `Free Disk Floor` is the row below `Graph Writers`.
+                    .press_key("j")
+                    .press_key("Enter")
+                    .wait_for_text("Select setting value", 3000)
+                    .wait_for_stable_frame(200, 3000)
+                    .capture_labeled("floor_dropdown", "Choose the free disk floor")
+                    .press_key("j")
+                    .press_key("Enter")
+                    .wait_for_text("50 GiB", 3000)
+                    .wait_for_stable_frame(200, 3000)
+                    .capture_labeled("selected", "One writer and a 50 GiB floor saved")
+            },
+            |frame, report| {
+                Box::pin(async move {
+                    assert_eq!(
+                        report.captures.len(),
+                        5,
+                        "Expected defaults, both dropdowns, and both selections"
+                    );
+                    // The value shown after `label` on its settings row.
+                    let row = |frame: &TerminalFrame, label: &str| {
+                        let span = frame.find_text(label).into_iter().next().expect(label);
+                        let text = frame.row_text(span.rect.row);
+                        let after = text.split_once(label).map_or("", |(_, after)| after);
+
+                        after
+                            .split('│')
+                            .map(str::trim)
+                            .find(|cell| !cell.is_empty())
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+
+                    let defaults = common::frame_from_capture(&report.captures[0]);
+                    assert_eq!(row(&defaults, "Graph Writers"), "Auto");
+                    assert_eq!(row(&defaults, "Free Disk Floor"), "20 GiB");
+
+                    let writers = common::frame_from_capture(&report.captures[1]);
+                    let writers_full = Region::full(writers.cols(), writers.rows());
+                    for limit in ["Auto", "1", "2", "4", "8"] {
+                        assertion::assert_text_in_region(&writers, limit, &writers_full);
+                    }
+
+                    let writers_selected = common::frame_from_capture(&report.captures[2]);
+                    assert_eq!(row(&writers_selected, "Graph Writers"), "1");
+                    assertion::assert_match_count(&writers_selected, "Select setting value", 0);
+
+                    let floors = common::frame_from_capture(&report.captures[3]);
+                    let floors_full = Region::full(floors.cols(), floors.rows());
+                    for floor in ["0 GiB", "10 GiB", "20 GiB", "50 GiB", "100 GiB"] {
+                        assertion::assert_text_in_region(&floors, floor, &floors_full);
+                    }
+
+                    assert_eq!(row(frame, "Graph Writers"), "1");
+                    assert_eq!(row(frame, "Free Disk Floor"), "50 GiB");
                     assertion::assert_match_count(frame, "Select setting value", 0);
                 })
             },

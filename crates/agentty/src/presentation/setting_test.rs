@@ -17,9 +17,62 @@ use crate::domain::agent::{
     AgentKind, AgentModel, AgentSelection, HarnessModelOption, HarnessModelStatus, ModelCost,
     ReasoningLevel, ResponseStyle, SpeedMode,
 };
+use crate::domain::graph_resource::{DiskSpaceFloor, GraphWriterLimit};
 use crate::domain::input::{InputCommand, InputState};
 use crate::domain::subagent::SubagentLimit;
 use crate::domain::theme::ColorTheme;
+
+#[test]
+fn graph_resource_rows_offer_their_limits_and_save_the_chosen_one() {
+    // Arrange
+    let view = test_settings_view("");
+    let cases = [
+        (
+            SettingRow::GraphWriterLimit,
+            ("Graph Writers", "Auto"),
+            vec!["Auto", "1", "2", "4", "8"],
+            SettingsOperation::GraphWriterLimit(GraphWriterLimit::Fixed(
+                std::num::NonZeroUsize::MIN,
+            )),
+        ),
+        (
+            SettingRow::DiskSpaceFloor,
+            ("Free Disk Floor", "20 GiB"),
+            vec!["0 GiB", "10 GiB", "20 GiB", "50 GiB", "100 GiB"],
+            SettingsOperation::DiskSpaceFloor(DiskSpaceFloor::ALL[3]),
+        ),
+    ];
+
+    for (row, (label, value), options, expected) in cases {
+        let mut state = SettingsPresentationState::default();
+        select_row(&mut state, &view, row);
+
+        // Act
+        let opened = state.apply(&view, SettingsAction::Activate);
+        let snapshot = state.snapshot(&view);
+        let moved = state.apply(&view, SettingsAction::Next);
+        let chosen = state.apply(&view, SettingsAction::Confirm);
+
+        // Assert
+        assert_eq!(opened, None);
+        assert_eq!(moved, None);
+        assert!(
+            snapshot.global_rows.contains(&(label, value.to_string())),
+            "{label}"
+        );
+        let dropdown = snapshot.selector_dropdown.expect("open selector");
+        assert_eq!(
+            dropdown
+                .options
+                .iter()
+                .map(|option| option.label.as_str())
+                .collect::<Vec<_>>(),
+            options
+        );
+        assert_eq!(dropdown.options[dropdown.selected_index].label, value);
+        assert_eq!(chosen, Some(expected));
+    }
+}
 
 fn test_settings_view(launch_configuration: &str) -> SettingsView {
     let smart_selection = AgentSelection::new(
@@ -44,7 +97,9 @@ fn test_settings_view(launch_configuration: &str) -> SettingsView {
         default_smart_reasoning_level: ReasoningLevel::High,
         default_smart_selection: smart_selection,
         default_smart_speed_mode: SpeedMode::Normal,
+        disk_space_floor: DiskSpaceFloor::default(),
         fast_harness_models: Vec::new(),
+        graph_writer_limit: GraphWriterLimit::default(),
         include_coauthored_by_agentty: false,
         launch_configuration: launch_configuration.to_string(),
         max_concurrent_subagents: SubagentLimit::Two,

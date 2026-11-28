@@ -6,6 +6,8 @@ pub mod composer;
 /// Short file descriptions read from leading source documentation.
 pub mod file_description;
 pub mod file_entry;
+/// Writer and disk space limits on the resources graph nodes take.
+pub mod graph_resource;
 /// Harness models this launch offers and availability of Harness sessions.
 pub mod harness;
 /// Editable text-input state and cursor operations.

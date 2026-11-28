@@ -181,6 +181,52 @@ relaunches against its approved limits. Acceptance uses `accept_execution_graph_
 with an exact validated reference. Graph writers in the session worktree exclude
 ordinary session work, merges, and focused-review readers.
 
+## Resource Limits
+
+Every `ExclusiveWrite` node also takes a slot of a writer pool that
+`GraphResources::with_writers` sizes and every executor sharing those resources counts,
+whatever its graph, session, or Env; readers take none. The executor asks for the slot
+through `GraphDispatchRepository::claim_gated`, whose storage adapter asks a
+`GraphAdmissionGate` inside the claim transaction once every dependency, Env, and
+existing-execution check has passed, so a settled, blocked, or budget-exhausted node
+never takes one. A writer the pool refuses stays unclaimed, as a node with a spent
+budget does, and its executor lists it in `GraphExecutor::resource_waits` as
+`GraphBlockedReason::WriterCapacity` with the slots in use.
+
+Refused executors queue in arrival order: while any of them waits, only the first may
+take a free slot, so a session running a chain of writers cannot starve another
+session's waiting writer. Returning a slot, or growing the pool, wakes the first waiter
+through `GraphExecutor::capacity_released`, and taking a slot wakes the next while slots
+remain. An executor keeps its place only while it will scan again on that wakeup: when
+`run_ready` returns `Ok` after a wave that reached every node, admitted none, and was
+refused a slot. Any other return, a wave that then awaits admitted turns, and a scan cut
+short by dispatch capacity give the place up, and such a scan also drops the writer
+waits of nodes it did not reach. The host calls `GraphExecutor::leave_writer_queue` when
+a driver parks, for example while its session waits for an answer, and when it stops.
+Shrinking the pool stops no running writer; no writer starts until fewer run than the
+new size. A slot is held from admission through settlement, also when the driver that
+admitted the node is dropped.
+
+Each admitted writer's run carries a build job cap of the host's cores divided by the
+pool size, at least one, as `GraphRunRequest::build_jobs`. Agentty turns it into
+`TurnRequest::tool_environment` with `ToolEnvironment::with_build_jobs`, resolved
+against the user's environment, and every adapter hands it to the tool commands of its
+backend; see [Build Job Caps](@/docs/agents/backends.md#build-job-caps).
+`GraphUtilityRunner` runs fresh utilities, whose requests carry no tool environment, and
+Agentty admits fresh nodes only as readers.
+
+Agentty sizes the pool from the global `Graph Writers` setting, at most the graph
+dispatch capacity of eight, at startup and whenever it changes. Its live driver report
+projects each recorded wait into the progress of a pending node that waits for no
+dependency. The terminal and remote devices show it as text.
+
+`GraphBlockedReason::DiskSpace` names the bytes free and needed for a node whose own
+worktree would not fit, and `DiskSpaceFloor::admit` makes that decision from the
+`Free Disk Floor` setting, `FsClient::available_space`, and the largest sibling
+worktree. No resolver applies it yet: the only one locates every node in its session's
+existing worktree and creates none. A resolver that provisions a worktree per node is to
+call it in `locate` before offering a new one.
+
 ## Controlled Expansion
 
 `GraphRepository::expand_graph` appends nodes as the next revision of a launched graph.

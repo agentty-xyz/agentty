@@ -132,6 +132,7 @@ impl RuntimeClientRuntime for CodexSessionRuntime {
             && self.state.folder == request.folder
             && self.state.model == request.model
             && self.state.permission_mode == request.permission_mode
+            && self.state.tool_environment == request.tool_environment
     }
 
     fn pid(&self) -> Option<u32> {

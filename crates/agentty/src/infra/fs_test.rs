@@ -27,6 +27,26 @@ async fn prefix_read_reports_open_and_read_errors() {
 }
 
 #[tokio::test]
+async fn available_space_measures_the_volume_and_reports_missing_paths() {
+    // Arrange
+    let directory = tempdir().expect("temporary directory");
+
+    // Act
+    let available = RealFsClient
+        .available_space(directory.path().to_path_buf())
+        .await;
+    let missing = RealFsClient
+        .available_space(directory.path().join("missing"))
+        .await;
+
+    // Assert
+    assert!(available.expect("volume statistics") > 0);
+    assert!(
+        matches!(missing, Err(FsError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound)
+    );
+}
+
+#[tokio::test]
 async fn startup_cleanup_scans_worktrees_without_following_links() {
     // Arrange
     let root = tempdir().expect("worktrees");

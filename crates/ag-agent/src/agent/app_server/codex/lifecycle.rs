@@ -49,6 +49,8 @@ pub(super) struct CodexRuntimeState {
     pub(super) restored_context: bool,
     /// Active provider-native thread identifier.
     pub(super) thread_id: String,
+    /// Tool environment the process started with, which its commands keep.
+    pub(super) tool_environment: ag_contracts::ToolEnvironment,
     pub(super) usage: usage::UsageTracker,
 }
 
@@ -63,6 +65,7 @@ impl CodexRuntimeState {
             permission_mode,
             restored_context: false,
             thread_id: String::new(),
+            tool_environment: ag_contracts::ToolEnvironment::default(),
             usage: usage::UsageTracker::default(),
         }
     }
@@ -96,6 +99,7 @@ pub(super) async fn start_runtime(
             reasoning_level: request.reasoning_level,
             request_kind: &request_kind,
             speed_mode: request.speed_mode,
+            tool_environment: &request.tool_environment,
         })
         .map_err(|error| {
             AppServerError::Provider(format!(
@@ -134,6 +138,7 @@ pub(super) async fn start_runtime_with_built_command(
     );
 
     state.execution_policy = request.execution_policy.clone();
+    state.tool_environment = request.tool_environment.clone();
 
     let bootstrap_result = async {
         initialize_runtime(&mut transport).await?;

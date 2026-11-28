@@ -258,6 +258,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
         task_milestone: None,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let utility = OneShotRequest {
         activity_tx: None,

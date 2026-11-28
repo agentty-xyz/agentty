@@ -96,6 +96,7 @@ fn test_build_command_request_uses_agent_facing_prompt_text() {
         host_caches: ag_contracts::HostCacheSharing::PerSession,
         speed_mode: ag_contracts::SpeedMode::default(),
         task_milestone: None,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let prompt_text = request.prompt.agent_text();
 

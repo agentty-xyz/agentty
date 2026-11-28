@@ -276,6 +276,7 @@ async fn session_run_options(
         profile,
         req.permission_mode,
         environment,
+        &req.tool_environment,
         &sandbox,
         escape_approvals.is_some(),
     )?;

@@ -5,6 +5,7 @@ use ag_contracts::HostCacheSharing;
 use crate::domain::agent::{
     AgentKind, AgentSelection, HarnessModelOption, ReasoningLevel, ResponseStyle, SpeedMode,
 };
+use crate::domain::graph_resource::{DiskSpaceFloor, GraphWriterLimit};
 use crate::domain::input::{InputCommand, InputState};
 use crate::domain::selection::SelectionState;
 use crate::domain::subagent::SubagentLimit;
@@ -28,8 +29,13 @@ pub(crate) struct SettingsView {
     pub(crate) default_smart_reasoning_level: ReasoningLevel,
     pub(crate) default_smart_selection: AgentSelection,
     pub(crate) default_smart_speed_mode: SpeedMode,
+    /// Free disk space below which the host creates no further graph
+    /// worktree.
+    pub(crate) disk_space_floor: DiskSpaceFloor,
     /// Ready harness models the Fast model may use.
     pub(crate) fast_harness_models: Vec<HarnessModelOption>,
+    /// Graph writer nodes that run at once across every session.
+    pub(crate) graph_writer_limit: GraphWriterLimit,
     /// Which dependency caches the active project's sandboxed harness
     /// sessions use.
     pub(crate) host_caches: HostCacheSharing,
@@ -61,6 +67,8 @@ pub(crate) enum SettingsOperation {
         speed_mode: SpeedMode,
         use_last_used_model_as_default: bool,
     },
+    DiskSpaceFloor(DiskSpaceFloor),
+    GraphWriterLimit(GraphWriterLimit),
     IncludeCoauthoredByAgentty(bool),
     LaunchConfiguration(String),
     MaxConcurrentSubagents(SubagentLimit),
@@ -750,6 +758,12 @@ fn settings_operation_for_primary_selector(
         (SettingRow::MaxConcurrentSubagents, SettingSelectorValue::SubagentLimit(value)) => {
             Some(SettingsOperation::MaxConcurrentSubagents(value))
         }
+        (SettingRow::GraphWriterLimit, SettingSelectorValue::GraphWriterLimit(value)) => {
+            Some(SettingsOperation::GraphWriterLimit(value))
+        }
+        (SettingRow::DiskSpaceFloor, SettingSelectorValue::DiskSpaceFloor(value)) => {
+            Some(SettingsOperation::DiskSpaceFloor(value))
+        }
         (SettingRow::ShareHostCaches, SettingSelectorValue::Bool(value)) => Some(
             SettingsOperation::ShareHostCaches(HostCacheSharing::from_enabled(value)),
         ),
@@ -773,6 +787,8 @@ enum SettingRow {
     DefaultFastModel,
     DefaultReviewModel,
     DefaultResponseStyle,
+    DiskSpaceFloor,
+    GraphWriterLimit,
     IncludeCoauthoredByAgentty,
     LaunchConfiguration,
     MaxConcurrentSubagents,
@@ -781,9 +797,11 @@ enum SettingRow {
 }
 
 impl SettingRow {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::Theme,
         Self::MaxConcurrentSubagents,
+        Self::GraphWriterLimit,
+        Self::DiskSpaceFloor,
         Self::DefaultSmartModel,
         Self::DefaultFastModel,
         Self::DefaultReviewModel,
@@ -793,7 +811,12 @@ impl SettingRow {
         Self::AutoAddressReviewComments,
         Self::ShareHostCaches,
     ];
-    const GLOBAL: [Self; 2] = [Self::Theme, Self::MaxConcurrentSubagents];
+    const GLOBAL: [Self; 4] = [
+        Self::Theme,
+        Self::MaxConcurrentSubagents,
+        Self::GraphWriterLimit,
+        Self::DiskSpaceFloor,
+    ];
     const PROJECT: [Self; 8] = [
         Self::DefaultSmartModel,
         Self::DefaultFastModel,
@@ -827,6 +850,8 @@ impl SettingRow {
             Self::DefaultFastModel => "Default Fast Model",
             Self::DefaultReviewModel => "Default Review Model",
             Self::DefaultResponseStyle => "Default Response Style",
+            Self::DiskSpaceFloor => "Free Disk Floor",
+            Self::GraphWriterLimit => "Graph Writers",
             Self::IncludeCoauthoredByAgentty => "Coauthored by Agentty",
             Self::LaunchConfiguration => "Launch Configurations",
             Self::MaxConcurrentSubagents => "Max Subagents",
@@ -993,6 +1018,12 @@ impl SettingSelectorOption {
             (SettingRow::MaxConcurrentSubagents, SettingSelectorValue::SubagentLimit(value)) => {
                 view.max_concurrent_subagents == value
             }
+            (SettingRow::GraphWriterLimit, SettingSelectorValue::GraphWriterLimit(value)) => {
+                view.graph_writer_limit == value
+            }
+            (SettingRow::DiskSpaceFloor, SettingSelectorValue::DiskSpaceFloor(value)) => {
+                view.disk_space_floor == value
+            }
             (SettingRow::ShareHostCaches, SettingSelectorValue::Bool(value)) => {
                 view.host_caches.is_shared() == value
             }
@@ -1005,6 +1036,8 @@ impl SettingSelectorOption {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SettingSelectorValue {
     Bool(bool),
+    DiskSpaceFloor(DiskSpaceFloor),
+    GraphWriterLimit(GraphWriterLimit),
     LastUsedModel,
     ModelSelection(AgentSelection),
     ResponseStyle(ResponseStyle),
@@ -1122,6 +1155,20 @@ fn selector_options_for_row(view: &SettingsView, row: SettingRow) -> Vec<Setting
                 value: SettingSelectorValue::SubagentLimit(value),
             })
             .collect(),
+        SettingRow::GraphWriterLimit => GraphWriterLimit::ALL
+            .into_iter()
+            .map(|value| SettingSelectorOption {
+                label: value.label(),
+                value: SettingSelectorValue::GraphWriterLimit(value),
+            })
+            .collect(),
+        SettingRow::DiskSpaceFloor => DiskSpaceFloor::ALL
+            .into_iter()
+            .map(|value| SettingSelectorOption {
+                label: disk_space_floor_display(value),
+                value: SettingSelectorValue::DiskSpaceFloor(value),
+            })
+            .collect(),
         SettingRow::Theme => ColorTheme::ALL
             .iter()
             .copied()
@@ -1206,6 +1253,8 @@ fn display_value_for_row(view: &SettingsView, row: SettingRow) -> String {
             "{} (applies after restart)",
             view.max_concurrent_subagents.as_str()
         ),
+        SettingRow::GraphWriterLimit => view.graph_writer_limit.label(),
+        SettingRow::DiskSpaceFloor => disk_space_floor_display(view.disk_space_floor),
         SettingRow::ShareHostCaches => share_host_caches_display(view.host_caches.is_shared()),
         SettingRow::Theme => view.theme.label().to_string(),
     }
@@ -1227,6 +1276,11 @@ fn share_host_caches_display(value: bool) -> String {
     } else {
         "Disabled (per-session caches)".to_string()
     }
+}
+
+/// Words the free disk floor in GiB.
+fn disk_space_floor_display(value: DiskSpaceFloor) -> String {
+    format!("{} GiB", value.gib())
 }
 
 fn display_launch_configuration_summary(value: &str) -> String {

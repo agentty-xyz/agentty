@@ -35,6 +35,7 @@ use crate::domain::transient_message::{
     TransientMessageSlot,
 };
 use crate::infra::browser::BrowserClient;
+use crate::infra::build_host::BuildHost;
 use crate::infra::cargo_cache::CargoCacheClient;
 use crate::infra::db;
 use crate::infra::db::AppRepositories;
@@ -632,6 +633,15 @@ impl AppClients {
         session_run_factory: Arc<dyn SessionRunFactory>,
     ) -> Self {
         self.session_run_factory = session_run_factory;
+
+        self
+    }
+
+    /// Replaces the host cores and user environment that size graph build
+    /// work.
+    #[must_use]
+    pub(crate) fn with_build_host(mut self, build_host: BuildHost) -> Self {
+        self.build_host = build_host;
 
         self
     }

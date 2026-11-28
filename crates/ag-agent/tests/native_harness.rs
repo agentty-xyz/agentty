@@ -15,7 +15,7 @@ use ag_contracts::{
     AgentRequestKind, ContextCompaction, ExecutionPolicy, HostCacheSharing, LiveTranscript,
     McpPolicy, OneShotClient, OneShotRequest, OutputEvent, OutputKind, PermissionMode,
     ProviderCallBudget, ReasoningLevel, ResponseStyle, SandboxEscapes, SpeedMode, TaskMilestone,
-    TurnContinuation, TurnEvent, TurnNotice, TurnRequest,
+    ToolEnvironment, TurnContinuation, TurnEvent, TurnNotice, TurnRequest,
 };
 use ag_harness::bash::Enforcement;
 use ag_harness::provider::ModelProvider;
@@ -98,6 +98,7 @@ fn turn_request(folder: &Path, model: &str, prompt: &str) -> TurnRequest {
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
         task_milestone: None,
+        tool_environment: ToolEnvironment::default(),
     }
 }
 
@@ -827,7 +828,7 @@ async fn utility_turn_on_a_session_gets_the_full_utility_contract() {
 }
 
 #[tokio::test]
-async fn edit_mode_turn_reads_writes_and_runs_bash_without_provider_secrets() {
+async fn edit_mode_turn_runs_bash_with_its_tool_environment_and_without_provider_secrets() {
     // Arrange
     let server = MockServer::start().await;
     respond(&server, r#""tool_call_id":"call-bash""#, answer("Done"), 1).await;
@@ -868,16 +869,16 @@ async fn edit_mode_turn_reads_writes_and_runs_bash_without_provider_secrets() {
         "CLAUDE_CODE_OAUTH_TOKEN".to_string(),
         "claude-oauth-secret".to_string(),
     );
+    let tool_environment = build_job_caps(&mut environment);
     let config = config(data_root.path(), environment);
     let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let request = TurnRequest {
+        tool_environment,
+        ..turn_request(worktree.path(), MUSE_MODEL, "Create notes")
+    };
 
     // Act
-    let (result, events) = run_turn(
-        &channel,
-        "session-tools",
-        turn_request(worktree.path(), MUSE_MODEL, "Create notes"),
-    )
-    .await;
+    let (result, events) = run_turn(&channel, "session-tools", request).await;
 
     // Assert
     assert_eq!(
@@ -932,6 +933,35 @@ async fn edit_mode_turn_reads_writes_and_runs_bash_without_provider_secrets() {
     assert!(!bash_result.contains("MODEL_API_KEY"));
     assert!(!bash_result.contains("sk-ant-secret"));
     assert!(!bash_result.contains("claude-oauth-secret"));
+    assert_build_job_caps(bash_result);
+}
+
+/// Sets the user's own job counts in `environment` and returns build job
+/// caps of 3 resolved against it, as a host passes a graph writer's.
+fn build_job_caps(environment: &mut BTreeMap<String, String>) -> ToolEnvironment {
+    environment.insert("CARGO_BUILD_JOBS".to_string(), "2".to_string());
+    environment.insert("MAKEFLAGS".to_string(), "-k -j8".to_string());
+    environment.insert("RUST_TEST_THREADS".to_string(), "16".to_string());
+
+    ToolEnvironment::with_build_jobs(std::num::NonZeroUsize::MIN.saturating_add(2), |name| {
+        environment.get(name).cloned()
+    })
+}
+
+/// Asserts that `bash` saw the caps of [`build_job_caps`]: the user's lower
+/// count is left alone, higher ones are lowered to the cap, and `make` keeps
+/// its options with the cap after them.
+fn assert_build_job_caps(bash_result: &str) {
+    for variable in [
+        "AGENTTY_BUILD_JOBS=3",
+        "CARGO_BUILD_JOBS=2",
+        "MAKEFLAGS=-k -j8 -j3",
+        "NEXTEST_TEST_THREADS=3",
+        "RUST_TEST_THREADS=3",
+    ] {
+        assert!(bash_result.contains(variable), "bash should see {variable}");
+    }
+    assert!(!bash_result.contains("RUST_TEST_THREADS=16"));
 }
 
 #[tokio::test]

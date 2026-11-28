@@ -29,6 +29,7 @@ pub(super) fn make_turn_request() -> TurnRequest {
         host_caches: ag_contracts::HostCacheSharing::PerSession,
         speed_mode: ag_contracts::SpeedMode::default(),
         task_milestone: None,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
 
