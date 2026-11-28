@@ -134,6 +134,16 @@ impl StoreBackend for GatedStore {
             .await
     }
 
+    async fn record_compaction_backoff(
+        &self,
+        session_id: &str,
+        backoff: crate::compaction::CompactionBackoff,
+    ) -> Result<(), SessionError> {
+        self.database
+            .record_compaction_backoff(session_id, backoff)
+            .await
+    }
+
     async fn load_compaction_source(
         &self,
         session_id: &str,

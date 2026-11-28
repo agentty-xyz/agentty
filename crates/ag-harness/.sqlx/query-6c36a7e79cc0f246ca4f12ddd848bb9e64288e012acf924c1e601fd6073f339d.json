@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT model_generation AS \"model_generation!: i64\", provider,\n       model,\n       registration_key,\n       registration_revision,\n       output_schema,\n       system_prompt,\n       max_history_bytes AS \"max_history_bytes!: i64\",\n       (SELECT turn_options FROM session_turn\n        WHERE session_id = session.id ORDER BY turn_position DESC LIMIT 1) AS \"turn_options?: String\"\nFROM session\nWHERE id = ?\n",
+  "query": "\nSELECT model_generation AS \"model_generation!: i64\", provider,\n       model,\n       registration_key,\n       registration_revision,\n       output_schema,\n       system_prompt,\n       max_history_bytes AS \"max_history_bytes!: i64\",\n       compaction_failures AS \"compaction_failures!: i64\",\n       compaction_retry_at AS \"compaction_retry_at!: i64\",\n       (SELECT turn_options FROM session_turn\n        WHERE session_id = session.id ORDER BY turn_position DESC LIMIT 1) AS \"turn_options?: String\"\nFROM session\nWHERE id = ?\n",
   "describe": {
     "columns": [
       {
@@ -92,8 +92,30 @@
         }
       },
       {
-        "name": "turn_options?: String",
+        "name": "compaction_failures!: i64",
         "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session",
+            "name": "compaction_failures"
+          }
+        }
+      },
+      {
+        "name": "compaction_retry_at!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session",
+            "name": "compaction_retry_at"
+          }
+        }
+      },
+      {
+        "name": "turn_options?: String",
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,8 +137,10 @@
       true,
       true,
       false,
+      false,
+      false,
       true
     ]
   },
-  "hash": "438c629d7612409b3276e6f64a1fead5a19986cb6c83f0aa6cc8bb8667047b0c"
+  "hash": "6c36a7e79cc0f246ca4f12ddd848bb9e64288e012acf924c1e601fd6073f339d"
 }

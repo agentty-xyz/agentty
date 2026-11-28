@@ -13,6 +13,36 @@ use crate::model::ModelMessage;
 use crate::schema_contract::{OutputSchema, OutputSchemaError};
 use crate::tool::ToolCall;
 
+/// Turns a session skips automatic compaction for after it failed.
+///
+/// The handle that ran the failed compaction keeps it, and the session's
+/// store keeps a copy, which a handle reads when it resumes. A successful
+/// automatic compaction and a model switch clear it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct CompactionBackoff {
+    /// Consecutive failed automatic compactions.
+    pub(crate) failures: u32,
+    /// First turn position that may compact automatically again.
+    pub(crate) retry_at: i64,
+}
+
+impl CompactionBackoff {
+    /// Doublings after which the skipped turns stop growing, at 32.
+    const MAX_DOUBLINGS: u32 = 5;
+
+    /// Returns the backoff after a failure in the turn at `turn_position`:
+    /// the next turn is skipped, and twice as many after each further
+    /// consecutive failure, up to 32.
+    pub(crate) fn after_failure(self, turn_position: i64) -> Self {
+        let skipped = 1_i64 << self.failures.min(Self::MAX_DOUBLINGS);
+
+        Self {
+            failures: self.failures.saturating_add(1),
+            retry_at: turn_position.saturating_add(1).saturating_add(skipped),
+        }
+    }
+}
+
 /// Maximum serialized summary payload accepted by checkpoint construction.
 pub(crate) const MAX_SUMMARY_BYTES: usize = 16 * 1024;
 

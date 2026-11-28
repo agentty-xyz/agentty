@@ -33,6 +33,8 @@ pub(crate) enum Fault {
     IncompleteModel,
     /// Publishing a compaction checkpoint fails.
     PublishCheckpoint,
+    /// Storing the automatic-compaction backoff fails.
+    RecordCompactionBackoff,
     /// Turn lease renewals fail, so the turn loses its lease.
     Renew,
     WriteIntent,
@@ -197,6 +199,18 @@ impl StoreBackend for FaultStore {
         }
 
         self.inner.publish_checkpoint(session_id, checkpoint).await
+    }
+
+    async fn record_compaction_backoff(
+        &self,
+        session_id: &str,
+        backoff: crate::compaction::CompactionBackoff,
+    ) -> Result<(), SessionError> {
+        self.check(Fault::RecordCompactionBackoff, "record compaction backoff")?;
+
+        self.inner
+            .record_compaction_backoff(session_id, backoff)
+            .await
     }
 
     async fn load_compaction_source(

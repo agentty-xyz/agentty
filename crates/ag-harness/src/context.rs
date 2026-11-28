@@ -334,22 +334,33 @@ pub enum ContextPolicy {
     /// Compacts before re-projection: when the uncovered history, in the
     /// forms it replays in, weighs more than `threshold_percent` of the
     /// weight the turn's first request leaves for history after the
-    /// checkpoint, the turn first publishes a new checkpoint like
+    /// checkpoint, or when the replayed history already leaves out turns no
+    /// checkpoint covers (the history byte limit, re-projection, or an
+    /// earlier request's fitting can leave them out before the rest reaches
+    /// that share), the turn first publishes a new checkpoint like
     /// [`crate::Session::compact`], on the same summary model and prompt,
     /// covering the oldest uncovered turns that fit its source but never the
     /// newest one while another is uncovered, and then admits the turn
-    /// against the new checkpoint. When compaction fails or the history
-    /// still does not fit, the turn falls back to eviction. After a failed
-    /// compaction the in-memory session handle skips automatic compaction
-    /// for the next turn, and for twice as many turns after each further
-    /// consecutive failure, up to 32, so a failing summary model is not
-    /// asked again before every turn; the backoff is not stored, so a
-    /// resumed handle starts without it. Compaction may send all but one of
+    /// against the new checkpoint. One compaction covers what its source
+    /// holds, so a long uncovered history can take one compaction per turn
+    /// until the checkpoint reaches the replayed history. When compaction
+    /// fails or the history still does not fit, the turn falls back to
+    /// eviction. After a failed compaction the session skips automatic
+    /// compaction for the next turn, and for twice as many turns after each
+    /// further consecutive failure, up to 32, so a failing summary model is
+    /// not asked again before every turn. The session's store keeps this
+    /// backoff, which a handle reads when it resumes, so a handle resumed
+    /// for each turn honours it; a live handle does not see what another
+    /// handle stores. A successful automatic compaction clears it, and so
+    /// does [`crate::Session::switch_model`]; a manual
+    /// [`crate::Session::compact`] and a changed summary model leave it.
+    /// Compaction may send all but one of
     /// the run's [`crate::RunLimits::max_model_requests`] and use half its
     /// [`crate::RunLimits::max_total_tokens`], and is skipped when that
     /// leaves it nothing; reaching that share fails the compaction, while
     /// the run's budget ledger refusing a request, its wall-clock limit, or
-    /// a store failure fails the turn. A streamed run reports each attempt
+    /// a store failure fails the turn, except that a backoff the store
+    /// refuses to keep fails nothing. A streamed run reports each attempt
     /// as [`crate::RunEventKind::Compacted`], and its
     /// [`crate::TurnReport`] lists the compaction requests as
     /// [`crate::turn::ModelRequestPurpose::Compaction`], so their usage
@@ -361,9 +372,9 @@ pub enum ContextPolicy {
     #[non_exhaustive]
     AutoCompact {
         /// Share, from `1` to `100` percent, of the weight left for history
-        /// that replayed history may fill before compaction runs. `100`
-        /// compacts only when the turn would otherwise re-project its
-        /// history; lower values compact earlier.
+        /// that replayed history may fill before compaction runs; lower
+        /// values compact earlier. Turns the replayed history already
+        /// leaves out uncovered are compacted at any share.
         threshold_percent: u8,
     },
 }

@@ -752,6 +752,16 @@ impl StoreBackend for AdmittedStore {
         self.store.publish_checkpoint(session_id, checkpoint).await
     }
 
+    async fn record_compaction_backoff(
+        &self,
+        session_id: &str,
+        backoff: crate::compaction::CompactionBackoff,
+    ) -> Result<(), SessionError> {
+        self.store
+            .record_compaction_backoff(session_id, backoff)
+            .await
+    }
+
     async fn load_compaction_source(
         &self,
         session_id: &str,

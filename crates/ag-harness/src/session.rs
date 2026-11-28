@@ -328,6 +328,8 @@ impl From<StoredTurnOptionsError> for SessionError {
 pub(crate) struct LoadedSession {
     /// Current compaction checkpoint, replayed ahead of `turns`.
     pub checkpoint: Option<SessionCheckpoint>,
+    /// Turns automatic compaction waits for after recent failures.
+    pub compaction_backoff: crate::compaction::CompactionBackoff,
     /// Highest completed, failed, or interrupted turn position, used as the
     /// next coverage boundary.
     pub latest_finished_turn: Option<i64>,

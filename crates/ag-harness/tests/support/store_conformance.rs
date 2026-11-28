@@ -12,9 +12,9 @@ use ag_harness::model::{ModelCompletion, ModelMessage, ModelRequest, ModelRespon
 #[cfg(feature = "sqlite")]
 use ag_harness::store::SqliteStore;
 use ag_harness::store::{
-    AcquiredTurn, CompactionSource, HistoryProjection, MemoryStore, ModelSwitch, NewSession,
-    SessionCheckpoint, SessionStore, StoreBackend, StoreIdentity, StoredTurnOptions, TurnOwner,
-    TurnUsage, WriteStatus,
+    AcquiredTurn, CompactionBackoff, CompactionSource, HistoryProjection, MemoryStore, ModelSwitch,
+    NewSession, SessionCheckpoint, SessionStore, StoreBackend, StoreIdentity, StoredTurnOptions,
+    TurnOwner, TurnUsage, WriteStatus,
 };
 use ag_harness::tool::ToolCall;
 use ag_harness::transcript::TurnStatus;
@@ -2160,6 +2160,123 @@ async fn unresolved_commands_fence_model_switches_until_owner_reconciliation() {
         assert!(records[0].reconciled);
         assert!(records[0].outcome.is_none());
         store.interrupt(next.owner()).await.expect("stop successor");
+    }
+}
+
+#[tokio::test]
+async fn every_backend_keeps_the_compaction_backoff_it_records() {
+    for store in stores().await {
+        // Arrange
+        store
+            .create_session(&NewSession::new("backing-off", schema()), None, 4096)
+            .await
+            .expect("create");
+        let backoff = CompactionBackoff::default()
+            .after_failure(2)
+            .after_failure(4);
+
+        // Act
+        let fresh = store
+            .load_session("backing-off")
+            .await
+            .expect("load")
+            .compaction_backoff;
+        store
+            .record_compaction_backoff("backing-off", backoff)
+            .await
+            .expect("record");
+        let recorded = store
+            .load_session("backing-off")
+            .await
+            .expect("load")
+            .compaction_backoff;
+        let missing = store.record_compaction_backoff("missing", backoff).await;
+
+        // Assert
+        assert_eq!(fresh, CompactionBackoff::default());
+        assert_eq!(recorded, backoff);
+        assert!(matches!(missing, Err(SessionError::NotFound { .. })));
+    }
+}
+
+#[tokio::test]
+async fn every_backend_clears_the_compaction_backoff_when_the_model_switches() {
+    for store in stores().await {
+        // Arrange
+        store
+            .create_session(&NewSession::new("switching", schema()), None, 4096)
+            .await
+            .expect("create");
+        store
+            .record_compaction_backoff("switching", CompactionBackoff::default().after_failure(0))
+            .await
+            .expect("record");
+
+        // Act
+        store
+            .switch_model(
+                "switching",
+                &ModelSwitch::new(
+                    ag_harness::recovery::ExecutionIdentity::new("next", "1").expect("identity"),
+                    None,
+                    ag_harness::model::ModelCapabilities {
+                        image_input: false,
+                        profile: unbounded_model_profile(),
+                        tool_calls: true,
+                    },
+                    0,
+                ),
+            )
+            .await
+            .expect("switch");
+
+        // Assert
+        assert_eq!(
+            store
+                .load_session("switching")
+                .await
+                .expect("load")
+                .compaction_backoff,
+            CompactionBackoff::default()
+        );
+    }
+}
+
+#[tokio::test]
+async fn journaled_backends_fork_without_the_compaction_backoff() {
+    for store in journaled_stores().await {
+        // Arrange
+        store
+            .create_session(&NewSession::new("source", schema()), None, 4096)
+            .await
+            .expect("create");
+        complete_forkable_turn(&store, "zero", false, HistoryProjection::default()).await;
+        let backoff = CompactionBackoff::default().after_failure(0);
+        store
+            .record_compaction_backoff("source", backoff)
+            .await
+            .expect("record");
+
+        // Act
+        store.fork_session("source", 0, "fork").await.expect("fork");
+
+        // Assert
+        assert_eq!(
+            store
+                .load_session("source")
+                .await
+                .expect("source")
+                .compaction_backoff,
+            backoff
+        );
+        assert_eq!(
+            store
+                .load_session("fork")
+                .await
+                .expect("fork")
+                .compaction_backoff,
+            CompactionBackoff::default()
+        );
     }
 }
 
