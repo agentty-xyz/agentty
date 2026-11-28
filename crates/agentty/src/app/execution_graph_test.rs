@@ -468,6 +468,9 @@ async fn reader_app(
     turn: impl Fn() -> ReaderTurn + Clone + Send + Sync + 'static,
 ) -> (App, tempfile::TempDir) {
     let mut factory = MockSessionRunFactory::new();
+    factory
+        .expect_session_commands()
+        .returning(accepting_session_commands);
     factory.expect_create().once().returning(|id, _| {
         let mut channel = MockAgentChannel::new();
         channel

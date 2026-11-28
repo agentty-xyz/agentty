@@ -1050,7 +1050,13 @@ async fn session_sandbox_keeps_one_temporary_directory_per_session() {
     let environment =
         BTreeMap::from([("HOME".to_string(), host_home.path().display().to_string())]);
     let sandbox = |session_id, host_caches| {
-        config.session_sandbox(session_id, workspace.path(), None, host_caches, &environment)
+        config.session_sandbox(
+            session_id,
+            workspace.path(),
+            None,
+            host_caches,
+            &environment,
+        )
     };
 
     // Act
