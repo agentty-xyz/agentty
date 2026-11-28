@@ -127,6 +127,12 @@ where
 
             Ok(mode::session_document::handle(app, max_scroll_offset, key).await)
         }
+        AppMode::Trajectory(_) => {
+            let size = terminal.size().map_err(backend_err)?;
+            let content_area = content_area_for_terminal(Rect::new(0, 0, size.width, size.height));
+
+            Ok(mode::trajectory::handle(app, content_area, key))
+        }
     };
 
     if result.is_ok() {

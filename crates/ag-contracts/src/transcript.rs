@@ -1,0 +1,96 @@
+//! Read-only transcripts of a session's settled turns, for hosts that show
+//! what an in-process harness session put into and got out of its model.
+//!
+//! A transcript carries prompts, model output, and tool results: treat it as
+//! session content, never telemetry, and never replay it to a provider.
+
+use std::time::SystemTime;
+
+use crate::{AgentError, AgentFuture};
+
+/// Reads the durable transcript of a session.
+#[cfg_attr(any(test, feature = "test-utils"), mockall::automock)]
+pub trait SessionTranscriptClient: Send + Sync {
+    /// Returns every settled turn of `session_id`, oldest first; a session
+    /// whose harness keeps no transcript returns no turns.
+    ///
+    /// # Errors
+    /// Returns an error when the transcript exists but cannot be read.
+    fn load(&self, session_id: String) -> AgentFuture<Result<Vec<TranscriptTurn>, AgentError>>;
+}
+
+/// One settled turn of a session transcript.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TranscriptTurn {
+    /// Why a failed or interrupted turn stopped, when the harness recorded
+    /// a reason.
+    pub failure: Option<String>,
+    /// When the turn settled.
+    pub finished_at: SystemTime,
+    /// Durable position of the turn within its session, from zero.
+    pub index: u64,
+    /// The turn's input blocks in order, as text; an image is described by
+    /// its media type.
+    pub input: Vec<String>,
+    /// Host instructions given for this turn only.
+    pub instructions: Option<String>,
+    /// What the model produced, in order.
+    pub items: Vec<TranscriptItem>,
+    /// When the turn was admitted.
+    pub started_at: SystemTime,
+    /// How the turn ended.
+    pub status: TranscriptTurnStatus,
+    /// Tokens of the turn's completed model requests, when known.
+    pub usage: Option<TranscriptUsage>,
+}
+
+/// How a settled transcript turn ended.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum TranscriptTurnStatus {
+    /// The turn committed its final output.
+    Completed,
+    /// The turn failed, for example on a model error or a run limit.
+    Failed,
+    /// The turn was cancelled or abandoned.
+    Interrupted,
+}
+
+/// Tokens one transcript turn used.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TranscriptUsage {
+    /// Input tokens served from the provider's prompt cache.
+    pub cache_read: u64,
+    /// Input tokens, including `cache_read`.
+    pub input: u64,
+    /// Output tokens, including `reasoning`.
+    pub output: u64,
+    /// Reasoning tokens.
+    pub reasoning: u64,
+}
+
+/// One thing the model produced in a transcript turn.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TranscriptItem {
+    /// Assistant text written beside tool calls.
+    Message(String),
+    /// The validated final output of a completed turn, as text: plain text,
+    /// or pretty-printed JSON.
+    Output(String),
+    /// Readable provider reasoning.
+    Reasoning(String),
+    /// A tool call and the result the model received.
+    ToolCall(TranscriptToolCall),
+}
+
+/// A tool call of a transcript turn and its result.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TranscriptToolCall {
+    /// Whether the call was answered before the turn stopped.
+    pub answered: bool,
+    /// Arguments as the model sent them, as JSON text.
+    pub arguments: String,
+    /// Tool name the model called.
+    pub name: String,
+    /// Result text the model received; empty when unanswered.
+    pub output: String,
+}

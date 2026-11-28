@@ -57,6 +57,29 @@ async fn session_commands_run_in_the_native_harness_sandbox_or_fail_without_it()
     ));
 }
 
+#[tokio::test]
+async fn session_transcripts_read_native_history_or_nothing_without_it() {
+    // Arrange
+    let data_root = tempfile::tempdir().expect("data root");
+    let configured = RuntimeConfig::default()
+        .with_native_harness(data_root.path().to_path_buf())
+        .session_transcripts();
+    let unconfigured = RuntimeConfig::default().session_transcripts();
+
+    // Act
+    let never_ran = configured.load("session-1".to_string()).await;
+    let invalid = configured.load("../escape".to_string()).await;
+    let without_harness = unconfigured.load("session-1".to_string()).await;
+
+    // Assert
+    assert_eq!(never_ran.expect("no history"), Vec::new());
+    assert!(matches!(
+        invalid,
+        Err(AgentError::Runtime(message)) if message.contains("Invalid harness session id")
+    ));
+    assert_eq!(without_harness.expect("no harness"), Vec::new());
+}
+
 #[test]
 fn subagent_limit_replaces_only_policies_that_enforce_one() {
     // Arrange

@@ -31,6 +31,8 @@ pub mod setting;
 /// User-selectable cap on concurrent provider-native subagents.
 pub mod subagent;
 pub mod theme;
+/// Collapsible trajectory tree of a harness session's settled turns.
+pub mod trajectory;
 pub(crate) mod transcript_notice;
 pub(crate) mod transient_message;
 pub(crate) mod turn_summary;

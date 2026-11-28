@@ -424,6 +424,11 @@ pub(crate) fn view_actions(state: ViewHelpState) -> Vec<HelpAction> {
         "u",
         "Show token usage and estimated cost",
     ));
+    actions.push(HelpAction::new(
+        "trajectory",
+        "T",
+        "Inspect the ag-harness trajectory",
+    ));
 
     append_view_prompt_actions(
         &mut actions,

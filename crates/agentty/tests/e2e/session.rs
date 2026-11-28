@@ -21,5 +21,6 @@ mod sandbox_escape;
 mod setting;
 mod sync;
 mod telemetry;
+mod trajectory;
 mod usage;
 mod worktree;

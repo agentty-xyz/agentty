@@ -535,6 +535,33 @@ fn surface_for_mode_uses_confirmation_restore_only_for_session_intents() {
 }
 
 #[test]
+fn surface_for_mode_keeps_the_session_surface_behind_the_trajectory_page() {
+    // Arrange
+    let mode = AppMode::Trajectory(Box::new(
+        crate::presentation::trajectory::TrajectoryPanel::new(
+            Ok(crate::domain::trajectory::Trajectory::new(Vec::new())),
+            ConfirmationViewMode {
+                scroll_offset: Some(5),
+                session_id: "session-trajectory".into(),
+            },
+        ),
+    ));
+
+    // Act
+    let surface = surface_for_mode(&mode);
+
+    // Assert
+    assert!(matches!(
+        surface,
+        Surface::Session {
+            scroll_offset: Some(5),
+            session_id: "session-trajectory",
+            ..
+        }
+    ));
+}
+
+#[test]
 fn surface_for_mode_classifies_primary_page_modes() {
     // Arrange
     let help_mode = AppMode::Help {

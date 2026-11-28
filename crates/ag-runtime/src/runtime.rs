@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ag_contracts::{
     AgentChannel, AgentError, AgentFuture, OneShotClient, OneShotError, OneShotRequest,
     OneShotSubmission, SessionCommandClient, SessionCommandOutput, SessionCommandRequest,
-    TurnEvent, TurnRequest, TurnResult,
+    SessionTranscriptClient, TranscriptTurn, TurnEvent, TurnRequest, TurnResult,
 };
 use ag_protocol::TurnPrompt;
 use ag_session::AgentKind;
@@ -60,6 +60,15 @@ impl RuntimeFactory {
     /// runs, because the sandbox and its session directories live there.
     pub fn session_commands(&self) -> Arc<dyn SessionCommandClient> {
         Arc::new(SessionCommands {
+            native_harness: self.native_harness.clone(),
+        })
+    }
+
+    /// Composes the client that reads the durable transcripts of in-process
+    /// harness sessions. Without [`Self::with_native_harness`], no session
+    /// keeps one, so every read returns no turns.
+    pub fn session_transcripts(&self) -> Arc<dyn SessionTranscriptClient> {
+        Arc::new(SessionTranscripts {
             native_harness: self.native_harness.clone(),
         })
     }
@@ -133,6 +142,28 @@ impl SessionCommandClient for SessionCommands {
 
             native_harness
                 .run_session_command(request)
+                .await
+                .map_err(AgentError::Runtime)
+        })
+    }
+}
+
+/// Session transcripts read through the native harness configuration.
+struct SessionTranscripts {
+    native_harness: Option<ag_agent::NativeHarnessConfig>,
+}
+
+impl SessionTranscriptClient for SessionTranscripts {
+    fn load(&self, session_id: String) -> AgentFuture<Result<Vec<TranscriptTurn>, AgentError>> {
+        let native_harness = self.native_harness.clone();
+
+        Box::pin(async move {
+            let Some(native_harness) = native_harness else {
+                return Ok(Vec::new());
+            };
+
+            native_harness
+                .session_transcript(&session_id)
                 .await
                 .map_err(AgentError::Runtime)
         })

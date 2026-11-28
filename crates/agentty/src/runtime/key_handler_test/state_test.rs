@@ -174,6 +174,65 @@ async fn notes_key_opens_the_panel_from_the_session_view_and_the_graph_inspector
 }
 
 #[tokio::test]
+async fn trajectory_key_opens_the_page_and_q_restores_the_session_view() {
+    // Arrange
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    app.sessions.push_session(
+        crate::test_support::SessionFixtureBuilder::new()
+            .id("sess")
+            .build(),
+    );
+    app.mode = AppMode::View {
+        scroll_offset: Some(2),
+        session_id: "sess".into(),
+    };
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("terminal");
+    let presentation = PresentationState::default();
+
+    // Act
+    let opened = handle_key_event(
+        &mut app,
+        &presentation,
+        &mut terminal,
+        KeyEvent::new(KeyCode::Char('T'), KeyModifiers::SHIFT),
+    )
+    .await;
+    let is_open = matches!(&app.mode, AppMode::Trajectory(panel)
+        if panel.restore.session_id == "sess"
+            && panel
+                .trajectory
+                .as_ref()
+                .is_ok_and(crate::domain::trajectory::Trajectory::is_empty));
+    let is_ticking = app.has_visible_tick_driven_ui();
+    let moved = handle_key_event(
+        &mut app,
+        &presentation,
+        &mut terminal,
+        KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+    )
+    .await;
+    let closed = handle_key_event(
+        &mut app,
+        &presentation,
+        &mut terminal,
+        KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+    )
+    .await;
+
+    // Assert
+    assert!(matches!(opened, Ok(EventResult::Continue)));
+    assert!(is_open);
+    assert!(!is_ticking);
+    assert!(matches!(moved, Ok(EventResult::Continue)));
+    assert!(matches!(closed, Ok(EventResult::Continue)));
+    assert!(matches!(
+        &app.mode,
+        AppMode::View { session_id, scroll_offset: Some(2) } if session_id == "sess"
+    ));
+}
+
+#[tokio::test]
 async fn test_handle_key_event_routes_prompt_history_and_restores_draft() {
     // Arrange
     let (mut app, base_dir) = crate::test_support::new_test_app().await;

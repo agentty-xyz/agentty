@@ -11,6 +11,8 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+#[cfg(feature = "sqlite")]
+use ag_harness::SessionError;
 use ag_harness::event::{Item, SessionId, ToolCallItem, ToolCallStatus, TurnIndex};
 use ag_harness::model::{
     CompletionMetadata, CompletionUsage, ModelCapabilities, ModelCompletion, ModelMessage,
@@ -377,9 +379,14 @@ async fn transcript_survives_sqlite_resume_with_answered_calls_and_usage()
     // Act
     let resumed = build()?.resume("durable").await?;
     let after = resumed.transcript(TurnRange::All).await?;
+    let store = SqliteStore::open(&database).await?;
+    let read_only = store.transcript("durable", TurnRange::All).await?;
+    let missing = store.transcript("missing", TurnRange::All).await;
 
     // Assert
     assert_eq!(after, before);
+    assert_eq!(read_only, before, "the store reads it without a model");
+    assert!(matches!(missing, Err(SessionError::NotFound { .. })));
     assert_eq!(after.len(), 1);
     let usage = after[0].usage.ok_or("the turn keeps its usage")?;
     assert_eq!((usage.input, usage.output), (20, 10));

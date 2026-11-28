@@ -1015,6 +1015,10 @@ pub enum AppMode {
     /// or graph inspector that opened it; its one action clears it.
     SessionDocument(Box<super::session_document::SessionDocumentPanel>),
 
+    /// Displays one harness session's trajectory as a collapsible tree
+    /// beside an inspector, in place of the session view that opened it.
+    Trajectory(Box<super::trajectory::TrajectoryPanel>),
+
     /// Displays context-sensitive keybindings above the originating page.
     Help {
         /// Originating page state used for help content and restoration.

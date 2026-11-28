@@ -69,7 +69,8 @@ provider family on their own. Dependents enable the features they use explicitly
   `Harness::builder` checks the model, the budget, and the repository required by the
   default set's built-in tools at `build`; storage still opens on first session use.
 - `Session` is the only multi-turn abstraction; `run_once` executes a stateless turn.
-  `Session::transcript` reads settled turns in full (all, the newest N, or a span);
+  `Session::transcript` reads settled turns in full (all, the newest N, or a span), and
+  `SqliteStore::transcript` reads them without a model for read-only hosts;
   `Session::replayed_range` is the span the handle replays ahead of its next input.
   `Harness::fork` copies a session's configuration and settled turns through one index
   into a new session atomically, with their write, command, and host request records,

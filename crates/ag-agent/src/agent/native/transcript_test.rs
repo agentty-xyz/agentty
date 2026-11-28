@@ -1,0 +1,142 @@
+use std::time::{Duration, UNIX_EPOCH};
+
+use ag_contracts::{
+    TranscriptItem, TranscriptToolCall, TranscriptTurn, TranscriptTurnStatus, TranscriptUsage,
+};
+use ag_harness::TurnRecord;
+use serde_json::{Value, json};
+
+use super::turn;
+
+/// Builds a harness turn record from its wire form, since the record
+/// cannot be constructed outside the harness.
+fn record(fields: &Value) -> TurnRecord {
+    serde_json::from_value(fields.clone()).expect("turn record wire form")
+}
+
+#[test]
+fn completed_turn_keeps_its_input_items_and_usage() {
+    // Arrange
+    let record = record(&json!({
+        "cost": null,
+        "error": null,
+        "finished_at": 5_000,
+        "input": [
+            {"type": "text", "text": "Create notes"},
+            {"type": "image", "data": "aGk=", "media_type": "image/png"}
+        ],
+        "instructions": "Work in the repository.",
+        "items": [
+            {"type": "reasoning", "text": "Plan the write."},
+            {"type": "message", "text": "Writing notes."},
+            {
+                "type": "tool_call",
+                "arguments": "{\"path\":\"notes.txt\"}",
+                "call_id": "call-1",
+                "name": "write",
+                "output": "Wrote notes.txt",
+                "status": "answered",
+                "summary": ""
+            },
+            {"type": "output", "output": {"type": "json", "value": {"answer": "Done"}}}
+        ],
+        "started_at": 2_000,
+        "status": "completed",
+        "turn": 3,
+        "usage": {
+            "input": 30,
+            "output": 7,
+            "cache_read": 20,
+            "cache_write": null,
+            "reasoning": 2,
+            "unreported_requests": 0
+        }
+    }));
+
+    // Act
+    let turn = turn(record);
+
+    // Assert
+    assert_eq!(
+        turn,
+        TranscriptTurn {
+            failure: None,
+            finished_at: UNIX_EPOCH + Duration::from_secs(5),
+            index: 3,
+            input: vec!["Create notes".to_string(), "[image input]".to_string()],
+            instructions: Some("Work in the repository.".to_string()),
+            items: vec![
+                TranscriptItem::Reasoning("Plan the write.".to_string()),
+                TranscriptItem::Message("Writing notes.".to_string()),
+                TranscriptItem::ToolCall(TranscriptToolCall {
+                    answered: true,
+                    arguments: "{\"path\":\"notes.txt\"}".to_string(),
+                    name: "write".to_string(),
+                    output: "Wrote notes.txt".to_string(),
+                }),
+                TranscriptItem::Output("{\n  \"answer\": \"Done\"\n}".to_string()),
+            ],
+            started_at: UNIX_EPOCH + Duration::from_secs(2),
+            status: TranscriptTurnStatus::Completed,
+            usage: Some(TranscriptUsage {
+                cache_read: 20,
+                input: 30,
+                output: 7,
+                reasoning: 2,
+            }),
+        }
+    );
+}
+
+#[test]
+fn stopped_turns_keep_their_status_failure_and_unanswered_calls() {
+    // Arrange
+    let stopped = |status: &str, error: Value| {
+        record(&json!({
+            "cost": null,
+            "error": error,
+            "finished_at": 0,
+            "input": [],
+            "instructions": null,
+            "items": [
+                {
+                    "type": "tool_call",
+                    "arguments": "{}",
+                    "call_id": "call-1",
+                    "name": "bash",
+                    "output": "",
+                    "status": "unanswered",
+                    "summary": ""
+                },
+                {"type": "output", "output": {"type": "text", "value": "Partial"}}
+            ],
+            "started_at": 0,
+            "status": status,
+            "turn": 0,
+            "usage": null
+        }))
+    };
+
+    // Act
+    let failed = turn(stopped("failed", json!({"kind": "transport"})));
+    let interrupted = turn(stopped("interrupted", Value::Null));
+
+    // Assert
+    assert_eq!(failed.status, TranscriptTurnStatus::Failed);
+    assert_eq!(failed.failure.as_deref(), Some("transport"));
+    assert_eq!(failed.usage, None);
+    assert_eq!(
+        failed.items,
+        vec![
+            TranscriptItem::ToolCall(TranscriptToolCall {
+                answered: false,
+                arguments: "{}".to_string(),
+                name: "bash".to_string(),
+                output: String::new(),
+            }),
+            TranscriptItem::Output("Partial".to_string()),
+        ]
+    );
+    assert_eq!(interrupted.status, TranscriptTurnStatus::Interrupted);
+    assert_eq!(interrupted.failure, None);
+}

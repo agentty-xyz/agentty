@@ -2305,6 +2305,7 @@ impl App {
             | AppMode::SyncBlockedPopup { .. }
             | AppMode::Help { .. }
             | AppMode::SessionDocument(_)
+            | AppMode::Trajectory(_)
             | AppMode::Usage(_) => false,
         }
     }

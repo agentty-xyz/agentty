@@ -130,3 +130,8 @@ same sandbox as that session's commands, and its output carries the sandbox stat
 notice, which the host shows like a turn's. A workspace-scoped command, such as a hook
 in the project checkout, runs in a utility prompt's sandbox and is refused where the
 sandbox cannot run. These commands involve no model, so they skip turn admission.
+
+Hosts read a session's settled turns, for display only, through
+`SessionTranscriptClient`, which `RuntimeConfig::session_transcripts` returns. It opens
+the session's harness database read-side with `SqliteStore::transcript`, without a model
+or turn admission, and returns no turns for a session that never ran a harness turn.
