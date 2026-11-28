@@ -422,9 +422,10 @@ prepends it, fenced as reference data, beside the response style.
 
 All model-backed tasks use `RunClient` or `SessionRunClient`. Commit hooks, which need
 no model, run through `SessionCommandClient` from `RuntimeConfig::session_commands`
-inside the native sandbox, and host Git then commits with hooks disabled. Subprocesses
-have bounded execution and cleanup, and background results keep their original session
-and project identity.
+inside the native sandbox, writing a throwaway index and object directory in the
+command's temporary directory rather than Git metadata, and host Git then commits with
+hooks disabled. Subprocesses have bounded execution and cleanup, and background results
+keep their original session and project identity.
 
 An automatic focused review keeps its durable trigger while a live driver dispatches a
 graph that does the session's work and can still finish. It starts once that graph

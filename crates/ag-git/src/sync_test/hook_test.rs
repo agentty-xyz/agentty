@@ -225,6 +225,55 @@ async fn run_pre_commit_hook_returns_hook_failure_output() {
     ));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn run_pre_commit_hook_stages_into_a_throwaway_index_and_object_directory() {
+    // Arrange
+    let temp_dir = tempdir().expect("failed to create temp dir");
+    let repo_path = temp_dir.path().join("repo");
+    fs::create_dir(&repo_path).expect("failed to create repository directory");
+    setup_test_git_repo(&repo_path);
+    fs::write(repo_path.join("README.md"), "staged\n").expect("failed to write change");
+    run_git_command(&repo_path, &["add", "README.md"]);
+    let hook_path = repo_path.join(git_command_stdout(
+        &repo_path,
+        &["rev-parse", "--git-path", "hooks/pre-commit"],
+    ));
+    // Stages a file of its own and writes a tree, recording both outside
+    // the repository.
+    write_executable_hook(
+        &hook_path,
+        "#!/bin/sh\nset -e\nprintf 'hook\\n' > hook-file.txt\ngit add hook-file.txt\ngit diff \
+         --cached --name-only > ../hook-staged\ngit write-tree > ../hook-tree\n",
+    );
+    let index_path = repo_path.join(".git/index");
+    let index_before = fs::read(&index_path).expect("failed to read index");
+
+    // Act
+    let result = run_pre_commit_hook(repo_path.clone(), HostHooks::shared()).await;
+
+    // Assert
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        fs::read_to_string(temp_dir.path().join("hook-staged")).expect("hook-staged"),
+        "README.md\nhook-file.txt\n"
+    );
+    assert_eq!(
+        fs::read(&index_path).expect("failed to read index"),
+        index_before
+    );
+    let tree = fs::read_to_string(temp_dir.path().join("hook-tree")).expect("hook-tree");
+    let tree_lookup = std::process::Command::new("git")
+        .args(["cat-file", "-e", tree.trim()])
+        .current_dir(&repo_path)
+        .status()
+        .expect("git cat-file should start");
+    assert!(
+        !tree_lookup.success(),
+        "the hook's tree reached the repository"
+    );
+}
+
 #[tokio::test]
 async fn commit_all_allows_configured_validation_without_hook() {
     // Arrange

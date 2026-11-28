@@ -12,10 +12,29 @@ use std::path::PathBuf;
 use super::client::GitFuture;
 use super::error::GitError;
 
-/// Shell command that runs the repository's effective `pre-commit` hook
-/// against the current index, succeeding when none is configured, exactly
-/// as `git commit` would run it.
-pub const PRE_COMMIT_HOOK_COMMAND: &str = "git hook run --ignore-missing pre-commit";
+/// POSIX shell command that runs the repository's effective `pre-commit`
+/// hook against the current index, succeeding when none is configured, as
+/// `git commit` would run it.
+///
+/// The hook gets throwaway Git write targets in a fresh directory under
+/// `TMPDIR`, removed when the command ends: `GIT_INDEX_FILE` names a copy of
+/// the current index, and `GIT_OBJECT_DIRECTORY` an empty object directory
+/// that reads the repository's objects through
+/// `GIT_ALTERNATE_OBJECT_DIRECTORIES`. Hooks, such as hook managers that set
+/// unstaged changes aside with `git write-tree`, `git checkout`, and `git
+/// apply`, then work inside a sandbox that keeps the repository's Git
+/// metadata read-only, and nothing they do changes it. Index changes a hook
+/// makes, such as staging its own fixes, are discarded with the copy; the
+/// files it rewrote stay in the work tree for the caller to stage.
+pub const PRE_COMMIT_HOOK_COMMAND: &str = r#"unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+quarantine=$(mktemp -d "${TMPDIR:-/tmp}/agentty-hook.XXXXXX") || exit 1
+trap 'rm -rf "$quarantine"' EXIT
+index=$(git rev-parse --path-format=absolute --git-path index) || exit 1
+objects=$(git rev-parse --path-format=absolute --git-path objects) || exit 1
+mkdir "$quarantine/objects" || exit 1
+if [ -f "$index" ]; then cp "$index" "$quarantine/index" || exit 1; fi
+GIT_INDEX_FILE="$quarantine/index" GIT_OBJECT_DIRECTORY="$quarantine/objects" \
+GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects" git hook run --ignore-missing pre-commit"#;
 
 /// Command label of errors from running the `pre-commit` hook.
 pub const PRE_COMMIT_HOOK_LABEL: &str = "git hook run pre-commit";

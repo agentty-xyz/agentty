@@ -1875,7 +1875,10 @@ enum CommitAttempt {
 
 impl CommitAttempt {
     /// Runs the `pre-commit` hook through `hooks`, then, when it accepts the
-    /// staged changes, `git commit` on the host.
+    /// staged changes, stages the work tree again and runs `git commit` on
+    /// the host. The hook stages into a throwaway index (see
+    /// [`super::hook::PRE_COMMIT_HOOK_COMMAND`]), so restaging is what keeps
+    /// the fixes of a hook that stages its own rewrites in this commit.
     async fn run(
         repo_path: &Path,
         commit_message: &str,
@@ -1887,6 +1890,7 @@ impl CommitAttempt {
         if !hook.success {
             return Ok(Self::HookRejected(hook));
         }
+        stage_all(repo_path.to_path_buf()).await?;
         let repo_path = repo_path.to_path_buf();
         let commit_message = commit_message.to_string();
         let output = spawn_blocking_in_context(move || {
