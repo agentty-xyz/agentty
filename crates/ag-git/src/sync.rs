@@ -1878,7 +1878,9 @@ impl CommitAttempt {
     /// staged changes, stages the work tree again and runs `git commit` on
     /// the host. The hook stages into a throwaway index (see
     /// [`super::hook::PRE_COMMIT_HOOK_COMMAND`]), so restaging is what keeps
-    /// the fixes of a hook that stages its own rewrites in this commit.
+    /// the fixes of a hook that stages its own rewrites in this commit. It
+    /// also commits files a passing hook rewrote without staging them, which
+    /// a session commit of the whole work tree would include next anyway.
     async fn run(
         repo_path: &Path,
         commit_message: &str,

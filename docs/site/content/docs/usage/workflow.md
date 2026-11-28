@@ -295,7 +295,9 @@ an empty object directory instead, so hook managers such as prek and pre-commit 
 unstaged changes aside and restore them. Whatever the hook stages goes to that copy and
 is discarded. A session commit stages the worktree again after the hook passes, so files
 the hook rewrote are part of it; the squash merge commits only what was staged before
-the hook ran. Hooks that write references, such as `git stash`, still fail.
+the hook ran. Hooks that write references, such as `git stash`, still fail, and tools a
+hook starts must clear `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` before running Git in
+another repository.
 
 For an unlinked session, `m` queues a local squash merge using the session commit
 message, followed by the titles of any commits added after publishing. The target

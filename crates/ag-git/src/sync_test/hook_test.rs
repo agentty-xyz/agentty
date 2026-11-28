@@ -7,8 +7,8 @@ use std::os::unix::fs::PermissionsExt;
 use tempfile::tempdir;
 
 use super::support::{
-    git_command_stdout, run_git_command, setup_test_git_repo, write_executable_hook,
-    write_executable_pre_commit_hook,
+    git_command_output, git_command_stdout, run_git_command, setup_test_git_repo,
+    write_executable_hook, write_executable_pre_commit_hook,
 };
 use crate::error::GitError;
 use crate::hook_support::HostHooks;
@@ -230,7 +230,9 @@ async fn run_pre_commit_hook_returns_hook_failure_output() {
 async fn run_pre_commit_hook_stages_into_a_throwaway_index_and_object_directory() {
     // Arrange
     let temp_dir = tempdir().expect("failed to create temp dir");
-    let repo_path = temp_dir.path().join("repo");
+    // Git splits `GIT_ALTERNATE_OBJECT_DIRECTORIES` at colons; the hook's
+    // reads of existing objects must not depend on it.
+    let repo_path = temp_dir.path().join("repo:with-colon");
     fs::create_dir(&repo_path).expect("failed to create repository directory");
     setup_test_git_repo(&repo_path);
     fs::write(repo_path.join("README.md"), "staged\n").expect("failed to write change");
@@ -263,13 +265,9 @@ async fn run_pre_commit_hook_stages_into_a_throwaway_index_and_object_directory(
         index_before
     );
     let tree = fs::read_to_string(temp_dir.path().join("hook-tree")).expect("hook-tree");
-    let tree_lookup = std::process::Command::new("git")
-        .args(["cat-file", "-e", tree.trim()])
-        .current_dir(&repo_path)
-        .status()
-        .expect("git cat-file should start");
+    let tree_lookup = git_command_output(&repo_path, &["cat-file", "-e", tree.trim()]);
     assert!(
-        !tree_lookup.success(),
+        !tree_lookup.status.success(),
         "the hook's tree reached the repository"
     );
 }
