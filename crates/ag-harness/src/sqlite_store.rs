@@ -19,7 +19,7 @@ use tokio::time::Instant;
 use crate::admission::{
     Admission, AdmissionState, ModelSwitch, Reservation, ReservedTurn, TurnAdmission,
 };
-use crate::compaction::{CompactionSource, SessionCheckpoint};
+use crate::compaction::{CompactionBackoff, CompactionSource, SessionCheckpoint};
 use crate::context::{self, HistoryProjection, HistoryTurn, ReplayForm, TurnStop};
 use crate::input::{StoredTurnInput, TurnInput};
 use crate::model::{ModelMessage, ModelMetadata};
@@ -164,6 +164,8 @@ struct SessionMessageRow {
 }
 
 struct SessionRow {
+    compaction_failures: i64,
+    compaction_retry_at: i64,
     max_history_bytes: i64,
     model: Option<String>,
     model_generation: i64,
@@ -955,6 +957,8 @@ SELECT model_generation AS "model_generation!: i64", provider,
        output_schema,
        system_prompt,
        max_history_bytes AS "max_history_bytes!: i64",
+       compaction_failures AS "compaction_failures!: i64",
+       compaction_retry_at AS "compaction_retry_at!: i64",
        (SELECT turn_options FROM session_turn
         WHERE session_id = session.id ORDER BY turn_position DESC LIMIT 1) AS "turn_options?: String"
 FROM session
@@ -991,6 +995,11 @@ WHERE id = ?
 
         Ok(LoadedSession {
             checkpoint: history.checkpoint,
+            compaction_backoff: CompactionBackoff {
+                // The schema keeps the count non-negative.
+                failures: u32::try_from(row.compaction_failures).unwrap_or(u32::MAX),
+                retry_at: row.compaction_retry_at,
+            },
             latest_finished_turn: history.latest_finished_turn,
             model_generation: row.model_generation,
             max_history_bytes,
@@ -1088,6 +1097,33 @@ ON CONFLICT(session_id) DO UPDATE SET
         Ok(())
     }
 
+    async fn record_compaction_backoff(
+        &self,
+        session_id: &str,
+        backoff: CompactionBackoff,
+    ) -> Result<(), SessionError> {
+        let failures = i64::from(backoff.failures);
+        let updated = sqlx::query!(
+            r"
+UPDATE session SET compaction_failures = ?, compaction_retry_at = ?
+WHERE id = ?
+",
+            failures,
+            backoff.retry_at,
+            session_id
+        )
+        .execute(&self.pool)
+        .await
+        .session_context("record compaction backoff")?;
+        if updated.rows_affected() == 0 {
+            return Err(SessionError::NotFound {
+                id: session_id.to_string(),
+            });
+        }
+
+        Ok(())
+    }
+
     async fn switch_model(&self, id: &str, switch: &ModelSwitch) -> Result<i64, SessionError> {
         let operation = "switch session model";
         loop {
@@ -1119,8 +1155,8 @@ ON CONFLICT(session_id) DO UPDATE SET
             sqlx::query!(
                 "UPDATE session SET model_generation = ?, registration_key = ?, \
                  registration_revision = ?, provider = ?, model = ?, updated_at = ?, \
-                 history_start = 0, history_brief_before = 0, history_elided_before = 0 WHERE id \
-                 = ?",
+                 history_start = 0, history_brief_before = 0, history_elided_before = 0, \
+                 compaction_failures = 0, compaction_retry_at = 0 WHERE id = ?",
                 next,
                 key,
                 registration_revision,

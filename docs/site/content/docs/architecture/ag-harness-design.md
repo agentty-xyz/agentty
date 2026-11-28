@@ -234,16 +234,22 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
 - `ContextPolicy` decides what happens before history would be re-projected. `Evict`,
   the default, re-projects without a model call. `AutoCompact` runs after admission and
   before the turn's first request, under its lease and cancellable: when the uncovered
-  history weighs more than the threshold share of the weight left for it, the turn runs
-  `compact` on the summary model, leaving the newest loaded turn uncovered, and builds
-  its request against the published checkpoint. A failed compaction keeps the previous
-  checkpoint, the turn evicts as before, and the in-memory handle backs off for a
-  doubling number of turns, up to 32; a resumed handle starts without the backoff.
-  Compaction requests reserve from the run's budget ledger and spend at most all but one
-  of its model requests and half its tokens, so the turn keeps room to answer; the
-  ledger refusing a request, the wall-clock limit, or a store failure fails the turn
-  instead. They lead its `TurnReport` as `Compaction` requests and keep their usage when
-  the run stops during compaction; a streamed run emits each one's
+  history weighs more than the threshold share of the weight left for it, or the
+  replayed history already leaves out turns no checkpoint covers (whether the history
+  byte limit, re-projection, or an earlier request's fitting left them out), the turn
+  runs `compact` on the summary model, leaving the newest loaded turn uncovered, and
+  builds its request against the published checkpoint. Its source comes from the store
+  and covers what fits the history byte limit, so a long uncovered history can take one
+  compaction per turn until the checkpoint reaches the replayed history. A failed
+  compaction keeps the previous checkpoint, the turn evicts as before, and the session
+  backs off for a doubling number of turns, up to 32. The store keeps the backoff with
+  the session and a handle reads it when it resumes; a successful automatic compaction
+  or a model switch clears it, while a manual `compact` or a changed summary model
+  leaves it. Compaction requests reserve from the run's budget ledger and spend at most
+  all but one of its model requests and half its tokens, so the turn keeps room to
+  answer; the ledger refusing a request, the wall-clock limit, or a store failure fails
+  the turn instead. They lead its `TurnReport` as `Compaction` requests and keep their
+  usage when the run stops during compaction; a streamed run emits each one's
   `ModelRequestCompleted` event as it completes and then `Compacted`.
 
 ## Cancellation and settlement

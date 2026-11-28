@@ -1025,8 +1025,8 @@ impl ModelSelection {
 
     /// Builds a harness over this selection's registration in `registry`
     /// whose durable sessions, when `context.compacts`, compact their earlier
-    /// turns automatically once replayed history nears the context budget,
-    /// and otherwise evict them.
+    /// turns automatically once replayed history nears the context budget or
+    /// already leaves uncovered turns out, and otherwise evict them.
     ///
     /// A turn built inside a recording trace also exports the harness's
     /// `invoke_agent`, `chat`, and `execute_tool` spans beneath the current

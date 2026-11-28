@@ -59,8 +59,21 @@ async fn admission_decorator_forwards_the_complete_store_contract() {
             .load_compaction_source("session", loaded.max_history_bytes)
             .await
             .expect("source through decorator");
+        let backoff = crate::compaction::CompactionBackoff::default().after_failure(1);
+        decorated
+            .record_compaction_backoff("session", backoff)
+            .await
+            .expect("backoff through decorator");
         assert_eq!(loaded.checkpoint, Some(checkpoint.clone()));
         assert_eq!(source.checkpoint, Some(checkpoint));
+        assert_eq!(
+            decorated
+                .load_session("session")
+                .await
+                .expect("load")
+                .compaction_backoff,
+            backoff
+        );
     }
 }
 

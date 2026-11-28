@@ -16,8 +16,8 @@ use tokio::time::Instant;
 pub(crate) use crate::admission::{
     Admission, AdmissionState, ModelSwitch, Reservation, ReservedTurn, TurnAdmission,
 };
-pub(crate) use crate::compaction::CompactionSource;
 pub use crate::compaction::{CheckpointError, SessionCheckpoint};
+pub(crate) use crate::compaction::{CompactionBackoff, CompactionSource};
 pub(crate) use crate::context::HistoryProjection;
 pub use crate::memory_store::MemoryStore;
 use crate::model::{ModelMessage, ModelMetadata};
@@ -128,7 +128,8 @@ pub(crate) trait StoreBackend: Send + Sync {
     /// Atomically creates session `target` with `source`'s configuration and
     /// model selection, and copies of its turns through position `through`
     /// with their write and command records. The copy starts with the
-    /// default [`HistoryProjection`] and keeps the source's checkpoint only
+    /// default [`HistoryProjection`], without a compaction backoff, and
+    /// keeps the source's checkpoint only
     /// when it covers no later turn. Copied turns keep their host request
     /// records, so a host request ID used through `through` stays
     /// idempotent on the copy. Recover expired turns first. Check in this
@@ -210,7 +211,9 @@ pub(crate) trait StoreBackend: Send + Sync {
     /// for the generation to record, and record it with the switch's identity
     /// and metadata in the same mutation, resetting the history projection
     /// to [`HistoryProjection::default`], since the new model shares no
-    /// cached prefix with the old one.
+    /// cached prefix with the old one, and the compaction backoff to
+    /// [`CompactionBackoff::default`], since the old model's failures say
+    /// nothing about the new one.
     /// Rejections leave model selection unchanged; never rewrite turn
     /// snapshots.
     async fn switch_model(
@@ -248,6 +251,14 @@ pub(crate) trait StoreBackend: Send + Sync {
         &self,
         session_id: &str,
         checkpoint: &crate::store::SessionCheckpoint,
+    ) -> Result<(), SessionError>;
+    /// Stores the session's automatic-compaction backoff, replacing the
+    /// previous one, so [`LoadedSession::compaction_backoff`] returns it.
+    /// Missing sessions return `NotFound`.
+    async fn record_compaction_backoff(
+        &self,
+        session_id: &str,
+        backoff: CompactionBackoff,
     ) -> Result<(), SessionError>;
     /// Loads what the next compaction checkpoint may cover: the current
     /// checkpoint and the oldest finished turns after its boundary, oldest

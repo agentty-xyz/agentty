@@ -27,7 +27,9 @@ use crate::cancellation::{ControlledTurn, TurnControl};
 use crate::catalog::{
     CatalogError, ModelCatalog, ModelHandle, ModelId, ModelSelector, Pricing, Role,
 };
-use crate::compaction::{self, CompactionSource, MAX_SUMMARY_BYTES, SessionCheckpoint};
+use crate::compaction::{
+    self, CompactionBackoff, CompactionSource, MAX_SUMMARY_BYTES, SessionCheckpoint,
+};
 use crate::context::{
     self, ContextBudget, ContextBudgetError, ContextEstimator, ContextPolicy, ContextSummaryPolicy,
     HeuristicContextEstimator, HistoryLimit, HistoryProjection, HistoryTurn, ReplayedHistory,
@@ -125,7 +127,9 @@ impl Session {
     /// registered with [`ModelRegistry::register_catalog_entry`] brings its
     /// catalog entry's prices, concurrency cap, and maximum output instead.
     /// The switch also drops the catalog and its summary model, so
-    /// compaction and round summaries run on the registered model.
+    /// compaction and round summaries run on the registered model, and
+    /// clears the automatic-compaction backoff, so the next due turn
+    /// compacts again.
     /// Ordinary completed messages and tool groups remain intact. Recovery
     /// lookup remains usable on stale handles; new execution requires a fresh
     /// handle. The session keeps its stored history byte budget (see
@@ -173,6 +177,9 @@ impl Session {
         }
         config.model_registration = Some(registration);
         self.model_generation = generation;
+        // The store cleared the backoff with the switch, so the new model is
+        // not kept waiting for the old one's failures.
+        *self.backoff() = CompactionBackoff::default();
 
         Ok(())
     }
@@ -315,8 +322,9 @@ impl Session {
     /// Under [`ContextPolicy::AutoCompact`], publishes a checkpoint on the
     /// harness's summary model inside the admitted turn at `turn_position`
     /// when its uncovered history weighs more than the policy's threshold
-    /// of `available_history_weight` after the current checkpoint, unless a
-    /// recent failure backs it off, and drops the turns the session's
+    /// of `available_history_weight` after the current checkpoint, or when
+    /// the replayed history already leaves out turns no checkpoint covers,
+    /// unless a recent failure backs it off, and drops the turns the session's
     /// checkpoint then covers from the loaded history. The generation may
     /// spend only the share of the turn's limits that
     /// [`RunLimits::compaction_share`] leaves it, and is skipped when the
@@ -354,7 +362,16 @@ impl Session {
             self.history.projection,
             estimator,
         );
-        if history_weight <= threshold {
+        // The replayed history can already leave out turns no checkpoint
+        // covers, because the byte budget, re-projection, or an earlier
+        // request's fitting dropped them before the rest reached the
+        // threshold. The compaction source loads those turns from the
+        // store, so they are summarized instead of lost.
+        let first_uncovered = self.checkpoint.as_ref().map_or(0, |checkpoint| {
+            checkpoint.covered_through().saturating_add(1)
+        });
+        let dropped_uncovered = self.history.projection.start() > first_uncovered;
+        if history_weight <= threshold && !dropped_uncovered {
             return Ok(None);
         }
         let Some(limits) = enclosing.limits.compaction_share() else {
@@ -384,7 +401,7 @@ impl Session {
         }
         let outcome = match result {
             Ok(checkpoint) => {
-                *self.backoff() = CompactionBackoff::default();
+                self.store_backoff(CompactionBackoff::default()).await;
 
                 checkpoint.map_or(CompactionOutcome::NothingToCover, |checkpoint| {
                     CompactionOutcome::Compacted {
@@ -395,7 +412,8 @@ impl Session {
             }
             Err(error) if Self::fails_enclosing_turn(&error) => return Err(error),
             Err(error) => {
-                self.backoff().failed(turn_position);
+                let backoff = self.backoff().after_failure(turn_position);
+                self.store_backoff(backoff).await;
 
                 CompactionOutcome::Failed(RunFailure::from(&RunError::from(error)))
             }
@@ -430,6 +448,20 @@ impl Session {
         self.compaction_backoff
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Replaces the handle's compaction backoff with `backoff` and, when it
+    /// changed, stores it with the session, so a handle resumed for a later
+    /// turn honours it. A store that refuses the write leaves only this
+    /// handle's copy; the turn goes on.
+    async fn store_backoff(&self, backoff: CompactionBackoff) {
+        let changed = std::mem::replace(&mut *self.backoff(), backoff) != backoff;
+        if changed {
+            let _ = self
+                .database
+                .record_compaction_backoff(&self.id, backoff)
+                .await;
+        }
     }
 
     /// Generates and publishes a compaction checkpoint with `summary_model`,
@@ -1314,31 +1346,6 @@ struct CompactionRequests {
     lifecycle_requests: u64,
 }
 
-/// Turns a session handle skips automatic compaction for after it failed.
-/// It lives in memory with the handle and the copies that run its streamed
-/// turns, so a resumed handle starts without a backoff.
-#[derive(Default)]
-struct CompactionBackoff {
-    /// Consecutive failed automatic compactions.
-    failures: u32,
-    /// First turn position that may compact automatically again.
-    retry_at: i64,
-}
-
-impl CompactionBackoff {
-    /// Doublings after which the skipped turns stop growing, at 32.
-    const MAX_DOUBLINGS: u32 = 5;
-
-    /// Records a failure in the turn at `turn_position`: the next turn is
-    /// skipped, and twice as many after each further consecutive failure,
-    /// up to 32.
-    fn failed(&mut self, turn_position: i64) {
-        let skipped = 1_i64 << self.failures.min(Self::MAX_DOUBLINGS);
-        self.failures = self.failures.saturating_add(1);
-        self.retry_at = turn_position.saturating_add(1).saturating_add(skipped);
-    }
-}
-
 /// Returns a report of compaction `requests` that took `duration`, each
 /// attributed as [`ModelRequestPurpose::Compaction`].
 fn compaction_report(duration: Duration, requests: Vec<ModelRequestActivity>) -> TurnReport {
@@ -1829,9 +1836,8 @@ impl Harness {
     /// estimate from the run's budget ledger, wait for its concurrency
     /// permit, and count toward the turn's [`RunLimits`] and usage; they may
     /// spend only the share [`ContextPolicy::AutoCompact`] describes. The
-    /// failure backoff belongs to each in-memory [`Session`] handle and
-    /// resets when a session is resumed, so hosts that want it keep a
-    /// long-lived handle. Sessions keep the policy of the harness that built
+    /// failure backoff is stored with the session, so it holds across
+    /// resumed handles. Sessions keep the policy of the harness that built
     /// them.
     #[must_use]
     pub fn context_policy(mut self, policy: ContextPolicy) -> Self {
@@ -1945,7 +1951,7 @@ impl Harness {
 
         Ok(Session {
             checkpoint: loaded.checkpoint,
-            compaction_backoff: Arc::default(),
+            compaction_backoff: Arc::new(Mutex::new(loaded.compaction_backoff)),
             database,
             harness: self.clone(),
             history,

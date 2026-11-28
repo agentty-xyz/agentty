@@ -13,9 +13,9 @@ use crate::model::{ModelMessage, ModelMetadata};
 use crate::recovery::{HostRequest, HostTurnRecord, HostTurnStatus};
 use crate::reservation::TURN_LEASE_SECONDS;
 use crate::store::{
-    Admission, AdmissionState, CompactionSource, LoadedSession, ModelSwitch, NewSession,
-    Reservation, ReservedTurn, StoreBackend, StoreIdentity, StoredTurn, StoredTurnOptions,
-    TurnAdmission, TurnOwner, WriteRecord, WriteStatus,
+    Admission, AdmissionState, CompactionBackoff, CompactionSource, LoadedSession, ModelSwitch,
+    NewSession, Reservation, ReservedTurn, StoreBackend, StoreIdentity, StoredTurn,
+    StoredTurnOptions, TurnAdmission, TurnOwner, WriteRecord, WriteStatus,
 };
 use crate::transcript::{TurnRange, TurnStatus};
 use crate::usage::TurnUsage;
@@ -277,6 +277,7 @@ impl StoreBackend for MemoryStore {
                 commands: Vec::new(),
                 configuration: LoadedSession {
                     checkpoint: None,
+                    compaction_backoff: CompactionBackoff::default(),
                     latest_finished_turn: None,
                     model_generation: 0,
                     max_history_bytes,
@@ -357,6 +358,24 @@ impl StoreBackend for MemoryStore {
         Ok(())
     }
 
+    async fn record_compaction_backoff(
+        &self,
+        session_id: &str,
+        backoff: CompactionBackoff,
+    ) -> Result<(), SessionError> {
+        let mut state = self.lock();
+        state
+            .sessions
+            .get_mut(session_id)
+            .ok_or_else(|| SessionError::NotFound {
+                id: session_id.to_string(),
+            })?
+            .configuration
+            .compaction_backoff = backoff;
+
+        Ok(())
+    }
+
     async fn switch_model(&self, id: &str, switch: &ModelSwitch) -> Result<i64, SessionError> {
         let mut state = self.lock();
         let session = state
@@ -374,6 +393,7 @@ impl StoreBackend for MemoryStore {
         let next = switch.admit(id, &session.admission_state(None))?;
         session.configuration.model_generation = next;
         session.configuration.projection = HistoryProjection::default();
+        session.configuration.compaction_backoff = CompactionBackoff::default();
         session.configuration.registration_identity = Some(switch.identity().clone());
         session.configuration.provider =
             switch.metadata().map(|value| value.provider().to_string());
@@ -704,6 +724,7 @@ impl Record {
             .checkpoint
             .take_if(|checkpoint| checkpoint.covered_through() > through);
         configuration.projection = HistoryProjection::default();
+        configuration.compaction_backoff = CompactionBackoff::default();
         let commands = self
             .commands
             .iter()

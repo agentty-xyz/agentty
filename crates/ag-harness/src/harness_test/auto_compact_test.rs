@@ -19,12 +19,12 @@ use crate::budget::{BudgetLedger, Estimate, Reservation};
 use crate::catalog::{
     Capabilities, ModelCatalog, ModelHandle, ModelId, ModelSelector, ModelSpec, Pricing, Role,
 };
-use crate::compaction::{GENERATION_INSTRUCTIONS, SessionCheckpoint};
+use crate::compaction::{CompactionBackoff, GENERATION_INSTRUCTIONS, SessionCheckpoint};
 use crate::context::{ContextBudget, ContextPolicy};
 use crate::error::{ErrorKind, RunError};
 use crate::event::{CompactionOutcome, CompactionReport, RunEventKind, RunFailure, TurnIndex};
 use crate::fault_store_test::{Fault, FaultStore};
-use crate::harness::{CompactionBackoff, CompactionRequests, EnclosingTurn, Harness, Session};
+use crate::harness::{CompactionRequests, EnclosingTurn, Harness, Session};
 use crate::lifecycle::LifecycleEventKind;
 use crate::limit::{LimitKind, RunLimits};
 use crate::model::{
@@ -34,7 +34,7 @@ use crate::model::{
 use crate::reservation::TURN_LEASE_RENEWAL_INTERVAL_SECONDS;
 use crate::run::{RunOutcome, RunRequest, Usage};
 use crate::session::SessionError;
-use crate::store::{MemoryStore, SessionStore};
+use crate::store::{MemoryStore, SessionStore, StoreBackend as _};
 use crate::turn::{ModelRequestActivity, ModelRequestPurpose, TurnError, TurnOutcome};
 use crate::usage::Cost;
 
@@ -459,6 +459,185 @@ async fn auto_compaction_publishes_a_durable_checkpoint_before_admitting_the_tur
 }
 
 #[tokio::test]
+async fn turns_the_history_drops_before_they_reach_the_threshold_are_compacted() {
+    // Arrange: the byte budget replays two turns, which weigh less than the
+    // threshold, so history never reaches it in the turns a request replays.
+    let max_history_bytes = NonZeroUsize::new(2 * INPUT_BYTES + 400).expect("nonzero bytes");
+    let (model, requests) = CompactingModel::new(Vec::new());
+    let harness =
+        harness(model, ContextPolicy::auto_compact()).max_history_bytes(max_history_bytes);
+    let mut session = harness
+        .session("byte-bound", object_schema())
+        .create()
+        .await
+        .expect("session created");
+
+    // Act
+    let outcomes = send_turns(&mut session, 5).await;
+
+    // Assert: the turn after the first one dropped compacts it instead of
+    // losing it without a summary, and the next turn, whose replayed history
+    // starts right after the checkpoint, does not compact again.
+    let compactions = compactions(&requests);
+    assert_eq!(compactions.len(), 1);
+    assert!(carries(&compactions[0], "turn-1 "));
+    assert_eq!(
+        purposes(&outcomes[3]),
+        [ModelRequestPurpose::Compaction, ModelRequestPurpose::Turn]
+    );
+    assert_eq!(purposes(&outcomes[4]), [ModelRequestPurpose::Turn]);
+    assert!(carries(&last_turn_request(&requests), "cobalt-41"));
+    assert_eq!(
+        session.checkpoint().map(SessionCheckpoint::covered_through),
+        Some(1)
+    );
+}
+
+#[tokio::test]
+async fn a_session_resumed_for_each_turn_keeps_its_compaction_backoff() {
+    for store in crate::store_fixture::stores().await {
+        // Arrange
+        let (model, requests) = CompactingModel::new(vec![
+            Err(ModelError::InvalidResponse),
+            Err(ModelError::InvalidResponse),
+        ]);
+        // At this threshold every turn after the second is due to compact.
+        let harness = harness(model, at(50)).store(Arc::clone(&store));
+        let mut session = harness
+            .session("resumed", object_schema())
+            .create()
+            .await
+            .expect("session created");
+        send_turns(&mut session, 2).await;
+        drop(session);
+        let mut attempts = Vec::new();
+        let mut stored = Vec::new();
+
+        // Act: a host that resumes the session for every turn.
+        for number in 3..=8 {
+            let mut session = harness.resume("resumed").await.expect("session resumes");
+            session.send(input(number)).await.expect("turn succeeds");
+            attempts.push(compactions(&requests).len());
+            stored.push(
+                store
+                    .load_session("resumed")
+                    .await
+                    .expect("session loads")
+                    .compaction_backoff,
+            );
+        }
+
+        // Assert: turn 3 fails, turn 4 is skipped, turn 5 fails again, turns
+        // 6 and 7 are skipped, and turn 8 compacts and clears the backoff.
+        assert_eq!(attempts, [1, 1, 2, 2, 2, 3]);
+        let first = CompactionBackoff::default().after_failure(2);
+        let second = first.after_failure(4);
+        assert_eq!(
+            stored,
+            [
+                first,
+                first,
+                second,
+                second,
+                second,
+                CompactionBackoff::default()
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_model_switch_clears_the_compaction_backoff() {
+    // Arrange: the session's first model fails its compaction.
+    let (failing, failing_requests) = CompactingModel::new(vec![Err(ModelError::InvalidResponse)]);
+    let (next, next_requests) = CompactingModel::new(Vec::new());
+    let catalog = ModelCatalog::builder()
+        .model(
+            ModelSpec::new("host/smart")
+                .with_profile(ModelProfile::new(BUDGET))
+                .with_capabilities(Capabilities::NONE.with_structured_output(true)),
+            Arc::new(failing.named("smart")),
+        )
+        .model(
+            ModelSpec::new("host/next")
+                .with_profile(ModelProfile::new(BUDGET))
+                .with_capabilities(Capabilities::NONE.with_structured_output(true)),
+            Arc::new(next.named("next")),
+        )
+        .build()
+        .expect("catalog builds");
+    let store = Arc::new(MemoryStore::new());
+    // At this threshold every turn after the second is due to compact.
+    let mut session = registered_harness(&catalog, &store)
+        .context_policy(at(50))
+        .session("switching", object_schema())
+        .create()
+        .await
+        .expect("session created");
+    send_turns(&mut session, 2).await;
+    session.send(input(3)).await.expect("turn 3 succeeds");
+    let backed_off = store
+        .load_session("switching")
+        .await
+        .expect("session loads")
+        .compaction_backoff;
+
+    // Act
+    session
+        .switch_model(&session_registry(&catalog), "host/next")
+        .await
+        .expect("model switches");
+    let cleared = store
+        .load_session("switching")
+        .await
+        .expect("session loads")
+        .compaction_backoff;
+    let next_turn = session.send(input(4)).await.expect("turn 4 succeeds");
+
+    // Assert: without the switch, turn 4 would wait out the backoff.
+    assert_eq!(compactions(&failing_requests).len(), 1);
+    assert_eq!(backed_off, CompactionBackoff::default().after_failure(2));
+    assert_eq!(cleared, CompactionBackoff::default());
+    assert_eq!(
+        purposes(&next_turn),
+        [ModelRequestPurpose::Compaction, ModelRequestPurpose::Turn]
+    );
+    assert_eq!(compactions(&next_requests).len(), 1);
+}
+
+#[tokio::test]
+async fn a_backoff_the_store_refuses_still_holds_for_the_handle_and_fails_no_turn() {
+    // Arrange
+    let store = Arc::new(FaultStore::new());
+    let (model, requests) = CompactingModel::new(vec![Err(ModelError::InvalidResponse)]);
+    let mut session = harness(model, at(50))
+        .store(Arc::clone(&store) as Arc<dyn SessionStore>)
+        .session("unstored-backoff", object_schema())
+        .create()
+        .await
+        .expect("session created");
+    send_turns(&mut session, 2).await;
+    store.inject(Fault::RecordCompactionBackoff);
+
+    // Act
+    let failed = session.send(input(3)).await;
+    let skipped = session.send(input(4)).await;
+
+    // Assert
+    assert!(failed.is_ok());
+    assert!(skipped.is_ok());
+    assert_eq!(compactions(&requests).len(), 1);
+    assert_eq!(
+        store
+            .load_session("unstored-backoff")
+            .await
+            .expect("session loads")
+            .compaction_backoff,
+        CompactionBackoff::default()
+    );
+}
+
+#[tokio::test]
 async fn lower_thresholds_compact_earlier() {
     // Arrange
     let (model, requests) = CompactingModel::new(Vec::new());
@@ -740,11 +919,10 @@ fn the_backoff_doubles_up_to_32_skipped_turns_and_resets_after_a_success() {
 
     // Act
     for _ in 0..8 {
-        backoff.failed(10);
+        backoff = backoff.after_failure(10);
         retry_at.push(backoff.retry_at);
     }
-    backoff = CompactionBackoff::default();
-    backoff.failed(10);
+    backoff = CompactionBackoff::default().after_failure(10);
 
     // Assert
     assert_eq!(retry_at, [12, 13, 15, 19, 27, 43, 43, 43]);

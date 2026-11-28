@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session SET compaction_failures = ?, compaction_retry_at = ?\nWHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "a67698902e5251d3df650cfe296de09d5fc237c5b58f37fcb1d6bc67b4b92681"
+}

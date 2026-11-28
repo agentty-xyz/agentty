@@ -125,7 +125,7 @@ async fn version_13_sessions_keep_their_schema_history_and_accept_text_runs_with
     drop(harness);
 
     // Assert
-    assert_eq!(migration_version(&database).await?, 16);
+    assert_eq!(migration_version(&database).await?, 17);
     assert_eq!(
         (totals.turns, totals.unknown_turns),
         (5, 3),

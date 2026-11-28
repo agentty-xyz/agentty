@@ -9,9 +9,9 @@ use std::time::Duration;
 use ag_harness::model::{ModelMessage, ModelMetadata};
 use ag_harness::recovery::{HostTurnRecord, HostTurnStatus};
 use ag_harness::store::{
-    Admission, AdmissionState, CompactionSource, HistoryProjection, LoadedSession, ModelSwitch,
-    NewSession, Reservation, ReservedTurn, SessionCheckpoint, StoreBackend, StoreIdentity,
-    TurnAdmission, TurnOwner, WriteRecord, WriteStatus,
+    Admission, AdmissionState, CompactionBackoff, CompactionSource, HistoryProjection,
+    LoadedSession, ModelSwitch, NewSession, Reservation, ReservedTurn, SessionCheckpoint,
+    StoreBackend, StoreIdentity, TurnAdmission, TurnOwner, WriteRecord, WriteStatus,
 };
 use ag_harness::{SessionError, TurnError, TurnOutcome};
 use async_trait::async_trait;
@@ -264,6 +264,7 @@ impl StoreBackend for ExternalStore {
             Record {
                 loaded: LoadedSession {
                     checkpoint: None,
+                    compaction_backoff: CompactionBackoff::default(),
                     latest_finished_turn: None,
                     model_generation: 0,
                     max_history_bytes,
@@ -312,6 +313,7 @@ impl StoreBackend for ExternalStore {
         let next = switch.admit(id, &session.admission_state(None))?;
         session.loaded.model_generation = next;
         session.loaded.projection = HistoryProjection::default();
+        session.loaded.compaction_backoff = CompactionBackoff::default();
         session.loaded.registration_identity = Some(switch.identity().clone());
         session.loaded.provider = switch.metadata().map(|value| value.provider().to_string());
         session.loaded.model = switch.metadata().map(|value| value.model().to_string());
@@ -402,6 +404,24 @@ impl StoreBackend for ExternalStore {
             });
         }
         session.loaded.checkpoint = Some(checkpoint.clone());
+
+        Ok(())
+    }
+
+    async fn record_compaction_backoff(
+        &self,
+        session_id: &str,
+        backoff: CompactionBackoff,
+    ) -> Result<(), SessionError> {
+        self.sessions
+            .lock()
+            .expect("sessions")
+            .get_mut(session_id)
+            .ok_or_else(|| SessionError::NotFound {
+                id: session_id.to_string(),
+            })?
+            .loaded
+            .compaction_backoff = backoff;
 
         Ok(())
     }

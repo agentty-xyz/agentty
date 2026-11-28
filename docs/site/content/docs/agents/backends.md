@@ -425,11 +425,14 @@ a key or sign-in is never chosen as the default.
 - A session can switch models between turns. A model from another provider sees earlier
   reasoning as short notes of at most 1 KiB each, and switching back restores it.
 - <a id="backends-harness-compaction"></a> Long sessions compact automatically: once
-  earlier turns nearly fill the model's context window, the harness summarizes them
-  before the turn and later turns carry the summary instead. The session view then shows
-  a `[Context]` notice naming the model that wrote the summary, or a `[Context Warning]`
-  when summarizing failed and the oldest turns were dropped instead; these notices are
-  never sent to models. The summary runs on the
+  earlier turns nearly fill the model's context window, or no longer fit the history the
+  session replays (at most 256 KiB), the harness summarizes them before the turn and
+  later turns carry the summary instead. The session view then shows a `[Context]`
+  notice naming the model that wrote the summary, or a `[Context Warning]` when
+  summarizing failed and the oldest turns were dropped instead; after a failure the
+  session waits one turn, then a doubling number up to 32, before summarizing again;
+  switching the session's model ends the wait, and changing the Default Fast Model does
+  not. These notices are never sent to models. The summary runs on the
   [Default Fast Model](@/docs/agents/backends.md#backends-harness-fast-model) when it is
   a ready harness model with structured output, such as `muse-spark-1.3-contributor`,
   `gpt-6-luna`, `claude-haiku-5-5`, or a `chatgpt/` model, and otherwise on the
