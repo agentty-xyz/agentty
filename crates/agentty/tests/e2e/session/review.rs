@@ -1235,7 +1235,7 @@ async fn agent_review_session_shows_sync_shortcut() -> E2eResult {
 }
 
 /// Verify a short terminal cues the overflowing session help list and scrolls
-/// it to reveal the sync shortcut below the first page.
+/// it to reveal the sync shortcut below the first page, five rows down.
 #[tokio::test]
 async fn session_help_cues_scrolling_to_hidden_shortcuts() -> E2eResult {
     // Arrange, Act, Assert
@@ -1255,6 +1255,7 @@ async fn session_help_cues_scrolling_to_hidden_shortcuts() -> E2eResult {
                         &[],
                     ))
                     .capture_labeled("help_first_page", "Help cues hidden shortcuts")
+                    .press_key("j")
                     .press_key("j")
                     .press_key("j")
                     .press_key("j")
