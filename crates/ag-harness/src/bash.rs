@@ -754,8 +754,9 @@ impl BashConfig {
     /// Unix-domain sockets other than the system resolver's and those
     /// [`Self::with_unix_socket`] grants; on Linux by sharing the
     /// host network namespace while seccomp still refuses every socket
-    /// family but IPv4 and IPv6; anonymous Unix-domain socket pairs, which
-    /// reach no path, work with or without this grant. An executor's
+    /// family but IPv4 and IPv6; connected Unix-domain stream socket pairs,
+    /// which reach no other socket, work with or without this grant. An
+    /// executor's
     /// [`Enforcement`] describes the isolation it applies to policies without
     /// this grant; with it, the configuration reports at most
     /// [`Enforcement::FileSystem`], so the model-facing description states that

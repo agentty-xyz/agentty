@@ -4,6 +4,12 @@
 use super::filter;
 
 fn evaluate(program: &[u8], syscall: u32, arch: u32, flags: u32) -> u32 {
+    evaluate_arguments(program, syscall, arch, [flags, 0])
+}
+
+/// Runs `program` for `syscall` on `arch` with the low 32 bits of its first
+/// two arguments.
+fn evaluate_arguments(program: &[u8], syscall: u32, arch: u32, arguments: [u32; 2]) -> u32 {
     let mut accumulator = 0;
     let mut position = 0;
     loop {
@@ -15,9 +21,14 @@ fn evaluate(program: &[u8], syscall: u32, arch: u32, flags: u32) -> u32 {
                 accumulator = match value {
                     0 => syscall,
                     4 => arch,
-                    16 => flags,
+                    16 => arguments[0],
+                    24 => arguments[1],
                     _ => unreachable!("unexpected seccomp load"),
                 };
+                None
+            }
+            0x54 => {
+                accumulator &= value;
                 None
             }
             0x15 => Some(accumulator == value),
@@ -93,7 +104,7 @@ fn network_grant_opens_only_ip_sockets_and_keeps_every_other_denial() {
 }
 
 #[test]
-fn only_anonymous_unix_socket_pairs_are_allowed_with_or_without_the_network_grant() {
+fn only_connected_unix_socket_pairs_are_allowed_with_or_without_the_network_grant() {
     // Arrange
     for (architecture, arch, socket, socketpair) in [
         ("x86_64", 0xc000_003e, 41, 53),
@@ -101,11 +112,21 @@ fn only_anonymous_unix_socket_pairs_are_allowed_with_or_without_the_network_gran
     ] {
         for network in [false, true] {
             let program = filter(true, network, architecture).expect("filter");
+            let pair =
+                |family, kind| evaluate_arguments(&program, socketpair, arch, [family, kind]);
 
             // Act / Assert
-            assert_eq!(evaluate(&program, socketpair, arch, 1), 0x7fff_0000);
+            // Stream, sequenced-packet, and stream with `SOCK_NONBLOCK` and
+            // `SOCK_CLOEXEC`.
+            for kind in [1, 5, 0x0008_0801] {
+                assert_eq!(pair(1, kind), 0x7fff_0000);
+            }
+            // Datagram and raw pairs could address other sockets.
+            for kind in [2, 3, 0x0008_0802] {
+                assert_eq!(pair(1, kind), 0x0005_0001);
+            }
             for family in [0, 2, 10, 16] {
-                assert_eq!(evaluate(&program, socketpair, arch, family), 0x0005_0001);
+                assert_eq!(pair(family, 1), 0x0005_0001);
             }
             assert_eq!(evaluate(&program, socket, arch, 1), 0x0005_0001);
         }

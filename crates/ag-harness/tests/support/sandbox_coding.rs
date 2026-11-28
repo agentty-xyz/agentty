@@ -601,28 +601,18 @@ async fn native_unix_socket_allowlist_allows_only_listed_sockets() {
     assert_eq!(unlisted["stdout"], "", "{unlisted}");
 }
 
-/// Anonymous Unix-domain socket pairs, which async runtimes such as Tokio
+/// Connected Unix-domain stream pairs, which async runtimes such as Tokio
 /// create for signal handling, work on Linux with and without the network
-/// grant, while opening a Unix-domain socket to connect to a path stays
-/// refused.
+/// grant, while datagram pairs, which could address other sockets, and
+/// opening a Unix-domain socket stay refused.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn native_linux_allows_anonymous_socket_pairs_but_no_unix_socket() {
+async fn native_linux_allows_connected_socket_pairs_but_no_unix_socket() {
     // Arrange
     let workspace = Workspace::new();
-    let sockets = tempfile::tempdir_in("/tmp").expect("socket directory");
-    let socket = sockets
-        .path()
-        .canonicalize()
-        .expect("canonical")
-        .join("agent");
-    greeting_socket(&socket);
-    let command = format!(
-        "perl -MSocket -e 'socketpair(my $a, my $b, AF_UNIX, SOCK_STREAM, PF_UNSPEC) or exit 3; \
-         print \"pair\\n\"; socket(my $s, AF_UNIX, SOCK_STREAM, 0) or exit 0; connect($s, \
-         pack_sockaddr_un($ARGV[0])) or exit 0; print \"connected\\n\"' {}",
-        quoted(&socket)
-    );
+    let command = "perl -MSocket -e 'socketpair(my $x, my $y, AF_UNIX, SOCK_STREAM, PF_UNSPEC) or \
+                   exit 3; print \"pair\\n\"; socketpair(my $d, my $e, AF_UNIX, SOCK_DGRAM, \
+                   PF_UNSPEC) and exit 4; socket(my $s, AF_UNIX, SOCK_STREAM, 0) and exit 5'";
     let harness = workspace.harness();
 
     for options in [
@@ -630,7 +620,7 @@ async fn native_linux_allows_anonymous_socket_pairs_but_no_unix_socket() {
         configuration(&workspace, BashConfig::with_network),
     ] {
         // Act
-        let result = run(&harness, &command, &options).await;
+        let result = run(&harness, command, &options).await;
 
         // Assert
         assert_eq!(result["exit_code"], 0, "{result}");

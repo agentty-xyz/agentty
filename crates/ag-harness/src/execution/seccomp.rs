@@ -6,16 +6,22 @@ use std::io;
 /// IPv4 and IPv6. Unix-domain sockets stay closed, because the shared network
 /// namespace would expose the host's abstract sockets.
 const NETWORK_FAMILIES: [u32; 2] = [2, 10];
-/// Address family of the anonymous socket pairs `socketpair` may create:
-/// Unix-domain pairs have no path or abstract name, so they reach nothing
-/// outside the two ends a command holds.
+/// Address family of the anonymous socket pairs `socketpair` may create.
 const UNIX_FAMILY: u32 = 1;
+/// Socket types `socketpair` may create: stream and sequenced-packet pairs
+/// stay connected to each other and refuse other peers, so they reach
+/// nothing outside the two ends a command holds.
+const CONNECTED_PAIR_TYPES: [u32; 2] = [1, 5];
+/// Bits of a socket type argument that name the type, without
+/// `SOCK_NONBLOCK` and `SOCK_CLOEXEC`.
+const SOCKET_TYPE_MASK: u32 = 0xf;
 
 /// Returns the filter the Linux sandbox installs: it kills alternate ABIs,
 /// refuses networking (or, under the network grant, every socket family but
 /// IPv4 and IPv6), keyrings, namespaces, mounts, tracing, and similar host
 /// kernel services, and, without the host-information grant, `uname`. It
-/// allows anonymous Unix-domain socket pairs, and no other socket pair.
+/// allows connected Unix-domain stream and sequenced-packet socket pairs,
+/// and no other socket pair.
 pub(super) fn filter(
     host_information: bool,
     network: bool,
@@ -75,12 +81,18 @@ pub(super) fn filter(
         instruction(&mut program, 0x06, 0, 0, 0x0005_0001);
         instruction(&mut program, 0x06, 0, 0, 0x7fff_0000);
     }
-    // socketpair: allow anonymous Unix-domain pairs, which have no path or
-    // abstract name and connect only their two ends, as async runtimes use
-    // for signal handling; refuse every other family.
-    instruction(&mut program, 0x15, 0, 4, socketpair);
+    // socketpair: allow connected Unix-domain stream and sequenced-packet
+    // pairs, which async runtimes create for signal handling, and refuse
+    // every other family and type: a datagram end could still send to any
+    // socket path or abstract name.
+    instruction(&mut program, 0x15, 0, 8, socketpair);
     instruction(&mut program, 0x20, 0, 0, 16);
-    instruction(&mut program, 0x15, 1, 0, UNIX_FAMILY);
+    instruction(&mut program, 0x15, 0, 4, UNIX_FAMILY);
+    instruction(&mut program, 0x20, 0, 0, 24);
+    // Drop `SOCK_NONBLOCK` and `SOCK_CLOEXEC` from the type.
+    instruction(&mut program, 0x54, 0, 0, SOCKET_TYPE_MASK);
+    instruction(&mut program, 0x15, 2, 0, CONNECTED_PAIR_TYPES[0]);
+    instruction(&mut program, 0x15, 1, 0, CONNECTED_PAIR_TYPES[1]);
     instruction(&mut program, 0x06, 0, 0, 0x0005_0001);
     instruction(&mut program, 0x06, 0, 0, 0x7fff_0000);
     // clone3 lacks inspectable flags; ENOSYS lets runtimes use ordinary clone.
