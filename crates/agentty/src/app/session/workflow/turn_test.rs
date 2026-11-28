@@ -38,7 +38,7 @@ use crate::domain::session_message::{SessionMessage, SessionMessageKind, Session
 use crate::domain::session_usage::LiveUsageRun;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{AppRepositories, LEGACY_SESSION_AGENT_CLEAR_MARKER, SessionTurnMetadata};
-use crate::test_support::poison_lock;
+use crate::test_support::{enable_tracing_log_fallback, poison_lock};
 
 #[tokio::test]
 async fn resumed_upgrade_clears_legacy_instructions_until_successful_persistence() {
@@ -227,6 +227,7 @@ async fn harness_session_turns_still_ask_when_approvals_cannot_be_read() {
     let (repositories, pool) = AppRepositories::in_memory_with_pool()
         .await
         .expect("db should open");
+    enable_tracing_log_fallback();
     pool.close().await;
     let mut context = turn_test_context(repositories);
     context.session_agent = AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3);

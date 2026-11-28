@@ -17,7 +17,6 @@ mod queue;
 mod review;
 mod review_comment;
 mod review_request;
-mod sandbox_escape;
 mod setting;
 mod sync;
 mod telemetry;
