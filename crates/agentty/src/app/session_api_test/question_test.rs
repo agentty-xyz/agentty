@@ -1,6 +1,9 @@
 //! Session API question-answer tests covering claim restoration, persistence
 //! failures, and answer validation.
 
+use std::collections::BTreeSet;
+
+use ag_contracts::SandboxEscapeRequest;
 use ag_protocol::QuestionItem;
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, QuestionAnswer,
@@ -133,6 +136,153 @@ async fn question_answers_report_claim_and_restore_persistence_failures() {
             matches!(&answer_error, ApiSessionError::Operation(message) if message.contains(expected_error)),
             "{answer_error:?}"
         );
+    }
+}
+
+#[tokio::test]
+async fn sandbox_escape_answers_approve_only_the_commands_their_questions_show() {
+    // Arrange
+    let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
+    let session_id = draft_session(&mut app).await;
+    let questions = [
+        escape_question("podman ps"),
+        escape_question("prek run e2e-container"),
+        escape_question("rm -rf build"),
+        QuestionItem::with_options("Run outside the sandbox?", vec!["yes".to_string()]),
+    ];
+    let answers = [
+        "Run it outside the sandbox",
+        "Always run this command outside the sandbox in this session",
+        "Keep it in the sandbox",
+        "Run it outside the sandbox",
+    ];
+    persist_questions(&app, &session_id, &questions).await;
+
+    // Act
+    let answer_error = app
+        .answer_api_questions(&session_id, answer_request(&questions, &answers))
+        .await
+        .expect_err("a read-only session should reject question answers");
+    let escapes = app.services.db().sandbox_escapes();
+    let first_turn = escapes
+        .take_sandbox_escapes(&session_id)
+        .await
+        .expect("first turn");
+    let second_turn = escapes
+        .take_sandbox_escapes(&session_id)
+        .await
+        .expect("second turn");
+
+    // Assert
+    assert!(
+        matches!(&answer_error, ApiSessionError::Operation(message) if message.contains("Merged")),
+        "{answer_error:?}"
+    );
+    assert_eq!(
+        first_turn,
+        BTreeSet::from([
+            "podman ps".to_string(),
+            "prek run e2e-container".to_string()
+        ])
+    );
+    assert_eq!(
+        second_turn,
+        BTreeSet::from(["prek run e2e-container".to_string()])
+    );
+}
+
+#[tokio::test]
+async fn sandbox_escape_answers_keep_the_questions_when_the_approval_cannot_be_saved() {
+    // Arrange
+    let (mut app, _temp_dir, pool) = crate::test_support::new_git_test_app_with_pool().await;
+    let session_id = draft_session(&mut app).await;
+    let questions = [escape_question("podman ps")];
+    persist_questions(&app, &session_id, &questions).await;
+    sqlx::query(
+        "CREATE TRIGGER reject_escape BEFORE INSERT ON session_sandbox_escape BEGIN SELECT \
+         RAISE(ABORT, 'approval rejected'); END",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    // Act
+    let answer_error = app
+        .answer_api_questions(
+            &session_id,
+            answer_request(&questions, &["Run it outside the sandbox"]),
+        )
+        .await
+        .expect_err("question answers should fail");
+    let session = request_session(&mut app, session_id.clone())
+        .await
+        .expect("session should load")
+        .expect("session should exist");
+
+    // Assert
+    assert!(
+        matches!(&answer_error, ApiSessionError::Operation(message) if message.contains("approval rejected")),
+        "{answer_error:?}"
+    );
+    assert_eq!(session.questions, questions);
+}
+
+/// Creates a draft session that rejects question answers once it reads
+/// as merged.
+async fn draft_session(app: &mut crate::app::App) -> SessionId {
+    let project_id = app.active_project_id();
+    let session_id = request_session_creation(
+        app,
+        CreateSessionRequest {
+            inherit_from_session_id: None,
+            mode: CreateSessionMode::Draft,
+            project_id,
+        },
+    )
+    .await
+    .expect("draft session should be created");
+    crate::test_support::set_session_status_for_test(app, &session_id, SessionStatus::Merged);
+
+    session_id
+}
+
+/// Persists `questions` as the session's pending questions.
+async fn persist_questions(
+    app: &crate::app::App,
+    session_id: &SessionId,
+    questions: &[QuestionItem],
+) {
+    app.services
+        .db()
+        .sessions()
+        .update_session_questions(
+            session_id,
+            &serde_json::to_string(questions).expect("questions should encode"),
+        )
+        .await
+        .expect("questions should persist");
+}
+
+/// Returns the question asking to run `command` outside the sandbox.
+fn escape_question(command: &str) -> QuestionItem {
+    SandboxEscapeRequest::new(command, "needs the host")
+        .expect("displayable command")
+        .question()
+}
+
+/// Returns a request answering each of `questions` with `answers`.
+fn answer_request(questions: &[QuestionItem], answers: &[&str]) -> AnswerQuestionsRequest {
+    AnswerQuestionsRequest {
+        answers: questions
+            .iter()
+            .zip(answers)
+            .map(|(question, answer)| QuestionAnswer {
+                answer: (*answer).to_string(),
+                question: question.text.clone(),
+            })
+            .collect(),
+        attachments: Vec::new(),
+        graph_question_target: None,
     }
 }
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nDELETE FROM session_sandbox_escape\nWHERE session_id = ? AND scope = 'next_turn'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ef1e8f8986aa2bf26536ecdbe5f0459bf2e4294b5f10aceff10106aa2e3b665d"
+}

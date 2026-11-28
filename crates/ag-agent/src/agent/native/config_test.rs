@@ -11,6 +11,7 @@ use ag_contracts::{
     CommandScope, HostCacheSharing, PermissionMode, ReasoningLevel, SessionCommandRequest,
     TurnNotice,
 };
+use ag_harness::bash::BashConfig;
 use ag_harness::catalog::ModelId;
 use ag_harness::lifecycle::LifecycleEvent;
 use ag_harness::model::{
@@ -235,6 +236,7 @@ fn harness_summarizes_on_a_usable_summary_model() {
     let session = ModelSelection::resolve("muse-spark-1.3", &keyed).expect("session");
     let summary = ModelSelection::resolve("gpt-5.6-terra", &keyed).expect("summary");
     let context = |environment| HarnessContext {
+        approval: None,
         compacts: true,
         environment,
         reasoning_level: ReasoningLevel::Medium,
@@ -846,6 +848,7 @@ fn chatgpt_resume_only_harness_needs_no_sign_in() {
     let selection =
         ModelSelection::resolve("chatgpt/gpt-6.1-sol", &environment).expect("plan model");
     let context = HarnessContext {
+        approval: None,
         compacts: false,
         sandbox: SESSION_SANDBOX,
         summary_model: None,
@@ -1073,6 +1076,7 @@ async fn session_sandbox_keeps_one_temporary_directory_per_session() {
             PermissionMode::AutoEdit,
             &environment,
             &sandbox,
+            false,
         )
         .expect("options")
         .bash
@@ -1452,6 +1456,7 @@ fn bash_policies_replace_host_temporary_and_cache_directories() {
             PermissionMode::AutoEdit,
             environment,
             &sandbox,
+            false,
         )
         .expect("options")
         .bash
@@ -1484,17 +1489,32 @@ fn run_options_tolerate_oversized_environments() {
         PermissionMode::AutoEdit,
         &environment,
         &sandbox,
+        false,
+    );
+    let asking = RunOptions::new(
+        ProtocolRequestProfile::SessionTurn,
+        PermissionMode::AutoEdit,
+        &environment,
+        &sandbox,
+        true,
     );
     let read_only = RunOptions::new(
         ProtocolRequestProfile::SessionTurn,
         PermissionMode::ReadOnly,
         &environment,
         &sandbox,
+        true,
     );
 
     // Assert
     let edit = edit.expect("edit options should build");
     assert!(edit.bash.is_some());
+    let asking = asking.expect("asking options should build");
+    assert_eq!(
+        asking.bash,
+        edit.bash.clone().map(BashConfig::with_unsandboxed_requests)
+    );
+    assert_ne!(asking.bash, edit.bash);
     assert_eq!(
         edit.tools.names().collect::<Vec<_>>(),
         ["read", "write", "bash"]
@@ -1567,6 +1587,7 @@ fn claude_models_register_on_the_anthropic_provider() {
     let unkeyed = environment(&[("PATH", &real_path)]);
     let repository = repository(worktree.path(), &unkeyed).expect("repository");
     let context = HarnessContext {
+        approval: None,
         compacts: false,
         sandbox: SESSION_SANDBOX,
         summary_model: None,

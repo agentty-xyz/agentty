@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
     AgentDefinitionPrompt, AgentRequestKind, HostCacheSharing, PermissionMode, ReasoningLevel,
-    ResponseStyle, SpeedMode, TurnContinuation, TurnRequest, TurnUsage,
+    ResponseStyle, SandboxEscapes, SpeedMode, TurnContinuation, TurnRequest, TurnUsage,
 };
 use ag_protocol::TurnPrompt;
 use ag_session::{
@@ -123,6 +123,7 @@ fn request() -> TurnRequest {
         reasoning_level: ReasoningLevel::default(),
         request_kind: AgentRequestKind::SessionStart,
         response_style: ResponseStyle::default(),
+        sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::default(),
         task_milestone: None,

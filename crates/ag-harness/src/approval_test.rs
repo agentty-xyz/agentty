@@ -38,6 +38,7 @@ fn request() -> ApprovalRequest {
         call_id: "deploy_0".to_string(),
         command: None,
         effects: ToolEffects::Executes,
+        reason: None,
         run: None,
         session: None,
         tool: "deploy".to_string(),

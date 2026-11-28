@@ -7,7 +7,7 @@ use std::process::Command;
 use ag_contracts::{
     AgentDefinitionPrompt, AgentError, AgentRequestKind, CommandScope, ExecutionPolicy,
     HostCacheSharing, McpPolicy, OneShotRequest, PermissionMode, ReasoningLevel, ResponseStyle,
-    SessionCommandRequest, SpeedMode, ToolPolicy, TurnContinuation, TurnRequest,
+    SandboxEscapes, SessionCommandRequest, SpeedMode, ToolPolicy, TurnContinuation, TurnRequest,
 };
 use ag_session::{AgentAvailabilityProbe, AgentCliInfo, AgentKind, AgentModel, HarnessModelStatus};
 
@@ -231,6 +231,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
         reasoning_level: ReasoningLevel::Low,
         request_kind: AgentRequestKind::SessionStart,
         response_style: ResponseStyle::Concise,
+        sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
         task_milestone: None,

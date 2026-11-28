@@ -2043,11 +2043,18 @@
           "items": {
             "type": "string"
           },
-          "description": "For a call marked [`ToolEffects::ExecutesUnsandboxed`], the exact\nargument vector, executable first, it runs with outside the sandbox\nif [`Decision::AllowUnsandboxed`] approves it, with no shell between;\n`None` for every other call."
+          "description": "For a call marked [`ToolEffects::ExecutesUnsandboxed`], the exact\nargument vector, executable first, it runs with outside the sandbox\nif [`Decision::AllowUnsandboxed`] approves it: an excluded program's\nwords with no shell between, or, for a `bash` command the model asks\nto run outside the sandbox, the configured Bash executable,\n`--noprofile`, `--norc`, `-c`, and the shell source; `None` for\nevery other call."
         },
         "effects": {
           "$ref": "#/$defs/ToolEffects",
           "description": "What the call may change, as its tool declares it for these\narguments; allowing [`ToolEffects::ExecutesUnsandboxed`] lets the\ncommand run outside the sandbox with the host's full access."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For a call marked [`ToolEffects::ExecutesUnsandboxed`], why the\nmodel asks to run it outside the sandbox: the `outside_sandbox_reason`\nof a `bash` call under `BashConfig::with_unsandboxed_requests`;\n`None` for every other call. Model-written and untrusted, it never\nvouches for the command: show it as the model's claim, escaped for\ndisplay, beside the exact [`Self::command`]."
         },
         "run": {
           "anyOf": [
@@ -2104,7 +2111,7 @@
         {
           "type": "string",
           "const": "executes_unsandboxed",
-          "description": "Runs a command outside the sandbox with the harness process's full\naccess, like a `bash` call of a program\n`BashConfig::with_excluded_command` excludes. It runs unsandboxed\nonly when the approval handler decides\n[`crate::approval::Decision::AllowUnsandboxed`]; a plain allow runs\nit inside the sandbox. Show the user the exact argument vector, since\nthe program can run any code its arguments name."
+          "description": "Runs a command outside the sandbox with the harness process's full\naccess, like a `bash` call of a program\n`BashConfig::with_excluded_command` excludes, or one with an\n`outside_sandbox_reason` that `BashConfig::with_unsandboxed_requests`\nhonours. It runs unsandboxed only when the approval handler decides\n[`crate::approval::Decision::AllowUnsandboxed`]; a plain allow runs\nit inside the sandbox. Show the user the exact argument vector, since\nthe program can run any code its arguments name."
         }
       ],
       "description": "What one tool call may change.\n\nWith a [`crate::approval::ApprovalHandler`] configured, every call to a\ntool that is not [`Self::ReadOnly`] waits for its decision."

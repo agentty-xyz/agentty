@@ -6,7 +6,7 @@
 //! [`ToolEffects::ReadOnly`] waits for the handler's [`Decision`] before it
 //! runs; read-only calls never ask. Without one, every tool the turn's
 //! [`crate::ToolSet`] holds runs as before, and `bash` commands excluded
-//! from the sandbox stay inside it.
+//! from the sandbox, or asked to run outside it, stay inside it.
 
 use std::error::Error;
 use std::fmt;
@@ -58,14 +58,25 @@ pub struct ApprovalRequest {
     pub call_id: String,
     /// For a call marked [`ToolEffects::ExecutesUnsandboxed`], the exact
     /// argument vector, executable first, it runs with outside the sandbox
-    /// if [`Decision::AllowUnsandboxed`] approves it, with no shell between;
-    /// `None` for every other call.
+    /// if [`Decision::AllowUnsandboxed`] approves it: an excluded program's
+    /// words with no shell between, or, for a `bash` command the model asks
+    /// to run outside the sandbox, the configured Bash executable,
+    /// `--noprofile`, `--norc`, `-c`, and the shell source; `None` for
+    /// every other call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
     /// What the call may change, as its tool declares it for these
     /// arguments; allowing [`ToolEffects::ExecutesUnsandboxed`] lets the
     /// command run outside the sandbox with the host's full access.
     pub effects: ToolEffects,
+    /// For a call marked [`ToolEffects::ExecutesUnsandboxed`], why the
+    /// model asks to run it outside the sandbox: the `outside_sandbox_reason`
+    /// of a `bash` call under `BashConfig::with_unsandboxed_requests`;
+    /// `None` for every other call. Model-written and untrusted, it never
+    /// vouches for the command: show it as the model's claim, escaped for
+    /// display, beside the exact [`Self::command`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Run that made the call; `None` for a call outside a run, such as one
     /// from [`crate::Harness::turn`].
     pub run: Option<RunId>,
@@ -114,6 +125,11 @@ pub(crate) struct Approval {
 impl Approval {
     pub(crate) fn new(handler: Arc<dyn ApprovalHandler>, timeout: Duration) -> Self {
         Self { handler, timeout }
+    }
+
+    /// Returns this handler with `timeout` to decide each call.
+    pub(crate) fn with_timeout(self, timeout: Duration) -> Self {
+        Self { timeout, ..self }
     }
 
     /// Returns whether a call to a tool with `effects` waits for a decision.

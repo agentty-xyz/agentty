@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO session_sandbox_escape (session_id, command, scope)\nVALUES (?, ?, ?)\nON CONFLICT (session_id, command) DO UPDATE\nSET scope = 'session'\nWHERE excluded.scope = 'session'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "a171e724f4b01232415bb0591754e8a854bd3b8f21933fae79029b28d0341038"
+}

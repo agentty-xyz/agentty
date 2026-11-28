@@ -109,6 +109,19 @@ layer reruns a command outside the sandbox because of one. One-shot utility runs
 no notices, because `OneShotSubmission` carries none, so they refuse to run commands
 where the sandbox cannot run, failing with its remedy.
 
+## Commands Outside the Sandbox
+
+`TurnRequest::sandbox_escapes` decides whether a harness session turn's model may ask to
+run a `bash` command outside the sandbox, giving a reason, and which exact commands the
+user already approved. The adapter answers the harness's approval requests without
+waiting on the user: an approved command runs outside the sandbox, and any other request
+is refused with feedback, and its command and reason come back as a
+`SandboxEscapeRequest` question among the turn's questions. The host records the user's
+approving answer, for the next turn or for the rest of the session, before the reply
+turn starts, and passes the approved commands with each later session turn. Utility
+runs, graph nodes, and task agents get `SandboxEscapes::Unavailable`, because no
+question reaches the user from them.
+
 Hosts run the commands they start on their own behalf over content that commands could
 have written, such as the repository's commit hooks, through `SessionCommandClient`,
 which `RuntimeConfig::session_commands` returns. A session-scoped command runs in the

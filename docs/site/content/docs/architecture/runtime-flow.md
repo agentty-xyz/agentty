@@ -243,6 +243,12 @@ once per turn when a command may have been blocked; provider replay leaves them 
 `agentty` binary dispatches the native sandbox helper before it starts any runtime, so a
 harness can start the same executable as its helper.
 
+Commands the user approves to run outside the sandbox take the question path instead of
+a turn event. A harness session turn returns each refused request as a question; the
+answer reducer stores approving answers in `ag-store` before it queues the reply turn,
+and session turn preparation reads the approvals into `TurnRequest::sandbox_escapes`,
+using up the ones granted for one turn.
+
 Unless the turn is read-only, the same relay refreshes the session's diff stats when a
 tool call that may edit files finishes, at most once per throttle interval. A refresh
 still pending when the turn's events end runs before post-turn effects start.

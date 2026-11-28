@@ -2082,11 +2082,15 @@ impl ApprovalGate<'_> {
         // A handler shows a command exactly for the calls it marks to leave
         // the sandbox.
         let command = handler.unsandboxed_command(&arguments);
+        let reason = command
+            .as_ref()
+            .and_then(|_| handler.unsandboxed_reason(&arguments));
         let request = ApprovalRequest {
             effects,
             arguments,
             call_id: call.id().to_string(),
             command,
+            reason,
             run: tool_context.run.clone(),
             session: tool_context.session.clone(),
             tool: call.name().to_string(),

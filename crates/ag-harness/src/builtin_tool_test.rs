@@ -72,6 +72,7 @@ async fn built_in_handlers_advertise_their_definitions_and_effects() {
     // Tools that never leave the sandbox keep the default per-call answers.
     assert_eq!(read.call_effects(&json!({})), ToolEffects::ReadOnly);
     assert_eq!(read.unsandboxed_command(&json!({})), None);
+    assert_eq!(read.unsandboxed_reason(&json!({})), None);
     assert_eq!(write.definition(), ToolDefinition::write());
     assert_eq!(write.effects(), ToolEffects::Writes);
     assert_eq!(bash.definition(), ToolDefinition::bash(Enforcement::None));
@@ -445,6 +446,207 @@ async fn excluded_commands_run_the_configured_executable_never_a_planted_one() {
             Err(BashError::InvalidPolicy)
         ));
     }
+}
+
+/// Returns a handler over `workspace` whose claimed sandbox honours the
+/// model's requests to leave it, granting sandboxed commands `temporary`
+/// and a `SANDBOX_ONLY` value, and excluding `/bin/echo`.
+fn requesting_handler(workspace: &std::path::Path, temporary: &std::path::Path) -> BashHandler {
+    let configuration = BashConfig::for_executor(
+        Arc::new(ClaimedSandbox),
+        "/bin/bash".into(),
+        "revision".into(),
+        Duration::from_secs(5),
+        1024,
+    )
+    .expect("configuration")
+    .with_host_information()
+    .with_temporary_directory(temporary.to_path_buf())
+    .expect("temporary directory")
+    .with_environment("SANDBOX_ONLY".into(), "granted".into())
+    .expect("sandbox value")
+    .with_excluded_command("/bin/echo".into())
+    .expect("excluded command")
+    .with_unsandboxed_requests();
+
+    BashHandler {
+        definition: ToolDefinition::bash_for(&configuration),
+        tool: BashTool::new(
+            configuration,
+            workspace.to_path_buf(),
+            Commands::default(),
+            None,
+        )
+        .expect("bash tool"),
+    }
+}
+
+#[tokio::test]
+async fn a_requested_command_leaves_the_sandbox_through_the_shell_only_once_approved() {
+    // Arrange
+    let workspace = tempfile::tempdir().expect("workspace");
+    let temporary = tempfile::tempdir().expect("temporary directory");
+    let handler = requesting_handler(workspace.path(), temporary.path());
+    let source = "printf '%s,%s' \"${TMPDIR-none}\" \"${SANDBOX_ONLY-none}\" | cat";
+    let requested = json!({"command": source, "outside_sandbox_reason": "needs the host"});
+    let echo = std::fs::canonicalize("/bin/echo")
+        .expect("echo")
+        .to_string_lossy()
+        .into_owned();
+    let excluded = json!({"command": "echo hi", "outside_sandbox_reason": "needs the host"});
+
+    // Act
+    let approved = handler
+        .call(requested.clone(), approved_unsandboxed("bash_1"))
+        .await
+        .expect("approved command");
+    let sandboxed = handler
+        .call(requested.clone(), ToolContext::new("bash_2"))
+        .await
+        .expect("sandboxed command");
+
+    // Assert
+    assert_eq!(
+        handler.unsandboxed_command(&requested),
+        Some(vec![
+            "/bin/bash".into(),
+            "--noprofile".into(),
+            "--norc".into(),
+            "-c".into(),
+            source.into(),
+        ])
+    );
+    assert_eq!(
+        handler.call_effects(&requested),
+        ToolEffects::ExecutesUnsandboxed
+    );
+    assert_eq!(
+        handler.unsandboxed_reason(&requested).as_deref(),
+        Some("needs the host")
+    );
+    // An excluded program keeps its exact words, and the reason travels
+    // with it.
+    assert_eq!(
+        handler.unsandboxed_command(&excluded),
+        Some(vec![echo, "hi".into()])
+    );
+    assert_eq!(
+        handler.unsandboxed_reason(&excluded).as_deref(),
+        Some("needs the host")
+    );
+    // Without a reason, or with arguments that do not decode, a command
+    // stays sandboxed.
+    for arguments in [json!({"command": source}), json!({})] {
+        assert_eq!(handler.call_effects(&arguments), ToolEffects::Executes);
+        assert_eq!(handler.unsandboxed_command(&arguments), None);
+        assert_eq!(handler.unsandboxed_reason(&arguments), None);
+    }
+    // Outside the sandbox the shell gets neither the temporary directory
+    // nor the sandboxed commands' values, so no pipeline stages either.
+    let result: Value = serde_json::from_str(approved.content()).expect("JSON result");
+    assert_eq!(result["stdout"], "none,none", "{result}");
+    assert_eq!(result["exit_code"], 0, "{result}");
+    assert!(result.get("pipe_status").is_none(), "{result}");
+    let result: Value = serde_json::from_str(sandboxed.content()).expect("JSON result");
+    assert_eq!(
+        result["stdout"],
+        format!("{},granted", temporary.path().display()),
+        "{result}"
+    );
+    assert_eq!(result["pipe_status"], json!([0, 0]), "{result}");
+}
+
+#[tokio::test]
+async fn requests_are_honoured_only_where_granted_and_the_shell_cannot_be_planted() {
+    // Arrange
+    let workspace = tempfile::tempdir().expect("workspace");
+    let cache = tempfile::tempdir().expect("writable root");
+    let configuration = BashConfig::for_executor(
+        Arc::new(ClaimedSandbox),
+        "/bin/bash".into(),
+        "revision".into(),
+        Duration::from_secs(5),
+        1024,
+    )
+    .expect("configuration")
+    .with_host_information();
+    let ungranted = BashHandler {
+        definition: ToolDefinition::bash_for(&configuration),
+        tool: BashTool::new(
+            configuration
+                .clone()
+                .with_excluded_command("/bin/echo".into())
+                .expect("excluded command"),
+            workspace.path().to_path_buf(),
+            Commands::default(),
+            None,
+        )
+        .expect("bash tool"),
+    };
+    let requested = json!({"command": "true", "outside_sandbox_reason": "needs the host"});
+    let excluded = json!({"command": "echo hi", "outside_sandbox_reason": "needs the host"});
+    let mut planted_in_root = configuration
+        .clone()
+        .with_writable_root(cache.path().to_path_buf())
+        .expect("writable root")
+        .with_unsandboxed_requests();
+    planted_in_root.snapshot.bash = script(cache.path(), "bash", "planted");
+    let mut planted_in_workspace = configuration.with_unsandboxed_requests();
+    planted_in_workspace.snapshot.bash = script(workspace.path(), "bash", "planted");
+
+    // Act
+    let output = ungranted
+        .call(requested.clone(), approved_unsandboxed("bash_1"))
+        .await
+        .expect("sandboxed command");
+
+    // Assert
+    // Without the grant the reason is ignored: the call stays sandboxed,
+    // and an excluded program shows no reason.
+    assert_eq!(ungranted.call_effects(&requested), ToolEffects::Executes);
+    assert_eq!(ungranted.unsandboxed_reason(&excluded), None);
+    assert!(ungranted.unsandboxed_command(&excluded).is_some());
+    let result: Value = serde_json::from_str(output.content()).expect("JSON result");
+    assert_eq!(result["exit_code"], 0, "{result}");
+    for configuration in [planted_in_root, planted_in_workspace] {
+        assert!(matches!(
+            BashTool::new(
+                configuration,
+                workspace.path().to_path_buf(),
+                Commands::default(),
+                None
+            ),
+            Err(BashError::InvalidPolicy)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn a_likely_denial_offers_a_requested_rerun_only_where_granted() {
+    // Arrange
+    let workspace = tempfile::tempdir().expect("workspace");
+    let temporary = tempfile::tempdir().expect("temporary directory");
+    let handler = requesting_handler(workspace.path(), temporary.path());
+    let denial = "echo 'touch: /outside: Operation not permitted' >&2; exit 1";
+
+    // Act
+    let flagged = handler
+        .call(json!({"command": denial}), ToolContext::new("bash_1"))
+        .await
+        .expect("flagged command");
+
+    // Assert
+    let result: Value = serde_json::from_str(flagged.content()).expect("JSON result");
+    assert_eq!(
+        result["sandbox"],
+        format!("{LIKELY_SANDBOX_DENIAL} {UNSANDBOXED_RERUN}")
+    );
+    assert!(
+        result["sandbox"]
+            .as_str()
+            .is_some_and(|note| note.contains("`outside_sandbox_reason`")),
+        "{result}"
+    );
 }
 
 #[tokio::test]

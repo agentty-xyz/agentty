@@ -5,7 +5,9 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ag_contracts::{ReasoningLevel, ResponseStyle, SpeedMode};
+use ag_contracts::{
+    ReasoningLevel, ResponseStyle, SandboxEscapeRequest, SandboxEscapeScope, SpeedMode,
+};
 use ag_protocol::QuestionItem;
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, DurableMessageRequest,
@@ -1773,6 +1775,8 @@ impl App {
             return Box::pin(self.answer_api_graph_questions(session_id, &target, request)).await;
         }
         validate_question_answers(&questions, &request.answers)?;
+        self.approve_sandbox_escapes(session_id, &request.answers)
+            .await?;
         let prompt = TurnPrompt {
             attachments: request.attachments,
             ..TurnPrompt::from_text(question_answer_message(&request.answers))
@@ -1813,6 +1817,34 @@ impl App {
         self.clear_review_output_for_new_turn(session_id);
         self.clear_diff_comment_progress(session_id);
         self.services.emit_app_event(AppEvent::RefreshSessions);
+
+        Ok(())
+    }
+
+    /// Records the commands `answers` approve to run outside the sandbox,
+    /// before the reply turn that may run them starts. Only an approving
+    /// answer to a sandbox-escape question approves, and only the exact
+    /// command that question shows. Approvals stay recorded when the reply
+    /// is then refused, as the user's decision for the session's next turn.
+    async fn approve_sandbox_escapes(
+        &self,
+        session_id: &SessionId,
+        answers: &[QuestionAnswer],
+    ) -> Result<(), ApiSessionError> {
+        for answer in answers {
+            let (Some(request), Some(scope)) = (
+                SandboxEscapeRequest::from_question(&answer.question),
+                SandboxEscapeScope::from_answer(&answer.answer),
+            ) else {
+                continue;
+            };
+            self.services
+                .db()
+                .sandbox_escapes()
+                .approve_sandbox_escape(session_id, &request.command, scope)
+                .await
+                .map_err(|error| ApiSessionError::Operation(error.to_string()))?;
+        }
 
         Ok(())
     }

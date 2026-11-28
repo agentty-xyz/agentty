@@ -43,6 +43,9 @@ pub(crate) const NATIVE_ENFORCEMENT: Enforcement = Enforcement::FileSystemAndNet
 /// Environment variable naming the granted temporary directory.
 const TEMPORARY_DIRECTORY_VARIABLE: &str = "TMPDIR";
 
+/// Largest `outside_sandbox_reason` a `bash` call accepts, in bytes.
+pub(crate) const MAX_OUTSIDE_SANDBOX_REASON_BYTES: usize = 1000;
+
 /// Most entries one configuration accepts in each path list and in its
 /// excluded commands.
 const MAX_PATH_GRANTS: usize = 64;
@@ -592,6 +595,60 @@ impl BashConfig {
         Ok(self)
     }
 
+    /// Lets the model ask to run any `bash` command outside the sandbox, as
+    /// Claude Code's `dangerouslyDisableSandbox` does, by adding an
+    /// `outside_sandbox_reason` that explains why to the call. Each such
+    /// call is marked [`crate::tool::ToolEffects::ExecutesUnsandboxed`],
+    /// carries the reason in [`crate::approval::ApprovalRequest::reason`],
+    /// and carries in [`crate::approval::ApprovalRequest::command`] the
+    /// exact argument vector it runs with: the configured Bash executable,
+    /// `--noprofile`, `--norc`, `-c`, and the command. It runs outside the
+    /// sandbox, with the harness process's own access, only once the host's
+    /// [`crate::approval::ApprovalHandler`] explicitly approves it with
+    /// [`crate::approval::Decision::AllowUnsandboxed`]. Without an approval
+    /// handler, or with a plain [`crate::approval::Decision::Allow`] or
+    /// [`crate::approval::Decision::AllowWith`], it runs inside the sandbox.
+    /// A command that also qualifies as a [`Self::with_excluded_command`]
+    /// program still runs as that program's exact words, without a shell,
+    /// and its reason travels with it.
+    ///
+    /// Granting it trusts each approval completely: an approved command is
+    /// arbitrary shell source with the user's full access, able to read
+    /// every credential the sandbox hides, write anywhere, reach the
+    /// network, and leave programs behind that run later. The shell expands
+    /// globs and variables against a workspace that sandboxed commands can
+    /// write, and the commands it runs follow configuration they find
+    /// there, such as a `Makefile`, `package.json` scripts, or
+    /// `.cargo/config.toml`, which the approval does not show. The reason
+    /// is model-written text, which a prompt injection can make persuasive,
+    /// so it never vouches for the command. An approval must show the exact
+    /// command, warn that it runs outside the sandbox, and present the
+    /// reason as the model's claim, escaped for display; grant this only
+    /// when a person decides each approval.
+    ///
+    /// The shell runs in the workspace with the minimal host-controlled
+    /// environment of excluded commands: a `PATH` of the existing absolute
+    /// directories outside the places commands can write, `HOME`, `USER`,
+    /// `LOGNAME`, `LANG`, `LC_*`, and `TERM` from the harness process, and
+    /// the values [`Self::with_excluded_environment`] passes; never the
+    /// values [`Self::with_environment`] grants or the temporary directory,
+    /// so its result reports no pipeline stages. The harness refuses the
+    /// turn when the Bash executable, or one of those values, lies inside
+    /// the workspace, the temporary directory, a writable root, or a host
+    /// cache. Its record names the unsandboxed executor. The grant applies
+    /// only to a configuration whose executor enforces isolation, and only
+    /// then does the model-facing `bash` tool advertise
+    /// `outside_sandbox_reason`; the grant is recorded in the policy
+    /// snapshot.
+    #[must_use]
+    pub fn with_unsandboxed_requests(mut self) -> Self {
+        self.snapshot
+            .capabilities
+            .insert(Capability::UnsandboxedRequests);
+
+        self
+    }
+
     /// Grants read access to the platform's system directories, which Bash,
     /// Git, and developer toolchains need to start: on macOS `/bin`, `/sbin`,
     /// `/usr`, `/System`, `/Library/Apple`, `/Library/Developer`, the
@@ -697,11 +754,12 @@ impl BashConfig {
 
     /// Passes one environment value to the commands
     /// [`Self::with_excluded_command`] runs outside the sandbox, such as a
-    /// `GH_TOKEN` for an excluded `gh`. Excluded commands get none of the
-    /// values [`Self::with_environment`] grants: only these, a sanitized
-    /// `PATH`, and `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`, and `TERM`
-    /// from the harness process. The policy revision identifies the value;
-    /// snapshots retain only its name.
+    /// `GH_TOKEN` for an excluded `gh`, and to the shell of commands
+    /// [`Self::with_unsandboxed_requests`] lets the model run there. They
+    /// get none of the values [`Self::with_environment`] grants: only these,
+    /// a sanitized `PATH`, and `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`,
+    /// and `TERM` from the harness process. The policy revision identifies the
+    /// value; snapshots retain only its name.
     ///
     /// # Errors
     /// Rejects empty, duplicate, NUL-containing, or invalid variable names,
@@ -956,6 +1014,8 @@ pub(crate) enum Capability {
     Network,
     /// [`BashConfig::with_system_reads`].
     SystemReads,
+    /// [`BashConfig::with_unsandboxed_requests`].
+    UnsandboxedRequests,
 }
 
 /// Resolved identities of the host caches a configuration grants, in grant
@@ -1017,12 +1077,15 @@ fn is_native_executor(identity: &str) -> bool {
     identity == NATIVE_EXECUTOR
 }
 
-/// Validated shell source. Working directory, executable, grants, deadline,
+/// Validated shell source and the model's optional request to run it
+/// outside the sandbox. Working directory, executable, grants, deadline,
 /// and output budget are selected exclusively by the host.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "RawArguments")]
 pub struct BashArguments {
     command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outside_sandbox_reason: Option<String>,
 }
 
 impl BashArguments {
@@ -1035,12 +1098,25 @@ impl BashArguments {
             return Err(BashError::InvalidArguments);
         }
 
-        Ok(Self { command })
+        Ok(Self {
+            command,
+            outside_sandbox_reason: None,
+        })
     }
 
     /// Returns the validated shell source. Do not include it in telemetry.
     pub fn command(&self) -> &str {
         &self.command
+    }
+
+    /// Returns the model's `outside_sandbox_reason`: why it asks to run the
+    /// command outside the sandbox, as nonblank, NUL-free text of at most
+    /// 1000 bytes. It is accepted on every call but honoured only under
+    /// [`BashConfig::with_unsandboxed_requests`] with an executor that
+    /// enforces isolation. It is model-written and untrusted: escape it for
+    /// display, and do not include it in telemetry.
+    pub fn outside_sandbox_reason(&self) -> Option<&str> {
+        self.outside_sandbox_reason.as_deref()
     }
 }
 
@@ -1054,11 +1130,15 @@ impl fmt::Debug for BashArguments {
 
 /// Wire form of [`BashArguments`]. A `timeout` or `timeout_ms`, which
 /// models trained on other harnesses send, is accepted and ignored: the
-/// host alone selects the deadline, and `timeout` names no unit.
+/// host alone selects the deadline, and `timeout` names no unit. An
+/// `outside_sandbox_reason` is always accepted and validated, and honoured
+/// only where the configuration grants it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawArguments {
     command: String,
+    #[serde(default)]
+    outside_sandbox_reason: Option<String>,
     #[serde(default, rename = "timeout")]
     _timeout: Option<IgnoredAny>,
     #[serde(default, rename = "timeout_ms")]
@@ -1069,7 +1149,21 @@ impl TryFrom<RawArguments> for BashArguments {
     type Error = BashError;
 
     fn try_from(value: RawArguments) -> Result<Self, Self::Error> {
-        Self::new(value.command)
+        let mut arguments = Self::new(value.command)?;
+        if value
+            .outside_sandbox_reason
+            .as_deref()
+            .is_some_and(|reason| {
+                reason.trim().is_empty()
+                    || reason.len() > MAX_OUTSIDE_SANDBOX_REASON_BYTES
+                    || reason.contains('\0')
+            })
+        {
+            return Err(BashError::InvalidArguments);
+        }
+        arguments.outside_sandbox_reason = value.outside_sandbox_reason;
+
+        Ok(arguments)
     }
 }
 

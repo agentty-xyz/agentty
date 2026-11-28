@@ -877,6 +877,8 @@ impl SessionWorkerRebaseAssistClient {
             reasoning_level,
             request_kind: AgentRequestKind::UtilityPrompt,
             response_style: ag_contracts::ResponseStyle::default(),
+            // Assist turns end without questions the user could approve with.
+            sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
             host_caches: SessionTaskService::load_host_cache_sharing(&self.db, &self.session_id)
                 .await,
             speed_mode,

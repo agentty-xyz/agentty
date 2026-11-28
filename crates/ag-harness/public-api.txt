@@ -21,6 +21,7 @@ pub ag_harness::approval::ApprovalRequest::arguments: serde_json::value::Value
 pub ag_harness::approval::ApprovalRequest::call_id: alloc::string::String
 pub ag_harness::approval::ApprovalRequest::command: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ag_harness::approval::ApprovalRequest::effects: ag_harness::tool::ToolEffects
+pub ag_harness::approval::ApprovalRequest::reason: core::option::Option<alloc::string::String>
 pub ag_harness::approval::ApprovalRequest::run: core::option::Option<ag_harness::event::RunId>
 pub ag_harness::approval::ApprovalRequest::session: core::option::Option<ag_harness::event::SessionId>
 pub ag_harness::approval::ApprovalRequest::tool: alloc::string::String
@@ -190,6 +191,7 @@ pub struct ag_harness::bash::BashArguments
 impl ag_harness::bash::BashArguments
 pub fn ag_harness::bash::BashArguments::command(&self) -> &str
 pub fn ag_harness::bash::BashArguments::new(alloc::string::String) -> core::result::Result<Self, ag_harness::bash::BashError>
+pub fn ag_harness::bash::BashArguments::outside_sandbox_reason(&self) -> core::option::Option<&str>
 impl core::clone::Clone for ag_harness::bash::BashArguments
 pub fn ag_harness::bash::BashArguments::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::bash::BashArguments
@@ -223,6 +225,7 @@ pub fn ag_harness::bash::BashConfig::with_read(self, std::path::PathBuf) -> core
 pub fn ag_harness::bash::BashConfig::with_system_reads(self) -> Self
 pub fn ag_harness::bash::BashConfig::with_temporary_directory(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
 pub fn ag_harness::bash::BashConfig::with_unix_socket(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
+pub fn ag_harness::bash::BashConfig::with_unsandboxed_requests(self) -> Self
 pub fn ag_harness::bash::BashConfig::with_writable_root(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
 pub fn ag_harness::bash::BashConfig::with_write(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
 impl core::clone::Clone for ag_harness::bash::BashConfig
@@ -2937,6 +2940,7 @@ pub fn ag_harness::tool::ToolHandler::call_effects(&self, &serde_json::value::Va
 pub fn ag_harness::tool::ToolHandler::definition(&self) -> ag_harness::tool::ToolDefinition
 pub fn ag_harness::tool::ToolHandler::effects(&self) -> ag_harness::tool::ToolEffects
 pub fn ag_harness::tool::ToolHandler::unsandboxed_command(&self, &serde_json::value::Value) -> core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub fn ag_harness::tool::ToolHandler::unsandboxed_reason(&self, &serde_json::value::Value) -> core::option::Option<alloc::string::String>
 pub mod ag_harness::transcript
 #[non_exhaustive] pub enum ag_harness::transcript::TranscriptInput
 pub ag_harness::transcript::TranscriptInput::Image
@@ -3971,6 +3975,7 @@ pub ag_harness::ApprovalRequest::arguments: serde_json::value::Value
 pub ag_harness::ApprovalRequest::call_id: alloc::string::String
 pub ag_harness::ApprovalRequest::command: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ag_harness::ApprovalRequest::effects: ag_harness::tool::ToolEffects
+pub ag_harness::ApprovalRequest::reason: core::option::Option<alloc::string::String>
 pub ag_harness::ApprovalRequest::run: core::option::Option<ag_harness::event::RunId>
 pub ag_harness::ApprovalRequest::session: core::option::Option<ag_harness::event::SessionId>
 pub ag_harness::ApprovalRequest::tool: alloc::string::String
@@ -4089,6 +4094,8 @@ impl<'de> serde_core::de::Deserialize<'de> for ag_harness::GenerationParams
 pub fn ag_harness::GenerationParams::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 pub struct ag_harness::Harness
 impl ag_harness::Harness
+pub fn ag_harness::Harness::approval(self, alloc::rcs::arc::Arc<dyn ag_harness::approval::ApprovalHandler>) -> Self
+pub fn ag_harness::Harness::approval_timeout(self, core::time::Duration) -> Self
 pub fn ag_harness::Harness::builder() -> ag_harness::HarnessBuilder
 pub fn ag_harness::Harness::context_estimator(self, impl ag_harness::model::ContextEstimator + 'static) -> Self
 pub fn ag_harness::Harness::context_policy(self, ag_harness::model::ContextPolicy) -> Self
@@ -4632,3 +4639,4 @@ pub fn ag_harness::ToolHandler::call_effects(&self, &serde_json::value::Value) -
 pub fn ag_harness::ToolHandler::definition(&self) -> ag_harness::tool::ToolDefinition
 pub fn ag_harness::ToolHandler::effects(&self) -> ag_harness::tool::ToolEffects
 pub fn ag_harness::ToolHandler::unsandboxed_command(&self, &serde_json::value::Value) -> core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub fn ag_harness::ToolHandler::unsandboxed_reason(&self, &serde_json::value::Value) -> core::option::Option<alloc::string::String>

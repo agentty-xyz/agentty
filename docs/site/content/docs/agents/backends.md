@@ -322,9 +322,19 @@ a key or sign-in is never chosen as the default.
   disk but write only the session worktree's files and the session's own temporary
   directory. Credential stores such as `~/.ssh`, `~/.aws`, `~/.config/gh`, the
   keychains, and browser profiles stay hidden, and so do Agentty's database, pasted
-  images, harness history, stored API keys, and ChatGPT sign-in. Agentty never reruns a
-  blocked command outside the sandbox; it shows a `[Sandbox]` hint when a command may
-  have been blocked.
+  images, harness history, stored API keys, and ChatGPT sign-in. Agentty shows a
+  `[Sandbox]` hint when a command may have been blocked, and never reruns one outside
+  the sandbox on its own.
+- <a id="backends-harness-outside-sandbox"></a> When a command needs to run outside the
+  sandbox, such as one that uses the Podman machine, the agent asks with a reason. At
+  the end of the turn the session asks **Run outside the sandbox?** as a question,
+  showing the exact command and the reason. Choose **Run it outside the sandbox** to
+  allow it once in the next turn, **Always run this command outside the sandbox in this
+  session** to allow that exact command for the rest of the session, or **Keep it in the
+  sandbox**. An allowed command runs with your full access and a minimal environment,
+  without the session's temporary directory. Agentty shows only commands of printable
+  ASCII characters, so what you approve is exactly what runs. Questions from graph nodes
+  and task agents never offer this.
 - Commands keep network access, including to services listening on `localhost` such as
   local databases or a Docker TCP socket, but cannot reach Unix sockets: not Docker's,
   and not the SSH agent's, so Git over SSH with agent keys fails inside a session.

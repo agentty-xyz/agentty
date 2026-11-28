@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use ag_contracts::{
     AgentDefinitionPrompt, AgentError, AgentRequestKind, CommandScope, HostCacheSharing,
-    MockAgentChannel, PermissionMode, ReasoningLevel, ResponseStyle, SessionCommandRequest,
-    SpeedMode, TurnContinuation, TurnRequest,
+    MockAgentChannel, PermissionMode, ReasoningLevel, ResponseStyle, SandboxEscapes,
+    SessionCommandRequest, SpeedMode, TurnContinuation, TurnRequest,
 };
 use ag_worker::test_support::MockAppServerClient;
 use ag_worker::{RuntimeConfig, SessionRunClient};
@@ -249,6 +249,7 @@ fn unexpected_turn_request() -> TurnRequest {
         reasoning_level: ReasoningLevel::default(),
         request_kind: AgentRequestKind::SessionStart,
         response_style: ResponseStyle::default(),
+        sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::default(),
         task_milestone: None,

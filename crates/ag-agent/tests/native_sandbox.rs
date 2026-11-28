@@ -22,8 +22,9 @@ use ag_agent::{
 };
 use ag_contracts::{
     AgentDefinitionPrompt, AgentRequestKind, CommandScope, ContextCompaction, ExecutionPolicy,
-    HostCacheSharing, PermissionMode, ReasoningLevel, ResponseStyle, SessionCommandRequest,
-    SpeedMode, TurnContinuation, TurnEvent, TurnNotice, TurnRequest,
+    HostCacheSharing, PermissionMode, ReasoningLevel, ResponseStyle, SandboxEscapeRequest,
+    SandboxEscapes, SessionCommandRequest, SpeedMode, TurnContinuation, TurnEvent, TurnNotice,
+    TurnRequest,
 };
 use ag_git::{
     CommitHookRunner, GitClient as _, GitError, GitFuture, HookOutput, PRE_COMMIT_HOOK_COMMAND,
@@ -44,8 +45,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 /// The tests this harness runs.
-const TEST_NAMES: [&str; 3] = [
+const TEST_NAMES: [&str; 4] = [
     "commit_hooks_update_a_throwaway_index_but_not_git_metadata",
+    "session_commands_leave_the_sandbox_once_the_user_approves",
     "session_commands_write_a_linked_worktree_but_not_its_git_metadata",
     "session_gets_verified_copies_and_cannot_reach_the_cache",
 ];
@@ -205,6 +207,9 @@ async fn run(selected: &[&str]) -> TestResult {
         let outcome = match *name {
             "commit_hooks_update_a_throwaway_index_but_not_git_metadata" => {
                 commit_hooks_update_a_throwaway_index_but_not_git_metadata().await
+            }
+            "session_commands_leave_the_sandbox_once_the_user_approves" => {
+                session_commands_leave_the_sandbox_once_the_user_approves().await
             }
             "session_gets_verified_copies_and_cannot_reach_the_cache" => {
                 session_gets_verified_copies_and_cannot_reach_the_cache().await
@@ -375,6 +380,114 @@ impl CommitHookRunner for SandboxedHooks {
     }
 }
 
+/// Runs a session turn whose model asks to run a command that writes
+/// outside the worktree outside the sandbox: it is refused and asked as a
+/// question. The next turn, whose user approved that exact command, runs it
+/// outside the sandbox.
+async fn session_commands_leave_the_sandbox_once_the_user_approves() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let server = MockServer::start().await;
+    let command = format!("touch '{}' && echo escaped", fixture.escape().display());
+    let reason = "the file lives outside the worktree";
+    // The second turn replays the first, so only its own call decides.
+    respond_when(
+        &server,
+        |body| body.contains(r#""tool_call_id":"call-ask""#) && !body.contains("Run it outside"),
+        answer("Asked"),
+        1,
+    )
+    .await;
+    respond(
+        &server,
+        r#""tool_call_id":"call-run""#,
+        answer("Escaped"),
+        1,
+    )
+    .await;
+    respond(
+        &server,
+        "Ask to escape",
+        escape_call(&command, reason, "call-ask"),
+        3,
+    )
+    .await;
+    respond(
+        &server,
+        "Run it outside",
+        escape_call(&command, reason, "call-run"),
+        2,
+    )
+    .await;
+    let config = fixture.config(&server, BTreeMap::new());
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let request = |prompt: &str, approved: &[&str]| TurnRequest {
+        sandbox_escapes: SandboxEscapes::Ask {
+            approved: approved.iter().map(ToString::to_string).collect(),
+        },
+        ..turn_request(&fixture.worktree, None, prompt)
+    };
+
+    // Act
+    let (events_tx, _events_rx) = mpsc::unbounded_channel();
+    let asked = channel
+        .run_turn(
+            "session-escape".to_string(),
+            request("Ask to escape", &[]),
+            events_tx,
+        )
+        .await?;
+    let escaped_before_approval = fixture.escape().exists();
+    let (events_tx, _events_rx) = mpsc::unbounded_channel();
+    let ran = channel
+        .run_turn(
+            "session-escape".to_string(),
+            request("Run it outside", &[&command]),
+            events_tx,
+        )
+        .await?;
+
+    // Assert
+    let question = SandboxEscapeRequest::new(&command, reason)
+        .ok_or("displayable command")?
+        .question();
+    assert_eq!(asked.assistant_message.answer, "Asked");
+    assert_eq!(asked.assistant_message.questions, [question]);
+    assert!(!escaped_before_approval);
+    assert_eq!(ran.assistant_message.answer, "Escaped");
+    assert_eq!(ran.assistant_message.questions, []);
+    assert!(fixture.escape().exists());
+    let bodies = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect::<Vec<_>>();
+    assert!(
+        bodies
+            .first()
+            .is_some_and(|body| body.contains("outside_sandbox_reason")),
+        "a turn with sandbox escapes must offer them"
+    );
+    let result_of = |id: &str| {
+        bodies
+            .iter()
+            .find(|body| body.contains(&format!(r#""tool_call_id":"{id}""#)))
+            .cloned()
+            .ok_or("bash result should reach the model")
+    };
+    let refused = result_of("call-ask")?;
+    assert!(refused.contains("needs the user's approval"), "{refused}");
+    let escaped = result_of("call-run")?;
+    assert!(
+        escaped.contains(r#"\"stdout\":\"escaped\\n\""#),
+        "{escaped}"
+    );
+
+    Ok(())
+}
+
 /// Runs a scripted session turn whose one command writes a file in a linked
 /// worktree, uses its temporary directory, and tries to commit, to write
 /// outside the worktree, and to read the harness history.
@@ -429,6 +542,12 @@ async fn session_commands_write_a_linked_worktree_but_not_its_git_metadata() -> 
     assert!(
         bodies.first().is_some_and(|body| body.contains(&sandboxed)),
         "the bash tool must state the filesystem sandbox"
+    );
+    assert!(
+        bodies
+            .first()
+            .is_some_and(|body| !body.contains("outside_sandbox_reason")),
+        "a turn without sandbox escapes must not offer them"
     );
     let bash_result = bodies
         .iter()
@@ -1059,6 +1178,7 @@ fn turn_request(folder: &Path, main_checkout: Option<&Path>, prompt: &str) -> Tu
         reasoning_level: ReasoningLevel::Low,
         request_kind: AgentRequestKind::SessionStart,
         response_style: ResponseStyle::Concise,
+        sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
         task_milestone: None,
@@ -1077,6 +1197,20 @@ fn answer(text: &str) -> ResponseTemplate {
 
 /// Returns one `bash` tool call `id` running `command`.
 fn bash_call(command: &str, id: &str) -> ResponseTemplate {
+    tool_call(&json!({"command": command}), id)
+}
+
+/// Returns one `bash` tool call `id` asking to run `command` outside the
+/// sandbox for `reason`.
+fn escape_call(command: &str, reason: &str, id: &str) -> ResponseTemplate {
+    tool_call(
+        &json!({"command": command, "outside_sandbox_reason": reason}),
+        id,
+    )
+}
+
+/// Returns one `bash` tool call `id` with `arguments`.
+fn tool_call(arguments: &serde_json::Value, id: &str) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({
         "choices": [{
             "finish_reason": "tool_calls",
@@ -1087,7 +1221,7 @@ fn bash_call(command: &str, id: &str) -> ResponseTemplate {
                     "type": "function",
                     "function": {
                         "name": "bash",
-                        "arguments": json!({"command": command}).to_string()
+                        "arguments": arguments.to_string()
                     }
                 }]
             }

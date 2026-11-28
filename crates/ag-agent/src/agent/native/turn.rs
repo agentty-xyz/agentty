@@ -124,11 +124,19 @@ pub(crate) async fn run_one_shot(
     let (sandbox, _temporary_directory) = config
         .utility_sandbox(&request.folder, &environment)
         .await?;
-    let options = RunOptions::new(profile, request.permission_mode, &environment, &sandbox)?;
+    // Utility runs have no question to ask the user through.
+    let options = RunOptions::new(
+        profile,
+        request.permission_mode,
+        &environment,
+        &sandbox,
+        false,
+    )?;
     let running_context_window = config::running_context_window(&selection, &environment).await?;
     let activity_tx = request.activity_tx.clone();
     let harness = selection.harness(
         &HarnessContext {
+            approval: None,
             compacts: false,
             environment: &environment,
             reasoning_level: request.reasoning_level,

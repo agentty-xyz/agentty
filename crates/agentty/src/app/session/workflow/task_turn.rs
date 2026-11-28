@@ -3,7 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
-    AgentDefinitionPrompt, AgentRequestKind, LiveTranscript, TurnContinuation, TurnRequest,
+    AgentDefinitionPrompt, AgentRequestKind, LiveTranscript, SandboxEscapes, TurnContinuation,
+    TurnRequest,
 };
 use ag_session::{SubmitAgentTaskRequest, TaskAgentRole};
 use ag_worker::RunClient;
@@ -281,6 +282,8 @@ async fn prepare(
             AgentRequestKind::SessionResume
         },
         response_style: turn::load_session_response_style(&context.db, &context.session_id).await,
+        // Task agents have no question through which the user could approve.
+        sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id)
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,

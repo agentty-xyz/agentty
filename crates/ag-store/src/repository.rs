@@ -67,6 +67,12 @@ impl AppRepositories {
         Arc::clone(&self.repositories.run)
     }
 
+    /// Returns the commands each session's user approved to run outside the
+    /// sandbox.
+    pub fn sandbox_escapes(&self) -> &dyn crate::SandboxEscapeRepository {
+        self.repositories.sandbox_escape.as_ref()
+    }
+
     /// Returns the session repository.
     pub fn sessions(&self) -> &dyn session::SessionRepository {
         self.repositories.session.as_ref()
@@ -133,6 +139,9 @@ impl AppRepositories {
                     pool.clone(),
                     Arc::clone(&timestamp_source),
                 )),
+                sandbox_escape: Arc::new(
+                    crate::sandbox_escape::SqliteSandboxEscapeRepository::new(pool.clone()),
+                ),
                 session: Arc::new(session::SqliteSessionRepository::new(
                     pool.clone(),
                     Arc::clone(&timestamp_source),
@@ -171,6 +180,7 @@ struct RepositorySet {
     remote_device: Arc<dyn remote_device::RemoteDeviceRepository>,
     review: Arc<dyn review::ReviewRepository>,
     run: Arc<dyn ag_worker::RunRepository>,
+    sandbox_escape: Arc<dyn crate::SandboxEscapeRepository>,
     session: Arc<dyn session::SessionRepository>,
     session_document: Arc<dyn crate::SessionDocumentRepository>,
     setting: Arc<dyn setting::SettingRepository>,

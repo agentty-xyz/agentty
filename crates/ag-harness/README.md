@@ -281,8 +281,10 @@ impl ApprovalHandler for AskTheUser {
 
 // A `bash` call of a program `BashConfig::with_excluded_command` excludes is
 // marked `ToolEffects::ExecutesUnsandboxed` and carries its exact argument
-// vector in `request.command`. Only `Decision::AllowUnsandboxed` runs it
-// outside the sandbox; `Allow` and `AllowWith` keep it inside.
+// vector in `request.command`. Under `BashConfig::with_unsandboxed_requests`, so
+// is any `bash` call with an `outside_sandbox_reason`, whose reason arrives in
+// `request.reason`. Only `Decision::AllowUnsandboxed` runs either outside the
+// sandbox; `Allow` and `AllowWith` keep it inside.
 
 fn approved_harness(
     model: Arc<dyn Model>,
@@ -307,6 +309,8 @@ fn approved_harness(
 - A handler that does not decide within `approval_timeout` (five minutes by default)
   fails the run with `ErrorKind::ApprovalTimeout`; the call never runs and the session
   is released for its next turn. Cancelling the run drops the pending decision.
+- A harness built another way, such as with `Harness::from_registry`, takes the same
+  settings through `Harness::approval` and `Harness::approval_timeout`.
 
 ## Turns
 
@@ -660,7 +664,8 @@ too:
 | `with_host_cache_file`      | Reads and writes the contents of one host cache file, such as Cargo's `.package-cache` lock                                                                                    |
 | `with_unix_socket`          | Allows connecting to one Unix-domain socket, such as `ssh-agent`'s, pinned when configured; macOS only, Linux warns                                                            |
 | `with_excluded_command`     | Runs explicitly approved plain commands of one pinned program outside the sandbox, without a shell                                                                             |
-| `with_excluded_environment` | Passes one environment value to excluded commands only                                                                                                                         |
+| `with_unsandboxed_requests` | Lets the model ask, with an `outside_sandbox_reason`, to run any command outside the sandbox once explicitly approved                                                          |
+| `with_excluded_environment` | Passes one environment value to excluded and requested commands only                                                                                                           |
 | `with_environment`          | Passes one environment value                                                                                                                                                   |
 | `with_host_information`     | Exposes host details such as `uname`; required                                                                                                                                 |
 
@@ -721,10 +726,23 @@ Coding sessions follow the sandboxes of Claude Code and Codex:
   fully: it runs whatever its arguments name and follows configuration in the workspace,
   such as a `compose.yaml` or `.cargo/config.toml`, which the approval does not show.
   The model-facing `bash` description names excluded programs.
+- `with_unsandboxed_requests` lets the model ask to run any `bash` command outside the
+  sandbox, as Claude Code's `dangerouslyDisableSandbox` does, by adding an
+  `outside_sandbox_reason` (nonblank, at most 1000 bytes) that the `bash` schema then
+  offers. The call is marked `ToolEffects::ExecutesUnsandboxed`,
+  `ApprovalRequest::reason` carries the reason, and `ApprovalRequest::command` shows
+  `[<bash>, "--noprofile", "--norc", "-c", <command>]`. Only
+  `Decision::AllowUnsandboxed` runs it outside, through the shell, with the same minimal
+  environment as excluded programs and no temporary directory; the Bash executable must
+  lie outside every writable place. Each approval trusts arbitrary shell source with the
+  user's full access, and the reason is the model's untrusted claim: show the exact
+  command and escape the reason. It applies only to executors that enforce isolation.
 - A sandboxed command that fails with an operating-system denial on stderr, such as
   `Operation not permitted`, gets a hedged `sandbox` note in its result, and its
   `ToolCallItem` sets `likely_sandbox_denial`. The guess is advisory and the command's
   own output can trigger it: never rerun a command outside the sandbox automatically.
+  Under `with_unsandboxed_requests` the note also tells the model it may ask to rerun
+  the command with an `outside_sandbox_reason`.
 - Host executors receive hidden paths only by declaring
   `BashExecutor::supports_hidden_paths`.
 

@@ -202,6 +202,82 @@ fn accepts_and_ignores_the_timeouts_models_send() {
 }
 
 #[test]
+fn an_outside_sandbox_reason_is_bounded_and_kept_without_debug_content() {
+    // Arrange
+    let reasoned = json!({"command": "true", "outside_sandbox_reason": "secret-reason"});
+    let longest = json!({"command": "true", "outside_sandbox_reason": "x".repeat(1000)});
+
+    // Act
+    let call =
+        ToolCall::from_json("call".into(), "bash", &reasoned.to_string(), None).expect("call");
+    let arguments: BashArguments = serde_json::from_value(reasoned.clone()).expect("arguments");
+    let longest: BashArguments = serde_json::from_value(longest).expect("longest reason");
+
+    // Assert
+    assert!(matches!(
+        call.arguments(),
+        ToolCallArguments::Bash(decoded) if *decoded == arguments
+    ));
+    assert_eq!(arguments.outside_sandbox_reason(), Some("secret-reason"));
+    assert!(!format!("{arguments:?}").contains("secret-reason"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&call.arguments_json().expect("arguments"))
+            .expect("JSON"),
+        reasoned
+    );
+    assert_eq!(longest.outside_sandbox_reason().map(str::len), Some(1000));
+    assert_eq!(
+        BashArguments::new("true".into())
+            .expect("arguments")
+            .outside_sandbox_reason(),
+        None
+    );
+    for invalid in [
+        json!(""),
+        json!(" \n"),
+        json!("a\0b"),
+        json!("x".repeat(1001)),
+        json!(1),
+    ] {
+        let arguments = json!({"command": "true", "outside_sandbox_reason": invalid});
+        assert!(
+            serde_json::from_value::<BashArguments>(arguments.clone()).is_err(),
+            "{arguments}"
+        );
+        assert!(
+            ToolCall::from_json("call".into(), "bash", &arguments.to_string(), None)
+                .expect("kept as malformed")
+                .malformed_arguments()
+                .is_some(),
+            "{arguments}"
+        );
+    }
+}
+
+#[test]
+fn unsandboxed_requests_are_recorded_only_when_granted() {
+    // Arrange
+    let valid = configuration().with_host_information();
+
+    // Act
+    let granted = valid.clone().with_unsandboxed_requests();
+
+    // Assert
+    // Policies without the grant keep their recorded fingerprints.
+    assert!(valid.fingerprint().get("capabilities").is_none());
+    assert!(!valid.snapshot.grants(Capability::UnsandboxedRequests));
+    assert_eq!(
+        granted.fingerprint()["capabilities"],
+        json!(["unsandboxed_requests"])
+    );
+    assert_ne!(granted.fingerprint(), valid.fingerprint());
+    let decoded: BashPolicySnapshot =
+        serde_json::from_value(granted.fingerprint()).expect("snapshot");
+    assert_eq!(decoded, granted.snapshot);
+    assert_ne!(granted, valid);
+}
+
+#[test]
 fn default_denial_and_recorded_permission_serialization_remain_stable() {
     // Arrange
     let permissions = BuiltinPermissions::default();

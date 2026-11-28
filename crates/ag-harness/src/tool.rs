@@ -14,7 +14,9 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Number, Value, json};
 use thiserror::Error;
 
-use crate::bash::{BashArguments, BashConfig, Enforcement};
+use crate::bash::{
+    BashArguments, BashConfig, Capability, Enforcement, MAX_OUTSIDE_SANDBOX_REASON_BYTES,
+};
 pub use crate::file_system::{FileSystem, LocalFileSystem};
 pub use crate::read::{ReadError, ReadOutput};
 pub use crate::tool_handler::{
@@ -49,6 +51,16 @@ const BASH_EXCLUDED_SUFFIX: &str = "A command that starts with one of them and c
                                     operators, runs without a shell outside the sandbox with the \
                                     host's full access once the user explicitly approves it; \
                                     otherwise it runs inside the sandbox.";
+/// `bash` clause offering `outside_sandbox_reason` where the configuration
+/// honours the model's requests to run commands outside the sandbox.
+const BASH_UNSANDBOXED_REQUESTS: &str =
+    "If the sandbox blocks a command that genuinely needs to run outside it, call `bash` again \
+     with the same command and `outside_sandbox_reason` explaining why. The host asks the user, \
+     and the command runs outside the sandbox, with the user's full access, only if they approve. \
+     Omit `outside_sandbox_reason` for commands that work inside the sandbox.";
+/// Schema description of the `bash` `outside_sandbox_reason` argument.
+const BASH_REASON_PARAMETER: &str =
+    "Why this command must run outside the sandbox, shown to the user who decides whether it may.";
 /// `bash` limits that hold for every executor.
 const BASH_LIMITS: &str = "Output and duration are bounded; long output keeps each stream's start \
                            and end. Applied writes are not rolled back.";
@@ -203,21 +215,38 @@ impl ToolDefinition {
     /// Defines shell source as [`Self::bash`] does for `configuration`'s
     /// enforcement, also naming the programs whose simple commands run
     /// outside the sandbox once approved, so the description never
-    /// presents them as sandboxed.
+    /// presents them as sandboxed, and offering `outside_sandbox_reason`
+    /// when the configuration honours the model's requests to leave it.
     pub(crate) fn bash_for(configuration: &BashConfig) -> Self {
         let mut definition = Self::bash(configuration.enforcement());
+        if configuration.enforcement() == Enforcement::None {
+            return definition;
+        }
         let programs = configuration
             .snapshot
             .excluded_commands
             .keys()
             .map(|program| format!("`{program}`"))
             .collect::<Vec<_>>();
-        if configuration.enforcement() != Enforcement::None && !programs.is_empty() {
+        if !programs.is_empty() {
             definition.description = format!(
                 "{} {BASH_EXCLUDED_PREFIX} {}. {BASH_EXCLUDED_SUFFIX}",
                 definition.description,
                 programs.join(", ")
             );
+        }
+        if configuration
+            .snapshot
+            .grants(Capability::UnsandboxedRequests)
+        {
+            definition.description =
+                format!("{} {BASH_UNSANDBOXED_REQUESTS}", definition.description);
+            definition.parameters["properties"]["outside_sandbox_reason"] = json!({
+                "type": "string",
+                "minLength": 1,
+                "maxLength": MAX_OUTSIDE_SANDBOX_REASON_BYTES,
+                "description": BASH_REASON_PARAMETER
+            });
         }
 
         definition

@@ -1666,6 +1666,35 @@ impl Harness {
         self
     }
 
+    /// Asks `handler` before every call to a tool that changes state, like
+    /// [`HarnessBuilder::approval`], for a harness built another way, such
+    /// as [`Self::from_registry`], replacing any earlier handler. It applies
+    /// to turns started after this call, and the handler has
+    /// [`Self::approval_timeout`] to decide each call.
+    #[must_use]
+    pub fn approval(mut self, handler: Arc<dyn ApprovalHandler>) -> Self {
+        let config = self.config_mut();
+        config.approval = Some(Approval::new(handler, config.approval_timeout));
+
+        self
+    }
+
+    /// Sets how long the [`Self::approval`] handler may take to decide one
+    /// call, like [`HarnessBuilder::approval_timeout`], five minutes unless
+    /// the builder set another. It applies to the current handler and to
+    /// one set later, for turns started after this call.
+    #[must_use]
+    pub fn approval_timeout(mut self, timeout: Duration) -> Self {
+        let config = self.config_mut();
+        config.approval_timeout = timeout;
+        config.approval = config
+            .approval
+            .take()
+            .map(|approval| approval.with_timeout(timeout));
+
+        self
+    }
+
     /// Chooses how `bash` commands of native configurations run, like
     /// [`HarnessBuilder::sandbox`], for a harness built another way, such as
     /// [`Self::from_registry`]. The choice applies to turns started after
@@ -2865,6 +2894,7 @@ impl HarnessBuilder {
         config.approval = self
             .approval
             .map(|handler| Approval::new(handler, self.approval_timeout));
+        config.approval_timeout = self.approval_timeout;
         config.context_policy = self.context_policy;
         config.context_summaries = self.context_summaries;
         config.instruction_files = self.instruction_files;
@@ -3015,6 +3045,8 @@ struct HarnessConfig {
     /// Handler that decides every call to a tool that changes state, with
     /// the time it has to decide; `None` runs every offered tool.
     approval: Option<Approval>,
+    /// Time a handler [`Harness::approval`] sets later has to decide.
+    approval_timeout: Duration,
     /// Ledger that reserves every model request; a run's own ledger
     /// replaces it in that run's copy of the configuration.
     budget: Arc<dyn BudgetLedger>,
@@ -3078,6 +3110,7 @@ impl HarnessConfig {
     fn new(model: Arc<dyn Model>, context_budget: ContextBudget) -> Self {
         Self {
             approval: None,
+            approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             budget: Arc::new(Unlimited),
             catalog: None,
             concurrency: None,
