@@ -468,6 +468,7 @@ dependencies = [
  "hex",
  "ignore",
  "image",
+ "libc",
  "mockall",
  "opentelemetry",
  "opentelemetry-proto",

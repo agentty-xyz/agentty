@@ -7,14 +7,14 @@
 //! why. Unit tests in `ag-agent`, `ag-store`, and the `agentty` question
 //! workflow cover the approval contract there.
 
-use std::fs;
 use std::io::{self, Write as _};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::json;
 use testty::assertion;
 use testty::region::Region;
+use tokio::process::Command;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -127,54 +127,98 @@ fn escape_call(id: &str) -> ResponseTemplate {
     }))
 }
 
+/// Longest wait for the sandbox's trial launch, matching the harness's own
+/// probe; a stalled sandbox counts as a gap.
+const SANDBOX_TRIAL_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Returns why the native sandbox cannot run session commands on this
-/// host; `None` when it can. It makes the trial launches the harness makes
+/// host; `None` when it can. It makes the trial launch the harness makes
 /// before running them inside it: Seatbelt on macOS, and on Linux
 /// Bubblewrap with unprivileged user namespaces, plus Landlock, which
 /// confines the writes session commands may make.
-fn native_sandbox_gap() -> Option<&'static str> {
-    let mut trial = if cfg!(target_os = "macos") {
-        let mut seatbelt = Command::new("/usr/bin/sandbox-exec");
-        seatbelt.args(["-p", "(version 1)(allow default)"]);
-
-        seatbelt
-    } else if cfg!(target_os = "linux") {
-        let landlock = fs::read_to_string("/sys/kernel/security/lsm")
-            .is_ok_and(|modules| modules.trim().split(',').any(|name| name == "landlock"));
-        if !landlock {
-            return Some("Landlock is not enabled");
-        }
-        let mut bubblewrap = Command::new("/usr/bin/bwrap");
-        bubblewrap.args([
-            "--unshare-all",
-            "--uid",
-            "0",
-            "--gid",
-            "0",
-            "--die-with-parent",
-            "--ro-bind",
-            "/",
-            "/",
-            "--",
-        ]);
-
-        bubblewrap
-    } else {
-        return Some("this platform has no native sandbox");
-    };
-    let started = trial
-        .args(["/bin/bash", "-c", "true"])
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn native_sandbox_gap() -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    if landlock_abi() < LANDLOCK_ABI {
+        return Some("Landlock is not enabled");
+    }
+    let (mut trial, launch_gap) = sandbox_trial();
+    trial
+        .args(["/bin/bash", "--noprofile", "--norc", "-c", ":"])
+        .env_clear()
+        .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
+        .kill_on_drop(true);
+    let started = matches!(
+        tokio::time::timeout(SANDBOX_TRIAL_TIMEOUT, trial.status()).await,
+        Ok(Ok(status)) if status.success()
+    );
 
-    (!started).then_some(if cfg!(target_os = "macos") {
-        "Seatbelt cannot start a sandbox"
-    } else {
-        "Bubblewrap is missing or cannot create user namespaces"
-    })
+    (!started).then_some(launch_gap)
+}
+
+/// Reports that this platform has no native sandbox.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+async fn native_sandbox_gap() -> Option<&'static str> {
+    Some("this platform has no native sandbox")
+}
+
+/// Returns Seatbelt's trial launch and the gap its failure means.
+#[cfg(target_os = "macos")]
+fn sandbox_trial() -> (Command, &'static str) {
+    let mut seatbelt = Command::new("/usr/bin/sandbox-exec");
+    seatbelt.args(["-p", "(version 1)(allow default)"]);
+
+    (seatbelt, "Seatbelt cannot start a sandbox")
+}
+
+/// Returns Bubblewrap's trial launch and the gap its failure means.
+#[cfg(target_os = "linux")]
+fn sandbox_trial() -> (Command, &'static str) {
+    let mut bubblewrap = Command::new("/usr/bin/bwrap");
+    bubblewrap.args([
+        "--unshare-all",
+        "--uid",
+        "0",
+        "--gid",
+        "0",
+        "--die-with-parent",
+        "--ro-bind",
+        "/",
+        "/",
+        "--",
+    ]);
+
+    (
+        bubblewrap,
+        "Bubblewrap is missing or cannot create user namespaces",
+    )
+}
+
+/// Oldest Landlock ABI whose write grants the harness enforces.
+#[cfg(target_os = "linux")]
+const LANDLOCK_ABI: i64 = 3;
+
+/// Returns the kernel's best Landlock ABI, negative when Landlock is
+/// unavailable, asking the kernel the way the harness does rather than
+/// reading securityfs, which containers often leave unmounted.
+#[cfg(target_os = "linux")]
+#[expect(unsafe_code, reason = "the Landlock kernel API has no libc wrapper")]
+fn landlock_abi() -> i64 {
+    /// Flag that asks `landlock_create_ruleset` for the ABI version.
+    const CREATE_RULESET_VERSION: u32 = 1;
+
+    // SAFETY: the version query passes no pointers and creates nothing.
+    unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            std::ptr::null::<libc::c_void>(),
+            0usize,
+            CREATE_RULESET_VERSION,
+        )
+    }
 }
 
 /// The session asks before a command leaves the sandbox, showing the exact
@@ -183,7 +227,7 @@ fn native_sandbox_gap() -> Option<&'static str> {
 /// sandbox to leave, so the scenario reports that coverage gap and stops.
 #[tokio::test]
 async fn test_harness_session_asks_before_running_a_command_outside_the_sandbox() -> E2eResult {
-    if let Some(gap) = native_sandbox_gap() {
+    if let Some(gap) = native_sandbox_gap().await {
         writeln!(
             io::stderr().lock(),
             "Coverage gap: the native sandbox cannot run here ({gap}), so sessions offer no way \
