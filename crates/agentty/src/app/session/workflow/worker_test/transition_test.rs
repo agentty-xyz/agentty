@@ -38,6 +38,7 @@ use crate::app::branch_publish::BranchPublishTaskSession;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::{GRAPH_ACTIVITY_OPERATION_KIND, GraphActivityRegistry};
 use crate::app::service::HarnessModels;
+use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection, ReasoningLevel};
 use crate::domain::question::QuestionItem;
@@ -86,6 +87,7 @@ async fn test_should_skip_worker_command_without_cancel_request() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
@@ -163,6 +165,7 @@ async fn test_should_skip_worker_command_when_cancel_is_requested() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
@@ -254,6 +257,7 @@ async fn test_should_skip_worker_command_allows_new_operation_after_cancel() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
@@ -362,6 +366,7 @@ async fn test_apply_turn_result_reports_background_push_failures() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel(
             "sess1".to_string(),
             Arc::new(MockAgentChannel::new()),
@@ -522,6 +527,7 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
@@ -619,6 +625,7 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::clone(&cancel_token),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
@@ -762,6 +769,7 @@ async fn test_run_channel_turn_proceeds_after_previous_cancellation() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(stale_token)),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
@@ -864,6 +872,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_is_clean_after_t
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
@@ -955,6 +964,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_stays_dirty() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
@@ -1052,6 +1062,7 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
@@ -1127,6 +1138,7 @@ async fn test_run_turn_with_cancellation_honours_pre_turn_cancel() {
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
         cargo_cache: CargoCacheWarmer::default(),
+        session_commands: accepting_session_commands(),
         session_run: SessionRunClient::from_channel(
             "sess-preturn".to_string().clone(),
             Arc::new(mock_channel),
@@ -1248,6 +1260,7 @@ async fn test_run_turn_with_cancellation_returns_stopped_after_drain_timeout() {
             branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
             cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
             cargo_cache: CargoCacheWarmer::default(),
+            session_commands: accepting_session_commands(),
             session_run: SessionRunClient::from_channel(
                 "sess-timeout".to_string().clone(),
                 Arc::new(mock_channel),

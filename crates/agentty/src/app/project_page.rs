@@ -280,6 +280,7 @@ impl App {
             project_name: context.name().to_string(),
             review_request_client: self.services.review_request_client(),
             review_request_sync_targets: Vec::new(),
+            session_commands: self.services.task_run_factory().session_commands(),
             session_git_status_targets: Self::page_git_status_targets(
                 &self.sessions,
                 page.sessions(),
