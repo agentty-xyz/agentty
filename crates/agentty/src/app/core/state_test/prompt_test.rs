@@ -277,7 +277,7 @@ async fn wait_for_at_mention_descriptions_event(app: &mut App) -> AppEvent {
 #[tokio::test]
 async fn restore_prompt_progress_returns_false_without_saved_snapshot() {
     // Arrange
-    let mut app = test_app_viewing_reconcile_session(
+    let (mut app, _base_dir) = test_app_viewing_reconcile_session(
         Status::Review,
         Vec::new(),
         "session-without-prompt-progress",

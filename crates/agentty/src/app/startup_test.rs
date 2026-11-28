@@ -40,6 +40,7 @@ async fn startup_keeps_registered_project_when_git_metadata_is_unavailable() {
         Path::new("/saved/repo"),
         None,
         project_id,
+        Path::new("/managed/wt"),
     )
     .await
     .expect("startup");
@@ -88,6 +89,7 @@ async fn startup_uses_launch_project_without_probing_saved_paths() {
         Path::new("/launch/repo"),
         Some("main".to_string()),
         current,
+        Path::new("/managed/wt"),
     )
     .await
     .expect("context");
@@ -133,6 +135,7 @@ async fn startup_project_context_reports_project_persistence_failures() {
             Path::new("/launch/repo"),
             None,
             project_id,
+            Path::new("/managed/wt"),
         )
         .await;
 
@@ -218,11 +221,7 @@ async fn project_catalog_preserves_saved_paths_and_excludes_managed_worktrees() 
         .await
         .expect("worktree");
     // Act
-    let rows = AppStartup::load_project_items_with_session_worktree_root(
-        &database,
-        Path::new("/managed/wt"),
-    )
-    .await;
+    let rows = AppStartup::load_project_items(&database, Path::new("/managed/wt")).await;
     // Assert
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].project.path, Path::new("/protected/Documents/repo"));
@@ -272,11 +271,7 @@ async fn catalog_visibility_batch_preserves_order_and_legacy_rows() {
         }
     }
     // Act
-    let rows = AppStartup::load_project_items_with_session_worktree_root(
-        &database,
-        Path::new("/managed/wt"),
-    )
-    .await;
+    let rows = AppStartup::load_project_items(&database, Path::new("/managed/wt")).await;
     // Assert
     assert_eq!(
         rows.iter().map(|row| row.project.id).collect::<Vec<_>>(),

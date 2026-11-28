@@ -1,0 +1,21 @@
+id: agentty-home-resolution
+language: rust
+severity: error
+message: Use the Agentty root the app was given instead of resolving `agentty_home()`.
+note: |
+  Only `crates/agentty/src/main.rs` resolves the user's Agentty data directory and passes
+  it to `App::new`. Read `AppServices::agentty_root()` or take the root as a parameter so
+  tests run against a temporary root and never touch the real `~/.agentty`.
+files:
+  - crates/agentty/**/*.rs
+ignores:
+  - crates/agentty/src/main.rs
+  - crates/agentty/src/infra/home.rs
+rule:
+  any:
+    - kind: call_expression
+      has:
+        field: function
+        regex: "(^|::)agentty_home$"
+    - kind: use_declaration
+      regex: "\\bagentty_home\\b"

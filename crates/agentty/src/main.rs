@@ -12,12 +12,13 @@ use ag_git::{GitClient, RealGitClient};
 use ag_telemetry::otlp::{OtlpError, OtlpExport, Service};
 use ag_telemetry::{CaptureToolContent, Context, FutureExt as _, KeyValue, Outcome, Span};
 use agentty::analytics::Analytics;
-use agentty::app::{AGENTTY_WT_DIR, App, AppError, agentty_home, platform_instance_name};
+use agentty::app::{App, AppError, platform_instance_name};
 use agentty::domain::remote_url::parse_platform_url;
 use agentty::infra::db::{
     AppRepositories, DB_DIR, DB_FILE, Database, acquire_instance_lock,
     timestamp_source_from_environment as environment_timestamp_source,
 };
+use agentty::infra::home::agentty_home;
 use agentty::infra::platform::{DEFAULT_PLATFORM_URL, HttpPlatformClient};
 use clap::Parser;
 
@@ -160,7 +161,7 @@ async fn run_application(
 ) -> Result<(), AppError> {
     let launch_started = SystemTime::now();
     let Launch {
-        base_path,
+        agentty_root,
         db,
         db_open,
         git_branch,
@@ -204,7 +205,7 @@ async fn run_application(
 
     let result = run_with_analytics(
         Box::pin(async {
-            let app = App::new(!cli.no_update, base_path, working_dir, git_branch, db)
+            let app = App::new(!cli.no_update, agentty_root, working_dir, git_branch, db)
                 .with_context(trace)
                 .await;
             startup.finish(app.as_ref().map_or(Outcome::Failed, |_| Outcome::Completed));
@@ -239,7 +240,8 @@ async fn run_application(
 
 /// Startup state acquired before the application is assembled.
 struct Launch {
-    base_path: PathBuf,
+    /// Agentty's data directory, resolved once for the whole launch.
+    agentty_root: PathBuf,
     db: Database,
     /// Time spent opening and migrating the database.
     db_open: Duration,
@@ -269,7 +271,6 @@ impl Launch {
 
             AppError::Workflow(message)
         })?;
-        let base_path = home.join(AGENTTY_WT_DIR);
         let working_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
         let git_client = RealGitClient;
         let working_dir = git_client
@@ -285,7 +286,7 @@ impl Launch {
         let db_open = db_open_started.elapsed();
 
         Ok(Self {
-            base_path,
+            agentty_root: home,
             db,
             db_open,
             git_branch,

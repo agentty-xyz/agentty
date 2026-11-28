@@ -23,9 +23,7 @@ use super::{
 };
 use crate::analytics::SessionType;
 use crate::app::session::{SessionCreationSettings, SessionError};
-use crate::app::{
-    AppEvent, AppServices, ProjectManager, SessionManager, agentty_home, setting, spawn,
-};
+use crate::app::{AppEvent, AppServices, ProjectManager, SessionManager, setting, spawn};
 use crate::domain::agent::{AgentKind, AgentSelection, ReasoningLevel, ResponseStyle, SpeedMode};
 use crate::domain::session::{
     QueuedMessage, ReviewRequest, Session, SessionHandles, SessionId, Status,
@@ -262,6 +260,9 @@ struct ReplyEnqueueOptions {
 
 /// Cleanup payload for a deleted session's git and filesystem resources.
 struct DeletedSessionCleanup {
+    /// Agentty's data directory holding the session's Harness history and
+    /// pasted images.
+    agentty_root: PathBuf,
     branch_name: String,
     folder: PathBuf,
     has_git_branch: bool,
@@ -2097,6 +2098,7 @@ impl SessionManager {
         let staged_draft_root = services.base_path().join(&session.id);
 
         Some(DeletedSessionCleanup {
+            agentty_root: services.agentty_root().to_path_buf(),
             branch_name: session_branch(&session.id),
             folder: session.folder,
             has_git_branch: projects.has_git_branch(),
@@ -2153,11 +2155,22 @@ impl SessionManager {
                 "failed to remove staged draft directory during session deletion"
             );
         }
-        Self::cleanup_session_harness_directory(Arc::clone(&fs_client), &cleanup.session_id).await;
+        Self::cleanup_session_harness_directory(
+            Arc::clone(&fs_client),
+            &cleanup.agentty_root,
+            &cleanup.session_id,
+        )
+        .await;
         for runtime_id in cleanup.task_runtime_ids {
-            Self::cleanup_session_harness_directory(Arc::clone(&fs_client), &runtime_id).await;
+            Self::cleanup_session_harness_directory(
+                Arc::clone(&fs_client),
+                &cleanup.agentty_root,
+                &runtime_id,
+            )
+            .await;
         }
-        Self::cleanup_session_temp_directory(fs_client, &cleanup.session_id).await;
+        Self::cleanup_session_temp_directory(fs_client, &cleanup.agentty_root, &cleanup.session_id)
+            .await;
     }
 
     /// Converts one refreshed summary into persisted review-request metadata.
@@ -3410,8 +3423,18 @@ impl SessionManager {
             );
         }
 
-        Self::cleanup_session_harness_directory(services.fs_client(), session_id).await;
-        Self::cleanup_session_temp_directory(services.fs_client(), session_id).await;
+        Self::cleanup_session_harness_directory(
+            services.fs_client(),
+            services.agentty_root(),
+            session_id,
+        )
+        .await;
+        Self::cleanup_session_temp_directory(
+            services.fs_client(),
+            services.agentty_root(),
+            session_id,
+        )
+        .await;
     }
 
     /// Records that one session was created and warns if analytics persistence
@@ -3469,6 +3492,7 @@ impl SessionManager {
     ) {
         Self::cleanup_prompt_attachment_paths(
             services.fs_client(),
+            services.agentty_root(),
             prompt.local_image_paths().cloned().collect(),
         )
         .await;
@@ -3597,6 +3621,7 @@ impl SessionManager {
                     for runtime_id in ids {
                         Self::cleanup_session_harness_directory(
                             Arc::clone(&fs_client),
+                            cleanup_services.agentty_root(),
                             &runtime_id,
                         )
                         .await;
@@ -3659,8 +3684,18 @@ impl SessionManager {
                 }
             }
 
-            Self::cleanup_session_harness_directory(Arc::clone(&fs_client), &session_id).await;
-            Self::cleanup_session_temp_directory(fs_client, &session_id).await;
+            Self::cleanup_session_harness_directory(
+                Arc::clone(&fs_client),
+                cleanup_services.agentty_root(),
+                &session_id,
+            )
+            .await;
+            Self::cleanup_session_temp_directory(
+                fs_client,
+                cleanup_services.agentty_root(),
+                &session_id,
+            )
+            .await;
         });
         services.track_cleanup_task(cleanup_task_handle);
     }
@@ -3754,15 +3789,16 @@ impl SessionManager {
         }
     }
 
-    /// Removes Agentty-managed prompt attachment files and prunes their
-    /// now-empty image directory when possible.
+    /// Removes prompt attachment files managed under `agentty_root` and
+    /// prunes their now-empty image directory when possible.
     pub(crate) async fn cleanup_prompt_attachment_paths(
         fs_client: Arc<dyn FsClient>,
+        agentty_root: &Path,
         attachment_paths: Vec<PathBuf>,
     ) {
         Self::cleanup_prompt_attachment_paths_in_root(
             fs_client,
-            &prompt_attachment_tmp_root(),
+            &prompt_attachment_tmp_root(agentty_root),
             attachment_paths,
         )
         .await;
@@ -3844,10 +3880,15 @@ impl SessionManager {
         Ok(ids)
     }
 
-    /// Removes durable harness history kept outside the session worktree.
-    async fn cleanup_session_harness_directory(fs_client: Arc<dyn FsClient>, session_id: &str) {
+    /// Removes durable harness history kept under `agentty_root`, outside the
+    /// session worktree.
+    async fn cleanup_session_harness_directory(
+        fs_client: Arc<dyn FsClient>,
+        agentty_root: &Path,
+        session_id: &str,
+    ) {
         if let Err(error) = fs_client
-            .remove_dir_all(session_harness_directory(session_id))
+            .remove_dir_all(session_harness_directory(agentty_root, session_id))
             .await
             && !matches!(&error, FsError::Io(io_error) if io_error.kind() == std::io::ErrorKind::NotFound)
         {
@@ -3855,11 +3896,15 @@ impl SessionManager {
         }
     }
 
-    /// Removes the session-scoped temp directory used for pasted prompt
-    /// images.
-    async fn cleanup_session_temp_directory(fs_client: Arc<dyn FsClient>, session_id: &str) {
+    /// Removes the session-scoped temp directory under `agentty_root` used for
+    /// pasted prompt images.
+    async fn cleanup_session_temp_directory(
+        fs_client: Arc<dyn FsClient>,
+        agentty_root: &Path,
+        session_id: &str,
+    ) {
         if let Err(error) = fs_client
-            .remove_dir_all(session_prompt_temp_directory(session_id))
+            .remove_dir_all(session_prompt_temp_directory(agentty_root, session_id))
             .await
         {
             warn!(
@@ -3893,20 +3938,20 @@ fn replace_first(haystack: &str, needle: &str, replacement: &str) -> String {
 }
 
 /// Returns the session-scoped temp directory used for pasted prompt images.
-fn session_prompt_temp_directory(session_id: &str) -> PathBuf {
-    agentty_home().join("tmp").join(session_id)
+fn session_prompt_temp_directory(agentty_root: &Path, session_id: &str) -> PathBuf {
+    prompt_attachment_tmp_root(agentty_root).join(session_id)
 }
 
 /// Returns the directory holding one Harness session's durable history.
-fn session_harness_directory(session_id: &str) -> PathBuf {
-    agentty_home()
+fn session_harness_directory(agentty_root: &Path, session_id: &str) -> PathBuf {
+    agentty_root
         .join(crate::app::AGENTTY_HARNESS_DIR)
         .join(session_id)
 }
 
 /// Returns the Agentty-owned tmp root used for pasted prompt attachments.
-fn prompt_attachment_tmp_root() -> PathBuf {
-    agentty_home().join("tmp")
+fn prompt_attachment_tmp_root(agentty_root: &Path) -> PathBuf {
+    agentty_root.join("tmp")
 }
 
 /// Returns the shared managed image directory for the given attachment paths

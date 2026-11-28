@@ -267,6 +267,7 @@ pub(super) async fn run_channel_turn(
     );
     SessionManager::cleanup_prompt_attachment_paths(
         context.fs_client.clone(),
+        &context.agentty_root,
         prompt.local_image_paths().cloned().collect(),
     )
     .await;
@@ -472,6 +473,7 @@ async fn finalize_turn_setup_failure(
 ) -> Result<(), SessionError> {
     SessionManager::cleanup_prompt_attachment_paths(
         context.fs_client.clone(),
+        &context.agentty_root,
         prompt.local_image_paths().cloned().collect(),
     )
     .await;

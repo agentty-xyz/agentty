@@ -283,6 +283,7 @@ pub(super) fn preparation_test_worker_context(
         .expect("runtime");
 
     SessionWorkerContext {
+        agentty_root: app.services.agentty_root().to_path_buf(),
         app_event_tx: app.services.event_sender(),
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -316,7 +317,7 @@ pub(super) async fn assert_preparation_publication_failure_is_retryable(trigger:
     // Arrange
     let (mut app, _directory, pool) = crate::test_support::new_git_test_app_with_pool().await;
     let session_id = app.create_draft_session().await.expect("draft");
-    let (_images, prompt) = managed_first_prompt();
+    let (_images, prompt) = managed_first_prompt(&app);
     app.stage_draft_message(&session_id, prompt.text.as_str())
         .await
         .expect("stage");
@@ -426,9 +427,10 @@ pub(super) async fn queue_saved_draft_prompt(
     (draft_id, receiver)
 }
 
-/// Creates a retained prompt image under the production cleanup boundary.
-pub(super) fn managed_first_prompt() -> (tempfile::TempDir, TurnPrompt) {
-    let managed_tmp = crate::app::agentty_home().join("tmp");
+/// Creates a retained prompt image under the cleanup boundary of `app`'s
+/// Agentty data directory.
+pub(super) fn managed_first_prompt(app: &crate::app::App) -> (tempfile::TempDir, TurnPrompt) {
+    let managed_tmp = app.services.agentty_root().join("tmp");
     std::fs::create_dir_all(&managed_tmp).expect("attachment root");
     let images = tempfile::tempdir_in(managed_tmp).expect("attachment directory");
     let image_directory = images.path().join("images");
@@ -1384,6 +1386,7 @@ pub(super) fn rebase_assist_worker_harness(
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.clone(),
         folder: base_dir,
         fs_client: Arc::new(fs::RealFsClient),
         git_client: Arc::new(build_git_client(main_checkout_root)),
@@ -1489,6 +1492,7 @@ pub(super) async fn queue_test_context(
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(mock_fs_client_with_existing_directories()),
         git_client: Arc::new(mock_git_client),
@@ -1535,6 +1539,7 @@ pub(super) async fn queue_helper_context(
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: AppRepositories::in_memory().await.expect("db should open"),
+        agentty_root: PathBuf::from("/agentty-root"),
         folder: PathBuf::new(),
         fs_client: Arc::new(fs::MockFsClient::new()),
         git_client: Arc::new(MockGitClient::new()),

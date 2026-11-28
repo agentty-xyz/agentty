@@ -187,6 +187,7 @@ async fn test_apply_turn_result_skips_background_push_while_messages_are_queued(
         child_pid: Arc::new(Mutex::new(None)),
         clock: Arc::new(crate::infra::clock::RealClock),
         db: db.clone(),
+        agentty_root: base_dir.path().to_path_buf(),
         folder: base_dir.path().join("sess1"),
         fs_client: Arc::new(fs::MockFsClient::new()),
         git_client: Arc::new(mock_git_client),

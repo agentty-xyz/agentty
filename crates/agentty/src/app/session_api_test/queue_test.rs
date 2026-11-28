@@ -123,7 +123,8 @@ async fn runtime_backend_queues_one_question_resume_behind_turn_entering_questio
 #[tokio::test]
 async fn runtime_backend_keeps_question_answer_and_its_images_when_worker_enqueue_fails() {
     // Arrange
-    let managed_root = crate::app::agentty_home().join("tmp");
+    let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
+    let managed_root = app.services.agentty_root().join("tmp");
     std::fs::create_dir_all(&managed_root).expect("managed tmp root");
     let image_directory = tempfile::tempdir_in(managed_root).expect("image directory");
     let images = image_directory.path().join("images");
@@ -135,7 +136,6 @@ async fn runtime_backend_keeps_question_answer_and_its_images_when_worker_enqueu
         local_image_path: image_path.clone(),
         placeholder: "[Image #1]".to_string(),
     }];
-    let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
     let project_id = app.active_project_id();
     let session_id = request_session_creation(
         &mut app,

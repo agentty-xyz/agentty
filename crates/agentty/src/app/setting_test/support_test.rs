@@ -47,6 +47,7 @@ pub(super) async fn test_services_with_available_agent_kinds(
         Arc::new(crate::infra::clock::RealClock),
         event_tx,
         crate::app::service::AppServiceDeps {
+            agentty_root: PathBuf::from("/tmp/agentty-settings-tests"),
             session_run_factory: Arc::new(
                 crate::app::service::test_support::TestSessionRunFactory::default(),
             ),

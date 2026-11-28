@@ -4,14 +4,13 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ag_forge as forge;
 use app::branch_publish::detected_forge_kind_from_git_push_error;
 use app::review::ReviewCacheEntry;
 use app::sync;
-use mockall::predicate::eq;
 use session::{SyncMainOutcome, SyncSessionStartError};
 use tempfile::tempdir;
 
@@ -1520,15 +1519,8 @@ fn app_event_batch_collect_event_marks_successful_sync_for_git_status_refresh() 
 async fn restore_prompt_progress_cleans_attachments_for_merged_session() {
     // Arrange
     let session_id = SessionId::from("merged-session");
-    let attachment_path = crate::app::agentty_home()
-        .join("tmp")
-        .join(session_id.as_str())
-        .join("images")
-        .join("image-1.png");
-    let attachment_directory = attachment_path
-        .parent()
-        .expect("attachment path should have a parent")
-        .to_path_buf();
+    let removed_files = Arc::new(Mutex::new(Vec::new()));
+    let removed_directories = Arc::new(Mutex::new(Vec::new()));
     let mut fs_client = crate::infra::fs::MockFsClient::new();
     fs_client
         .expect_cleanup_agent_artifacts()
@@ -1536,19 +1528,34 @@ async fn restore_prompt_progress_cleans_attachments_for_merged_session() {
         .returning(|_| Box::pin(async { Ok(()) }));
     fs_client.expect_is_dir().times(0..).return_const(true);
     fs_client.expect_exists().times(0..).return_const(true);
+    let recorded_files = Arc::clone(&removed_files);
     fs_client
         .expect_remove_file()
         .once()
-        .with(eq(attachment_path.clone()))
-        .returning(|_| Box::pin(async { Ok(()) }));
-    fs_client
-        .expect_remove_dir()
-        .once()
-        .with(eq(attachment_directory))
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(move |path| {
+            recorded_files.lock().expect("removed files").push(path);
+
+            Box::pin(async { Ok(()) })
+        });
+    let recorded_directories = Arc::clone(&removed_directories);
+    fs_client.expect_remove_dir().once().returning(move |path| {
+        recorded_directories
+            .lock()
+            .expect("removed directories")
+            .push(path);
+
+        Box::pin(async { Ok(()) })
+    });
     let mut clients = crate::test_support::test_app_clients();
     clients.fs_client = Arc::new(fs_client);
     let (mut app, _base_dir) = crate::test_support::new_test_app_with_clients(clients).await;
+    let attachment_directory = app
+        .services
+        .agentty_root()
+        .join("tmp")
+        .join(session_id.as_str())
+        .join("images");
+    let attachment_path = attachment_directory.join("image-1.png");
     app.sessions.push_session(
         crate::test_support::SessionFixtureBuilder::new()
             .id(session_id.clone())
@@ -1556,7 +1563,7 @@ async fn restore_prompt_progress_cleans_attachments_for_merged_session() {
             .build(),
     );
     let mut snapshot = test_prompt_mode_snapshot(session_id.clone());
-    snapshot.attachment_state.attachments = vec![PromptAttachment::new(1, attachment_path)];
+    snapshot.attachment_state.attachments = vec![PromptAttachment::new(1, attachment_path.clone())];
     app.save_prompt_progress(snapshot);
 
     // Act
@@ -1565,6 +1572,14 @@ async fn restore_prompt_progress_cleans_attachments_for_merged_session() {
     // Assert
     assert!(!restored);
     assert!(app.prompt_progress.is_empty());
+    assert_eq!(
+        *removed_files.lock().expect("removed files"),
+        [attachment_path]
+    );
+    assert_eq!(
+        *removed_directories.lock().expect("removed directories"),
+        [attachment_directory]
+    );
 }
 
 #[tokio::test]

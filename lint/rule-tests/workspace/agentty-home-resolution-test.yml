@@ -1,0 +1,10 @@
+id: agentty-home-resolution
+valid:
+  - 'fn root(services: &AppServices) -> &Path { services.agentty_root() }'
+  - 'fn cache(agentty_home: &Path) -> PathBuf { agentty_home.join("cache") }'
+  - 'use super::resolve_agentty_home;'
+invalid:
+  - 'fn root() -> PathBuf { agentty_home() }'
+  - 'fn root() -> PathBuf { crate::infra::home::agentty_home().join("tmp") }'
+  - 'use crate::app::agentty_home;'
+  - 'use crate::infra::home::{self, agentty_home};'

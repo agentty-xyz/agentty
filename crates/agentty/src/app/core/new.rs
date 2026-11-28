@@ -35,6 +35,15 @@ const E2E_PIN_DISPLAY_VERSION_ENV_VAR: &str = "AGENTTY_E2E_PIN_DISPLAY_VERSION";
 /// Stable version label rendered while feature-test capture is enabled.
 const E2E_DISPLAY_VERSION: &str = "v<test>";
 
+/// Directories one app keeps its data in.
+struct AppRoots {
+    /// Agentty's data directory, holding pasted images, Harness history,
+    /// and session worktrees.
+    agentty_root: PathBuf,
+    /// Directory holding session worktree folders.
+    base_path: PathBuf,
+}
+
 impl App {
     /// Builds the app state from persisted data and starts background
     /// housekeeping tasks, including a sweep that removes worktree
@@ -42,9 +51,11 @@ impl App {
     ///
     /// When `auto_update` is `true`, a background global package-manager update
     /// runs automatically after detecting a newer version at startup or in an
-    /// hourly follow-up check. Harness sessions run in process and keep their
-    /// history under [`AGENTTY_HARNESS_DIR`](super::AGENTTY_HARNESS_DIR). The
-    /// saved
+    /// hourly follow-up check. Everything the app stores outside the
+    /// database lives under `agentty_root`: session worktrees under
+    /// [`AGENTTY_WT_DIR`](super::AGENTTY_WT_DIR), pasted images under `tmp/`,
+    /// and the history of Harness sessions, which run in process, under
+    /// [`AGENTTY_HARNESS_DIR`](super::AGENTTY_HARNESS_DIR). The saved
     /// `Max Subagents` setting caps provider-native subagents for every worker
     /// this launch composes.
     ///
@@ -54,15 +65,15 @@ impl App {
     /// recovery cannot complete.
     pub async fn new(
         auto_update: bool,
-        base_path: PathBuf,
+        agentty_root: PathBuf,
         working_dir: PathBuf,
         git_branch: Option<String>,
         repositories: impl Into<AppRepositories>,
     ) -> Result<Self, AppError> {
         let repositories = repositories.into();
         let clients = AppClients::new()
-            .with_harness_data_root(crate::app::agentty_home().join(super::AGENTTY_HARNESS_DIR))
-            .with_trusted_cargo_cache(&crate::app::agentty_home())
+            .with_harness_data_root(agentty_root.join(super::AGENTTY_HARNESS_DIR))
+            .with_trusted_cargo_cache(&agentty_root)
             .with_max_concurrent_subagents(
                 load_max_concurrent_subagents_setting(&repositories).await,
             );
@@ -71,9 +82,14 @@ impl App {
             env!("CARGO_PKG_VERSION"),
         );
 
+        let roots = AppRoots {
+            base_path: agentty_root.join(super::AGENTTY_WT_DIR),
+            agentty_root,
+        };
+
         let mut app = Box::pin(Self::new_with_options(
             auto_update,
-            base_path,
+            roots,
             working_dir,
             git_branch,
             current_version_display_text,
@@ -99,7 +115,7 @@ impl App {
     /// recovery cannot complete.
     async fn new_with_options(
         auto_update: bool,
-        base_path: PathBuf,
+        roots: AppRoots,
         working_dir: PathBuf,
         git_branch: Option<String>,
         current_version_display_text: String,
@@ -107,7 +123,7 @@ impl App {
         clients: AppClients,
     ) -> Result<Self, AppError> {
         let (startup, sweep) = Self::load_startup_project_state(
-            &base_path,
+            &roots,
             working_dir.as_path(),
             git_branch,
             &repositories,
@@ -118,7 +134,8 @@ impl App {
         let clock: Arc<dyn Clock> = clock::from_environment();
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let services = Self::build_services(
-            base_path.clone(),
+            roots.base_path.clone(),
+            roots.agentty_root,
             Arc::clone(&clock),
             event_tx.clone(),
             repositories.clone(),
@@ -126,7 +143,7 @@ impl App {
         )
         .await?;
         let git_client = services.git_client();
-        Self::recover_startup_operations(repositories.clone(), base_path, git_client, clock)
+        Self::recover_startup_operations(repositories.clone(), roots.base_path, git_client, clock)
             .await?;
         let settings =
             Self::load_settings(&repositories, &services, startup.active_project_id).await;
@@ -431,17 +448,18 @@ impl App {
     /// Returns an error if artifact recovery fails or startup project metadata
     /// cannot be persisted or loaded from storage.
     async fn load_startup_project_state(
-        base_path: &Path,
+        roots: &AppRoots,
         working_dir: &Path,
         git_branch: Option<String>,
         repositories: &AppRepositories,
         clients: &AppClients,
     ) -> Result<(StartupProjectContext, ArchivedWorktreeSweep), AppError> {
         let archived_worktree_sweep = ArchivedWorktreeSweep::capture(repositories).await;
+        let session_worktree_root = roots.agentty_root.join(super::AGENTTY_WT_DIR);
         let load = async {
             clients
                 .fs_client
-                .cleanup_agent_artifacts(base_path.to_owned())
+                .cleanup_agent_artifacts(roots.base_path.clone())
                 .await
                 .map_err(Self::startup_recovery_error)?;
             migrate_active_sessions_off_retired_models(repositories).await;
@@ -459,6 +477,7 @@ impl App {
                 working_dir,
                 git_branch,
                 current_project_id,
+                &session_worktree_root,
             )
             .await
         };
@@ -476,6 +495,7 @@ impl App {
     /// Returns an error when no supported agent backend is available.
     async fn build_services(
         base_path: PathBuf,
+        agentty_root: PathBuf,
         clock: Arc<dyn Clock>,
         event_tx: mpsc::UnboundedSender<AppEvent>,
         repositories: AppRepositories,
@@ -498,6 +518,7 @@ impl App {
             clock,
             event_tx,
             AppServiceDeps {
+                agentty_root,
                 runtime_config: clients.runtime_config.clone(),
                 available_agent_kinds,
                 clipboard_image_client_override: None,
@@ -609,11 +630,13 @@ impl App {
         AppStartup::load_git_upstream_ref(git_client, working_dir, git_branch).await
     }
 
-    /// Loads saved project snapshots without probing their filesystem paths.
+    /// Loads saved project snapshots outside `session_worktree_root` without
+    /// probing their filesystem paths.
     pub(super) async fn load_project_items(
         db: &AppRepositories,
+        session_worktree_root: &Path,
     ) -> Vec<crate::domain::project::ProjectListItem> {
-        AppStartup::load_project_items(db).await
+        AppStartup::load_project_items(db, session_worktree_root).await
     }
 
     /// Converts a project row into domain project model.

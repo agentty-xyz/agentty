@@ -1718,7 +1718,9 @@ async fn test_shutdown_removes_unapplied_prompt_image_paste() {
     // Arrange
     let (mut app, _base_dir) = new_test_prompt_app("Review ", None).await;
     let prompt_context = prompt_context(&mut app).expect("expected prompt context");
-    let image_path = crate::infra::home::agentty_home()
+    let image_path = app
+        .services
+        .agentty_root()
         .join("tmp")
         .join(prompt_context.session_id.as_str())
         .join("images")
@@ -1774,7 +1776,9 @@ async fn test_prompt_image_paste_completion_after_reset_removes_orphaned_image()
     // Arrange
     let (mut app, _base_dir) = new_test_prompt_app("Review ", None).await;
     let prompt_context = prompt_context(&mut app).expect("expected prompt context");
-    let image_path = crate::infra::home::agentty_home()
+    let image_path = app
+        .services
+        .agentty_root()
         .join("tmp")
         .join(prompt_context.session_id.as_str())
         .join("images")

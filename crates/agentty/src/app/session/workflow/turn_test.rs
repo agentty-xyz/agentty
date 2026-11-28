@@ -598,6 +598,7 @@ async fn update_turn_test_settings(db: &AppRepositories) {
 /// filesystem.
 fn turn_test_context(db: AppRepositories) -> SessionWorkerContext {
     SessionWorkerContext {
+        agentty_root: PathBuf::from("/agentty-root"),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),

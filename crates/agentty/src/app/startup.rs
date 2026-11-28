@@ -7,7 +7,7 @@ use ag_git::GitClient;
 use ag_session::AgentAvailabilityProbe;
 use tokio::sync::mpsc;
 
-use super::core::{AGENTTY_WT_DIR, AppEvent};
+use super::core::AppEvent;
 use super::task;
 use crate::app::service::AppServices;
 use crate::app::session::{SessionLoadInput, SessionManager};
@@ -101,7 +101,8 @@ impl AppStartup {
         Ok(current_project_id)
     }
 
-    /// Resolves startup project state and persists active-project metadata.
+    /// Resolves startup project state and persists active-project metadata,
+    /// listing projects outside `session_worktree_root`.
     pub(crate) async fn load_startup_project_context(
         db: &AppRepositories,
         git_client: &Arc<dyn GitClient>,
@@ -109,6 +110,7 @@ impl AppStartup {
         working_dir: &Path,
         git_branch: Option<String>,
         current_project_id: i64,
+        session_worktree_root: &Path,
     ) -> Result<StartupProjectContext, AppError> {
         let had_active_project_setting = db
             .settings()
@@ -167,7 +169,7 @@ impl AppStartup {
         let launch_is_repository = fs_client.exists(working_dir.join(".git"));
         Self::persist_startup_catalog_visibility(db, active_project_id, launch_is_repository)
             .await?;
-        let project_items = Self::load_project_items(db).await;
+        let project_items = Self::load_project_items(db, session_worktree_root).await;
         let active_project_name =
             Self::project_title_for_id(&project_items, active_project_id, &startup_working_dir);
         let initial_tab = if launch_is_repository {
@@ -294,16 +296,9 @@ impl AppStartup {
         task::TaskService::spawn_version_check_task(event_tx, auto_update, version_task_runner);
     }
 
-    /// Loads project list entries for the projects tab.
-    pub(crate) async fn load_project_items(db: &AppRepositories) -> Vec<ProjectListItem> {
-        let session_worktree_root = super::core::agentty_home().join(AGENTTY_WT_DIR);
-
-        Self::load_project_items_with_session_worktree_root(db, session_worktree_root.as_path())
-            .await
-    }
-
-    /// Loads project list entries with one caller-provided worktree root.
-    pub(crate) async fn load_project_items_with_session_worktree_root(
+    /// Loads project list entries for the projects tab, hiding projects
+    /// inside `session_worktree_root`.
+    pub(crate) async fn load_project_items(
         db: &AppRepositories,
         session_worktree_root: &Path,
     ) -> Vec<ProjectListItem> {

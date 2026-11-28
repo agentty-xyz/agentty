@@ -38,7 +38,7 @@ async fn test_unsaved_first_prompt_cleans_attachments_when_handoff_fails() {
     // Arrange
     let (mut app, _directory, pool) = crate::test_support::new_git_test_app_with_pool().await;
     let session_id = app.create_session().await.expect("session");
-    let (_images, prompt) = managed_first_prompt();
+    let (_images, prompt) = managed_first_prompt(&app);
     let image_path = prompt.attachments[0].local_image_path.clone();
     sqlx::query(
         "CREATE TRIGGER reject_start BEFORE INSERT ON session_operation BEGIN SELECT RAISE(ABORT, \
@@ -89,7 +89,7 @@ async fn test_saved_first_prompt_retries_failed_handoffs_without_losing_attachme
             .update_session_status_with_timing_at(&session_id, &initial_status.to_string(), 0)
             .await
             .expect("persist status");
-        let (_images, prompt) = managed_first_prompt();
+        let (_images, prompt) = managed_first_prompt(&app);
         let prompt_json = serde_json::to_string(&prompt).expect("prompt JSON");
         app.services
             .db()
@@ -227,7 +227,7 @@ async fn test_restart_retains_unreleased_first_prompt_and_reclaims_its_operation
     // Arrange
     let (mut app, _directory) = crate::test_support::new_git_test_app().await;
     let session_id = app.create_session().await.expect("session");
-    let (_images, prompt) = managed_first_prompt();
+    let (_images, prompt) = managed_first_prompt(&app);
     app.services
         .db()
         .sessions()

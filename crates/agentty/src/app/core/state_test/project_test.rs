@@ -419,11 +419,7 @@ async fn load_project_items_uses_persisted_rows_without_home_scan() {
     let session_worktree_root = home_directory.path().join(".agentty").join(AGENTTY_WT_DIR);
 
     // Act
-    let project_items = App::load_project_items_with_session_worktree_root(
-        &database,
-        session_worktree_root.as_path(),
-    )
-    .await;
+    let project_items = App::load_project_items(&database, session_worktree_root.as_path()).await;
 
     // Assert
     assert_eq!(

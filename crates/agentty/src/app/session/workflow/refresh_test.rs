@@ -132,6 +132,7 @@ fn test_services(
         Arc::new(crate::infra::clock::RealClock),
         event_tx,
         crate::app::service::AppServiceDeps {
+            agentty_root: PathBuf::from("/tmp/agentty-tests"),
             session_run_factory: Arc::new(
                 crate::app::service::test_support::TestSessionRunFactory::default(),
             ),
