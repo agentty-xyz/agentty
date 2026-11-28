@@ -376,6 +376,24 @@ still describes the call by the model's arguments. A denial answers the model wi
 Repository tools receive a validated `Repository` with a trusted Git executable outside
 the containing worktree; the library never searches `PATH`.
 
+### Instruction files
+
+A host opts in with `InstructionFiles`. Codex's startup loading and Claude Code's
+subfolder loading are combined:
+
+- When a session is created, its stored system prompt gains the host's optional global
+  file and the repository root's `AGENTS.md`, or `CLAUDE.md` when there is none,
+  together cut to 32 KiB. Resumes reuse that text, so edits reach only new sessions; a
+  one-shot turn reads the files for its own request.
+- A folder below the root contributes its file, cut to 32 KiB, to the
+  `instruction_files` key of the next successful file `read` or `write` in that folder
+  or below. A result the request still carries marks that folder's file as shown. Once
+  context reduction clears that result, the next file call there attaches the file
+  again. A result the round's share cannot hold with its files goes without them, so a
+  later call attaches them.
+- Files are read through the `FileSystem` boundary. A symlink is followed only to a
+  target inside the repository root.
+
 ## Provider transport
 
 `ag-router` owns the built-in Chat Completions, `OpenAI` Responses, and Anthropic
@@ -515,6 +533,9 @@ sessions start on a harness model only once its provider is configured.
   reason changes or the sandbox worked in between; utility prompts refuse instead.
   `ag-git` runs Git with `GIT_NO_REPLACE_OBJECTS` and without grafts, and a Harness turn
   that moves its base branch fails before Agentty commits or publishes.
+- Harnesses read
+  [instruction files](@/docs/architecture/ag-harness-design.md#instruction-files), with
+  the global `AGENTS.md` in the Agentty data root.
 - Each session's database lives under the Agentty data root, outside the session
   worktree; session deletion removes it.
 - A turn returns to Agentty only after `TurnControl::settled`, so Agentty commits a

@@ -28,8 +28,8 @@ use ag_harness::provider::{
 };
 use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::{
-    Harness, HarnessError, Model, ModelError, OutputSchema, Repository, RepositoryError,
-    RunRequest, ToolSet,
+    Harness, HarnessError, InstructionFiles, Model, ModelError, OutputSchema, Repository,
+    RepositoryError, RunRequest, ToolSet,
 };
 use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, protocol_output_schema};
 use ag_session::{
@@ -96,6 +96,9 @@ const CHATGPT_SIGN_IN_COMMAND: &str = "ag-harness login chatgpt";
 /// Environment variable naming Agentty's data directory, `~/.agentty` by
 /// default.
 const AGENTTY_ROOT_ENV: &str = "AGENTTY_ROOT";
+/// Name of the global instruction file in Agentty's data directory, which
+/// harness sessions read before the repository's own `AGENTS.md`.
+const INSTRUCTION_FILE: &str = "AGENTS.md";
 /// Environment prefixes that carry provider keys, credential files, and
 /// endpoints, withheld from `bash`. `OPENAI_` covers both `OpenAI` and
 /// OpenAI-compatible variables, and `CLAUDE_CODE_OAUTH_TOKEN` the Claude
@@ -1042,11 +1045,16 @@ impl ModelSelection {
         } else {
             ContextPolicy::Evict
         };
+        let instruction_files = match agentty_home(context.environment) {
+            Some(home) => InstructionFiles::default().with_global(home.join(INSTRUCTION_FILE)),
+            None => InstructionFiles::default(),
+        };
 
         Ok(Harness::from_registry(registry, &self.key())
             .map_err(failure("Invalid harness model registration"))?
             .context_policy(context_policy)
             .repository(context.repository.clone())
+            .instruction_files(instruction_files)
             .sandbox(context.sandbox)
             .model_reasoning_effort(reasoning_effort(context.reasoning_level))
             .with_lifecycle_observer(traced(observer)))

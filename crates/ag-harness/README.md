@@ -584,6 +584,27 @@ Ambiguous or unmatched hunks reject the whole patch, and insertion-only hunks st
 an exact `-N,0` anchor. A `read` `list` or `search` path that matches no repository file
 returns a corrective tool error rather than an empty result.
 
+### Instruction files
+
+`instruction_files` hands the model the repository's `AGENTS.md` files, falling back to
+`CLAUDE.md` in a folder without one:
+
+```rust
+use ag_harness::{Harness, InstructionFiles};
+
+fn instructed(harness: Harness) -> Harness {
+    let files = InstructionFiles::default().with_global("/home/me/.app/AGENTS.md");
+
+    harness.instruction_files(files)
+}
+```
+
+A new session's system prompt gains the global file and the repository root's file,
+together cut to 32 KiB, and keeps them on resume. A folder's own file arrives under
+`instruction_files` in the first successful file `read` or `write` result for that
+folder or below; it arrives again once context reduction has cleared that result.
+Without this setting the harness reads no instruction files.
+
 ### Bash
 
 `BashConfig::native` and `BashConfig::new` select the native sandbox: Bubblewrap,

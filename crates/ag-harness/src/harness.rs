@@ -42,6 +42,7 @@ use crate::event::{
 };
 use crate::file_system::{FileSystem, LocalFileSystem};
 use crate::input::{InputBlock, TurnInput};
+use crate::instruction::InstructionFiles;
 use crate::lifecycle::{
     LifecycleEmitter, LifecycleId, LifecycleObserver, TurnErrorType, TurnLifecycle,
 };
@@ -1295,10 +1296,13 @@ impl SessionBuilder {
     pub async fn create(self) -> Result<Session, SessionError> {
         let database = self.harness.open_database().await?;
         let harness_config = &self.harness.inner;
+        let system_prompt = harness_config
+            .instructed_system_prompt(self.system_prompt)
+            .await;
         let max_history_bytes =
-            harness_config.session_history_bytes(self.system_prompt.as_deref(), &self.output);
+            harness_config.session_history_bytes(system_prompt.as_deref(), &self.output);
         let config = NewSession::new(self.id, self.output)
-            .with_optional_system_prompt(self.system_prompt)
+            .with_optional_system_prompt(system_prompt)
             .with_registration_identity(
                 harness_config
                     .model_registration
@@ -1566,6 +1570,7 @@ impl Harness {
             context_summaries: ContextSummaryPolicy::Disabled,
             execution_identity: None,
             file_system: None,
+            instruction_files: None,
             lifecycle: LifecycleEmitter::default(),
             max_history_bytes: None,
             model: None,
@@ -1716,6 +1721,16 @@ impl Harness {
     #[must_use]
     pub fn repository(mut self, repository: Repository) -> Self {
         self.config_mut().repository = Some(repository);
+
+        self
+    }
+
+    /// Hands the model `files`' global instruction file and the
+    /// [`Self::repository`]'s `AGENTS.md` files, as [`InstructionFiles`]
+    /// describes. Without this, the harness reads none.
+    #[must_use]
+    pub fn instruction_files(mut self, files: InstructionFiles) -> Self {
+        self.config_mut().instruction_files = Some(files);
 
         self
     }
@@ -2042,10 +2057,15 @@ impl Harness {
     ) -> Result<TurnOutcome, TurnError> {
         self.check_input_capability(&input)?;
         self.check_output_capability(&options)?;
-        self.admit_mandatory_content(None, None, &input, &options)?;
+        let system_prompt = self.inner.instructed_system_prompt(None).await;
+        self.admit_mandatory_content(None, system_prompt.as_deref(), &input, &options)?;
         let bash = Self::turn_bash(&self.inner, &options).await?;
         let _effects = effects.retain();
-        let request = ModelRequest::new(input, options.output().clone())
+        let history = system_prompt
+            .map(ModelMessage::System)
+            .into_iter()
+            .collect();
+        let request = ModelRequest::with_history(history, input, options.output().clone())
             .with_instructions(options.instructions())
             .with_generation(options.generation())
             .with_cache_key(Self::turn_cache_key());
@@ -2405,6 +2425,7 @@ impl Harness {
             effects: Effects::default(),
             events: None,
             file_system: &config.file_system,
+            instruction_files: config.instruction_files.is_some(),
             lifecycle: &config.lifecycle,
             max_output: config.max_output,
             model: &config.model,
@@ -2442,6 +2463,7 @@ pub struct HarnessBuilder {
     context_summaries: ContextSummaryPolicy,
     execution_identity: Option<ExecutionIdentity>,
     file_system: Option<Arc<dyn FileSystem>>,
+    instruction_files: Option<InstructionFiles>,
     lifecycle: LifecycleEmitter,
     max_history_bytes: Option<NonZeroUsize>,
     model: Option<Arc<dyn Model>>,
@@ -2648,6 +2670,14 @@ impl HarnessBuilder {
         self
     }
 
+    /// Hands the model the instruction files `files` selects and those of
+    /// the [`Self::repository`], like [`Harness::instruction_files`].
+    pub fn instruction_files(mut self, files: InstructionFiles) -> Self {
+        self.instruction_files = Some(files);
+
+        self
+    }
+
     /// Offers exactly `tools` in every turn that uses the defaults; without
     /// a set, the harness offers no tools. A [`RunRequest::tools`] or
     /// explicit [`TurnOptions`] replace the set.
@@ -2837,6 +2867,7 @@ impl HarnessBuilder {
             .map(|handler| Approval::new(handler, self.approval_timeout));
         config.context_policy = self.context_policy;
         config.context_summaries = self.context_summaries;
+        config.instruction_files = self.instruction_files;
         config.lifecycle = self.lifecycle;
         config.model_reasoning_effort = self.model_reasoning_effort;
         config.repository = self.repository;
@@ -3012,6 +3043,8 @@ struct HarnessConfig {
     execution_identity: Option<ExecutionIdentity>,
     file_system: Arc<dyn FileSystem>,
     history_budget: HistoryBudget,
+    /// Instruction files handed to the model; `None` hands it none.
+    instruction_files: Option<InstructionFiles>,
     lifecycle: LifecycleEmitter,
     /// Cataloged maximum output of [`Self::model`], which bounds each
     /// request's budget estimate; `None` for any other model.
@@ -3062,6 +3095,7 @@ impl HarnessConfig {
             execution_identity: None,
             file_system: Arc::new(LocalFileSystem),
             history_budget: HistoryBudget::Fixed(DEFAULT_MAX_HISTORY_BYTES),
+            instruction_files: None,
             lifecycle: LifecycleEmitter::default(),
             max_output: None,
             model,
@@ -3101,6 +3135,25 @@ impl HarnessConfig {
         self.max_output = handle.and_then(|handle| handle.spec().max_output());
         self.model_id = handle.map(|handle| handle.id().clone());
         self.pricing = handle.and_then(|handle| handle.spec().pricing());
+    }
+
+    /// Returns the host's `system_prompt` followed by the startup
+    /// instruction section, when this harness reads instruction files and
+    /// has a repository or a readable global file; otherwise
+    /// `system_prompt` unchanged.
+    async fn instructed_system_prompt(&self, system_prompt: Option<String>) -> Option<String> {
+        let Some(files) = &self.instruction_files else {
+            return system_prompt;
+        };
+        let root = self.repository.as_ref().map(Repository::root);
+        let Some(instructions) = files.startup_prompt(self.file_system.as_ref(), root).await else {
+            return system_prompt;
+        };
+
+        Some(match system_prompt {
+            Some(system_prompt) => format!("{system_prompt}\n\n{instructions}"),
+            None => instructions,
+        })
     }
 
     /// Returns the retained history bytes of a new session with
