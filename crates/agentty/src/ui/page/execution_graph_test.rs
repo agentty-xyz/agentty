@@ -12,7 +12,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::CellWidth;
 use ratatui::style::Modifier;
 
-use super::{actions, details, node_list, render, render_details};
+use super::{actions, control_rows, details, node_list, render, render_details};
 use crate::domain::input::InputState;
 use crate::presentation::execution_graph::tests::graph_view;
 use crate::presentation::execution_graph::{GraphEditKind, GraphEditor, GraphViewOutput};
@@ -67,6 +67,7 @@ fn proposal_inspector_renders_scrollable_details_and_available_actions() {
             "[/] execution graphs",
             "r refresh",
             "J/K scroll",
+            "N notes",
             hint
         ]
     );
@@ -584,4 +585,29 @@ fn editor_notices_wrap_and_scroll_without_hiding_the_draft() {
             .draw(|frame| render(frame, frame.area(), &view, &MarkdownRenderCache::default()))
             .expect("small render");
     }
+}
+
+#[test]
+fn controls_break_between_actions_and_never_inside_one() {
+    // Arrange
+    let actions = [
+        "q back",
+        "r refresh",
+        "s resume graph",
+        "a very long action label",
+    ];
+
+    // Act
+    let rows = control_rows(&actions, 20);
+
+    // Assert
+    assert_eq!(
+        rows,
+        [
+            "q back | r refresh",
+            "s resume graph",
+            "a very long action label"
+        ]
+    );
+    assert_eq!(control_rows(&[], 20), Vec::<String>::new());
 }

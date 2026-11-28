@@ -104,8 +104,12 @@ pub(crate) fn render(
     if let Some(editor) = &view.editor {
         render_editor(frame, panes[2], view, editor);
     } else {
+        let rows = control_rows(
+            &actions(view),
+            usize::from(panes[2].width.saturating_sub(2)),
+        );
         frame.render_widget(
-            Paragraph::new(format!("{}\n{}", actions(view).join(" | "), view.notice))
+            Paragraph::new(format!("{}\n{}", rows.join("\n"), view.notice))
                 .wrap(Wrap { trim: false })
                 .block(block("Controls")),
             panes[2],
@@ -245,13 +249,44 @@ fn block(title: &str) -> Block<'_> {
         .border_style(Style::default().fg(palette::border()))
 }
 
+/// Lays `actions` out in rows of at most `width` columns, separated by
+/// ` | ` and broken only between actions, so a key never parts from its
+/// label; an action wider than `width` takes a row of its own.
+fn control_rows(actions: &[&str], width: usize) -> Vec<String> {
+    let mut rows: Vec<String> = Vec::new();
+    for action in actions {
+        match rows.last_mut() {
+            Some(row) if row.width() + " | ".len() + action.width() <= width => {
+                row.push_str(" | ");
+                row.push_str(action);
+            }
+            _ => rows.push((*action).to_string()),
+        }
+    }
+
+    rows
+}
+
 fn actions(view: &GraphView) -> Vec<&'static str> {
-    let mut actions = vec!["q back", "[/] graph", "j/k node", "r refresh", "o output"];
+    let mut actions = vec![
+        "q back",
+        "[/] graph",
+        "j/k node",
+        "r refresh",
+        "o output",
+        "N notes",
+    ];
     if view.proposal.is_some() {
         actions.push("p proposal");
     }
     if view.selected_proposal().is_some() {
-        let mut actions = vec!["q back", "[/] execution graphs", "r refresh", "J/K scroll"];
+        let mut actions = vec![
+            "q back",
+            "[/] execution graphs",
+            "r refresh",
+            "J/K scroll",
+            "N notes",
+        ];
         if view
             .selected_proposal()
             .is_some_and(|state| !state.version.is_cancelled && state.version.approval.is_none())
