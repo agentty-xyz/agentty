@@ -8,8 +8,54 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::support::{
-    TestResult, connect_device, joined_stream, keypair, next_close, open, register, start,
+    TestResult, connect_device, joined_stream, keypair, next_close, next_stream_id, open,
+    raw_upgrade, register, start,
 };
+
+#[tokio::test]
+async fn shutdown_with_a_silent_client_waits_its_close_timeout_within_the_shutdown_timeout()
+-> TestResult {
+    // A close deadline that ends first sets the wait; a longer one is cut
+    // off by the shutdown deadline, and one too long for the clock never
+    // cuts anything off.
+    let short_close = RelayLimits::default();
+    let long_close = RelayLimits {
+        close_timeout: Duration::from_mins(1),
+        ..RelayLimits::default()
+    };
+    let endless_shutdown = RelayLimits {
+        shutdown_timeout: Duration::MAX,
+        ..RelayLimits::default()
+    };
+    for (limits, expected) in [
+        (short_close, short_close.close_timeout),
+        (long_close, long_close.shutdown_timeout),
+        (endless_shutdown, endless_shutdown.close_timeout),
+    ] {
+        // Arrange: a client that upgrades and then never sends or answers.
+        let relay = start(limits).await?;
+        let _silent = raw_upgrade(&relay, REGISTER_PATH, None).await?;
+        // Paused, the clock skips straight to whichever deadline ends the
+        // wait.
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+
+        // Act
+        relay.shutdown().await;
+        let took = started.elapsed();
+        tokio::time::resume();
+
+        // Assert: it ends at that deadline, never at the write timeout.
+        assert!(took >= expected, "{took:?} for {limits:?}");
+        assert!(
+            took.saturating_sub(expected) < Duration::from_millis(100),
+            "{took:?} for {limits:?}"
+        );
+        assert!(took < limits.write_timeout, "{took:?} for {limits:?}");
+    }
+
+    Ok(())
+}
 
 #[tokio::test]
 async fn shutdown_does_not_wait_for_an_unfinished_request() -> TestResult {
@@ -100,25 +146,28 @@ async fn shutdown_closes_every_kind_of_connection_and_releases_the_port() -> Tes
     let waiting_key = keypair()?;
     let mut waiting_control = register(&relay, &waiting_key).await?;
     let mut waiting_device = connect_device(&relay, &waiting_key).await?;
+    next_stream_id(&mut waiting_control).await?;
     let mut handshaking = open(&relay, REGISTER_PATH).await?;
 
-    // Act
-    relay.shutdown().await;
-    let closes = [
-        next_close(&mut control).await?,
-        next_close(&mut device).await?,
-        next_close(&mut instance).await?,
-        next_close(&mut waiting_device).await?,
-        next_close(&mut handshaking).await?,
-    ];
+    // Act: shutting down waits for each client to answer its close.
+    let answer_closes = async {
+        TestResult::Ok([
+            next_close(&mut control).await?,
+            next_close(&mut device).await?,
+            next_close(&mut instance).await?,
+            next_close(&mut waiting_control).await?,
+            next_close(&mut waiting_device).await?,
+            next_close(&mut handshaking).await?,
+        ])
+    };
+    let (closes, ()) = tokio::join!(answer_closes, relay.shutdown());
     let rebound = TcpListener::bind(address).await;
 
     // Assert
-    for close in closes {
+    for close in closes? {
         assert_eq!(close, (1001, "Relay stopped".to_string()));
     }
     assert!(rebound.is_ok());
-    drop(waiting_control.close(None).await);
 
     Ok(())
 }

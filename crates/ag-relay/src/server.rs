@@ -2,6 +2,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ws::{WebSocket, WebSocketUpgrade};
@@ -12,10 +13,11 @@ use axum::routing::get;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
 use crate::admission::{AdmissionPolicy, AdmitAll};
-use crate::limit::{HandshakeLimiter, RelayLimits};
+use crate::limit::{AddressLimiter, RelayLimits};
+use crate::peer::Peer;
 use crate::registry::Registry;
 use crate::{control, stream};
 
@@ -33,6 +35,9 @@ pub const STREAM_MESSAGE_PREFIX: &str = "stream ";
 /// Largest message on a control connection, in bytes. Handshake messages
 /// are far smaller.
 const CONTROL_MESSAGE_BYTES: usize = 1024;
+/// Stand-in for a shutdown deadline too far away for the clock, about
+/// thirty years, as Tokio itself uses.
+const FAR_FUTURE: Duration = Duration::from_hours(24 * 365 * 30);
 /// Largest message on a stream, in bytes: one Noise message.
 const STREAM_MESSAGE_BYTES: usize = 65_535;
 
@@ -130,7 +135,8 @@ pub async fn start_with_admission(
     let state = Arc::new(RelayState {
         admission,
         client_address_header,
-        handshakes: Arc::new(HandshakeLimiter::new(&config.limits)),
+        closing: Arc::new(AddressLimiter::closing(&config.limits)),
+        handshakes: Arc::new(AddressLimiter::handshakes(&config.limits)),
         limits: config.limits,
         open_sockets_tx: watch::Sender::new(0),
         registry: Registry::new(),
@@ -159,7 +165,8 @@ pub async fn start_with_admission(
 }
 
 /// Control handle for a running relay. Dropping it stops the relay without
-/// waiting; [`Self::shutdown`] also waits for every connection to close.
+/// waiting; [`Self::shutdown`] also waits for the connections to close,
+/// within [`RelayLimits::shutdown_timeout`].
 pub struct RelayHandle {
     local_addr: SocketAddr,
     server: JoinHandle<()>,
@@ -173,18 +180,26 @@ impl RelayHandle {
         self.local_addr
     }
 
-    /// Stops accepting connections, closes every open one, and waits until
-    /// the listener port is released. Requests that have not become
-    /// connections within [`RelayLimits::shutdown_timeout`] are dropped.
+    /// Stops accepting connections, closes every open one, releases the
+    /// listener port, and waits until every connection has closed, for at
+    /// most [`RelayLimits::shutdown_timeout`] in all, whatever clients do.
+    /// Requests that have not become connections by then are dropped, and
+    /// connections still open then end on their own: each within
+    /// [`RelayLimits::close_timeout`] of its close, and a stream caught in
+    /// its keepalive sends to two clients that stopped reading only after
+    /// up to twice [`RelayLimits::write_timeout`], when it sees the stop.
     pub async fn shutdown(mut self) {
         self.stop_signal.stop();
-        let stopped = timeout(self.state.limits.shutdown_timeout, &mut self.server).await;
-        if stopped.is_err() {
+        // A timeout past what the clock can hold waits as long as needed.
+        let deadline = Instant::now()
+            .checked_add(self.state.limits.shutdown_timeout)
+            .unwrap_or_else(|| Instant::now() + FAR_FUTURE);
+        if timeout_at(deadline, &mut self.server).await.is_err() {
             self.server.abort();
             let _ = self.server.await;
         }
         let mut open_sockets = self.state.open_sockets_tx.subscribe();
-        let _ = open_sockets.wait_for(|count| *count == 0).await;
+        let _ = timeout_at(deadline, open_sockets.wait_for(|count| *count == 0)).await;
     }
 }
 
@@ -211,11 +226,13 @@ pub(crate) struct RelayState {
     /// Resources clients may hold.
     pub(crate) limits: RelayLimits,
     /// Registered instances and unanswered streams.
-    pub(crate) registry: Registry<WebSocket>,
+    pub(crate) registry: Registry<Peer>,
     /// Header a trusted proxy sets to the client address.
     client_address_header: Option<HeaderName>,
+    /// Connections waiting in a closing handshake.
+    closing: Arc<AddressLimiter>,
     /// Registration handshakes in progress.
-    handshakes: Arc<HandshakeLimiter>,
+    handshakes: Arc<AddressLimiter>,
     /// Count of open connections, for [`RelayHandle::shutdown`].
     open_sockets_tx: watch::Sender<usize>,
     /// Becomes true once the relay stops.
@@ -230,6 +247,12 @@ impl RelayState {
         async move {
             let _ = shutdown_rx.wait_for(|is_stopping| *is_stopping).await;
         }
+    }
+
+    /// Wraps the upgraded `socket` of a client at `address` with the
+    /// relay's send and closing limits.
+    pub(crate) fn peer(&self, socket: WebSocket, address: IpAddr) -> Peer {
+        Peer::new(socket, address, &self.limits, Arc::clone(&self.closing))
     }
 
     /// Counts one open connection until the guard drops.
@@ -309,34 +332,44 @@ async fn register(
 /// Upgrades a device's stream toward a registered instance.
 async fn connect(
     State(state): State<Arc<RelayState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Path(instance_id): Path<String>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     if !state.registry.has_instance(&instance_id) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let address = state.client_address(peer, &headers);
 
     upgrade
         .max_message_size(STREAM_MESSAGE_BYTES)
         .max_frame_size(STREAM_MESSAGE_BYTES)
-        .on_upgrade(move |socket| stream::serve_device(socket, state, instance_id))
+        .on_upgrade(move |socket| {
+            let device = state.peer(socket, address);
+
+            stream::serve_device(device, state, instance_id)
+        })
 }
 
 /// Upgrades an instance's answer to a waiting stream.
 async fn accept(
     State(state): State<Arc<RelayState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Path(stream_id): Path<String>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     if !state.registry.has_pending(&stream_id) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let address = state.client_address(peer, &headers);
 
     upgrade
         .max_message_size(STREAM_MESSAGE_BYTES)
         .max_frame_size(STREAM_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
-            stream::answer(socket, &state, &stream_id);
+            stream::answer(state.peer(socket, address), &state, &stream_id);
         })
 }
 

@@ -26,7 +26,17 @@
 //!
 //! Once a stream is answered the relay forwards binary messages in both
 //! directions until either side leaves, and closes both sides with the same
-//! reason. `GET /healthz` answers `ok` for liveness probes.
+//! reason. When the relay closes a connection, it waits for the client to
+//! answer its close frame before hanging up, for at most
+//! [`RelayLimits::close_timeout`], so a client that keeps reading gets the
+//! messages sent before the close, such as a refusal's reason. A client that
+//! answers too late may lose them, and beyond [`RelayLimits::max_closing`]
+//! or [`RelayLimits::max_closing_per_address`] closing connections the
+//! relay offers its close frame once and hangs up at once, whether or not
+//! the socket had room for it. A control connection
+//! the instance ends itself, or an answer to a stream that has already
+//! ended, is dropped without a close frame. `GET /healthz` answers `ok` for
+//! liveness probes.
 //!
 //! The relay serves no page. The program that embeds it serves the web
 //! client devices run, on its own origin, and the relay accepts device

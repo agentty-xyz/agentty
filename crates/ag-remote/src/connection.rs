@@ -70,7 +70,7 @@ pub(crate) async fn serve<T: FrameTransport>(
     let first_incoming = tokio::select! {
         biased;
         () = wait_until_stopping(&mut shutdown_rx) => {
-            transport.close().await;
+            transport.leave().await;
 
             return;
         }
@@ -263,7 +263,7 @@ async fn await_approval<T: FrameTransport>(
     let decision = tokio::select! {
         biased;
         () = wait_until_stopping(shutdown_rx) => {
-            transport.close().await;
+            transport.leave().await;
 
             return None;
         }
@@ -362,7 +362,7 @@ async fn serve_authenticated<T: FrameTransport>(
         tokio::select! {
             biased;
             () = wait_until_stopping(shutdown_rx) => {
-                transport.close().await;
+                transport.leave().await;
 
                 return;
             }

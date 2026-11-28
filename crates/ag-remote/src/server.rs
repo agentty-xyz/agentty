@@ -163,8 +163,14 @@ impl RemoteServerHandle {
         Ok(())
     }
 
-    /// Leaves the relay, closes every stream, and waits until they are
-    /// closed.
+    /// Leaves the relay, closes every stream, and waits until every stream's
+    /// task has ended. Streams are closed without waiting for the relay to
+    /// answer, and each close frame gets a tenth of a second to be sent.
+    /// When the network has gone away, a stream in the middle of sending a
+    /// frame first gives that frame up to ten seconds, after which its
+    /// sends return at once; a stream rejecting its device can then take
+    /// another second to close; and one serving a request first finishes
+    /// that request.
     pub async fn shutdown(self) {
         self.stop_signal.stop();
         let _ = self.link.await;

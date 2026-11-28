@@ -4,11 +4,16 @@ use std::time::Duration;
 
 use ag_noise::PublicKey;
 use tokio::io::AsyncReadExt;
-use tokio::time::timeout;
-use tokio_tungstenite::accept_async;
+use tokio::net::TcpStream;
+use tokio::time::{Instant, timeout};
 use tokio_tungstenite::tungstenite::http::Uri;
+use tokio_tungstenite::{WebSocketStream, accept_async};
 
-use super::{Dialer, INITIAL_RETRY_DELAY, REGISTER_PATH, RelayEndpoint, retry_delay_after};
+use super::{
+    CLOSE_TIMEOUT, Dialer, INITIAL_RETRY_DELAY, LEAVE_TIMEOUT, REGISTER_PATH, RelayEndpoint,
+    RelayStream, WRITE_TIMEOUT, retry_delay_after,
+};
+use crate::encrypted::MessageCarrier;
 use crate::relay::pairing_link_on_page;
 use crate::source_support::{
     LOOPBACK_GUARD, TLS_HANDSHAKE_RECORD, TlsFixture, loopback_listener, untrusting_tls_config,
@@ -183,4 +188,82 @@ async fn secure_dial_without_tls_settings_fails_without_connecting() {
         listener.accept().map_err(|error| error.kind()).err(),
         Some(io::ErrorKind::WouldBlock)
     );
+}
+
+/// Dials a loopback relay that completes the upgrade and then never reads
+/// or answers, and returns the stream with the relay's end of it.
+async fn stream_to_a_silent_relay() -> (RelayStream, WebSocketStream<TcpStream>) {
+    let (listener, address) = loopback_listener().await;
+    let relay = tokio::spawn(async move {
+        let (connection, _) = listener.accept().await.ok()?;
+
+        accept_async(connection).await.ok()
+    });
+    let dialer = Dialer {
+        base_url: format!("ws://{address}"),
+        tls: None,
+    };
+    let stream = timeout(LOOPBACK_GUARD, dialer.open(REGISTER_PATH))
+        .await
+        .expect("dial should finish")
+        .expect("dial should upgrade");
+    let relay_end = timeout(LOOPBACK_GUARD, relay)
+        .await
+        .expect("relay should finish")
+        .expect("relay task should not panic")
+        .expect("relay should accept the upgrade");
+
+    (stream, relay_end)
+}
+
+#[tokio::test]
+async fn leaving_never_waits_for_the_relay_and_closing_waits_at_most_its_timeout() {
+    // Arrange
+    let (mut leaving, _leaving_relay) = stream_to_a_silent_relay().await;
+    let (mut closing, _closing_relay) = stream_to_a_silent_relay().await;
+    // Paused once both streams are open, the clock skips only the waits for
+    // a relay that never answers.
+    tokio::time::pause();
+
+    // Act
+    let started = Instant::now();
+    leaving.leave().await;
+    let leaving_took = started.elapsed();
+    let started = Instant::now();
+    closing.close().await;
+    let closing_took = started.elapsed();
+
+    // Assert
+    assert!(leaving_took <= LEAVE_TIMEOUT, "{leaving_took:?}");
+    assert!(closing_took >= CLOSE_TIMEOUT, "{closing_took:?}");
+    assert!(closing_took < WRITE_TIMEOUT, "{closing_took:?}");
+    assert!(leaving.is_broken && closing.is_broken);
+}
+
+#[tokio::test]
+async fn a_relay_that_stops_reading_costs_one_write_timeout_and_then_the_leave_timeout() {
+    // Arrange: messages until one cannot be sent in time, which fills the
+    // socket, as a network that went away does.
+    let (mut stream, _relay) = stream_to_a_silent_relay().await;
+    tokio::time::pause();
+    let mut sent = 0;
+    while !stream.is_broken {
+        stream.send(vec![0; 60_000]).await;
+        sent += 1;
+    }
+
+    // Act
+    let started = Instant::now();
+    stream.send(vec![0; 60_000]).await;
+    let next_send_took = started.elapsed();
+    let started = Instant::now();
+    stream.leave().await;
+    let leaving_took = started.elapsed();
+
+    // Assert
+    assert!(sent > 1, "{sent}");
+    assert_eq!(next_send_took, Duration::ZERO);
+    // The close frame cannot reach the full socket, so leaving gives up.
+    assert!(leaving_took >= LEAVE_TIMEOUT, "{leaving_took:?}");
+    assert!(leaving_took < CLOSE_TIMEOUT, "{leaving_took:?}");
 }

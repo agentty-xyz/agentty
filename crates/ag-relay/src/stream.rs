@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::Message;
 use tokio::sync::oneshot;
 use tokio::time::{interval, timeout};
 
@@ -19,10 +19,9 @@ const STREAM_ID_BYTES: usize = 16;
 ///
 /// Messages the device sends before the answer stay in its socket and are
 /// forwarded once the stream is joined.
-pub(crate) async fn serve_device(device: WebSocket, state: Arc<RelayState>, instance_id: String) {
+pub(crate) async fn serve_device(mut device: Peer, state: Arc<RelayState>, instance_id: String) {
     let _open_socket = state.track_socket();
-    let mut device = Peer::new(device, state.limits.write_timeout);
-    let (_open_stream, answer) = match OpenStream::open(&state, instance_id) {
+    let (open_stream, answer) = match OpenStream::open(&state, instance_id) {
         Ok(opened) => opened,
         Err(reason) => {
             device.close(reason).await;
@@ -38,19 +37,25 @@ pub(crate) async fn serve_device(device: WebSocket, state: Arc<RelayState>, inst
         }
     };
 
+    // Each branch frees the stream's slot before its closing handshakes,
+    // which count against the relay's closing limits instead.
     match answered {
-        Ok(instance) => {
-            let instance = Peer::new(instance, state.limits.write_timeout);
-            splice(device, instance, &state).await;
+        Ok(mut instance) => {
+            let reason = splice(&mut device, &mut instance, &state).await;
+            drop(open_stream);
+            tokio::join!(device.close(reason), instance.close(reason));
         }
-        Err(reason) => device.close(reason).await,
+        Err(reason) => {
+            drop(open_stream);
+            device.close(reason).await;
+        }
     }
 }
 
 /// Hands `instance` to the device waiting on `stream_id` and returns whether
 /// the device took it. The socket is dropped when the stream was answered or
 /// closed in the meantime.
-pub(crate) fn answer(instance: WebSocket, state: &RelayState, stream_id: &str) -> bool {
+pub(crate) fn answer(instance: Peer, state: &RelayState, stream_id: &str) -> bool {
     state
         .registry
         .accept_stream(stream_id)
@@ -70,7 +75,7 @@ impl OpenStream {
     fn open(
         state: &Arc<RelayState>,
         instance_id: String,
-    ) -> Result<(Self, oneshot::Receiver<WebSocket>), CloseReason> {
+    ) -> Result<(Self, oneshot::Receiver<Peer>), CloseReason> {
         let mut bytes = [0; STREAM_ID_BYTES];
         getrandom::fill(&mut bytes)?;
         let stream_id = hex::encode(bytes);
@@ -96,12 +101,13 @@ impl Drop for OpenStream {
 }
 
 /// Forwards binary messages between the two peers until one side leaves,
-/// stops reading, breaks a rule, or the relay stops, then closes both with
-/// the same reason.
-async fn splice(mut device: Peer, mut instance: Peer, state: &RelayState) {
+/// stops reading, breaks a rule, or the relay stops. Returns the reason to
+/// close both sides with.
+async fn splice(device: &mut Peer, instance: &mut Peer, state: &RelayState) -> CloseReason {
     let mut budget = ByteBudget::new(state.limits.max_bytes_per_minute);
     let mut ping = interval(state.limits.ping_interval);
-    let reason = loop {
+
+    loop {
         let ended = tokio::select! {
             () = state.stopping() => Some(CloseReason::RelayStopped),
             _ = ping.tick() => {
@@ -110,15 +116,13 @@ async fn splice(mut device: Peer, mut instance: Peer, state: &RelayState) {
 
                 None
             }
-            message = device.receive() => forward(message, &mut instance, &mut budget).await,
-            message = instance.receive() => forward(message, &mut device, &mut budget).await,
+            message = device.receive() => forward(message, instance, &mut budget).await,
+            message = instance.receive() => forward(message, device, &mut budget).await,
         };
         if let Some(reason) = ended {
-            break reason;
+            return reason;
         }
-    };
-    device.close(reason).await;
-    instance.close(reason).await;
+    }
 }
 
 /// Forwards one received message to the other side. Returns the reason to

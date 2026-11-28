@@ -41,6 +41,10 @@ impl MessageCarrier for ChannelCarrier {
     async fn close(&mut self) {
         self.incoming.close();
     }
+
+    async fn leave(&mut self) {
+        self.incoming.close();
+    }
 }
 
 /// A device with a finished handshake against an accepted transport.

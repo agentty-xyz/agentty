@@ -9,22 +9,23 @@ use tokio::sync::mpsc;
 use tokio::time::{interval, timeout};
 
 use crate::close::CloseReason;
-use crate::limit::HandshakeGuard;
+use crate::limit::AddressGuard;
 use crate::peer::Peer;
 use crate::server::{REGISTERED_MESSAGE, RelayState, STREAM_MESSAGE_PREFIX};
 
 /// Runs one control connection until the instance leaves, a newer
 /// registration replaces it, or the relay stops. `handshake` is held until
 /// the instance has proven its key and been admitted, so admission
-/// decisions in progress count against the handshake limits.
+/// decisions in progress count against the handshake limits; a refused
+/// registration then closes under the closing limits instead.
 pub(crate) async fn serve(
     socket: WebSocket,
     state: Arc<RelayState>,
     address: IpAddr,
-    handshake: HandshakeGuard,
+    handshake: AddressGuard,
 ) {
     let _open_socket = state.track_socket();
-    let mut instance = Peer::new(socket, state.limits.write_timeout);
+    let mut instance = state.peer(socket, address);
     let admitted = tokio::select! {
         biased;
         () = state.stopping() => Err(CloseReason::RelayStopped),
