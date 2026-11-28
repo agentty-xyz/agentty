@@ -60,7 +60,7 @@ use crate::turn::{
 };
 use crate::usage::{Cost, TurnUsage};
 use crate::write::WriteTool;
-use crate::{compaction, context, schema_contract};
+use crate::{compaction, context, instruction, schema_contract};
 
 /// Final outputs a turn may have rejected for invalid JSON or a schema
 /// violation and re-requested with corrective feedback before failing.
@@ -118,6 +118,10 @@ pub(crate) struct Engine<'a> {
     /// Sink of a run that streams its events.
     pub(crate) events: Option<Arc<EventSink>>,
     pub(crate) file_system: &'a Arc<dyn FileSystem>,
+    /// Whether a successful file `read` or `write` result carries the
+    /// instruction files of its path's folders below the repository root
+    /// that the request does not show yet.
+    pub(crate) instruction_files: bool,
     pub(crate) lifecycle: &'a LifecycleEmitter,
     /// Most tokens one response of the model may contain, from its catalog
     /// entry, which bounds a request's output estimate.
@@ -646,6 +650,17 @@ impl Engine<'_> {
                 share.keeps(call, &result, false);
                 deferred = true;
             }
+            if !deferred {
+                result = self
+                    .with_folder_instructions(
+                        call,
+                        &activity,
+                        result,
+                        request.messages(),
+                        &mut share,
+                    )
+                    .await;
+            }
             let result_bytes = result.len();
             // A read answered as a repeat returned the earlier result.
             let digest = repeated
@@ -681,6 +696,46 @@ impl Engine<'_> {
         }
 
         Ok(repetition)
+    }
+
+    /// Returns `result` of `call` carrying the instruction files of its
+    /// path's folders below the repository root that `messages` do not show
+    /// yet, when the harness hands the model instruction files, the call
+    /// read a file or applied a write, and the round's `share` holds the
+    /// larger result; otherwise returns `result` unchanged, and a later call
+    /// in those folders carries the files.
+    async fn with_folder_instructions(
+        &self,
+        call: &ToolCall,
+        activity: &ToolActivity,
+        result: String,
+        messages: &[ModelMessage],
+        share: &mut RoundShare,
+    ) -> String {
+        let Some(repository) = self.repository.filter(|_| self.instruction_files) else {
+            return result;
+        };
+        let path = match (activity, call.arguments()) {
+            (ToolActivity::Read { .. }, ToolCallArguments::Read(arguments)) => arguments.path(),
+            (ToolActivity::Write { .. }, ToolCallArguments::Write(arguments)) => arguments.path(),
+            _ => return result,
+        };
+        let shown = instruction::shown_folders(messages);
+        let files = instruction::folder_instructions(
+            self.file_system.as_ref(),
+            repository.root(),
+            path,
+            &shown,
+        )
+        .await;
+        if files.is_empty() {
+            return result;
+        }
+
+        match instruction::attach(&result, &files) {
+            Some(attached) if share.replaces(call, &result, &attached) => attached,
+            _ => result,
+        }
     }
 
     /// Fails the turn when the latest response's calls reached
@@ -1945,6 +2000,24 @@ impl RoundShare {
         if ran && used > self.round_cap {
             self.deferring = true;
 
+            return false;
+        }
+        self.used = used;
+
+        true
+    }
+
+    /// Counts `replacement` toward the round in place of the kept `result`
+    /// of `call`, and returns whether it did: only when `replacement`
+    /// weighs at most the share one result may take and the round's results
+    /// still fit the round's share.
+    fn replaces(&mut self, call: &ToolCall, result: &str, replacement: &str) -> bool {
+        let weight = self.weight(call, replacement);
+        let used = self
+            .used
+            .saturating_sub(self.weight(call, result))
+            .saturating_add(weight);
+        if weight > self.result_cap || used > self.round_cap {
             return false;
         }
         self.used = used;

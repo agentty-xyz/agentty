@@ -107,6 +107,13 @@ project-instruction discovery: Codex loads `AGENTS.md`, Claude Code loads `CLAUD
 and Antigravity loads `AGENTS.md` and `GEMINI.md`. Symlink `CLAUDE.md` and `GEMINI.md`
 to a canonical `AGENTS.md` to give every backend the same guidance.
 
+The `ag-harness` agent reads `AGENTS.md`, or `CLAUDE.md` when a folder has no
+`AGENTS.md`. When a session starts, it loads the global `AGENTS.md` from Agentty's data
+directory (`~/.agentty/AGENTS.md` by default) and the worktree root's file, together cut
+to 32 KiB. A file in a subfolder reaches the model the first time the session reads or
+writes a file in that folder or below it. Edits made after a session starts reach only
+new sessions, except for subfolder files that have not been loaded yet.
+
 ## Selecting a Backend
 
 <a id="backends-selecting-a-backend"></a> Use `/model` to choose an installed backend,

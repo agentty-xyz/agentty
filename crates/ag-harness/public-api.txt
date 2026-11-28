@@ -4098,6 +4098,7 @@ pub fn ag_harness::Harness::execution_identity(self, ag_harness::recovery::Execu
 pub fn ag_harness::Harness::file_system(self, impl ag_harness::tool::FileSystem + 'static) -> Self
 pub async fn ag_harness::Harness::fork(&self, &ag_harness::event::SessionId, ag_harness::event::TurnIndex, ag_harness::event::SessionId) -> core::result::Result<ag_harness::Session, ag_harness::HarnessError>
 pub fn ag_harness::Harness::from_registry(&ag_harness::model::ModelRegistry, &str) -> core::result::Result<Self, ag_harness::model::ModelRegistryError>
+pub fn ag_harness::Harness::instruction_files(self, ag_harness::InstructionFiles) -> Self
 pub fn ag_harness::Harness::max_history_bytes(self, core::num::nonzero::NonZeroUsize) -> Self
 pub fn ag_harness::Harness::model_reasoning_effort(self, ag_harness::model::ReasoningEffort) -> Self
 pub fn ag_harness::Harness::model_registration(&self) -> core::option::Option<&ag_harness::model::ModelRegistration>
@@ -4129,6 +4130,7 @@ pub fn ag_harness::HarnessBuilder::context_policy(self, ag_harness::model::Conte
 pub fn ag_harness::HarnessBuilder::context_summaries(self, ag_harness::model::ContextSummaryPolicy) -> Self
 pub fn ag_harness::HarnessBuilder::execution_identity(self, ag_harness::recovery::ExecutionIdentity) -> Self
 pub fn ag_harness::HarnessBuilder::file_system(self, impl ag_harness::tool::FileSystem + 'static) -> Self
+pub fn ag_harness::HarnessBuilder::instruction_files(self, ag_harness::InstructionFiles) -> Self
 pub fn ag_harness::HarnessBuilder::lifecycle_observer(self, impl ag_harness::lifecycle::LifecycleObserver + 'static) -> Self
 pub fn ag_harness::HarnessBuilder::max_history_bytes(self, core::num::nonzero::NonZeroUsize) -> Self
 pub fn ag_harness::HarnessBuilder::model(self, alloc::rcs::arc::Arc<dyn ag_harness::model::Model>) -> Self
@@ -4181,6 +4183,20 @@ pub fn ag_harness::ImageContent::eq(&self, &Self) -> bool
 impl core::fmt::Debug for ag_harness::ImageContent
 pub fn ag_harness::ImageContent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_harness::ImageContent
+pub struct ag_harness::InstructionFiles
+impl ag_harness::InstructionFiles
+pub fn ag_harness::InstructionFiles::global(&self) -> core::option::Option<&std::path::Path>
+pub fn ag_harness::InstructionFiles::with_global(self, impl core::convert::Into<std::path::PathBuf>) -> Self
+impl core::clone::Clone for ag_harness::InstructionFiles
+pub fn ag_harness::InstructionFiles::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::InstructionFiles
+impl core::cmp::PartialEq for ag_harness::InstructionFiles
+pub fn ag_harness::InstructionFiles::eq(&self, &Self) -> bool
+impl core::default::Default for ag_harness::InstructionFiles
+pub fn ag_harness::InstructionFiles::default() -> Self
+impl core::fmt::Debug for ag_harness::InstructionFiles
+pub fn ag_harness::InstructionFiles::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_harness::InstructionFiles
 pub struct ag_harness::ModelCatalog
 impl ag_harness::ModelCatalog
 pub fn ag_harness::ModelCatalog::builder() -> ag_harness::catalog::CatalogBuilder

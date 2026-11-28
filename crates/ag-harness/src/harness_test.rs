@@ -18,6 +18,8 @@ mod fault;
 mod handler;
 #[path = "harness_test/history_test.rs"]
 mod history;
+#[path = "harness_test/instruction_test.rs"]
+mod instruction;
 #[cfg(feature = "sqlite")]
 #[path = "harness_test/options_test.rs"]
 mod options;

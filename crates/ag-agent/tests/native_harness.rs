@@ -919,6 +919,69 @@ async fn edit_mode_turn_reads_writes_and_runs_bash_without_provider_secrets() {
 }
 
 #[tokio::test]
+async fn session_turn_hands_the_model_global_root_and_folder_instruction_files() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, r#""tool_call_id":"call-read""#, answer("Read"), 1).await;
+    respond(
+        &server,
+        "Read the library",
+        tool_call("call-read", "read", &json!({"path": "crates/lib.rs"})),
+        2,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    std::fs::write(
+        data_root.path().join("AGENTS.md"),
+        "Global rule from Agentty",
+    )
+    .expect("global instruction file");
+    let worktree = tempfile::tempdir().expect("worktree");
+    std::fs::create_dir(worktree.path().join("crates")).expect("crates folder");
+    for (path, content) in [
+        ("AGENTS.md", "Root rule of the repository"),
+        ("crates/AGENTS.md", "Crates folder rule"),
+        ("crates/lib.rs", "fn main() {}\n"),
+    ] {
+        std::fs::write(worktree.path().join(path), content).expect("repository file");
+    }
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, _) = run_turn(
+        &channel,
+        "session-instructions",
+        turn_request(worktree.path(), MUSE_MODEL, "Read the library"),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        result
+            .expect("turn should succeed")
+            .assistant_message
+            .answer,
+        "Read"
+    );
+    let bodies = request_bodies(&server).await;
+    assert_eq!(bodies.len(), 2);
+    let system_prompt = |body: &str| {
+        serde_json::from_str::<Value>(body).expect("request JSON")["messages"][0]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    for body in &bodies {
+        let system_prompt = system_prompt(body);
+        assert!(system_prompt.contains("## Global instructions\n\nGlobal rule from Agentty"));
+        assert!(system_prompt.contains("## `AGENTS.md`\n\nRoot rule of the repository"));
+    }
+    assert!(!bodies[0].contains("Crates folder rule"));
+    assert!(bodies[1].contains(r#"\"instruction_files\":[{\"content\":\"Crates folder rule\",\"path\":\"crates/AGENTS.md\"}]"#));
+}
+
+#[tokio::test]
 async fn edit_mode_turn_without_the_sandbox_reports_why_and_continues() {
     // Arrange
     // This test process never dispatches the sandbox helper, so the native
