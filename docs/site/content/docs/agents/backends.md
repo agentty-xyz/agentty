@@ -321,7 +321,9 @@ a key or sign-in is never chosen as the default.
 - Commands keep network access, including to services listening on `localhost` such as
   local databases or a Docker TCP socket, but cannot reach Unix sockets: not Docker's,
   and not the SSH agent's, so Git over SSH with agent keys fails inside a session.
-  Agentty pushes outside the sandbox itself.
+  Agentty pushes outside the sandbox itself. The Podman machine's SSH keys and container
+  registry credentials are hidden too, so `podman` cannot reach its machine from a
+  session.
 - Environment variables that look like credentials (names containing `TOKEN`, `SECRET`,
   `PASSWORD`, or `CREDENTIAL`, ending in `_KEY`, connection strings such as
   `DATABASE_URL`, and every `AWS_`, `GH_`, `GITHUB_`, and `GITLAB_` variable) never

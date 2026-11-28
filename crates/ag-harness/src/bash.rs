@@ -289,12 +289,15 @@ impl BashConfig {
     /// `~/.config/hub`, `~/.config/gcloud`, Git's stored credentials,
     /// `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.gem/credentials`, Cargo's
     /// credentials, Maven's and Gradle's settings, `~/.docker/config.json`,
-    /// `~/.kube/config`, Terraform's and Vault's tokens, the Codex and
-    /// Claude Code credentials, and shell histories. The same stores are
-    /// hidden where `CARGO_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
-    /// `GNUPGHOME`, `DOCKER_CONFIG`, `KUBECONFIG`, `GH_CONFIG_DIR`,
-    /// `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, the AWS, Google, and npm
-    /// configuration variables, or `HISTFILE` of the harness or the
+    /// the container registry credentials in
+    /// `~/.config/containers/auth.json`, the Podman machine keys in
+    /// `~/.local/share/containers/podman/machine`, `~/.kube/config`,
+    /// Terraform's and Vault's tokens, the Codex and Claude Code
+    /// credentials, and shell histories. The same stores are hidden where
+    /// `CARGO_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR`,
+    /// `GNUPGHOME`, `DOCKER_CONFIG`, `REGISTRY_AUTH_FILE`, `KUBECONFIG`,
+    /// `GH_CONFIG_DIR`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, the AWS, Google,
+    /// and npm configuration variables, or `HISTFILE` of the harness or the
     /// commands move them, unless they lie in the session's own
     /// directories. Preparation refuses full-disk reads when the account
     /// has no home directory.
