@@ -754,12 +754,14 @@ impl BashConfig {
     /// Unix-domain sockets other than the system resolver's and those
     /// [`Self::with_unix_socket`] grants; on Linux by sharing the
     /// host network namespace while seccomp still refuses every socket
-    /// family but IPv4 and IPv6. An executor's [`Enforcement`] describes the
-    /// isolation it applies to policies without this grant; with it, the
-    /// configuration reports at most [`Enforcement::FileSystem`], so the
-    /// model-facing description states that network access is not
-    /// restricted. A host executor that cannot open the network it otherwise
-    /// denies must refuse a policy granting it.
+    /// family but IPv4 and IPv6; connected Unix-domain stream socket pairs,
+    /// which reach no other socket, work with or without this grant. An
+    /// executor's
+    /// [`Enforcement`] describes the isolation it applies to policies without
+    /// this grant; with it, the configuration reports at most
+    /// [`Enforcement::FileSystem`], so the model-facing description states that
+    /// network access is not restricted. A host executor that cannot open the
+    /// network it otherwise denies must refuse a policy granting it.
     #[must_use]
     pub fn with_network(mut self) -> Self {
         self.snapshot.capabilities.insert(Capability::Network);

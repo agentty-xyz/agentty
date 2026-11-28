@@ -601,6 +601,33 @@ async fn native_unix_socket_allowlist_allows_only_listed_sockets() {
     assert_eq!(unlisted["stdout"], "", "{unlisted}");
 }
 
+/// Connected Unix-domain stream pairs, which async runtimes such as Tokio
+/// create for signal handling, work on Linux with and without the network
+/// grant, while datagram pairs, which could address other sockets, and
+/// opening a Unix-domain socket stay refused.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_linux_allows_connected_socket_pairs_but_no_unix_socket() {
+    // Arrange
+    let workspace = Workspace::new();
+    let command = "perl -MSocket -e 'socketpair(my $x, my $y, AF_UNIX, SOCK_STREAM, PF_UNSPEC) or \
+                   exit 3; print \"pair\\n\"; socketpair(my $d, my $e, AF_UNIX, SOCK_DGRAM, \
+                   PF_UNSPEC) and exit 4; socket(my $s, AF_UNIX, SOCK_STREAM, 0) and exit 5'";
+    let harness = workspace.harness();
+
+    for options in [
+        configuration(&workspace, std::convert::identity),
+        configuration(&workspace, BashConfig::with_network),
+    ] {
+        // Act
+        let result = run(&harness, command, &options).await;
+
+        // Assert
+        assert_eq!(result["exit_code"], 0, "{result}");
+        assert_eq!(result["stdout"], "pair\n", "{result}");
+    }
+}
+
 /// Linux cannot allow sockets by path, so a socket grant warns, or, as
 /// here, refuses the turn when the harness refuses to run without it.
 #[cfg(target_os = "linux")]
