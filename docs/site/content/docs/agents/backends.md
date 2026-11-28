@@ -341,9 +341,11 @@ a key or sign-in is never chosen as the default.
   Agentty commits the session's changes itself after each turn, so nothing is lost. A
   repository a command creates elsewhere, such as with `git init` in the temporary
   directory, is its own and works normally. Agentty's own Git ignores replacement refs
-  and grafts. Where commands run without the sandbox, a turn, task, or graph node that
-  moves or deletes the session's base branch fails before Agentty commits or publishes
-  anything, with how to restore it, and no turn starts while the base does not resolve.
+  and grafts. Where commands run without the sandbox and the session's base branch moves
+  or disappears during a turn, Agentty commits and publishes nothing and says how to
+  restore it. A session turn still keeps its answer and questions, and its changes are
+  committed after the next turn; a task or graph node fails. No turn starts while the
+  base does not resolve.
 - The temporary directory, `~/.agentty/harness/<session>/tmp/`, holds the Cargo
   (`CARGO_HOME`), npm, Go, pip, and `XDG_CACHE_HOME` caches of that session only, and is
   removed with the session; host tools and other sessions never read it. Commands can

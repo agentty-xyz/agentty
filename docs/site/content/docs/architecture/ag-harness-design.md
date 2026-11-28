@@ -531,8 +531,9 @@ sessions start on a harness model only once its provider is configured.
   the sandbox cannot run, session commands run unsandboxed and each turn reports
   `SandboxUnavailable`, which the session view shows once per session, or again when the
   reason changes or the sandbox worked in between; utility prompts refuse instead.
-  `ag-git` runs Git with `GIT_NO_REPLACE_OBJECTS` and without grafts, and a Harness turn
-  that moves its base branch fails before Agentty commits or publishes.
+  `ag-git` runs Git with `GIT_NO_REPLACE_OBJECTS` and without grafts. Agentty commits
+  and publishes nothing after a Harness turn that moves its base branch; a session turn
+  keeps its response, which the harness history already holds, and other turns fail.
 - Harnesses read
   [instruction files](@/docs/architecture/ag-harness-design.md#instruction-files), with
   the global `AGENTS.md` in the Agentty data root.

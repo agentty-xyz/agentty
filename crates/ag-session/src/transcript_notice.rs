@@ -29,7 +29,8 @@ pub enum TranscriptNotice {
     CommitAssist,
     /// Session auto-commit failure.
     CommitError,
-    /// Advisory for a commit that ran without a configured pre-commit hook.
+    /// Session auto-commit advisory, such as a commit that ran without a
+    /// configured pre-commit hook or one Agentty skipped.
     CommitWarning,
     /// Follow-on session creation failure.
     ContinueError,
