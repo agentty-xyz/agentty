@@ -701,7 +701,7 @@ async fn variable_paths(
 
 /// Credential stores that variables move out of the home directory: each
 /// variable with the entries it names, or itself when the list is empty.
-const RELOCATED_STORES: [(&str, &[&str]); 15] = [
+const RELOCATED_STORES: [(&str, &[&str]); 17] = [
     ("CARGO_HOME", &["credentials", "credentials.toml"]),
     (
         "XDG_CONFIG_HOME",
@@ -710,15 +710,21 @@ const RELOCATED_STORES: [(&str, &[&str]); 15] = [
             "hub",
             "gcloud",
             "git/credentials",
+            "containers/auth.json",
             "google-chrome",
             "chromium",
             "BraveSoftware",
             "microsoft-edge",
         ],
     ),
-    ("XDG_DATA_HOME", &["fish/fish_history"]),
+    (
+        "XDG_DATA_HOME",
+        &["fish/fish_history", "containers/podman/machine"],
+    ),
+    ("XDG_RUNTIME_DIR", &["containers/auth.json"]),
     ("GNUPGHOME", &[]),
     ("DOCKER_CONFIG", &["config.json"]),
+    ("REGISTRY_AUTH_FILE", &[]),
     ("KUBECONFIG", &[]),
     ("GH_CONFIG_DIR", &[]),
     ("CODEX_HOME", &["auth.json"]),
@@ -750,7 +756,7 @@ async fn relocated_stores(files: &dyn Inspection, policy: &ExecutionPolicy) -> V
 
 /// Credential stores inside a home directory that full-disk reads always
 /// hide, browser profiles included.
-const BUILTIN_HIDDEN_HOME_PATHS: [&str; 43] = [
+const BUILTIN_HIDDEN_HOME_PATHS: [&str; 45] = [
     "Library/Keychains",
     "Library/Cookies",
     "Library/Application Support/Firefox",
@@ -788,6 +794,8 @@ const BUILTIN_HIDDEN_HOME_PATHS: [&str; 43] = [
     ".cargo/credentials",
     ".cargo/credentials.toml",
     ".docker/config.json",
+    ".config/containers/auth.json",
+    ".local/share/containers/podman/machine",
     ".kube/config",
     ".terraform.d/credentials.tfrc.json",
     ".vault-token",

@@ -681,6 +681,8 @@ async fn access_resolves_writable_roots_hidden_paths_and_sockets() {
         ".m2/settings.xml",
         ".gradle/gradle.properties",
         ".zsh_history",
+        ".config/containers/auth.json",
+        ".local/share/containers/podman/machine",
     ] {
         for home in [&home, &host_home] {
             assert!(access.hidden_paths.contains(&home.join(store)), "{store}");
@@ -733,6 +735,8 @@ async fn full_disk_reads_hide_stores_the_environment_moves() {
             ("GNUPGHOME", relocated.join("gnupg")),
             ("CODEX_HOME", relocated.join("codex")),
             ("HISTFILE", relocated.join("history")),
+            ("XDG_RUNTIME_DIR", relocated.join("runtime")),
+            ("REGISTRY_AUTH_FILE", relocated.join("registry-auth.json")),
         ],
     };
 
@@ -743,8 +747,12 @@ async fn full_disk_reads_hide_stores_the_environment_moves() {
     for store in [
         "config/gh",
         "config/git/credentials",
+        "config/containers/auth.json",
         "config/BraveSoftware",
         "data/fish/fish_history",
+        "data/containers/podman/machine",
+        "runtime/containers/auth.json",
+        "registry-auth.json",
         "cargo/credentials.toml",
         "gnupg",
         "codex/auth.json",
