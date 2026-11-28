@@ -15,6 +15,7 @@ use ag_session::{
 use super::{
     ChildrenProgress, GraphChatCache, GraphChatSnapshot, edge_label, graph_summary,
     output_approval_notice, proposal_chat_notice, proposal_preview, proposal_standing,
+    withdrawn_approval_notice, withdrawn_count,
 };
 
 #[test]
@@ -362,6 +363,26 @@ fn children_progress_says_whether_children_still_work() {
         Some("0 of 1 child done")
     );
     assert_eq!(ChildrenProgress::of(&nodes, Some(&progress), "tests"), None);
+    // Withdrawn children leave the count, and a parent left with none shows
+    // no children line.
+    progress.nodes[3].status = GraphNodeStatus::Withdrawn;
+    assert_eq!(
+        ChildrenProgress::of(&nodes, Some(&progress), "build")
+            .map(ChildrenProgress::label)
+            .as_deref(),
+        Some("1 of 2 children done · 1 failed")
+    );
+    for state in &mut progress.nodes[1..] {
+        state.status = GraphNodeStatus::Withdrawn;
+    }
+    assert_eq!(ChildrenProgress::of(&nodes, Some(&progress), "build"), None);
+    assert_eq!(withdrawn_count(Some(&progress)), 3);
+    assert_eq!(withdrawn_count(None), 0);
+    assert_eq!(
+        withdrawn_approval_notice("plan"),
+        "`plan` no longer awaits your approval: the work waiting for its output was withdrawn, so \
+         chat replies now go to the session."
+    );
 }
 
 #[test]
@@ -493,10 +514,15 @@ fn graph_summary_counts_nodes_and_names_outputs_awaiting_approval() {
     let blocked = graph_summary(&state, Some(&progress));
     progress.status = ExecutionGraphStatus::Paused;
     let paused = graph_summary(&state, Some(&progress));
+    let mut withdrawn = progress.clone();
+    withdrawn.nodes[1].status = GraphNodeStatus::Withdrawn;
+    withdrawn.status = ExecutionGraphStatus::Completed;
+    let completed = graph_summary(&state, Some(&withdrawn));
     state.version.is_cancelled = true;
     let cancelled = graph_summary(&state, Some(&progress));
 
-    // Assert
+    // Assert: a withdrawn node leaves the total.
+    assert_eq!((completed.done, completed.total), (1, 1));
     assert_eq!(
         starting,
         SessionGraphSummary {

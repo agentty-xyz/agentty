@@ -14,7 +14,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::presentation::execution_graph::{
     FOCUSED_REVIEW_NOTE, GraphEditKind, GraphEditor, GraphView, PROPOSAL_REPLY_HINT,
-    QUESTION_REPLY_HINT, UNAVAILABLE_STATUS_LABEL, blocked_reason_label,
+    QUESTION_REPLY_HINT, UNAVAILABLE_STATUS_LABEL, blocked_reason_labels,
 };
 use crate::presentation::graph_chat::{
     CHILD_INDENT, ChildrenProgress, gate_label, proposal_preview,
@@ -23,6 +23,9 @@ use crate::ui::Component;
 use crate::ui::component::chat_input::ChatInput;
 use crate::ui::markdown::MarkdownRenderCache;
 use crate::ui::style::palette;
+
+/// Why a running fresh utility node offers no single-node cancel.
+const UTILITY_CANCEL_NOTE: &str = "utility node: stops only with its graph (x)";
 
 pub(crate) fn render(
     frame: &mut Frame,
@@ -195,10 +198,17 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
     let label = match editor.kind {
         GraphEditKind::Reply => "Reply to selected task (Enter sends; Esc cancels)".into(),
         GraphEditKind::Cancel => "Type cancel, then Enter to cancel this graph".into(),
+        GraphEditKind::CancelNode => format!(
+            "Type cancel, then Enter to stop running node {}; the rest of the graph keeps running",
+            view.node().map_or_default(|node| node.node_id.as_str())
+        ),
         GraphEditKind::ExtendBudget => format!(
             "Type how many provider calls to add to budget {}, then Enter (recorded; Esc cancels)",
             view.exhausted_budget().unwrap_or_default()
         ),
+        GraphEditKind::Withdraw => view
+            .withdrawal_preview()
+            .map_or_default(|preview| preview.prompt()),
     };
     let editor_areas = Layout::vertical([
         Constraint::Length(3),
@@ -264,6 +274,15 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
     }
     if view.can_retry() {
         actions.push("t retry node");
+    }
+    if view.can_withdraw() {
+        actions.push("d withdraw node");
+    }
+    if view.can_cancel_node() {
+        actions.push("c cancel node");
+    }
+    if view.is_running_utility() {
+        actions.push(UTILITY_CANCEL_NOTE);
     }
     if view.can_resume() {
         actions.push("s resume graph");
@@ -332,8 +351,14 @@ fn details(view: &GraphView) -> String {
             progress.status,
             progress.executions.len()
         );
-        for reason in &progress.blocked {
-            let _ = writeln!(text, "Blocked: {}", blocked_reason_label(reason));
+        // A withdrawn node is settled, so its withdrawal is no blocker.
+        let prefix = if progress.status == GraphNodeStatus::Withdrawn {
+            ""
+        } else {
+            "Blocked: "
+        };
+        for reason in blocked_reason_labels(progress) {
+            let _ = writeln!(text, "{prefix}{reason}");
         }
         if let Some(error) = &progress.last_error {
             let _ = writeln!(text, "Error: {error}");

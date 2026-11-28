@@ -1,5 +1,6 @@
 //! Execution graph structural validation and input-resolution unit tests.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use ag_protocol::ProtocolRequestProfile;
@@ -434,13 +435,49 @@ fn proposal_input_names_each_parent_without_captured_instructions() {
     graph.nodes[1].parent_id = Some("first".into());
 
     // Act
-    let input = graph.proposal_input();
+    let input = graph.proposal_input(&BTreeSet::new());
+    let marked = graph.proposal_input(&BTreeSet::from(["first".to_string()]));
 
     // Assert
     assert_eq!(input[0]["parent_id"], serde_json::Value::Null);
     assert_eq!(input[1]["parent_id"], "first");
     assert_eq!(input[1]["agent_id"], "reviewer");
     assert!(!input.to_string().contains("Review the supplied diff"));
+    assert!(!input.to_string().contains("withdrawn"));
+    assert_eq!(marked[0]["withdrawn"], true);
+    assert_eq!(marked[1].get("withdrawn"), None);
+}
+
+#[test]
+fn appended_nodes_cannot_use_withdrawn_nodes() {
+    // Arrange
+    let graph = graph();
+    let withdrawn = BTreeSet::from(["first".to_string()]);
+    let mut child = graph.nodes[1].clone();
+    child.dependencies.clear();
+    child.inputs.clear();
+    child.parent_id = Some("first".into());
+    let mut dependent = graph.nodes[1].clone();
+    dependent.parent_id = None;
+
+    // Act / Assert
+    assert_eq!(
+        ExecutionGraph::refuse_withdrawn_references(std::slice::from_ref(&child), &withdrawn),
+        Err(GraphContractError::WithdrawnParent {
+            node: "second".into(),
+            parent: "first".into(),
+        })
+    );
+    assert!(
+        ExecutionGraph::refuse_withdrawn_references(&[dependent.clone()], &withdrawn)
+            .expect_err("dependency")
+            .to_string()
+            .contains("depends on withdrawn node `first`")
+    );
+    assert_eq!(
+        ExecutionGraph::refuse_withdrawn_references(&[dependent], &BTreeSet::new()),
+        Ok(())
+    );
 }
 
 #[test]

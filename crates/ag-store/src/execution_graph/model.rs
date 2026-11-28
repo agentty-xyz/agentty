@@ -49,6 +49,16 @@ pub struct StoredGraphResult {
     pub validation: Option<StoredGraphEvidence>,
 }
 
+/// Nodes one withdrawal took out of a graph.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithdrawnGraphNodes {
+    /// Whether this call recorded the withdrawal; `false` for a redelivery.
+    pub is_recorded: bool,
+    /// The requested node first, then the unstarted dependents withdrawn with
+    /// it in declaration order.
+    pub node_ids: Vec<String>,
+}
+
 /// One node's prior conversation and current continuation, kept separate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphNodeHistory {

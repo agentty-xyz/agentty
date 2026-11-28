@@ -27,6 +27,7 @@ use crate::presentation::graph_chat::{
     AWAITING_APPROVAL_LABEL, CANCELLED_LABEL, CHILD_INDENT, ChildrenProgress, GENERATING_LABEL,
     GraphChatSnapshot, NEEDS_INPUT_LABEL, NodeStatus, STARTING_LABEL, approval_request, edge_label,
     generation_failed_label, graph_status_label, is_dependency_satisfied, launched_graph_nodes,
+    withdrawn_count,
 };
 use crate::ui::help_format;
 use crate::ui::style::palette;
@@ -187,10 +188,11 @@ fn panel_block(snapshot: Option<&GraphChatSnapshot>) -> Block<'static> {
         .flat_map(|progress| &progress.nodes)
         .filter(|state| state.status == GraphNodeStatus::Succeeded)
         .count();
+    let total = nodes
+        .len()
+        .saturating_sub(withdrawn_count(snapshot.progress.as_ref()));
 
-    block.title_top(
-        Line::styled(format!("{done}/{} done", nodes.len()), muted_style()).right_aligned(),
-    )
+    block.title_top(Line::styled(format!("{done}/{total} done"), muted_style()).right_aligned())
 }
 
 /// Proposal lifecycle rows shown above the node graph, each with one style.
@@ -295,13 +297,15 @@ fn active_glyph(spinner_frame: usize) -> &'static str {
 
 /// Full-width bar of finished nodes in the success color, then active nodes
 /// in the info color with a highlight sweeping through them, then a muted
-/// track for the rest. Active nodes always claim at least one cell.
+/// track for the rest. Active nodes always claim at least one cell, and
+/// withdrawn nodes claim none.
 fn progress_bar(
     progress: &ExecutionGraphProgress,
     node_count: usize,
     width: usize,
     spinner_frame: usize,
 ) -> Option<Line<'static>> {
+    let node_count = node_count.saturating_sub(withdrawn_count(Some(progress)));
     if node_count == 0 || width == 0 {
         return None;
     }
@@ -784,6 +788,7 @@ fn status_glyph(status: NodeStatus, spinner_frame: usize) -> (&'static str, Colo
         NodeStatus::Live(GraphNodeStatus::Succeeded) => ("✓", palette::success()),
         NodeStatus::Live(GraphNodeStatus::Failed) => ("✗", palette::danger()),
         NodeStatus::Live(GraphNodeStatus::Cancelled) => ("⊘", palette::text_subtle()),
+        NodeStatus::Live(GraphNodeStatus::Withdrawn) => ("–", palette::text_subtle()),
     }
 }
 
@@ -826,6 +831,18 @@ fn node_priority(
         {
             0
         }
+        // A withdrawn node's blocked reason names its withdrawal; it is
+        // settled, not waiting.
+        Some(node)
+            if matches!(
+                node.status,
+                GraphNodeStatus::Succeeded
+                    | GraphNodeStatus::Cancelled
+                    | GraphNodeStatus::Withdrawn
+            ) =>
+        {
+            4
+        }
         Some(node) if !node.blocked.is_empty() => 1,
         Some(node)
             if matches!(
@@ -834,14 +851,6 @@ fn node_priority(
             ) =>
         {
             2
-        }
-        Some(node)
-            if matches!(
-                node.status,
-                GraphNodeStatus::Succeeded | GraphNodeStatus::Cancelled
-            ) =>
-        {
-            4
         }
         _ => 3,
     }

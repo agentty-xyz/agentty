@@ -32,8 +32,9 @@ It also accepts [task](@/docs/core-components/durable-components/task.md) creati
 ordinary and role-aware attempt submission, plan acceptance, and explicit completion.
 For [execution graphs](@/docs/core-components/durable-components/execution-graph.md), it
 accepts proposal generation, actions on an exact proposal version, explicit start,
-cancellation, resume, node continuation, and acceptance of an exact result. Session,
-task, and graph reads remain separate queries.
+cancellation, resume, node withdrawal, cancellation of one running node, node
+continuation, and acceptance of an exact result. Session, task, and graph reads remain
+separate queries.
 
 Each request carries a fresh command ID and an initiator: terminal, session API, or
 remote control. Durable messages, task attempts, and review publication also carry an

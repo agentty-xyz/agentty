@@ -1,12 +1,12 @@
-//! Graph lifecycle control: cancellation, node continuation (retry, answer,
-//! reply), and node history.
+//! Graph lifecycle control: cancellation of a graph or one of its nodes,
+//! node continuation (retry, answer, reply), and node history.
 
 use std::fmt::Write as _;
 
 use ag_protocol::parse_protocol_response_strict;
 use ag_session::{
-    ContinueGraphNodeRequest, ExecutionGraph, GraphContext, GraphControlRequest, GraphExecutionRef,
-    GraphNodeContinuation,
+    CancelGraphNodeRequest, ContinueGraphNodeRequest, ExecutionGraph, GraphContext,
+    GraphControlRequest, GraphExecutionRef, GraphNodeContinuation,
 };
 use sqlx::SqliteConnection;
 
@@ -82,8 +82,12 @@ impl SqliteGraphRepository {
     pub(super) async fn cancel_graph(&self, request: &GraphControlRequest) -> Result<(), DbError> {
         let mut transaction = begin_write(&self.pool, "cancel graph").await?;
         let graph = Self::current(&mut transaction, &request.graph_id, request.revision).await?;
+        let withdrawn = Self::withdrawals(&mut transaction, &graph.id).await?;
         let mut completed = true;
         for node in &graph.nodes {
+            if withdrawn.contains_key(&node.id) {
+                continue;
+            }
             let Some(record) = Self::node_execution(&mut transaction, &graph, &node.id).await?
             else {
                 completed = false;
@@ -118,6 +122,60 @@ impl SqliteGraphRepository {
         transaction.commit().await?;
 
         Ok(())
+    }
+
+    /// Flags the exact running or queued task execution of one node for
+    /// cancellation, leaving the rest of the graph open, and returns the
+    /// operation the flag stops. The worker that owns the execution settles it
+    /// as canceled.
+    pub(super) async fn cancel_graph_node(
+        &self,
+        request: &CancelGraphNodeRequest,
+    ) -> Result<Option<String>, DbError> {
+        let graph_id = &request.graph.graph_id;
+        let mut transaction = begin_write(&self.pool, "cancel graph node").await?;
+        let graph = Self::current(&mut transaction, graph_id, request.graph.revision).await?;
+        if Self::cancelled(&mut transaction, graph_id).await? {
+            return Err(Self::invalid("Canceled graphs cannot cancel nodes"));
+        }
+        let latest = Self::node_execution(&mut transaction, &graph, &request.node_id).await?;
+        if latest.map(|record| record.execution).as_ref() != Some(&request.execution) {
+            return Err(Self::invalid(
+                "Node cancellation must name the node's latest execution",
+            ));
+        }
+        let GraphExecutionRef::TaskAttempt { operation_id, .. } = &request.execution else {
+            return Err(Self::invalid(
+                "Only task-conversation nodes can be canceled one at a time; cancel the graph \
+                 instead",
+            ));
+        };
+        let operation = sqlx::query!(
+            "SELECT status, cancel_requested FROM session_operation WHERE id = ?",
+            operation_id
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        // Startup recovery flags the operations it fails, so a flag alone
+        // does not mean the execution still runs.
+        if !matches!(operation.status.as_str(), "queued" | "running") {
+            return Err(Self::invalid(format!(
+                "Node {} is no longer running",
+                request.node_id
+            )));
+        }
+        if operation.cancel_requested != 0 {
+            return Ok(None);
+        }
+        sqlx::query!(
+            "UPDATE session_operation SET cancel_requested = 1 WHERE id = ?",
+            operation_id
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+
+        Ok(Some(operation_id.clone()))
     }
 
     pub(super) async fn continue_graph_node(

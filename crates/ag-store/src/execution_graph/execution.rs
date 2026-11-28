@@ -30,6 +30,9 @@ impl SqliteGraphRepository {
             .iter()
             .find(|node| node.id == record.node_id)
             .ok_or_else(|| Self::invalid("Execution node does not exist"))?;
+        if Self::is_withdrawn(connection, &graph.id, &node.id).await? {
+            return Err(Self::invalid("Withdrawn nodes take no executions"));
+        }
         match (&node.execution.context, &record.execution) {
             (GraphContext::Fresh, GraphExecutionRef::UtilityRun { .. }) => {}
             (

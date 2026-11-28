@@ -4,7 +4,7 @@
 use ag_protocol::{ProtocolRequestProfile, QuestionItem};
 use ag_session::{
     ExecutionGraphStatus, GraphBlockedReason, GraphCompletionGate, GraphDependency,
-    GraphNodeStatus, GraphWorkspaceAccess,
+    GraphNodeStatus, GraphNodeWithdrawal, GraphWorkspaceAccess,
 };
 use ag_tui_text::text_util::wrap_lines_breaking_long_words;
 use ratatui::Terminal;
@@ -386,6 +386,94 @@ fn inspector_renders_blocks_exact_output_and_supported_controls() {
             Some(_) => {}
         }
     }
+}
+
+#[test]
+fn inspector_offers_withdrawal_and_node_cancellation_only_where_they_apply() {
+    // Arrange: `second` never started; `first` runs in `running`.
+    let mut pending = graph_view();
+    pending.selected_node = 1;
+    let mut running = graph_view();
+    running.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    running.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind: GraphEditKind::CancelNode,
+        needs_reconciliation: false,
+    });
+    let mut withdrawn = pending.clone();
+    let node = &mut withdrawn.progress.as_mut().expect("progress").nodes[1];
+    node.status = GraphNodeStatus::Withdrawn;
+    node.blocked = vec![GraphBlockedReason::Withdrawn(GraphNodeWithdrawal {
+        actor: "user".into(),
+        requested_node_id: "second".into(),
+    })];
+
+    // Act
+    let pending_actions = actions(&pending);
+    let running_actions = actions(&running);
+    let withdrawn_actions = actions(&withdrawn);
+    let markdown = MarkdownRenderCache::default();
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+    terminal
+        .draw(|frame| render(frame, frame.area(), &running, &markdown))
+        .expect("render");
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect();
+
+    // Assert
+    assert!(pending_actions.contains(&"d withdraw node"));
+    assert!(!pending_actions.contains(&"c cancel node"));
+    assert!(running_actions.contains(&"c cancel node"));
+    assert!(!running_actions.contains(&"d withdraw node"));
+    assert!(!withdrawn_actions.contains(&"d withdraw node"));
+    assert!(rendered.contains("stop running node first"));
+    assert!(details(&withdrawn).contains("Status: Withdrawn"));
+    assert!(details(&withdrawn).contains("\nWithdrawn by user"));
+    assert!(!details(&withdrawn).contains("Blocked:"));
+}
+
+#[test]
+fn withdrawal_confirmations_and_utility_nodes_explain_themselves() {
+    // Arrange: withdrawing `second` leaves nothing to run; `first` runs as a
+    // fresh utility in `utility`.
+    let mut confirming = graph_view();
+    confirming.selected_node = 1;
+    confirming.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind: GraphEditKind::Withdraw,
+        needs_reconciliation: false,
+    });
+    let mut utility = graph_view();
+    let node = &mut utility.progress.as_mut().expect("progress").nodes[0];
+    node.status = GraphNodeStatus::Running;
+    node.executions = vec![ag_session::GraphExecutionRef::UtilityRun {
+        run_id: "run".into(),
+    }];
+    let markdown = MarkdownRenderCache::default();
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).expect("terminal");
+
+    // Act
+    terminal
+        .draw(|frame| render(frame, frame.area(), &confirming, &markdown))
+        .expect("render");
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect();
+
+    // Assert
+    assert!(rendered.contains("Withdraw second."));
+    assert!(rendered.contains("the graph then completes"));
+    assert!(actions(&utility).contains(&"utility node: stops only with its graph (x)"));
+    assert!(!actions(&utility).contains(&"c cancel node"));
 }
 
 #[test]

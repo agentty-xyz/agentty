@@ -1,6 +1,6 @@
 //! Explicit graph launch and wakeups; execution remains owned by workers.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,9 +29,9 @@ use crate::domain::session::{SessionId, Status};
 use crate::domain::session_message::SessionTranscript;
 use crate::infra::db::GraphEvidence;
 use crate::presentation::execution_graph::{
-    GraphViewOutput, outputs_awaiting_acceptance, takes_revision_guidance,
+    GraphViewOutput, is_focused_review_graph, outputs_awaiting_acceptance, takes_revision_guidance,
 };
-use crate::presentation::graph_chat::output_approval_notice;
+use crate::presentation::graph_chat::{output_approval_notice, withdrawn_approval_notice};
 
 /// Launches retain their executor and budgets even after dispatch stops.
 pub(super) struct GraphDriver {
@@ -433,6 +433,118 @@ impl App {
         self.services.wake_graphs();
 
         Ok(())
+    }
+
+    /// Records the withdrawal of a node that never started, with its
+    /// unstarted dependents, then wakes the graph's driver, which completes
+    /// the graph once nothing else is left to run. The revision does not
+    /// change, so a retained driver keeps its graph.
+    ///
+    /// An output whose only waiting dependents went with the withdrawal no
+    /// longer awaits approval, so the chat says a reply now reaches the
+    /// session instead.
+    pub(super) async fn withdraw_api_execution_graph_node(
+        &mut self,
+        request: ag_session::WithdrawGraphNodeRequest,
+    ) -> Result<(), ag_session::SessionError> {
+        let graph_id = &request.graph.graph_id;
+        let progress = self.graph_node_control_progress(graph_id).await?;
+        let awaited = Self::awaited_producers(&progress);
+        // A withdrawn node never started, so it holds no work to discard.
+        self.services
+            .db()
+            .graphs()
+            .withdraw_node(&request)
+            .await
+            .map_err(|error| ag_session::SessionError::Operation(error.to_string()))?;
+        self.services.wake_graphs();
+        let still_awaited = self
+            .execution_graph_progress(graph_id)
+            .await?
+            .map_or_default(|progress| Self::awaited_producers(&progress));
+        let released = awaited.difference(&still_awaited).collect::<Vec<_>>();
+        if let Some((_, transcript)) = self
+            .reply_session_handles(&progress.session_id)
+            .filter(|_| !released.is_empty())
+        {
+            for node_id in released {
+                SessionTaskService::append_workflow_notice(
+                    &transcript,
+                    self.services.db(),
+                    &self.services.event_sender(),
+                    &self.services.session_update_versions(),
+                    &progress.session_id,
+                    &withdrawn_approval_notice(node_id),
+                )
+                .await;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Records cancellation of one node's running execution, then interrupts
+    /// its task turn. The worker settles it as canceled and releases its
+    /// leases; the graph's other nodes keep running.
+    pub(super) async fn cancel_api_execution_graph_node(
+        &mut self,
+        request: ag_session::CancelGraphNodeRequest,
+    ) -> Result<(), ag_session::SessionError> {
+        self.graph_node_control_progress(&request.graph.graph_id)
+            .await?;
+        let flagged = self
+            .services
+            .db()
+            .graphs()
+            .cancel_node(&request)
+            .await
+            .map_err(|error| ag_session::SessionError::Operation(error.to_string()))?;
+        // A redelivery finds the operation flagged and its turn interrupted.
+        if let Some(operation_id) = flagged {
+            self.sessions.cancel_agent_task_attempt(&operation_id);
+        }
+        // Every node runs in the session worktree today, which cancelling
+        // keeps. Once a node runs in a worktree of its own, discarding that
+        // worktree after cancellation asks the user first when it holds
+        // commits; that check belongs here.
+        self.services.wake_graphs();
+
+        Ok(())
+    }
+
+    /// Reads the progress of a graph whose nodes a caller withdraws or
+    /// cancels, refusing a missing graph and a focused review, which only
+    /// its review workflow drives.
+    async fn graph_node_control_progress(
+        &self,
+        graph_id: &str,
+    ) -> Result<ExecutionGraphProgress, ag_session::SessionError> {
+        let invalid = ag_session::SessionError::Operation;
+        let graph = self
+            .services
+            .db()
+            .graphs()
+            .load_graph(graph_id, None)
+            .await
+            .map_err(|error| invalid(error.to_string()))?;
+        let progress = self.execution_graph_progress(graph_id).await?;
+
+        match (graph, progress) {
+            (Some(graph), _) if is_focused_review_graph(&graph) => Err(invalid(
+                "Focused-review graphs follow their review; regenerate the review instead".into(),
+            )),
+            (Some(_), Some(progress)) => Ok(progress),
+            _ => Err(invalid("Graph does not exist".into())),
+        }
+    }
+
+    /// Producers whose validated output a pending dependent waits for the
+    /// user to accept.
+    fn awaited_producers(progress: &ExecutionGraphProgress) -> BTreeSet<String> {
+        outputs_awaiting_acceptance(progress)
+            .into_iter()
+            .map(|(producer, _)| producer.node_id.clone())
+            .collect()
     }
 
     pub(super) async fn resume_api_execution_graph(

@@ -33,8 +33,22 @@ impl SqliteGraphRepository {
         graph: &ExecutionGraph,
     ) -> Result<ExecutionGraphProgress, DbError> {
         let cancelled = Self::cancelled(connection, &graph.id).await?;
+        let mut withdrawn = Self::withdrawals(connection, &graph.id).await?;
         let mut nodes = Vec::new();
         for node in &graph.nodes {
+            // A withdrawn node never started, so it has no execution.
+            if let Some(withdrawal) = withdrawn.remove(&node.id) {
+                nodes.push(GraphNodeProgress {
+                    blocked: vec![GraphBlockedReason::Withdrawn(withdrawal)],
+                    executions: Vec::new(),
+                    last_error: None,
+                    node_id: node.id.clone(),
+                    questions: Vec::new(),
+                    results: Vec::new(),
+                    status: GraphNodeStatus::Withdrawn,
+                });
+                continue;
+            }
             let mut progress = Self::node_progress(connection, graph, node).await?;
             if cancelled && progress.status == GraphNodeStatus::Pending {
                 progress.status = GraphNodeStatus::Cancelled;
@@ -44,10 +58,12 @@ impl SqliteGraphRepository {
         }
         let status = if cancelled {
             ExecutionGraphStatus::Cancelled
-        } else if nodes
-            .iter()
-            .all(|node| node.status == GraphNodeStatus::Succeeded)
-        {
+        } else if nodes.iter().all(|node| {
+            matches!(
+                node.status,
+                GraphNodeStatus::Succeeded | GraphNodeStatus::Withdrawn
+            )
+        }) {
             ExecutionGraphStatus::Completed
         } else if nodes.iter().any(|node| {
             matches!(

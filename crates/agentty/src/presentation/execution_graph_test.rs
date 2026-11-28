@@ -1,5 +1,6 @@
 //! Graph inspector state unit tests for revision guidance, output acceptance,
-//! result-schema display, action authority, and draft reconciliation.
+//! result-schema display, action authority, draft reconciliation, and node
+//! withdrawal wording.
 
 use std::num::NonZeroU64;
 
@@ -8,13 +9,13 @@ use ag_session::{
     AgentDefinition, AgentKind, AgentModel, AgentSelection, EnvId, ExecutionGraph,
     ExecutionGraphProgress, ExecutionGraphStatus, GraphBlockedReason, GraphCompletionGate,
     GraphContext, GraphDependency, GraphExecutionProfile, GraphExecutionRef, GraphNode,
-    GraphNodeProgress, GraphNodeStatus, GraphOutput, GraphPostProcessing, GraphResult,
-    GraphResultRef, GraphResultState, GraphWorkspaceAccess,
+    GraphNodeProgress, GraphNodeStatus, GraphNodeWithdrawal, GraphOutput, GraphPostProcessing,
+    GraphResult, GraphResultRef, GraphResultState, GraphWorkspaceAccess,
 };
 
 use super::{
-    GraphEditKind, GraphEditor, GraphView, GraphViewOutput, outputs_awaiting_acceptance,
-    takes_revision_guidance,
+    GraphEditKind, GraphEditor, GraphView, GraphViewOutput, WithdrawalPreview,
+    blocked_reason_label, outputs_awaiting_acceptance, takes_revision_guidance, withdrawal_notice,
 };
 use crate::domain::input::InputState;
 use crate::presentation::app_mode::ConfirmationViewMode;
@@ -628,4 +629,237 @@ fn inspector_navigation_follows_children_under_their_parent() {
     assert_eq!(backward, Some(2));
     assert_eq!(unloaded, None);
     assert_eq!(view.node_order(), Vec::new());
+}
+
+#[test]
+fn only_unstarted_nodes_withdraw_and_only_running_tasks_cancel_alone() {
+    // Arrange: `first` succeeded and `second` never started.
+    let view = graph_view();
+    let mut pending = view.clone();
+    pending.selected_node = 1;
+
+    // Act / Assert
+    assert!(pending.can_withdraw());
+    assert!(!view.can_withdraw());
+    for scenario in [
+        "focused-review",
+        "cancelled-graph",
+        "completed",
+        "missing-progress",
+    ] {
+        let mut changed = pending.clone();
+        change_view(&mut changed, scenario);
+        assert!(!changed.can_withdraw(), "{scenario}");
+    }
+    for (scenario, can_cancel_node) in [
+        ("running", true),
+        ("queued", true),
+        ("failed", false),
+        ("utility-run", false),
+        ("cancelled-graph", false),
+    ] {
+        let mut changed = view.clone();
+        if scenario == "utility-run" {
+            change_view(&mut changed, "running");
+            changed.progress.as_mut().expect("progress").nodes[0].executions =
+                vec![GraphExecutionRef::UtilityRun {
+                    run_id: "run".into(),
+                }];
+        } else {
+            if scenario == "cancelled-graph" {
+                change_view(&mut changed, "running");
+            }
+            change_view(&mut changed, scenario);
+        }
+        assert_eq!(changed.can_cancel_node(), can_cancel_node, "{scenario}");
+    }
+}
+
+#[test]
+fn node_cancellation_drafts_reconcile_only_for_the_same_running_execution() {
+    // Arrange
+    let mut original = graph_view();
+    change_view(&mut original, "running");
+    original.editor = Some(GraphEditor {
+        input: InputState::with_text("cancel".into()),
+        kind: GraphEditKind::CancelNode,
+        needs_reconciliation: true,
+    });
+
+    // Act / Assert
+    for scenario in ["same", "settled", "retried"] {
+        let mut current = original.clone();
+        let node = &mut current.progress.as_mut().expect("progress").nodes[0];
+        match scenario {
+            "settled" => node.status = GraphNodeStatus::Succeeded,
+            "retried" => node.executions.push(GraphExecutionRef::TaskAttempt {
+                attempt_id: "retry".into(),
+                operation_id: "retry-operation".into(),
+                task_id: "task-first".into(),
+            }),
+            _ => {}
+        }
+        assert_eq!(
+            original.can_reconcile_editor(&current),
+            scenario == "same",
+            "{scenario}"
+        );
+    }
+}
+
+#[test]
+fn withdrawals_name_who_withdrew_each_node_and_what_went_with_it() {
+    // Arrange
+    let withdrawal = |requested: &str| {
+        GraphBlockedReason::Withdrawn(GraphNodeWithdrawal {
+            actor: "user".into(),
+            requested_node_id: requested.into(),
+        })
+    };
+    // `second` depends on `first`, whose children `child-a` and `child-b`
+    // went with it.
+    let mut view = graph_view();
+    for id in ["child-a", "child-b"] {
+        let mut child = view.graphs[0].nodes[1].clone();
+        child.id = id.into();
+        child.parent_id = Some("first".into());
+        view.graphs[0].nodes.push(child);
+        let progress = view.progress.as_mut().expect("progress");
+        let mut state = progress.nodes[1].clone();
+        state.node_id = id.into();
+        progress.nodes.push(state);
+    }
+    for node in &mut view.progress.as_mut().expect("progress").nodes[1..] {
+        node.status = GraphNodeStatus::Withdrawn;
+        node.blocked = vec![withdrawal("first")];
+    }
+    let mut children_only = view.progress.clone().expect("progress");
+    children_only.nodes[1].blocked = vec![withdrawal("second")];
+    let mut dependents_only = children_only.clone();
+    for node in &mut dependents_only.nodes[2..] {
+        node.blocked = vec![withdrawal("other")];
+    }
+    dependents_only.nodes[1].blocked = vec![withdrawal("first")];
+    let mut alone = dependents_only.clone();
+    alone.nodes[1].blocked = vec![withdrawal("second")];
+    let graph = view.graph();
+
+    // Act / Assert
+    assert_eq!(
+        blocked_reason_label("first", &withdrawal("first")),
+        "Withdrawn by user"
+    );
+    assert_eq!(
+        blocked_reason_label("second", &withdrawal("first")),
+        "Withdrawn by user along with first"
+    );
+    for (progress, notice) in [
+        (
+            view.progress.as_ref(),
+            "Withdrew first; its children child-a, child-b; the nodes that could no longer run: \
+             second.",
+        ),
+        (
+            Some(&children_only),
+            "Withdrew first; its children child-a, child-b.",
+        ),
+        (
+            Some(&dependents_only),
+            "Withdrew first; the nodes that could no longer run: second.",
+        ),
+        (Some(&alone), "Withdrew first; it will not run."),
+    ] {
+        assert_eq!(withdrawal_notice(graph, progress, "first"), notice);
+    }
+}
+
+#[test]
+fn withdrawals_ask_first_when_they_take_more_or_complete_the_graph() {
+    // Arrange: `first` succeeded; `second` and `third` never started, and
+    // `third` is a child of `second`.
+    let mut view = graph_view();
+    let mut third = view.graphs[0].nodes[1].clone();
+    third.id = "third".into();
+    third.parent_id = Some("second".into());
+    view.graphs[0].nodes.push(third);
+    let progress = view.progress.as_mut().expect("progress");
+    let mut state = progress.nodes[1].clone();
+    state.node_id = "third".into();
+    progress.nodes.push(state);
+    let mut parent = view.clone();
+    parent.selected_node = 1;
+    let mut lone = view.clone();
+    lone.selected_node = 2;
+    let mut last = parent.clone();
+    last.graphs[0].nodes.truncate(2);
+    last.progress.as_mut().expect("progress").nodes.truncate(2);
+
+    // Act
+    let parent_preview = parent.withdrawal_preview().expect("parent preview");
+    let lone_preview = lone.withdrawal_preview().expect("child preview");
+    let last_preview = last.withdrawal_preview().expect("last preview");
+
+    // Assert: a child alone leaves its parent pending, so it goes at once.
+    assert_eq!(parent_preview.children, ["third"]);
+    assert!(parent_preview.needs_confirmation() && parent_preview.completes);
+    assert_eq!(
+        parent_preview.prompt(),
+        "Withdraw second; its children third. Nothing else is left to run, so the graph then \
+         completes and can no longer gain nodes. Enter withdraws for good; Esc keeps them."
+    );
+    assert!(!lone_preview.needs_confirmation());
+    assert!(last_preview.needs_confirmation() && last_preview.others.is_empty());
+    assert_eq!(
+        last_preview.prompt(),
+        "Withdraw second. Nothing else is left to run, so the graph then completes and can no \
+         longer gain nodes. Enter withdraws for good; Esc keeps them."
+    );
+    // Taking more while other work stays pending asks without the warning.
+    let taking_more = WithdrawalPreview {
+        children: vec!["third".into()],
+        completes: false,
+        node_id: "second".into(),
+        others: Vec::new(),
+    };
+    assert!(taking_more.needs_confirmation());
+    assert_eq!(
+        taking_more.prompt(),
+        "Withdraw second; its children third. Enter withdraws for good; Esc keeps them."
+    );
+    view.progress = None;
+    assert_eq!(view.withdrawal_preview(), None);
+}
+
+#[test]
+fn running_utility_nodes_say_why_they_cancel_only_with_their_graph() {
+    // Arrange
+    let mut view = graph_view();
+    change_view(&mut view, "running");
+    let mut utility = view.clone();
+    utility.progress.as_mut().expect("progress").nodes[0].executions =
+        vec![GraphExecutionRef::UtilityRun {
+            run_id: "run".into(),
+        }];
+
+    // Act / Assert
+    assert!(!view.is_running_utility());
+    assert!(utility.is_running_utility() && !utility.can_cancel_node());
+}
+
+#[test]
+fn withdrawal_drafts_reconcile_only_while_the_same_node_can_go() {
+    // Arrange
+    let mut original = graph_view();
+    original.selected_node = 1;
+    original.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind: GraphEditKind::Withdraw,
+        needs_reconciliation: true,
+    });
+    let mut started = original.clone();
+    started.progress.as_mut().expect("progress").nodes[1].status = GraphNodeStatus::Queued;
+
+    // Act / Assert
+    assert!(original.can_reconcile_editor(&original.clone()));
+    assert!(!original.can_reconcile_editor(&started));
 }

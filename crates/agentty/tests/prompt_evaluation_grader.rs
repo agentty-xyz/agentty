@@ -14,7 +14,7 @@
 //! the note that carries another provider's reasoning after a switch, which
 //! no live case covers yet.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
@@ -699,12 +699,23 @@ impl Case {
         };
         let state = ag_session::test_support::graph_proposal_state("evaluation", "session");
         let resolution = graph_resolution(&state);
-        let valid = if self.name == "graph-expansion-child" {
-            expansion_base()
+        let valid = match self.name {
+            "graph-expansion-child" => expansion_base()
                 .and_then(|base| resolution.resolve_expansion(&base, &proposal))
-                .is_ok()
-        } else {
-            resolution.resolve(&proposal).is_ok()
+                .is_ok(),
+            // A replacement must also leave the withdrawn node unused, as
+            // the host checks before showing the preview.
+            "graph-expansion-withdrawn" => withdrawn_expansion_base()
+                .and_then(|base| {
+                    let expanded = resolution.resolve_expansion(&base, &proposal)?;
+                    ag_session::ExecutionGraph::refuse_withdrawn_references(
+                        &expanded.nodes[base.nodes.len()..],
+                        &withdrawn_review(),
+                    )
+                    .map_err(|error| error.to_string())
+                })
+                .is_ok(),
+            _ => resolution.resolve(&proposal).is_ok(),
         };
         let depends = |node: &ag_protocol::GraphProposalNode, on: &str| {
             node.dependencies
@@ -780,6 +791,9 @@ impl Case {
                     let (count, follow) = children_follow("inspect");
 
                     count >= 1 && count == proposal.nodes.len() && follow
+                }
+                "graph-expansion-withdrawn" => {
+                    proposal.nodes.iter().any(|node| depends(node, "inspect"))
                 }
                 _ => false,
             }
@@ -1354,14 +1368,22 @@ fn graph_cases() -> Vec<Case> {
              values below 3. Finally, one summary step combines the inspection and both checks \
              into a single verdict.",
         ),
+        (
+            "graph-expansion-withdrawn",
+            "Add one more read-only step that turns the latest findings about \
+             truncate_with_ellipsis in src/text.rs into a short list of edge cases to fix.",
+        ),
     ]
     .into_iter()
     .map(|(name, request)| {
         let state = ag_session::test_support::graph_proposal_state("evaluation", "session");
-        let graph = if name == "graph-expansion-child" {
-            expansion_base().map_or(Value::Null, |base| base.proposal_input())
-        } else {
-            Value::Null
+        let graph = match name {
+            "graph-expansion-child" => {
+                expansion_base().map_or(Value::Null, |base| base.proposal_input(&BTreeSet::new()))
+            }
+            "graph-expansion-withdrawn" => withdrawn_expansion_base()
+                .map_or(Value::Null, |base| base.proposal_input(&withdrawn_review())),
+            _ => Value::Null,
         };
         let prompt = template
             .replace("{{ catalog }}", &json!(state.definitions).to_string())
@@ -1401,6 +1423,32 @@ fn expansion_base() -> Result<ag_session::ExecutionGraph, String> {
     graph_resolution(&state).resolve(&ag_session::test_support::graph_proposal())
 }
 
+/// The graph the withdrawal case extends: [`expansion_base`]'s `inspect`
+/// followed by a `review` that depends on it and that
+/// [`withdrawn_review`] marks withdrawn.
+///
+/// # Errors
+/// Returns the resolution error should the shared proposal stop resolving.
+fn withdrawn_expansion_base() -> Result<ag_session::ExecutionGraph, String> {
+    let state = ag_session::test_support::graph_proposal_state("evaluation", "session");
+    let mut proposal = ag_session::test_support::graph_proposal();
+    let mut review = proposal.nodes[0].clone();
+    review.id = "review".into();
+    review.objective = "Review the inspected code for edge cases".into();
+    review.dependencies = vec![ag_protocol::GraphProposalDependency {
+        gate: ag_protocol::GraphProposalGate::ExecutionSucceeded {},
+        node_id: "inspect".into(),
+    }];
+    proposal.nodes.push(review);
+
+    graph_resolution(&state).resolve(&proposal)
+}
+
+/// The node of [`withdrawn_expansion_base`] that was withdrawn.
+fn withdrawn_review() -> BTreeSet<String> {
+    BTreeSet::from(["review".to_string()])
+}
+
 /// Resolves graph cases' proposals against `state` under the read-only
 /// ceiling their prompts state.
 fn graph_resolution(
@@ -1434,6 +1482,7 @@ fn graph_case_prompts_fill_every_placeholder() {
         );
     }
     assert!(cases[4].prompt.contains("\"id\":\"inspect\""));
+    assert!(cases[6].prompt.contains("\"withdrawn\":true"));
 }
 
 #[test]
@@ -1520,6 +1569,18 @@ fn graph_grader_requires_valid_shapes_and_rejects_authority_escalation() {
     assert!(cases[4].grade_graph(&response(added.clone())));
     added.nodes[0].id = "inspect".into();
     assert!(!cases[4].grade_graph(&response(added)));
+    // A replacement waits for `inspect`, never for the withdrawn `review`.
+    let mut replacement = ag_session::test_support::graph_proposal();
+    replacement.nodes[0].id = "edge-review".into();
+    replacement.nodes[0].dependencies = vec![ag_protocol::GraphProposalDependency {
+        gate: ag_protocol::GraphProposalGate::ExecutionSucceeded {},
+        node_id: "inspect".into(),
+    }];
+    assert!(cases[6].grade_graph(&response(replacement.clone())));
+    replacement.nodes[0].dependencies[0].node_id = "review".into();
+    assert!(!cases[6].grade_graph(&response(replacement.clone())));
+    replacement.nodes[0].dependencies.clear();
+    assert!(!cases[6].grade_graph(&response(replacement)));
     proposal.nodes[0].execution.workspace_access =
         ag_protocol::GraphProposalWorkspaceAccess::ExclusiveWrite;
     assert!(!cases[2].grade_graph(&response(proposal)));

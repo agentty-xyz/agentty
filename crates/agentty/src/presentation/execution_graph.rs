@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use ag_protocol::{ProtocolRequestProfile, parse_protocol_response_strict};
 use ag_session::{
     ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphBlockedReason,
-    GraphCompletionGate, GraphContext, GraphNode, GraphNodePlacement, GraphNodeProgress,
-    GraphNodeStatus, GraphProposalState, GraphResult, GraphResultState, GraphWorkspaceAccess,
+    GraphCompletionGate, GraphContext, GraphExecutionRef, GraphNode, GraphNodePlacement,
+    GraphNodeProgress, GraphNodeStatus, GraphProposalState, GraphResult, GraphResultState,
+    GraphWorkspaceAccess,
 };
 use ag_worker::GraphUtilityRunner;
 
@@ -152,6 +153,23 @@ impl GraphView {
                         })
             }
             GraphEditKind::Cancel => refreshed.can_cancel(),
+            GraphEditKind::Withdraw => {
+                refreshed.can_withdraw()
+                    && self
+                        .node()
+                        .zip(refreshed.node())
+                        .is_some_and(|(original, current)| original.node_id == current.node_id)
+            }
+            GraphEditKind::CancelNode => {
+                refreshed.can_cancel_node()
+                    && self
+                        .node()
+                        .zip(refreshed.node())
+                        .is_some_and(|(original, current)| {
+                            original.node_id == current.node_id
+                                && original.executions.last() == current.executions.last()
+                        })
+            }
             GraphEditKind::ExtendBudget => {
                 refreshed.can_extend_budget()
                     && refreshed.exhausted_budget() == self.exhausted_budget()
@@ -192,6 +210,26 @@ impl GraphView {
     /// See [`GraphActionTarget::can_cancel`].
     pub(crate) fn can_cancel(&self) -> bool {
         self.action_target().can_cancel()
+    }
+
+    /// See [`GraphActionTarget::can_withdraw`].
+    pub(crate) fn can_withdraw(&self) -> bool {
+        self.action_target().can_withdraw()
+    }
+
+    /// See [`GraphActionTarget::withdrawal_preview`].
+    pub(crate) fn withdrawal_preview(&self) -> Option<WithdrawalPreview> {
+        self.action_target().withdrawal_preview()
+    }
+
+    /// See [`GraphActionTarget::can_cancel_node`].
+    pub(crate) fn can_cancel_node(&self) -> bool {
+        self.action_target().can_cancel_node()
+    }
+
+    /// See [`GraphActionTarget::is_running_utility`].
+    pub(crate) fn is_running_utility(&self) -> bool {
+        self.action_target().is_running_utility()
     }
 
     /// See [`GraphActionTarget::can_continue`].
@@ -284,6 +322,76 @@ impl<'a> GraphActionTarget<'a> {
         })
     }
 
+    /// Whether the selected node can be withdrawn: it never started, and its
+    /// graph can still run. Storage refuses it when a dependent started.
+    pub(crate) fn can_withdraw(&self) -> bool {
+        !self.is_focused_review()
+            && self.can_cancel()
+            && self.node_progress().is_some_and(|node| {
+                node.status == GraphNodeStatus::Pending && node.executions.is_empty()
+            })
+    }
+
+    /// What withdrawing the selected node would take that is not withdrawn
+    /// yet, and whether the graph would then have nothing left to run.
+    pub(crate) fn withdrawal_preview(&self) -> Option<WithdrawalPreview> {
+        let node = self.graph?.nodes.get(self.node)?;
+        let progress = self.progress?;
+        let is_withdrawn = |node_id: &str| {
+            progress
+                .nodes
+                .iter()
+                .any(|state| state.node_id == node_id && state.status == GraphNodeStatus::Withdrawn)
+        };
+        let steps = self
+            .graph?
+            .withdrawal_closure(&node.id)
+            .into_iter()
+            .filter(|step| !is_withdrawn(&step.node_id))
+            .collect::<Vec<_>>();
+        let completes = progress.nodes.iter().all(|state| {
+            matches!(
+                state.status,
+                GraphNodeStatus::Succeeded | GraphNodeStatus::Withdrawn
+            ) || steps.iter().any(|step| step.node_id == state.node_id)
+        });
+        let (children, others): (Vec<_>, Vec<_>) = steps.into_iter().skip(1).partition(|step| {
+            step.link
+                .as_ref()
+                .is_some_and(|link| link.is_child && link.via == node.id)
+        });
+        let ids = |steps: Vec<ag_session::GraphWithdrawalStep>| {
+            steps.into_iter().map(|step| step.node_id).collect()
+        };
+
+        Some(WithdrawalPreview {
+            children: ids(children),
+            completes,
+            node_id: node.id.clone(),
+            others: ids(others),
+        })
+    }
+
+    /// Whether the selected node's queued or running task-conversation
+    /// execution can be canceled while the rest of its graph keeps running.
+    pub(crate) fn can_cancel_node(&self) -> bool {
+        self.can_cancel_running_node()
+            && matches!(
+                self.node_progress().and_then(|node| node.executions.last()),
+                Some(GraphExecutionRef::TaskAttempt { .. })
+            )
+    }
+
+    /// Whether the selected node runs as a fresh utility, which stops only
+    /// with its graph.
+    pub(crate) fn is_running_utility(&self) -> bool {
+        self.can_cancel_running_node()
+            && matches!(
+                self.node_progress().and_then(|node| node.executions.last()),
+                Some(GraphExecutionRef::UtilityRun { .. })
+            )
+    }
+
     /// Whether the selected node accepts reply or revision guidance here. A
     /// node awaiting answers asked in session chat; the chat reply answers it.
     pub(crate) fn can_continue(&self) -> bool {
@@ -332,6 +440,19 @@ impl<'a> GraphActionTarget<'a> {
             && self
                 .output
                 .is_some_and(|output| output.result.state == GraphResultState::Validated)
+    }
+
+    /// Whether the selected node is queued or running in a graph that can
+    /// still run and that its user drives.
+    fn can_cancel_running_node(&self) -> bool {
+        !self.is_focused_review()
+            && self.can_cancel()
+            && self.node_progress().is_some_and(|node| {
+                matches!(
+                    node.status,
+                    GraphNodeStatus::Queued | GraphNodeStatus::Running
+                )
+            })
     }
 
     fn node_exhausted_budget(node: &GraphNodeProgress) -> Option<&str> {
@@ -394,9 +515,24 @@ pub(crate) const FOCUSED_REVIEW_NOTE: &str = "Focused review: use Regenerate rev
                                               view for a new generation with checkpoints. Generic \
                                               retry/resume/reply is unavailable.";
 
-/// Why a pending node cannot dispatch, as the inspector says it.
-pub(crate) fn blocked_reason_label(reason: &GraphBlockedReason) -> String {
+/// Why `node` cannot dispatch, each reason as the inspector says it.
+pub(crate) fn blocked_reason_labels(node: &GraphNodeProgress) -> Vec<String> {
+    node.blocked
+        .iter()
+        .map(|reason| blocked_reason_label(&node.node_id, reason))
+        .collect()
+}
+
+/// Why node `node_id` cannot dispatch, as the inspector says it.
+fn blocked_reason_label(node_id: &str, reason: &GraphBlockedReason) -> String {
     match reason {
+        GraphBlockedReason::Withdrawn(withdrawal) if withdrawal.requested_node_id == node_id => {
+            format!("Withdrawn by {}", withdrawal.actor)
+        }
+        GraphBlockedReason::Withdrawn(withdrawal) => format!(
+            "Withdrawn by {} along with {}",
+            withdrawal.actor, withdrawal.requested_node_id
+        ),
         GraphBlockedReason::Dependency { gate, node_id } => {
             format!("{node_id}: {}", gate_label(gate))
         }
@@ -406,6 +542,102 @@ pub(crate) fn blocked_reason_label(reason: &GraphBlockedReason) -> String {
             format!("Provider-call budget exhausted: {name}")
         }
         GraphBlockedReason::ResumeRequired => "Paused; resume required".into(),
+    }
+}
+
+/// Tells the user which nodes withdrawing `node_id` took out of `graph`, as
+/// `progress` reports them: the node itself, then its children, then every
+/// other node that went with it.
+pub(crate) fn withdrawal_notice(
+    graph: Option<&ExecutionGraph>,
+    progress: Option<&ExecutionGraphProgress>,
+    node_id: &str,
+) -> String {
+    let (children, others): (Vec<_>, Vec<_>) = progress
+        .into_iter()
+        .flat_map(|progress| &progress.nodes)
+        .filter(|node| {
+            node.node_id != node_id
+                && node.blocked.iter().any(|reason| {
+                    matches!(
+                        reason,
+                        GraphBlockedReason::Withdrawn(withdrawal)
+                            if withdrawal.requested_node_id == node_id
+                    )
+                })
+        })
+        .map(|node| node.node_id.clone())
+        .partition(|id| {
+            graph.is_some_and(|graph| {
+                graph
+                    .nodes
+                    .iter()
+                    .any(|node| node.id == *id && node.parent_id.as_deref() == Some(node_id))
+            })
+        });
+    if children.is_empty() && others.is_empty() {
+        return format!("Withdrew {node_id}; it will not run.");
+    }
+
+    format!(
+        "{}.",
+        withdrawal_summary("Withdrew", node_id, &children, &others)
+    )
+}
+
+/// `verb` and `node_id`, then the `children` and the `others` a withdrawal
+/// takes with it, each group only when it has nodes.
+fn withdrawal_summary(verb: &str, node_id: &str, children: &[String], others: &[String]) -> String {
+    let mut parts = vec![format!("{verb} {node_id}")];
+    if !children.is_empty() {
+        parts.push(format!("its children {}", children.join(", ")));
+    }
+    if !others.is_empty() {
+        parts.push(format!(
+            "the nodes that could no longer run: {}",
+            others.join(", ")
+        ));
+    }
+
+    parts.join("; ")
+}
+
+/// What withdrawing the selected node would take, as its confirmation
+/// lists it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WithdrawalPreview {
+    /// Children of the node, which go with it.
+    pub(crate) children: Vec<String>,
+    /// Whether nothing would be left to run, so the graph completes.
+    pub(crate) completes: bool,
+    /// The node to withdraw.
+    pub(crate) node_id: String,
+    /// Other nodes that could no longer run.
+    pub(crate) others: Vec<String>,
+}
+
+impl WithdrawalPreview {
+    /// Whether the withdrawal asks first: it takes more than the node, or
+    /// leaves the graph nothing to run.
+    pub(crate) fn needs_confirmation(&self) -> bool {
+        self.completes || !self.children.is_empty() || !self.others.is_empty()
+    }
+
+    /// The confirmation's question, grouped as the notice groups the nodes.
+    pub(crate) fn prompt(&self) -> String {
+        let mut prompt = format!(
+            "{}.",
+            withdrawal_summary("Withdraw", &self.node_id, &self.children, &self.others)
+        );
+        if self.completes {
+            prompt.push_str(
+                " Nothing else is left to run, so the graph then completes and can no longer gain \
+                 nodes.",
+            );
+        }
+        prompt.push_str(" Enter withdraws for good; Esc keeps them.");
+
+        prompt
     }
 }
 
@@ -525,9 +757,14 @@ pub(crate) struct GraphEditor {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GraphEditKind {
     Cancel,
+    /// Typed confirmation that cancels the selected running node.
+    CancelNode,
     /// Number of provider calls to add to the exhausted budget.
     ExtendBudget,
     Reply,
+    /// Confirmation of a withdrawal that takes more than the selected node
+    /// or leaves the graph nothing to run.
+    Withdraw,
 }
 
 #[cfg(test)]

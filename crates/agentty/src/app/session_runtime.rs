@@ -343,6 +343,24 @@ impl SessionRuntimeHandle {
             .await
     }
 
+    pub(crate) async fn withdraw_execution_graph_node(
+        &self,
+        request: ag_session::WithdrawGraphNodeRequest,
+    ) -> Result<(), SessionError> {
+        self.request_admission(SessionMutation::WithdrawExecutionGraphNode { request })
+            .await
+    }
+
+    pub(crate) async fn cancel_execution_graph_node(
+        &self,
+        request: ag_session::CancelGraphNodeRequest,
+    ) -> Result<(), SessionError> {
+        self.request_admission(SessionMutation::CancelExecutionGraphNode {
+            request: Box::new(request),
+        })
+        .await
+    }
+
     pub(crate) async fn resume_execution_graph(
         &self,
         request: ag_session::ResumeExecutionGraphRequest,

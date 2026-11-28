@@ -6,12 +6,13 @@ use std::num::NonZeroU64;
 use ag_protocol::{ProtocolRequestProfile, TurnPromptAttachment};
 use ag_session::{
     AcceptTaskPlanRequest, AgentKind, AgentModel, AgentSelection, AnswerQuestionsRequest,
-    ContinueGraphNodeRequest, CreateSessionMode, CreateSessionRequest, CreateTaskRequest,
-    DurableMessageRequest, DurableMessageVisibility, ExtendGraphBudgetRequest,
+    CancelGraphNodeRequest, ContinueGraphNodeRequest, CreateSessionMode, CreateSessionRequest,
+    CreateTaskRequest, DurableMessageRequest, DurableMessageVisibility, ExtendGraphBudgetRequest,
     GenerateGraphProposalRequest, GraphControlRequest, GraphNodeContinuation, GraphProposalAction,
     GraphResultRef, ProjectScope, ResumeExecutionGraphRequest, SessionError, SessionGraphAction,
     SessionGraphActionRequest, SessionId, SessionSettingsChange, StartExecutionGraphRequest,
     SubmitAgentTaskRequest, SubmitTaskRequest, TaskAgentAssignment, TaskAgentInput, TaskAgentRole,
+    WithdrawGraphNodeRequest,
 };
 use tokio::sync::oneshot;
 
@@ -57,6 +58,9 @@ fn remote_control_is_served_exactly_the_mutations_the_owner_approved() {
         ),
         (act_on_graph_proposal(), RemoteScope::NotServed),
         (cancel_execution_graph(), RemoteScope::NotServed),
+        // Withdrawing and cancelling a node are terminal-only steps.
+        (withdraw_execution_graph_node(), RemoteScope::NotServed),
+        (cancel_execution_graph_node(), RemoteScope::NotServed),
         (resume_execution_graph(), RemoteScope::NotServed),
         (extend_execution_graph_budget(), RemoteScope::NotServed),
         (continue_execution_graph_node(), RemoteScope::NotServed),
@@ -97,7 +101,7 @@ fn remote_control_is_served_exactly_the_mutations_the_owner_approved() {
 }
 
 /// Number of [`SessionMutation`] shapes [`variant_number`] tells apart.
-const MUTATION_VARIANTS: usize = 25;
+const MUTATION_VARIANTS: usize = 27;
 
 /// Numbers each mutation shape. A new variant fails to compile here until
 /// it is numbered; keep [`MUTATION_VARIANTS`] one past the highest number,
@@ -134,6 +138,8 @@ fn variant_number(mutation: &SessionMutation) -> usize {
         SessionMutation::UpdateSettings { .. } => 22,
         SessionMutation::Merge { .. } => 23,
         SessionMutation::SyncProject { .. } => 24,
+        SessionMutation::WithdrawExecutionGraphNode { .. } => 25,
+        SessionMutation::CancelExecutionGraphNode { .. } => 26,
     }
 }
 
@@ -400,6 +406,27 @@ fn graph_control() -> GraphControlRequest {
 fn cancel_execution_graph() -> SessionMutation {
     SessionMutation::CancelExecutionGraph {
         request: graph_control(),
+    }
+}
+
+fn withdraw_execution_graph_node() -> SessionMutation {
+    SessionMutation::WithdrawExecutionGraphNode {
+        request: WithdrawGraphNodeRequest {
+            action_id: "withdrawal".into(),
+            actor: "user".into(),
+            graph: graph_control(),
+            node_id: "first".into(),
+        },
+    }
+}
+
+fn cancel_execution_graph_node() -> SessionMutation {
+    SessionMutation::CancelExecutionGraphNode {
+        request: Box::new(CancelGraphNodeRequest {
+            execution: run_request().dispatch.record.execution,
+            graph: graph_control(),
+            node_id: "first".into(),
+        }),
     }
 }
 

@@ -190,6 +190,8 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `a`                              | Accept the displayed output version              |
 | `e`                              | Reply to or revise the selected task             |
 | `t`                              | Retry selected failed node                       |
+| `d`                              | Withdraw selected unstarted node (may confirm)   |
+| `c`                              | Confirm stopping the selected running node       |
 | `s`                              | Resume paused graph dispatch                     |
 | `b`                              | Add provider calls to a spent budget             |
 | `x`                              | Confirm cancellation of the whole graph          |

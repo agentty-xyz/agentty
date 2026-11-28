@@ -172,6 +172,11 @@ fn every_node_status_has_a_styled_label_and_matching_width() {
             "⊘ Canceled",
             palette::text_subtle(),
         ),
+        (
+            NodeStatus::Live(GraphNodeStatus::Withdrawn),
+            "– Withdrawn",
+            palette::text_subtle(),
+        ),
     ];
 
     for (status, expected_text, expected_color) in statuses {
@@ -321,6 +326,38 @@ fn sidebar_draws_dependency_rail_models_objectives_and_live_node_status() {
     assert!(!buffer[(3, 4)].modifier.contains(Modifier::BOLD));
     assert!(buffer[(3, 9)].modifier.contains(Modifier::BOLD));
     assert_eq!(buffer[(1, 24)].fg, palette::accent());
+}
+
+#[test]
+fn withdrawn_nodes_leave_the_title_count_and_the_progress_bar() {
+    // Arrange: two nodes succeeded and two were withdrawn.
+    let mut snapshot = dependency_snapshot();
+    snapshot.proposal.version.approval = Some(GraphProposalApproval {
+        graph_id: "graph".into(),
+        limits: snapshot.proposal.limits.clone(),
+        version: 1,
+    });
+    let progress = snapshot.progress.as_mut().expect("progress");
+    progress.status = ExecutionGraphStatus::Completed;
+    for (node, status) in progress.nodes.iter_mut().zip([
+        GraphNodeStatus::Succeeded,
+        GraphNodeStatus::Withdrawn,
+        GraphNodeStatus::Withdrawn,
+        GraphNodeStatus::Succeeded,
+    ]) {
+        node.status = status;
+        node.blocked.clear();
+    }
+
+    // Act
+    let buffer = render_frame(Some(&snapshot), 60, 20, 0);
+
+    // Assert: the completed graph reads as fully done.
+    let title = (0..60u16)
+        .map(|column| buffer[(column, 0)].symbol())
+        .collect::<String>();
+    assert!(title.contains("2/2 done"), "{title}");
+    assert!(!buffer_inner_rows(&buffer)[1].contains('─'));
 }
 
 #[test]

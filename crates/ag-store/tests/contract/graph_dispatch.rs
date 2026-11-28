@@ -3,6 +3,8 @@
 
 #[path = "graph_dispatch/support.rs"]
 mod support;
+#[path = "graph_dispatch/withdrawal.rs"]
+mod withdrawal;
 
 use std::collections::HashMap;
 use std::error::Error;

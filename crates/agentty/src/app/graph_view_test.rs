@@ -306,6 +306,106 @@ async fn inspector_budget_extension_records_calls_for_the_spent_budget() {
     }
 }
 
+#[tokio::test]
+async fn inspector_withdraws_unstarted_nodes_and_cancels_running_ones() {
+    for scenario in [
+        "withdraw",
+        "withdraw-refused",
+        "withdraw-settled",
+        "withdraw-unreadable",
+        "withdraw-missing",
+        "cancel-node",
+        "cancel-node-refused",
+    ] {
+        // Arrange: `first` succeeded, or runs when cancelled; `second` never
+        // started.
+        let (mut app, _directory) = new_test_app().await;
+        let mut view = graph_view();
+        let is_cancel = scenario.starts_with("cancel-node");
+        if is_cancel {
+            view.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+        } else if scenario != "withdraw-settled" {
+            view.selected_node = 1;
+        }
+        let progress = view.progress.clone();
+        let execution = view.progress.as_ref().expect("progress").nodes[0].executions[0].clone();
+        let graph = view.graphs[0].clone();
+        let mut repository = MockGraphRepository::new();
+        repository
+            .expect_progress()
+            .returning(move |_| Ok(progress.clone()));
+        repository
+            .expect_load_graph()
+            .returning(move |_, _| match scenario {
+                "withdraw-unreadable" => Err(unavailable()),
+                "withdraw-missing" => Ok(None),
+                _ => Ok(Some(graph.clone())),
+            });
+        repository
+            .expect_withdraw_node()
+            .times(usize::from(matches!(
+                scenario,
+                "withdraw" | "withdraw-refused"
+            )))
+            .withf(|request| {
+                request.node_id == "second"
+                    && request.actor == "user"
+                    && request.graph.graph_id == "graph"
+                    && !request.action_id.is_empty()
+            })
+            .returning(move |_| {
+                if scenario == "withdraw-refused" {
+                    return Err(unavailable());
+                }
+
+                Ok(ag_store::WithdrawnGraphNodes {
+                    is_recorded: true,
+                    node_ids: vec!["second".into()],
+                })
+            });
+        repository
+            .expect_cancel_node()
+            .times(usize::from(is_cancel))
+            .withf(move |request| request.node_id == "first" && request.execution == execution)
+            .returning(move |_| {
+                if scenario == "cancel-node-refused" {
+                    return Err(unavailable());
+                }
+
+                Ok(Some("operation".into()))
+            });
+        app.services.set_graph_repository(Arc::new(repository));
+        // The inspected snapshot is the projection the app shows.
+        view.progress = app
+            .execution_graph_progress("graph")
+            .await
+            .expect("projection");
+        let action = if is_cancel {
+            GraphViewAction::CancelNode
+        } else {
+            GraphViewAction::Withdraw
+        };
+
+        // Act
+        let result = app.apply_graph_view_action(&view, action).await;
+
+        // Assert
+        match scenario {
+            "withdraw" | "cancel-node" => assert_eq!(result, Ok(()), "{scenario}"),
+            "withdraw-refused" | "cancel-node-refused" | "withdraw-unreadable" => {
+                assert!(result.expect_err("refused").contains("Read failed"));
+            }
+            "withdraw-missing" => {
+                assert_eq!(result, Err("Graph does not exist".to_string()));
+            }
+            _ => assert_eq!(
+                result,
+                Err("Action unavailable for this snapshot".to_string())
+            ),
+        }
+    }
+}
+
 fn unavailable() -> DbError {
     DbError::InvalidData {
         entity: "graph",

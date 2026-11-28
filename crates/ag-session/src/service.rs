@@ -579,6 +579,32 @@ pub trait SessionBackend: Send + Sync {
         ))
     }
 
+    /// Withdraws a node that never started, with its unstarted dependents,
+    /// then wakes the graph's driver.
+    async fn withdraw_execution_graph_node(
+        &self,
+        request: crate::WithdrawGraphNodeRequest,
+    ) -> Result<(), SessionError> {
+        let _ = request;
+
+        Err(SessionError::Operation(
+            "Host does not support execution graphs".into(),
+        ))
+    }
+
+    /// Cancels one running node's execution durably, then signals its
+    /// worker; the rest of the graph keeps running.
+    async fn cancel_execution_graph_node(
+        &self,
+        request: crate::CancelGraphNodeRequest,
+    ) -> Result<(), SessionError> {
+        let _ = request;
+
+        Err(SessionError::Operation(
+            "Host does not support execution graphs".into(),
+        ))
+    }
+
     /// Authorizes one new attempt against an exact failed/question execution.
     async fn continue_execution_graph_node(
         &self,
@@ -1153,6 +1179,44 @@ impl SessionService {
         request: crate::ExtendGraphBudgetRequest,
     ) -> Result<(), SessionError> {
         self.backend.extend_execution_graph_budget(request).await
+    }
+
+    /// Withdraws a node that never started, together with its children when
+    /// it is a parent and every unstarted node that depends on any of them,
+    /// without changing the graph's revision. A child leaves its parent
+    /// unless the parent depends on it, in which case the parent and its
+    /// other children go too. The graph completes once its other nodes
+    /// settle. Redelivering the same action withdraws nothing more. Callers
+    /// own any confirmation; this method asks for none.
+    ///
+    /// # Errors
+    /// Rejects stale, canceled, completed, or focused-review graphs, unknown
+    /// or already withdrawn nodes, a node, child, or dependent that started
+    /// (the reason names it and the nodes that link it), an action identity
+    /// reused for another withdrawal, and failed persistence.
+    pub async fn withdraw_execution_graph_node(
+        &self,
+        request: crate::WithdrawGraphNodeRequest,
+    ) -> Result<(), SessionError> {
+        self.backend.withdraw_execution_graph_node(request).await
+    }
+
+    /// Cancels the exact running or queued execution of one node, releasing
+    /// its resources once its worker cleans up, while the rest of the graph
+    /// keeps running. Its dependents then wait on a failed prerequisite; a
+    /// parent's children are ordinary nodes and keep running. Repeating it
+    /// while the execution still runs changes nothing. Callers own any
+    /// confirmation; this method asks for none.
+    ///
+    /// # Errors
+    /// Rejects stale or canceled graphs, focused-review graphs, an execution
+    /// that is not the node's latest or no longer runs, nodes that run
+    /// outside a task conversation, and failed persistence.
+    pub async fn cancel_execution_graph_node(
+        &self,
+        request: crate::CancelGraphNodeRequest,
+    ) -> Result<(), SessionError> {
+        self.backend.cancel_execution_graph_node(request).await
     }
 
     /// Retries a failed node or answers its exact settled clarification set.

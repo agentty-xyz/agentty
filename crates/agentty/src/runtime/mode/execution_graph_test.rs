@@ -2,11 +2,12 @@
 
 use ag_protocol::QuestionItem;
 use ag_session::{
-    ExecutionGraphStatus, GraphNodeContinuation, GraphNodeStatus, GraphProposalVersionOutcome,
+    ExecutionGraphStatus, GraphBlockedReason, GraphNodeContinuation, GraphNodeStatus,
+    GraphNodeWithdrawal, GraphProposalVersionOutcome,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::{GraphKeyAction, open_editor, resolve_editor_key, resolve_key};
+use super::{AdmittedAction, GraphKeyAction, open_editor, resolve_editor_key, resolve_key};
 use crate::app::graph_view::GraphViewAction;
 use crate::domain::input::InputState;
 use crate::presentation::execution_graph::tests::{budget_exhausted_view, graph_view};
@@ -231,6 +232,95 @@ fn actions_and_editors_keep_exact_node_intent() {
         key(&mut view, KeyCode::Char('s')),
         GraphKeyAction::None
     ));
+}
+
+#[test]
+fn withdraw_submits_at_once_and_node_cancellation_needs_typed_confirmation() {
+    // Arrange: `first` succeeded and `second` never started; in `busy`, an
+    // independent `third` still waits too.
+    let mut view = graph_view();
+    let mut busy = view.clone();
+    let mut third = busy.graphs[0].nodes[1].clone();
+    third.id = "third".into();
+    busy.graphs[0].nodes.push(third);
+    let progress = busy.progress.as_mut().expect("progress");
+    let mut state = progress.nodes[1].clone();
+    state.node_id = "third".into();
+    progress.nodes.push(state);
+    busy.selected_node = 1;
+
+    // Act
+    let settled_withdraw = key(&mut view, KeyCode::Char('d'));
+    let withdraw = key(&mut busy, KeyCode::Char('d'));
+    view.selected_node = 1;
+    let completing = key(&mut view, KeyCode::Char('d'));
+    let completing_kind = view.editor.as_ref().map(|editor| editor.kind);
+    let confirmed_withdraw = key(&mut view, KeyCode::Enter);
+    view.editor = None;
+    let pending_cancel = key(&mut view, KeyCode::Char('c'));
+    view.selected_node = 0;
+    view.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    key(&mut view, KeyCode::Char('c'));
+    let kind = view.editor.as_ref().map(|editor| editor.kind);
+    key(&mut view, KeyCode::Enter);
+    let unconfirmed = view.notice.clone();
+    view.editor.as_mut().expect("editor").input = InputState::with_text("cancel".into());
+    let confirmed = key(&mut view, KeyCode::Enter);
+
+    // Assert
+    assert!(matches!(settled_withdraw, GraphKeyAction::None));
+    assert!(matches!(
+        withdraw,
+        GraphKeyAction::Submit(GraphViewAction::Withdraw)
+    ));
+    // Withdrawing the last pending node completes the graph, so it asks.
+    assert!(matches!(completing, GraphKeyAction::None));
+    assert_eq!(completing_kind, Some(GraphEditKind::Withdraw));
+    assert!(matches!(
+        confirmed_withdraw,
+        GraphKeyAction::Submit(GraphViewAction::Withdraw)
+    ));
+    assert!(matches!(pending_cancel, GraphKeyAction::None));
+    assert_eq!(kind, Some(GraphEditKind::CancelNode));
+    assert_eq!(unconfirmed, "Type cancel to confirm stopping node first");
+    assert!(matches!(
+        confirmed,
+        GraphKeyAction::Submit(GraphViewAction::CancelNode)
+    ));
+}
+
+#[test]
+fn admitted_node_actions_say_what_they_did_to_the_node() {
+    // Arrange
+    let mut view = graph_view();
+    view.selected_node = 1;
+    let mut withdrawn = view.clone();
+    let node = &mut withdrawn.progress.as_mut().expect("progress").nodes[1];
+    node.status = GraphNodeStatus::Withdrawn;
+    node.blocked = vec![GraphBlockedReason::Withdrawn(GraphNodeWithdrawal {
+        actor: "user".into(),
+        requested_node_id: "second".into(),
+    })];
+
+    // Act
+    let notices = [
+        GraphViewAction::Withdraw,
+        GraphViewAction::CancelNode,
+        GraphViewAction::Resume,
+    ]
+    .map(|action| AdmittedAction::of(&action, &view).notice(&withdrawn));
+
+    // Assert
+    assert_eq!(
+        notices,
+        [
+            "Withdrew second; it will not run.".to_string(),
+            "Stopping node second; the rest of the graph keeps running. Refresh to inspect \
+             progress."
+                .to_string(),
+            "Action admitted. Refresh to inspect progress.".to_string(),
+        ]
+    );
 }
 
 #[test]

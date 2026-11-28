@@ -75,6 +75,28 @@ pub enum GraphContractError {
         /// Parent whose environment it must share.
         parent: String,
     },
+    /// An appended node depends on a node that was withdrawn and never runs.
+    #[error(
+        "graph node `{node}` depends on withdrawn node `{dependency}`, which never runs; depend \
+         on a node that was not withdrawn, or on none"
+    )]
+    WithdrawnDependency {
+        /// Withdrawn node it waits for.
+        dependency: String,
+        /// Appended node.
+        node: String,
+    },
+    /// An appended node names a withdrawn node as its parent.
+    #[error(
+        "graph node `{node}` names withdrawn node `{parent}` as its parent; name a top-level node \
+         that was not withdrawn as its parent, or give it no parent"
+    )]
+    WithdrawnParent {
+        /// Appended node.
+        node: String,
+        /// Withdrawn parent it names.
+        parent: String,
+    },
     /// A dependency cycle, including a self-dependency, exists.
     #[error("graph dependencies contain a cycle")]
     Cycle,

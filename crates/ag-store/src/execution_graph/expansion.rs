@@ -31,9 +31,9 @@ impl SqliteGraphRepository {
     /// writer transaction. Returns `false` for an identical redelivery.
     ///
     /// The expected revision must still be current, the graph must be
-    /// neither canceled nor completed, and appended nodes must spend from the
-    /// graph's existing provider-call budgets, so an expansion never adds
-    /// credit.
+    /// neither canceled nor completed, appended nodes must not depend on a
+    /// withdrawn node, and they must spend from the graph's existing
+    /// provider-call budgets, so an expansion never adds credit.
     pub(super) async fn expand_in(
         connection: &mut SqliteConnection,
         request: &ExpandExecutionGraphRequest,
@@ -77,6 +77,7 @@ impl SqliteGraphRepository {
         {
             return Err(Self::invalid("Completed graphs cannot be expanded"));
         }
+        Self::ensure_no_withdrawn_dependency(&mut *connection, graph_id, &request.nodes).await?;
         // Ledgered graphs spend from their recorded budgets; others from the
         // host budgets their existing nodes already share.
         let mut budgets: BTreeSet<String> = sqlx::query_scalar(

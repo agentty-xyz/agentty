@@ -1,7 +1,7 @@
 //! Static execution graph revisions, their structural validation, and exact
 //! input binding.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU64;
 
 use petgraph::algo;
@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     GraphCompletionGate, GraphContext, GraphContractError, GraphExecutionRef, GraphNode,
-    GraphPostProcessing, GraphResolvedInput, GraphResult, GraphResultState,
+    GraphPostProcessing, GraphResolvedInput, GraphResult, GraphResultState, GraphWithdrawalLink,
+    GraphWithdrawalStep,
 };
 use crate::{EnvId, SessionId};
 
@@ -107,12 +108,13 @@ impl ExecutionGraph {
     /// The nodes as proposal generation sees them when a request extends
     /// this graph: each node's identity, agent, parent, dependencies,
     /// outputs, and access, without captured instructions or host
-    /// identities.
-    pub fn proposal_input(&self) -> serde_json::Value {
+    /// identities. Nodes in `withdrawn` stay listed, so a planner sees what
+    /// was removed, and carry `"withdrawn": true`; no new node may use them.
+    pub fn proposal_input(&self, withdrawn: &BTreeSet<String>) -> serde_json::Value {
         self.nodes
             .iter()
             .map(|node| {
-                serde_json::json!({
+                let mut input = serde_json::json!({
                     "agent_id": node.definition.id,
                     "dependencies": node.dependencies,
                     "id": node.id,
@@ -121,7 +123,107 @@ impl ExecutionGraph {
                     "parent_id": node.parent_id,
                     "response_profile": node.execution.response_profile,
                     "workspace_access": node.execution.workspace_access,
-                })
+                });
+                if withdrawn.contains(&node.id) {
+                    input["withdrawn"] = serde_json::Value::Bool(true);
+                }
+
+                input
+            })
+            .collect()
+    }
+
+    /// Refuses `appended` nodes that depend on, or are children of, a node
+    /// in `withdrawn`: a withdrawn node never runs, so nothing can wait for
+    /// it or join its deliverable. Hosts check an expansion with it before
+    /// they show it and again when they record it.
+    ///
+    /// # Errors
+    /// Names the first appended node that uses a withdrawn node.
+    pub fn refuse_withdrawn_references(
+        appended: &[GraphNode],
+        withdrawn: &BTreeSet<String>,
+    ) -> Result<(), GraphContractError> {
+        for node in appended {
+            if let Some(parent) = node.parent_id.as_ref().filter(|id| withdrawn.contains(*id)) {
+                return Err(GraphContractError::WithdrawnParent {
+                    node: node.id.clone(),
+                    parent: parent.clone(),
+                });
+            }
+            if let Some(dependency) = node
+                .dependencies
+                .iter()
+                .find(|dependency| withdrawn.contains(&dependency.node_id))
+            {
+                return Err(GraphContractError::WithdrawnDependency {
+                    dependency: dependency.node_id.clone(),
+                    node: node.id.clone(),
+                });
+            }
+        }
+
+        Ok(())
+    }
+
+    /// The nodes withdrawing `node_id` takes, with how each joins: `node_id`
+    /// first, then its children, then every other node that could never
+    /// run, in declaration order. Hosts skip nodes already withdrawn.
+    ///
+    /// A withdrawn parent takes its children, since a parent and its
+    /// children are one deliverable, and a withdrawn node takes every node
+    /// that depends on it, directly or through other withdrawn nodes. A
+    /// child takes its own dependents, which can include its parent, and
+    /// through the parent its siblings.
+    pub fn withdrawal_closure(&self, node_id: &str) -> Vec<GraphWithdrawalStep> {
+        let mut links = HashMap::<&str, Option<GraphWithdrawalLink>>::from([(node_id, None)]);
+        loop {
+            let count = links.len();
+            for node in &self.nodes {
+                if links.contains_key(node.id.as_str()) {
+                    continue;
+                }
+                let link = node
+                    .parent_id
+                    .as_deref()
+                    .filter(|parent_id| links.contains_key(parent_id))
+                    .map(|via| GraphWithdrawalLink {
+                        is_child: true,
+                        via: via.to_string(),
+                    })
+                    .or_else(|| {
+                        node.dependencies
+                            .iter()
+                            .find(|dependency| links.contains_key(dependency.node_id.as_str()))
+                            .map(|dependency| GraphWithdrawalLink {
+                                is_child: false,
+                                via: dependency.node_id.clone(),
+                            })
+                    });
+                if link.is_some() {
+                    links.insert(node.id.as_str(), link);
+                }
+            }
+            if links.len() == count {
+                break;
+            }
+        }
+        let (children, others): (Vec<_>, Vec<_>) = self
+            .nodes
+            .iter()
+            .filter(|node| node.id != node_id && links.contains_key(node.id.as_str()))
+            .partition(|node| node.parent_id.as_deref() == Some(node_id));
+
+        std::iter::once(node_id)
+            .chain(
+                children
+                    .into_iter()
+                    .chain(others)
+                    .map(|node| node.id.as_str()),
+            )
+            .map(|id| GraphWithdrawalStep {
+                link: links.remove(id).flatten(),
+                node_id: id.to_string(),
             })
             .collect()
     }

@@ -1430,7 +1430,10 @@ impl From<GraphNodeStatus> for RemoteGraphNodeStatus {
     fn from(status: GraphNodeStatus) -> Self {
         match status {
             GraphNodeStatus::AwaitingAnswers => Self::AwaitingAnswers,
-            GraphNodeStatus::Cancelled => Self::Cancelled,
+            // A withdrawn node never runs; until the protocol names the
+            // status, it travels as cancelled, and the host-worded `label`
+            // and `blocked` say it was withdrawn.
+            GraphNodeStatus::Cancelled | GraphNodeStatus::Withdrawn => Self::Cancelled,
             GraphNodeStatus::Failed => Self::Failed,
             GraphNodeStatus::Pending => Self::Pending,
             GraphNodeStatus::Queued => Self::Queued,

@@ -1,5 +1,6 @@
 //! Graph proposal generation, admission, titling, and approval unit tests.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{AgentRequestKind, OneShotError, OneShotSubmission, PermissionMode, TurnUsage};
@@ -59,7 +60,7 @@ async fn generation_uses_read_only_worker_contract_and_captured_inputs() {
         });
 
     // Act
-    let outcome = generate(&state, "workspace".into(), &client).await;
+    let outcome = generate(&state, &BTreeSet::new(), "workspace".into(), &client).await;
 
     // Assert
     let launch = match outcome {
@@ -126,7 +127,7 @@ async fn graph_proposal_generation_rejects_worker_wire_and_resolution_failures()
         });
 
         // Act
-        let outcome = generate(&state, "workspace".into(), &client).await;
+        let outcome = generate(&state, &BTreeSet::new(), "workspace".into(), &client).await;
 
         // Assert
         assert_eq!(
@@ -1140,7 +1141,7 @@ async fn generation_sends_request_and_revision_images_and_resolves_them_onto_eve
         });
 
     // Act
-    let outcome = generate(&state, "workspace".into(), &client).await;
+    let outcome = generate(&state, &BTreeSet::new(), "workspace".into(), &client).await;
 
     // Assert
     let launch = match outcome {

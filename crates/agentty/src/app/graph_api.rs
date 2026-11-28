@@ -24,7 +24,7 @@ use crate::domain::agent::ReasoningLevel;
 use crate::domain::session::Session;
 use crate::presentation::execution_graph::{
     FOCUSED_REVIEW_NOTE, GraphActionTarget, PROPOSAL_REPLY_HINT, QUESTION_REPLY_HINT,
-    UNAVAILABLE_STATUS_LABEL, blocked_reason_label, is_focused_review_graph, node_reasoning_level,
+    UNAVAILABLE_STATUS_LABEL, blocked_reason_labels, is_focused_review_graph, node_reasoning_level,
     outputs_awaiting_acceptance,
 };
 use crate::presentation::graph_chat::{
@@ -310,9 +310,7 @@ fn api_graph(
                     progress,
                 }),
                 awaits_approval,
-                blocked: state.map_or_default(|state| {
-                    state.blocked.iter().map(blocked_reason_label).collect()
-                }),
+                blocked: state.map_or_default(blocked_reason_labels),
                 hint: (live_status == GraphNodeStatus::AwaitingAnswers)
                     .then_some(QUESTION_REPLY_HINT.to_string()),
                 node: node.clone(),

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO execution_graph_node_withdrawal (execution_graph_id, node_id, action_id, actor, requested_node_id, recorded_at) VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "886e5afb265d01b06a98e40816321ab9b4c630d28d2676a5eb59c7a59d4976d0"
+}

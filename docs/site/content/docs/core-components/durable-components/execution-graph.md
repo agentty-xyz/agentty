@@ -53,6 +53,9 @@ flowchart LR
   by control or by a chat reply saved before the restart.
 - Cancellation is terminal for that graph. Deleting the owning session removes its graph
   records.
+- A node that never started can be withdrawn with its unstarted dependents, and a parent
+  with its unstarted children; it is never dispatched and no longer keeps its graph from
+  completing. Withdrawal changes no revision.
 - Once executions are linked, a revision only appends nodes, by an explicit, approved
   expansion. Existing nodes, their executions, and their pinned inputs never change, and
   added nodes spend from the existing budgets.
