@@ -10,7 +10,7 @@ use ag_relay::{
     RelayHandle, RelayLimits, STREAM_MESSAGE_PREFIX,
 };
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -343,7 +343,7 @@ pub(crate) async fn answer_close(connection: &mut TcpStream) -> TestResult {
 
 /// Waits until the relay hangs up `connection`, reading and dropping what
 /// arrives before; a reset counts as hanging up.
-pub(crate) async fn hung_up(connection: &mut TcpStream) {
+pub(crate) async fn hung_up(connection: &mut (impl AsyncRead + Unpin)) {
     let mut buffer = [0; 512];
     while let Ok(1..) = connection.read(&mut buffer).await {}
 }

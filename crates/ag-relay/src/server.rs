@@ -32,12 +32,18 @@ pub const REGISTERED_MESSAGE: &str = "registered";
 /// Prefix of the text message that announces a stream identifier.
 pub const STREAM_MESSAGE_PREFIX: &str = "stream ";
 
+/// Largest control frame the relay writes, such as a pong, in bytes: a
+/// two-byte header and at most 125 bytes of payload.
+const CONTROL_FRAME_BYTES: usize = 127;
 /// Largest message on a control connection, in bytes. Handshake messages
 /// are far smaller.
 const CONTROL_MESSAGE_BYTES: usize = 1024;
 /// Stand-in for a shutdown deadline too far away for the clock, about
 /// thirty years, as Tokio itself uses.
 const FAR_FUTURE: Duration = Duration::from_hours(24 * 365 * 30);
+/// Largest frame header the relay writes, in bytes: two bytes and an
+/// eight-byte length, since frames a server sends carry no mask.
+const FRAME_HEADER_BYTES: usize = 10;
 /// Largest message on a stream, in bytes: one Noise message.
 const STREAM_MESSAGE_BYTES: usize = 65_535;
 
@@ -142,12 +148,7 @@ pub async fn start_with_admission(
         registry: Registry::new(),
         shutdown_rx,
     });
-    let router = Router::new()
-        .route("/healthz", get(health))
-        .route(REGISTER_PATH, get(register))
-        .route("/v1/connect/{instance_id}", get(connect))
-        .route("/v1/accept/{stream_id}", get(accept))
-        .with_state(Arc::clone(&state));
+    let router = router(Arc::clone(&state));
     let stopping = state.stopping();
     let server = tokio::spawn(async move {
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
@@ -304,6 +305,16 @@ impl Drop for OpenSocketGuard {
     }
 }
 
+/// Routes each endpoint to its handler, which share `state`.
+fn router(state: Arc<RelayState>) -> Router {
+    Router::new()
+        .route("/healthz", get(health))
+        .route(REGISTER_PATH, get(register))
+        .route("/v1/connect/{instance_id}", get(connect))
+        .route("/v1/accept/{stream_id}", get(accept))
+        .with_state(state)
+}
+
 /// Liveness probe.
 async fn health() -> &'static str {
     "ok"
@@ -323,10 +334,33 @@ async fn register(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
 
-    upgrade
-        .max_message_size(CONTROL_MESSAGE_BYTES)
-        .max_frame_size(CONTROL_MESSAGE_BYTES)
+    bounded(upgrade, CONTROL_MESSAGE_BYTES)
         .on_upgrade(move |socket| control::serve(socket, state, address, handshake))
+}
+
+/// Limits an upgrade whose messages, in both directions, are at most
+/// `message_bytes` long.
+///
+/// Besides the messages it reads, the WebSocket library bounds what it
+/// holds for a client that does not read by [`write_buffer_bytes`]. A reply
+/// the library queues on its own, such as a pong or the answer to a close,
+/// waits beside that buffer in one slot, which a newer pong takes over, and
+/// is dropped when it cannot get into the buffer before then. Frames are
+/// written at once, so the buffer only fills while the socket takes
+/// nothing.
+fn bounded(upgrade: WebSocketUpgrade, message_bytes: usize) -> WebSocketUpgrade {
+    upgrade
+        .max_message_size(message_bytes)
+        .max_frame_size(message_bytes)
+        .write_buffer_size(0)
+        .max_write_buffer_size(write_buffer_bytes(message_bytes))
+}
+
+/// Largest write buffer of a connection whose messages are at most
+/// `message_bytes` long: one message frame, since the relay sends one
+/// message at a time and flushes it, and one control frame.
+const fn write_buffer_bytes(message_bytes: usize) -> usize {
+    message_bytes + FRAME_HEADER_BYTES + CONTROL_FRAME_BYTES
 }
 
 /// Upgrades a device's stream toward a registered instance.
@@ -342,14 +376,11 @@ async fn connect(
     }
     let address = state.client_address(peer, &headers);
 
-    upgrade
-        .max_message_size(STREAM_MESSAGE_BYTES)
-        .max_frame_size(STREAM_MESSAGE_BYTES)
-        .on_upgrade(move |socket| {
-            let device = state.peer(socket, address);
+    bounded(upgrade, STREAM_MESSAGE_BYTES).on_upgrade(move |socket| {
+        let device = state.peer(socket, address);
 
-            stream::serve_device(device, state, instance_id)
-        })
+        stream::serve_device(device, state, instance_id)
+    })
 }
 
 /// Upgrades an instance's answer to a waiting stream.
@@ -365,12 +396,9 @@ async fn accept(
     }
     let address = state.client_address(peer, &headers);
 
-    upgrade
-        .max_message_size(STREAM_MESSAGE_BYTES)
-        .max_frame_size(STREAM_MESSAGE_BYTES)
-        .on_upgrade(move |socket| async move {
-            stream::answer(state.peer(socket, address), &state, &stream_id);
-        })
+    bounded(upgrade, STREAM_MESSAGE_BYTES).on_upgrade(move |socket| async move {
+        stream::answer(state.peer(socket, address), &state, &stream_id);
+    })
 }
 
 #[cfg(test)]

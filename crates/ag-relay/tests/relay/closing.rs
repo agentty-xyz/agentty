@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use ag_relay::{ACCEPT_PATH_PREFIX, CONNECT_PATH_PREFIX, RelayHandle, RelayLimits};
 use futures_util::SinkExt;
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, interval, timeout};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::support::{
@@ -16,6 +17,10 @@ use crate::support::{
 
 /// Longest wait for a hang-up the relay makes at once.
 const AT_ONCE: Duration = Duration::from_secs(5);
+/// Longest time, on the paused clock, that a close the relay makes
+/// without waiting may take: far below every close deadline in these
+/// tests, which waiting for one would reach.
+const AT_ONCE_ON_A_PAUSED_CLOCK: Duration = Duration::from_millis(10);
 /// Time a connection must stay open, on the paused clock, to count as
 /// waiting in its closing handshake; far below [`limits`]' close timeout.
 const STILL_OPEN: Duration = Duration::from_secs(1);
@@ -224,8 +229,10 @@ async fn a_closing_slot_frees_once_its_client_answers() -> TestResult {
 
 #[tokio::test]
 async fn without_closing_slots_a_stream_to_a_stalled_device_leaves_nothing_behind() -> TestResult {
-    // Arrange: no closing handshakes, and a device that never reads.
+    // Arrange: no closing handshakes, a close deadline that waiting on any
+    // close would reach, and a device that never reads.
     let limits = RelayLimits {
+        close_timeout: Duration::from_mins(1),
         max_bytes_per_minute: usize::MAX,
         max_closing: 0,
         ..RelayLimits::default()
@@ -248,8 +255,101 @@ async fn without_closing_slots_a_stream_to_a_stalled_device_leaves_nothing_behin
     let took = started.elapsed();
 
     // Assert: the device's full socket, which could not take the close
-    // frame, was dropped at once instead of waiting a write timeout.
-    assert!(took < limits.close_timeout, "{took:?}");
+    // frame, was dropped at once instead of waiting a write timeout or a
+    // close deadline.
+    assert!(took < AT_ONCE_ON_A_PAUSED_CLOCK, "{took:?}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_closing_slot_frees_at_the_close_deadline() -> TestResult {
+    // Arrange: a client that never answers takes the address's one slot.
+    let relay = start(limits()).await?;
+    let mut silent = unanswered_refusal(&relay, None).await?;
+    tokio::time::pause();
+
+    // Act: paused, the clock skips to the deadline, where it is hung up.
+    hung_up(&mut silent).await;
+    let mut after = unanswered_refusal(&relay, None).await?;
+    let after_open = is_still_open(&mut after).await;
+
+    // Assert
+    assert!(after_open);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn closing_limits_count_an_ipv6_client_by_its_network() -> TestResult {
+    // Arrange: one unanswered refusal takes the one closing slot of its
+    // `/64` network.
+    let relay = start_behind_proxy(limits()).await?;
+    let mut first = unanswered_refusal(&relay, Some("2001:db8:1:2::1")).await?;
+
+    // Act
+    let mut same_network = unanswered_refusal(&relay, Some("2001:db8:1:2:ffff::2")).await?;
+    let same_network_hung_up = is_hung_up_at_once(&mut same_network).await;
+    let mut other_network = unanswered_refusal(&relay, Some("2001:db8:1:3::1")).await?;
+    tokio::time::pause();
+    let waiting_open = [
+        is_still_open(&mut other_network).await,
+        is_still_open(&mut first).await,
+    ];
+
+    // Assert
+    assert!(same_network_hung_up);
+    assert_eq!(waiting_open, [true; 2]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_that_keeps_sending_while_closing_is_hung_up_at_the_close_deadline() -> TestResult
+{
+    // Arrange: a client that reads its close frame but never answers it.
+    let limits = RelayLimits::default();
+    let relay = start(limits).await?;
+    let started = Instant::now();
+    let mut connection = unanswered_refusal(&relay, None).await?;
+    tokio::time::pause();
+    // The relay's deadline was set before this, so the time from here
+    // leaves out the real time the refusal took.
+    let paused = Instant::now();
+    let (mut reader, mut writer) = connection.split();
+    // A masked binary message of one byte, every tenth of the deadline,
+    // for as long as the relay takes it.
+    let keep_sending = async {
+        let mut every = interval(limits.close_timeout / 10);
+        loop {
+            every.tick().await;
+            if writer
+                .write_all(&[0x82, 0x81, 0, 0, 0, 0, b'x'])
+                .await
+                .is_err()
+            {
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    // Act: the guard far beyond the deadline only stops a relay that
+    // would wait for as long as the client sends.
+    let ended = timeout(limits.close_timeout * 10, async {
+        tokio::select! {
+            () = hung_up(&mut reader) => {}
+            () = keep_sending => {}
+        }
+    })
+    .await;
+    let took = started.elapsed();
+    let since_paused = paused.elapsed();
+
+    // Assert: the deadline bounds the whole close, not the wait for each
+    // message.
+    assert!(ended.is_ok(), "{since_paused:?}");
+    assert!(took >= limits.close_timeout, "{took:?}");
+    assert!(since_paused < limits.close_timeout * 2, "{since_paused:?}");
 
     Ok(())
 }

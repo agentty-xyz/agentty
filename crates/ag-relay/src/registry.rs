@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::close::CloseReason;
 use crate::limit::RelayLimits;
@@ -33,8 +33,9 @@ impl<Socket> Registry<Socket> {
     /// Registers `instance_id` for a control connection from `address`.
     ///
     /// A registration of an identifier that is already registered replaces
-    /// the earlier one, whose stream receiver then ends. That is safe because
-    /// the caller has verified the instance owns the identifier's key.
+    /// the earlier one, whose stream receiver and replacement signal then
+    /// end. That is safe because the caller has verified the instance owns
+    /// the identifier's key.
     pub(crate) fn register(
         &self,
         instance_id: &str,
@@ -55,19 +56,25 @@ impl<Socket> Registry<Socket> {
             return Err(CloseReason::TooManyInstances);
         }
         let (streams_tx, streams) = mpsc::channel(limits.max_streams_per_instance.max(1));
+        let (replaced_tx, replaced) = watch::channel(());
         inner.next_generation += 1;
         let generation = inner.next_generation;
-        inner.instances.insert(
+        let earlier = inner.instances.insert(
             instance_id.to_string(),
             Instance {
                 address,
                 generation,
+                replaced_tx,
                 streams_tx,
             },
         );
+        if let Some(earlier) = earlier {
+            earlier.replaced_tx.send_replace(());
+        }
 
         Ok(Registration {
             generation,
+            replaced,
             streams,
         })
     }
@@ -163,6 +170,9 @@ impl<Socket> Registry<Socket> {
 pub(crate) struct Registration {
     /// Identifies this registration when it unregisters.
     pub(crate) generation: u64,
+    /// Changes once a newer registration replaces this one, even while
+    /// stream identifiers still wait in [`Self::streams`].
+    pub(crate) replaced: watch::Receiver<()>,
     /// Yields the identifier of each stream opened toward the instance, and
     /// ends when a newer registration replaces this one.
     pub(crate) streams: mpsc::Receiver<String>,
@@ -186,6 +196,8 @@ struct Instance {
     address: IpAddr,
     /// Registration that owns this entry.
     generation: u64,
+    /// Tells the control connection that a newer registration replaced it.
+    replaced_tx: watch::Sender<()>,
     /// Delivers stream identifiers to the control connection.
     streams_tx: mpsc::Sender<String>,
 }

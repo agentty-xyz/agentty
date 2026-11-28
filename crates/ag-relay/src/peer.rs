@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
+use futures_util::{FutureExt, SinkExt};
 use tokio::time::timeout;
 
 use crate::close::CloseReason;
@@ -45,16 +46,24 @@ impl Peer {
     }
 
     /// Sends one message and returns whether the client took it in time.
+    ///
+    /// It first writes out the replies the WebSocket library queued on its
+    /// own, such as pongs, within the same write timeout, so they never take
+    /// the room the message needs in the bounded write buffer.
     pub(crate) async fn send(&mut self, message: Message) -> bool {
-        let sent = timeout(self.write_timeout, self.socket.send(message)).await;
+        let send = async {
+            self.socket.flush().await?;
+            self.socket.send(message).await
+        };
 
-        matches!(sent, Ok(Ok(())))
+        matches!(timeout(self.write_timeout, send).await, Ok(Ok(())))
     }
 
     /// Ends the connection with `reason`, then hangs up.
     ///
-    /// While a closing slot is free, it runs the closing handshake: it sends
-    /// the close frame, or the reply to the client's own, and reads and
+    /// While a closing slot is free, it runs the closing handshake: it writes
+    /// out the replies the WebSocket library queued, then sends the close
+    /// frame, or the reply to the client's own, and reads and
     /// drops what the client still sends until it has answered, for at most
     /// the close timeout in all. Hanging up before that would leave the
     /// client's late messages, such as a pong or its close reply, unread;
@@ -72,13 +81,15 @@ impl Peer {
             reason: reason.text().into(),
         }));
         let Some(_closing) = self.closing.reserve(self.address) else {
-            // A zero timeout polls the send once before it gives up.
-            let _ = timeout(Duration::ZERO, self.socket.send(frame)).await;
+            // One poll writes what the socket takes now and never waits.
+            let _ = self.socket.send(frame).now_or_never();
 
             return;
         };
         let handshake = async {
-            // A client that closed first gets its reply on the next read.
+            // The replies the library queued go out first, so the frame
+            // finds room; a client that closed first gets its reply here.
+            let _ = self.socket.flush().await;
             let _ = self.socket.send(frame).await;
             while let Some(Ok(_)) = self.socket.recv().await {}
         };

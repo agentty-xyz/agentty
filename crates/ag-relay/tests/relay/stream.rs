@@ -307,6 +307,31 @@ async fn streams_above_their_byte_budget_are_closed() -> TestResult {
 }
 
 #[tokio::test]
+async fn pings_and_pongs_count_their_payload_against_the_byte_budget() -> TestResult {
+    // Arrange: a budget that one ping and one pong fill, and that the
+    // empty pongs answering the relay's keepalive pings leave alone.
+    let limits = RelayLimits {
+        max_bytes_per_minute: 8,
+        ..RelayLimits::default()
+    };
+    let relay = start(limits).await?;
+    let (_control, mut device, mut instance) = joined_stream(&relay).await?;
+
+    // Act: all from one side, so the relay reads them in this order.
+    device.send(Message::Ping(vec![0; 4].into())).await?;
+    device.send(Message::Pong(vec![0; 4].into())).await?;
+    send_binary(&mut device, vec![0; 1]).await?;
+    let device_close = next_close(&mut device).await?;
+    let instance_close = next_close(&mut instance).await?;
+
+    // Assert
+    assert_eq!(device_close, (1008, "Rate limit exceeded".to_string()));
+    assert_eq!(instance_close, (1008, "Rate limit exceeded".to_string()));
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn joined_streams_get_keepalive_pings() -> TestResult {
     // Arrange
     let limits = RelayLimits {

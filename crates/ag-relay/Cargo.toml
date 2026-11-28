@@ -17,12 +17,12 @@ workspace = true
 ag-noise.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
-futures-util.workspace = true
 tokio = { workspace = true, features = ["net", "test-util"] }
 tokio-tungstenite.workspace = true
