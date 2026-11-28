@@ -81,13 +81,34 @@ fn network_grant_opens_only_ip_sockets_and_keeps_every_other_denial() {
         ] {
             assert_eq!(evaluate(&program, socket, arch, family), expected);
         }
-        for syscall in [socketpair, keyctl, 442] {
+        for syscall in [keyctl, 442] {
             assert_eq!(evaluate(&program, syscall, arch, 0), 0x0005_0001);
         }
+        assert_eq!(evaluate(&program, socketpair, arch, 2), 0x0005_0001);
         assert_eq!(evaluate(&program, 435, arch, 0), 0x0005_0026);
         assert_eq!(evaluate(&program, clone, arch, 0x1000_0000), 0x0005_0001);
         assert_eq!(evaluate(&program, clone, arch, 17), 0x7fff_0000);
         assert_eq!(evaluate(&program, 0x4000_0000, arch, 0), 0x8000_0000);
+    }
+}
+
+#[test]
+fn only_anonymous_unix_socket_pairs_are_allowed_with_or_without_the_network_grant() {
+    // Arrange
+    for (architecture, arch, socket, socketpair) in [
+        ("x86_64", 0xc000_003e, 41, 53),
+        ("aarch64", 0xc000_00b7, 198, 199),
+    ] {
+        for network in [false, true] {
+            let program = filter(true, network, architecture).expect("filter");
+
+            // Act / Assert
+            assert_eq!(evaluate(&program, socketpair, arch, 1), 0x7fff_0000);
+            for family in [0, 2, 10, 16] {
+                assert_eq!(evaluate(&program, socketpair, arch, family), 0x0005_0001);
+            }
+            assert_eq!(evaluate(&program, socket, arch, 1), 0x0005_0001);
+        }
     }
 }
 

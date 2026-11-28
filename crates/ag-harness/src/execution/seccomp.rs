@@ -6,34 +6,41 @@ use std::io;
 /// IPv4 and IPv6. Unix-domain sockets stay closed, because the shared network
 /// namespace would expose the host's abstract sockets.
 const NETWORK_FAMILIES: [u32; 2] = [2, 10];
+/// Address family of the anonymous socket pairs `socketpair` may create:
+/// Unix-domain pairs have no path or abstract name, so they reach nothing
+/// outside the two ends a command holds.
+const UNIX_FAMILY: u32 = 1;
 
 /// Returns the filter the Linux sandbox installs: it kills alternate ABIs,
 /// refuses networking (or, under the network grant, every socket family but
 /// IPv4 and IPv6), keyrings, namespaces, mounts, tracing, and similar host
-/// kernel services, and, without the host-information grant, `uname`.
+/// kernel services, and, without the host-information grant, `uname`. It
+/// allows anonymous Unix-domain socket pairs, and no other socket pair.
 pub(super) fn filter(
     host_information: bool,
     network: bool,
     architecture: &str,
 ) -> io::Result<Vec<u8>> {
-    let (architecture, denied, socket, uname, clone) = match architecture {
+    let (architecture, denied, socket, socketpair, uname, clone) = match architecture {
         "x86_64" => (
             0xc000_003e_u32,
             &[
-                53, 101, 155, 165, 166, 169, 175, 176, 246, 248, 249, 250, 272, 298, 303, 304, 308,
+                101, 155, 165, 166, 169, 175, 176, 246, 248, 249, 250, 272, 298, 303, 304, 308,
                 310, 311, 321, 323, 425, 426, 427, 428, 429, 430, 431, 432, 433, 442,
             ][..],
             41,
+            53,
             63,
             56,
         ),
         "aarch64" => (
             0xc000_00b7_u32,
             &[
-                40, 41, 97, 104, 105, 106, 117, 142, 199, 217, 218, 219, 241, 264, 265, 268, 270,
-                271, 280, 282, 425, 426, 427, 428, 429, 430, 431, 432, 433, 442,
+                40, 41, 97, 104, 105, 106, 117, 142, 217, 218, 219, 241, 264, 265, 268, 270, 271,
+                280, 282, 425, 426, 427, 428, 429, 430, 431, 432, 433, 442,
             ][..],
             198,
+            199,
             160,
             220,
         ),
@@ -68,6 +75,14 @@ pub(super) fn filter(
         instruction(&mut program, 0x06, 0, 0, 0x0005_0001);
         instruction(&mut program, 0x06, 0, 0, 0x7fff_0000);
     }
+    // socketpair: allow anonymous Unix-domain pairs, which have no path or
+    // abstract name and connect only their two ends, as async runtimes use
+    // for signal handling; refuse every other family.
+    instruction(&mut program, 0x15, 0, 4, socketpair);
+    instruction(&mut program, 0x20, 0, 0, 16);
+    instruction(&mut program, 0x15, 1, 0, UNIX_FAMILY);
+    instruction(&mut program, 0x06, 0, 0, 0x0005_0001);
+    instruction(&mut program, 0x06, 0, 0, 0x7fff_0000);
     // clone3 lacks inspectable flags; ENOSYS lets runtimes use ordinary clone.
     instruction(&mut program, 0x15, 0, 1, 435);
     instruction(&mut program, 0x06, 0, 0, 0x0005_0026);
