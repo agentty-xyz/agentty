@@ -1,6 +1,6 @@
 //! The per-session usage panel, opened with `u` and `/usage`, its marks for
 //! upper bounds and plan-billed API equivalents, and the live usage readout
-//! beside the composer timer.
+//! in a running turn's status line.
 
 use std::io::Write as _;
 use std::net::{TcpListener, TcpStream};
@@ -284,7 +284,7 @@ const FIRST_REQUEST_READOUT: &str = "▱ 12% · $0.05 turn";
 /// Spark's list prices, and its cache reads at the cached-input price.
 const SECOND_REQUEST_READOUT: &str = "▱ 13% · $0.11 turn";
 
-/// Session figures the composer border shows beside the timer.
+/// Session figures that never appear beside the composer timer.
 const SESSION_READOUT: &str = " session │ Timer:";
 
 #[tokio::test]
@@ -325,15 +325,15 @@ async fn test_usage_readout_updates_after_each_model_request() -> E2eResult {
                     .capture_labeled("readout_second_request", "Readout after two requests")
                     .compose(&third_request.release())
                     .wait_for_text(READOUT_ANSWER, 30000)
-                    .step(common::wait_for_frame_text(
-                        &[SESSION_READOUT],
-                        &[SECOND_REQUEST_READOUT],
-                    ))
+                    // The status-line readout clears only after the turn
+                    // ends, so its absence marks the turn's end.
+                    .step(common::wait_for_frame_text(&["Timer:"], &["ctx "]))
             },
             |frame, report| {
                 Box::pin(async move {
                     // While the turn runs, its readout sits in the status
-                    // line and the composer border keeps only the timer.
+                    // line; the composer border keeps only the timer, during
+                    // and after the turn, leaving usage to `/usage`.
                     for (capture, readout, absent) in [
                         (0, FIRST_REQUEST_READOUT, SECOND_REQUEST_READOUT),
                         (1, SECOND_REQUEST_READOUT, "▱ 12% · "),
@@ -347,8 +347,9 @@ async fn test_usage_readout_updates_after_each_model_request() -> E2eResult {
                         assertion::assert_not_visible(&running, SESSION_READOUT);
                     }
                     let full = Region::full(frame.cols(), frame.rows());
-                    assertion::assert_text_in_region(frame, "ctx 14% · $", &full);
-                    assertion::assert_text_in_region(frame, SESSION_READOUT, &full);
+                    assertion::assert_text_in_region(frame, "Timer:", &full);
+                    assertion::assert_not_visible(frame, "ctx ");
+                    assertion::assert_not_visible(frame, SESSION_READOUT);
                     assertion::assert_not_visible(frame, "$0.11 turn");
                 })
             },

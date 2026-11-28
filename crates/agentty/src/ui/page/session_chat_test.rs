@@ -11,8 +11,8 @@ use ratatui::widgets::Paragraph;
 
 use super::{
     CHAT_INPUT_MAX_PANEL_HEIGHT, QuestionPanelState, SessionChatLayoutInput, SessionChatLayoutPlan,
-    SessionChatPage, SessionChatPageInput, TimingFooter, non_prompt_bottom_height,
-    render_question_panel, session_composer_title, transcript_view_height,
+    SessionChatPage, SessionChatPageInput, non_prompt_bottom_height, render_question_panel,
+    session_composer_title, transcript_view_height,
 };
 use crate::domain::agent::ReasoningLevel;
 use crate::domain::input::InputState;
@@ -431,10 +431,10 @@ fn test_running_turn_readout_fills_the_status_line_and_leaves_the_border() {
     assert!(!border_row.contains("session"), "{border_row}");
 }
 
-/// A pane too narrow for the status line's readout slot keeps the session
-/// figures in the composer border while the turn runs.
+/// A pane too narrow for the status line's readout slot hides the readout
+/// instead of moving it into the composer border.
 #[test]
-fn test_running_turn_readout_stays_in_the_border_on_a_narrow_pane() {
+fn test_running_turn_readout_hides_on_a_narrow_pane() {
     // Arrange
     let session = running_timeline_session();
     let mode = AppMode::View {
@@ -462,8 +462,40 @@ fn test_running_turn_readout_stays_in_the_border_on_a_narrow_pane() {
     let status_row = buffer_row_text(buffer, status_area.y, 72);
     assert!(!status_row.contains("ctx"), "{status_row}");
     let border_row = buffer_row_text(buffer, plan.areas.bottom_area.bottom() - 1, 72);
-    assert!(border_row.contains("$3.27 session"), "{border_row}");
+    assert!(!border_row.contains("ctx"), "{border_row}");
+    assert!(!border_row.contains("session"), "{border_row}");
     assert!(border_row.contains("Timer:"), "{border_row}");
+}
+
+/// Between turns the composer border shows only the timing, leaving usage
+/// to the `/usage` panel.
+#[test]
+fn test_idle_session_keeps_usage_out_of_the_composer_border() {
+    // Arrange
+    let mut session = session_fixture();
+    session.status = Status::Review;
+    let mode = AppMode::View {
+        session_id: "session-id".into(),
+        scroll_offset: None,
+    };
+    let readout = running_usage_readout();
+    let mut page =
+        SessionChatPage::new(test_page_input(&session, &mode)).usage_readout(Some(&readout));
+    let backend = ratatui::backend::TestBackend::new(130, 16);
+    let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
+
+    // Act
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            Page::render(&mut page, frame, area);
+        })
+        .expect("failed to draw session");
+
+    // Assert
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(!text.contains("ctx"), "{text}");
+    assert!(!text.contains("$3.27"), "{text}");
 }
 
 #[test]
@@ -934,7 +966,6 @@ fn test_render_question_panel_preserves_frame_without_prepared_areas() {
         selected_option_index: None,
         spinner_frame: 0,
         timing_label: "",
-        usage_readout: None,
     };
 
     // Act
@@ -1173,7 +1204,6 @@ fn test_render_question_lookup_requires_space_for_a_complete_result_row() {
             selected_option_index: None,
             spinner_frame: 0,
             timing_label: "",
-            usage_readout: None,
         };
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, height))
             .expect("failed to create terminal");
@@ -1522,16 +1552,7 @@ fn prompt_composer_keeps_its_border_when_only_one_row_is_available() {
     // Act
     terminal
         .draw(|frame| {
-            page.render_prompt_composer(
-                frame,
-                frame.area(),
-                &panel,
-                &input,
-                &TimingFooter {
-                    label: "Timer: 0s".to_string(),
-                    readout: None,
-                },
-            );
+            page.render_prompt_composer(frame, frame.area(), &panel, &input, "Timer: 0s");
         })
         .expect("render short composer");
     let text = buffer_text(terminal.backend().buffer());

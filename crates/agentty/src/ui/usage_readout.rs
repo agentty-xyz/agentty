@@ -3,15 +3,14 @@
 //!
 //! While a session turn runs, the turn status line shows the turn's input
 //! and output tokens, the latest context fill with its gauge, the turn's
-//! estimated charge, and the session's; the composer border beside the
-//! timer shows the session's figures, such as `ctx 38% · $3.27 session`,
-//! between turns. Figures keep the usage panel's marks: `≥` for a lower bound,
-//! `≤` for a charge whose cached input was priced at the input price, `~` for
-//! both, and `≈` for an API equivalent. A charge without a price reads `$?`, or
-//! `local` for a session on a local model. As the width narrows, the session
-//! charge, the tokens, the gauge cells (the percentage stays), and the turn
-//! charge give way in that order; the readout hides when even the context does
-//! not fit.
+//! estimated charge, and the session's; between turns only the `/usage`
+//! panel shows them. Figures keep the usage panel's marks: `≥` for a lower
+//! bound, `≤` for a charge whose cached input was priced at the input price,
+//! `~` for both, and `≈` for an API equivalent. A charge without a price reads
+//! `$?`, or `local` for a session on a local model. As the width narrows, the
+//! session charge, the tokens, the gauge cells (the percentage stays), and the
+//! turn charge give way in that order; the readout hides when even the context
+//! does not fit.
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -54,13 +53,6 @@ impl UsageReadout {
     /// session's figures.
     pub(crate) fn turn_line(&self, max_width: usize) -> Option<Line<'static>> {
         self.fit(max_width, self.figures.turn.as_ref())
-    }
-
-    /// Returns the session's context fill and charge fitted to `max_width`
-    /// columns, leaving out any running turn's figures, or `None` when even
-    /// the context does not fit.
-    pub(crate) fn session_line(&self, max_width: usize) -> Option<Line<'static>> {
-        self.fit(max_width, None)
     }
 
     /// Returns the widest composition with `turn` that fits `max_width`.

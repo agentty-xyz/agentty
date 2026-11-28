@@ -6,9 +6,9 @@ use std::ops::{Deref, DerefMut};
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
-use unicode_width::UnicodeWidthStr;
 
 use crate::domain::question::QuestionItem;
 use crate::domain::session::{Session, Status};
@@ -17,7 +17,7 @@ use crate::presentation::app_mode::{AppMode, ChatFocus};
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::GraphChatSnapshot;
 use crate::presentation::prompt::{PromptAtMentionState, PromptSlashCommandSet};
-use crate::ui::component::chat_input::{self, ChatInput, SuggestionList};
+use crate::ui::component::chat_input::{ChatInput, SuggestionList};
 use crate::ui::component::nerpa_greeting::NerpaGreeting;
 use crate::ui::component::session_output::{
     SessionOutput, SessionOutputLayoutCache, SessionOutputLineContext,
@@ -161,12 +161,6 @@ impl SessionChatLayoutPlan {
     }
 }
 
-/// Timing label and live usage readout of a composer's bottom border.
-struct TimingFooter {
-    label: String,
-    readout: Option<Line<'static>>,
-}
-
 /// Borrowed inputs needed to construct one session chat page renderer.
 #[derive(Clone, Copy)]
 pub struct SessionChatPageInput<'a> {
@@ -231,8 +225,9 @@ impl<'a> SessionChatPage<'a> {
         self
     }
 
-    /// Supplies the session's live usage readout: the running turn's figures
-    /// in the turn status line, and the session's beside the timer otherwise.
+    /// Supplies the session's live usage readout, shown in the turn status
+    /// line while a turn runs. Between turns, usage is only shown by the
+    /// `/usage` panel.
     pub(crate) fn usage_readout(mut self, readout: Option<&'a UsageReadout>) -> Self {
         self.usage_readout = readout;
 
@@ -301,17 +296,14 @@ impl<'a> SessionChatPage<'a> {
             output = output.active_progress(active_progress);
         }
         output.render(frame, layout_plan.areas.output_area);
-        let mut readout_in_status_line = false;
         if let Some(area) = layout_plan.turn_status_area
             && let Some(snapshot) = session.live_timeline()
         {
             // While the turn runs, its usage readout fills the status line's
-            // right slot instead of the composer border; a pane too narrow
-            // for the slot keeps the session figures in the border.
+            // right slot when it fits.
             let telemetry = self.usage_readout.and_then(|usage_readout| {
                 usage_readout.turn_line(usize::from(turn_status::telemetry_max_width(area.width)))
             });
-            readout_in_status_line = telemetry.is_some();
             let status_line = turn_status::turn_status_line(
                 TurnStatusInput {
                     current: snapshot.current.as_ref(),
@@ -340,51 +332,21 @@ impl<'a> SessionChatPage<'a> {
         } else {
             4
         };
-        let timing = self.timing_footer(
+        let timing_label = session_format::session_timing_label(
             session,
+            self.frame_time,
             layout_plan
                 .areas
                 .bottom_area
                 .width
                 .saturating_sub(timing_padding),
-            readout_in_status_line,
         );
-        self.render_bottom_panel(frame, session, &layout_plan, &timing);
+        self.render_bottom_panel(frame, session, &layout_plan, &timing_label);
         Self::render_session_header(
             frame,
             layout_plan.areas.header_area,
             layout_plan.header_lines,
         );
-    }
-
-    /// Fits the timing label and the session's usage readout into `width`
-    /// columns. The timer keeps priority over the readout, which keeps
-    /// priority over the session age. The border leaves the readout out
-    /// while the turn status line shows the running turn's.
-    fn timing_footer(
-        &self,
-        session: &Session,
-        width: u16,
-        readout_in_status_line: bool,
-    ) -> TimingFooter {
-        let border_readout = self.usage_readout.filter(|_| !readout_in_status_line);
-        let readout = border_readout.and_then(|usage_readout| {
-            let timer_width = session_format::session_timing_label(session, self.frame_time, 0)
-                .width()
-                + chat_input::FOOTER_SEPARATOR.width();
-
-            usage_readout.session_line(usize::from(width).saturating_sub(timer_width))
-        });
-        let readout_width = readout.as_ref().map_or(0, |readout| {
-            readout.width() + chat_input::FOOTER_SEPARATOR.width()
-        });
-        let label = session_format::session_timing_label(
-            session,
-            self.frame_time,
-            width.saturating_sub(u16::try_from(readout_width).unwrap_or(u16::MAX)),
-        );
-
-        TimingFooter { label, readout }
     }
 
     /// Renders the header above the output panel border.
@@ -402,23 +364,24 @@ impl<'a> SessionChatPage<'a> {
     /// interactive question panel. Archived sessions keep only a timing row.
     ///
     /// Every composer right-aligns timing in its bottom border, prioritizing
-    /// the active-work timer when the session age does not fit alongside it,
-    /// after the live usage readout when the session has one.
+    /// the active-work timer when the session age does not fit alongside it.
     fn render_bottom_panel(
         &self,
         frame: &mut Frame,
         session: &Session,
         layout_plan: &SessionChatLayoutPlan,
-        timing: &TimingFooter,
+        timing_label: &str,
     ) {
         let bottom_area = layout_plan.areas.bottom_area;
-        let timing_label = timing.label.as_str();
-        let usage_readout = timing.readout.as_ref();
 
         if matches!(session.status, Status::Done | Status::Canceled) {
             frame.render_widget(
                 Paragraph::new(
-                    chat_input::footer_line(usage_readout, timing_label).right_aligned(),
+                    Line::styled(
+                        timing_label,
+                        Style::default().fg(style::palette::text_muted()),
+                    )
+                    .right_aligned(),
                 ),
                 bottom_area,
             );
@@ -431,7 +394,13 @@ impl<'a> SessionChatPage<'a> {
         if let AppMode::Prompt { input, .. } = self.mode
             && let Some(prepared_prompt_panel) = layout_plan.prompt_panel.as_ref()
         {
-            self.render_prompt_composer(frame, bottom_area, prepared_prompt_panel, input, timing);
+            self.render_prompt_composer(
+                frame,
+                bottom_area,
+                prepared_prompt_panel,
+                input,
+                timing_label,
+            );
 
             return;
         }
@@ -461,7 +430,6 @@ impl<'a> SessionChatPage<'a> {
                     selected_option_index: *selected_option_index,
                     spinner_frame: Icon::spinner_frame_from_millis(self.frame_time.unix_millis()),
                     timing_label,
-                    usage_readout,
                 },
             );
 
@@ -473,7 +441,6 @@ impl<'a> SessionChatPage<'a> {
         ChatInput::new(&title, "", 0)
             .status(&status)
             .footer(timing_label)
-            .footer_readout(usage_readout)
             .active(false)
             .render(frame, bottom_area);
     }
@@ -488,13 +455,12 @@ impl<'a> SessionChatPage<'a> {
         bottom_area: Rect,
         prepared_prompt_panel: &PreparedPromptPanel,
         input: &input::InputState,
-        timing: &TimingFooter,
+        timing_label: &str,
     ) {
         let mut chat_input =
             ChatInput::new(&prepared_prompt_panel.title, input.text(), input.cursor)
                 .placeholder(prepared_prompt_panel.placeholder)
-                .footer(&timing.label)
-                .footer_readout(timing.readout.as_ref())
+                .footer(timing_label)
                 .active(!prepared_prompt_panel.is_chat_focused)
                 .status(&prepared_prompt_panel.status);
 
@@ -735,7 +701,6 @@ struct QuestionPanelState<'a> {
     selected_option_index: Option<usize>,
     spinner_frame: usize,
     timing_label: &'a str,
-    usage_readout: Option<&'a Line<'static>>,
 }
 
 /// Renders the question-mode bottom panel with question text, options, input,
@@ -756,7 +721,6 @@ fn render_question_panel(
         selected_option_index,
         spinner_frame,
         timing_label,
-        usage_readout,
     } = *state;
     let question_item = questions.get(current_index);
     let question = question_item.map_or("", |item| item.text.as_str());
@@ -818,7 +782,6 @@ fn render_question_panel(
     let chat_input = ChatInput::new("Answer", display_text, display_cursor)
         .placeholder(input_placeholder)
         .footer(timing_label)
-        .footer_readout(usage_readout)
         .active(is_free_text_mode && !is_chat_focused);
     if panel_areas.input_area.height > 0 {
         chat_input.render(frame, panel_areas.input_area);
