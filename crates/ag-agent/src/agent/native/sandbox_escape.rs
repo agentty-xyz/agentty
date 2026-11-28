@@ -42,6 +42,14 @@ impl SandboxEscapeApprovals {
         }
     }
 
+    /// Puts [`Self::questions`] before the model's own `questions`, so the
+    /// host's question limit drops the model's first: the model is told
+    /// not to ask about these commands itself, so a dropped one would never
+    /// reach the user.
+    pub(crate) fn prepend_questions(&self, questions: &mut Vec<QuestionItem>) {
+        questions.splice(0..0, self.questions());
+    }
+
     /// Returns one question for each distinct command the turn asked to
     /// run outside the sandbox without approval, in the order it asked.
     pub(crate) fn questions(&self) -> Vec<QuestionItem> {

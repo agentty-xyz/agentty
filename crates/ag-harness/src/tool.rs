@@ -15,7 +15,7 @@ use serde_json::{Number, Value, json};
 use thiserror::Error;
 
 use crate::bash::{
-    BashArguments, BashConfig, Capability, Enforcement, MAX_OUTSIDE_SANDBOX_REASON_BYTES,
+    BashArguments, BashConfig, Capability, Enforcement, MAX_OUTSIDE_SANDBOX_REASON_CHARS,
 };
 pub use crate::file_system::{FileSystem, LocalFileSystem};
 pub use crate::read::{ReadError, ReadOutput};
@@ -244,7 +244,7 @@ impl ToolDefinition {
             definition.parameters["properties"]["outside_sandbox_reason"] = json!({
                 "type": "string",
                 "minLength": 1,
-                "maxLength": MAX_OUTSIDE_SANDBOX_REASON_BYTES,
+                "maxLength": MAX_OUTSIDE_SANDBOX_REASON_CHARS,
                 "description": BASH_REASON_PARAMETER
             });
         }

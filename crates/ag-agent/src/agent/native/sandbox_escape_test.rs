@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use ag_harness::tool::ToolEffects;
 use ag_harness::{ApprovalHandler, ApprovalRequest, Decision};
-use ag_protocol::QuestionItem;
+use ag_protocol::{AgentResponse, QuestionItem};
 use serde_json::json;
 
 use super::{ASK_FEEDBACK, SandboxEscapeApprovals, UNDISPLAYABLE_FEEDBACK};
@@ -53,6 +53,39 @@ async fn unapproved_commands_are_refused_and_asked_once_each() {
         [
             "Run outside the sandbox?\nprek run e2e-container\nReason: needs Podman",
             "Run outside the sandbox?\npodman images\nReason: ",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn escape_questions_survive_the_question_limit_before_the_models_own() {
+    // Arrange
+    let approvals = approvals(&[]);
+    approvals
+        .decide(&request("podman ps", Some("needs the machine")))
+        .await;
+    let mut response = AgentResponse::plain("Done");
+    response.questions = (1..=5)
+        .map(|index| QuestionItem::new(format!("Model question {index}")))
+        .collect();
+
+    // Act
+    approvals.prepend_questions(&mut response.questions);
+
+    // Assert
+    let shown = response
+        .question_items()
+        .into_iter()
+        .map(|question| question.text)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shown,
+        [
+            "Run outside the sandbox?\npodman ps\nReason: needs the machine",
+            "Model question 1",
+            "Model question 2",
+            "Model question 3",
+            "Model question 4",
         ]
     );
 }

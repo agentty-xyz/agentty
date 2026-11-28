@@ -43,8 +43,9 @@ pub(crate) const NATIVE_ENFORCEMENT: Enforcement = Enforcement::FileSystemAndNet
 /// Environment variable naming the granted temporary directory.
 const TEMPORARY_DIRECTORY_VARIABLE: &str = "TMPDIR";
 
-/// Largest `outside_sandbox_reason` a `bash` call accepts, in bytes.
-pub(crate) const MAX_OUTSIDE_SANDBOX_REASON_BYTES: usize = 1000;
+/// Largest `outside_sandbox_reason` a `bash` call accepts, in characters,
+/// as the schema's `maxLength` counts them.
+pub(crate) const MAX_OUTSIDE_SANDBOX_REASON_CHARS: usize = 1000;
 
 /// Most entries one configuration accepts in each path list and in its
 /// excluded commands.
@@ -1111,7 +1112,7 @@ impl BashArguments {
 
     /// Returns the model's `outside_sandbox_reason`: why it asks to run the
     /// command outside the sandbox, as nonblank, NUL-free text of at most
-    /// 1000 bytes. It is accepted on every call but honoured only under
+    /// 1000 characters. It is accepted on every call but honoured only under
     /// [`BashConfig::with_unsandboxed_requests`] with an executor that
     /// enforces isolation. It is model-written and untrusted: escape it for
     /// display, and do not include it in telemetry.
@@ -1155,7 +1156,7 @@ impl TryFrom<RawArguments> for BashArguments {
             .as_deref()
             .is_some_and(|reason| {
                 reason.trim().is_empty()
-                    || reason.len() > MAX_OUTSIDE_SANDBOX_REASON_BYTES
+                    || reason.chars().count() > MAX_OUTSIDE_SANDBOX_REASON_CHARS
                     || reason.contains('\0')
             })
         {

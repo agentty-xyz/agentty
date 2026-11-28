@@ -728,8 +728,8 @@ Coding sessions follow the sandboxes of Claude Code and Codex:
   The model-facing `bash` description names excluded programs.
 - `with_unsandboxed_requests` lets the model ask to run any `bash` command outside the
   sandbox, as Claude Code's `dangerouslyDisableSandbox` does, by adding an
-  `outside_sandbox_reason` (nonblank, at most 1000 bytes) that the `bash` schema then
-  offers. The call is marked `ToolEffects::ExecutesUnsandboxed`,
+  `outside_sandbox_reason` (nonblank, at most 1000 characters) that the `bash` schema
+  then offers. The call is marked `ToolEffects::ExecutesUnsandboxed`,
   `ApprovalRequest::reason` carries the reason, and `ApprovalRequest::command` shows
   `[<bash>, "--noprofile", "--norc", "-c", <command>]`. Only
   `Decision::AllowUnsandboxed` runs it outside, through the shell, with the same minimal

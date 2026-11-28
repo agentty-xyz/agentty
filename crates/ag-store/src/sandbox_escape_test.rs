@@ -78,6 +78,48 @@ async fn a_session_approval_is_never_narrowed_to_one_turn() {
 }
 
 #[tokio::test]
+async fn revoking_removes_only_that_commands_approval_whatever_its_scope() {
+    // Arrange
+    let database = database_with_sessions().await;
+    let escapes = database.sandbox_escapes();
+    for (session, command, scope) in [
+        ("session", "podman ps", SandboxEscapeScope::NextTurn),
+        ("session", "prek run", SandboxEscapeScope::Session),
+        ("session", "cargo test", SandboxEscapeScope::Session),
+        ("other", "podman ps", SandboxEscapeScope::Session),
+    ] {
+        escapes
+            .approve_sandbox_escape(session, command, scope)
+            .await
+            .expect("approval");
+    }
+
+    // Act
+    for command in ["podman ps", "prek run", "never approved"] {
+        escapes
+            .revoke_sandbox_escape("session", command)
+            .await
+            .expect("revocation");
+    }
+
+    // Assert
+    assert_eq!(
+        escapes
+            .take_sandbox_escapes("session")
+            .await
+            .expect("session"),
+        commands(&["cargo test"])
+    );
+    assert_eq!(
+        escapes
+            .take_sandbox_escapes("other")
+            .await
+            .expect("other session"),
+        commands(&["podman ps"])
+    );
+}
+
+#[tokio::test]
 async fn approvals_need_a_session_and_a_command_and_go_with_the_session() {
     // Arrange
     let database = database_with_sessions().await;

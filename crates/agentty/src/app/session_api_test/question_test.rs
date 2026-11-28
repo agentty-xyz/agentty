@@ -192,6 +192,53 @@ async fn sandbox_escape_answers_approve_only_the_commands_their_questions_show()
 }
 
 #[tokio::test]
+async fn sandbox_escape_answers_to_restored_questions_replace_earlier_approvals() {
+    // Arrange
+    let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
+    let session_id = draft_session(&mut app).await;
+    let questions = [
+        escape_question("podman ps"),
+        escape_question("prek run e2e-container"),
+    ];
+    persist_questions(&app, &session_id, &questions).await;
+    app.answer_api_questions(
+        &session_id,
+        answer_request(
+            &questions,
+            &[
+                "Run it outside the sandbox",
+                "Always run this command outside the sandbox in this session",
+            ],
+        ),
+    )
+    .await
+    .expect_err("a read-only session should reject question answers");
+
+    // Act
+    let answer_error = app
+        .answer_api_questions(
+            &session_id,
+            answer_request(&questions, &["Keep it in the sandbox", "Not now"]),
+        )
+        .await
+        .expect_err("the restored questions should be rejected again");
+    let next_turn = app
+        .services
+        .db()
+        .sandbox_escapes()
+        .take_sandbox_escapes(&session_id)
+        .await
+        .expect("next turn");
+
+    // Assert
+    assert!(
+        matches!(&answer_error, ApiSessionError::Operation(message) if message.contains("Merged")),
+        "{answer_error:?}"
+    );
+    assert_eq!(next_turn, BTreeSet::new());
+}
+
+#[tokio::test]
 async fn sandbox_escape_answers_keep_the_questions_when_the_approval_cannot_be_saved() {
     // Arrange
     let (mut app, _temp_dir, pool) = crate::test_support::new_git_test_app_with_pool().await;

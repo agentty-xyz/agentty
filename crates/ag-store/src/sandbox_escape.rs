@@ -27,6 +27,11 @@ pub trait SandboxEscapeRepository: Send + Sync {
         scope: SandboxEscapeScope,
     ) -> Result<(), DbError>;
 
+    /// Removes any approval of the exact shell `command` for `session_id`,
+    /// whatever its scope, so a later answer that keeps the command in the
+    /// sandbox wins over an earlier one that approved it.
+    async fn revoke_sandbox_escape(&self, session_id: &str, command: &str) -> Result<(), DbError>;
+
     /// Returns the commands approved for the session's turn about to start
     /// and removes its next-turn approvals, so each serves one turn.
     async fn take_sandbox_escapes(&self, session_id: &str) -> Result<BTreeSet<String>, DbError>;
@@ -68,6 +73,21 @@ WHERE excluded.scope = 'session'
             session_id,
             command,
             scope
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    async fn revoke_sandbox_escape(&self, session_id: &str, command: &str) -> Result<(), DbError> {
+        sqlx::query!(
+            r"
+DELETE FROM session_sandbox_escape
+WHERE session_id = ? AND command = ?
+",
+            session_id,
+            command
         )
         .execute(&self.pool)
         .await?;

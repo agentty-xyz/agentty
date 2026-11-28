@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nDELETE FROM session_sandbox_escape\nWHERE session_id = ? AND command = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "29a881362d8825fc2a53ad6600e6e166a4b5a17a1e4195fe4fe1b604129881d3"
+}

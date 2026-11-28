@@ -210,7 +210,7 @@ async fn run_session_turn(
     let mut assistant_message = parse_output(&output, profile)?;
     // The user approves commands that leave the sandbox by answering these.
     if let Some(approvals) = &escape_approvals {
-        assistant_message.questions.extend(approvals.questions());
+        approvals.prepend_questions(&mut assistant_message.questions);
     }
     // An unversioned id makes the next session turn re-send the session
     // contract: a utility or review turn bootstrapped its own, or the

@@ -205,7 +205,9 @@ fn accepts_and_ignores_the_timeouts_models_send() {
 fn an_outside_sandbox_reason_is_bounded_and_kept_without_debug_content() {
     // Arrange
     let reasoned = json!({"command": "true", "outside_sandbox_reason": "secret-reason"});
-    let longest = json!({"command": "true", "outside_sandbox_reason": "x".repeat(1000)});
+    // The schema's `maxLength` counts characters, so a multi-byte reason
+    // at that length is accepted.
+    let longest = json!({"command": "true", "outside_sandbox_reason": "界".repeat(1000)});
 
     // Act
     let call =
@@ -225,7 +227,12 @@ fn an_outside_sandbox_reason_is_bounded_and_kept_without_debug_content() {
             .expect("JSON"),
         reasoned
     );
-    assert_eq!(longest.outside_sandbox_reason().map(str::len), Some(1000));
+    assert_eq!(
+        longest
+            .outside_sandbox_reason()
+            .map(|reason| reason.chars().count()),
+        Some(1000)
+    );
     assert_eq!(
         BashArguments::new("true".into())
             .expect("arguments")
@@ -236,7 +243,7 @@ fn an_outside_sandbox_reason_is_bounded_and_kept_without_debug_content() {
         json!(""),
         json!(" \n"),
         json!("a\0b"),
-        json!("x".repeat(1001)),
+        json!("界".repeat(1001)),
         json!(1),
     ] {
         let arguments = json!({"command": "true", "outside_sandbox_reason": invalid});
