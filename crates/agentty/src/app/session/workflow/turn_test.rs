@@ -1,14 +1,15 @@
 //! Channel turn preparation and execution tests covering session settings and
 //! failure handling.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use ag_contracts::{
     ActivityEvent, ActivityKind, ActivityStatus, AgentDefinitionPrompt, AgentError,
-    AgentRequestKind, MockAgentChannel, TurnEvent, TurnNotice, TurnResult, TurnUsage,
-    UsageCheckpoint,
+    AgentRequestKind, MockAgentChannel, SandboxEscapeScope, SandboxEscapes, TurnEvent, TurnNotice,
+    TurnResult, TurnUsage, UsageCheckpoint,
 };
 use ag_git::{DiffStats, GitError, MockGitClient};
 use ag_protocol::AgentResponse;
@@ -37,7 +38,7 @@ use crate::domain::session_message::{SessionMessage, SessionMessageKind, Session
 use crate::domain::session_usage::LiveUsageRun;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{AppRepositories, LEGACY_SESSION_AGENT_CLEAR_MARKER, SessionTurnMetadata};
-use crate::test_support::poison_lock;
+use crate::test_support::{enable_tracing_log_fallback, poison_lock};
 
 #[tokio::test]
 async fn resumed_upgrade_clears_legacy_instructions_until_successful_persistence() {
@@ -172,6 +173,89 @@ async fn prepared_turn_preserves_default_settings() {
     assert_eq!(prepared.request.prompt, prompt);
     assert_eq!(prepared.request.folder, env.folder);
     assert_eq!(prepared.request.main_checkout_root, env.main_checkout);
+    assert_eq!(
+        prepared.request.sandbox_escapes,
+        SandboxEscapes::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn harness_session_turns_take_the_commands_approved_to_leave_the_sandbox() {
+    // Arrange
+    let (mut context, _) = persisted_turn_test_context().await;
+    context.session_agent = AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3);
+    let escapes = context.db.sandbox_escapes();
+    escapes
+        .approve_sandbox_escape("worker", "podman ps", SandboxEscapeScope::NextTurn)
+        .await
+        .expect("next-turn approval");
+    escapes
+        .approve_sandbox_escape("worker", "prek run", SandboxEscapeScope::Session)
+        .await
+        .expect("session approval");
+    let metadata = TurnMetadata {
+        published_upstream_ref: None,
+        generated_turn: None,
+        review_comment_thread_ids: Vec::new(),
+        session_agent: context.session_agent,
+    };
+    let prompt = TurnPrompt::from_text("Record the demo".to_string());
+    let env = resolved_turn_test_env();
+    let prepare =
+        |request_kind| prepare_turn_request(&context, &metadata, request_kind, None, &prompt, &env);
+
+    // Act
+    let review = prepare(AgentRequestKind::FocusedReview).await;
+    let first = prepare(AgentRequestKind::SessionResume).await;
+    let second = prepare(AgentRequestKind::SessionResume).await;
+
+    // Assert
+    let approved = |commands: &[&str]| SandboxEscapes::Ask {
+        approved: commands.iter().map(ToString::to_string).collect(),
+    };
+    assert_eq!(review.request.sandbox_escapes, SandboxEscapes::Unavailable);
+    assert_eq!(
+        first.request.sandbox_escapes,
+        approved(&["podman ps", "prek run"])
+    );
+    assert_eq!(second.request.sandbox_escapes, approved(&["prek run"]));
+}
+
+#[tokio::test]
+async fn harness_session_turns_still_ask_when_approvals_cannot_be_read() {
+    // Arrange
+    let (repositories, pool) = AppRepositories::in_memory_with_pool()
+        .await
+        .expect("db should open");
+    enable_tracing_log_fallback();
+    pool.close().await;
+    let mut context = turn_test_context(repositories);
+    context.session_agent = AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3);
+    let metadata = TurnMetadata {
+        published_upstream_ref: None,
+        generated_turn: None,
+        review_comment_thread_ids: Vec::new(),
+        session_agent: context.session_agent,
+    };
+
+    // Act
+    let prepared = prepare_turn_request(
+        &context,
+        &metadata,
+        AgentRequestKind::SessionStart,
+        None,
+        &TurnPrompt::from_text("hello".to_string()),
+        &resolved_turn_test_env(),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        prepared.request.sandbox_escapes,
+        SandboxEscapes::Ask {
+            approved: BTreeSet::new(),
+        }
+    );
 }
 
 #[tokio::test]

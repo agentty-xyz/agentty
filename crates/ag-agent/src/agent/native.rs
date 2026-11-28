@@ -9,6 +9,7 @@ mod config;
 mod output;
 mod run_projector;
 mod sandbox;
+mod sandbox_escape;
 mod sign_in;
 mod tool_description;
 mod turn;
@@ -26,6 +27,7 @@ pub(crate) use config::{
 pub(crate) use run_projector::RunProjector;
 pub(crate) use sandbox::SESSION_SANDBOX;
 pub use sandbox::dispatch_sandbox_helper;
+pub(crate) use sandbox_escape::SandboxEscapeApprovals;
 pub(crate) use sign_in::sign_in_chatgpt;
 pub(crate) use turn::{
     NativePrompt, charge_run, cleanup_failure, parse_output, reject_attachments, run_one_shot,

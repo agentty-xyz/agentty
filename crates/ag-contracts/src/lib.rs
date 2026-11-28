@@ -13,6 +13,7 @@ mod output;
 mod permission;
 mod provider_call_budget;
 mod reasoning;
+mod sandbox_escape;
 mod session;
 /// Shared usage fixtures for deterministic consumer tests.
 #[cfg(any(test, feature = "test-utils"))]
@@ -47,6 +48,7 @@ pub use output::{OutputEvent, OutputKind};
 pub use permission::PermissionMode;
 pub use provider_call_budget::{ProviderCallBudget, ProviderCallLedger};
 pub use reasoning::ReasoningLevel;
+pub use sandbox_escape::{SandboxEscapeRequest, SandboxEscapeScope, SandboxEscapes};
 pub use session::{ResponseStyle, SessionDiffState, SessionStats, SpeedMode};
 pub use usage::{
     ApiEquivalentCost, ContextFill, CostBasis, CostEstimate, ModelUsage, PlanLogin, PricedCost,

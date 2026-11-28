@@ -112,12 +112,21 @@ impl ToolHandler for BashHandler {
         }
     }
 
-    /// Returns the exact argument vector an excluded command runs with.
-    /// Arguments that do not decode are rejected without running.
+    /// Returns the exact argument vector an excluded program, or a command
+    /// the model asks to run outside the sandbox, runs with. Arguments that
+    /// do not decode are rejected without running.
     fn unsandboxed_command(&self, arguments: &Value) -> Option<Vec<String>> {
         BashArguments::deserialize(arguments)
             .ok()
-            .and_then(|arguments| self.tool.excluded_command(&arguments))
+            .and_then(|arguments| self.tool.unsandboxed_command(&arguments))
+    }
+
+    /// Returns the `outside_sandbox_reason` of a call when the
+    /// configuration honours the model's requests to leave the sandbox.
+    fn unsandboxed_reason(&self, arguments: &Value) -> Option<String> {
+        BashArguments::deserialize(arguments)
+            .ok()
+            .and_then(|arguments| self.tool.unsandboxed_reason(&arguments).map(str::to_owned))
     }
 
     async fn call(
@@ -143,7 +152,11 @@ impl ToolHandler for BashHandler {
         let duration = started_at.elapsed();
         let exit = outcome.exit.clone();
         let activity = if self.tool.enforces(&arguments, unsandboxed) && likely_denied(&outcome) {
-            result["sandbox"] = Value::from(LIKELY_SANDBOX_DENIAL);
+            result["sandbox"] = Value::from(if self.tool.honours_unsandboxed_requests() {
+                format!("{LIKELY_SANDBOX_DENIAL} {UNSANDBOXED_RERUN}")
+            } else {
+                LIKELY_SANDBOX_DENIAL.to_string()
+            });
 
             ToolActivity::BashLikelySandboxDenial { duration, exit }
         } else {
@@ -161,6 +174,13 @@ const LIKELY_SANDBOX_DENIAL: &str =
      as a write outside the writable directories. If the sandbox caused it, do not try to work \
      around it: tell the user what was blocked so they can decide whether to allow it. If the \
      error has another cause, such as file permissions or SSH authentication, handle it as usual.";
+
+/// Addition to [`LIKELY_SANDBOX_DENIAL`] when the configuration honours the
+/// model's requests to run commands outside the sandbox.
+const UNSANDBOXED_RERUN: &str = "If the command truly needs to run outside the sandbox, you may \
+                                 instead call `bash` again with the same command and an \
+                                 `outside_sandbox_reason` explaining why; it runs outside the \
+                                 sandbox only if the user approves.";
 
 /// Lowercase operating-system error messages the sandboxes cause:
 /// `EPERM` from Seatbelt and seccomp, `EACCES` from Landlock, and `EROFS`

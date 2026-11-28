@@ -17,14 +17,14 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ag_contracts::{
-    AgentChannel, AgentError, AgentFuture, ContextCompaction, ReasoningLevel, SessionRef,
-    StartSessionRequest, TurnEvent, TurnNotice, TurnRequest, TurnResult, TurnUsage,
+    AgentChannel, AgentError, AgentFuture, ContextCompaction, ReasoningLevel, SandboxEscapes,
+    SessionRef, StartSessionRequest, TurnEvent, TurnNotice, TurnRequest, TurnResult, TurnUsage,
 };
 use ag_harness::provider::chatgpt_is_signed_in;
 use ag_harness::transcript::TranscriptInput;
 use ag_harness::{
-    CancelToken, ErrorKind, EventStream, Harness, HarnessError, Repository, Run, RunOutcome,
-    Session, SessionError, TurnRange, TurnRecord, Unsettled,
+    ApprovalHandler, CancelToken, ErrorKind, EventStream, Harness, HarnessError, Repository, Run,
+    RunOutcome, Session, SessionError, TurnRange, TurnRecord, Unsettled,
 };
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::AgentKind;
@@ -34,9 +34,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::agent::native::{
     ActivityBridge, HarnessContext, ModelSelection, NativeHarnessConfig, NativePrompt,
-    NativeTurnError, RunOptions, RunProjector, SESSION_SANDBOX, UsageMeter, charge_run,
-    cleanup_failure, failure, output_schema, parse_output, reject_attachments, repository,
-    running_context_window, system_prompt, with_stored_api_keys,
+    NativeTurnError, RunOptions, RunProjector, SESSION_SANDBOX, SandboxEscapeApprovals, UsageMeter,
+    charge_run, cleanup_failure, failure, output_schema, parse_output, reject_attachments,
+    repository, running_context_window, system_prompt, with_stored_api_keys,
 };
 use crate::agent::{
     InstructionDeliveryMode, execution_policy, instruction_bootstrap_key,
@@ -136,7 +136,8 @@ async fn run_session_turn(
     let profile = req.request_kind.protocol_profile();
     let repository = repository(&req.folder, &environment)?;
     reject_attachments(&req.prompt.attachments)?;
-    let options = session_run_options(config, &session_id, &req, &environment, &events).await?;
+    let (options, escape_approvals) =
+        session_run_options(config, &session_id, &req, &environment, &events).await?;
     let prompt_text = session_turn_prompt(&req)
         .map_err(failure("Failed to apply the session turn context"))?
         .agent_text();
@@ -151,6 +152,7 @@ async fn run_session_turn(
     let running_context_window = running_context_window(&selection, &environment).await?;
     let database = config.session_database(&session_id).await?;
     let opener = SessionOpener {
+        approval: escape_approvals.clone(),
         compacts,
         database: &database,
         environment: &environment,
@@ -205,7 +207,11 @@ async fn run_session_turn(
         let _ = events.send(TurnEvent::Notice(TurnNotice::SandboxAvailable));
     }
     let output = outcome.result.map_err(NativeTurnError::from_run)?;
-    let assistant_message = parse_output(&output, profile)?;
+    let mut assistant_message = parse_output(&output, profile)?;
+    // The user approves commands that leave the sandbox by answering these.
+    if let Some(approvals) = &escape_approvals {
+        approvals.prepend_questions(&mut assistant_message.questions);
+    }
     // An unversioned id makes the next session turn re-send the session
     // contract: a utility or review turn bootstrapped its own, or the
     // context budget dropped the turn that carried it from this request.
@@ -232,7 +238,9 @@ async fn run_session_turn(
 
 /// Prepares the session's command sandbox for `req`, sharing the host's
 /// dependency caches when the turn asks for it, reports the caches it keeps
-/// per session instead on `events`, and returns the turn's run options.
+/// per session instead on `events`, and returns the turn's run options with
+/// the approvals of the commands its model asks to run outside the sandbox
+/// when [`TurnRequest::sandbox_escapes`] lets it ask.
 ///
 /// # Errors
 /// Returns an error when the sandbox cannot be prepared or the options are
@@ -243,7 +251,13 @@ async fn session_run_options(
     req: &TurnRequest,
     environment: &BTreeMap<String, String>,
     events: &mpsc::UnboundedSender<TurnEvent>,
-) -> Result<RunOptions, String> {
+) -> Result<(RunOptions, Option<Arc<SandboxEscapeApprovals>>), String> {
+    let escape_approvals = match &req.sandbox_escapes {
+        SandboxEscapes::Unavailable => None,
+        SandboxEscapes::Ask { approved } => {
+            Some(Arc::new(SandboxEscapeApprovals::new(approved.clone())))
+        }
+    };
     let sandbox = config
         .session_sandbox(
             session_id,
@@ -258,7 +272,15 @@ async fn session_run_options(
     }
     let profile = req.request_kind.protocol_profile();
 
-    RunOptions::new(profile, req.permission_mode, environment, &sandbox)
+    let options = RunOptions::new(
+        profile,
+        req.permission_mode,
+        environment,
+        &sandbox,
+        escape_approvals.is_some(),
+    )?;
+
+    Ok((options, escape_approvals))
 }
 
 /// Returns whether the session compacts its earlier turns automatically, and
@@ -466,6 +488,7 @@ fn lock(active: &ActiveTurns) -> MutexGuard<'_, HashMap<String, ActiveRun>> {
 
 /// Inputs needed to create, resume, or switch one durable harness session.
 struct SessionOpener<'a> {
+    approval: Option<Arc<SandboxEscapeApprovals>>,
     compacts: bool,
     database: &'a Path,
     environment: &'a BTreeMap<String, String>,
@@ -584,6 +607,10 @@ impl SessionOpener<'_> {
     /// Returns this turn's harness context.
     fn context(&self) -> HarnessContext<'_> {
         HarnessContext {
+            approval: self
+                .approval
+                .clone()
+                .map(|approvals| approvals as Arc<dyn ApprovalHandler>),
             compacts: self.compacts,
             environment: self.environment,
             reasoning_level: self.reasoning_level,

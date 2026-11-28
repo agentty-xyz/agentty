@@ -1,18 +1,20 @@
 //! Channel turn execution for session workers.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
     AgentDefinitionPrompt, AgentError, AgentRequestKind, HostCacheSharing, LiveTranscript,
-    TaskMilestone, TurnContinuation, TurnEvent, TurnRequest, TurnResult,
+    SandboxEscapes, TaskMilestone, TurnContinuation, TurnEvent, TurnRequest, TurnResult,
 };
+use ag_protocol::ProtocolRequestProfile;
 use ag_session::ResolvedEnv;
 use ag_telemetry::{Outcome, Span};
 use ag_worker::RunClient;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::base_branch::{BaseBranchScope, BaseBranchSnapshot};
 use super::lifecycle::SessionTitleGenerationTaskInput;
@@ -436,6 +438,13 @@ async fn prepare_turn_request(
                 turn_metadata.session_agent,
             )
             .await;
+            let sandbox_escapes = take_sandbox_escapes(
+                &context.db,
+                &context.session_id,
+                turn_metadata.session_agent.kind(),
+                &request_kind,
+            )
+            .await;
 
             PreparedTurnRequest {
                 request: TurnRequest {
@@ -453,6 +462,7 @@ async fn prepare_turn_request(
                     reasoning_level: settings.reasoning_level,
                     request_kind,
                     response_style: settings.response_style,
+                    sandbox_escapes,
                     speed_mode: settings.speed_mode,
                     task_milestone: settings.task_milestone,
                 },
@@ -460,6 +470,40 @@ async fn prepare_turn_request(
             }
         })
         .await
+}
+
+/// Returns whether the model of a turn of `request_kind` by `agent_kind`
+/// may ask to run commands outside the sandbox, with the exact commands the
+/// session's user approved, and uses up the approvals that serve only this
+/// turn. Only interactive harness session turns ask, because the user
+/// approves through the session's questions; an unreadable approval list
+/// still lets the turn ask.
+async fn take_sandbox_escapes(
+    db: &AppRepositories,
+    session_id: &str,
+    agent_kind: AgentKind,
+    request_kind: &AgentRequestKind,
+) -> SandboxEscapes {
+    if agent_kind != AgentKind::Harness
+        || request_kind.protocol_profile() != ProtocolRequestProfile::SessionTurn
+    {
+        return SandboxEscapes::Unavailable;
+    }
+    let approved = db
+        .sandbox_escapes()
+        .take_sandbox_escapes(session_id)
+        .await
+        .unwrap_or_else(|error| {
+            warn!(
+                session_id = session_id,
+                error = %error,
+                "failed to load the commands approved to run outside the sandbox"
+            );
+
+            BTreeSet::new()
+        });
+
+    SandboxEscapes::Ask { approved }
 }
 
 /// Cleans up and reports a failure that occurs after turn setup has started

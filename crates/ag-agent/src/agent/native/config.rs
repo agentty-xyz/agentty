@@ -28,8 +28,8 @@ use ag_harness::provider::{
 };
 use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::{
-    Harness, HarnessError, InstructionFiles, Model, ModelError, OutputSchema, Repository,
-    RepositoryError, RunRequest, ToolSet,
+    ApprovalHandler, Harness, HarnessError, InstructionFiles, Model, ModelError, OutputSchema,
+    Repository, RepositoryError, RunRequest, ToolSet,
 };
 use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, protocol_output_schema};
 use ag_session::{
@@ -1050,14 +1050,19 @@ impl ModelSelection {
             None => InstructionFiles::default(),
         };
 
-        Ok(Harness::from_registry(registry, &self.key())
+        let harness = Harness::from_registry(registry, &self.key())
             .map_err(failure("Invalid harness model registration"))?
             .context_policy(context_policy)
             .repository(context.repository.clone())
             .instruction_files(instruction_files)
             .sandbox(context.sandbox)
             .model_reasoning_effort(reasoning_effort(context.reasoning_level))
-            .with_lifecycle_observer(traced(observer)))
+            .with_lifecycle_observer(traced(observer));
+
+        Ok(match &context.approval {
+            Some(approval) => harness.approval(Arc::clone(approval)),
+            None => harness,
+        })
     }
 
     /// Returns the context profile sized to the window a local server runs
@@ -1094,6 +1099,9 @@ impl ModelSelection {
 
 /// Inputs shared by every harness built for one turn.
 pub(crate) struct HarnessContext<'a> {
+    /// Decides the calls that change state, such as `bash` commands that
+    /// ask to leave the sandbox; `None` runs every offered tool unasked.
+    pub(crate) approval: Option<Arc<dyn ApprovalHandler>>,
     /// Whether durable sessions compact their earlier turns automatically.
     pub(crate) compacts: bool,
     /// Environment snapshot used for credentials.
@@ -1159,7 +1167,8 @@ pub(crate) struct RunOptions {
 
 impl RunOptions {
     /// Builds the options for one turn: `read` always, plus `write` and
-    /// `bash` in `sandbox` outside read-only mode.
+    /// `bash` in `sandbox` outside read-only mode, whose model may ask to
+    /// run commands outside the sandbox when `unsandboxed_requests` is set.
     ///
     /// # Errors
     /// Returns an error when the schema or `bash` policy is rejected.
@@ -1168,6 +1177,7 @@ impl RunOptions {
         permission_mode: PermissionMode,
         environment: &BTreeMap<String, String>,
         sandbox: &CommandSandbox,
+        unsandboxed_requests: bool,
     ) -> Result<Self, String> {
         let output = output_schema(profile)?;
         if permission_mode == PermissionMode::ReadOnly {
@@ -1178,13 +1188,19 @@ impl RunOptions {
             });
         }
 
+        let bash = bash_config(
+            environment,
+            sandbox,
+            BASH_TIMEOUT,
+            BashConfig::DEFAULT_CAPTURE_BYTES,
+        )?;
+
         Ok(Self {
-            bash: Some(bash_config(
-                environment,
-                sandbox,
-                BASH_TIMEOUT,
-                BashConfig::DEFAULT_CAPTURE_BYTES,
-            )?),
+            bash: Some(if unsandboxed_requests {
+                bash.with_unsandboxed_requests()
+            } else {
+                bash
+            }),
             output,
             tools: ToolSet::builtins(),
         })

@@ -1,6 +1,9 @@
 //! Tool call decoding, `bash`, `read`, and `write` definitions, and argument
 //! validation tests.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use jsonschema::Validator;
 use serde_json::{Value, json};
 
@@ -9,7 +12,10 @@ use super::{
     READ_DESCRIPTION, ReadAction, ReadArguments, ReadSide, ToolCall, ToolCallArguments,
     ToolDefinition, ToolDefinitionError, WriteArguments,
 };
-use crate::bash::Enforcement;
+use crate::bash::{
+    BashConfig, BashExecutor, BashProcess, CommandCleanupScope, Enforcement, ExecutionError,
+    UnsandboxedExecutor,
+};
 use crate::{ComparisonBase, model};
 
 #[test]
@@ -443,6 +449,87 @@ fn bash_definition_states_exactly_the_executor_enforcement() {
             .all(|definition| definition.name() == "bash"
                 && definition.parameters() == full.parameters())
     );
+}
+
+#[test]
+fn bash_offers_an_outside_sandbox_reason_only_where_requests_are_honoured() {
+    // Arrange
+    let isolating = || {
+        BashConfig::for_executor(
+            Arc::new(IsolatingExecutor),
+            "/bin/bash".into(),
+            "revision".into(),
+            Duration::from_secs(1),
+            1024,
+        )
+        .expect("configuration")
+    };
+    let unenforced = BashConfig::for_executor(
+        Arc::new(UnsandboxedExecutor::without_isolation()),
+        "/bin/bash".into(),
+        "revision".into(),
+        Duration::from_secs(1),
+        1024,
+    )
+    .expect("configuration")
+    .with_unsandboxed_requests();
+
+    // Act
+    let granted = ToolDefinition::bash_for(&isolating().with_unsandboxed_requests());
+    let plain = ToolDefinition::bash_for(&isolating());
+    let unenforced = ToolDefinition::bash_for(&unenforced);
+
+    // Assert
+    assert_eq!(
+        granted.parameters()["properties"]["outside_sandbox_reason"],
+        json!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "Why this command must run outside the sandbox, shown to the user who \
+                            decides whether it may."
+        })
+    );
+    assert_eq!(granted.parameters()["required"], json!(["command"]));
+    assert_eq!(
+        granted.description(),
+        format!(
+            "{} If the sandbox blocks a command that genuinely needs to run outside it, call \
+             `bash` again with the same command and `outside_sandbox_reason` explaining why. The \
+             host asks the user, and the command runs outside the sandbox, with the user's full \
+             access, only if they approve. Omit `outside_sandbox_reason` for commands that work \
+             inside the sandbox.",
+            plain.description()
+        )
+    );
+    // Without the grant, or with an executor that isolates nothing, the
+    // definition stays the plain one.
+    assert_eq!(
+        plain,
+        ToolDefinition::bash(Enforcement::FileSystemAndNetwork)
+    );
+    assert_eq!(unenforced, ToolDefinition::bash(Enforcement::None));
+}
+
+/// A host executor that claims full isolation; definitions never run it.
+struct IsolatingExecutor;
+
+impl BashExecutor for IsolatingExecutor {
+    fn identity(&self) -> &'static str {
+        "isolating"
+    }
+
+    fn enforcement(&self) -> Enforcement {
+        Enforcement::FileSystemAndNetwork
+    }
+
+    fn cleanup_scope(&self) -> CommandCleanupScope {
+        CommandCleanupScope::ProcessGroupBestEffort
+    }
+
+    fn bind(&self) -> Result<Box<dyn BashProcess>, ExecutionError> {
+        Err(ExecutionError::Unsupported)
+    }
 }
 
 #[test]

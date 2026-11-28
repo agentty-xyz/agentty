@@ -330,6 +330,10 @@ pub struct TurnRequest {
     pub request_kind: AgentRequestKind,
     /// Preferred amount of detail in user-facing session responses.
     pub response_style: ResponseStyle,
+    /// Whether the model of an in-process harness turn may ask to run
+    /// commands outside the native sandbox, and which exact commands the
+    /// user approved. Other agents ignore it.
+    pub sandbox_escapes: crate::SandboxEscapes,
     /// Response-speed preference for the turn.
     pub speed_mode: SpeedMode,
     /// Milestone of the shared task the session works on, carried into

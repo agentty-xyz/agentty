@@ -193,6 +193,7 @@ async fn repository_parts_support_focused_adapter_injection() {
             remote_device: Arc::clone(&baseline.repositories.remote_device),
             review: Arc::clone(&baseline.repositories.review),
             run: Arc::clone(&baseline.repositories.run),
+            sandbox_escape: Arc::clone(&baseline.repositories.sandbox_escape),
             session: Arc::clone(&baseline.repositories.session),
             session_document: Arc::clone(&baseline.repositories.session_document),
             setting: Arc::clone(&baseline.repositories.setting),

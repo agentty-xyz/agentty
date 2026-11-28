@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use ag_contracts::{
     AgentDefinitionPrompt, AgentRequestKind, ContextCompaction, ExecutionPolicy, HostCacheSharing,
-    PermissionMode, ReasoningLevel, ResponseStyle, SpeedMode, TaskMilestone, TurnContinuation,
-    TurnRequest,
+    PermissionMode, ReasoningLevel, ResponseStyle, SandboxEscapes, SpeedMode, TaskMilestone,
+    TurnContinuation, TurnRequest,
 };
 use ag_protocol::TurnPrompt;
 
@@ -42,6 +42,7 @@ pub(super) fn session_request(
         reasoning_level: ReasoningLevel::default(),
         request_kind: AgentRequestKind::SessionStart,
         response_style,
+        sandbox_escapes: SandboxEscapes::Unavailable,
         speed_mode: SpeedMode::default(),
         task_milestone,
     }

@@ -20,6 +20,7 @@ pub(super) fn make_turn_request(folder: PathBuf) -> TurnRequest {
         reasoning_level: ReasoningLevel::default(),
         request_kind: AgentRequestKind::SessionStart,
         response_style: ag_contracts::ResponseStyle::default(),
+        sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
         host_caches: ag_contracts::HostCacheSharing::PerSession,
         speed_mode: ag_contracts::SpeedMode::default(),
         task_milestone: None,

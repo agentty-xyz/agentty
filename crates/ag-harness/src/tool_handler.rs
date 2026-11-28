@@ -65,6 +65,19 @@ pub trait ToolHandler: Send + Sync {
         None
     }
 
+    /// Returns why the model asked to run a call that
+    /// [`Self::unsandboxed_command`] shows outside the sandbox, as the
+    /// built-in `bash` returns a granted `outside_sandbox_reason`; the
+    /// approval handler sees it as
+    /// [`crate::approval::ApprovalRequest::reason`]. The harness asks only
+    /// for calls with an unsandboxed command. `None` unless the handler
+    /// accepts such reasons.
+    fn unsandboxed_reason(&self, arguments: &Value) -> Option<String> {
+        let _ = arguments;
+
+        None
+    }
+
     /// Runs one call with the model's JSON `arguments`, which the harness
     /// does not validate against the definition's parameters, or with the
     /// validated ones a [`crate::approval::Decision::AllowWith`] gave.
@@ -97,8 +110,9 @@ pub enum ToolEffects {
     Executes,
     /// Runs a command outside the sandbox with the harness process's full
     /// access, like a `bash` call of a program
-    /// `BashConfig::with_excluded_command` excludes. It runs unsandboxed
-    /// only when the approval handler decides
+    /// `BashConfig::with_excluded_command` excludes, or one with an
+    /// `outside_sandbox_reason` that `BashConfig::with_unsandboxed_requests`
+    /// honours. It runs unsandboxed only when the approval handler decides
     /// [`crate::approval::Decision::AllowUnsandboxed`]; a plain allow runs
     /// it inside the sandbox. Show the user the exact argument vector, since
     /// the program can run any code its arguments name.

@@ -1,7 +1,7 @@
 //! Native sandbox coding-agent grants: full-disk reads with hidden paths and
 //! the built-in credential denials, writable roots outside the workspace,
-//! the Unix-socket allowlist, approved commands excluded from the sandbox,
-//! and the advisory denial note.
+//! the Unix-socket allowlist, approved commands excluded from the sandbox
+//! or asked to run outside it, and the advisory denial note.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -9,12 +9,13 @@ use std::time::Duration;
 
 use ag_harness::approval::{ApprovalHandler, ApprovalRequest, Decision};
 use ag_harness::bash::BashConfig;
+use ag_harness::model::{ModelCompletion, ModelMessage, ModelRequest, ModelResponse};
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::sandbox::{IfUnavailable, Sandbox};
-use ag_harness::tool::{ToolEffects, ToolSet};
-use ag_harness::{Harness, Repository, TurnOptions};
+use ag_harness::tool::{ToolCall, ToolEffects, ToolSet};
+use ag_harness::{Harness, Model, ModelError, Repository, RunRequest, TurnOptions};
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::fixture::{ShellModel, Workspace, schema, with_runtime};
@@ -55,6 +56,16 @@ fn configuration(
     workspace: &Workspace,
     grant: impl FnOnce(BashConfig) -> BashConfig,
 ) -> TurnOptions {
+    TurnOptions::from_output(schema())
+        .with_tools(ToolSet::empty().with_bash())
+        .with_bash(bash_configuration(workspace, grant))
+}
+
+/// Returns the `bash` configuration [`configuration`] offers.
+fn bash_configuration(
+    workspace: &Workspace,
+    grant: impl FnOnce(BashConfig) -> BashConfig,
+) -> BashConfig {
     let configuration = BashConfig::new(
         workspace.launcher(),
         "/bin/bash".into(),
@@ -71,9 +82,7 @@ fn configuration(
     .with_write("output".into())
     .expect("write grant");
 
-    TurnOptions::from_output(schema())
-        .with_tools(ToolSet::empty().with_bash())
-        .with_bash(grant(with_runtime(configuration, &[])))
+    grant(with_runtime(configuration, &[]))
 }
 
 /// Runs `command` as one turn and returns the `bash` result.
@@ -358,9 +367,11 @@ async fn native_host_caches_share_only_the_cache_and_its_lock() {
 }
 
 /// Approves every call, with `decision` for calls marked to leave the
-/// sandbox, and records the effects and command it was asked about.
+/// sandbox, and records the effects, command, and reason it was asked
+/// about.
 struct Approver {
     decision: Decision,
+    reasons: Mutex<Vec<Option<String>>>,
     requests: Mutex<Vec<(ToolEffects, Option<Vec<String>>)>>,
 }
 
@@ -368,6 +379,7 @@ impl Approver {
     fn new(decision: Decision) -> Arc<Self> {
         Arc::new(Self {
             decision,
+            reasons: Mutex::default(),
             requests: Mutex::default(),
         })
     }
@@ -380,6 +392,10 @@ impl ApprovalHandler for Approver {
             .lock()
             .expect("approvals")
             .push((request.effects, request.command.clone()));
+        self.reasons
+            .lock()
+            .expect("reasons")
+            .push(request.reason.clone());
 
         if request.effects == ToolEffects::ExecutesUnsandboxed {
             self.decision.clone()
@@ -391,17 +407,30 @@ impl ApprovalHandler for Approver {
 
 /// Returns a harness for `workspace` whose approval handler is `approver`.
 fn approving_harness(workspace: &Workspace, approver: Arc<Approver>) -> Harness {
-    Harness::builder()
-        .model(Arc::new(ShellModel))
+    harness_with(workspace, Arc::new(ShellModel), Some(approver))
+}
+
+/// Returns a harness for `workspace` driven by `model` whose approval
+/// handler, if any, is `approver`.
+fn harness_with(
+    workspace: &Workspace,
+    model: Arc<dyn Model>,
+    approver: Option<Arc<Approver>>,
+) -> Harness {
+    let builder = Harness::builder()
+        .model(model)
         .context_budget(unbounded_context_budget())
         .repository(Repository::new(workspace.path(), "/usr/bin/git").expect("repository"))
         .execution_identity(ExecutionIdentity::new("native-shell", "1").expect("identity"))
         .sandbox(Sandbox::Native {
             if_unavailable: IfUnavailable::Refuse,
-        })
-        .approval(approver)
-        .build()
-        .expect("harness")
+        });
+    let builder = match approver {
+        Some(approver) => builder.approval(approver),
+        None => builder,
+    };
+
+    builder.build().expect("harness")
 }
 
 #[tokio::test]
@@ -488,6 +517,161 @@ async fn native_excluded_commands_leave_the_sandbox_only_when_explicitly_approve
             command("elsewhere/allowed")
         )]
     );
+}
+
+/// Reason [`RequestingModel`] gives for leaving the sandbox.
+const REASON: &str = "writes a file outside the workspace";
+
+/// Asks to run its prompt as a `bash` command outside the sandbox with
+/// [`REASON`], then returns the command's result as its output.
+struct RequestingModel;
+
+#[async_trait]
+impl Model for RequestingModel {
+    async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
+        let response = if let Some(ModelMessage::ToolResult { content, .. }) =
+            request.messages().last()
+        {
+            ModelResponse::Output(serde_json::from_str(content).map_err(ModelError::request)?)
+        } else {
+            ModelResponse::ToolCall(ToolCall::from_json(
+                "command".into(),
+                "bash",
+                &json!({"command": request.prompt(), "outside_sandbox_reason": REASON}).to_string(),
+                None,
+            )?)
+        };
+
+        Ok(ModelCompletion::from_response(response))
+    }
+}
+
+/// Runs `command` as one run of `harness` offering `configuration`, and
+/// returns the `bash` result and the executor its record names.
+async fn run_recorded(
+    harness: &Harness,
+    command: &str,
+    configuration: &BashConfig,
+) -> (Value, Value) {
+    let outcome = harness
+        .run(
+            RunRequest::new(command)
+                .output(schema())
+                .tools(ToolSet::empty().with_bash())
+                .bash(configuration.clone()),
+        )
+        .await;
+    let output = outcome
+        .result
+        .expect("run output")
+        .parse::<Value>()
+        .expect("JSON output");
+
+    (
+        output,
+        outcome.commands[0].intent.policy["executor"].clone(),
+    )
+}
+
+#[tokio::test]
+async fn native_requested_commands_leave_the_sandbox_only_when_explicitly_approved() {
+    // Arrange
+    let workspace = Workspace::new();
+    let outside = Outside::new();
+    std::fs::create_dir_all(outside.path("sessions/own")).expect("own session");
+    let configuration = bash_configuration(&workspace, |configuration| {
+        configuration
+            .with_temporary_directory(outside.path("sessions/own"))
+            .expect("temporary directory")
+            .with_unsandboxed_requests()
+    });
+    let explicit = Approver::new(Decision::AllowUnsandboxed);
+    let plain = Approver::new(Decision::Allow);
+    // Shell syntax an excluded program could never use.
+    let write = |name: &str| {
+        format!(
+            "printf '%s' \"${{TMPDIR-none}}\" > {}",
+            quoted(&outside.path(name))
+        )
+    };
+    let requesting = |approver: Option<Arc<Approver>>| {
+        harness_with(&workspace, Arc::new(RequestingModel), approver)
+    };
+
+    // Act
+    let (approved, approved_executor) = run_recorded(
+        &requesting(Some(explicit.clone())),
+        &write("elsewhere/approved"),
+        &configuration,
+    )
+    .await;
+    let (allowed, allowed_executor) = run_recorded(
+        &requesting(Some(plain.clone())),
+        &write("elsewhere/allowed"),
+        &configuration,
+    )
+    .await;
+    let (unapproved, unapproved_executor) = run_recorded(
+        &requesting(None),
+        &write("elsewhere/unapproved"),
+        &configuration,
+    )
+    .await;
+
+    // Assert
+    assert_eq!(approved["exit_code"], 0, "{approved}");
+    assert!(approved.get("sandbox").is_none(), "{approved}");
+    // The unsandboxed shell gets no temporary directory.
+    assert_eq!(
+        std::fs::read_to_string(outside.path("elsewhere/approved")).expect("approved write"),
+        "none"
+    );
+    assert_eq!(approved_executor, "unsandboxed");
+    // A plain allow, or no approval handler, keeps the command inside the
+    // sandbox, whose denial note offers a requested rerun.
+    for (result, executor, name) in [
+        (&allowed, &allowed_executor, "elsewhere/allowed"),
+        (&unapproved, &unapproved_executor, "elsewhere/unapproved"),
+    ] {
+        assert_ne!(result["exit_code"], 0, "{result}");
+        assert!(
+            result["sandbox"]
+                .as_str()
+                .is_some_and(|note| note.contains("`outside_sandbox_reason`")),
+            "{result}"
+        );
+        assert_ne!(*executor, "unsandboxed");
+        assert!(!outside.path(name).exists());
+    }
+    let command = |name: &str| {
+        Some(vec![
+            "/bin/bash".to_string(),
+            "--noprofile".into(),
+            "--norc".into(),
+            "-c".into(),
+            write(name),
+        ])
+    };
+    assert_eq!(
+        *explicit.requests.lock().expect("approvals"),
+        [(
+            ToolEffects::ExecutesUnsandboxed,
+            command("elsewhere/approved")
+        )]
+    );
+    assert_eq!(
+        *plain.requests.lock().expect("approvals"),
+        [(
+            ToolEffects::ExecutesUnsandboxed,
+            command("elsewhere/allowed")
+        )]
+    );
+    for approver in [&explicit, &plain] {
+        assert_eq!(
+            *approver.reasons.lock().expect("reasons"),
+            [Some(REASON.to_string())]
+        );
+    }
 }
 
 #[tokio::test]

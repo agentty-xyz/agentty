@@ -479,6 +479,10 @@ and `Enter`, or move past the options to type a free-text answer; a blank answer
 [pasted images](@/docs/usage/workflow.md#usage-prompt-extras). Choosing a predefined
 option discards images pasted for that question.
 
+A Harness session asks **Run outside the sandbox?** when its agent needs a command to
+leave the sandbox; only its predefined options allow the command. See
+[running outside the sandbox](@/docs/agents/backends.md#backends-harness-outside-sandbox).
+
 `Ctrl+C` from the answer input ends the turn without replying; for graph questions it
 only closes the panel. `q` outside free-text input returns to the list, and reopening
 resumes the unanswered questions. See

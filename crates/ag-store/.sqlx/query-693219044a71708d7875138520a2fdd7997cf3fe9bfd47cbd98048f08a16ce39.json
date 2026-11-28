@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT command\nFROM session_sandbox_escape\nWHERE session_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "command",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_sandbox_escape",
+            "name": "command"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "693219044a71708d7875138520a2fdd7997cf3fe9bfd47cbd98048f08a16ce39"
+}

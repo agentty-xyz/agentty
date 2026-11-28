@@ -117,3 +117,8 @@ sqlx = { workspace = true, features = ["sqlx-toml"] }
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
 tracing-subscriber.workspace = true
+
+# The sandbox escape scenario asks the kernel for Landlock the way the
+# harness does.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc.workspace = true

@@ -11,6 +11,7 @@ mod remote_device;
 mod repository;
 mod review;
 mod run;
+mod sandbox_escape;
 mod session;
 mod session_document;
 mod session_message;
@@ -51,6 +52,7 @@ pub use review::{
     NewSessionReviewCommentResolution, ReviewRepository, SessionReviewCommentResolutionRow,
     SessionReviewRequestRow, SessionReviewWatchRow,
 };
+pub use sandbox_escape::SandboxEscapeRepository;
 pub use session::{
     ForkSessionSnapshot, LEGACY_SESSION_AGENT_CLEAR_MARKER, PersistedSessionCreation,
     SessionAgentModelRow, SessionDetailRow, SessionFocusedReviewRow, SessionListRow,

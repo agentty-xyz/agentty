@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
-    AgentDefinitionPrompt, AgentRequestKind, OneShotError, TurnContinuation, TurnRequest,
+    AgentDefinitionPrompt, AgentRequestKind, OneShotError, SandboxEscapes, TurnContinuation,
+    TurnRequest,
 };
 use ag_session::{
     GraphExecutionRef, GraphPostProcessing, GraphWorkspaceAccess, SessionDocumentAuthor,
@@ -524,6 +525,8 @@ async fn prepare(
         // replays this node's persisted transcript.
         request_kind: AgentRequestKind::SessionStart,
         response_style: turn::load_session_response_style(&context.db, &context.session_id).await,
+        // Graph answers carry no approval, so graph turns cannot ask.
+        sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id)
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,

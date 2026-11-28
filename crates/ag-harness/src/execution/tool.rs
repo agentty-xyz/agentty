@@ -36,8 +36,10 @@ pub(crate) struct BashTool {
     cleanup_scope: CommandCleanupScope,
     commands: Commands,
     configuration: BashConfig,
-    /// Runs the commands the configuration excludes from the sandbox
-    /// without isolation; `None` when it excludes none or isolates nothing.
+    /// Runs the commands the configuration lets leave the sandbox, its
+    /// excluded programs and the commands the model asks to run outside it,
+    /// without isolation; `None` when it lets none leave or isolates
+    /// nothing.
     excluded: Option<Box<BashTool>>,
     executor: Arc<dyn Executor>,
     /// Host read grants followed by the system directories present on this
@@ -78,8 +80,11 @@ impl BashTool {
         if configuration.snapshot.grants(Capability::SystemReads) {
             external_reads.extend(super::system::reads());
         }
-        let excluded = (!configuration.snapshot.excluded_commands.is_empty()
-            && configuration.enforcement() != Enforcement::None)
+        let leaves_sandbox = !configuration.snapshot.excluded_commands.is_empty()
+            || configuration
+                .snapshot
+                .grants(Capability::UnsandboxedRequests);
+        let excluded = (leaves_sandbox && configuration.enforcement() != Enforcement::None)
             .then(|| {
                 Self::excluded_configuration(&configuration, &root).and_then(|excluded| {
                     Self::new(excluded, root.clone(), commands.clone(), journal.clone())
@@ -100,28 +105,35 @@ impl BashTool {
         })
     }
 
-    /// Runs `arguments`: outside the sandbox, through its resolved
-    /// executable, when the configuration excludes its command and
-    /// `unsandboxed` says the approval handler allowed that. A command
-    /// whose source ends in a pipeline runs behind a [`PipeStatusProbe`];
-    /// an excluded command has no pipeline.
+    /// Runs `arguments`: outside the sandbox when the configuration lets
+    /// them leave it and `unsandboxed` says the approval handler allowed
+    /// that, through the resolved executable of an excluded program, or
+    /// else through the shell. A command whose source ends in a pipeline
+    /// runs behind a [`PipeStatusProbe`]; an excluded program has no
+    /// pipeline, and a shell outside the sandbox has no temporary directory
+    /// for the probe.
     pub(crate) async fn execute(
         &self,
         arguments: &BashArguments,
         call_id: &str,
         unsandboxed: bool,
     ) -> Result<CommandOutcome, TurnError> {
-        if let Some((excluded, executable, words)) = self.excluded_launch(arguments, unsandboxed) {
-            let words = words.into_iter().map(OsString::from).collect();
+        if let Some(excluded) = self.unsandboxed_tool(arguments, unsandboxed) {
+            return match self.configuration.excluded_program(arguments.command()) {
+                Some((executable, words)) => {
+                    let words = words.into_iter().map(OsString::from).collect();
 
-            return Box::pin(excluded.run(
-                executable.to_path_buf(),
-                words,
-                arguments,
-                call_id,
-                None,
-            ))
-            .await;
+                    Box::pin(excluded.run(
+                        executable.to_path_buf(),
+                        words,
+                        arguments,
+                        call_id,
+                        None,
+                    ))
+                    .await
+                }
+                None => Box::pin(excluded.execute(arguments, call_id, false)).await,
+            };
         }
         // The probe's status file needs the turn's temporary directory.
         let probe = self
@@ -154,50 +166,90 @@ impl BashTool {
     }
 
     /// Returns the exact argument vector `arguments` runs with outside the
-    /// sandbox once approved, the resolved executable first, or `None` when
-    /// they stay inside it.
-    pub(crate) fn excluded_command(&self, arguments: &BashArguments) -> Option<Vec<String>> {
+    /// sandbox once approved, or `None` when they stay inside it: an
+    /// excluded program's resolved executable and words, or else, for a
+    /// command the model asks to run outside the sandbox, the configured
+    /// Bash executable and its arguments.
+    pub(crate) fn unsandboxed_command(&self, arguments: &BashArguments) -> Option<Vec<String>> {
         self.excluded.as_ref()?;
-        let (executable, words) = self.configuration.excluded_program(arguments.command())?;
+        if let Some((executable, words)) = self.configuration.excluded_program(arguments.command())
+        {
+            return Some(
+                std::iter::once(executable.to_string_lossy().into_owned())
+                    .chain(words)
+                    .collect(),
+            );
+        }
+        self.unsandboxed_reason(arguments)?;
 
-        Some(
-            std::iter::once(executable.to_string_lossy().into_owned())
-                .chain(words)
-                .collect(),
-        )
+        Some(vec![
+            self.configuration
+                .snapshot
+                .bash
+                .to_string_lossy()
+                .into_owned(),
+            "--noprofile".into(),
+            "--norc".into(),
+            "-c".into(),
+            arguments.command().into(),
+        ])
+    }
+
+    /// Returns the `outside_sandbox_reason` of `arguments` when this tool
+    /// honours the model's requests to run commands outside the sandbox.
+    pub(crate) fn unsandboxed_reason<'a>(&self, arguments: &'a BashArguments) -> Option<&'a str> {
+        if !self.honours_unsandboxed_requests() {
+            return None;
+        }
+
+        arguments.outside_sandbox_reason()
+    }
+
+    /// Returns whether the model may ask to run commands outside the
+    /// sandbox: the configuration grants it, and its executor enforces
+    /// isolation.
+    pub(crate) fn honours_unsandboxed_requests(&self) -> bool {
+        self.excluded.is_some()
+            && self
+                .configuration
+                .snapshot
+                .grants(Capability::UnsandboxedRequests)
     }
 
     /// Returns whether `arguments` runs under an executor that enforces
     /// isolation, so a failure can come from the sandbox.
     pub(crate) fn enforces(&self, arguments: &BashArguments, unsandboxed: bool) -> bool {
         self.configuration.enforcement() != Enforcement::None
-            && self.excluded_launch(arguments, unsandboxed).is_none()
+            && self.unsandboxed_tool(arguments, unsandboxed).is_none()
     }
 
-    /// Returns the unsandboxed tool, the resolved executable, and the words
-    /// it runs with when `arguments` leave the sandbox.
-    fn excluded_launch(
-        &self,
-        arguments: &BashArguments,
-        unsandboxed: bool,
-    ) -> Option<(&Self, &Path, Vec<String>)> {
+    /// Returns the unsandboxed tool when `arguments` leave the sandbox:
+    /// the approval handler allowed it, and they name an excluded program
+    /// or carry a request this tool honours.
+    fn unsandboxed_tool(&self, arguments: &BashArguments, unsandboxed: bool) -> Option<&Self> {
         let excluded = self.excluded.as_deref().filter(|_| unsandboxed)?;
-        let (executable, words) = self.configuration.excluded_program(arguments.command())?;
 
-        Some((excluded, executable, words))
+        (self
+            .configuration
+            .excluded_program(arguments.command())
+            .is_some()
+            || self.unsandboxed_reason(arguments).is_some())
+        .then_some(excluded)
     }
 
-    /// Returns the configuration excluded commands run with: no isolation,
-    /// no temporary directory, and only a host-controlled environment: a
+    /// Returns the configuration excluded commands, and the commands the
+    /// model asks to run outside the sandbox, run with: no isolation, no
+    /// temporary directory, and only a host-controlled environment: a
     /// `PATH` without relative entries or directories commands can write,
     /// the identity and locale variables of the harness process, and the
     /// values passed for excluded commands.
     ///
     /// # Errors
-    /// Returns [`BashError::InvalidPolicy`] when an excluded executable or
-    /// an environment value lies inside the workspace, the temporary
-    /// directory, a writable root, or a host cache, where a command could
-    /// plant what it names.
+    /// Returns [`BashError::InvalidPolicy`] when an excluded executable,
+    /// the Bash executable of a configuration that grants unsandboxed
+    /// requests, or an environment value lies inside the workspace, the
+    /// temporary directory, a writable root, or a host cache, where a
+    /// command could plant what it names.
     fn excluded_configuration(
         configuration: &BashConfig,
         root: &Path,
@@ -215,10 +267,18 @@ impl BashTool {
             })
             .collect::<Vec<_>>();
         let inside_writable = |path: &Path| writable.iter().any(|area| path.starts_with(area));
+        // The configured shell is given as is; resolve it as a command
+        // could reach it.
+        let shell = snapshot
+            .grants(Capability::UnsandboxedRequests)
+            .then_some(&snapshot.bash);
         if snapshot
             .excluded_commands
             .values()
-            .any(|executable| inside_writable(executable))
+            .chain(shell)
+            .any(|executable| {
+                inside_writable(executable) || inside_writable(&resolve_nearest(executable))
+            })
         {
             return Err(BashError::InvalidPolicy);
         }

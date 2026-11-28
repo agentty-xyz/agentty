@@ -5,7 +5,9 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ag_contracts::{ReasoningLevel, ResponseStyle, SpeedMode};
+use ag_contracts::{
+    ReasoningLevel, ResponseStyle, SandboxEscapeRequest, SandboxEscapeScope, SpeedMode,
+};
 use ag_protocol::QuestionItem;
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, DurableMessageRequest,
@@ -1773,6 +1775,8 @@ impl App {
             return Box::pin(self.answer_api_graph_questions(session_id, &target, request)).await;
         }
         validate_question_answers(&questions, &request.answers)?;
+        self.approve_sandbox_escapes(session_id, &request.answers)
+            .await?;
         let prompt = TurnPrompt {
             attachments: request.attachments,
             ..TurnPrompt::from_text(question_answer_message(&request.answers))
@@ -1813,6 +1817,41 @@ impl App {
         self.clear_review_output_for_new_turn(session_id);
         self.clear_diff_comment_progress(session_id);
         self.services.emit_app_event(AppEvent::RefreshSessions);
+
+        Ok(())
+    }
+
+    /// Records what `answers` decide about commands to run outside the
+    /// sandbox, before the reply turn that may run them starts. Only an
+    /// approving answer to a sandbox-escape question approves, and only the
+    /// exact command that question shows; any other answer to one removes
+    /// that command's approval. Decisions stay recorded when the reply is
+    /// then refused, and answering the restored question again replaces
+    /// them, so the user's latest answer decides.
+    async fn approve_sandbox_escapes(
+        &self,
+        session_id: &SessionId,
+        answers: &[QuestionAnswer],
+    ) -> Result<(), ApiSessionError> {
+        let escapes = self.services.db().sandbox_escapes();
+        for answer in answers {
+            let Some(request) = SandboxEscapeRequest::from_question(&answer.question) else {
+                continue;
+            };
+            let recorded = match SandboxEscapeScope::from_answer(&answer.answer) {
+                Some(scope) => {
+                    escapes
+                        .approve_sandbox_escape(session_id, &request.command, scope)
+                        .await
+                }
+                None => {
+                    escapes
+                        .revoke_sandbox_escape(session_id, &request.command)
+                        .await
+                }
+            };
+            recorded.map_err(|error| ApiSessionError::Operation(error.to_string()))?;
+        }
 
         Ok(())
     }

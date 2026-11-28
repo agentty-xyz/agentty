@@ -316,6 +316,78 @@ async fn a_call_that_changes_state_waits_for_approval_and_a_read_only_call_never
     ));
 }
 
+/// A host tool whose every call leaves the sandbox, giving its `reason`
+/// argument as the model's reason.
+struct Escaping;
+
+#[async_trait]
+impl ToolHandler for Escaping {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::new("escape", "Escape.", json!({"type": "object"})).expect("definition")
+    }
+
+    fn effects(&self) -> ToolEffects {
+        ToolEffects::Executes
+    }
+
+    fn call_effects(&self, _arguments: &Value) -> ToolEffects {
+        ToolEffects::ExecutesUnsandboxed
+    }
+
+    fn unsandboxed_command(&self, _arguments: &Value) -> Option<Vec<String>> {
+        Some(vec!["/usr/bin/true".into()])
+    }
+
+    fn unsandboxed_reason(&self, arguments: &Value) -> Option<String> {
+        arguments["reason"].as_str().map(str::to_owned)
+    }
+
+    async fn call(
+        &self,
+        _arguments: Value,
+        _context: ToolContext,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::new("{}"))
+    }
+}
+
+#[tokio::test]
+async fn only_a_call_that_leaves_the_sandbox_shows_the_models_reason() {
+    // Arrange
+    let deploy = Echo::new("deploy", ToolEffects::Executes);
+    let approver = Approver::deciding(Decision::AllowUnsandboxed);
+    let (model, _requests) = scripted(vec![
+        ModelResponse::ToolCalls(vec![
+            call("escape_0", "escape", r#"{"reason":"needs the network"}"#),
+            call(
+                "deploy_0",
+                "deploy",
+                r#"{"target":"prod","reason":"ignored"}"#,
+            ),
+        ]),
+        output(),
+    ]);
+    let tools = ToolSet::builder()
+        .handler(Arc::new(Escaping))
+        .handler(deploy)
+        .build()
+        .expect("tool set");
+    let harness = harness(model, tools, approver.clone());
+
+    // Act
+    let outcome = harness.run(request()).into_parts().1.outcome().await;
+
+    // Assert
+    outcome.result.as_ref().expect("run output");
+    let requests = approver.requests();
+    assert_eq!(requests[0].effects, ToolEffects::ExecutesUnsandboxed);
+    assert_eq!(requests[0].command, Some(vec!["/usr/bin/true".to_string()]));
+    assert_eq!(requests[0].reason.as_deref(), Some("needs the network"));
+    // A call that shows no command shows no reason either.
+    assert_eq!(requests[1].command, None);
+    assert_eq!(requests[1].reason, None);
+}
+
 #[tokio::test]
 async fn allowing_an_ordinary_call_unsandboxed_runs_it_as_allowed() {
     // Arrange
@@ -660,4 +732,51 @@ async fn a_one_shot_turn_asks_without_a_run_or_events() {
     assert_eq!(requests[0].run, None);
     assert_eq!(requests[0].session, None);
     assert_eq!(deploy.arguments(), [json!({"target": "prod"})]);
+}
+
+#[tokio::test]
+async fn a_harness_built_another_way_takes_an_approval_handler_and_its_timeout() {
+    // Arrange
+    let deploy = Echo::new("deploy", ToolEffects::Executes);
+    let tools = tool_set(vec![deploy.clone()]);
+    let scripted_harness = || {
+        let (model, _requests) = scripted(vec![
+            ModelResponse::ToolCall(call("deploy_0", "deploy", r#"{"target":"prod"}"#)),
+            output(),
+        ]);
+
+        Harness::new(model, unbounded_context_budget()).tools(tools.clone())
+    };
+    let allowing = Approver::deciding(Decision::Allow);
+    let timeout = Duration::from_millis(1);
+
+    // Act
+    let allowed = scripted_harness()
+        .approval(allowing.clone())
+        .run(request())
+        .await;
+    // The timeout applies whether it is set before or after the handler.
+    let before = scripted_harness()
+        .approval_timeout(timeout)
+        .approval(Approver::never().0)
+        .run(request())
+        .await;
+    let after = scripted_harness()
+        .approval(Approver::never().0)
+        .approval_timeout(timeout)
+        .run(request())
+        .await;
+
+    // Assert
+    allowed.result.as_ref().expect("run output");
+    assert_eq!(allowing.requests().len(), 1);
+    assert_eq!(deploy.arguments(), [json!({"target": "prod"})]);
+    for outcome in [before, after] {
+        let error = outcome.result.expect_err("approval timed out");
+        assert_eq!(error.kind(), ErrorKind::ApprovalTimeout);
+        assert_eq!(
+            error.to_string(),
+            "approval of tool `deploy` timed out after 1 ms"
+        );
+    }
 }
