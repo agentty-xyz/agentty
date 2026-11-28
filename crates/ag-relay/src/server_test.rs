@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use super::{RelayState, limit_address};
 use crate::RelayLimits;
 use crate::admission::AdmitAll;
-use crate::limit::HandshakeLimiter;
+use crate::limit::AddressLimiter;
 use crate::registry::Registry;
 
 /// Peer address of the connection in these tests.
@@ -21,7 +21,8 @@ fn state(header: Option<&'static str>) -> RelayState {
     RelayState {
         admission: Arc::new(AdmitAll),
         client_address_header: header.map(HeaderName::from_static),
-        handshakes: Arc::new(HandshakeLimiter::new(&limits)),
+        closing: Arc::new(AddressLimiter::closing(&limits)),
+        handshakes: Arc::new(AddressLimiter::handshakes(&limits)),
         limits,
         open_sockets_tx: watch::Sender::new(0),
         registry: Registry::new(),

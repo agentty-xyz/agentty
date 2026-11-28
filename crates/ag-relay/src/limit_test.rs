@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{ByteBudget, HandshakeLimiter};
+use super::{AddressLimiter, ByteBudget};
 use crate::RelayLimits;
 
 /// Time Agentty waits for the relay to confirm a registration.
@@ -16,6 +16,8 @@ fn default_limits_bound_every_resource() {
     // Act
     let bounded = [
         limits.max_bytes_per_minute,
+        limits.max_closing,
+        limits.max_closing_per_address,
         limits.max_handshakes,
         limits.max_handshakes_per_address,
         limits.max_instances,
@@ -25,6 +27,7 @@ fn default_limits_bound_every_resource() {
     let durations = [
         limits.accept_timeout,
         limits.admission_timeout,
+        limits.close_timeout,
         limits.handshake_timeout,
         limits.ping_interval,
         limits.shutdown_timeout,
@@ -35,18 +38,22 @@ fn default_limits_bound_every_resource() {
     assert!(bounded.iter().all(|limit| *limit > 0));
     assert!(durations.iter().all(|duration| *duration > Duration::ZERO));
     assert!(limits.max_handshakes_per_address < limits.max_handshakes);
+    assert!(limits.max_closing_per_address < limits.max_closing);
     assert!(limits.admission_timeout < AGENTTY_REGISTRATION_WAIT);
+    // A closing connection must not outlast a shutdown or a send.
+    assert!(limits.close_timeout < limits.shutdown_timeout);
+    assert!(limits.close_timeout < limits.write_timeout);
 }
 
 #[test]
-fn handshake_reservations_stop_at_the_address_and_total_limits() {
+fn reservations_stop_at_the_address_and_total_limits() {
     // Arrange
     let limits = RelayLimits {
         max_handshakes: 3,
         max_handshakes_per_address: 2,
         ..RelayLimits::default()
     };
-    let limiter = Arc::new(HandshakeLimiter::new(&limits));
+    let limiter = Arc::new(AddressLimiter::handshakes(&limits));
     let first_address = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
     let second_address = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
 

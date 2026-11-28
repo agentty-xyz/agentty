@@ -6,7 +6,9 @@ use std::time::Duration;
 use ag_remote::protocol::{ClientFrame, RemoteRequest, ServerFrame};
 use ag_remote::{DeviceStore, PROTOCOL_VERSION, PairingRequest, RemoteConnection};
 
-use crate::support::{TestResult, TestServer, assert_rejected, hello_frame, next_frame, send};
+use crate::support::{
+    TestResult, TestServer, assert_rejected, closed, hello_frame, next_frame, send,
+};
 
 #[tokio::test]
 async fn paired_device_reconnects_with_its_key() -> TestResult {
@@ -364,6 +366,12 @@ async fn silent_clients_are_rejected_after_the_handshake_timeout() -> TestResult
     // Reads without a client-side timeout, so the paused clock advances
     // straight to the server's handshake deadline.
     let frame = client.next_untimed_frame().await?;
+    // On real time again, the closing handshake runs to its end instead of
+    // the paused clock skipping to its deadline, and stopping then waits
+    // for the rejected connection's task.
+    tokio::time::resume();
+    let is_closed = closed(&mut client).await?;
+    server.handle.shutdown().await;
 
     // Assert
     assert_eq!(
@@ -372,6 +380,7 @@ async fn silent_clients_are_rejected_after_the_handshake_timeout() -> TestResult
             reason: "Authentication timed out".to_string(),
         }
     );
+    assert!(is_closed);
     assert!(started.elapsed() >= Duration::from_secs(10));
 
     Ok(())

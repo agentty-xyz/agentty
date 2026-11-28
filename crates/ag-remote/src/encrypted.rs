@@ -19,8 +19,11 @@ pub(crate) trait MessageCarrier {
     /// returning `None`.
     async fn send(&mut self, message: Vec<u8>);
 
-    /// Ends the carrier.
+    /// Ends the carrier once the other end has taken what was sent before.
     async fn close(&mut self);
+
+    /// Ends the carrier without waiting for the other end.
+    async fn leave(&mut self);
 }
 
 /// Frame transport that encrypts every frame for one device.
@@ -79,6 +82,10 @@ impl<Carrier: MessageCarrier> FrameTransport for EncryptedTransport<Carrier> {
     /// rejected device learns the reason from the frame sent before this.
     async fn close(&mut self) {
         self.carrier.close().await;
+    }
+
+    async fn leave(&mut self) {
+        self.carrier.leave().await;
     }
 }
 

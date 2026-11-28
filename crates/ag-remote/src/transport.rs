@@ -16,9 +16,14 @@ pub(crate) trait FrameTransport {
     /// reporting [`Incoming::Closed`].
     async fn send(&mut self, text: String);
 
-    /// Ends the connection. A device the server rejects learns why from the
-    /// frame sent before this.
+    /// Ends the connection once the frames sent before have been taken, for a
+    /// bounded time. A device the server rejects learns why from the frame
+    /// sent before this.
     async fn close(&mut self);
+
+    /// Ends the connection without waiting for the other end, as stopping
+    /// the server does, so stopping never waits on the network.
+    async fn leave(&mut self);
 }
 
 /// One thing received from the device side of a transport.

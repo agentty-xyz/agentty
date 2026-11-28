@@ -97,6 +97,9 @@ async fn a_paired_device_reaches_a_named_listed_project_through_the_real_server(
     tokio::time::timeout(FRAME_TIMEOUT, turn_started.notified())
         .await
         .expect("the new session's first turn should start");
+    // The device leaves first: the relay's shutdown would otherwise wait
+    // for a close reply this device never reads to send.
+    drop(client);
     server.handle.shutdown().await;
     server.relay.shutdown().await;
 

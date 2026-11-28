@@ -124,12 +124,11 @@ async fn pending_decisions_count_as_handshakes_and_end_with_the_relay() -> TestR
 
     // Act
     let refused = refused_status(&relay, REGISTER_PATH).await?;
-    relay.shutdown().await;
-    let close = next_close(&mut waiting).await?;
+    let (close, ()) = tokio::join!(next_close(&mut waiting), relay.shutdown());
 
     // Assert
     assert_eq!(refused, 503);
-    assert_eq!(close, (1001, "Relay stopped".to_string()));
+    assert_eq!(close?, (1001, "Relay stopped".to_string()));
 
     Ok(())
 }

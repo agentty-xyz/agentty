@@ -12,7 +12,7 @@ use crate::limit::RelayLimits;
 /// Registered instances and unanswered streams.
 ///
 /// `Socket` is what an instance hands over to answer a stream: the relay
-/// uses a WebSocket, and tests use plain values.
+/// uses the instance's WebSocket as a `Peer`, and tests use plain values.
 pub(crate) struct Registry<Socket> {
     inner: Mutex<Inner<Socket>>,
 }

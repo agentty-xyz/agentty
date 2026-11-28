@@ -56,6 +56,13 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// Time the relay has to take one message.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time a closing handshake with the relay may take in all, from sending
+/// the close frame until the relay has answered and hung up.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// Time the close frame of a connection the server leaves may take to send.
+/// It is short enough that stopping remote control is not felt even when
+/// the network has just gone away.
+const LEAVE_TIMEOUT: Duration = Duration::from_millis(100);
 /// Wait before the first reconnect attempt.
 const INITIAL_RETRY_DELAY: Duration = Duration::from_millis(500);
 /// Longest wait between reconnect attempts.
@@ -435,7 +442,13 @@ impl MessageCarrier for RelayStream {
         Some(self.next_data().await?.into_data().to_vec())
     }
 
+    /// Sends one message within [`WRITE_TIMEOUT`]. Once the socket is
+    /// broken, such as by a send that timed out, it returns at once, so the
+    /// rest of a frame and the frames after it never wait again.
     async fn send(&mut self, message: Vec<u8>) {
+        if self.is_broken {
+            return;
+        }
         let sent = timeout(
             WRITE_TIMEOUT,
             self.socket.send(Message::Binary(message.into())),
@@ -444,8 +457,25 @@ impl MessageCarrier for RelayStream {
         self.is_broken |= !matches!(sent, Ok(Ok(())));
     }
 
+    /// Runs the closing handshake: sends the close frame, then reads and
+    /// drops what the relay still sends until it has answered and hung up,
+    /// waiting at most [`CLOSE_TIMEOUT`] in all. Hanging up with the relay's
+    /// late messages unread would make the operating system reset the
+    /// connection, which can discard the frames still queued for the relay,
+    /// such as a rejection sent to the device just before the close.
     async fn close(&mut self) {
-        let _ = timeout(WRITE_TIMEOUT, self.socket.close(None)).await;
+        let handshake = async {
+            let _ = self.socket.close(None).await;
+            while let Some(Ok(_)) = self.socket.next().await {}
+        };
+        let _ = timeout(CLOSE_TIMEOUT, handshake).await;
+        self.is_broken = true;
+    }
+
+    /// Sends the close frame without waiting for the relay's answer, giving
+    /// the send at most [`LEAVE_TIMEOUT`].
+    async fn leave(&mut self) {
+        let _ = timeout(LEAVE_TIMEOUT, self.socket.close(None)).await;
         self.is_broken = true;
     }
 }
