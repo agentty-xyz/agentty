@@ -60,7 +60,9 @@ const API_KEY_FILE: &str = "auth/api_keys.json";
 /// Archive the host `cargo` stores for the locked crate.
 const CACHED_ARCHIVE: &[u8] = b"leaf archive";
 /// `pre-commit` hook that works as prek and pre-commit do: it writes the
-/// index's tree, sets unstaged changes aside with `git checkout`, reports
+/// index's tree, sets unstaged changes aside with `git checkout` when the
+/// patch of them is not empty (stat-only differences, such as the device
+/// numbers inside a Linux sandbox, leave it empty), reports
 /// whether it saw the staged `README.md`, and restores them with `git
 /// apply`. Then it tries to write the real index, a reference, the
 /// configuration, and the hooks, printing a marker for each write that
@@ -70,7 +72,7 @@ set -eu
 tree=$(git write-tree)
 patch="$TMPDIR/hook-$$.patch"
 stashed=
-if ! git diff-index --ignore-submodules --binary --exit-code --no-color --no-ext-diff "$tree" -- > "$patch"; then
+if ! git diff-index --ignore-submodules --binary --exit-code --no-color --no-ext-diff "$tree" -- > "$patch" && [ -s "$patch" ]; then
   git checkout -- .
   stashed=1
 fi
