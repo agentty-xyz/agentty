@@ -34,7 +34,7 @@ impl GraphWriterLimit {
         Self::Fixed(GRAPH_DISPATCH_CAPACITY),
     ];
     /// Persisted value of [`Self::Automatic`].
-    const AUTOMATIC: &'static str = "auto";
+    const AUTOMATIC: &str = "auto";
 
     /// Returns the pool size on a machine with `cores` cores:
     /// `max(2, cores / 2)` for [`Self::Automatic`], never more than the
