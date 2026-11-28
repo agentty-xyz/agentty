@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use ag_noise::{Handshake, PublicKey};
 use axum::extract::ws::{Message, WebSocket};
-use tokio::sync::mpsc;
+use tokio::sync::watch;
 use tokio::time::{interval, timeout};
 
 use crate::close::CloseReason;
 use crate::limit::AddressGuard;
 use crate::peer::Peer;
+use crate::registry::Registration;
 use crate::server::{REGISTERED_MESSAGE, RelayState, STREAM_MESSAGE_PREFIX};
 
 /// Runs one control connection until the instance leaves, a newer
@@ -47,10 +48,7 @@ pub(crate) async fn serve(
             return;
         }
     };
-    instance
-        .send(Message::Text(REGISTERED_MESSAGE.into()))
-        .await;
-    let reason = announce_streams(&mut instance, &state, &mut registration.streams).await;
+    let reason = announce_streams(&mut instance, &state, &mut registration).await;
     state
         .registry
         .unregister(&instance_id, registration.generation);
@@ -111,35 +109,61 @@ async fn receive_binary(instance: &mut Peer) -> Option<Vec<u8>> {
     }
 }
 
-/// Sends the instance each stream identifier and keepalive pings until the
-/// connection ends. Returns the reason to report when the relay ends it,
-/// and `None` when the instance left.
+/// Confirms the registration, then sends the instance each stream
+/// identifier and keepalive pings until the connection ends. Returns the
+/// reason to report when the relay ends it, and `None` when the instance
+/// left.
 async fn announce_streams(
     instance: &mut Peer,
     state: &RelayState,
-    streams: &mut mpsc::Receiver<String>,
+    registration: &mut Registration,
 ) -> Option<CloseReason> {
+    let Registration {
+        replaced, streams, ..
+    } = registration;
     let mut ping = interval(state.limits.ping_interval);
+    let mut message = Message::Text(REGISTERED_MESSAGE.into());
 
     loop {
-        tokio::select! {
-            biased;
-            () = state.stopping() => return Some(CloseReason::RelayStopped),
-            stream_id = streams.recv() => {
-                let Some(stream_id) = stream_id else {
-                    return Some(CloseReason::Replaced);
-                };
-                let notice = format!("{STREAM_MESSAGE_PREFIX}{stream_id}");
-                instance.send(Message::Text(notice.into())).await;
-            }
-            _ = ping.tick() => {
-                instance.send(Message::Ping(Vec::new().into())).await;
-            }
-            message = instance.receive() => {
-                if matches!(message, Some(Ok(Message::Close(_)) | Err(_)) | None) {
-                    return None;
+        if let Err(reason) = send_unless_replaced(instance, replaced, message).await {
+            return Some(reason);
+        }
+        message = loop {
+            tokio::select! {
+                biased;
+                () = state.stopping() => return Some(CloseReason::RelayStopped),
+                stream_id = streams.recv() => {
+                    let Some(stream_id) = stream_id else {
+                        return Some(CloseReason::Replaced);
+                    };
+
+                    break Message::Text(format!("{STREAM_MESSAGE_PREFIX}{stream_id}").into());
+                }
+                _ = ping.tick() => break Message::Ping(Vec::new().into()),
+                received = instance.receive() => {
+                    if matches!(received, Some(Ok(Message::Close(_)) | Err(_)) | None) {
+                        return None;
+                    }
                 }
             }
-        }
+        };
+    }
+}
+
+/// Sends `message` unless a newer registration replaces this one first.
+///
+/// The replacement also interrupts a send that waits for an instance that
+/// does not read, since the newer registration already owns the slot this
+/// connection held, so the connection goes straight to its counted close
+/// instead of holding its task for up to the write timeout.
+async fn send_unless_replaced(
+    instance: &mut Peer,
+    replaced: &mut watch::Receiver<()>,
+    message: Message,
+) -> Result<(), CloseReason> {
+    tokio::select! {
+        biased;
+        _ = replaced.changed() => Err(CloseReason::Replaced),
+        _ = instance.send(message) => Ok(()),
     }
 }

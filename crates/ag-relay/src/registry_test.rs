@@ -1,5 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 
+use futures_util::FutureExt;
+
 use super::Registry;
 use crate::RelayLimits;
 use crate::close::CloseReason;
@@ -150,6 +152,10 @@ fn registering_again_replaces_the_earlier_registration() {
     let mut newer = registry
         .register("instance", ADDRESS, &limits)
         .expect("instance should register again");
+    // Told of the replacement, the earlier registration sees a change, not
+    // only a dropped sender.
+    let earlier_replaced = matches!(earlier.replaced.changed().now_or_never(), Some(Ok(())));
+    let newer_replaced = newer.replaced.changed().now_or_never().is_some();
     let earlier_ended = earlier.streams.try_recv().is_err();
     registry.unregister("instance", earlier.generation);
     let kept_after_stale_unregister = registry.has_instance("instance");
@@ -158,6 +164,8 @@ fn registering_again_replaces_the_earlier_registration() {
     registry.unregister("instance", newer.generation);
 
     // Assert
+    assert!(earlier_replaced);
+    assert!(!newer_replaced);
     assert!(earlier_ended);
     assert!(kept_after_stale_unregister);
     assert!(opened);

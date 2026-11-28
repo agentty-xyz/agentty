@@ -44,8 +44,17 @@
 //! and each instance approves each device itself.
 //!
 //! [`RelayLimits`] bounds what clients hold once a request reaches the
-//! relay. It does not cap plain TCP connections or slow request headers, and
-//! the relay speaks unencrypted HTTP: run it behind a reverse proxy that
+//! relay. Besides those limits, the bytes waiting to be written to a client
+//! that does not read are bounded. Each connection's write buffer is
+//! limited to one message as large as its endpoint allows, 65,535 bytes on
+//! a stream and 1,024 on a control connection, and one control frame, with
+//! their headers, and one more control frame of at most 127 bytes waits in
+//! a slot beside it. The pongs and other replies that the WebSocket library
+//! queues on its own for such a client do not grow beyond that: those that
+//! do not fit are dropped, except the newest, which waits in that slot.
+//!
+//! The relay does not cap plain TCP connections or slow request headers,
+//! and it speaks unencrypted HTTP: run it behind a reverse proxy that
 //! terminates TLS and limits connections.
 
 mod admission;

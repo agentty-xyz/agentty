@@ -25,10 +25,11 @@ pub struct RelayLimits {
     pub close_timeout: Duration,
     /// Time an instance has to finish its registration handshake.
     pub handshake_timeout: Duration,
-    /// Bytes one stream may carry per minute, both directions combined. A
-    /// stream that goes over it is closed, so the default leaves room for
-    /// several full-size remote-control messages, such as ones carrying
-    /// images, in one minute.
+    /// Bytes one stream may carry per minute, both directions combined,
+    /// counting the payload of the pings and pongs its clients send as
+    /// well as the messages it forwards. A stream that goes over it is
+    /// closed, so the default leaves room for several full-size
+    /// remote-control messages, such as ones carrying images, in one minute.
     pub max_bytes_per_minute: usize,
     /// Connections that may wait in a closing handshake at once. Each holds
     /// a read buffer while it waits. Beyond it, and beyond

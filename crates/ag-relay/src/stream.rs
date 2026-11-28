@@ -128,6 +128,12 @@ async fn splice(device: &mut Peer, instance: &mut Peer, state: &RelayState) -> C
 /// Forwards one received message to the other side. Returns the reason to
 /// end the stream, if any. A peer that does not take the message in time
 /// counts as gone.
+///
+/// Pings and pongs are not forwarded, but their payload counts against the
+/// budget as forwarded bytes do: the relay answers each ping with a pong of
+/// the same payload, and needs none of them, so sending them is no cheaper
+/// than sending data. Empty ones, such as the answers to the relay's own
+/// keepalive pings, cost nothing.
 async fn forward(
     message: Option<Result<Message, axum::Error>>,
     to: &mut Peer,
@@ -144,7 +150,9 @@ async fn forward(
 
             None
         }
-        Some(Ok(Message::Ping(_) | Message::Pong(_))) => None,
+        Some(Ok(Message::Ping(payload) | Message::Pong(payload))) => {
+            (!budget.spend(payload.len())).then_some(CloseReason::RateLimited)
+        }
         Some(Ok(Message::Text(_))) => Some(CloseReason::TextMessage),
         Some(Ok(Message::Close(_)) | Err(_)) | None => Some(CloseReason::PeerLeft),
     }
