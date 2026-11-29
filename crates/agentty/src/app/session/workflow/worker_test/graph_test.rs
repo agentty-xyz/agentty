@@ -296,6 +296,7 @@ async fn assert_notes_stay_with_complete_turns(
     assert_eq!(session_notes(context).await, expected_notes, "{scenario}");
     if let Some(body) = body {
         assert!(!body.contains("\"notes\""), "{scenario}: {body}");
+        assert!(!body.contains("graph_directives"));
     }
     let effect_prompts = effect_prompts.lock().expect("effect prompts");
     for prompt in effect_prompts.iter() {
@@ -1126,6 +1127,12 @@ fn graph_factory(
                     if scenario != "unreadable-notes" {
                         result.assistant_message.notes = vec![node_note(scenario)];
                     }
+                    // Nodes never orchestrate, so a directive never reaches
+                    // their saved response.
+                    result.assistant_message.graph_directives =
+                        vec![ag_protocol::GraphDirectiveItem::from_value(
+                            serde_json::json!("resume"),
+                        )];
                     if ["questions", "question-only", "blank-question"].contains(&scenario) {
                         result.assistant_message.questions.push(QuestionItem::new(
                             if scenario == "blank-question" {

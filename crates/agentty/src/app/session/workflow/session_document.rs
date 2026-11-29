@@ -11,7 +11,6 @@ use ag_session::{
     TranscriptNotice,
 };
 use askama::Template;
-use serde_json::Value;
 
 use crate::app::session::SessionError;
 use crate::infra::db::AppRepositories;
@@ -141,35 +140,12 @@ fn newest_part(text: &str, max_bytes: usize) -> &str {
 /// Returns one entry, showing `text` as its text, as a JSON object on one
 /// line.
 fn entry_json(entry: &SessionDocumentEntry, text: &str) -> String {
-    escaped_json(&serde_json::json!({
+    ag_protocol::escaped_json(&serde_json::json!({
         "version": entry.version,
         "author": entry.author,
         "kind": entry.kind,
         "text": text,
     }))
-}
-
-/// Renders `value` as compact JSON whose strings use
-/// [`ag_protocol::escaped_json_string`].
-fn escaped_json(value: &Value) -> String {
-    match value {
-        Value::Object(fields) => {
-            let fields = fields
-                .iter()
-                .map(|(key, field)| {
-                    format!(
-                        "{}:{}",
-                        ag_protocol::escaped_json_string(key),
-                        escaped_json(field)
-                    )
-                })
-                .collect::<Vec<_>>();
-
-            format!("{{{}}}", fields.join(","))
-        }
-        Value::String(text) => ag_protocol::escaped_json_string(text),
-        other => other.to_string(),
-    }
 }
 
 /// Publishes the `notes` of a graph node's completed turn to its session's

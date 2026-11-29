@@ -21,6 +21,14 @@ impl GraphUtilityRunner {
     /// Reasoning effort every utility node runs with, independent of the
     /// owning session's effort setting.
     pub const REASONING_LEVEL: ReasoningLevel = ReasoningLevel::High;
+    /// Request kinds a utility node runs as, one per response schema it
+    /// supports. None is a session turn, so no utility node returns graph
+    /// directives through this one-shot path.
+    const REQUEST_KINDS: [AgentRequestKind; 3] = [
+        AgentRequestKind::UtilityPrompt,
+        AgentRequestKind::FocusedReview,
+        AgentRequestKind::ReviewMetadata,
+    ];
 
     /// Reuses the existing utility worker's runtime, capacity and policy.
     pub fn new(worker: Arc<RunWorker>) -> Self {
@@ -48,14 +56,10 @@ impl GraphNodeRunner for GraphUtilityRunner {
         let GraphEnvLocation::Folder(folder) = request.location;
         let session_id = node.env_id.session_id();
         let profile = node.execution.response_profile;
-        let request_kind = [
-            AgentRequestKind::UtilityPrompt,
-            AgentRequestKind::FocusedReview,
-            AgentRequestKind::ReviewMetadata,
-        ]
-        .into_iter()
-        .find(|kind| kind.protocol_profile() == profile)
-        .ok_or_else(|| OneShotError::new("Unsupported utility response schema"))?;
+        let request_kind = Self::REQUEST_KINDS
+            .into_iter()
+            .find(|kind| kind.protocol_profile() == profile)
+            .ok_or_else(|| OneShotError::new("Unsupported utility response schema"))?;
         let text_response = request_kind == AgentRequestKind::UtilityPrompt;
         let mut prompt = TurnPrompt::from_agent_data(format!(
             "{}\n\nObjective: {}\n\n{}",

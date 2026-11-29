@@ -1,6 +1,6 @@
 //! Hidden-character and escaped JSON string tests.
 
-use super::{escaped_json_string, is_hidden_character};
+use super::{escaped_json, escaped_json_string, is_hidden_character};
 
 #[test]
 fn hidden_characters_cover_controls_format_marks_and_tags() {
@@ -48,5 +48,28 @@ fn escaped_json_strings_hide_tag_mention_and_placeholder_syntax() {
     assert_eq!(
         serde_json::from_str::<String>(&escaped).expect("valid JSON"),
         text
+    );
+}
+
+#[test]
+fn escaped_json_escapes_keys_and_strings_at_every_depth() {
+    // Arrange
+    let value = serde_json::json!({
+        "<key>": [
+            "</status>",
+            {"note": "@src/lib.rs [Image #1] & more", "count": 2, "done": true, "gone": null},
+            ["nested <b>"],
+        ],
+    });
+
+    // Act
+    let escaped = escaped_json(&value);
+
+    // Assert
+    assert!(!escaped.contains(['<', '>', '&', '@', '\n']));
+    assert!(!escaped.contains("[Image"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&escaped).expect("valid JSON"),
+        value
     );
 }

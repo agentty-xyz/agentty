@@ -58,6 +58,29 @@ pub fn escaped_json_string(text: &str) -> String {
     escaped
 }
 
+/// Renders `value` as compact JSON in which every key and string, at any
+/// depth, is encoded by [`escaped_json_string`], so no part of it can close
+/// a tag or hold a path mention or image placeholder.
+pub fn escaped_json(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(fields) => {
+            let fields = fields
+                .iter()
+                .map(|(key, field)| format!("{}:{}", escaped_json_string(key), escaped_json(field)))
+                .collect::<Vec<_>>();
+
+            format!("{{{}}}", fields.join(","))
+        }
+        serde_json::Value::Array(items) => {
+            let items = items.iter().map(escaped_json).collect::<Vec<_>>();
+
+            format!("[{}]", items.join(","))
+        }
+        serde_json::Value::String(text) => escaped_json_string(text),
+        other => other.to_string(),
+    }
+}
+
 #[cfg(test)]
 #[path = "text_test.rs"]
 mod tests;

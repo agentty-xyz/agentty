@@ -376,9 +376,23 @@ never reused for read-only work. Provider-specific limits are described in
 
 <a id="architecture-agent-interaction-protocol"></a> `ag-protocol` defines shared
 response schemas, parsing, diagnostics, prompt envelopes, and repair requests. Session
-turns return `answer`, `questions`, `review_comment_outcomes`, and `notes`, which hosts
-append to the session document only for graph task nodes; utilities, reviews, and graph
-proposals use narrower request-specific schemas.
+turns return `answer`, `questions`, `review_comment_outcomes`, `notes`, which hosts
+append to the session document only for graph task nodes, and `graph_directives`;
+utilities, reviews, and graph proposals use narrower request-specific schemas.
+
+`graph_directives` are actions on the session's execution graphs that only a turn
+orchestrating them may request. Such a turn carries `TurnRequest::orchestrator_brief`,
+which every channel prepends after the milestone as one escaped JSON object, stripped of
+hidden characters and fenced as untrusted data, with the rules of the directive kinds
+the host applies on that turn, or a sentence saying it applies none; `SessionRunClient`
+clears the directives of every turn without one, and graph nodes leave them out of their
+saved responses. Hosts read directives only from a briefed turn's live result, never
+from a stored response. The parser reads each entry on its own, so a malformed entry
+never fails the parse or makes the parser ask for a repair: it becomes one invalid item
+that keeps only why and how long it was. A backend that validates output against the
+schema may still ask the model to correct such an entry first. The directive schema
+carries no field descriptions and no list bound, which the host enforces, so other turns
+pay only for its shape. No host sets a brief yet.
 
 Policy is delivered separately from user input and evidence. Workspace paths, history,
 malformed output, and diagnostics are encoded as data, so quoted instructions cannot

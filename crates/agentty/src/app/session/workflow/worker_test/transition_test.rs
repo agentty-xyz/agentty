@@ -298,6 +298,7 @@ async fn test_should_skip_worker_command_allows_new_operation_after_cancel() {
 fn test_build_assistant_message_content_prefers_answer_messages() {
     // Arrange
     let response = AgentResponse {
+        graph_directives: Vec::new(),
         notes: Vec::new(),
         answer: "Implemented the fix.".to_string(),
         questions: vec![QuestionItem::new("Need me to run tests?")],
@@ -319,6 +320,7 @@ fn test_build_assistant_message_content_prefers_answer_messages() {
 fn test_build_assistant_message_content_returns_none_for_blank_messages() {
     // Arrange
     let response = AgentResponse {
+        graph_directives: Vec::new(),
         notes: Vec::new(),
         answer: String::new(),
         questions: vec![QuestionItem::new("\n")],
@@ -738,6 +740,7 @@ async fn test_run_channel_turn_proceeds_after_previous_cancellation() {
             Box::pin(async {
                 Ok(TurnResult {
                     assistant_message: AgentResponse {
+                        graph_directives: Vec::new(),
                         notes: Vec::new(),
                         answer: "done".to_string(),
                         questions: Vec::new(),
@@ -831,6 +834,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_is_clean_after_t
             Box::pin(async {
                 Ok(TurnResult {
                     assistant_message: AgentResponse {
+                        graph_directives: Vec::new(),
                         notes: Vec::new(),
                         answer: "done".to_string(),
                         questions: Vec::new(),
@@ -940,6 +944,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_stays_dirty() {
             Box::pin(async {
                 Ok(TurnResult {
                     assistant_message: AgentResponse {
+                        graph_directives: Vec::new(),
                         notes: Vec::new(),
                         answer: "done".to_string(),
                         questions: Vec::new(),
@@ -1036,6 +1041,7 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
             Box::pin(async {
                 Ok(TurnResult {
                     assistant_message: AgentResponse {
+                        graph_directives: Vec::new(),
                         notes: Vec::new(),
                         answer: "done".to_string(),
                         questions: Vec::new(),
@@ -1117,6 +1123,32 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
     assert!(output_text.contains("done"));
 }
 
+/// Returns the session-start request the cancellation tests submit in
+/// `folder`.
+fn cancellation_turn_request(folder: PathBuf) -> TurnRequest {
+    TurnRequest {
+        context_compaction: ag_contracts::ContextCompaction::Off,
+        provider_call_budget: None,
+        execution_policy: ag_contracts::ExecutionPolicy::default(),
+        continuation: TurnContinuation::fresh(),
+        folder,
+        main_checkout_root: None,
+        model: "gemini-3.8-flash".to_string(),
+        orchestrator_brief: None,
+        permission_mode: ag_contracts::PermissionMode::AutoEdit,
+        agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
+        prompt: "test".into(),
+        reasoning_level: ReasoningLevel::default(),
+        request_kind: AgentRequestKind::SessionStart,
+        response_style: ag_contracts::ResponseStyle::default(),
+        sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
+        host_caches: HostCacheSharing::PerSession,
+        speed_mode: crate::domain::agent::SpeedMode::default(),
+        task_milestone: None,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
+    }
+}
+
 #[tokio::test]
 /// Verifies that a cancel arriving during the pre-turn setup window
 /// (between the token swap in `run_channel_turn` and the entry into
@@ -1177,26 +1209,7 @@ async fn test_run_turn_with_cancellation_honours_pre_turn_cancel() {
         status: Arc::new(Mutex::new(Status::InProgress)),
     };
 
-    let req = TurnRequest {
-        context_compaction: ag_contracts::ContextCompaction::Off,
-        provider_call_budget: None,
-        execution_policy: ag_contracts::ExecutionPolicy::default(),
-        continuation: TurnContinuation::fresh(),
-        folder: context.folder.clone(),
-        main_checkout_root: None,
-        model: "gemini-3.8-flash".to_string(),
-        permission_mode: ag_contracts::PermissionMode::AutoEdit,
-        agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
-        prompt: "test".into(),
-        reasoning_level: ReasoningLevel::default(),
-        request_kind: AgentRequestKind::SessionStart,
-        response_style: ag_contracts::ResponseStyle::default(),
-        sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
-        host_caches: HostCacheSharing::PerSession,
-        speed_mode: crate::domain::agent::SpeedMode::default(),
-        task_milestone: None,
-        tool_environment: ag_contracts::ToolEnvironment::default(),
-    };
+    let req = cancellation_turn_request(context.folder.clone());
 
     // Act — pass the pre-cancelled token directly.
     let result = run_turn_with_cancellation(
@@ -1279,7 +1292,7 @@ async fn test_run_turn_with_cancellation_returns_stopped_after_drain_timeout() {
             cargo_cache: CargoCacheWarmer::default(),
             session_commands: accepting_session_commands(),
             session_run: SessionRunClient::from_channel(
-                "sess-timeout".to_string().clone(),
+                "sess-timeout".into(),
                 Arc::new(mock_channel),
             ),
             child_pid: Arc::new(Mutex::new(Some(recycled_pid))),
@@ -1302,26 +1315,7 @@ async fn test_run_turn_with_cancellation_returns_stopped_after_drain_timeout() {
             status: Arc::new(Mutex::new(Status::InProgress)),
         };
 
-        let req = TurnRequest {
-            context_compaction: ag_contracts::ContextCompaction::Off,
-            provider_call_budget: None,
-            execution_policy: ag_contracts::ExecutionPolicy::default(),
-            continuation: TurnContinuation::fresh(),
-            folder: context.folder.clone(),
-            main_checkout_root: None,
-            model: "gemini-3.8-flash".to_string(),
-            permission_mode: ag_contracts::PermissionMode::AutoEdit,
-            agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
-            prompt: "test".into(),
-            reasoning_level: ReasoningLevel::default(),
-            request_kind: AgentRequestKind::SessionStart,
-            response_style: ag_contracts::ResponseStyle::default(),
-            sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
-            host_caches: HostCacheSharing::PerSession,
-            speed_mode: crate::domain::agent::SpeedMode::default(),
-            task_milestone: None,
-            tool_environment: ag_contracts::ToolEnvironment::default(),
-        };
+        let req = cancellation_turn_request(context.folder.clone());
 
         // Spawn a task that cancels the token after a small delay so the
         // select branch fires mid-turn (not before the pre-check).

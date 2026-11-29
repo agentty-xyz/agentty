@@ -473,6 +473,7 @@ async fn prepare_turn_request(
                     host_caches: settings.host_caches,
                     main_checkout_root: env.main_checkout.clone(),
                     model: model.to_string(),
+                    orchestrator_brief: None,
                     permission_mode: PermissionMode::AutoEdit,
                     agent_profile: settings.agent_profile,
                     prompt: prompt.clone(),

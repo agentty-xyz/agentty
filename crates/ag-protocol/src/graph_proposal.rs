@@ -3,6 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::schema::require_every_key;
 use crate::{ProtocolRequestProfile, QuestionItem};
 
 /// Direct structured response to an initial graph-generation request.
@@ -74,23 +75,6 @@ pub struct GraphProposalTarget {
     /// The supplied graph's `revision`, exactly as given, for an expansion;
     /// null for a new graph.
     pub revision: Option<u64>,
-}
-
-/// Lists every property of `schema` as required, keeping nullable ones
-/// nullable, so every transport demands a proposal's target and each key of
-/// it, even under policies that list only minimum protocol keys.
-fn require_every_key(schema: &mut schemars::Schema) {
-    let keys = schema
-        .get("properties")
-        .and_then(serde_json::Value::as_object)
-        .map_or_default(|properties| {
-            properties
-                .keys()
-                .cloned()
-                .map(serde_json::Value::String)
-                .collect::<Vec<_>>()
-        });
-    schema.insert("required".into(), serde_json::Value::Array(keys));
 }
 
 impl GraphProposalTarget {

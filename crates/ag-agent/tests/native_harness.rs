@@ -97,6 +97,7 @@ fn turn_request(folder: &Path, model: &str, prompt: &str) -> TurnRequest {
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
+        orchestrator_brief: None,
         task_milestone: None,
         tool_environment: ToolEnvironment::default(),
     }

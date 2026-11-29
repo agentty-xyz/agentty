@@ -3,8 +3,40 @@
 use ag_contracts::AgentRequestKind;
 
 use crate::agent::instruction::{
-    InstructionDeliveryMode, instruction_bootstrap_key, plan_instruction_delivery,
+    FINGERPRINTED_TEMPLATES, INSTRUCTION_FINGERPRINT, InstructionDeliveryMode,
+    instruction_bootstrap_key, instruction_fingerprint, plan_instruction_delivery,
 };
+
+#[test]
+fn changing_a_standing_turn_template_changes_the_bootstrap_key() {
+    // Arrange
+    let standing = [
+        include_str!("template/task_milestone_prompt.md"),
+        include_str!("template/orchestrator_brief_prompt.md"),
+        include_str!("template/response_style_prompt.md"),
+    ];
+    let current = instruction_fingerprint(&FINGERPRINTED_TEMPLATES);
+
+    for template in standing {
+        // Act
+        let position = FINGERPRINTED_TEMPLATES
+            .iter()
+            .position(|fingerprinted| *fingerprinted == template);
+        let mut changed = FINGERPRINTED_TEMPLATES;
+        if let Some(position) = position {
+            changed[position] = "A changed template.";
+        }
+
+        // Assert
+        assert!(position.is_some());
+        assert_ne!(instruction_fingerprint(&changed), current);
+    }
+    assert_eq!(*INSTRUCTION_FINGERPRINT, current);
+    assert!(
+        instruction_bootstrap_key(Some("thread"))
+            .is_some_and(|key| key.contains(&format!("{current:016x}")))
+    );
+}
 
 #[test]
 fn missing_conversation_ids_require_full_bootstrap() {

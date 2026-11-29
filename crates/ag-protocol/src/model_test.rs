@@ -36,6 +36,7 @@ fn test_agent_response_to_display_text_joins_answer_and_questions() {
     // Arrange
     let response = AgentResponse {
         answer: "Primary answer".to_string(),
+        graph_directives: Vec::new(),
         notes: Vec::new(),
         questions: vec![QuestionItem::new("Need one clarification.")],
         review_comment_outcomes: Vec::new(),
@@ -54,6 +55,7 @@ fn test_agent_response_answers_skip_blank_answer_text() {
     // Arrange
     let answered = AgentResponse {
         answer: "Primary answer".to_string(),
+        graph_directives: Vec::new(),
         notes: Vec::new(),
         questions: vec![QuestionItem::new("Hidden from answer text.")],
         review_comment_outcomes: Vec::new(),
@@ -100,6 +102,7 @@ fn test_agent_response_review_comment_outcomes_round_trip() {
     // Arrange
     let response = AgentResponse {
         answer: "Addressed the comment.".to_string(),
+        graph_directives: Vec::new(),
         notes: Vec::new(),
         questions: Vec::new(),
         review_comment_outcomes: vec![ReviewCommentOutcome {
@@ -147,6 +150,7 @@ fn test_agent_response_question_items_applies_question_cap() {
     // Arrange
     let response = AgentResponse {
         answer: String::new(),
+        graph_directives: Vec::new(),
         notes: Vec::new(),
         questions: (0..=MAX_QUESTIONS)
             .map(|index| QuestionItem::new(format!("Question {index}")))

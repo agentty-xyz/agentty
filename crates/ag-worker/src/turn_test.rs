@@ -10,7 +10,7 @@ use ag_contracts::{
     ModelUsage, PermissionMode, ReasoningLevel, ResponseStyle, SandboxEscapes, SpeedMode,
     TurnContinuation, TurnRequest, TurnResult, TurnUsage,
 };
-use ag_protocol::TurnPrompt;
+use ag_protocol::{GraphDirectiveItem, OrchestratorBrief, TurnPrompt};
 use ag_telemetry::{Context, KeyValue, Span, TraceContextExt as _};
 use opentelemetry::global;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
@@ -101,6 +101,7 @@ fn request() -> TurnRequest {
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::default(),
+        orchestrator_brief: None,
         task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
@@ -189,6 +190,42 @@ async fn returns_runtime_output_and_errors() {
             .to_string(),
         "offline"
     );
+}
+
+#[tokio::test]
+async fn only_a_turn_with_an_orchestrator_brief_keeps_its_graph_directives() {
+    let briefed = Some(Box::new(OrchestratorBrief::default()));
+    for (brief, keeps_directives) in [(None, false), (briefed, true)] {
+        // Arrange
+        let mut channel = MockAgentChannel::new();
+        channel.expect_run_turn().once().returning(|_, _, _| {
+            let mut turn = completed_turn();
+            turn.assistant_message.graph_directives = vec![GraphDirectiveItem::from_value(
+                serde_json::json!({"kind": "start_graph"}),
+            )];
+
+            Box::pin(async { Ok(turn) })
+        });
+        let mut request = request();
+        request.orchestrator_brief = brief;
+
+        // Act
+        let result = SessionRunClient::from_channel("session".into(), Arc::new(channel))
+            .submit(
+                request,
+                mpsc::unbounded_channel().0,
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn result");
+
+        // Assert
+        assert_eq!(
+            result.assistant_message.graph_directives.is_empty(),
+            !keeps_directives
+        );
+        assert_eq!(result.assistant_message.answer, "done");
+    }
 }
 
 #[tokio::test(start_paused = true)]

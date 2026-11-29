@@ -8,5 +8,7 @@ mod format;
 mod instruction;
 #[path = "prompt_test/milestone_test.rs"]
 mod milestone;
+#[path = "prompt_test/orchestrator_test.rs"]
+mod orchestrator;
 #[path = "prompt_test/support_test.rs"]
 mod support;

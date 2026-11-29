@@ -10,6 +10,7 @@ mod envelope;
 mod fence;
 mod graph_proposal;
 mod model;
+mod orchestrator;
 mod parse;
 mod prompt;
 mod question;
@@ -32,6 +33,13 @@ pub use model::{
     AgentResponse, AgentResponseParseError, ProtocolRequestProfile, ReviewCommentOutcome,
     ReviewCommentResolution, ReviewMetadata, UtilityResponse,
 };
+pub use orchestrator::{
+    GraphDirective, GraphDirectiveItem, GraphDirectiveKind, GraphDirectiveNode,
+    InvalidGraphDirective, InvalidGraphDirectiveReason, OrchestratorBrief, OrchestratorBriefAgent,
+    OrchestratorBriefCount, OrchestratorBriefGraph, OrchestratorBriefLimits, OrchestratorBriefNode,
+    OrchestratorBriefNote, OrchestratorBriefOutcome, OrchestratorBriefOutcomeState,
+    OrchestratorBriefWaitingItem, OrchestratorBriefWaitingKind,
+};
 pub use parse::{
     format_protocol_parse_debug_details, parse_agent_response_strict,
     parse_protocol_response_strict,
@@ -46,4 +54,4 @@ pub use review::{
     FocusedReviewSide, FocusedReviewSuggestion,
 };
 pub use schema::{SchemaRequiredPolicy, agent_response_output_schema, protocol_output_schema};
-pub use text::{escaped_json_string, is_hidden_character};
+pub use text::{escaped_json, escaped_json_string, is_hidden_character};

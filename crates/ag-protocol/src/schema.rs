@@ -310,6 +310,53 @@ fn normalize_required_for_codex(object: &mut serde_json::Map<String, Value>) {
     }
 }
 
+/// Lists every property of `schema` as required, keeping nullable ones
+/// nullable, so every transport demands each key of the object, even under
+/// policies that list only minimum protocol keys.
+pub(crate) fn require_every_key(schema: &mut schemars::Schema) {
+    let keys = schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .map_or_default(|properties| {
+            properties
+                .keys()
+                .cloned()
+                .map(Value::String)
+                .collect::<Vec<_>>()
+        });
+    schema.insert("required".into(), Value::Array(keys));
+}
+
+/// Removes the title and description that doc comments give `schema`, each
+/// of its properties, and each of its variants, so a type whose meaning a
+/// task prompt explains costs only its shape in every schema carrying it.
+pub(crate) fn without_descriptions(schema: &mut schemars::Schema) {
+    let strip = |object: &mut serde_json::Map<String, Value>| {
+        object.remove("description");
+        object.remove("title");
+    };
+    let objects = schema.as_object_mut().into_iter();
+    for object in objects {
+        strip(object);
+        let properties = object
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+            .into_iter()
+            .flat_map(|properties| properties.values_mut());
+        for property in properties.filter_map(Value::as_object_mut) {
+            strip(property);
+        }
+        let variants = object
+            .get_mut("oneOf")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten();
+        for variant in variants.filter_map(Value::as_object_mut) {
+            strip(variant);
+        }
+    }
+}
+
 /// Pretty-prints one schema document for prompt or transport wiring.
 fn stringify_schema_json(schema: &Value) -> String {
     serde_json::to_string_pretty(schema).unwrap_or("null".to_string())

@@ -7,9 +7,11 @@ use ag_contracts::{
     AgentChannel as _, AgentError, AgentRequestKind, TurnEvent, TurnRequest, TurnResult,
 };
 use ag_protocol::{
-    AgentResponse, QuestionItem, TurnPrompt, TurnPromptAttachment, TurnPromptTextSource,
+    AgentResponse, GraphDirectiveItem, QuestionItem, TurnPrompt, TurnPromptAttachment,
+    TurnPromptTextSource,
 };
 use ag_session::AgentKind;
+use serde_json::json;
 use tempfile::tempdir;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -219,9 +221,13 @@ fn follow_up_response_joins_only_nonempty_answers_and_keeps_questions() {
     for (primary_answer, follow_up_answer, follow_up_questions, expected_answer) in cases {
         let mut response = AgentResponse::plain(primary_answer);
         response.notes = vec!["First note.".to_string()];
+        let first = GraphDirectiveItem::from_value(json!("first"));
+        let second = GraphDirectiveItem::from_value(json!("the second"));
+        response.graph_directives = vec![first.clone()];
         let mut follow_up = AgentResponse::plain(follow_up_answer);
         follow_up.questions.clone_from(&follow_up_questions);
         follow_up.notes = vec!["Follow-up note.".to_string()];
+        follow_up.graph_directives = vec![second.clone()];
 
         // Act
         append_follow_up_response(&mut response, follow_up);
@@ -230,6 +236,7 @@ fn follow_up_response_joins_only_nonempty_answers_and_keeps_questions() {
         assert_eq!(response.answer, expected_answer);
         assert_eq!(response.questions, follow_up_questions);
         assert_eq!(response.notes, ["First note.", "Follow-up note."]);
+        assert_eq!(response.graph_directives, [first, second]);
     }
 }
 
