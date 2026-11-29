@@ -496,6 +496,7 @@ fn directives_naming_anything_the_brief_did_not_list_are_refused() {
         DirectiveRefusal::UserTurnOnly,
         DirectiveRefusal::TooManyStructural,
         DirectiveRefusal::SecondExpansion,
+        DirectiveRefusal::RequestTooLong,
         DirectiveRefusal::Nodes(ag_session::DirectiveNodeRefusal::NoNodes),
     ] {
         assert_ne!(refusal.reason(), "");
@@ -729,4 +730,24 @@ fn steering_counts_are_equal_only_when_they_are_the_same_counter() {
     assert_eq!(counter, shared);
     assert_eq!(shared.count(), 1);
     assert_ne!(counter, other);
+}
+
+#[test]
+fn an_expansion_may_read_a_listed_node_only_when_it_has_one_output() {
+    // Arrange
+    let mut sources = sources();
+    let definition = &mut sources.graphs[0].candidate.graph.nodes[0];
+    let mut second = definition.outputs[0].clone();
+    second.name = "extra".into();
+    definition.outputs.push(second);
+
+    // Act
+    let OrchestratorTurn { scope, .. } = sources.into_turn();
+
+    // Assert
+    let graph = scope.graph("graph-1").expect("listed");
+    assert_eq!(graph.nodes["first"].output, None);
+    assert!(graph.nodes["first"].is_top_level);
+    assert!(graph.nodes["second"].output.is_some());
+    assert!(!graph.nodes["second"].is_top_level);
 }

@@ -10,7 +10,7 @@ use ag_protocol::GraphDirectiveNode;
 use ag_session::{
     DirectivePublication, DirectiveTarget, ExecutionGraph, ExecutionGraphStatus,
     ExtendGraphBudgetRequest, GraphControlRequest, GraphProposalApproval, GraphProposalCandidate,
-    GraphProposalState, directive_proposal,
+    GraphProposalState, GraphProposalVersionOutcome, directive_proposal,
 };
 use ag_store::{
     Database, NewOrchestratorDirective, OrchestratorDirectiveKey, OrchestratorDirectiveState,
@@ -518,6 +518,13 @@ async fn a_publication_that_cannot_complete_changes_nothing() -> Result<(), Box<
     });
     let mut foreign = publication("one", 3, None, 40)?;
     foreign.input.session_id = "elsewhere".into();
+    let mut clarifying = publication("one", 1, None, 40)?;
+    if let GraphProposalVersionOutcome::Generated { response, .. } = &mut clarifying.version.outcome
+    {
+        response.outcome = ag_protocol::GraphProposalOutcome::Clarification {
+            questions: vec![ag_protocol::QuestionItem::new("Which cache?")],
+        };
+    }
 
     // Act
     let short = proposals
@@ -534,6 +541,10 @@ async fn a_publication_that_cannot_complete_changes_nothing() -> Result<(), Box<
         .publish(&publication("one", 1, None, 40)?, &allotment("one", 1, 201))
         .await;
     let invalid = proposals.publish(&approved, &allotment("one", 2, 40)).await;
+    // A clarification is no graph to approve.
+    let unresolved = proposals
+        .publish(&clarifying, &allotment("one", 1, 40))
+        .await;
     let elsewhere = proposals
         .publish(&foreign, &allotment("one", 3, 40))
         .await?;
@@ -543,6 +554,7 @@ async fn a_publication_that_cannot_complete_changes_nothing() -> Result<(), Box<
     assert!(mismatch.is_err());
     assert!(unbound.is_err());
     assert!(invalid.is_err());
+    assert!(unresolved.is_err());
     assert_eq!(elsewhere, PoolGrant::Settled);
     for position in 0..2 {
         assert!(

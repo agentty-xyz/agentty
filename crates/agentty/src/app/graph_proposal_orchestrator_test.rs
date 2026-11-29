@@ -650,3 +650,81 @@ async fn a_graph_published_before_a_crash_stays_idle_and_the_next_brief_reports_
     );
     stop(&app).await;
 }
+
+#[tokio::test]
+async fn a_directive_for_a_session_no_longer_loaded_spends_nothing() {
+    // Arrange
+    let (mut app, _directory, _pool) = Box::pin(orchestrating()).await;
+    record_pending(&app, "one", "first", vec![Some(start(&["a"]))]).await;
+    app.sessions.remove_session_at(0);
+
+    // Act
+    app.apply_orchestrator_directives(&SessionId::from("sess"), "one")
+        .await;
+
+    // Assert
+    assert_eq!(
+        details(&app, OrchestratorDirectiveState::Refused).await,
+        ["the session is not loaded"]
+    );
+    assert_eq!(allotted(&app).await, 0);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_failed_launch_whose_record_cannot_be_amended_still_says_it_did_not_start() {
+    // Arrange
+    let (mut app, _directory, _pool) = Box::pin(orchestrating()).await;
+    let mut publishing = proposals(
+        false,
+        Some(Ok(crate::infra::db::PoolGrant::Granted { left: 152 })),
+    );
+    publishing.expect_get().returning(|_, _| Ok(None));
+    app.services
+        .set_graph_proposal_repository(Arc::new(publishing));
+    let pending = crate::infra::db::OrchestratorDirectiveRecord {
+        created_at: 1,
+        detail: String::new(),
+        directive: serde_json::to_string(&crate::app::orchestrator::StoredDirective {
+            action: Some(start(&["a"])),
+            graph: None,
+            kind: Some(ag_protocol::GraphDirectiveKind::StartGraph),
+            node: None,
+        })
+        .expect("json"),
+        key: crate::infra::db::OrchestratorDirectiveKey {
+            batch_id: "one".into(),
+            position: 0,
+        },
+        state: OrchestratorDirectiveState::Pending,
+    };
+    let mut orchestration = ag_store::MockSessionOrchestrationRepository::new();
+    orchestration
+        .expect_orchestrator_directives()
+        .returning(move |_, _| Ok(vec![pending.clone()]));
+    orchestration
+        .expect_load_session_orchestration()
+        .returning(|_| {
+            Ok(Some(crate::infra::db::SessionOrchestration {
+                automatic_turn_count: 0,
+                enabled_at: 0,
+                is_automatic_turn_cap_announced: false,
+                is_enabled: true,
+                provider_call_allotted_count: 0,
+                provider_call_pool_limit: 200,
+            }))
+        });
+    orchestration
+        .expect_settle_orchestrator_directive()
+        .returning(|_, _, _, _| Err(unavailable()));
+    app.services
+        .set_session_orchestration_repository(Arc::new(orchestration));
+
+    // Act
+    app.apply_orchestrator_directives(&SessionId::from("sess"), "one")
+        .await;
+
+    // Assert
+    assert!(transcript(&app).contains("It did not start:"));
+    stop(&app).await;
+}

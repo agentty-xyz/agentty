@@ -359,18 +359,16 @@ impl OrchestratorScope {
                     revision,
                 })
             }
-            GraphDirectiveKind::AcceptOutput if !self.is_user_turn => {
-                Err(DirectiveRefusal::UserTurnOnly)
-            }
-            GraphDirectiveKind::AcceptOutput => match node.outputs.as_slice() {
+            // Accepting an output: `resolve` handles every kind that names
+            // no node, so it is the only one left.
+            _ if !self.is_user_turn => Err(DirectiveRefusal::UserTurnOnly),
+            _ => match node.outputs.as_slice() {
                 [reference] => Ok(DirectiveAction::AcceptOutput {
                     reference: Box::new(reference.clone()),
                 }),
                 [] => Err(DirectiveRefusal::NoOutput),
                 _ => Err(DirectiveRefusal::SeveralOutputs),
             },
-            // Starting and extending graphs, which `check` already refused.
-            _ => Err(DirectiveRefusal::KindUnavailable),
         }
     }
 
@@ -619,6 +617,17 @@ fn proposal_id(key: &OrchestratorDirectiveKey) -> String {
         "{ORCHESTRATOR_PROPOSAL_PREFIX}{}:{}",
         key.batch_id, key.position
     )
+}
+
+/// A session that can run graphs now, as a structural directive captures
+/// it.
+struct RunnableSession {
+    /// The provider and model every node runs with.
+    agent: ag_session::AgentSelection,
+    /// The session's worktree, whose catalog resolves agents.
+    folder: std::path::PathBuf,
+    /// The session.
+    session_id: SessionId,
 }
 
 /// A structural directive's proposal, captured to publish, with the
@@ -1002,9 +1011,10 @@ impl App {
         request: &str,
     ) -> Applied {
         let nodes = proposal.nodes.len();
-        if let Err(reason) = self.session_runs_graphs(session_id) {
-            return Applied::refused(reason);
-        }
+        let session = match self.session_runs_graphs(session_id) {
+            Ok(session) => session,
+            Err(reason) => return Applied::refused(reason),
+        };
         if let Err(reason) = self.unsettled_room(session_id, nodes).await {
             return Applied::refused(reason);
         }
@@ -1034,7 +1044,7 @@ impl App {
             Err(error) => return Applied::refused(error),
         };
         let publication = match self
-            .directive_state(session_id, key, proposal, request, None, calls)
+            .directive_state(&session, key, proposal, request, None, calls)
             .await
         {
             Ok(publication) => publication,
@@ -1073,9 +1083,10 @@ impl App {
             request,
             revision,
         } = target;
-        if let Err(reason) = self.session_runs_graphs(session_id) {
-            return Applied::refused(reason);
-        }
+        let session = match self.session_runs_graphs(session_id) {
+            Ok(session) => session,
+            Err(reason) => return Applied::refused(reason),
+        };
         if let Err(reason) = self.unsettled_room(session_id, proposal.nodes.len()).await {
             return Applied::refused(reason);
         }
@@ -1094,7 +1105,7 @@ impl App {
         let (handle, name) = (candidate.handle(), candidate.name());
         let publication = match self
             .directive_state(
-                session_id,
+                &session,
                 key,
                 proposal,
                 request,
@@ -1121,7 +1132,7 @@ impl App {
     /// `candidate`, and `calls` for a new graph's budget.
     async fn directive_state(
         &self,
-        session_id: &SessionId,
+        session: &RunnableSession,
         key: &OrchestratorDirectiveKey,
         proposal: &GraphProposal,
         request: &str,
@@ -1129,25 +1140,20 @@ impl App {
         calls: impl TryInto<usize>,
     ) -> Result<Publication, String> {
         let is_expansion = candidate.is_some();
-        let session = self
-            .sessions
-            .session_for_id(session_id)
-            .ok_or_else(|| "the session is not loaded".to_string())?;
-        let (agent, folder) = (session.agent, session.folder.clone());
         let definitions = self
-            .enabled_agent_definitions(&folder)
+            .enabled_agent_definitions(&session.folder)
             .await
             .map_err(|error| error.to_string())?;
 
         DirectivePublication {
-            agent,
+            agent: session.agent,
             candidate,
             definitions,
             id: proposal_id(key),
             proposal: proposal.clone(),
             provider_calls: calls.try_into().unwrap_or(0),
             request: request.to_string(),
-            session_id: session_id.clone(),
+            session_id: session.session_id.clone(),
         }
         .state()
         .map(|(state, launch)| Publication {
@@ -1267,7 +1273,7 @@ impl App {
     /// Whether the session can run graphs now, which a `/graph` approval
     /// needs too, or the reason the model reads; checked before anything is
     /// spent, so a graph that cannot run never takes calls from the pool.
-    fn session_runs_graphs(&mut self, session_id: &SessionId) -> Result<(), String> {
+    fn session_runs_graphs(&mut self, session_id: &SessionId) -> Result<RunnableSession, String> {
         self.sessions.sync_session_from_handle(session_id);
         let session = self
             .sessions
@@ -1282,7 +1288,11 @@ impl App {
                 | Status::InProgress
         ) && !session.is_draft_session()
         {
-            return Ok(());
+            return Ok(RunnableSession {
+                agent: session.agent,
+                folder: session.folder.clone(),
+                session_id: session_id.clone(),
+            });
         }
 
         Err(format!(
