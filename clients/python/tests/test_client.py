@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import stat
 import sys
 import tempfile
@@ -646,6 +647,26 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(UnsupportedProtocol, "protocol version 2, this client speaks 1"):
                 await Client.start("--read-dir", ".", executable=executable, env={"FAKE_SERVER": "1"}, cwd=directory)
 
+            # Assert
+            self.assertTrue((Path(directory) / "shutdown").exists(), "the server is asked to shut down")
+
+    async def test_a_cancelled_start_kills_a_server_that_never_initializes(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as directory:
+            executable = fake_serve_executable(Path(directory), protocol_version=None)
+
+            # Act
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(
+                    Client.start("--read-dir", ".", executable=executable, env={"FAKE_SERVER": "1"}, cwd=directory),
+                    0.5,
+                )
+
+            # Assert
+            pid = int((Path(directory) / "pid").read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
 
 class InitializeTest(unittest.IsolatedAsyncioTestCase):
     async def test_initialize_returns_and_keeps_the_servers_answer(self) -> None:
@@ -686,11 +707,13 @@ def initialized(protocol_version: int) -> dict[str, object]:
     return {"features": {"tools": ["read"]}, "protocol_version": protocol_version, "server_version": "0.0.0"}
 
 
-def fake_serve_executable(directory: Path, protocol_version: int) -> Path:
+def fake_serve_executable(directory: Path, protocol_version: int | None) -> Path:
     """Writes a fake `ag-harness` to `directory` that checks its `serve`
-    arguments, answers `initialize` with `protocol_version` and every other
-    request with an empty result, and exits after `shutdown`.
+    arguments, writes its process id to `pid`, answers `initialize` with
+    `protocol_version` (never, when it is `None`) and every other request
+    with an empty result, and writes `shutdown` and exits after `shutdown`.
     """
+    answer = "None" if protocol_version is None else json.dumps(initialized(protocol_version))
     executable = directory / "ag-harness"
     executable.write_text(
         f"#!{sys.executable}\n"
@@ -699,11 +722,16 @@ def fake_serve_executable(directory: Path, protocol_version: int) -> Path:
             import json, os, sys
             assert sys.argv[1:] == ["serve", "--read-dir", "."], sys.argv
             assert os.environ["FAKE_SERVER"] == "1"
+            with open("pid", "w") as pid:
+                pid.write(str(os.getpid()))
             for line in sys.stdin:
                 request = json.loads(line)
-                result = {json.dumps(initialized(protocol_version))} if request["method"] == "initialize" else {{}}
+                result = {answer} if request["method"] == "initialize" else {{}}
+                if result is None:
+                    continue
                 print(json.dumps({{"jsonrpc": "2.0", "id": request["id"], "result": result}}), flush=True)
                 if request["method"] == "shutdown":
+                    open("shutdown", "w").close()
                     break
             """
         )

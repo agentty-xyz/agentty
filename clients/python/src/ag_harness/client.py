@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import itertools
 import json
@@ -171,7 +172,8 @@ class Client:
         ``env``, or this process's environment when it is ``None``, and
         writes its diagnostics to this process's standard error. The
         client performs the ``initialize`` handshake before it returns; when
-        that fails, the server is shut down and the error is raised.
+        that fails, the server is shut down and the error is raised; when
+        it is cancelled, the server process is killed.
         """
         process = await asyncio.create_subprocess_exec(
             os.fspath(executable),
@@ -188,8 +190,16 @@ class Client:
         client = cls(process.stdout, process.stdin, approve=approve, process=process)
         try:
             await client.initialize()
-        except BaseException:
+        except Exception:
             await client.close()
+            raise
+        except BaseException:
+            # Cancelled or interrupted: a polite shutdown could wait forever
+            # on a server that never answers, so stop the process instead.
+            client._writer.close()
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
             raise
 
         return client
