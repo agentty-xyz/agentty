@@ -698,3 +698,19 @@ fn a_brief_carries_outcomes_and_confirmations_and_its_scope_the_waiting_targets(
         Some(None)
     );
 }
+
+#[test]
+fn steering_counts_are_equal_only_when_they_are_the_same_counter() {
+    // Arrange
+    let counter = super::SteeredPrompts::default();
+    let shared = counter.clone();
+    let other = super::SteeredPrompts::default();
+
+    // Act
+    counter.record();
+
+    // Assert
+    assert_eq!(counter, shared);
+    assert_eq!(shared.count(), 1);
+    assert_ne!(counter, other);
+}

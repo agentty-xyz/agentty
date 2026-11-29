@@ -1537,7 +1537,28 @@ async fn directives_whose_target_cannot_be_read_or_changed_are_refused() {
         node_id: "first".into(),
         revision: NonZeroU64::MIN,
     };
+    let extend = DirectiveAction::ExtendBudget {
+        budget_id: "graph:calls".into(),
+        calls: 5,
+        graph_id: "graph".into(),
+        revision: NonZeroU64::MIN,
+    };
+    let mut completed = MockGraphRepository::new();
+    let mut completed_progress = graph_view().progress.expect("progress");
+    completed_progress.status = ExecutionGraphStatus::Completed;
+    completed
+        .expect_progress()
+        .returning(move |_| Ok(Some(completed_progress.clone())));
+    let mut unreadable_budget = MockGraphRepository::new();
+    unreadable_budget.expect_progress().returning(|_| {
+        Err(ag_store::DbError::InvalidData {
+            entity: "graph",
+            reason: "unavailable".into(),
+        })
+    });
     let cases = vec![
+        (completed, extend.clone()),
+        (unreadable_budget, extend),
         (failing_repository("graphs"), answer(asking.clone())),
         (failing_repository("writes"), answer(asking)),
         (failing_repository("graphs"), accept.clone()),
@@ -1555,15 +1576,18 @@ async fn directives_whose_target_cannot_be_read_or_changed_are_refused() {
         record_pending(&app, "one", "first", vec![Some(action)]).await;
         app.apply_orchestrator_directives(&SessionId::from("sess"), "one")
             .await;
-        refusals.push(
-            details(&app, OrchestratorDirectiveState::Refused)
-                .await
-                .len(),
-        );
+        refusals.push(details(&app, OrchestratorDirectiveState::Refused).await);
     }
 
     // Assert
-    assert_eq!(refusals, [1; 8]);
+    assert_eq!(refusals.iter().map(Vec::len).collect::<Vec<_>>(), [1; 10]);
+    // A completed graph takes no calls from the pool, and an unreadable
+    // one none either.
+    assert_eq!(
+        refusals[0],
+        ["the graph has completed and needs no more calls"]
+    );
+    assert!(refusals[1][0].contains("unavailable"));
 }
 
 #[tokio::test]
@@ -1646,4 +1670,117 @@ async fn answering_with_no_cancel_asked_changes_nothing() {
         crate::presentation::app_mode::AppMode::List
     ));
     assert!(!transcript(&app).contains("[Graph"));
+}
+
+#[tokio::test]
+async fn a_cancel_is_refused_when_its_asked_cancels_cannot_be_read() {
+    // Arrange
+    let (mut app, _directory) = orchestrated_app(Some(cancelling_repository().0)).await;
+    let graph = graph_view().graphs[0].clone();
+    let pending = record(
+        &StoredDirective {
+            action: Some(cancel_of(&graph, false)),
+            graph: Some("graph-1".into()),
+            kind: Some(GraphDirectiveKind::CancelNode),
+            node: Some("first".into()),
+        },
+        OrchestratorDirectiveState::Pending,
+    );
+    let mut repository = ag_store::MockSessionOrchestrationRepository::new();
+    repository
+        .expect_orchestrator_directives()
+        .returning(move |_, state| match state {
+            OrchestratorDirectiveState::Pending => Ok(vec![pending.clone()]),
+            _ => Err(unavailable()),
+        });
+    repository
+        .expect_settle_orchestrator_directive()
+        .withf(|_, _, to, _| *to == OrchestratorDirectiveState::Refused)
+        .once()
+        .returning(|_, _, _, _| Ok(true));
+    app.services
+        .set_session_orchestration_repository(Arc::new(repository));
+
+    // Act
+    app.apply_orchestrator_directives(&SessionId::from("sess"), "batch")
+        .await;
+
+    // Assert
+    assert!(transcript(&app).contains("[Graph Refused] `cancel_node` on `first` of `graph-1`"));
+}
+
+#[tokio::test]
+async fn a_moot_cancel_is_closed_once_even_when_its_record_cannot_be_written() {
+    // Arrange
+    let graph = graph_view().graphs[0].clone();
+    let awaiting = record(
+        &StoredDirective {
+            action: Some(cancel_of(&graph, false)),
+            graph: Some("graph-1".into()),
+            kind: Some(GraphDirectiveKind::CancelNode),
+            node: Some("first".into()),
+        },
+        OrchestratorDirectiveState::AwaitingConfirmation,
+    );
+    let mut settled = Vec::new();
+    for outcome in [Ok(false), Err(unavailable())] {
+        let (repository, progress) = cancelling_repository();
+        progress.lock().expect("progress").nodes[0].status = GraphNodeStatus::Succeeded;
+        let (mut app, _directory) = orchestrated_app(Some(repository)).await;
+        let mut orchestration = ag_store::MockSessionOrchestrationRepository::new();
+        let record = awaiting.clone();
+        orchestration
+            .expect_orchestrator_directives()
+            .returning(move |_, _| Ok(vec![record.clone()]));
+        orchestration
+            .expect_settle_orchestrator_directive()
+            .once()
+            .return_once(move |_, _, _, _| outcome);
+        app.services
+            .set_session_orchestration_repository(Arc::new(orchestration));
+
+        // Act
+        let asked = app
+            .pending_orchestrator_confirmation(&SessionId::from("sess"))
+            .await;
+        settled.push((asked.is_none(), transcript(&app).contains("[Graph] Closed")));
+    }
+
+    // Assert
+    // A cancel another answer already closed, or one whose closing failed,
+    // is neither asked nor announced.
+    assert_eq!(settled, [(true, false), (true, false)]);
+}
+
+#[tokio::test]
+async fn a_confirmed_cancel_whose_graph_cannot_be_read_frees_no_worktree() {
+    // Arrange
+    let (_, worktree) = owner_repository();
+    let mut repository = MockGraphRepository::new();
+    let progress = running_progress();
+    repository
+        .expect_progress()
+        .returning(move |_| Ok(Some(progress.clone())));
+    repository
+        .expect_load_graph()
+        .returning(|_, _| Err(unavailable()));
+    repository.expect_cancel_node().returning(|_| Ok(None));
+    let (mut app, _directory) = orchestrated_app(Some(repository)).await;
+    let graph = graph_view().graphs[0].clone();
+    apply_batch(&mut app, "one", vec![Some(cancel_of(&graph, true))]).await;
+
+    // Act
+    app.decide_orchestrator_cancel(&SessionId::from("sess"), &key("one", 0), true)
+        .await;
+
+    // Assert
+    assert!(
+        !app.services
+            .task_worktree_ledger
+            .confirms_cancel(&worktree, &execution("running"))
+    );
+    // The cancel itself needs the graph too, so it is refused with why.
+    let refused = details(&app, OrchestratorDirectiveState::Refused).await;
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].starts_with("`cancel_node` on `first` of `graph-1`:"));
 }
