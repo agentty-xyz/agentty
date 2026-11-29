@@ -376,6 +376,7 @@ pub mod ag_harness::budget
 #[non_exhaustive] pub struct ag_harness::budget::Balance
 pub ag_harness::budget::Balance::max_micro_usd: core::option::Option<u64>
 pub ag_harness::budget::Balance::max_tokens: core::option::Option<u64>
+pub ag_harness::budget::Balance::quota: core::option::Option<ag_harness::budget::QuotaBalance>
 pub ag_harness::budget::Balance::reserved_micro_usd: u64
 pub ag_harness::budget::Balance::reserved_tokens: u64
 pub ag_harness::budget::Balance::spent_micro_usd: u64
@@ -408,6 +409,40 @@ impl core::fmt::Debug for ag_harness::budget::Estimate
 pub fn ag_harness::budget::Estimate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ag_harness::budget::Estimate
 impl core::marker::StructuralPartialEq for ag_harness::budget::Estimate
+#[non_exhaustive] pub struct ag_harness::budget::Quota
+pub ag_harness::budget::Quota::max_micro_usd: core::option::Option<u64>
+pub ag_harness::budget::Quota::max_requests: core::option::Option<u64>
+pub ag_harness::budget::Quota::max_tokens: core::option::Option<u64>
+pub ag_harness::budget::Quota::period: core::time::Duration
+impl ag_harness::budget::Quota
+pub const fn ag_harness::budget::Quota::new(core::time::Duration) -> Self
+pub const fn ag_harness::budget::Quota::with_max_micro_usd(self, u64) -> Self
+pub const fn ag_harness::budget::Quota::with_max_requests(self, u64) -> Self
+pub const fn ag_harness::budget::Quota::with_max_tokens(self, u64) -> Self
+impl core::clone::Clone for ag_harness::budget::Quota
+pub fn ag_harness::budget::Quota::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::budget::Quota
+impl core::cmp::PartialEq for ag_harness::budget::Quota
+pub fn ag_harness::budget::Quota::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::budget::Quota
+pub fn ag_harness::budget::Quota::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_harness::budget::Quota
+impl core::marker::StructuralPartialEq for ag_harness::budget::Quota
+#[non_exhaustive] pub struct ag_harness::budget::QuotaBalance
+pub ag_harness::budget::QuotaBalance::micro_usd: u64
+pub ag_harness::budget::QuotaBalance::quota: ag_harness::budget::Quota
+pub ag_harness::budget::QuotaBalance::requests: u64
+pub ag_harness::budget::QuotaBalance::resets_in: core::option::Option<core::time::Duration>
+pub ag_harness::budget::QuotaBalance::tokens: u64
+impl core::clone::Clone for ag_harness::budget::QuotaBalance
+pub fn ag_harness::budget::QuotaBalance::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::budget::QuotaBalance
+impl core::cmp::PartialEq for ag_harness::budget::QuotaBalance
+pub fn ag_harness::budget::QuotaBalance::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::budget::QuotaBalance
+pub fn ag_harness::budget::QuotaBalance::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_harness::budget::QuotaBalance
+impl core::marker::StructuralPartialEq for ag_harness::budget::QuotaBalance
 pub struct ag_harness::budget::Reservation
 impl ag_harness::budget::Reservation
 pub fn ag_harness::budget::Reservation::estimate(&self) -> ag_harness::budget::Estimate
@@ -423,6 +458,7 @@ pub fn ag_harness::budget::SharedBudget::balance(&self) -> ag_harness::budget::B
 pub fn ag_harness::budget::SharedBudget::new() -> Self
 pub fn ag_harness::budget::SharedBudget::with_max_micro_usd(self, u64) -> Self
 pub fn ag_harness::budget::SharedBudget::with_max_tokens(self, u64) -> Self
+pub fn ag_harness::budget::SharedBudget::with_quota(self, ag_harness::budget::Quota) -> Self
 impl ag_harness::budget::BudgetLedger for ag_harness::budget::SharedBudget
 pub fn ag_harness::budget::SharedBudget::commit(&self, ag_harness::budget::Reservation, &ag_harness::Usage, core::option::Option<ag_harness::Cost>)
 pub fn ag_harness::budget::SharedBudget::reserve<'life0, 'async_trait>(&'life0 self, ag_harness::budget::Estimate) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::budget::Reservation, ag_harness::LimitKind>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
@@ -3582,6 +3618,7 @@ pub ag_harness::LimitKind::ModelRequests
 pub ag_harness::LimitKind::Tokens
 pub ag_harness::LimitKind::ToolCalls
 pub ag_harness::LimitKind::WallTime
+pub ag_harness::LimitKind::WindowQuota
 impl ag_harness::LimitKind
 pub fn ag_harness::LimitKind::as_str(self) -> &'static str
 impl core::clone::Clone for ag_harness::LimitKind
@@ -4426,6 +4463,7 @@ pub fn ag_harness::budget::SharedBudget::balance(&self) -> ag_harness::budget::B
 pub fn ag_harness::budget::SharedBudget::new() -> Self
 pub fn ag_harness::budget::SharedBudget::with_max_micro_usd(self, u64) -> Self
 pub fn ag_harness::budget::SharedBudget::with_max_tokens(self, u64) -> Self
+pub fn ag_harness::budget::SharedBudget::with_quota(self, ag_harness::budget::Quota) -> Self
 impl ag_harness::budget::BudgetLedger for ag_harness::budget::SharedBudget
 pub fn ag_harness::budget::SharedBudget::commit(&self, ag_harness::budget::Reservation, &ag_harness::Usage, core::option::Option<ag_harness::Cost>)
 pub fn ag_harness::budget::SharedBudget::reserve<'life0, 'async_trait>(&'life0 self, ag_harness::budget::Estimate) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::budget::Reservation, ag_harness::LimitKind>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

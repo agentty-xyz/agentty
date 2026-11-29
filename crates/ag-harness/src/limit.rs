@@ -170,6 +170,10 @@ pub enum LimitKind {
     WallTime,
     /// A ledger's cost cap: micro-USD.
     Cost,
+    /// A ledger's per-window quota: requests, tokens, or micro-USD within
+    /// the current time window. The same request is refused again until the
+    /// window resets, or always when its estimate alone passes a quota cap.
+    WindowQuota,
 }
 
 impl LimitKind {
@@ -181,6 +185,7 @@ impl LimitKind {
             Self::Tokens => "tokens",
             Self::WallTime => "wall_time",
             Self::Cost => "cost",
+            Self::WindowQuota => "window_quota",
         }
     }
 }

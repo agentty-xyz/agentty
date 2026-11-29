@@ -807,6 +807,7 @@ fn stored_names_round_trip_every_kind_and_limit() {
         LimitKind::Tokens,
         LimitKind::WallTime,
         LimitKind::Cost,
+        LimitKind::WindowQuota,
     ];
     let kinds = [
         ErrorKind::Cancelled,

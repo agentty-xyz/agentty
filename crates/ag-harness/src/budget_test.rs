@@ -1,13 +1,18 @@
 //! Budget ledger unit tests: `SharedBudget` admission against its caps,
 //! waiting on open reservations, commits that replace estimates with actual
-//! spend, releases of dropped reservations, and the `Unlimited` default.
+//! spend, releases of dropped reservations, quota windows that refuse at
+//! once and reset after their period, and the `Unlimited` default.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use tokio::task::{JoinHandle, yield_now};
+use tokio::time::{advance, timeout};
 
-use crate::budget::{Balance, BudgetLedger, Estimate, Reservation, SharedBudget, Unlimited};
+use crate::budget::{
+    Balance, BudgetLedger, Estimate, Quota, QuotaBalance, Reservation, SharedBudget, Unlimited,
+};
 use crate::catalog::PricingSource;
 use crate::limit::LimitKind;
 use crate::run::Usage;
@@ -41,6 +46,22 @@ async fn spawn_reserve(
     yield_now().await;
 
     task
+}
+
+/// Quota window length the quota tests use.
+const PERIOD: Duration = Duration::from_secs(60);
+
+/// Reserves `estimate` on `budget` without letting time pass, so a refusal
+/// shows the ledger answered at once instead of waiting.
+async fn reserve_now(budget: &SharedBudget, estimate: Estimate) -> Result<Reservation, LimitKind> {
+    timeout(Duration::ZERO, budget.reserve(estimate))
+        .await
+        .expect("a quota answers without waiting")
+}
+
+/// Returns the quota window of `budget`'s balance.
+fn window(budget: &SharedBudget) -> QuotaBalance {
+    budget.balance().quota.expect("budget has a quota")
 }
 
 #[tokio::test]
@@ -161,6 +182,7 @@ async fn commit_replaces_the_estimate_with_actual_spend() {
         Balance {
             max_micro_usd: Some(1_000),
             max_tokens: None,
+            quota: None,
             reserved_micro_usd: 0,
             reserved_tokens: 0,
             spent_micro_usd: 120,
@@ -263,6 +285,298 @@ async fn committed_spend_exceeds_the_cap_only_by_overshoot_beyond_estimates() {
     assert_eq!(balance.spent_tokens, 110);
     assert!(balance.spent_tokens > 100);
     assert!(balance.spent_tokens <= 100 + overshoot);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quota_window_opens_at_the_first_reservation_and_counts_down() {
+    // Arrange
+    let quota = Quota::new(PERIOD).with_max_requests(5);
+    let budget = SharedBudget::new().with_quota(quota);
+    let unopened = window(&budget);
+
+    // Act
+    let reservation = budget.reserve(Estimate::new(1, 1)).await.expect("fits");
+    advance(Duration::from_secs(20)).await;
+    let counting = window(&budget);
+    advance(PERIOD).await;
+    let ended = window(&budget);
+    drop(reservation);
+
+    // Assert
+    assert_eq!(
+        unopened,
+        QuotaBalance {
+            micro_usd: 0,
+            quota,
+            requests: 0,
+            resets_in: None,
+            tokens: 0,
+        }
+    );
+    assert_eq!(
+        (counting.requests, counting.resets_in),
+        (1, Some(Duration::from_secs(40)))
+    );
+    assert_eq!(ended.resets_in, Some(Duration::ZERO));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quota_refuses_a_request_past_its_request_cap_at_once_until_the_window_resets() {
+    // Arrange
+    let budget = SharedBudget::new().with_quota(Quota::new(PERIOD).with_max_requests(2));
+    for _ in 0..2 {
+        let reservation = reserve_now(&budget, Estimate::new(1, 1))
+            .await
+            .expect("fits");
+        budget.commit(reservation, &usage(1, 1), None);
+    }
+
+    // Act
+    let refused = reserve_now(&budget, Estimate::new(1, 1)).await;
+    advance(Duration::from_secs(59)).await;
+    let still_refused = reserve_now(&budget, Estimate::new(1, 1)).await;
+    advance(Duration::from_secs(1)).await;
+    let reset = reserve_now(&budget, Estimate::new(1, 1)).await;
+
+    // Assert
+    assert_eq!(refused.err(), Some(LimitKind::WindowQuota));
+    assert_eq!(still_refused.err(), Some(LimitKind::WindowQuota));
+    assert!(reset.is_ok(), "a new window opened after the period");
+    let window = window(&budget);
+    assert_eq!((window.requests, window.resets_in), (1, Some(PERIOD)));
+    assert_eq!(budget.balance().spent_tokens, 4, "totals never reset");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quota_refuses_an_estimate_past_its_token_cap_beside_committed_tokens() {
+    // Arrange
+    let budget = SharedBudget::new().with_quota(Quota::new(PERIOD).with_max_tokens(30));
+    let estimate = Estimate::new(10, 5);
+    let first = reserve_now(&budget, estimate).await.expect("fits");
+    // Requests in flight do not count against the window's token cap.
+    let second = reserve_now(&budget, estimate).await.expect("fits");
+    budget.commit(first, &usage(10, 5), None);
+    budget.commit(second, &usage(10, 5), None);
+
+    // Act
+    let refused = reserve_now(&budget, estimate).await;
+
+    // Assert
+    assert_eq!(refused.err(), Some(LimitKind::WindowQuota));
+    assert_eq!(window(&budget).tokens, 30);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quota_charges_unreported_requests_their_estimate_against_its_cost_cap() {
+    // Arrange
+    let budget = SharedBudget::new().with_quota(Quota::new(PERIOD).with_max_micro_usd(250));
+    let estimate = Estimate::new(10, 5).with_cost(cost(100));
+    let unreported = Usage {
+        unreported_requests: 1,
+        ..Usage::default()
+    };
+    for _ in 0..2 {
+        let reservation = reserve_now(&budget, estimate).await.expect("fits");
+        budget.commit(reservation, &unreported, None);
+    }
+
+    // Act
+    let refused = reserve_now(&budget, estimate).await;
+
+    // Assert
+    assert_eq!(refused.err(), Some(LimitKind::WindowQuota));
+    let window = window(&budget);
+    assert_eq!((window.micro_usd, window.tokens), (200, 30));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_dropped_unsent_gives_its_slot_back_only_in_its_own_window() {
+    // Arrange
+    let budget = SharedBudget::new().with_quota(Quota::new(PERIOD).with_max_requests(1));
+    let dropped = reserve_now(&budget, Estimate::new(1, 1))
+        .await
+        .expect("fits");
+    drop(dropped);
+    let stale = reserve_now(&budget, Estimate::new(1, 1))
+        .await
+        .expect("the dropped request gave its slot back");
+    advance(PERIOD).await;
+    let current = reserve_now(&budget, Estimate::new(1, 1))
+        .await
+        .expect("a new window opened");
+
+    // Act
+    drop(stale);
+    let refused = reserve_now(&budget, Estimate::new(1, 1)).await;
+
+    // Assert
+    assert_eq!(refused.err(), Some(LimitKind::WindowQuota));
+    assert_eq!(window(&budget).requests, 1);
+    assert_eq!(budget.balance().reserved_tokens, 2);
+    drop(current);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replaced_quota_never_takes_back_a_slot_from_an_earlier_window() {
+    // Arrange
+    let budget = SharedBudget::new().with_quota(Quota::new(PERIOD).with_max_requests(1));
+    let earlier = reserve_now(&budget, Estimate::new(1, 1))
+        .await
+        .expect("fits");
+    let budget = budget.with_quota(Quota::new(PERIOD).with_max_requests(1));
+    let current = reserve_now(&budget, Estimate::new(1, 1))
+        .await
+        .expect("the new quota opened a new window");
+
+    // Act
+    drop(earlier);
+    let refused = reserve_now(&budget, Estimate::new(1, 1)).await;
+
+    // Assert
+    assert_eq!(refused.err(), Some(LimitKind::WindowQuota));
+    assert_eq!(window(&budget).requests, 1);
+    drop(current);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quota_refuses_an_estimate_past_its_token_cap_alone_in_every_window() {
+    // Arrange
+    let budget = SharedBudget::new().with_quota(Quota::new(PERIOD).with_max_tokens(10));
+    let estimate = Estimate::new(5, 6);
+    let first = reserve_now(&budget, estimate).await;
+    advance(PERIOD).await;
+
+    // Act
+    let after_reset = reserve_now(&budget, estimate).await;
+
+    // Assert
+    assert_eq!(first.err(), Some(LimitKind::WindowQuota));
+    assert_eq!(after_reset.err(), Some(LimitKind::WindowQuota));
+    assert_eq!(window(&budget).requests, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_commit_after_the_period_counts_in_a_new_window() {
+    // Arrange
+    let budget = SharedBudget::new().with_quota(Quota::new(PERIOD).with_max_tokens(100));
+    let reservation = reserve_now(&budget, Estimate::new(10, 5))
+        .await
+        .expect("fits");
+    advance(PERIOD).await;
+
+    // Act
+    budget.commit(reservation, &usage(10, 5), None);
+
+    // Assert
+    let window = window(&budget);
+    assert_eq!(
+        (window.requests, window.tokens, window.resets_in),
+        (0, 15, Some(PERIOD))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_zero_period_quota_opens_a_new_window_for_every_reservation() {
+    // Arrange
+    let budget = SharedBudget::new().with_quota(Quota::new(Duration::ZERO).with_max_requests(1));
+
+    // Act
+    let first = reserve_now(&budget, Estimate::new(1, 1)).await;
+    let second = reserve_now(&budget, Estimate::new(1, 1)).await;
+
+    // Assert
+    assert!(first.is_ok() && second.is_ok());
+    let window = window(&budget);
+    assert_eq!(
+        (window.requests, window.resets_in),
+        (1, Some(Duration::ZERO))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quota_without_caps_never_refuses() {
+    // Arrange
+    let budget = SharedBudget::new().with_quota(Quota::new(PERIOD));
+    let huge = Estimate::new(u64::MAX, u64::MAX).with_cost(cost(u64::MAX));
+
+    // Act
+    let mut reservations = Vec::new();
+    for _ in 0..3 {
+        reservations.push(reserve_now(&budget, huge).await);
+    }
+
+    // Assert
+    assert!(reservations.iter().all(Result::is_ok));
+    assert_eq!(window(&budget).requests, 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn total_caps_are_checked_before_the_quota_and_still_wait_for_open_reservations() {
+    // Arrange
+    let budget = SharedBudget::new()
+        .with_max_tokens(15)
+        .with_quota(Quota::new(PERIOD).with_max_requests(2));
+    let open = reserve_now(&budget, Estimate::new(10, 5))
+        .await
+        .expect("fits");
+    let past_total = reserve_now(&budget, Estimate::new(20, 0)).await;
+    let waiting = spawn_reserve(&budget, Estimate::new(10, 5)).await;
+    let blocked = !waiting.is_finished();
+
+    // Act
+    drop(open);
+    let admitted = waiting.await.expect("reserve task");
+
+    // Assert
+    assert_eq!(past_total.err(), Some(LimitKind::Tokens));
+    assert!(blocked, "the open reservation keeps the request waiting");
+    assert!(admitted.is_ok());
+    assert_eq!(window(&budget).requests, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quota_refuses_at_once_a_request_the_total_caps_would_keep_waiting() {
+    // Arrange
+    let budget = SharedBudget::new()
+        .with_max_tokens(15)
+        .with_quota(Quota::new(PERIOD).with_max_requests(1));
+    let open = reserve_now(&budget, Estimate::new(10, 5))
+        .await
+        .expect("fits");
+
+    // Act
+    let refused = reserve_now(&budget, Estimate::new(10, 5)).await;
+
+    // Assert
+    assert_eq!(refused.err(), Some(LimitKind::WindowQuota));
+    drop(open);
+}
+
+#[test]
+fn quota_builders_set_each_cap() {
+    // Arrange
+    let quota = Quota::new(PERIOD);
+
+    // Act
+    let capped = quota
+        .with_max_requests(1)
+        .with_max_tokens(2)
+        .with_max_micro_usd(3);
+
+    // Assert
+    assert_eq!(
+        (quota.max_requests, quota.max_tokens, quota.max_micro_usd),
+        (None, None, None)
+    );
+    assert_eq!(
+        (
+            capped.max_requests,
+            capped.max_tokens,
+            capped.max_micro_usd,
+            capped.period
+        ),
+        (Some(1), Some(2), Some(3), PERIOD)
+    );
 }
 
 #[tokio::test]

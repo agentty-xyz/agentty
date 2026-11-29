@@ -27,6 +27,7 @@ pub(crate) const ERROR_BUDGET_LEDGER_TOKENS: &str = "budget_ledger_tokens";
 pub(crate) const ERROR_BUDGET_LEDGER_MODEL_REQUESTS: &str = "budget_ledger_model_requests";
 pub(crate) const ERROR_BUDGET_LEDGER_TOOL_CALLS: &str = "budget_ledger_tool_calls";
 pub(crate) const ERROR_BUDGET_LEDGER_WALL_TIME: &str = "budget_ledger_wall_time";
+pub(crate) const ERROR_BUDGET_LEDGER_WINDOW_QUOTA: &str = "budget_ledger_window_quota";
 pub(crate) const ERROR_CONTEXT_SUMMARY_BUDGET_EXHAUSTED: &str = "context_summary_budget_exhausted";
 pub(crate) const ERROR_CONTEXT_SUMMARY_INVALID_OUTPUT: &str = "context_summary_invalid_output";
 pub(crate) const ERROR_CONTEXT_SUMMARY_MODEL: &str = "context_summary_model_error";

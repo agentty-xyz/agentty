@@ -117,9 +117,10 @@ and cost. A refused reservation fails the turn with `TurnError::BudgetRefused` b
 anything is sent. Once sent, a request is always charged: its reported usage, or the
 whole estimate when the provider reports none or the request fails or is dropped. The
 harness keeps one ledger, default `Unlimited`; a run's own ledger replaces it for that
-run. `SharedBudget` decides admission atomically, and a refusal is final. A catalog
-entry's `max_concurrency` becomes one semaphore shared by everything built from that
-catalog; it bounds requests in flight, not runs.
+run. `SharedBudget` decides admission atomically, and a refusal by its total caps is
+final; its optional window quota refuses at once, without waiting, until the window
+resets. A catalog entry's `max_concurrency` becomes one semaphore shared by everything
+built from that catalog; it bounds requests in flight, not runs.
 
 ```mermaid
 flowchart TD

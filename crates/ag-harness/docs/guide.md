@@ -372,6 +372,19 @@ async fn review(
   `ErrorKind::BudgetExhausted(LimitKind::Cost)` or `(LimitKind::Tokens)`, settled like a
   `RunLimits` stop, and reports `budget_ledger_cost` or `budget_ledger_tokens` in
   telemetry.
+- **Budgets can carry a window quota.**
+  `SharedBudget::with_quota(budget::Quota::new(period))` adds optional caps on requests,
+  tokens, and micro-USD per fixed window; budgets have none by default. The first window
+  opens at the first request, and the first request or commit after `period` opens the
+  next. A request that would pass a quota cap is refused at once, never queued, with
+  `ErrorKind::BudgetExhausted(LimitKind::WindowQuota)` (`budget_ledger_window_quota` in
+  telemetry), and the same request is refused again until the window resets;
+  `SharedBudget::balance().quota` reports `resets_in`. An estimate reserves the
+  request's full output limit, and one that alone passes a quota cap is refused in every
+  window, so set token and cost caps above one request's estimate. Tokens and cost count
+  when a request settles, so requests in flight can take a window past those caps; the
+  request cap is exact. Use the total caps to bound spending, and leave provider `429`
+  responses to `RetryPolicy`.
 - **Runs report cost in micro-USD.** A `Cost` is integer micro-USD with its
   `catalog::PricingSource`, from the `Pricing` of the model's catalog entry: built-in
   list prices, `CatalogBuilder::pricing`, or `ModelSpec::with_pricing` for a host model.
