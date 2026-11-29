@@ -172,6 +172,54 @@ fn ten_nodes_ready_together_are_admitted_one_at_a_time_on_one_reading() {
 }
 
 #[test]
+fn unmeasured_worktrees_count_as_the_lower_of_floor_and_default() {
+    // Arrange: per selectable floor, what one unmeasured worktree reserves
+    // while none of the project's worktrees is measured.
+    let cases = [(0, 0), (10, 10), (20, 20), (50, 20), (100, 20)];
+
+    for (floor, reserved) in cases {
+        let floor = DiskSpaceFloor::parse_persisted(&floor.to_string()).expect("selectable");
+
+        // Act
+        let decision = floor.admit(0, 0, 1);
+
+        // Assert
+        let needed = (floor.gib() + reserved) * GIB;
+        assert_eq!(
+            decision,
+            if needed == 0 {
+                Ok(())
+            } else {
+                Err(GraphBlockedReason::DiskSpace {
+                    free: 0,
+                    needed,
+                    unmeasured: 1,
+                })
+            },
+            "{} GiB floor reserves {reserved} GiB",
+            floor.gib()
+        );
+    }
+}
+
+#[test]
+fn a_measured_sibling_sets_what_an_unmeasured_worktree_counts() {
+    // Arrange: 5 GiB free and three worktrees being created.
+    let measured = DiskSpaceFloor::ALL[0].admit(5 * GIB, 2 * GIB, 3);
+
+    // Assert
+    assert_eq!(
+        measured,
+        Err(GraphBlockedReason::DiskSpace {
+            free: 5 * GIB,
+            needed: 10 * GIB,
+            unmeasured: 3,
+        }),
+        "a measured sibling sets what each counts, whatever the floor"
+    );
+}
+
+#[test]
 fn gib_amounts_show_one_decimal_below_ten() {
     // Arrange, Act, Assert
     assert_eq!(format_gib(0), "0.0 GiB");

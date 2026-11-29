@@ -1218,10 +1218,50 @@ async fn ten_standalone_writers_ready_together_are_not_all_admitted_on_one_readi
 
 #[tokio::test]
 async fn unmeasured_worktrees_refuse_a_node_only_until_they_are_measured() {
-    // Arrange: a restart left three ready worktrees of the project
-    // unmeasured, each taking 1 GiB; the volume has 60 GiB free.
+    // Arrange, Act, Assert: at the default floor the node waits until the
+    // worktrees are measured; a floor of zero reserves nothing for them.
+    let default_floor = admission_with_unmeasured_worktrees(
+        crate::domain::graph_resource::DiskSpaceFloor::default(),
+    )
+    .await;
+    let no_floor =
+        admission_with_unmeasured_worktrees(crate::domain::graph_resource::DiskSpaceFloor::ALL[0])
+            .await;
+
+    assert_eq!(
+        default_floor,
+        (
+            Err(GraphBlockedReason::DiskSpace {
+                free: 60 << 30,
+                needed: 80 << 30,
+                unmeasured: 3,
+            }),
+            false,
+            Some(3 << 30),
+            true
+        ),
+        "refused while three worktrees are unmeasured, admitted once measured"
+    );
+    assert_eq!(
+        no_floor,
+        (Ok(()), true, None, false),
+        "admitted at once, so nothing asks for a measurement and nothing is left to claim"
+    );
+}
+
+/// With `floor` kept free, 60 GiB free, and three ready worktrees of the
+/// project a restart left unmeasured, each taking 1 GiB: what a new
+/// worktree's admission answers, whether its first claim succeeds, what the
+/// worktrees measure afterwards, and whether a claim then succeeds.
+async fn admission_with_unmeasured_worktrees(
+    floor: crate::domain::graph_resource::DiskSpaceFloor,
+) -> (Result<(), GraphBlockedReason>, bool, Option<u64>, bool) {
     let (mut app, _directory) = crate::test_support::new_test_app().await;
     seed_session(&mut app.sessions, app.services.db()).await;
+    app.services.set_graph_resource_limits(
+        crate::domain::graph_resource::GraphWriterLimit::default(),
+        floor,
+    );
     let records = app.services.db().task_worktrees();
     for index in 0..3 {
         let worktree = ag_session::TaskWorktreeId::for_node(
@@ -1281,7 +1321,7 @@ async fn unmeasured_worktrees_refuse_a_node_only_until_they_are_measured() {
         .expect("graph");
     let node = &wave.nodes[0];
 
-    // Act: the first claim counts 20 GiB for each unmeasured worktree and
+    // The first claim counts the floor for each unmeasured worktree and
     // asks for them to be measured; the rescan's claim then reads sizes.
     environments.locate(&wave.id, node).await.expect("located");
     let reason = environments.admit_new_env(
@@ -1296,18 +1336,12 @@ async fn unmeasured_worktrees_refuse_a_node_only_until_they_are_measured() {
     let space = SessionManager::task_worktree_usage(&app.services, "sess").await;
     let rescan = claim_with_room(&app, &environments, &wave, node).await;
 
-    // Assert
-    assert_eq!(
+    (
         reason,
-        Err(GraphBlockedReason::DiskSpace {
-            free: 60 << 30,
-            needed: 80 << 30,
-            unmeasured: 3,
-        })
-    );
-    assert!(!first, "refused while three worktrees are unmeasured");
-    assert_eq!(space.total().map(|total| total.bytes), Some(3 << 30));
-    assert!(rescan, "admitted once they are measured");
+        first,
+        space.total().map(|total| total.bytes),
+        rescan,
+    )
 }
 
 fn creating_task_worktree(worktree: &ag_session::TaskWorktreeId) -> (MockFsClient, MockGitClient) {

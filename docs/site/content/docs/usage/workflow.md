@@ -687,12 +687,12 @@ it lets running nodes finish and starts no new one until fewer run than the limi
 `Free Disk Floor`, 20 GiB by default, is the free space a new
 [standalone worktree](#generated-graph-proposals) needs, or twice the largest one of the
 project when that is more; `0 GiB` keeps no fixed amount, so only twice the largest
-worktree and room for those not measured yet count. **Project settings** include model,
-reasoning, speed, and style defaults, commit trailers, launch configurations, and
-automatic review addressing. Defaults affect new sessions; use slash commands to change
-an existing one. `Share Host Caches` is not a default: it applies from the next turn of
-every session in the project and has no slash command. It lets sandboxed Harness
-sessions
+measured worktree, and as much again for each one not measured yet, counts. **Project
+settings** include model, reasoning, speed, and style defaults, commit trailers, launch
+configurations, and automatic review addressing. Defaults affect new sessions; use slash
+commands to change an existing one. `Share Host Caches` is not a default: it applies
+from the next turn of every session in the project and has no slash command. It lets
+sandboxed Harness sessions
 [write your dependency caches](@/docs/agents/backends.md#backends-harness-host-caches),
 which every build on your machine uses. See
 [Backend Defaults](@/docs/agents/backends.md#selecting-a-backend) for the Smart, Fast,
@@ -772,11 +772,12 @@ Agentty keeps the space these worktrees take in check:
   the largest worktree of the project when that is more; otherwise its node shows
   `Waiting for disk space (5.0 GiB free, 60 GiB needed)` and starts once there is room.
   Worktrees still being created or not yet measured count as large as the largest one,
-  or as 20 GiB while none is measured, so nodes ready at once do not all start on the
-  same free space; the waiting reason says how many it counts, such as
-  `counting 3 worktrees not measured yet`, and Agentty measures them in the background,
-  at startup too. The chat says once that the node waits; Agentty looks again every
-  minute, and whenever another node settles, and deletes nothing on its own.
+  or, while none is measured, as `Free Disk Floor` or 20 GiB, whichever is less, so
+  nodes ready at once do not all start on the same free space; the waiting reason says
+  how many it counts, such as `counting 3 worktrees not measured yet`, and Agentty
+  measures them in the background, at startup too. The chat says once that the node
+  waits; Agentty looks again every minute, and whenever another node settles, and
+  deletes nothing on its own.
 - After nodes settle, Agentty measures each worktree in the background with the harness
   directories of its nodes' attempts, where their dependency caches live. The inspector
   shows the size beside a node's worktree; a size starting `at least` comes from a walk

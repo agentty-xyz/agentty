@@ -610,8 +610,15 @@ async fn seed_claude_worktree_session(
             .with_title("Graph controls"),
     )
     .await?;
+    // No fixed amount of disk is kept free, so whether a worktree fits
+    // never depends on the disk of the machine running a scenario.
+    let database = common::open_database(env).await?;
+    database
+        .settings()
+        .upsert_setting(SettingName::FreeDiskFloor, "0")
+        .await?;
 
-    Ok(common::open_database(env).await?)
+    Ok(database)
 }
 
 /// Installs `script` as the `claude` provider executable.
@@ -2078,13 +2085,10 @@ async fn graph_worktree_waits_for_disk_space() -> E2eResult {
 /// session that keeps the parked worktree of node `kept` of the earlier
 /// graph `earlier`, which a restart fails. Its branch holds a commit with a
 /// `.gitignore` naming `target/`, which holds 2 MiB, and its record claims a
-/// size no host has twice free; the disk floor is off.
+/// size no host has twice free; the disk floor is off, as in every graph
+/// scenario.
 async fn seed_measured_worktree_session(env: &BuilderEnv) -> E2eResult {
     let database = seed_claude_worktree_session(env).await?;
-    database
-        .settings()
-        .upsert_setting(ag_session::SettingName::FreeDiskFloor, "0")
-        .await?;
     let earlier = standalone_graph("earlier", &["kept"])?;
     launch_restored_calls(&database, &earlier).await?;
     let main = super::fixture::run_git_stdout(&env.workdir, &["rev-parse", "main"])?;
