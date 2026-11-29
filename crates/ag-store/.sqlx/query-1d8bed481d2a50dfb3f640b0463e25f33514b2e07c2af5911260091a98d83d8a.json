@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT session_id AS \"session_id!: String\",\n       id AS \"id!: String\",\n       graph_id,\n       node_id,\n       base_ref,\n       base_commit,\n       state AS \"state: TaskWorktreeState\",\n       created_at,\n       updated_at\nFROM task_worktree\nWHERE session_id = ?\nORDER BY created_at, id\n",
+  "query": "\nSELECT session_id AS \"session_id!: String\",\n       id AS \"id!: String\",\n       graph_id,\n       node_id,\n       base_ref,\n       base_commit,\n       size_bytes,\n       is_size_lower_bound AS \"is_size_lower_bound: bool\",\n       state AS \"state: TaskWorktreeState\",\n       created_at,\n       updated_at\nFROM task_worktree\nWHERE session_id = ?\nORDER BY created_at, id\n",
   "describe": {
     "columns": [
       {
@@ -70,8 +70,30 @@
         }
       },
       {
-        "name": "state: TaskWorktreeState",
+        "name": "size_bytes",
         "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "size_bytes"
+          }
+        }
+      },
+      {
+        "name": "is_size_lower_bound: bool",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "is_size_lower_bound"
+          }
+        }
+      },
+      {
+        "name": "state: TaskWorktreeState",
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +104,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +115,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 8,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -113,10 +135,12 @@
       true,
       true,
       true,
+      true,
+      false,
       false,
       false,
       false
     ]
   },
-  "hash": "d72db947dfd36e3366bfd7b4e115e73167a0de1f109aaf8bd2ed2295eb7efd6a"
+  "hash": "1d8bed481d2a50dfb3f640b0463e25f33514b2e07c2af5911260091a98d83d8a"
 }

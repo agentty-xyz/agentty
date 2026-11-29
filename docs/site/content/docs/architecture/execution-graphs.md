@@ -242,12 +242,27 @@ dispatch capacity of eight, at startup and whenever it changes. Its live driver 
 projects each recorded wait into the progress of a pending node that waits for no
 dependency. The terminal and remote devices show it as text.
 
-`GraphBlockedReason::DiskSpace` names the bytes free and needed for a node whose own
-worktree would not fit, and `DiskSpaceFloor::admit` makes that decision from the
-`Free Disk Floor` setting, `FsClient::available_space`, and the largest sibling
-worktree. No resolver applies it yet, although Agentty's resolver creates
-[standalone worktrees](#standalone-worktrees); it is to call it in `locate` before
-offering a new one.
+A writer's claim asks one gate, once: the store hands it a `GraphClaimDemand`, whose
+`new_env` carries a `GraphEnvDemand` with the largest measured worktree of the project
+and the number of its worktrees being created or not yet measured when the claim would
+reserve a task worktree. The executor's gate first asks
+`GraphEnvResolver::admit_new_env`, whose default admits, and only then the writer pool,
+so the order is count in the store, then disk on the host, then the writer slot, and a
+node waiting for a worktree or for disk never joins the writer queue. Agentty's resolver
+samples `FsClient::available_space` of the worktree volume in `locate`, when the
+worktree does not exist yet, and answers with `DiskSpaceFloor::admit`: the
+`Free Disk Floor` setting or twice the largest sibling, whichever is more, plus the
+largest sibling, or the default floor while none is measured, for each worktree not
+measured yet, so nodes that become ready together are not all admitted on one reading. A
+failed sample admits. A refusal deletes nothing: it records
+`GraphBlockedReason::DiskSpace` with the bytes free and needed and the unmeasured count
+as a resource wait, the driver says once in chat where to free space, and it places the
+node again every minute while it lasts, with no Git command or size walk. A refusal that
+counted unmeasured worktrees asks the sizer to measure the project's ready ones
+(`list_unmeasured_task_worktree_sessions`), as startup does for every project, so the
+rescan reads their sizes; a folder that is gone measures as empty. `WorktreeLimit` and
+`DiskSpace` make the graph `Blocked` and release the session's automatic review hold, as
+an exhausted budget does.
 
 ## Standalone Worktrees
 
@@ -309,13 +324,16 @@ claim either precedes the retirement or finds the worktree being removed. For a 
 owner's worktree it also refuses, from the session's current graph revisions, when the
 owner moved past the execution the removal was decided on, or when a node still to run,
 pending, retried, or waiting for answers, an expansion's included, works in the worktree
-or starts from its branch (`ExecutionGraph::worktree_dependents`). Removal refuses an
-identifier Agentty never generates, resolves the repository from the session's worktree
-or project, deletes a real folder without following links in it, unlinks a link or file
-in its place, lifts the lock on the record of a worktree it left being created, which
-only its interrupted `git worktree add` places, then prunes and deletes the branch only
-while it still points at the commit it read and no worktree is checked out on it, so a
-commit or checkout made meanwhile keeps the record. Any other lock keeps everything.
+or starts from its branch while its own worktree is not ready yet
+(`ExecutionGraph::worktree_dependents`). Removal refuses an identifier Agentty never
+generates, resolves the repository from the session's worktree or project, deletes a
+real folder without following links in it, unlinks a link or file in its place, lifts
+the lock on the record of a worktree it left being created, which only its interrupted
+`git worktree add` places, then prunes and deletes the branch only while it still points
+at the commit it read and no worktree is checked out on it, so a commit or checkout made
+meanwhile keeps the record. Any other lock keeps everything, and a removal that deleted
+the record also deletes the harness directories of the attempts of the nodes that worked
+there.
 
 `SessionManager::reconcile_task_worktrees` picks each worktree's reason. A `removing`
 record whose removal was cut off goes only when it holds nothing; otherwise it is put
@@ -334,8 +352,43 @@ confirmation when it holds commits or uncommitted changes, under the same check;
 the session merged or was canceled, nothing in it runs again, so it discards any owner's
 worktree no execution works in. It also takes a record whose removal keeps failing. A
 session cancel the terminal confirmed, and that proceeds, deletes every task worktree,
-as its prompt says; any other cancel reconciles them as ended, keeping those that hold
-work and saying how many in chat.
+lifting the lock of one being created, so its record goes in the same pass, as its
+prompt says; any other cancel reconciles them as ended, keeping those that hold work and
+saying how many in chat.
+
+`TaskWorktreeSpace` runs the space work of every session in the background, one run at a
+time with at most one more of each kind pending. After a pass that admitted nodes, the
+driver removes the harness directories (`task-<attempt>` under the harness base) of the
+attempts a later settled attempt of the same node superseded, since a rerun replays its
+history from the store, and asks for the session's worktrees to be measured:
+`FsClient::directory_size` walks each ready worktree and its nodes' latest attempt
+directories on a blocking thread, never following a link, and stops after 250,000
+entries per directory, when `record_task_worktree_size` stores the size as a lower
+bound. `SessionManager::task_worktree_usage` reads the sizes, which the inspector shows
+in its header and beside each node's worktree.
+
+Freeing space always asks. `SessionManager::reclaim_offer` lists, for each parked
+worktree of the session (ready, no queued or running execution in it, a real directory
+that passes the isolation check, and a clean status), the directories
+`GitClient::tracked_rule_ignored_directories` returns:
+`git ls-files --others --ignored --exclude-standard --directory` names the ignored paths
+and `git check-ignore -v` the rule that decided each, and only directories decided by a
+`.gitignore` file the repository tracks count, so nothing that only `core.excludesFile`,
+`$GIT_COMMON_DIR/info/exclude`, or an untracked `.gitignore` ignores is offered. Each
+directory of at least 1 MiB is listed with its size, unless its walk was cut short or
+found a bare repository inside (a `HEAD` file beside `objects` and `refs`), which
+`git clean` would remove. `f` gathers the offer in the background and the inspector
+shows it with `ReclaimOffer::fit`, which keeps only what the listing pane shows, at most
+ten rows; the rest is left out of the offer and counted. The renderer records whether
+the whole listing fit, and only then does the typed word confirm. Once the user types
+`reclaim`, `SessionManager::spawn_reclaim` goes through the listed worktrees of that
+session only, stopping once the volume has the room the waiting node needs: under the
+worktree's Env gates alone, it checks again that the worktree is parked, lists again,
+and passes the intersection to `GitClient::clean_ignored`, which runs
+`git --literal-pathspecs clean -f -d -X` in batches under the long command bound, where
+a single `-f` leaves nested repositories alone. Only paths Git reports removing count;
+the chat hears each worktree's outcome, and a reclaim that removed anything measures the
+session again and wakes the graph drivers once.
 
 ## Controlled Expansion
 

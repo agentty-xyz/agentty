@@ -111,6 +111,10 @@ pub(crate) enum AppEvent {
     /// Indicates completion of one background read of a session's settled
     /// harness turns for the trajectory page, with the read's identity.
     SessionTranscriptLoaded(crate::app::trajectory::TranscriptLoad),
+    /// Indicates that `f` in the graph inspector of a session finished
+    /// measuring what can be freed: the session, and what freeing would
+    /// delete.
+    ReclaimOfferLoaded(SessionId, crate::domain::graph_resource::ReclaimOffer),
     /// Indicates completion of one background full session-diff load.
     SessionDiffLoaded {
         /// Request generation used to reject stale completions.
@@ -542,6 +546,8 @@ pub(super) struct AppEventBatch {
     pub(super) sync_main_conflicts: Vec<(ProjectSyncContext, Vec<String>)>,
     /// Completed trajectory transcript reads, in arrival order.
     pub(super) transcript_loads: Vec<crate::app::trajectory::TranscriptLoad>,
+    /// Completed listings of what freeing worktree space would delete.
+    pub(super) reclaim_offers: Vec<(SessionId, crate::domain::graph_resource::ReclaimOffer)>,
     pub(super) update_status: Option<UpdateStatus>,
     project_discovery_completions: Vec<crate::app::project_catalog::ProjectDiscoveryCompletion>,
 }
@@ -595,6 +601,7 @@ impl AppEventBatch {
             || !self.branch_publish_started_session_ids.is_empty()
             || !self.diff_preview_updates.is_empty()
             || !self.transcript_loads.is_empty()
+            || !self.reclaim_offers.is_empty()
             || !self.prompt_image_paste_updates.is_empty()
             || !self.published_branch_sync_updates.is_empty()
             || !self.review_request_merge_completions.is_empty()
@@ -734,6 +741,7 @@ impl AppEventBatch {
                     .insert(session_id);
             }
             AppEvent::PromptImagePasted { update } => self.prompt_image_paste_updates.push(update),
+            AppEvent::ReclaimOfferLoaded(id, offer) => self.reclaim_offers.push((id, offer)),
             AppEvent::RefreshSessions => self.should_reload_sessions = true,
             AppEvent::RefreshProjects => self.should_reload_projects = true,
             AppEvent::RefreshGitStatus => self.should_refresh_git_status = true,
@@ -756,9 +764,7 @@ impl AppEventBatch {
             AppEvent::SessionModelUpdated {
                 session_id,
                 session_agent,
-            } => {
-                self.session_model_updates.insert(session_id, session_agent);
-            }
+            } => self.collect_session_model_updated(session_id, session_agent),
             AppEvent::DiffPreviewLoaded {
                 path,
                 request_id,
@@ -841,6 +847,7 @@ impl AppEventBatch {
             | AppEvent::SessionSpeedModeUpdated { .. }
             | AppEvent::SessionRebaseReviewInvalidated { .. }
             | AppEvent::PromptImagePasted { .. }
+            | AppEvent::ReclaimOfferLoaded(..)
             | AppEvent::AtMentionDescriptionsLoaded { .. }
             | AppEvent::RefreshSessions
             | AppEvent::RefreshProjects
@@ -848,6 +855,16 @@ impl AppEventBatch {
             | AppEvent::SessionGeneratedTurnUpdated { .. }
             | AppEvent::SessionTurnStarted { .. } => unreachable!("event was already collected"),
         }
+    }
+
+    /// Collects the agent `session_id` now runs with; a later update in the
+    /// same batch wins.
+    fn collect_session_model_updated(
+        &mut self,
+        session_id: SessionId,
+        session_agent: crate::domain::agent::AgentSelection,
+    ) {
+        self.session_model_updates.insert(session_id, session_agent);
     }
 
     /// Collects a turn start for analytics and for the activity of the
@@ -1912,6 +1929,9 @@ impl App {
         }
         for load in std::mem::take(&mut event_batch.transcript_loads) {
             self.apply_trajectory_loaded(load);
+        }
+        for (session_id, offer) in std::mem::take(&mut event_batch.reclaim_offers) {
+            self.apply_reclaim_offer(&session_id, offer);
         }
         self.apply_live_usage_ops(std::mem::take(&mut event_batch.session_live_usage_ops))
             .await;

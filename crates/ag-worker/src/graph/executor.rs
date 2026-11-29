@@ -16,8 +16,8 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, RwLock, Semaphore, oneshot, watc
 use tokio::task::JoinSet;
 
 use super::{
-    GraphAdmission, GraphAdmissionGate, GraphDispatchRepository, GraphEnvLocation,
-    GraphEnvResolver, GraphExecutionRecord, GraphNodeRunner, GraphRunRequest,
+    GraphAdmission, GraphAdmissionGate, GraphClaimDemand, GraphDispatchRepository,
+    GraphEnvLocation, GraphEnvResolver, GraphExecutionRecord, GraphNodeRunner, GraphRunRequest,
 };
 use crate::scope::{RunContext, in_context};
 
@@ -167,6 +167,9 @@ impl GraphResources {
 /// A call drains currently reachable nodes; blocked gates remain persisted.
 pub struct GraphExecutor {
     capacity_wake: Arc<Notify>,
+    /// Nodes the Env resolver refused a new Env during the current scan,
+    /// such as for disk space; they hold no place in the writer queue.
+    env_refused: RefusedWriters,
     environment_wake: Arc<Notify>,
     repository: Arc<dyn GraphDispatchRepository>,
     /// Why each node the latest scans left unclaimed waits for a shared
@@ -239,6 +242,7 @@ impl GraphExecutor {
     ) -> Self {
         Self {
             capacity_wake: Arc::default(),
+            env_refused: Arc::default(),
             environment_wake: Arc::default(),
             repository,
             resource_waits: Arc::default(),
@@ -307,6 +311,7 @@ impl GraphExecutor {
             let mut reusable_capacity = None;
             let mut cut_short = false;
             self.refused_writers().clear();
+            Self::refused(&self.env_refused).clear();
             for node in &graph.nodes {
                 if self
                     .wave_limit
@@ -386,21 +391,26 @@ impl GraphExecutor {
     }
 
     fn refused_writers(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
-        self.writer_refused
+        Self::refused(&self.writer_refused)
+    }
+
+    fn refused(nodes: &RefusedWriters) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+        nodes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Drops the writer waits of nodes the pool did not refuse in this scan,
-    /// such as nodes a scan cut short never reached, and returns whether it
-    /// refused any.
+    /// Drops the resource waits of nodes neither the pool nor the Env
+    /// resolver refused in this scan, such as nodes a scan cut short never
+    /// reached, and returns whether the pool refused any.
     fn forget_unrefused_waits(&self) -> bool {
         let mut waits = self
             .resource_waits
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let refused = self.refused_writers();
-        waits.retain(|node_id, _| refused.contains(node_id));
+        let env_refused = Self::refused(&self.env_refused);
+        waits.retain(|node_id, _| refused.contains(node_id) || env_refused.contains(node_id));
 
         !refused.is_empty()
     }
@@ -477,13 +487,21 @@ impl GraphExecutor {
         Ok(Some(lease))
     }
 
-    /// Returns the writer gate an `ExclusiveWrite` node's claim asks; other
-    /// nodes take no writer slot.
-    fn writer_gate(&self, node: &GraphNode) -> Option<Arc<WriterGate>> {
+    /// Returns the gate an `ExclusiveWrite` node's claim asks: room for an
+    /// Env the claim would create, which `environments` decides, then a
+    /// writer slot. Other nodes take no writer slot and, since only a
+    /// writer owns an Env of its own, create no Env.
+    fn writer_gate(
+        &self,
+        node: &GraphNode,
+        environments: &Arc<dyn GraphEnvResolver>,
+    ) -> Option<Arc<WriterGate>> {
         (node.execution.workspace_access == GraphWorkspaceAccess::ExclusiveWrite).then(|| {
             Arc::new(WriterGate {
+                env_refused: Arc::clone(&self.env_refused),
+                environments: Arc::clone(environments),
                 lease: Mutex::new(None),
-                node_id: node.id.clone(),
+                node: node.clone(),
                 pool: Arc::clone(&self.resources.writers),
                 refused: Arc::clone(&self.writer_refused),
                 waits: Arc::clone(&self.resource_waits),
@@ -540,7 +558,7 @@ impl GraphExecutor {
             .as_ref()
             .and_then(|id| self.resources.budgets.get(id))
             .cloned();
-        let writer_gate = self.writer_gate(&node);
+        let writer_gate = self.writer_gate(&node, &environments);
         let repository = self.repository.clone();
         let runner = self.runner.clone();
         let unsettled = self.unsettled.clone();
@@ -866,11 +884,14 @@ impl GraphWriterPool {
     }
 }
 
-/// Asks the writer pool for a slot inside one writer's durable claim, and
-/// records why the node waits when the pool refuses.
+/// Asks the Env resolver for room for a new Env, then the writer pool for a
+/// slot, inside one writer's durable claim, and records why the node waits
+/// when either refuses.
 struct WriterGate {
+    env_refused: RefusedWriters,
+    environments: Arc<dyn GraphEnvResolver>,
     lease: Mutex<Option<GraphWriterLease>>,
-    node_id: String,
+    node: GraphNode,
     pool: Arc<GraphWriterPool>,
     refused: RefusedWriters,
     waits: ResourceWaits,
@@ -888,7 +909,20 @@ impl WriterGate {
 }
 
 impl GraphAdmissionGate for WriterGate {
-    fn admit(&self) -> bool {
+    fn admit(&self, demand: &GraphClaimDemand) -> bool {
+        // Room first: a node waiting for it must not hold a writer slot or
+        // a place in the writer queue.
+        if let Some(env) = &demand.new_env
+            && let Err(reason) = self.environments.admit_new_env(&self.node, env)
+        {
+            self.waits
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(self.node.id.clone(), reason);
+            GraphExecutor::refused(&self.env_refused).insert(self.node.id.clone());
+
+            return false;
+        }
         let acquired = self.pool.try_acquire(&self.wake);
         let mut waits = self
             .waits
@@ -896,7 +930,7 @@ impl GraphAdmissionGate for WriterGate {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match acquired {
             Ok(lease) => {
-                waits.remove(&self.node_id);
+                waits.remove(&self.node.id);
                 *self
                     .lease
                     .lock()
@@ -905,11 +939,11 @@ impl GraphAdmissionGate for WriterGate {
                 true
             }
             Err(wait) => {
-                waits.insert(self.node_id.clone(), wait);
+                waits.insert(self.node.id.clone(), wait);
                 self.refused
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(self.node_id.clone());
+                    .insert(self.node.id.clone());
 
                 false
             }

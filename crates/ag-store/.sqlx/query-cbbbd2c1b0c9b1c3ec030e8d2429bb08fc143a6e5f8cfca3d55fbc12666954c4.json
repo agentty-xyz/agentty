@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT MAX(task_worktree.size_bytes) AS \"largest: i64\",\n       COALESCE(SUM(task_worktree.state = 'creating'\n                    OR (task_worktree.state = 'ready' AND task_worktree.size_bytes IS NULL)),\n                0) AS \"unmeasured!: i64\"\nFROM task_worktree\nJOIN session ON session.id = task_worktree.session_id\nWHERE session.project_id = (SELECT project_id FROM session WHERE id = ?)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "largest: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "unmeasured!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "cbbbd2c1b0c9b1c3ec030e8d2429bb08fc143a6e5f8cfca3d55fbc12666954c4"
+}

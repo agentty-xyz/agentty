@@ -180,7 +180,9 @@ impl SqliteGraphRepository {
             return Ok(GraphAdmission::Blocked);
         }
         let worktree = Self::worktree_admission(&mut transaction, &graph, node).await?;
-        if !worktree.lets_claim_proceed() || gate.is_some_and(|gate| !gate.admit()) {
+        if !worktree.lets_claim_proceed()
+            || gate.is_some_and(|gate| !gate.admit(&worktree.claim_demand()))
+        {
             return Ok(GraphAdmission::Blocked);
         }
         let now = self.timestamp_source.now_timestamp_seconds();

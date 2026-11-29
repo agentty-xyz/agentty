@@ -64,8 +64,9 @@ pub(crate) use sync::{
     push_current_branch_to_remote_branch, ref_hash, remote_branch_exists, run_pre_commit_hook,
     stage_all, tracked_worktree_status, worktree_status,
 };
-pub use worktree::WorktreeLock;
+pub use worktree::{IgnoredClean, WorktreeLock};
 pub(crate) use worktree::{
-    branch_checked_out_elsewhere, create_worktree, detect_git_info, find_git_repo_root,
-    prune_worktrees, remove_worktree, unlock_worktree, worktree_lock,
+    branch_checked_out_elsewhere, clean_ignored, create_worktree, detect_git_info,
+    find_git_repo_root, prune_worktrees, remove_worktree, tracked_rule_ignored_directories,
+    unlock_worktree, worktree_lock,
 };

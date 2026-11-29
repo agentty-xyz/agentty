@@ -5,6 +5,7 @@ use ag_session::{
     EnvId, ExecutionGraph, GraphBlockedReason, GraphExecutionRef, GraphNode, TASK_WORKTREE_LIMIT,
     TaskWorktreeBase, TaskWorktreeId, session_branch,
 };
+use ag_worker::{GraphClaimDemand, GraphEnvDemand};
 use sqlx::SqliteConnection;
 
 use super::SqliteGraphRepository;
@@ -26,6 +27,9 @@ pub(super) enum WorktreeAdmission {
     Reserve {
         /// Branch the worktree starts from.
         base_ref: String,
+        /// What the project's other worktrees take, which a new one may
+        /// grow to.
+        space: GraphEnvDemand,
         /// The claiming node, the worktree's only creator.
         owner: TaskWorktreeOwner,
         /// Worktree to reserve.
@@ -48,6 +52,17 @@ pub(super) enum WorktreeAdmission {
 }
 
 impl WorktreeAdmission {
+    /// What the claim would take besides its execution: a new worktree when
+    /// it reserves one.
+    pub(super) fn claim_demand(&self) -> GraphClaimDemand {
+        GraphClaimDemand {
+            new_env: match self {
+                Self::Reserve { space, .. } => Some(*space),
+                _ => None,
+            },
+        }
+    }
+
     /// Whether a claim may go on; otherwise the node stays unclaimed and
     /// its progress says why.
     pub(super) fn lets_claim_proceed(&self) -> bool {
@@ -82,6 +97,7 @@ impl SqliteGraphRepository {
             base_ref,
             owner,
             worktree,
+            ..
         } = admission
         {
             SqliteTaskWorktreeRepository::insert_reserved(
@@ -175,6 +191,11 @@ impl SqliteGraphRepository {
 
         Ok(WorktreeAdmission::Reserve {
             base_ref,
+            space: SqliteTaskWorktreeRepository::project_space(
+                connection,
+                graph.session_id.as_str(),
+            )
+            .await?,
             owner,
             worktree: worktree.clone(),
         })
@@ -191,6 +212,13 @@ impl SqliteGraphRepository {
     ) -> Result<Option<TaskWorktreeRetirement>, DbError> {
         let mut dependents = Vec::new();
         let mut parked = false;
+        // A node whose own worktree is ready no longer starts from a base.
+        let created = SqliteTaskWorktreeRepository::list_in(connection, row.id.session_id.as_str())
+            .await?
+            .into_iter()
+            .filter(|kept| kept.state == TaskWorktreeState::Ready)
+            .map(|kept| kept.id)
+            .collect::<Vec<_>>();
         for graph in Self::session_graphs(connection, row.id.session_id.as_str()).await? {
             let progress = Self::progress_in(connection, &graph).await?;
             parked |= row.owner.as_ref().is_some_and(|owner| {
@@ -199,7 +227,7 @@ impl SqliteGraphRepository {
                         node.node_id == owner.node_id && node.executions.last() == execution
                     })
             });
-            dependents.extend(graph.worktree_dependents(&progress, &row.id));
+            dependents.extend(graph.worktree_dependents(&progress, &row.id, &created));
         }
 
         Ok(if !parked {

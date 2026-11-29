@@ -236,6 +236,7 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `s`                              | Resume paused graph dispatch                     |
 | `b`                              | Add provider calls to a spent budget             |
 | `x`                              | Confirm cancellation of the whole graph          |
+| `f`                              | List ignored worktree directories to free        |
 | `Enter`                          | Submit graph input                               |
 | `Ctrl+r`                         | Refresh and reconcile a rejected draft           |
 | `PageUp` / `PageDown` in input   | Scroll the editor notice                         |
@@ -246,6 +247,11 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 On a stopped standalone node, or on any standalone node once its session has merged or
 been canceled, `d` discards its worktree and branch instead, asking you to type
 `discard` first when it holds commits or uncommitted changes.
+
+`f` lists the ignored directories your committed `.gitignore` files name in the
+session's parked worktrees, with their sizes, and deletes them only once you type
+`reclaim`; see
+[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
 
 ## Review Comments in Diff Mode
 

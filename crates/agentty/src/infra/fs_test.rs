@@ -1,6 +1,8 @@
 //! `RealFsClient` filesystem operation and startup worktree cleanup scan
 //! tests.
 
+use std::os::unix::fs::PermissionsExt;
+
 use tempfile::tempdir;
 
 use super::RealFsClient;
@@ -285,4 +287,96 @@ async fn test_real_fs_client_exists_returns_true_for_directories() {
     // Assert
     assert!(directory_exists);
     assert!(!missing_path_exists);
+}
+
+#[tokio::test]
+async fn directory_size_counts_files_without_following_links_and_stops_at_its_bound() {
+    // Arrange: a tree with files, a link to a large file outside it, and a
+    // link at the top.
+    let directory = tempdir().expect("temp dir");
+    let tree = directory.path().join("tree");
+    std::fs::create_dir_all(tree.join("nested/deeper")).expect("tree");
+    std::fs::write(tree.join("a.txt"), "12345").expect("file");
+    std::fs::write(tree.join("nested/deeper/b.txt"), "123").expect("file");
+    let outside = directory.path().join("outside.bin");
+    std::fs::write(&outside, vec![0_u8; 4096]).expect("outside");
+    std::os::unix::fs::symlink(&outside, tree.join("nested/link")).expect("link");
+    std::os::unix::fs::symlink(&tree, directory.path().join("tree-link")).expect("link");
+    let client = RealFsClient;
+
+    // Act
+    let full = client
+        .directory_size(tree.clone(), 100)
+        .await
+        .expect("counted");
+    let bounded = client
+        .directory_size(tree.clone(), 1)
+        .await
+        .expect("counted");
+    let through_link = client
+        .directory_size(directory.path().join("tree-link"), 100)
+        .await
+        .expect("counted");
+    let missing = client.directory_size(tree.join("missing"), 100).await;
+
+    // Assert
+    assert_eq!(
+        full,
+        super::DirectorySize {
+            holds_repository: false,
+            bytes: 8,
+            is_lower_bound: false
+        }
+    );
+    assert!(bounded.is_lower_bound && bounded.bytes <= 8);
+    assert_eq!(through_link, super::DirectorySize::default());
+    assert!(missing.is_err());
+}
+
+#[tokio::test]
+async fn directory_size_marks_an_unreadable_directory_as_a_lower_bound() {
+    // Arrange
+    let directory = tempdir().expect("temp dir");
+    let locked = directory.path().join("locked");
+    std::fs::create_dir(&locked).expect("dir");
+    std::fs::write(locked.join("hidden.txt"), "hidden").expect("file");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("lock");
+
+    // Act
+    let size = RealFsClient
+        .directory_size(directory.path().to_path_buf(), 100)
+        .await
+        .expect("counted");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("unlock");
+
+    // Assert
+    assert!(size.is_lower_bound);
+}
+
+#[tokio::test]
+async fn directory_size_notices_a_bare_repository_anywhere_inside() {
+    // Arrange: `deps/mirror.git` has a bare repository's layout; `plain`
+    // has only some of its parts.
+    let directory = tempdir().expect("temp dir");
+    let mirror = directory.path().join("with/deps/mirror.git");
+    std::fs::create_dir_all(mirror.join("objects")).expect("objects");
+    std::fs::create_dir_all(mirror.join("refs")).expect("refs");
+    std::fs::write(mirror.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+    let plain = directory.path().join("plain");
+    std::fs::create_dir_all(plain.join("objects")).expect("objects");
+    std::fs::write(plain.join("HEAD"), "not a repository").expect("head");
+
+    // Act
+    let holding = RealFsClient
+        .directory_size(directory.path().join("with"), 100)
+        .await
+        .expect("counted");
+    let clear = RealFsClient
+        .directory_size(plain, 100)
+        .await
+        .expect("counted");
+
+    // Assert
+    assert!(holding.holds_repository);
+    assert!(!clear.holds_repository);
 }

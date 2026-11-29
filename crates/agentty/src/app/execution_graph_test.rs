@@ -191,7 +191,7 @@ async fn graph_handoffs_reject_stale_or_conflicting_claims_before_worker_deliver
 }
 
 #[test]
-fn graph_can_still_finish_only_while_it_runs_or_waits_with_budget_left() {
+fn graph_can_still_finish_only_while_it_runs_or_waits_with_budget_and_room_left() {
     // Arrange
     let gated = acceptance_gated_view().progress.expect("gated progress");
     let with_status = |status| {
@@ -200,10 +200,12 @@ fn graph_can_still_finish_only_while_it_runs_or_waits_with_budget_left() {
 
         progress
     };
-    let mut exhausted = gated.clone();
-    exhausted.nodes[1]
-        .blocked
-        .push(GraphBlockedReason::BudgetExhausted("calls".into()));
+    let waiting_for = |reason| {
+        let mut progress = gated.clone();
+        progress.nodes[1].blocked.push(reason);
+
+        progress
+    };
 
     // Act
     let finishable = [gated.clone(), with_status(ExecutionGraphStatus::Running)]
@@ -213,13 +215,22 @@ fn graph_can_still_finish_only_while_it_runs_or_waits_with_budget_left() {
         with_status(ExecutionGraphStatus::Failed),
         with_status(ExecutionGraphStatus::Completed),
         with_status(ExecutionGraphStatus::Cancelled),
-        exhausted,
+        waiting_for(GraphBlockedReason::BudgetExhausted("calls".into())),
+        waiting_for(GraphBlockedReason::WorktreeLimit {
+            limit: 10,
+            used: 10,
+        }),
+        waiting_for(GraphBlockedReason::DiskSpace {
+            free: 1,
+            needed: 2,
+            unmeasured: 0,
+        }),
     ]
     .map(|progress| can_still_finish(&progress));
 
     // Assert
     assert_eq!(finishable, [true; 2]);
-    assert_eq!(stuck, [false; 5]);
+    assert_eq!(stuck, [false; 7]);
 }
 
 #[tokio::test]
@@ -963,6 +974,10 @@ async fn session_envs_place_task_worktree_nodes_and_announce_each_creation() {
 
     // Act
     let placed = environments.locate("graph", &request.dispatch.node).await;
+    let room = environments.admit_new_env(
+        &request.dispatch.node,
+        &ag_worker::GraphEnvDemand::default(),
+    );
     let refused = environments.locate("graph", &foreign).await;
     let prepared = environments.prepare(&request.dispatch, &location).await;
     let missing = environments.prepare(&unreserved, &location).await;
@@ -972,6 +987,7 @@ async fn session_envs_place_task_worktree_nodes_and_announce_each_creation() {
 
     // Assert
     assert_eq!(placed, Ok(Some(location)));
+    assert_eq!(room, Ok(()), "the volume has room");
     assert!(refused.is_err());
     assert_eq!(prepared, Ok(()));
     assert_eq!(session_node, Ok(()));
@@ -1005,6 +1021,292 @@ async fn session_envs_place_task_worktree_nodes_and_announce_each_creation() {
 
 /// Filesystem and Git that create `worktree` from `main` at `base-commit`
 /// with nothing left over: its folder exists only once it was added.
+#[tokio::test]
+async fn session_envs_admit_a_new_worktree_only_above_the_disk_floor() {
+    // Arrange: the volume has 1 GiB free, below the default 20 GiB floor,
+    // until a sample fails; `ready` already has its folder.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let samples = Arc::new(AtomicUsize::new(0));
+    let sample_count = Arc::clone(&samples);
+    let mut fs_client = MockFsClient::new();
+    fs_client
+        .expect_is_dir()
+        .returning(|path| path.to_string_lossy().ends_with("ready"));
+    fs_client.expect_available_space().returning(move |_| {
+        let sample = sample_count.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            if sample == 0 {
+                Ok(1 << 30)
+            } else {
+                Err(crate::infra::fs::FsError::Io(std::io::Error::other(
+                    "unreadable volume",
+                )))
+            }
+        })
+    });
+    app.services.set_fs_client(Arc::new(fs_client));
+    let environments = SessionEnvs::resolver(
+        app.services.clone(),
+        (SessionId::from("sess"), PathBuf::from("workspace")),
+        GraphNodeLeases::default(),
+        Arc::new(Mutex::new(Status::Review)),
+        Arc::new(Mutex::new(SessionTranscript::ephemeral(Vec::new()))),
+    );
+    let mut node = run_request().dispatch.node;
+    node.env_id = EnvId::TaskWorktree(ag_session::TaskWorktreeId::for_node(
+        &"sess".into(),
+        "graph",
+        "first",
+    ));
+    let mut ready = node.clone();
+    ready.id = "ready".into();
+    ready.env_id = EnvId::TaskWorktree(ag_session::TaskWorktreeId {
+        session_id: "sess".into(),
+        worktree_id: "ready".into(),
+    });
+    let demand = ag_worker::GraphEnvDemand {
+        largest_sibling_bytes: 0,
+        unmeasured_siblings: 0,
+    };
+    let gib = 1_u64 << 30;
+
+    // Act
+    environments.locate("graph", &node).await.expect("located");
+    let short = environments.admit_new_env(&node, &demand);
+    let unsampled = environments.admit_new_env(&node, &demand);
+    environments.locate("graph", &node).await.expect("located");
+    let unreadable = environments.admit_new_env(&node, &demand);
+    environments.locate("graph", &ready).await.expect("located");
+    let existing = environments.admit_new_env(&ready, &demand);
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert_eq!(
+        short,
+        Err(GraphBlockedReason::DiskSpace {
+            free: gib,
+            needed: 20 * gib,
+            unmeasured: 0,
+        })
+    );
+    assert_eq!([unsampled, unreadable, existing], [Ok(()), Ok(()), Ok(())]);
+    assert_eq!(
+        samples.load(Ordering::SeqCst),
+        2,
+        "an existing folder needs no sample"
+    );
+}
+
+/// One-revision graph of `count` independent standalone writers of `sess`.
+fn standalone_wave(count: usize) -> ExecutionGraph {
+    let template = run_request().dispatch.node;
+    let nodes = (0..count)
+        .map(|index| {
+            let mut node = template.clone();
+            node.id = format!("writer-{index}");
+            node.env_id = EnvId::TaskWorktree(ag_session::TaskWorktreeId::for_node(
+                &"sess".into(),
+                "graph",
+                &node.id,
+            ));
+            node.definition.read_only = false;
+            node.execution.workspace_access = ag_session::GraphWorkspaceAccess::ExclusiveWrite;
+            node.execution.post_processing = ag_session::GraphPostProcessing::SessionWorkflow;
+            node.execution.shared_budget_id = None;
+            node.execution.context = GraphContext::TaskConversation {
+                task_id: format!("task-{}", node.id),
+            };
+            node.inputs.clear();
+            node.dependencies.clear();
+
+            node
+        })
+        .collect::<Vec<_>>();
+
+    ExecutionGraph { nodes, ..graph() }
+}
+
+/// Places `node` of `wave` and claims it through a [`RoomGate`], returning
+/// whether the claim admitted it.
+async fn claim_with_room(
+    app: &App,
+    environments: &Arc<dyn ag_worker::GraphEnvResolver>,
+    wave: &ExecutionGraph,
+    node: &ag_session::GraphNode,
+) -> bool {
+    let location = environments
+        .locate(&wave.id, node)
+        .await
+        .expect("located")
+        .expect("location");
+    let admission = app
+        .services
+        .db()
+        .graph_dispatch()
+        .claim_gated(
+            &wave.id,
+            wave.revision,
+            &node.id,
+            &uuid::Uuid::new_v4().to_string(),
+            &location,
+            Arc::new(RoomGate {
+                environments: Arc::clone(environments),
+                node: node.clone(),
+            }),
+        )
+        .await
+        .expect("claim");
+
+    matches!(admission, ag_worker::GraphAdmission::Claimed(_))
+}
+
+/// Gate that asks the resolver about room for a new Env, as the executor's
+/// writer gate does first.
+struct RoomGate {
+    environments: Arc<dyn ag_worker::GraphEnvResolver>,
+    node: ag_session::GraphNode,
+}
+
+impl ag_worker::GraphAdmissionGate for RoomGate {
+    fn admit(&self, demand: &ag_worker::GraphClaimDemand) -> bool {
+        demand
+            .new_env
+            .as_ref()
+            .is_none_or(|env| self.environments.admit_new_env(&self.node, env).is_ok())
+    }
+}
+
+#[tokio::test]
+async fn ten_standalone_writers_ready_together_are_not_all_admitted_on_one_reading() {
+    // Arrange: 21 GiB free, none of the project's worktrees measured yet.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let mut fs_client = MockFsClient::new();
+    fs_client.expect_is_dir().returning(|_| false);
+    fs_client
+        .expect_available_space()
+        .returning(|_| Box::pin(async { Ok(21 << 30) }));
+    app.services.set_fs_client(Arc::new(fs_client));
+    let wave = standalone_wave(10);
+    app.services
+        .db()
+        .graphs()
+        .save_graph(&wave, None)
+        .await
+        .expect("graph");
+    let environments = SessionEnvs::resolver(
+        app.services.clone(),
+        (SessionId::from("sess"), PathBuf::from("workspace")),
+        GraphNodeLeases::default(),
+        Arc::new(Mutex::new(Status::Review)),
+        Arc::new(Mutex::new(SessionTranscript::ephemeral(Vec::new()))),
+    );
+
+    // Act: each claim reads the free space once, as a wave does.
+    let mut admitted = 0;
+    for node in &wave.nodes {
+        admitted += usize::from(claim_with_room(&app, &environments, &wave, node).await);
+    }
+
+    // Assert
+    assert_eq!(admitted, 1, "the rest wait until the first is measured");
+}
+
+#[tokio::test]
+async fn unmeasured_worktrees_refuse_a_node_only_until_they_are_measured() {
+    // Arrange: a restart left three ready worktrees of the project
+    // unmeasured, each taking 1 GiB; the volume has 60 GiB free.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let records = app.services.db().task_worktrees();
+    for index in 0..3 {
+        let worktree = ag_session::TaskWorktreeId::for_node(
+            &"sess".into(),
+            "earlier",
+            &format!("kept-{index}"),
+        );
+        records
+            .reserve_task_worktree(
+                &worktree,
+                &crate::infra::db::TaskWorktreeOwner {
+                    graph_id: "earlier".into(),
+                    node_id: format!("kept-{index}"),
+                },
+                "main",
+            )
+            .await
+            .expect("reservation");
+        records
+            .fix_task_worktree_base(&worktree, "base")
+            .await
+            .expect("base");
+        records
+            .mark_task_worktree_ready(&worktree)
+            .await
+            .expect("ready");
+    }
+    let mut fs_client = MockFsClient::new();
+    fs_client.expect_is_dir().returning(|_| false);
+    fs_client
+        .expect_available_space()
+        .returning(|_| Box::pin(async { Ok(60 << 30) }));
+    fs_client.expect_directory_size().returning(|path, _| {
+        let is_worktree = !path.to_string_lossy().contains("harness");
+        Box::pin(async move {
+            Ok(crate::infra::fs::DirectorySize {
+                holds_repository: false,
+                bytes: if is_worktree { 1 << 30 } else { 0 },
+                is_lower_bound: false,
+            })
+        })
+    });
+    app.services.set_fs_client(Arc::new(fs_client));
+    let environments = SessionEnvs::resolver(
+        app.services.clone(),
+        (SessionId::from("sess"), PathBuf::from("workspace")),
+        GraphNodeLeases::default(),
+        Arc::new(Mutex::new(Status::Review)),
+        Arc::new(Mutex::new(SessionTranscript::ephemeral(Vec::new()))),
+    );
+    let wave = standalone_wave(1);
+    app.services
+        .db()
+        .graphs()
+        .save_graph(&wave, None)
+        .await
+        .expect("graph");
+    let node = &wave.nodes[0];
+
+    // Act: the first claim counts 20 GiB for each unmeasured worktree and
+    // asks for them to be measured; the rescan's claim then reads sizes.
+    environments.locate(&wave.id, node).await.expect("located");
+    let reason = environments.admit_new_env(
+        node,
+        &ag_worker::GraphEnvDemand {
+            largest_sibling_bytes: 0,
+            unmeasured_siblings: 3,
+        },
+    );
+    let first = claim_with_room(&app, &environments, &wave, node).await;
+    app.services.wait_for_cleanup_tasks(None).await;
+    let space = SessionManager::task_worktree_usage(&app.services, "sess").await;
+    let rescan = claim_with_room(&app, &environments, &wave, node).await;
+
+    // Assert
+    assert_eq!(
+        reason,
+        Err(GraphBlockedReason::DiskSpace {
+            free: 60 << 30,
+            needed: 80 << 30,
+            unmeasured: 3,
+        })
+    );
+    assert!(!first, "refused while three worktrees are unmeasured");
+    assert_eq!(space.total().map(|total| total.bytes), Some(3 << 30));
+    assert!(rescan, "admitted once they are measured");
+}
+
 fn creating_task_worktree(worktree: &ag_session::TaskWorktreeId) -> (MockFsClient, MockGitClient) {
     let created = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut fs_client = MockFsClient::new();
@@ -1013,6 +1315,9 @@ fn creating_task_worktree(worktree: &ag_session::TaskWorktreeId) -> (MockFsClien
         .expect_is_dir()
         .returning(move |_| is_created.load(std::sync::atomic::Ordering::SeqCst));
     fs_client.expect_is_symlink().returning(|_| false);
+    fs_client
+        .expect_available_space()
+        .returning(|_| Box::pin(async { Ok(u64::MAX) }));
     let mut git_client = MockGitClient::new();
     git_client
         .expect_main_repo_root()
@@ -1150,6 +1455,7 @@ pub(in crate::app) async fn seed_session_in(
 /// empty chat.
 fn driver_session() -> GraphDriverSession {
     GraphDriverSession {
+        disk_rescan: crate::app::session::DISK_WAIT_RESCAN,
         environments: SessionWorktreeEnvs::resolver(
             SessionId::from("sess"),
             PathBuf::from("workspace"),
@@ -1447,9 +1753,12 @@ async fn graphs_with_standalone_nodes_reconcile_their_sessions_worktrees() {
         "first",
     ));
 
-    // Act: the session keeps no worktree, so nothing is removed.
+    // Act: the session keeps no worktree, so nothing is removed or
+    // measured.
     app.services.reconcile_graph_worktrees(&graph());
     app.services.reconcile_graph_worktrees(&standalone);
+    app.services.tidy_graph_space(&graph());
+    app.services.tidy_graph_space(&standalone);
     app.services.wait_for_cleanup_tasks(None).await;
 
     // Assert

@@ -6,8 +6,9 @@ mod utility;
 
 pub use executor::{GraphExecutor, GraphResources, GraphWriterUse};
 pub use model::{
-    GraphAdmission, GraphAdmissionGate, GraphDispatch, GraphDispatchRepository, GraphEnvLocation,
-    GraphEnvResolver, GraphExecutionRecord, GraphInputValue, GraphNodeRunner, GraphRunRequest,
+    GraphAdmission, GraphAdmissionGate, GraphClaimDemand, GraphDispatch, GraphDispatchRepository,
+    GraphEnvDemand, GraphEnvLocation, GraphEnvResolver, GraphExecutionRecord, GraphInputValue,
+    GraphNodeRunner, GraphRunRequest,
 };
 pub use utility::GraphUtilityRunner;
 

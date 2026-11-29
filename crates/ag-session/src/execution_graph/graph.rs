@@ -162,13 +162,16 @@ impl ExecutionGraph {
     /// Returns the nodes of this graph, whose live state is `progress`,
     /// that are still to run and need task worktree `worktree`: those that
     /// will work in it, and top-level nodes of other worktrees that will
-    /// start from its branch. A node is still to run while it is pending,
-    /// including one with a retry recorded, or waits for answers. Nodes of a
-    /// canceled or completed graph never run again, so they need nothing.
+    /// start from its branch while their own worktree is not in `kept`, the
+    /// session's ready worktrees, since one that exists no longer needs its
+    /// base. A node is still to run while it is pending, including one
+    /// with a retry recorded, or waits for answers. Nodes of a canceled or
+    /// completed graph never run again, so they need nothing.
     pub fn worktree_dependents(
         &self,
         progress: &super::ExecutionGraphProgress,
         worktree: &TaskWorktreeId,
+        kept: &[TaskWorktreeId],
     ) -> Vec<String> {
         if matches!(
             progress.status,
@@ -191,7 +194,7 @@ impl ExecutionGraph {
                         )
                 });
                 let starts_from_it = || match &node.env_id {
-                    EnvId::TaskWorktree(own) if node.parent_id.is_none() => {
+                    EnvId::TaskWorktree(own) if node.parent_id.is_none() && !kept.contains(own) => {
                         self.task_worktree_base(own) == base
                     }
                     _ => false,

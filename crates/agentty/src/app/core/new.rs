@@ -147,7 +147,6 @@ impl App {
             .await?;
         let settings =
             Self::load_settings(&repositories, &services, startup.active_project_id).await;
-        services.set_graph_writer_limit(settings.graph_writer_limit);
         let (sessions, review_cache, recoverable, review_watch) =
             Self::load_startup_sessions_and_reviews(&services, &clients, &startup).await?;
         let projects = crate::app::project::ProjectManager::new(
@@ -356,19 +355,25 @@ impl App {
         Ok(session_ids)
     }
 
-    /// Loads active-project settings from the feature-scoped dependencies.
+    /// Loads active-project settings from the feature-scoped dependencies
+    /// and applies the graph resource limits they name, then asks for the
+    /// worktrees a restart left unmeasured to be measured.
     async fn load_settings(
         repositories: &AppRepositories,
         services: &AppServices,
         project_id: i64,
     ) -> SettingsManager {
-        SettingsManager::from_repositories(
+        let settings = SettingsManager::from_repositories(
             repositories.clone(),
             services.available_agent_kinds(),
             services.harness_model_options(),
             project_id,
         )
-        .await
+        .await;
+        services.set_graph_resource_limits(settings.graph_writer_limit, settings.disk_space_floor);
+        SessionManager::queue_unmeasured_measurements(services, None).await;
+
+        settings
     }
 
     /// Loads persisted focused reviews for one project into the render cache.

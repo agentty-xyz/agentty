@@ -484,63 +484,38 @@ async fn canceled_session_finishes_task_worktree_removal_when_resources_are_gone
         "project repository",
         "repository unknown",
         "worktree locked",
+        "unlock fails",
+        "foreign lock",
         "lock unreadable",
     ] {
         // Arrange: the directory is already gone and the branch deletion
         // fails; only a branch that still resolves, a Git worktree record
-        // that cannot be pruned, or an unknown repository keeps the record.
-        // The project names the repository when the task directory cannot.
+        // that cannot be pruned or unlocked, a lock on a ready worktree's
+        // record, which someone else placed, or an unknown repository keeps
+        // the record. A worktree still being created holds only Agentty's
+        // own lock. The project names the repository when the task
+        // directory cannot.
         let session = test_session("", Status::Canceled, None, "");
         let (repositories, _pool) = database_with_session_and_pool(&session).await;
         reserve_task_worktree(&repositories).await;
+        if case == "foreign lock" {
+            let id = TaskWorktreeId {
+                session_id: "session-id".into(),
+                worktree_id: "writer-a1".to_string(),
+            };
+            let records = repositories.task_worktrees();
+            records
+                .fix_task_worktree_base(&id, "base")
+                .await
+                .expect("base");
+            records.mark_task_worktree_ready(&id).await.expect("ready");
+        }
         let mut filesystem = MockFsClient::new();
         filesystem.expect_is_dir().return_const(false);
         filesystem.expect_remove_dir_all().returning(|_| {
             Box::pin(async { Err(FsError::Io(std::io::ErrorKind::NotFound.into())) })
         });
-        let mut git = MockGitClient::new();
-        git.expect_find_git_repo_root().returning(move |_| {
-            Box::pin(async move { (case == "project repository").then(|| PathBuf::from("/repo")) })
-        });
-        git.expect_main_repo_root().returning(move |_| {
-            Box::pin(async move {
-                if matches!(case, "project repository" | "repository unknown") {
-                    return Err(GitError::OutputParse("not a repository".to_string()));
-                }
-
-                Ok(PathBuf::from("/repo"))
-            })
-        });
-        git.expect_worktree_lock().returning(move |_, _| {
-            Box::pin(async move {
-                match case {
-                    "worktree locked" => Ok(ag_git::WorktreeLock::Locked("kept".to_string())),
-                    "lock unreadable" => Err(GitError::OutputParse("no listing".to_string())),
-                    _ => Ok(ag_git::WorktreeLock::Unlocked),
-                }
-            })
-        });
-        git.expect_prune_worktrees().returning(move |_| {
-            Box::pin(async move {
-                if case == "prune fails" {
-                    return Err(GitError::OutputParse("worktree locked".to_string()));
-                }
-
-                Ok(())
-            })
-        });
-        git.expect_delete_branch().returning(|_, _| {
-            Box::pin(async { Err(GitError::OutputParse("branch not found".to_string())) })
-        });
-        git.expect_ref_hash().returning(move |_, _| {
-            Box::pin(async move {
-                if case == "branch remains" {
-                    return Ok("abc123".to_string());
-                }
-
-                Err(GitError::OutputParse("unknown revision".to_string()))
-            })
-        });
+        let git = gone_resources_git(case);
         let services = test_services_with_fs_client(
             &repositories,
             Arc::new(RealClock),
@@ -561,7 +536,10 @@ async fn canceled_session_finishes_task_worktree_removal_when_resources_are_gone
         services.wait_for_cleanup_tasks(None).await;
 
         // Assert
-        let expected_states = if matches!(case, "already removed" | "project repository") {
+        let expected_states = if matches!(
+            case,
+            "already removed" | "project repository" | "worktree locked"
+        ) {
             Vec::new()
         } else {
             vec![db::TaskWorktreeState::Removing]
@@ -572,6 +550,68 @@ async fn canceled_session_finishes_task_worktree_removal_when_resources_are_gone
             "{case}"
         );
     }
+}
+
+/// Git for [`canceled_session_finishes_task_worktree_removal_when_resources_are_gone`]
+/// in `case`: the branch deletion fails, and the case decides what else
+/// does.
+fn gone_resources_git(case: &'static str) -> MockGitClient {
+    let mut git = MockGitClient::new();
+    git.expect_find_git_repo_root().returning(move |_| {
+        Box::pin(async move { (case == "project repository").then(|| PathBuf::from("/repo")) })
+    });
+    git.expect_main_repo_root().returning(move |_| {
+        Box::pin(async move {
+            if matches!(case, "project repository" | "repository unknown") {
+                return Err(GitError::OutputParse("not a repository".to_string()));
+            }
+
+            Ok(PathBuf::from("/repo"))
+        })
+    });
+    git.expect_worktree_lock().returning(move |_, _| {
+        Box::pin(async move {
+            match case {
+                "worktree locked" | "unlock fails" | "foreign lock" => {
+                    Ok(ag_git::WorktreeLock::Locked("kept".to_string()))
+                }
+                "lock unreadable" => Err(GitError::OutputParse("no listing".to_string())),
+                _ => Ok(ag_git::WorktreeLock::Unlocked),
+            }
+        })
+    });
+    git.expect_unlock_worktree().returning(move |_, _| {
+        Box::pin(async move {
+            if case == "unlock fails" {
+                return Err(GitError::OutputParse("still locked".to_string()));
+            }
+
+            Ok(())
+        })
+    });
+    git.expect_prune_worktrees().returning(move |_| {
+        Box::pin(async move {
+            if case == "prune fails" {
+                return Err(GitError::OutputParse("worktree locked".to_string()));
+            }
+
+            Ok(())
+        })
+    });
+    git.expect_delete_branch().returning(|_, _| {
+        Box::pin(async { Err(GitError::OutputParse("branch not found".to_string())) })
+    });
+    git.expect_ref_hash().returning(move |_, _| {
+        Box::pin(async move {
+            if case == "branch remains" {
+                return Ok("abc123".to_string());
+            }
+
+            Err(GitError::OutputParse("unknown revision".to_string()))
+        })
+    });
+
+    git
 }
 
 /// Directory of the task worktree [`reserve_task_worktree`] records, under

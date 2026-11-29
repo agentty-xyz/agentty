@@ -12,6 +12,7 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
+use crate::domain::graph_resource::{MeasuredSize, ReclaimOffer};
 use crate::presentation::execution_graph::{
     FOCUSED_REVIEW_NOTE, GraphEditKind, GraphEditor, GraphView, PROPOSAL_REPLY_HINT,
     QUESTION_REPLY_HINT, UNAVAILABLE_STATUS_LABEL, blocked_reason_labels,
@@ -36,10 +37,19 @@ pub(crate) fn render(
     let panes = Layout::vertical([
         Constraint::Length(3),
         Constraint::Min(0),
-        Constraint::Length(if view.editor.is_some() {
-            if view.notice.is_empty() { 9 } else { 13 }
-        } else {
-            7
+        Constraint::Length(match &view.editor {
+            // The label, the input, and the whole listing in its pane.
+            Some(editor) if editor.kind == GraphEditKind::ReclaimSpace => {
+                let listing = view
+                    .reclaim_offer
+                    .as_ref()
+                    .map_or(0, |offer| offer.listing().lines().count());
+
+                u16::try_from(listing + 9).unwrap_or(u16::MAX)
+            }
+            Some(_) if view.notice.is_empty() => 9,
+            Some(_) => 13,
+            None => 7,
         }),
     ])
     .split(area);
@@ -254,6 +264,17 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
                 .as_ref()
                 .map_or_default(|kept| kept.id.branch())
         ),
+        GraphEditKind::ReclaimSpace => {
+            let summary = view
+                .reclaim_offer
+                .as_ref()
+                .map_or_default(ReclaimOffer::summary);
+            if view.notice.is_empty() {
+                summary
+            } else {
+                format!("{}\n{summary}", view.notice)
+            }
+        }
         GraphEditKind::ExtendBudget => format!(
             "Type how many provider calls to add to budget {}, then Enter (recorded; Esc cancels)",
             view.exhausted_budget().unwrap_or_default()
@@ -262,6 +283,11 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
             .withdrawal_preview()
             .map_or_default(|preview| preview.prompt()),
     };
+    if editor.kind == GraphEditKind::ReclaimSpace {
+        render_reclaim_confirmation(frame, area, view, editor, &label);
+
+        return;
+    }
     let editor_areas = Layout::vertical([
         Constraint::Length(3),
         Constraint::Min(3),
@@ -288,6 +314,41 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
             editor_areas[2],
         );
     }
+}
+
+/// Draws the confirmation of freeing worktree space: `label` with what it
+/// deletes, the input, and the whole listing in a pane sized to it, never
+/// scrolled. It records whether the listing fit, since only a listing that
+/// was on screen may be confirmed.
+fn render_reclaim_confirmation(
+    frame: &mut Frame,
+    area: Rect,
+    view: &GraphView,
+    editor: &GraphEditor,
+    label: &str,
+) {
+    let listing = view
+        .reclaim_offer
+        .as_ref()
+        .map_or_default(ReclaimOffer::listing);
+    let listing_rows = u16::try_from(listing.lines().count()).unwrap_or(u16::MAX);
+    let areas = Layout::vertical([
+        Constraint::Length(4),
+        Constraint::Length(3),
+        Constraint::Length(listing_rows.saturating_add(2)),
+    ])
+    .split(area);
+    frame.render_widget(Paragraph::new(label).wrap(Wrap { trim: false }), areas[0]);
+    ChatInput::new("Graph input", editor.input.text(), editor.input.cursor)
+        .footer("Enter send | Esc keep them")
+        .render(frame, areas[1]);
+    let pane = block("Deleted on confirmation");
+    let fits = pane.inner(areas[2]).height >= listing_rows
+        && listing
+            .lines()
+            .all(|line| line.width() <= usize::from(pane.inner(areas[2]).width));
+    view.reclaim_shown.set(fits);
+    frame.render_widget(Paragraph::new(listing).block(pane), areas[2]);
 }
 
 fn block(title: &str) -> Block<'_> {
@@ -379,6 +440,9 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
     if view.can_cancel() {
         actions.push("x cancel graph");
     }
+    if view.can_offer_reclaim() {
+        actions.push("f free disk space");
+    }
 
     actions
 }
@@ -403,6 +467,16 @@ fn details(view: &GraphView) -> String {
     );
     if let Some(parent) = &node.parent_id {
         let _ = writeln!(text, "Parent: {parent} (shares its workspace)");
+    }
+    if let EnvId::TaskWorktree(worktree) = &node.env_id {
+        let _ = writeln!(
+            text,
+            "Worktree: {} ({})",
+            worktree.branch(),
+            view.task_worktrees
+                .size_of(worktree)
+                .map_or_else(|| "not measured yet".to_string(), MeasuredSize::label)
+        );
     }
     if let Some(progress) = ChildrenProgress::of(&graph.nodes, view.progress.as_ref(), &node.id) {
         let children = graph

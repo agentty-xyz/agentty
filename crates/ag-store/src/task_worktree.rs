@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use ag_session::{EnvId, GraphExecutionRef, TASK_WORKTREE_LIMIT, TaskWorktreeId};
+use ag_worker::GraphEnvDemand;
 use async_trait::async_trait;
 use sqlx::{SqliteConnection, SqlitePool};
 
@@ -53,10 +54,33 @@ pub struct TaskWorktreeRow {
     /// Graph node that reserved the worktree; `None` only for records older
     /// than graph owners.
     pub owner: Option<TaskWorktreeOwner>,
+    /// What the host last measured the worktree to take, or `None` before
+    /// it measured a ready worktree.
+    pub size: Option<TaskWorktreeSize>,
     /// Creation or removal progress.
     pub state: TaskWorktreeState,
     /// Last state change in Unix seconds.
     pub updated_at: i64,
+}
+
+/// What a task worktree takes on disk, as the host measured it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TaskWorktreeSize {
+    /// Bytes counted.
+    pub bytes: u64,
+    /// Whether the host stopped counting early, so the worktree takes at
+    /// least `bytes`.
+    pub is_lower_bound: bool,
+}
+
+impl TaskWorktreeSize {
+    /// Reads the size columns; a size the schema forbids reads as none.
+    fn from_columns(bytes: Option<i64>, is_lower_bound: bool) -> Option<Self> {
+        Some(Self {
+            bytes: u64::try_from(bytes?).ok()?,
+            is_lower_bound,
+        })
+    }
 }
 
 /// Outcome of reserving a task worktree.
@@ -196,6 +220,30 @@ pub trait TaskWorktreeRepository: Send + Sync {
 
     /// Lists one session's task worktrees in reservation order.
     async fn list_task_worktrees(&self, session_id: &str) -> Result<Vec<TaskWorktreeRow>, DbError>;
+
+    /// Lists the sessions that keep a ready task worktree not measured yet,
+    /// in identifier order: of the project of `session_id` when given, of
+    /// every project otherwise.
+    ///
+    /// # Errors
+    /// Fails when the records cannot be read.
+    async fn list_unmeasured_task_worktree_sessions(
+        &self,
+        session_id: Option<String>,
+    ) -> Result<Vec<String>, DbError>;
+
+    /// Records `size` as what a ready worktree takes. Returns `false` when
+    /// the record is missing or not ready, such as one a removal began
+    /// while the host measured it.
+    ///
+    /// # Errors
+    /// Fails when the size does not fit the schema or the record cannot be
+    /// written.
+    async fn record_task_worktree_size(
+        &self,
+        id: &TaskWorktreeId,
+        size: TaskWorktreeSize,
+    ) -> Result<bool, DbError>;
 }
 
 /// `SQLite` implementation of [`TaskWorktreeRepository`].
@@ -282,6 +330,8 @@ SELECT session_id AS "session_id!: String",
        node_id,
        base_ref,
        base_commit,
+       size_bytes,
+       is_size_lower_bound AS "is_size_lower_bound: bool",
        state AS "state: TaskWorktreeState",
        created_at,
        updated_at
@@ -299,6 +349,7 @@ WHERE session_id = ? AND id = ?
                 (row.session_id, row.id),
                 (row.graph_id, row.node_id),
                 (row.base_ref, row.base_commit),
+                TaskWorktreeSize::from_columns(row.size_bytes, row.is_size_lower_bound),
                 row.state,
                 (row.created_at, row.updated_at),
             )
@@ -319,6 +370,8 @@ SELECT session_id AS "session_id!: String",
        node_id,
        base_ref,
        base_commit,
+       size_bytes,
+       is_size_lower_bound AS "is_size_lower_bound: bool",
        state AS "state: TaskWorktreeState",
        created_at,
        updated_at
@@ -338,6 +391,7 @@ ORDER BY created_at, id
                     (row.session_id, row.id),
                     (row.graph_id, row.node_id),
                     (row.base_ref, row.base_commit),
+                    TaskWorktreeSize::from_columns(row.size_bytes, row.is_size_lower_bound),
                     row.state,
                     (row.created_at, row.updated_at),
                 )
@@ -351,6 +405,7 @@ ORDER BY created_at, id
         (session_id, worktree_id): (String, String),
         (graph_id, node_id): (Option<String>, Option<String>),
         (base_ref, base_commit): (Option<String>, Option<String>),
+        size: Option<TaskWorktreeSize>,
         state: TaskWorktreeState,
         (created_at, updated_at): (i64, i64),
     ) -> TaskWorktreeRow {
@@ -365,9 +420,41 @@ ORDER BY created_at, id
             owner: graph_id
                 .zip(node_id)
                 .map(|(graph_id, node_id)| TaskWorktreeOwner { graph_id, node_id }),
+            size,
             state,
             updated_at,
         }
+    }
+
+    /// Returns what the task worktrees of the project of `session_id`
+    /// take, across its sessions, inside the caller's transaction: the
+    /// bytes of the largest measured one, or zero when none was measured,
+    /// and how many are being created or ready but not measured yet.
+    pub(crate) async fn project_space(
+        connection: &mut SqliteConnection,
+        session_id: &str,
+    ) -> Result<GraphEnvDemand, DbError> {
+        let space = sqlx::query!(
+            r#"
+SELECT MAX(task_worktree.size_bytes) AS "largest: i64",
+       COALESCE(SUM(task_worktree.state = 'creating'
+                    OR (task_worktree.state = 'ready' AND task_worktree.size_bytes IS NULL)),
+                0) AS "unmeasured!: i64"
+FROM task_worktree
+JOIN session ON session.id = task_worktree.session_id
+WHERE session.project_id = (SELECT project_id FROM session WHERE id = ?)
+"#,
+            session_id
+        )
+        .fetch_one(connection)
+        .await?;
+
+        Ok(GraphEnvDemand {
+            largest_sibling_bytes: space
+                .largest
+                .map_or(0, |bytes| u64::try_from(bytes).unwrap_or_default()),
+            unmeasured_siblings: usize::try_from(space.unmeasured).unwrap_or_default(),
+        })
     }
 }
 
@@ -577,6 +664,53 @@ WHERE session_id = ? AND id = ?
         let mut connection = self.pool.acquire().await?;
 
         Self::list_in(&mut connection, session_id).await
+    }
+
+    async fn list_unmeasured_task_worktree_sessions(
+        &self,
+        session_id: Option<String>,
+    ) -> Result<Vec<String>, DbError> {
+        Ok(sqlx::query_scalar!(
+            r#"
+SELECT DISTINCT task_worktree.session_id AS "session_id!: String"
+FROM task_worktree
+JOIN session ON session.id = task_worktree.session_id
+WHERE task_worktree.state = 'ready'
+  AND task_worktree.size_bytes IS NULL
+  AND (?1 IS NULL OR session.project_id = (SELECT project_id FROM session WHERE id = ?1))
+ORDER BY task_worktree.session_id
+"#,
+            session_id
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    async fn record_task_worktree_size(
+        &self,
+        id: &TaskWorktreeId,
+        size: TaskWorktreeSize,
+    ) -> Result<bool, DbError> {
+        let session_id = id.session_id.as_str();
+        let bytes = i64::try_from(size.bytes).map_err(|_| DbError::InvalidData {
+            entity: "task worktree",
+            reason: "size is out of range".to_string(),
+        })?;
+        let result = sqlx::query!(
+            r"
+UPDATE task_worktree
+SET size_bytes = ?, is_size_lower_bound = ?
+WHERE session_id = ? AND id = ? AND state = 'ready'
+",
+            bytes,
+            size.is_lower_bound,
+            session_id,
+            id.worktree_id
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(result.rows_affected() > 0)
     }
 }
 

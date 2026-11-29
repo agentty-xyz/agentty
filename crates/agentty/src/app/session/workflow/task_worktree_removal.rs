@@ -665,6 +665,7 @@ impl SessionManager {
             });
         }
         records.delete_task_worktree(id).await?;
+        Self::remove_worktree_attempt_directories(services, id).await;
 
         Ok(TaskWorktreeRemoval::Removed)
     }
@@ -793,7 +794,7 @@ impl SessionManager {
     /// Waits up to `settle` for both Env gates of worktree `id`, which only
     /// a turn still running or settling there can hold, and holds them
     /// while removal runs.
-    async fn settled_environment(
+    pub(super) async fn settled_environment(
         services: &AppServices,
         id: &TaskWorktreeId,
         settle: Duration,
@@ -956,7 +957,7 @@ fn retirement_refusal(retirement: TaskWorktreeRetirement) -> Option<TaskWorktree
 
 /// Places task worktree `id` under `base`, refusing an identifier Agentty
 /// never generates, so no derived name can leave the worktree base.
-fn checked_resources(
+pub(super) fn checked_resources(
     base: &Path,
     id: &TaskWorktreeId,
 ) -> Result<TaskWorktreeResources, SessionError> {
@@ -1030,4 +1031,4 @@ fn removal_reason(
 
 #[cfg(test)]
 #[path = "task_worktree_removal_test.rs"]
-mod tests;
+pub(super) mod tests;

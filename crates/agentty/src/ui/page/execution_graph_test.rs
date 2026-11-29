@@ -709,3 +709,104 @@ fn standalone_owners_say_what_canceling_and_discarding_drop() {
     assert!(graph_cancel.contains("The worktrees of its running standalone nodes go"));
     assert!(!shared_cancel.contains("standalone"));
 }
+
+#[test]
+fn the_confirmation_shows_every_directory_it_deletes_across_worktrees() {
+    // Arrange: two worktrees, then one with more directories than fit.
+    let mut two = reclaim_view(&[("api", &[2, 1]), ("ui", &[3])]);
+    let mut many = reclaim_view(&[("api", &[1; 12])]);
+    let many_offer = many.reclaim_offer.take().expect("offer");
+    many.reclaim_offer =
+        Some(many_offer.fit(crate::presentation::execution_graph::GraphView::RECLAIM_LISTING_ROWS));
+
+    // Act
+    let shown = render_text_at(&two, 200, 40);
+    let two_fits = two.reclaim_shown.get();
+    let crowded = render_text_at(&many, 200, 40);
+    render_text_at(&two, 200, 12);
+    let cramped_fits = two.reclaim_shown.get();
+    two.notice_scroll = 3;
+    let scrolled = render_text_at(&two, 200, 40);
+
+    // Assert
+    assert!(actions(&two).contains(&"f free disk space"));
+    assert!(!actions(&graph_view()).contains(&"f free disk space"));
+    for expected in [
+        "delete the 3 directories in 2 worktrees listed below (6 MiB)",
+        "They cannot be recovered",
+        "  target-0/ 2 MiB",
+        "  target-1/ 1 MiB",
+        "  target-0/ 3 MiB",
+        "Total: 6 MiB",
+    ] {
+        assert!(shown.contains(expected), "the listing shows everything");
+        assert!(
+            scrolled.contains(expected),
+            "scrolling changes nothing shown"
+        );
+    }
+    assert!(two_fits);
+    assert!(!cramped_fits, "a listing cut off cannot be confirmed");
+    assert!(crowded.contains("5 more not included; reclaim again for more"));
+    assert!(crowded.contains("delete the 7 directories in 1 worktree"));
+}
+
+/// A graph view confirming the freeing of `worktrees`, each named with the
+/// sizes in MiB of its directories `target-0/`, `target-1/`, and so on.
+fn reclaim_view(worktrees: &[(&str, &[u64])]) -> crate::presentation::execution_graph::GraphView {
+    let mut view = parked_owner_view(false);
+    view.task_worktrees.worktrees =
+        vec![(view.kept_worktree.as_ref().expect("kept").id.clone(), None)];
+    view.reclaim_offer = Some(crate::domain::graph_resource::ReclaimOffer {
+        omitted: 0,
+        targets: worktrees
+            .iter()
+            .map(
+                |(name, sizes)| crate::domain::graph_resource::ReclaimTarget {
+                    directories: sizes
+                        .iter()
+                        .enumerate()
+                        .map(
+                            |(index, mib)| crate::domain::graph_resource::ReclaimDirectory {
+                                path: format!("target-{index}/"),
+                                size: crate::domain::graph_resource::MeasuredSize {
+                                    bytes: mib << 20,
+                                    is_lower_bound: false,
+                                },
+                            },
+                        )
+                        .collect(),
+                    worktree: ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", name),
+                },
+            )
+            .collect(),
+    });
+    view.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind: GraphEditKind::ReclaimSpace,
+        needs_reconciliation: false,
+    });
+
+    view
+}
+
+/// Draws `view` on a `cols` by `rows` terminal, returning its text.
+fn render_text_at(
+    view: &crate::presentation::execution_graph::GraphView,
+    cols: u16,
+    rows: u16,
+) -> String {
+    let markdown = MarkdownRenderCache::default();
+    let mut terminal = Terminal::new(TestBackend::new(cols, rows)).expect("terminal");
+    terminal
+        .draw(|frame| render(frame, frame.area(), view, &markdown))
+        .expect("render");
+
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect()
+}

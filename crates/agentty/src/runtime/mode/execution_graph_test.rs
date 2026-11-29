@@ -420,3 +420,39 @@ fn d_discards_a_parked_worktree_and_asks_first_only_for_commits() {
         GraphKeyAction::Submit(GraphViewAction::DiscardWorktree { confirmed: true })
     ));
 }
+
+#[test]
+fn f_lists_space_to_free_only_while_the_session_keeps_a_worktree_and_asks_for_reclaim() {
+    // Arrange
+    let mut shared = graph_view();
+    let mut kept = parked_owner_view(false);
+    kept.task_worktrees.worktrees =
+        vec![(kept.kept_worktree.as_ref().expect("kept").id.clone(), None)];
+    let mut asking = kept.clone();
+    open_editor(&mut asking, GraphEditKind::ReclaimSpace);
+
+    // Act
+    let unavailable = key(&mut shared, KeyCode::Char('f'));
+    let offered = key(&mut kept, KeyCode::Char('f'));
+    key(&mut asking, KeyCode::Enter);
+    let unconfirmed = asking.notice.clone();
+    asking.editor.as_mut().expect("editor").input = InputState::with_text("reclaim".into());
+    let confirmed = key(&mut asking, KeyCode::Enter);
+    let notice = AdmittedAction::of(&GraphViewAction::ReclaimSpace, &kept).notice(&kept);
+
+    // Assert
+    assert!(matches!(unavailable, GraphKeyAction::None));
+    assert!(matches!(offered, GraphKeyAction::OfferReclaim));
+    assert_eq!(
+        unconfirmed,
+        "Type reclaim to confirm deleting the directories listed"
+    );
+    assert!(matches!(
+        confirmed,
+        GraphKeyAction::Submit(GraphViewAction::ReclaimSpace)
+    ));
+    assert_eq!(
+        notice,
+        "Freeing the listed directories; the chat says what went."
+    );
+}

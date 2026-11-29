@@ -11,11 +11,11 @@ use ag_session::{
     ContinueGraphNodeRequest, EnvId, ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus,
     GraphBlockedReason, GraphContext, GraphControlRequest, GraphExecutionRef, GraphNode,
     GraphNodeStatus, GraphResult, GraphResultRef, ResumeExecutionGraphRequest,
-    StartExecutionGraphRequest,
+    StartExecutionGraphRequest, TranscriptNotice,
 };
 use ag_worker::{
-    GraphDispatch, GraphEnvLocation, GraphEnvResolver, GraphExecutionRecord, GraphExecutor,
-    GraphNodeRunner, GraphRunRequest, GraphUtilityRunner,
+    GraphDispatch, GraphEnvDemand, GraphEnvLocation, GraphEnvResolver, GraphExecutionRecord,
+    GraphExecutor, GraphNodeRunner, GraphRunRequest, GraphUtilityRunner,
 };
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
@@ -24,8 +24,9 @@ use crate::app::command_gateway::DiscardTaskWorktreeRequest;
 use crate::app::graph_activity::GraphActivity;
 use crate::app::graph_budget::GraphBudgetLedger;
 use crate::app::review_graph::ReviewGraphHost;
-use crate::app::session::SessionTaskService;
+use crate::app::session::{DISK_WAIT_RESCAN, SessionTaskService};
 use crate::app::{App, AppServices, SessionManager, SessionRuntimeHandle, spawn};
+use crate::domain::graph_resource::format_gib;
 use crate::domain::session::{SessionId, Status};
 use crate::domain::session_message::SessionTranscript;
 use crate::infra::db::GraphEvidence;
@@ -57,6 +58,8 @@ impl GraphDriver {
 
 /// Session state a graph driver works in and reports to.
 pub(super) struct GraphDriverSession {
+    /// How often the driver places a node waiting for disk space again.
+    pub(super) disk_rescan: std::time::Duration,
     /// Places each of the graph's nodes in its Env.
     pub(super) environments: Arc<dyn GraphEnvResolver>,
     /// Status leases the driver settles after each dispatch pass.
@@ -117,13 +120,19 @@ impl GraphEnvResolver for SessionWorktreeEnvs {
 /// session status lease so the session shows busy while it is created,
 /// and says so in session chat.
 ///
-/// It applies no disk space floor yet. A creation is to be refused in
-/// `locate`, before the claim, with `DiskSpaceFloor::admit` over
-/// `FsClient::available_space` of the worktree volume and the largest
-/// measured sibling; its refusal would leave the node unclaimed, and its
-/// `GraphBlockedReason::DiskSpace` would reach graph progress through
-/// [`GraphDriverReport`] as writer waits do.
+/// A worktree is created only while the volume keeps the disk floor and
+/// twice the largest measured worktree of the project free: `locate`
+/// samples the free space of a worktree it would create, and
+/// `admit_new_env` decides inside the claim, so a refused node stays
+/// unclaimed, its `GraphBlockedReason::DiskSpace` reaches graph progress
+/// through [`GraphDriverReport`] as writer waits do, and the project's
+/// unmeasured worktrees are measured in the background so a later pass
+/// counts what they take. Nothing is deleted to make room unless the user
+/// asks from the graph inspector.
 pub(super) struct SessionEnvs {
+    /// Free bytes `locate` sampled for each node whose worktree it would
+    /// create, by node; a failed sample leaves none, which admits.
+    free_space: Mutex<HashMap<String, u64>>,
     leases: GraphNodeLeases,
     services: AppServices,
     session: SessionWorktreeEnvs,
@@ -143,6 +152,7 @@ impl SessionEnvs {
         transcript: Arc<Mutex<SessionTranscript>>,
     ) -> Arc<dyn GraphEnvResolver> {
         Arc::new(Self {
+            free_space: Mutex::default(),
             leases,
             services,
             session: SessionWorktreeEnvs {
@@ -166,12 +176,46 @@ impl GraphEnvResolver for SessionEnvs {
             EnvId::TaskWorktree(worktree)
                 if worktree.session_id == *self.session.env.session_id() =>
             {
-                Ok(Some(GraphEnvLocation::Folder(
-                    SessionManager::task_worktree_folder(self.services.base_path(), worktree),
-                )))
+                let folder =
+                    SessionManager::task_worktree_folder(self.services.base_path(), worktree);
+                self.sample_free_space(&node.id, &folder).await;
+
+                Ok(Some(GraphEnvLocation::Folder(folder)))
             }
             _ => self.session.locate(graph_id, node).await,
         }
+    }
+
+    fn admit_new_env(
+        &self,
+        node: &GraphNode,
+        demand: &GraphEnvDemand,
+    ) -> Result<(), GraphBlockedReason> {
+        let Some(free) = self
+            .free_space
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&node.id)
+        else {
+            return Ok(());
+        };
+        // Nothing is freed here: the driver tells the session, and the user
+        // chooses what to free from the graph view. Worktrees not measured
+        // yet are measured in the background, so a later pass counts what
+        // they take instead of a guess.
+        let admission = self.services.disk_space_floor().admit(
+            free,
+            demand.largest_sibling_bytes,
+            demand.unmeasured_siblings,
+        );
+        if admission.is_err() && demand.unmeasured_siblings > 0 {
+            SessionManager::measure_unmeasured_task_worktrees(
+                &self.services,
+                Some(self.session.env.session_id().to_string()),
+            );
+        }
+
+        admission
     }
 
     async fn prepare(
@@ -209,6 +253,38 @@ impl GraphEnvResolver for SessionEnvs {
         }
 
         Ok(())
+    }
+}
+
+impl SessionEnvs {
+    /// Samples the free space of the worktree volume for `node_id` when its
+    /// worktree at `folder` does not exist yet, so its claim would create
+    /// it; otherwise forgets any earlier sample.
+    async fn sample_free_space(&self, node_id: &str, folder: &std::path::Path) {
+        let fs_client = self.services.fs_client();
+        let free = if fs_client.is_dir(folder.to_path_buf()) {
+            None
+        } else {
+            match fs_client
+                .available_space(self.services.base_path().to_path_buf())
+                .await
+            {
+                Ok(free) => Some(free),
+                Err(error) => {
+                    tracing::warn!(%error, "failed to read the free space of the worktree volume");
+
+                    None
+                }
+            }
+        };
+        let mut samples = self
+            .free_space
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match free {
+            Some(free) => samples.insert(node_id.to_string(), free),
+            None => samples.remove(node_id),
+        };
     }
 }
 
@@ -944,6 +1020,7 @@ impl App {
             Arc::clone(&transcript),
         );
         let session = GraphDriverSession {
+            disk_rescan: DISK_WAIT_RESCAN,
             environments,
             leases,
             transcript,
@@ -1168,6 +1245,7 @@ impl AppServices {
     {
         let mut wake = self.graph_wake.subscribe();
         let mut releases = self.graph_resources.subscribe_releases();
+        let mut waited_for_disk = false;
         loop {
             wake.borrow_and_update();
             releases.borrow_and_update();
@@ -1204,6 +1282,7 @@ impl AppServices {
             match result {
                 Ok(receipts) if !receipts.is_empty() => {
                     self.reconcile_graph_worktrees(graph);
+                    self.tidy_graph_space(graph);
                     self.announce_outputs_awaiting_acceptance(
                         graph,
                         &receipts,
@@ -1245,6 +1324,10 @@ impl AppServices {
             {
                 return true;
             }
+            let waits_for_disk = self
+                .announce_disk_wait(executor, graph, session, waited_for_disk)
+                .await;
+            waited_for_disk = waits_for_disk;
             tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return false,
@@ -1252,8 +1335,55 @@ impl AppServices {
                 changed = releases.changed() => if changed.is_err() { return false; },
                 () = executor.capacity_released() => {},
                 () = executor.environment_released() => {},
+                // Nothing signals space another program frees.
+                () = tokio::time::sleep(session.disk_rescan), if waits_for_disk => {},
             }
         }
+    }
+
+    /// Says once in the chat of `graph`'s session that a node of `executor`
+    /// started waiting for disk space, which `waited` says it already did,
+    /// and returns whether one waits. Nothing is freed on its own: the
+    /// notice says where to free space, and its update releases the
+    /// automatic review hold.
+    async fn announce_disk_wait(
+        &self,
+        executor: &GraphExecutor,
+        graph: &ExecutionGraph,
+        session: &GraphDriverSession,
+        waited: bool,
+    ) -> bool {
+        let disk_wait = executor
+            .resource_waits()
+            .into_iter()
+            .find_map(|(node_id, reason)| match reason {
+                GraphBlockedReason::DiskSpace {
+                    free,
+                    needed,
+                    unmeasured,
+                } => Some((node_id, free, needed, unmeasured)),
+                _ => None,
+            });
+        let waits = disk_wait.is_some();
+        if let Some((node_id, free, needed, unmeasured)) = disk_wait.filter(|_| !waited) {
+            SessionTaskService::append_workflow_notice(
+                &session.transcript,
+                self.db(),
+                &self.event_sender(),
+                &self.session_update_versions(),
+                &graph.session_id,
+                &TranscriptNotice::Worktree.format(format!(
+                    "Node {node_id} waits for disk space ({} free, {} needed{}); press f in this \
+                     session's graph view (w) to see which ignored directories you can free",
+                    format_gib(free),
+                    format_gib(needed),
+                    crate::presentation::execution_graph::unmeasured_note(unmeasured)
+                )),
+            )
+            .await;
+        }
+
+        waits
     }
 
     /// Settles a dispatch pass that failed: reconciles the session's task
@@ -1305,6 +1435,31 @@ impl AppServices {
         let session_id = graph.session_id.to_string();
         self.track_cleanup_task(spawn::spawn_detached(async move {
             SessionManager::reconcile_task_worktrees(&services, &session_id, false).await;
+        }));
+    }
+
+    /// Tidies what the nodes of `graph` that just settled left on disk, in a
+    /// tracked background task: the harness directories of attempts a later
+    /// attempt superseded go, and the session's worktrees are measured
+    /// again.
+    fn tidy_graph_space(&self, graph: &ExecutionGraph) {
+        let services = self.clone();
+        let session_id = graph.session_id.to_string();
+        let graph_id = graph.id.clone();
+        let measures = graph
+            .nodes
+            .iter()
+            .any(|node| matches!(node.env_id, EnvId::TaskWorktree(_)));
+        self.track_cleanup_task(spawn::spawn_detached(async move {
+            SessionManager::remove_superseded_attempt_directories(
+                &services,
+                &session_id,
+                &graph_id,
+            )
+            .await;
+            if measures {
+                SessionManager::measure_task_worktrees(&services, &session_id);
+            }
         }));
     }
 
@@ -1545,17 +1700,23 @@ fn ran_before_spending_ledger(
             .any(|node| node.execution.shared_budget_id.is_some())
 }
 
-/// Whether dispatch can still finish the graph without the user retrying or
-/// cancelling it: the graph runs or waits at a gate, and no pending node is
-/// out of provider calls.
+/// Whether dispatch can still finish the graph soon without the user
+/// acting: the graph runs or waits at a gate, and no pending node is out of
+/// provider calls or waits for a worktree or disk space, which only the
+/// user freeing them may bring.
 fn can_still_finish(progress: &ExecutionGraphProgress) -> bool {
     matches!(
         progress.status,
         ExecutionGraphStatus::Running | ExecutionGraphStatus::Blocked
     ) && !progress.nodes.iter().any(|node| {
-        node.blocked
-            .iter()
-            .any(|reason| matches!(reason, GraphBlockedReason::BudgetExhausted(_)))
+        node.blocked.iter().any(|reason| {
+            matches!(
+                reason,
+                GraphBlockedReason::BudgetExhausted(_)
+                    | GraphBlockedReason::WorktreeLimit { .. }
+                    | GraphBlockedReason::DiskSpace { .. }
+            )
+        })
     })
 }
 

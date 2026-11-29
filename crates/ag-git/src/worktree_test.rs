@@ -406,3 +406,221 @@ async fn a_moved_checkout_keeps_its_branch_from_deletion() {
     assert!(no_repository.is_err());
     git(&repo, &["rev-parse", "--verify", "wt/moved"]);
 }
+
+#[tokio::test]
+async fn only_directories_tracked_ignore_rules_name_are_offered_and_cleaned() {
+    // Arrange: the tracked `.gitignore` ignores `target/`, `.build/` and
+    // `*.log`; the per-clone excludes and the repository's own
+    // `core.excludesFile` ignore `.env/` and `.idea/`; an untracked
+    // `.gitignore` ignores `scratch/`, and a tool's cache ignores itself.
+    // A repository is nested deep inside `.build/`.
+    let (temp_dir, repo, _interrupted) = interrupted_worktree("");
+    fs::write(repo.join(".gitignore"), "target/\n.build/\n*.log\n").expect("ignore rules");
+    git(&repo, &["add", ".gitignore"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "ignore",
+        ],
+    );
+    let global = temp_dir.path().join("global-ignore");
+    fs::write(&global, ".idea/\n").expect("global rules");
+    git(
+        &repo,
+        &["config", "core.excludesFile", &global.to_string_lossy()],
+    );
+    fs::write(repo.join(".git/info/exclude"), ".env/\n").expect("per-clone rules");
+    for directory in [
+        "target/debug",
+        ".build/checkouts/dep",
+        ".env",
+        ".idea",
+        "scratch",
+        ".cache",
+    ] {
+        fs::create_dir_all(repo.join(directory)).expect("directory");
+    }
+    fs::write(repo.join("target/debug/app"), "binary").expect("build output");
+    git(&repo.join(".build/checkouts/dep"), &["init", "-q"]);
+    fs::write(repo.join(".build/checkouts/dep/lib.rs"), "dep").expect("nested");
+    fs::write(repo.join(".env/secret"), "secret").expect("per-clone ignored");
+    fs::write(repo.join(".idea/workspace.xml"), "editor").expect("globally ignored");
+    fs::write(repo.join("scratch/.gitignore"), "*\n").expect("untracked rules");
+    fs::write(repo.join(".cache/.gitignore"), "*\n").expect("self-ignoring cache");
+    fs::write(repo.join("run.log"), "log").expect("ignored file");
+
+    // Act
+    let mut offered = crate::worktree::tracked_rule_ignored_directories(repo.clone())
+        .await
+        .expect("listing");
+    offered.sort();
+    let clean = crate::worktree::clean_ignored(repo.clone(), offered.clone()).await;
+    let again = crate::worktree::tracked_rule_ignored_directories(repo.clone())
+        .await
+        .expect("listing");
+    let nothing = crate::worktree::clean_ignored(repo.clone(), Vec::new()).await;
+    let missing = crate::worktree::clean_ignored(repo.join("missing"), offered.clone()).await;
+
+    // Assert
+    assert_eq!(offered, [".build/", "target/"]);
+    assert_eq!(clean.removed, ["target/"], "a nested repository is skipped");
+    assert!(clean.is_complete);
+    assert!(!repo.join("target").exists());
+    assert!(repo.join(".build/checkouts/dep/lib.rs").exists());
+    for kept in [
+        ".env/secret",
+        ".idea/workspace.xml",
+        "scratch/.gitignore",
+        ".cache/.gitignore",
+        "run.log",
+        ".gitignore",
+    ] {
+        assert!(
+            repo.join(kept).exists(),
+            "only tracked rules' directories go"
+        );
+    }
+    assert_eq!(again, [".build/"]);
+    assert_eq!(
+        nothing,
+        crate::IgnoredClean {
+            is_complete: true,
+            removed: Vec::new()
+        }
+    );
+    assert!(!missing.is_complete && missing.removed.is_empty());
+}
+
+#[tokio::test]
+async fn a_worktree_ignoring_only_through_personal_rules_offers_nothing() {
+    // Arrange: no tracked `.gitignore`, only per-clone excludes.
+    let (_temp_dir, repo, _interrupted) = interrupted_worktree("");
+    fs::write(repo.join(".git/info/exclude"), "local/\n").expect("per-clone rules");
+    fs::create_dir(repo.join("local")).expect("directory");
+    fs::write(repo.join("local/data.db"), "data").expect("local data");
+
+    // Act
+    let offered = crate::worktree::tracked_rule_ignored_directories(repo.clone())
+        .await
+        .expect("listing");
+    let unreadable = crate::worktree::tracked_rule_ignored_directories(repo.join("missing")).await;
+
+    // Assert
+    assert_eq!(offered, Vec::<String>::new());
+    assert!(unreadable.is_err());
+    assert!(repo.join("local/data.db").exists());
+}
+
+#[tokio::test]
+async fn ignore_decisions_git_cannot_give_fail_the_listing_and_a_timeout_stops_the_clean() {
+    // Arrange: a tracked rule exists and one candidate is listed, but
+    // `check-ignore` fails; a clean runs out of time.
+    let mut listing = crate::repo::MockAsyncGitCommandRunner::new();
+    listing.expect_run().returning(|command| {
+        let output = |exit_code, stdout: &str| crate::repo::AsyncGitCommandOutput {
+            exit_code: Some(exit_code),
+            stderr: Vec::new(),
+            stdout: stdout.as_bytes().to_vec(),
+        };
+        let result = match command
+            .arguments
+            .iter()
+            .find(|argument| !argument.starts_with('-'))
+            .map(String::as_str)
+        {
+            Some("ls-files")
+                if command
+                    .arguments
+                    .iter()
+                    .any(|argument| argument == "--others") =>
+            {
+                output(0, "target/\0")
+            }
+            Some("ls-files") => output(0, ".gitignore\0"),
+            _ => output(128, ""),
+        };
+        Box::pin(async move { Ok(result) })
+    });
+    let mut timing_out = crate::repo::MockAsyncGitCommandRunner::new();
+    timing_out.expect_run().returning(|_| {
+        Box::pin(async {
+            Err(crate::GitError::CommandTimedOut {
+                command: "git clean".into(),
+                timeout: std::time::Duration::from_secs(1),
+            })
+        })
+    });
+
+    // Act
+    let failed =
+        crate::worktree::tracked_rule_ignored_directories_with(PathBuf::from("worktree"), &listing)
+            .await;
+    let clean = crate::worktree::clean_ignored_with(
+        PathBuf::from("worktree"),
+        vec!["target/".into()],
+        &timing_out,
+    )
+    .await;
+
+    // Assert
+    assert!(failed.is_err());
+    assert!(!clean.is_complete && clean.removed.is_empty());
+}
+
+#[tokio::test]
+async fn literal_globbed_negated_quoted_and_linked_directories_are_handled_exactly() {
+    // Arrange: the tracked rules ignore `build*/` but not `build-keep/`, and
+    // `dé/` and `out/`; `out` is a link to a directory.
+    let (_temp_dir, repo, _interrupted) = interrupted_worktree("");
+    fs::write(
+        repo.join(".gitignore"),
+        "build*/\n!build-keep/\ndé/\nout/\n",
+    )
+    .expect("ignore rules");
+    git(&repo, &["add", ".gitignore"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "ignore",
+        ],
+    );
+    for directory in ["build*", "build-other", "build-keep", "dé", "real"] {
+        fs::create_dir(repo.join(directory)).expect("directory");
+        fs::write(repo.join(directory).join("file"), directory).expect("file");
+    }
+    std::os::unix::fs::symlink(repo.join("real"), repo.join("out")).expect("link");
+
+    // Act
+    let mut offered = crate::worktree::tracked_rule_ignored_directories(repo.clone())
+        .await
+        .expect("listing");
+    offered.sort();
+    let clean = crate::worktree::clean_ignored(repo.clone(), vec!["build*/".into()]).await;
+
+    // Assert: a quoted path is left out, a negated rule offers nothing, and
+    // a link is no directory.
+    assert_eq!(offered, ["build*/", "build-other/"]);
+    assert_eq!(clean.removed, ["build*/"]);
+    assert!(!repo.join("build*").exists());
+    assert!(
+        repo.join("build-other/file").exists(),
+        "the glob matched nothing more"
+    );
+    assert!(repo.join("build-keep/file").exists());
+    assert!(repo.join("dé/file").exists());
+    assert!(repo.join("real/file").exists());
+}

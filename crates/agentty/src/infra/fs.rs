@@ -20,6 +20,20 @@ pub enum FsError {
     Io(#[from] std::io::Error),
 }
 
+/// What a directory takes on disk, as [`FsClient::directory_size`] counted
+/// it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DirectorySize {
+    /// Bytes of the regular files counted.
+    pub bytes: u64,
+    /// Whether a directory it walked holds a bare Git repository: a `HEAD`
+    /// file beside `objects` and `refs` directories.
+    pub holds_repository: bool,
+    /// Whether counting stopped early, at its entry bound or at an entry it
+    /// could not read, so the directory takes at least `bytes`.
+    pub is_lower_bound: bool,
+}
+
 /// Async filesystem boundary used by app-layer workflows.
 ///
 /// Production uses [`RealFsClient`], while tests can inject
@@ -100,6 +114,20 @@ pub trait FsClient: Send + Sync {
     /// Returns an error when the volume cannot be inspected, such as for a
     /// missing path.
     fn available_space(&self, path: PathBuf) -> FsFuture<Result<u64, FsError>>;
+
+    /// Counts the bytes of the regular files under the directory `path` on
+    /// a blocking thread, visiting at most `max_entries` entries. Symbolic
+    /// links count as nothing and are never followed, so nothing outside
+    /// `path` is counted; a link at `path` itself counts nothing.
+    ///
+    /// # Errors
+    /// Returns an error when `path` cannot be inspected, such as when it is
+    /// missing.
+    fn directory_size(
+        &self,
+        path: PathBuf,
+        max_entries: usize,
+    ) -> FsFuture<Result<DirectorySize, FsError>>;
 
     /// Returns whether `path` currently resolves to an existing filesystem
     /// entry of any kind.
@@ -205,6 +233,20 @@ impl FsClient for RealFsClient {
         })
     }
 
+    fn directory_size(
+        &self,
+        path: PathBuf,
+        max_entries: usize,
+    ) -> FsFuture<Result<DirectorySize, FsError>> {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || directory_size_sync(&path, max_entries))
+                .await
+                .map_err(std::io::Error::other)
+                .flatten()
+                .map_err(FsError::from)
+        })
+    }
+
     fn exists(&self, path: PathBuf) -> bool {
         path.exists()
     }
@@ -220,6 +262,53 @@ impl FsClient for RealFsClient {
     fn is_symlink(&self, path: PathBuf) -> bool {
         path.is_symlink()
     }
+}
+
+/// See [`FsClient::directory_size`]; walks on the calling thread.
+fn directory_size_sync(
+    path: &std::path::Path,
+    max_entries: usize,
+) -> std::io::Result<DirectorySize> {
+    let mut size = DirectorySize::default();
+    if !std::fs::symlink_metadata(path)?.is_dir() {
+        return Ok(size);
+    }
+    let mut pending = vec![path.to_path_buf()];
+    let mut visited = 0_usize;
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            size.is_lower_bound = true;
+
+            continue;
+        };
+        let mut repository_parts = [false; 3];
+        for entry in entries {
+            if visited >= max_entries {
+                size.is_lower_bound = true;
+
+                return Ok(size);
+            }
+            visited += 1;
+            // `DirEntry::metadata` does not follow a link.
+            let entry = entry.and_then(|entry| Ok((entry.path(), entry.metadata()?)));
+            size.is_lower_bound |= entry.is_err();
+            match entry {
+                Ok((child, metadata)) if metadata.is_dir() => {
+                    repository_parts[1] |= child.ends_with("objects");
+                    repository_parts[2] |= child.ends_with("refs");
+                    pending.push(child);
+                }
+                Ok((child, metadata)) if metadata.is_file() => {
+                    repository_parts[0] |= child.ends_with("HEAD");
+                    size.bytes = size.bytes.saturating_add(metadata.len());
+                }
+                _ => {}
+            }
+        }
+        size.holds_repository |= repository_parts.iter().all(|part| *part);
+    }
+
+    Ok(size)
 }
 
 /// Bytes an unprivileged process can still write on the volume of `path`.

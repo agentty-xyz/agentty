@@ -9,8 +9,8 @@ use ag_session::ExecutionGraph;
 use async_trait::async_trait;
 
 use super::{
-    GraphAdmission, GraphAdmissionGate, GraphDispatch, GraphDispatchRepository, GraphEnvLocation,
-    GraphExecutionRecord,
+    GraphAdmission, GraphAdmissionGate, GraphClaimDemand, GraphDispatch, GraphDispatchRepository,
+    GraphEnvLocation, GraphExecutionRecord,
 };
 use crate::graph::support_test::dispatch;
 
@@ -57,7 +57,10 @@ impl GraphDispatchRepository for PlainRepository {
 struct FixedGate(bool);
 
 impl GraphAdmissionGate for FixedGate {
-    fn admit(&self) -> bool {
+    fn admit(&self, demand: &GraphClaimDemand) -> bool {
+        // The default asks without a demand it cannot read.
+        assert_eq!(*demand, GraphClaimDemand::default());
+
         self.0
     }
 }

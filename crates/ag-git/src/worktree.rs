@@ -177,6 +177,175 @@ pub(crate) async fn worktree_lock(
     )
 }
 
+/// Paths one Git command takes at most, so a long list never exceeds the
+/// argument limit.
+const PATH_BATCH: usize = 100;
+
+/// What [`clean_ignored`] removed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct IgnoredClean {
+    /// Whether Git went through every path; `false` when it ran out of time
+    /// or failed, after removing those in `removed` and maybe others.
+    pub is_complete: bool,
+    /// The paths Git reported removing, as it printed them.
+    pub removed: Vec<String>,
+}
+
+/// Lists the ignored directories of the worktree at `worktree_path` that a
+/// `.gitignore` file the repository tracks ignores, relative to its root
+/// and ending in `/`, such as `target/`. A directory that only the user's
+/// global ignore file, `$GIT_COMMON_DIR/info/exclude`, or an untracked
+/// `.gitignore` ignores is not listed, nor is a single ignored file.
+///
+/// Git lists every ignored path once, collapsing ignored directories, and
+/// `git check-ignore -v` names the file whose pattern decided each one.
+///
+/// # Errors
+/// Returns [`GitError::CommandFailed`] when Git cannot list the paths.
+pub(crate) async fn tracked_rule_ignored_directories(
+    worktree_path: PathBuf,
+) -> Result<Vec<String>, GitError> {
+    tracked_rule_ignored_directories_with(worktree_path, &ProcessAsyncGitCommandRunner).await
+}
+
+/// See [`tracked_rule_ignored_directories`]; runs Git through `runner`.
+pub(crate) async fn tracked_rule_ignored_directories_with(
+    worktree_path: PathBuf,
+    runner: &dyn super::repo::AsyncGitCommandRunner,
+) -> Result<Vec<String>, GitError> {
+    let listing = |arguments: &[&str]| {
+        AsyncGitCommand::new(
+            worktree_path.clone(),
+            arguments
+                .iter()
+                .map(|argument| (*argument).to_string())
+                .collect(),
+        )
+    };
+    let tracked = run_git_command_with_runner(
+        listing(&["ls-files", "-z", "--", ".gitignore", ":(glob)**/.gitignore"]),
+        "Git ls-files failed",
+        runner,
+    )
+    .await?;
+    let tracked = nul_separated(&tracked).collect::<std::collections::HashSet<_>>();
+    let candidates = run_git_command_with_runner(
+        listing(&[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ]),
+        "Git ls-files failed",
+        runner,
+    )
+    .await?;
+    let candidates = nul_separated(&candidates)
+        .filter(|path| path.ends_with('/'))
+        .collect::<Vec<_>>();
+    let mut directories = Vec::new();
+    for batch in candidates.chunks(PATH_BATCH) {
+        let mut arguments = vec!["check-ignore", "-v", "--"];
+        arguments.extend(batch.iter().copied());
+        let output = runner.run(listing(&arguments)).await?;
+        // Exit status 1 means none of the paths is ignored.
+        if !output.success() && output.exit_code != Some(1) {
+            return Err(GitError::CommandFailed {
+                command: "git check-ignore".to_string(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            });
+        }
+        let decisions = String::from_utf8_lossy(&output.stdout).into_owned();
+        directories.extend(
+            decisions
+                .lines()
+                .filter_map(|decision| tracked_rule_decision(decision, &tracked))
+                .map(str::to_string),
+        );
+    }
+
+    Ok(directories)
+}
+
+/// The path one `git check-ignore -v` line, `<source>:<line>:<pattern>`,
+/// a tab, then the path, says a pattern of one of the `tracked` ignore files
+/// ignores, or `None` for any other source, a negated pattern, or a path
+/// Git had to quote.
+fn tracked_rule_decision<'a>(
+    decision: &'a str,
+    tracked: &std::collections::HashSet<&str>,
+) -> Option<&'a str> {
+    let (rule, path) = decision.split_once('\t')?;
+    let pattern = tracked.iter().find_map(|source| {
+        let (line, pattern) = rule
+            .strip_prefix(source)?
+            .strip_prefix(':')?
+            .split_once(':')?;
+
+        line.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then_some(pattern)
+    })?;
+
+    (!pattern.starts_with('!') && !path.starts_with('"')).then_some(path)
+}
+
+/// The non-empty entries of Git's NUL-separated `listing`.
+fn nul_separated(listing: &str) -> impl Iterator<Item = &str> {
+    listing.split('\0').filter(|entry| !entry.is_empty())
+}
+
+/// Removes the ignored `paths` of the worktree at `worktree_path`, such as
+/// directories [`tracked_rule_ignored_directories`] listed, and nothing
+/// else: Git treats each path literally, `-X` removes only what it ignores,
+/// and a single `-f` leaves any repository nested inside alone, which Git
+/// reports as skipped. Only the paths Git reports removing count. Each
+/// batch runs under the long command bound; one that runs out of time or
+/// fails stops the clean.
+pub(crate) async fn clean_ignored(worktree_path: PathBuf, paths: Vec<String>) -> IgnoredClean {
+    clean_ignored_with(worktree_path, paths, &ProcessAsyncGitCommandRunner).await
+}
+
+/// See [`clean_ignored`]; runs Git through `runner`.
+pub(crate) async fn clean_ignored_with(
+    worktree_path: PathBuf,
+    paths: Vec<String>,
+    runner: &dyn super::repo::AsyncGitCommandRunner,
+) -> IgnoredClean {
+    let mut clean = IgnoredClean {
+        is_complete: true,
+        removed: Vec::new(),
+    };
+    for batch in paths.chunks(PATH_BATCH) {
+        let mut arguments = ["--literal-pathspecs", "clean", "-f", "-d", "-X", "--"]
+            .map(str::to_string)
+            .to_vec();
+        arguments.extend(batch.iter().cloned());
+        let command = AsyncGitCommand::new(worktree_path.clone(), arguments).with_environment(
+            UNTRANSLATED
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+        );
+        let Ok(output) = run_git_command_with_runner(command, "Git clean failed", runner).await
+        else {
+            clean.is_complete = false;
+
+            break;
+        };
+        clean.removed.extend(
+            output
+                .lines()
+                .filter_map(|line| line.strip_prefix("Removing "))
+                .map(str::to_string),
+        );
+    }
+
+    clean
+}
+
 /// Returns the paths of the worktrees whose checkout is on branch
 /// `branch_name` in the repository at `repo_path`, as Git records them,
 /// including a worktree someone moved and a record a prune kept.

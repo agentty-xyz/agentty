@@ -335,12 +335,14 @@ async fn load_model_role_defaults(
 
 impl App {
     /// Applies and persists one settings-screen change, then resizes the
-    /// writer pool every graph shares, so a new `Graph Writers` value applies
-    /// at once.
+    /// writer pool every graph shares and sets the disk floor, so a new
+    /// `Graph Writers` or `Free Disk Floor` value applies at once.
     pub(crate) async fn apply_settings_operation(&mut self, operation: SettingsOperation) {
         self.settings.apply_operation(operation).await;
-        self.services
-            .set_graph_writer_limit(self.settings.graph_writer_limit);
+        self.services.set_graph_resource_limits(
+            self.settings.graph_writer_limit,
+            self.settings.disk_space_floor,
+        );
     }
 }
 

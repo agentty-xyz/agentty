@@ -19,8 +19,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::graph::support_test::{dispatch, environments};
 use crate::graph::{
-    GraphAdmission, GraphAdmissionGate, GraphDispatch, GraphDispatchRepository, GraphEnvLocation,
-    GraphExecutionRecord, GraphExecutor, GraphNodeRunner, GraphResources, GraphRunRequest,
+    GraphAdmission, GraphAdmissionGate, GraphClaimDemand, GraphDispatch, GraphDispatchRepository,
+    GraphEnvDemand, GraphEnvLocation, GraphEnvResolver, GraphExecutionRecord, GraphExecutor,
+    GraphNodeRunner, GraphResources, GraphRunRequest,
 };
 
 /// One started run: its node, its build job cap, and the gate that lets it
@@ -91,7 +92,14 @@ impl FakeRepository {
         {
             return Ok(GraphAdmission::Blocked);
         }
-        if gate.is_some_and(|gate| !gate.admit()) {
+        // A node whose name starts with `new` creates its Env in the claim.
+        let demand = GraphClaimDemand {
+            new_env: node_id.starts_with("new").then_some(GraphEnvDemand {
+                largest_sibling_bytes: 7,
+                unmeasured_siblings: 0,
+            }),
+        };
+        if gate.is_some_and(|gate| !gate.admit(&demand)) {
             return Ok(GraphAdmission::Blocked);
         }
         if self.failing.contains(node_id) {
@@ -257,6 +265,15 @@ fn run_ready(
     executor: &Arc<GraphExecutor>,
     graph_id: &str,
 ) -> tokio::task::JoinHandle<Result<Vec<GraphExecutionRecord>, OneShotError>> {
+    run_ready_in(executor, graph_id, environments())
+}
+
+/// Like [`run_ready`], placing the nodes through `environments`.
+fn run_ready_in(
+    executor: &Arc<GraphExecutor>,
+    graph_id: &str,
+    environments: Arc<dyn GraphEnvResolver>,
+) -> tokio::task::JoinHandle<Result<Vec<GraphExecutionRecord>, OneShotError>> {
     let executor = Arc::clone(executor);
     let graph_id = graph_id.to_string();
 
@@ -265,7 +282,7 @@ fn run_ready(
             .run_ready(
                 &graph_id,
                 NonZeroU64::MIN,
-                &environments(),
+                &environments,
                 PermissionMode::AutoEdit,
             )
             .await
@@ -314,6 +331,8 @@ fn is_woken(executor: &GraphExecutor) -> bool {
 
 #[path = "executor_writer_test/admission_test.rs"]
 mod admission;
+#[path = "executor_writer_test/env_room_test.rs"]
+mod env_room;
 #[path = "executor_writer_test/queue_test.rs"]
 mod queue;
 #[path = "executor_writer_test/release_test.rs"]

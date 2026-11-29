@@ -682,13 +682,15 @@ nodes that change files run at the same time across all sessions: `Auto`, the de
 allows half your cores, at least two and at most eight, or choose `1`, `2`, `4`, or `8`;
 it also sizes their [build job caps](@/docs/agents/backends.md#build-job-caps). Lowering
 it lets running nodes finish and starts no new one until fewer run than the limit.
-`Free Disk Floor`, 20 GiB by default, is not enforced yet. It will be the free space a
-new standalone node worktree needs, or twice the largest existing one when that is more.
-**Project settings** include model, reasoning, speed, and style defaults, commit
-trailers, launch configurations, and automatic review addressing. Defaults affect new
-sessions; use slash commands to change an existing one. `Share Host Caches` is not a
-default: it applies from the next turn of every session in the project and has no slash
-command. It lets sandboxed Harness sessions
+`Free Disk Floor`, 20 GiB by default, is the free space a new
+[standalone worktree](#generated-graph-proposals) needs, or twice the largest one of the
+project when that is more; `0 GiB` keeps no fixed amount, so only twice the largest
+worktree and room for those not measured yet count. **Project settings** include model,
+reasoning, speed, and style defaults, commit trailers, launch configurations, and
+automatic review addressing. Defaults affect new sessions; use slash commands to change
+an existing one. `Share Host Caches` is not a default: it applies from the next turn of
+every session in the project and has no slash command. It lets sandboxed Harness
+sessions
 [write your dependency caches](@/docs/agents/backends.md#backends-harness-host-caches),
 which every build on your machine uses. See
 [Backend Defaults](@/docs/agents/backends.md#selecting-a-backend) for the Smart, Fast,
@@ -758,9 +760,40 @@ Each is created when its node starts, which the chat reports, such as
 it starts from the branch of the work its node depends on, or from your base branch. The
 node commits there, on its own branch, which is never pushed and does not reach the
 session's branch; the chat names the node and branch of each such commit. A session
-keeps at most 10 worktrees; the inspector header shows the use, such as
-`Worktrees 2/10`, and a node that would need another shows
+keeps at most 10 worktrees; the inspector header shows the use and the space they take,
+such as `Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
 `Waiting for a worktree (10 of 10 in use)`.
+
+Agentty keeps the space these worktrees take in check:
+
+- A new worktree is created only while the disk keeps `Free Disk Floor` free, or twice
+  the largest worktree of the project when that is more; otherwise its node shows
+  `Waiting for disk space (5.0 GiB free, 60 GiB needed)` and starts once there is room.
+  Worktrees still being created or not yet measured count as large as the largest one,
+  or as 20 GiB while none is measured, so nodes ready at once do not all start on the
+  same free space; the waiting reason says how many it counts, such as
+  `counting 3 worktrees not measured yet`, and Agentty measures them in the background,
+  at startup too. The chat says once that the node waits; Agentty looks again every
+  minute, and whenever another node settles, and deletes nothing on its own.
+- After nodes settle, Agentty measures each worktree in the background with the harness
+  directories of its nodes' attempts, where their dependency caches live. The inspector
+  shows the size beside a node's worktree; a size starting `at least` comes from a walk
+  stopped early in a very large directory.
+- Press `f` in the graph inspector to see what you can free: after a short measuring
+  step it lists, for each of the session's worktrees whose nodes are not running and
+  that hold no uncommitted or untracked files, the ignored directories of at least 1 MiB
+  that your repository's committed `.gitignore` files name, such as `target/`, with
+  their sizes and the total. Everything it would delete is on screen; when more than
+  fits, the rest is left out, and the list says how many, for another round. Type
+  `reclaim` to delete them for good; Agentty deletes only listed directories still
+  ignored that way, stops once a waiting node has room, and says in chat what each
+  worktree freed. Files, directories that only your personal or per-clone ignore rules
+  ignore, and directories with a Git repository inside are never listed.
+- An attempt's harness directory goes once a later attempt of the same node finishes,
+  and with the worktree its node worked in.
+
+A graph whose node waits for a worktree or for disk space no longer holds the session's
+automatic review, as one out of provider calls does.
 
 Agentty never drops a worktree's uncommitted changes or commits unless a confirmation
 said so. A worktree gives its place back when:
@@ -774,9 +807,10 @@ said so. A worktree gives its place back when:
   owns one once the session has merged or been canceled, which deletes the worktree and
   its branch in the background and reports in chat how it went; when the worktree holds
   commits or uncommitted changes you type `discard` first. While the session runs, a
-  worktree stays as long as a node of a running graph that works in it or starts from
-  its branch is pending, a pending retry included, or waits for answers; withdrawing
-  those nodes or canceling their graph frees it;
+  worktree stays as long as a node of a running graph that works in it, or that starts
+  from its branch and has no worktree of its own yet, is pending, a pending retry
+  included, or waits for answers; withdrawing those nodes or canceling their graph frees
+  it;
 - the session merges, for each worktree that holds nothing;
 - Agentty restarts after a crash cut its creation short.
 

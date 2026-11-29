@@ -193,6 +193,7 @@ async fn admission(
 fn reserve(node_id: &str, base_ref: &str) -> WorktreeAdmission {
     WorktreeAdmission::Reserve {
         base_ref: base_ref.into(),
+        space: ag_worker::GraphEnvDemand::default(),
         owner: TaskWorktreeOwner {
             graph_id: "graph".into(),
             node_id: node_id.into(),

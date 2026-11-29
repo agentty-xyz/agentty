@@ -15,7 +15,7 @@ use super::app_mode::ConfirmationViewMode;
 use super::graph_chat::gate_label;
 use super::graph_names::GraphNames;
 use crate::domain::agent::ReasoningLevel;
-use crate::domain::graph_resource::format_gib;
+use crate::domain::graph_resource::{ReclaimOffer, TaskWorktreeUsage, format_gib};
 use crate::domain::input::InputState;
 
 /// A session's graph inspector. Editing retains the snapshot that owns the
@@ -48,6 +48,15 @@ pub struct GraphView {
     pub(crate) progress: Option<ExecutionGraphProgress>,
     /// Latest retained proposal, shown read-only; chat replies act on it.
     pub(crate) proposal: Option<GraphProposalState>,
+    /// Whether `f` is measuring what can be freed, whose listing then opens
+    /// the confirmation.
+    pub(crate) reclaim_loading: bool,
+    /// The ignored worktree directories `f` listed, which a typed
+    /// confirmation frees.
+    pub(crate) reclaim_offer: Option<ReclaimOffer>,
+    /// Whether the last frame drew the whole listing of `reclaim_offer`, so
+    /// confirming deletes only what was on screen.
+    pub(crate) reclaim_shown: ListingShown,
     /// Session view restored on exit.
     pub(crate) restore: ConfirmationViewMode,
     /// Vertical offset in node details and output.
@@ -62,10 +71,14 @@ pub struct GraphView {
     /// `selected_node`, as on opening the inspector or another graph.
     pub(crate) selects_first_node: bool,
     /// Task worktrees the session keeps, in any state.
-    pub(crate) task_worktrees: usize,
+    pub(crate) task_worktrees: TaskWorktreeUsage,
 }
 
 impl GraphView {
+    /// Rows the confirmation lists at most; what does not fit is left out of
+    /// what it deletes.
+    pub(crate) const RECLAIM_LISTING_ROWS: usize = 10;
+
     pub(crate) fn new(restore: ConfirmationViewMode) -> Self {
         Self {
             editor: None,
@@ -80,18 +93,22 @@ impl GraphView {
             outputs: Vec::new(),
             progress: None,
             proposal: None,
+            reclaim_loading: false,
+            reclaim_offer: None,
+            reclaim_shown: ListingShown::default(),
             restore,
             scroll: 0,
             selected_graph: 0,
             selected_node: 0,
             selected_output: 0,
             selects_first_node: true,
-            task_worktrees: 0,
+            task_worktrees: TaskWorktreeUsage::default(),
         }
     }
 
-    /// The header's worktree use, such as ` | Worktrees 2/10`, once the
-    /// session keeps a task worktree or the selected graph names one.
+    /// The header's worktree use, such as ` | Worktrees 2/10, 1.4 GiB`,
+    /// once the session keeps a task worktree or the selected graph names
+    /// one; the space shows once a worktree is measured.
     pub(crate) fn worktree_use(&self) -> String {
         let names_worktree = self.graph().is_some_and(|graph| {
             graph
@@ -99,11 +116,16 @@ impl GraphView {
                 .iter()
                 .any(|node| matches!(node.env_id, EnvId::TaskWorktree(_)))
         });
-        if self.task_worktrees == 0 && !names_worktree {
+        let used = self.task_worktrees.used();
+        if used == 0 && !names_worktree {
             return String::new();
         }
+        let space = self
+            .task_worktrees
+            .total()
+            .map_or_default(|total| format!(", {}", total.label()));
 
-        format!(" | Worktrees {}/{TASK_WORKTREE_LIMIT}", self.task_worktrees)
+        format!(" | Worktrees {used}/{TASK_WORKTREE_LIMIT}{space}")
     }
 
     /// The header's use of the orchestrator's provider-call pool, such as
@@ -253,7 +275,29 @@ impl GraphView {
             GraphEditKind::DiscardWorktree => {
                 refreshed.can_discard_worktree() && refreshed.kept_worktree == self.kept_worktree
             }
+            // The listing stays what the user confirms; freeing checks each
+            // directory again.
+            GraphEditKind::ReclaimSpace => refreshed.can_offer_reclaim(),
         }
+    }
+
+    /// Whether `f` lists ignored worktree directories to free: the session
+    /// keeps a standalone worktree, and no listing is being measured.
+    pub(crate) fn can_offer_reclaim(&self) -> bool {
+        self.task_worktrees.used() > 0 && !self.reclaim_loading
+    }
+
+    /// The most free space a node of the selected graph waits for, if any.
+    pub(crate) fn disk_needed(&self) -> Option<u64> {
+        self.progress
+            .iter()
+            .flat_map(|progress| &progress.nodes)
+            .flat_map(|node| &node.blocked)
+            .filter_map(|reason| match reason {
+                GraphBlockedReason::DiskSpace { needed, .. } => Some(*needed),
+                _ => None,
+            })
+            .max()
     }
 
     /// The selected graph, node, and output, which every action rule reads.
@@ -689,11 +733,26 @@ fn blocked_reason_label(node_id: &str, reason: &GraphBlockedReason) -> String {
         }
         GraphBlockedReason::AwaitingParentWorktree => "Waiting for its parent's worktree".into(),
         GraphBlockedReason::WorktreeConflict(message) => message.clone(),
-        GraphBlockedReason::DiskSpace { free, needed } => format!(
-            "Waiting for disk space ({} free, {} needed)",
+        GraphBlockedReason::DiskSpace {
+            free,
+            needed,
+            unmeasured,
+        } => format!(
+            "Waiting for disk space ({} free, {} needed{})",
             format_gib(*free),
-            format_gib(*needed)
+            format_gib(*needed),
+            unmeasured_note(*unmeasured)
         ),
+    }
+}
+
+/// How a disk wait counts `unmeasured` worktrees not measured yet, such as
+/// `, counting 3 worktrees not measured yet`, or nothing for none.
+pub(crate) fn unmeasured_note(unmeasured: usize) -> String {
+    match unmeasured {
+        0 => String::new(),
+        1 => ", counting 1 worktree not measured yet".to_string(),
+        count => format!(", counting {count} worktrees not measured yet"),
     }
 }
 
@@ -956,6 +1015,31 @@ pub(crate) fn node_reasoning_level(
     }
 }
 
+/// Whether the last frame drew a whole listing, which the renderer records
+/// through a shared reference; views compare equal whatever it holds.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ListingShown(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl ListingShown {
+    /// Whether the last frame drew the whole listing.
+    pub(crate) fn get(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Records whether this frame drew the whole listing.
+    pub(crate) fn set(&self, shown: bool) {
+        self.0.store(shown, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl PartialEq for ListingShown {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for ListingShown {}
+
 /// Explicit text entry separate from ordinary session chat.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct GraphEditor {
@@ -992,6 +1076,9 @@ pub(crate) enum GraphEditKind {
     DiscardWorktree,
     /// Number of provider calls to add to the exhausted budget.
     ExtendBudget,
+    /// Typed confirmation that frees the listed ignored worktree
+    /// directories.
+    ReclaimSpace,
     Reply,
     /// Confirmation of a withdrawal that takes more than the selected node
     /// or leaves the graph nothing to run.

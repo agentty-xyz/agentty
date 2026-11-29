@@ -6,8 +6,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use ag_session::{TASK_WORKTREE_LIMIT, TaskWorktreeId};
 
+use super::SqliteTaskWorktreeRepository;
 use crate::{
-    Database, TaskWorktreeOwner, TaskWorktreeReservation, TaskWorktreeRow, TaskWorktreeState,
+    Database, TaskWorktreeOwner, TaskWorktreeReservation, TaskWorktreeRow, TaskWorktreeSize,
+    TaskWorktreeState,
 };
 
 #[tokio::test]
@@ -311,6 +313,157 @@ async fn deleting_records_and_sessions_frees_the_limit() {
 /// Opens a database with the `session` and `other` sessions already
 /// persisted, and returns the clock it reads, which starts at `100` and
 /// moves only when a test stores a new time.
+#[tokio::test]
+async fn sizes_go_only_on_ready_records_and_the_largest_counts_across_the_project() {
+    // Arrange: `session` and `other` share a project; `lone` has its own.
+    let (database, _) = database_with_sessions().await;
+    let project = database
+        .projects()
+        .upsert_project("lone-project", None)
+        .await
+        .expect("project");
+    database
+        .sessions()
+        .insert_session("lone", "gpt-6.1-sol", "main", "Review", project)
+        .await
+        .expect("session");
+    let worktrees = database.task_worktrees();
+    for (session, name) in [("session", "small"), ("other", "large"), ("lone", "huge")] {
+        let id = worktree(session, name);
+        worktrees
+            .reserve_task_worktree(&id, &owner(name), "main")
+            .await
+            .expect("reserved");
+        worktrees
+            .fix_task_worktree_base(&id, "commit")
+            .await
+            .expect("base");
+    }
+    let creating = worktree("session", "small");
+    let sized = |bytes, is_lower_bound| TaskWorktreeSize {
+        bytes,
+        is_lower_bound,
+    };
+
+    // Act
+    let mut connection = database.pool().acquire().await.expect("connection");
+    let while_created = SqliteTaskWorktreeRepository::project_space(&mut connection, "session")
+        .await
+        .expect("space");
+    drop(connection);
+    let before_ready = worktrees
+        .record_task_worktree_size(&creating, sized(5, false))
+        .await
+        .expect("written");
+    for (session, name, bytes) in [
+        ("session", "small", 5),
+        ("other", "large", 9),
+        ("lone", "huge", 70),
+    ] {
+        let id = worktree(session, name);
+        worktrees
+            .mark_task_worktree_ready(&id)
+            .await
+            .expect("ready");
+        assert!(
+            worktrees
+                .record_task_worktree_size(&id, sized(bytes, name == "large"))
+                .await
+                .expect("written")
+        );
+    }
+    let out_of_range = worktrees
+        .record_task_worktree_size(&creating, sized(u64::MAX, false))
+        .await;
+    let mut connection = database.pool().acquire().await.expect("connection");
+    let measured = SqliteTaskWorktreeRepository::project_space(&mut connection, "session")
+        .await
+        .expect("space");
+    let none_measured = SqliteTaskWorktreeRepository::project_space(&mut connection, "missing")
+        .await
+        .expect("space");
+    drop(connection);
+    let rows = worktrees.list_task_worktrees("other").await.expect("rows");
+
+    // Assert
+    assert!(!before_ready, "a worktree being created is not measured");
+    assert!(out_of_range.is_err());
+    let space = |largest_sibling_bytes, unmeasured_siblings| ag_worker::GraphEnvDemand {
+        largest_sibling_bytes,
+        unmeasured_siblings,
+    };
+    assert_eq!(
+        while_created,
+        space(0, 2),
+        "both shared-project records are still created"
+    );
+    assert_eq!(measured, space(9, 0));
+    assert_eq!(none_measured, space(0, 0));
+    assert_eq!(rows[0].size, Some(sized(9, true)));
+}
+
+#[tokio::test]
+async fn unmeasured_sessions_are_those_with_ready_records_without_a_size() {
+    // Arrange: `session` keeps one being created, `lone` one ready.
+    let (database, _) = database_with_sessions().await;
+    let project = database
+        .projects()
+        .upsert_project("lone-project", None)
+        .await
+        .expect("project");
+    database
+        .sessions()
+        .insert_session("lone", "gpt-6.1-sol", "main", "Review", project)
+        .await
+        .expect("session");
+    let worktrees = database.task_worktrees();
+    for (session, name) in [("session", "small"), ("lone", "huge")] {
+        let id = worktree(session, name);
+        worktrees
+            .reserve_task_worktree(&id, &owner(name), "main")
+            .await
+            .expect("reserved");
+        worktrees
+            .fix_task_worktree_base(&id, "commit")
+            .await
+            .expect("base");
+    }
+    let huge = worktree("lone", "huge");
+    worktrees
+        .mark_task_worktree_ready(&huge)
+        .await
+        .expect("ready");
+
+    // Act
+    let everywhere = worktrees
+        .list_unmeasured_task_worktree_sessions(None)
+        .await
+        .expect("sessions");
+    let in_project = worktrees
+        .list_unmeasured_task_worktree_sessions(Some("session".into()))
+        .await
+        .expect("sessions");
+    worktrees
+        .record_task_worktree_size(
+            &huge,
+            TaskWorktreeSize {
+                bytes: 1,
+                is_lower_bound: false,
+            },
+        )
+        .await
+        .expect("measured");
+    let measured = worktrees
+        .list_unmeasured_task_worktree_sessions(None)
+        .await
+        .expect("sessions");
+
+    // Assert
+    assert_eq!(everywhere, ["lone"], "only ready records count");
+    assert_eq!(in_project, Vec::<String>::new());
+    assert_eq!(measured, Vec::<String>::new());
+}
+
 async fn database_with_sessions() -> (Database, Arc<AtomicI64>) {
     let clock = Arc::new(AtomicI64::new(100));
     let source = Arc::clone(&clock);
@@ -362,6 +515,7 @@ fn reserved_row(
         created_at,
         id: worktree(session_id, worktree_id),
         owner: Some(owner(worktree_id)),
+        size: None,
         state: TaskWorktreeState::Creating,
         updated_at: created_at,
     }

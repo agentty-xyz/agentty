@@ -110,6 +110,7 @@ fn disk_admission_needs_the_floor_or_twice_the_largest_sibling() {
             Err(GraphBlockedReason::DiskSpace {
                 free: 19 * GIB,
                 needed: 20 * GIB,
+                unmeasured: 0,
             }),
         ),
         (
@@ -118,6 +119,7 @@ fn disk_admission_needs_the_floor_or_twice_the_largest_sibling() {
             Err(GraphBlockedReason::DiskSpace {
                 free: 30 * GIB,
                 needed: 32 * GIB,
+                unmeasured: 0,
             }),
         ),
         (40 * GIB, 16 * GIB, Ok(())),
@@ -125,18 +127,47 @@ fn disk_admission_needs_the_floor_or_twice_the_largest_sibling() {
 
     for (free, largest_sibling, expected) in cases {
         // Act
-        let decision = floor.admit(free, largest_sibling);
+        let decision = floor.admit(free, largest_sibling, 0);
 
         // Assert
         assert_eq!(decision, expected, "{free} free, {largest_sibling} sibling");
     }
-    assert_eq!(DiskSpaceFloor::ALL[0].admit(0, 0), Ok(()));
+    assert_eq!(DiskSpaceFloor::ALL[0].admit(0, 0, 0), Ok(()));
     assert_eq!(
-        DiskSpaceFloor::ALL[0].admit(GIB, u64::MAX),
+        DiskSpaceFloor::ALL[0].admit(GIB, u64::MAX, usize::MAX),
         Err(GraphBlockedReason::DiskSpace {
             free: GIB,
             needed: u64::MAX,
+            unmeasured: usize::MAX,
         })
+    );
+}
+
+#[test]
+fn ten_nodes_ready_together_are_admitted_one_at_a_time_on_one_reading() {
+    // Arrange: 21 GiB free, none of the project's worktrees measured yet;
+    // each admitted node leaves one more worktree being created.
+    let floor = DiskSpaceFloor::default();
+    let measured = |unmeasured| floor.admit(21 * GIB, 8 * GIB, unmeasured);
+
+    // Act
+    let admitted = (0..10)
+        .take_while(|unmeasured| floor.admit(21 * GIB, 0, *unmeasured).is_ok())
+        .count();
+    let after_measuring = [measured(0), measured(1)];
+
+    // Assert
+    assert_eq!(admitted, 1, "the second waits for the first to fill");
+    assert_eq!(
+        after_measuring,
+        [
+            Ok(()),
+            Err(GraphBlockedReason::DiskSpace {
+                free: 21 * GIB,
+                needed: 28 * GIB,
+                unmeasured: 1,
+            })
+        ]
     );
 }
 
@@ -149,4 +180,47 @@ fn gib_amounts_show_one_decimal_below_ten() {
     assert_eq!(format_gib(12 * GIB + GIB / 2), "12 GiB");
     assert_eq!(format_gib(20 * GIB), "20 GiB");
     assert_eq!(format_gib(u64::MAX), "17179869183 GiB");
+}
+
+#[test]
+fn an_offer_keeps_only_what_its_listing_shows_and_counts_the_rest() {
+    // Arrange: two worktrees of four directories each, nine listing lines
+    // with the total, and one more.
+    let directory = |index: u64| super::ReclaimDirectory {
+        path: format!("cache-{index}/"),
+        size: super::MeasuredSize {
+            bytes: index << 20,
+            is_lower_bound: false,
+        },
+    };
+    let target = |name: &str| super::ReclaimTarget {
+        directories: (1..=4).map(directory).collect(),
+        worktree: ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", name),
+    };
+    let offer = super::ReclaimOffer {
+        omitted: 0,
+        targets: vec![target("api"), target("ui")],
+    };
+
+    // Act
+    let whole = offer.clone().fit(11);
+    let cut = offer.clone().fit(10);
+    let tiny = offer.fit(3);
+
+    // Assert
+    assert_eq!((whole.directory_count(), whole.omitted), (8, 0));
+    assert_eq!(
+        (cut.targets.len(), cut.directory_count(), cut.omitted),
+        (2, 6, 2)
+    );
+    assert!(
+        cut.listing()
+            .ends_with("2 more not included; reclaim again for more")
+    );
+    assert_eq!(cut.listing().lines().count(), 10);
+    assert_eq!(
+        (tiny.targets.len(), tiny.directory_count(), tiny.omitted),
+        (0, 0, 8)
+    );
+    assert!(tiny.is_empty());
 }

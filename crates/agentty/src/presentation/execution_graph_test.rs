@@ -39,6 +39,7 @@ fn resource_waits_name_their_counts_for_the_user() {
             GraphBlockedReason::DiskSpace {
                 free: 12 * gib,
                 needed: 20 * gib,
+                unmeasured: 0,
             },
             "Waiting for disk space (12 GiB free, 20 GiB needed)",
         ),
@@ -46,6 +47,7 @@ fn resource_waits_name_their_counts_for_the_user() {
             GraphBlockedReason::DiskSpace {
                 free: gib / 2,
                 needed: 40 * gib,
+                unmeasured: 0,
             },
             "Waiting for disk space (0.5 GiB free, 40 GiB needed)",
         ),
@@ -79,8 +81,27 @@ fn resource_waits_name_their_counts_for_the_user() {
 fn the_header_shows_worktree_use_once_a_worktree_is_kept_or_named() {
     // Arrange
     let shared = graph_view();
+    let id = |worktree_id: &str| ag_session::TaskWorktreeId {
+        session_id: "sess".into(),
+        worktree_id: worktree_id.into(),
+    };
+    let measured = |bytes, is_lower_bound| {
+        Some(crate::domain::graph_resource::MeasuredSize {
+            bytes,
+            is_lower_bound,
+        })
+    };
     let mut kept = graph_view();
-    kept.task_worktrees = 2;
+    kept.task_worktrees.worktrees = vec![(id("api"), None), (id("ui"), None)];
+    let mut sized = graph_view();
+    sized.task_worktrees.worktrees = vec![
+        (id("api"), measured(3 << 30, false)),
+        (id("ui"), measured(512 << 20, false)),
+    ];
+    let mut partly = graph_view();
+    partly.task_worktrees.worktrees = vec![(id("api"), measured(5 << 20, false)), (id("ui"), None)];
+    let mut bounded = graph_view();
+    bounded.task_worktrees.worktrees = vec![(id("api"), measured(12 << 30, true))];
     let mut named = graph_view();
     named.graphs[0].nodes[0].env_id = EnvId::TaskWorktree(ag_session::TaskWorktreeId {
         session_id: named.graphs[0].session_id.clone(),
@@ -88,13 +109,23 @@ fn the_header_shows_worktree_use_once_a_worktree_is_kept_or_named() {
     });
 
     // Act
-    let uses = [&shared, &kept, &named].map(GraphView::worktree_use);
+    let uses = [&shared, &kept, &sized, &partly, &bounded, &named].map(GraphView::worktree_use);
+    let lookups = [id("api"), id("other")].map(|worktree| sized.task_worktrees.size_of(&worktree));
 
     // Assert
     assert_eq!(
         uses,
-        ["", " | Worktrees 2/10", " | Worktrees 0/10"].map(String::from)
+        [
+            "",
+            " | Worktrees 2/10",
+            " | Worktrees 2/10, 3.5 GiB",
+            " | Worktrees 2/10, at least 5 MiB",
+            " | Worktrees 1/10, at least 12 GiB",
+            " | Worktrees 0/10",
+        ]
+        .map(String::from)
     );
+    assert_eq!(lookups, [measured(3 << 30, false), None]);
 }
 
 #[test]
@@ -1090,4 +1121,51 @@ fn an_ended_session_discards_what_its_owners_keep_whatever_they_were_doing() {
 
     // Assert
     assert_eq!(discards, [true, false, false]);
+}
+
+#[test]
+fn freeing_space_targets_the_largest_wait_and_stays_open_while_a_worktree_is_kept() {
+    // Arrange
+    let mut waiting = parked_owner_view(false);
+    waiting.task_worktrees.worktrees = vec![(
+        waiting.kept_worktree.as_ref().expect("kept").id.clone(),
+        None,
+    )];
+    for (node, needed) in waiting
+        .progress
+        .as_mut()
+        .expect("progress")
+        .nodes
+        .iter_mut()
+        .zip([5, 9])
+    {
+        node.blocked
+            .push(ag_session::GraphBlockedReason::DiskSpace {
+                free: 1,
+                needed,
+                unmeasured: 0,
+            });
+    }
+    waiting.progress.as_mut().expect("progress").nodes[0]
+        .blocked
+        .push(ag_session::GraphBlockedReason::EnvironmentBusy);
+    let mut editing = waiting.clone();
+    editing.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind: GraphEditKind::ReclaimSpace,
+        needs_reconciliation: true,
+    });
+    let mut gone = waiting.clone();
+    gone.task_worktrees.worktrees.clear();
+
+    // Act
+    let needed = [waiting.disk_needed(), graph_view().disk_needed()];
+    let reconciles = [
+        editing.can_reconcile_editor(&waiting),
+        editing.can_reconcile_editor(&gone),
+    ];
+
+    // Assert
+    assert_eq!(needed, [Some(9), None]);
+    assert_eq!(reconciles, [true, false]);
 }

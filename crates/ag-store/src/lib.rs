@@ -75,7 +75,7 @@ pub use task_agent_turn::{TaskAgentHistoryRow, TaskAgentTurnMetadata, TaskAgentT
 pub use task_worktree::MockTaskWorktreeRepository;
 pub use task_worktree::{
     TaskWorktreeOwner, TaskWorktreeRepository, TaskWorktreeReservation, TaskWorktreeRetirement,
-    TaskWorktreeRetirementCheck, TaskWorktreeRow, TaskWorktreeState,
+    TaskWorktreeRetirementCheck, TaskWorktreeRow, TaskWorktreeSize, TaskWorktreeState,
 };
 pub use timestamp::TimestampSource;
 pub use usage::{SessionUsageContextRow, SessionUsageRow, UsageRepository};

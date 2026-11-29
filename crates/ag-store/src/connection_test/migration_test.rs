@@ -2101,9 +2101,10 @@ async fn task_worktree_owner_migration_applies_after_later_numbers_and_keeps_rec
         )
         .await
         .expect("legacy pool");
+    // Those databases predate every migration after 135.
     let without_owner_migration = MIGRATOR
         .iter()
-        .filter(|migration| migration.version != 132)
+        .filter(|migration| migration.version != 132 && migration.version <= 135)
         .cloned()
         .collect::<Vec<_>>();
     Migrator::with_migrations(without_owner_migration)
@@ -2161,9 +2162,60 @@ VALUES ('session-a', 'writer', 'commit', 'ready', 5, 6);
                 worktree_id: "writer".into(),
             },
             owner: None,
+            size: None,
             state: crate::TaskWorktreeState::Ready,
             updated_at: 6,
         }]
     );
     assert!(ready_without_commit.is_err());
+}
+
+/// Migration 137 keeps a database's task worktree records, reads their
+/// sizes as exact, and accepts only a boolean bound flag.
+#[tokio::test]
+async fn task_worktree_size_bound_migration_keeps_records_as_exact_sizes() {
+    // Arrange
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .expect("pool");
+    let before_bound = MIGRATOR
+        .iter()
+        .filter(|migration| migration.version < 137)
+        .cloned()
+        .collect::<Vec<_>>();
+    Migrator::with_migrations(before_bound)
+        .run(&pool)
+        .await
+        .expect("earlier migrations");
+    sqlx::raw_sql(
+        r"
+INSERT INTO project (id, path) VALUES (1, 'project');
+INSERT INTO session (id, model, base_branch, status, project_id)
+VALUES ('session-a', 'gpt-5.6-sol', 'main', 'Review', 1);
+INSERT INTO task_worktree (session_id, id, graph_id, node_id, base_ref, base_commit,
+                           size_bytes, state, created_at, updated_at)
+VALUES ('session-a', 'writer', 'graph', 'api', 'main', 'commit', 12, 'ready', 5, 6);
+",
+    )
+    .execute(&pool)
+    .await
+    .expect("measured task worktree");
+
+    // Act
+    MIGRATOR.run(&pool).await.expect("migrated");
+    let kept = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT size_bytes, is_size_lower_bound FROM task_worktree WHERE id = 'writer'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("kept record");
+    let invalid = sqlx::query("UPDATE task_worktree SET is_size_lower_bound = 2")
+        .execute(&pool)
+        .await;
+
+    // Assert
+    assert_eq!(kept, (12, 0));
+    assert!(invalid.is_err());
 }
