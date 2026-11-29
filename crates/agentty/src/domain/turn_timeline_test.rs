@@ -353,6 +353,7 @@ fn a_streamed_tool_call_row_becomes_its_activity_row() {
     assert_eq!(
         preparing.current,
         Some(CurrentAction {
+            has_row: true,
             label: "Preparing a tool call".into(),
             since: 1_000,
             text: "Preparing a tool call".into(),
@@ -364,6 +365,7 @@ fn a_streamed_tool_call_row_becomes_its_activity_row() {
     assert_eq!(
         running.current,
         Some(CurrentAction {
+            has_row: true,
             label: "Running a command".into(),
             since: 2_000,
             text: "Running cargo test".into(),
@@ -642,16 +644,17 @@ fn the_current_action_prefers_an_open_reasoning_title_then_a_running_call_then_p
     assert!(progress_only);
     assert!(repeated);
     assert_eq!(
-        waiting.map(|current| (current.text, current.since)),
-        Some(("Waiting for model".to_string(), 600))
+        waiting.map(|current| (current.text, current.since, current.has_row)),
+        Some(("Waiting for model".to_string(), 600, false))
     );
     assert_eq!(
-        reading.map(|current| current.text).as_deref(),
-        Some("Reading a.rs")
+        reading.map(|current| (current.text, current.has_row)),
+        Some(("Reading a.rs".to_string(), true))
     );
     assert_eq!(
         reasoning,
         Some(CurrentAction {
+            has_row: false,
             label: "Weighing the options".into(),
             since: 2_000,
             text: "Weighing the options".into(),

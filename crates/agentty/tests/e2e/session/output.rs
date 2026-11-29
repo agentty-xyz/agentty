@@ -1410,7 +1410,7 @@ printf '{"type":"result","subtype":"success","result":"%s","usage":{"input_token
                 .capture_labeled("running", "Totals, the last finished call, and running calls")
                 .compose(&running.release())
                 .wait_for_text("│ group failed", 10000)
-                .wait_for_text("Editing a file", 10000)
+                .wait_for_text("Edit      src/example.rs", 10000)
                 .capture_labeled("settled", "Only the last finished call stays")
                 .compose(&settled.release())
                 .wait_for_text("✓ Edit", 10000)
@@ -1449,8 +1449,8 @@ fn wait_for_finalized_live_activity() -> Step {
 
 /// Checks the timeline's call block as calls start and finish: the totals,
 /// only the last finished call, and the running calls, and a status line
-/// that names only the kind of action, then the saved turn summary that
-/// replaces them above the answer.
+/// that shows a status word instead of the running call, then the saved
+/// turn summary that replaces them above the answer.
 fn assert_live_activity_report(frame: &TerminalFrame, report: &ProofReport) {
     let running = common::frame_from_capture(&report.captures[0]);
     let running_full = Region::full(running.cols(), running.rows());
@@ -1460,7 +1460,7 @@ fn assert_live_activity_report(frame: &TerminalFrame, report: &ProofReport) {
         "Running   printf activity-details",
         "Skill     review",
         "Running   { cargo fmt; cargo test; }",
-        "Running a command 0s  ·  step 1  ·  turn 0s",
+        "Belly-sliding 0s  ·  step 1  ·  turn 0s",
     ] {
         assertion::assert_text_in_region(&running, row, &running_full);
     }
@@ -1481,13 +1481,14 @@ fn assert_live_activity_report(frame: &TerminalFrame, report: &ProofReport) {
         "{group_row}"
     );
     assert!(group_row.ends_with(" 0s"), "{group_row}");
-    // Earlier finished calls and the running command's text in the status
-    // line are not repeated.
+    // Earlier finished calls are not repeated, and the status line shows a
+    // status word instead of the running call its row already names.
     for hidden in [
         "obsolete-command",
         "SELECT 1",
         "✓ Read",
         "Running { cargo fmt",
+        "Running a command",
         "hidden-command-tail",
         "Working...",
         "Tools:",
@@ -1504,12 +1505,13 @@ fn assert_live_activity_report(frame: &TerminalFrame, report: &ProofReport) {
         "✗ Ran       { cargo fmt; cargo test; }",
         "│ group failed",
         "Edit      src/example.rs",
-        "Editing a file 0s",
+        "Belly-sliding 0s  ·  step 1",
     ] {
         assertion::assert_text_in_region(&settled, row, &settled_full);
     }
     let settled_text = settled.all_text();
     for hidden in [
+        "Editing a file",
         "printf activity-details",
         "✗ Skill",
         "error line",

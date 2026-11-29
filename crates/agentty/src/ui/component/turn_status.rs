@@ -1,14 +1,17 @@
 //! Status line shown above the composer while a turn runs, such as
-//! `⠹ Running a command 12s  ·  step 4  ·  turn 1m 5s`.
+//! `⠹ Deep-diving 12s  ·  step 4  ·  turn 1m 5s`.
 //!
-//! The line names what the turn does now, without the target the
-//! timeline's running row already shows, and for how long, the step count,
+//! The line names what the turn does now and for how long, the step count,
 //! and the whole turn's time, which reads the same source as the composer's
-//! `Timer`. A caller may pass a telemetry line for the slot on its right; as
-//! the pane narrows, the slot, the turn time, the step count, and the
-//! action timer give way in that order before the action is truncated. Key
-//! hints stay in the footer, which knows what each key does in the current
-//! mode.
+//! `Timer`. A call the timeline already shows as a running row, or a turn
+//! with nothing current to report, reads as a word from [`STATUS_WORDS`]
+//! picked by the step count instead of repeating that row; reasoning titles
+//! and progress text, which have no row, are named as they are.
+//!
+//! A caller may pass a telemetry line for the slot on its right; as the
+//! pane narrows, the slot, the turn time, the step count, and the action
+//! timer give way in that order before the action is truncated. Key hints
+//! stay in the footer, which knows what each key does in the current mode.
 
 use ag_tui_text::text_util;
 use ratatui::style::Style;
@@ -19,6 +22,23 @@ use crate::domain::turn_timeline::CurrentAction;
 use crate::ui::component::turn_timeline;
 use crate::ui::style;
 
+/// Words the line cycles through by step count; `None` names the running
+/// call's kind, such as `Running a command`, or reads `Working` before the
+/// turn reports anything.
+const STATUS_WORDS: [Option<&str>; 12] = [
+    Some(DEFAULT_ACTION),
+    Some("Belly-sliding"),
+    None,
+    Some("Deep-diving"),
+    Some("Tinkering"),
+    Some("Ice-holing"),
+    Some("Pondering"),
+    Some("Chasing omul"),
+    Some("Crafting"),
+    Some("Shell-cracking"),
+    Some("Untangling"),
+    Some("Herding agents"),
+];
 /// Action shown before the turn reports what it does.
 const DEFAULT_ACTION: &str = "Working";
 /// Narrowest truncated action.
@@ -71,7 +91,7 @@ pub(crate) fn turn_status_line(
 
 /// The status line's segments, before they are fitted to a width.
 struct StatusSegments {
-    /// The current action without its target.
+    /// The current action without its target, or a status word.
     action: String,
     spinner: &'static str,
     step: Option<String>,
@@ -89,10 +109,13 @@ impl StatusSegments {
 
             text_util::format_duration_compact(elapsed_seconds)
         });
-        let action = input.current.map_or_else(
-            || DEFAULT_ACTION.to_string(),
-            |current| current.label.clone(),
-        );
+        let action = match input.current {
+            Some(current) if !current.has_row => current.label.clone(),
+            current => STATUS_WORDS[input.step_count % STATUS_WORDS.len()]
+                .or_else(|| current.map(|current| current.label.as_str()))
+                .unwrap_or(DEFAULT_ACTION)
+                .to_string(),
+        };
 
         Self {
             action,
