@@ -56,10 +56,89 @@ impl GraphDriver {
     }
 }
 
+/// Waits out one interval before the driver places a node waiting for disk
+/// space again; tests replace it with ticks they release.
+pub(super) type DiskRescanTimer = Arc<dyn Fn() -> DiskRescanTick + Send + Sync>;
+
+/// One interval of a [`DiskRescanTimer`].
+pub(super) type DiskRescanTick = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Returns a [`DiskRescanTimer`] that waits `interval`.
+pub(super) fn disk_rescan_every(interval: std::time::Duration) -> DiskRescanTimer {
+    Arc::new(move || Box::pin(tokio::time::sleep(interval)))
+}
+
+/// Whether a node of a driver's graph waits for disk space, which the
+/// session heard once, and the armed timer that places it again.
+#[derive(Default)]
+struct DiskWait {
+    timer: Option<DiskRescanTick>,
+    waited: bool,
+}
+
+/// What a running dispatch pass told its driver.
+enum PassEvent {
+    /// A scan of the pass ended.
+    Scanned,
+    /// A graph node settled, perhaps one of the pass.
+    Settled,
+    /// The driver asked the pass for a rescan.
+    Forwarded,
+}
+
+/// The executions of a running pass its driver has seen admitted, and those
+/// it already announced as settled, so it reports a settled node while the
+/// pass still runs other nodes and never twice.
+#[derive(Default)]
+struct PassFollow {
+    announced: Vec<GraphExecutionRef>,
+    seen: Vec<GraphExecutionRef>,
+}
+
+impl PassFollow {
+    /// Records the executions `executor` still settles, after a scan
+    /// admitted them.
+    fn observe(&mut self, executor: &GraphExecutor) {
+        for execution in executor.unsettled_executions() {
+            if !self.seen.contains(&execution) {
+                self.seen.push(execution);
+            }
+        }
+    }
+
+    /// Returns, and marks announced, the seen executions `executor` no
+    /// longer settles. A node that settles before the scan that admitted it
+    /// ends is never seen; the pass's receipts report it.
+    fn settled(&mut self, executor: &GraphExecutor) -> Vec<GraphExecutionRef> {
+        let unsettled = executor.unsettled_executions();
+        let settled: Vec<GraphExecutionRef> = self
+            .seen
+            .iter()
+            .filter(|execution| {
+                !unsettled.contains(execution) && !self.announced.contains(execution)
+            })
+            .cloned()
+            .collect();
+        self.announced.extend(settled.iter().cloned());
+
+        settled
+    }
+
+    /// The executions of `receipts` not announced yet.
+    fn unannounced(&self, receipts: &[GraphExecutionRecord]) -> Vec<GraphExecutionRef> {
+        receipts
+            .iter()
+            .map(|receipt| receipt.execution.clone())
+            .filter(|execution| !self.announced.contains(execution))
+            .collect()
+    }
+}
+
 /// Session state a graph driver works in and reports to.
 pub(super) struct GraphDriverSession {
-    /// How often the driver places a node waiting for disk space again.
-    pub(super) disk_rescan: std::time::Duration,
+    /// Paces how often the driver places a node waiting for disk space
+    /// again.
+    pub(super) disk_rescan: DiskRescanTimer,
     /// Places each of the graph's nodes in its Env.
     pub(super) environments: Arc<dyn GraphEnvResolver>,
     /// Status leases the driver settles after each dispatch pass.
@@ -1016,7 +1095,7 @@ impl App {
             Arc::clone(&transcript),
         );
         let session = GraphDriverSession {
-            disk_rescan: DISK_WAIT_RESCAN,
+            disk_rescan: disk_rescan_every(DISK_WAIT_RESCAN),
             environments,
             leases,
             transcript,
@@ -1264,7 +1343,7 @@ impl AppServices {
     {
         let mut wake = self.graph_wake.subscribe();
         let mut releases = self.graph_resources.subscribe_releases();
-        let mut waited_for_disk = false;
+        let mut disk = DiskWait::default();
         loop {
             wake.borrow_and_update();
             releases.borrow_and_update();
@@ -1290,24 +1369,35 @@ impl AppServices {
                     usage_purpose: Some(ag_contracts::UsagePurpose::Other),
                     ..ag_worker::RunScope::default()
                 },
-                executor.run_ready(&graph.id, graph.revision, &session.environments, permission),
+                executor.run_ready_pass(
+                    &graph.id,
+                    graph.revision,
+                    &session.environments,
+                    permission,
+                ),
             );
-            let result = self
-                .announce_settlements_during(&graph.session_id, pass)
+            let mut follow = PassFollow::default();
+            let ag_worker::GraphPass { receipts, result } = self
+                .run_pass(
+                    graph,
+                    executor,
+                    session,
+                    (&mut wake, &mut disk, &mut follow),
+                    pass,
+                )
                 .await;
             // The pass settled every node it admitted; a node that becomes
             // ready later takes a new lease when it starts.
             session.leases.finish(self).await;
+            // Also after a failure, a node that succeeded in the pass may
+            // leave an output waiting for approval.
+            let unannounced = follow.unannounced(&receipts);
+            self.announce_outputs_awaiting_acceptance(graph, &unannounced, &session.transcript)
+                .await;
             match result {
-                Ok(receipts) if !receipts.is_empty() => {
+                Ok(()) if !receipts.is_empty() => {
                     self.reconcile_graph_worktrees(graph);
                     self.tidy_graph_space(graph);
-                    self.announce_outputs_awaiting_acceptance(
-                        graph,
-                        &receipts,
-                        &session.transcript,
-                    )
-                    .await;
                     // Settlement stores results after the worker's own status
                     // updates; refresh session views that project them.
                     SessionTaskService::emit_session_updated(
@@ -1317,7 +1407,7 @@ impl AppServices {
                     );
                     self.wake_graphs();
                 }
-                Ok(_) => {}
+                Ok(()) => {}
                 Err(error) => {
                     tracing::warn!(graph_id = graph.id, %error, "Graph dispatch failed");
                     if !self.keeps_driving_after_failed_pass(graph).await {
@@ -1343,10 +1433,7 @@ impl AppServices {
             {
                 return true;
             }
-            let waits_for_disk = self
-                .announce_disk_wait(executor, graph, session, waited_for_disk)
-                .await;
-            waited_for_disk = waits_for_disk;
+            self.track_disk_wait(executor, graph, session, &mut disk);
             tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return false,
@@ -1355,17 +1442,17 @@ impl AppServices {
                 () = executor.capacity_released() => {},
                 () = executor.environment_released() => {},
                 // Nothing signals space another program frees.
-                () = tokio::time::sleep(session.disk_rescan), if waits_for_disk => {},
+                () = Self::disk_rescan_due(&mut disk) => {},
             }
         }
     }
 
-    /// Says once in the chat of `graph`'s session that a node of `executor`
-    /// started waiting for disk space, which `waited` says it already did,
-    /// and returns whether one waits. Nothing is freed on its own: the
-    /// notice says where to free space, and its update releases the
-    /// automatic review hold.
-    async fn announce_disk_wait(
+    /// Says once in the chat of `graph`'s session, from a tracked task beside
+    /// any running pass, that a node of `executor` started waiting for disk
+    /// space, which `waited` says it already did, and returns whether one
+    /// waits. Nothing is freed on its own: the notice says where to free
+    /// space, and its update releases the automatic review hold.
+    fn announce_disk_wait(
         &self,
         executor: &GraphExecutor,
         graph: &ExecutionGraph,
@@ -1385,21 +1472,27 @@ impl AppServices {
             });
         let waits = disk_wait.is_some();
         if let Some((node_id, free, needed, unmeasured)) = disk_wait.filter(|_| !waited) {
-            SessionTaskService::append_workflow_notice(
-                &session.transcript,
-                self.db(),
-                &self.event_sender(),
-                &self.session_update_versions(),
-                &graph.session_id,
-                &TranscriptNotice::Worktree.format(format!(
-                    "Node {node_id} waits for disk space ({} free, {} needed{}); press f in this \
-                     session's graph view (w) to see which ignored directories you can free",
-                    format_gib(free),
-                    format_gib(needed),
-                    crate::presentation::execution_graph::unmeasured_note(unmeasured)
-                )),
-            )
-            .await;
+            let notice = TranscriptNotice::Worktree.format(format!(
+                "Node {node_id} waits for disk space ({} free, {} needed{}); press f in this \
+                 session's graph view (w) to see which ignored directories you can free",
+                format_gib(free),
+                format_gib(needed),
+                crate::presentation::execution_graph::unmeasured_note(unmeasured)
+            ));
+            let services = self.clone();
+            let session_id = graph.session_id.clone();
+            let transcript = Arc::clone(&session.transcript);
+            self.track_cleanup_task(spawn::spawn_detached(async move {
+                SessionTaskService::append_workflow_notice(
+                    &transcript,
+                    services.db(),
+                    &services.event_sender(),
+                    &services.session_update_versions(),
+                    &session_id,
+                    &notice,
+                )
+                .await;
+            }));
         }
 
         waits
@@ -1482,30 +1575,115 @@ impl AppServices {
         }));
     }
 
-    /// Runs one dispatch `pass` and refreshes the views of `session_id`
-    /// whenever a graph node settles meanwhile. A pass starts nodes as
-    /// others settle until nothing more is ready, and its own update follows
-    /// only its end, so remote devices would otherwise see none of the
-    /// settlements before it.
-    async fn announce_settlements_during<Output>(
+    /// Runs `executor`'s dispatch `pass` of `graph`, which lasts as long as
+    /// its longest turn, and meanwhile follows the changes it cannot observe
+    /// itself. A pass starts nodes as others settle until nothing more is
+    /// ready, and its own update follows only its end, so the session's
+    /// views are refreshed whenever a graph node settles, or remote devices
+    /// would see none of the settlements before it. Each gate change on
+    /// `wake`, such as a freed worktree or an accepted output, and each tick
+    /// of the disk rescan timer asks the running call for one scan. After
+    /// each scan of the call, `disk` tells the session once of a disk wait
+    /// and keeps the timer armed while one lasts. When a node of the call
+    /// settles, which `follow` tells, the driver reconciles and tidies the
+    /// session's worktrees and announces an output that waits for approval
+    /// at once, not after the call's longest turn.
+    async fn run_pass<Output>(
         &self,
-        session_id: &SessionId,
+        graph: &ExecutionGraph,
+        executor: &GraphExecutor,
+        session: &GraphDriverSession,
+        (wake, disk, follow): (
+            &mut tokio::sync::watch::Receiver<u64>,
+            &mut DiskWait,
+            &mut PassFollow,
+        ),
         pass: impl Future<Output = Output>,
     ) -> Output {
         let mut settlements = self.graph_resources.subscribe_releases();
+        let mut scans = executor.subscribe_scans();
         tokio::pin!(pass);
         loop {
-            tokio::select! {
+            let event = tokio::select! {
                 biased;
                 output = &mut pass => return output,
                 Ok(()) = settlements.changed() => {
                     SessionTaskService::emit_session_updated(
                         &self.event_sender(),
                         &self.session_update_versions(),
-                        session_id,
+                        &graph.session_id,
                     );
+
+                    PassEvent::Settled
                 }
+                Ok(()) = scans.changed() => PassEvent::Scanned,
+                // A closed wake channel only disables this branch.
+                Ok(()) = wake.changed() => {
+                    executor.rescan();
+
+                    PassEvent::Forwarded
+                }
+                () = Self::disk_rescan_due(disk) => {
+                    executor.rescan();
+
+                    PassEvent::Forwarded
+                }
+            };
+            match event {
+                PassEvent::Scanned => {
+                    follow.observe(executor);
+                    self.track_disk_wait(executor, graph, session, disk);
+                }
+                PassEvent::Settled => {
+                    let settled = follow.settled(executor);
+                    if !settled.is_empty() {
+                        // What waits for a node to settle does not wait for
+                        // the call's longest turn. It runs beside the pass,
+                        // which may hold a storage connection meanwhile.
+                        self.reconcile_graph_worktrees(graph);
+                        self.tidy_graph_space(graph);
+                        let services = self.clone();
+                        let graph = graph.clone();
+                        let transcript = Arc::clone(&session.transcript);
+                        self.track_cleanup_task(spawn::spawn_detached(async move {
+                            services
+                                .announce_outputs_awaiting_acceptance(&graph, &settled, &transcript)
+                                .await;
+                        }));
+                    }
+                }
+                PassEvent::Forwarded => {}
             }
+        }
+    }
+
+    /// Tells `graph`'s session once that a node of `executor` waits for
+    /// disk space, and keeps `disk`'s rescan timer armed exactly while one
+    /// does, from the moment the wait began.
+    fn track_disk_wait(
+        &self,
+        executor: &GraphExecutor,
+        graph: &ExecutionGraph,
+        session: &GraphDriverSession,
+        disk: &mut DiskWait,
+    ) {
+        disk.waited = self.announce_disk_wait(executor, graph, session, disk.waited);
+        if !disk.waited {
+            disk.timer = None;
+        } else if disk.timer.is_none() {
+            disk.timer = Some((session.disk_rescan)());
+        }
+    }
+
+    /// Resolves when `disk`'s rescan timer fires, which disarms it, and
+    /// never while none is armed.
+    async fn disk_rescan_due(disk: &mut DiskWait) {
+        match disk.timer.as_mut() {
+            Some(timer) => {
+                timer.await;
+                disk.timer = None;
+            }
+            None => std::future::pending().await,
         }
     }
 
@@ -1518,9 +1696,12 @@ impl AppServices {
     async fn announce_outputs_awaiting_acceptance(
         &self,
         graph: &ExecutionGraph,
-        receipts: &[GraphExecutionRecord],
+        executions: &[GraphExecutionRef],
         transcript: &Arc<Mutex<SessionTranscript>>,
     ) {
+        if executions.is_empty() {
+            return;
+        }
         let repository = self.db().graphs();
         let progress = repository.progress(&graph.id).await.ok().flatten();
         // An expansion may have appended dependents since the driver started.
@@ -1532,11 +1713,10 @@ impl AppServices {
                 outputs_awaiting_acceptance(progress)
                     .into_iter()
                     .filter(|(producer, _)| {
-                        producer.executions.last().is_some_and(|execution| {
-                            receipts
-                                .iter()
-                                .any(|receipt| receipt.execution == *execution)
-                        })
+                        producer
+                            .executions
+                            .last()
+                            .is_some_and(|execution| executions.contains(execution))
                     })
                     .map(|(producer, result)| {
                         (

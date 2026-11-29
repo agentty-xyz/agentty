@@ -688,7 +688,8 @@ async fn a_graph_waiting_for_disk_space_tells_the_session_once_and_only_rescans(
     let locates = Arc::new(AtomicUsize::new(0));
     let mut session = driver_session();
     session.environments = Arc::new(NoRoomEnvs(Arc::clone(&locates)));
-    session.disk_rescan = std::time::Duration::from_millis(5);
+    session.disk_rescan =
+        crate::app::execution_graph::disk_rescan_every(std::time::Duration::from_millis(5));
     let cancellation = CancellationToken::new();
     let versions = app.services.session_update_versions();
     let version = || {

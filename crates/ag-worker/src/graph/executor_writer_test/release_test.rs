@@ -3,14 +3,15 @@
 //! nodes it did not reach.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use ag_session::GraphWorkspaceAccess;
 use tokio::sync::mpsc;
 
 use super::{
-    executor, graph, is_woken, jobs, node_ids, run_pass, run_ready, stalling_executor, within,
-    writer, writer_wait,
+    GatedRunner, executor, graph, is_queued, is_woken, jobs, node_ids, run_pass, run_ready,
+    stalling_executor, until_unqueued, within, writer, writer_wait,
 };
 use crate::graph::GraphResources;
 
@@ -190,5 +191,177 @@ async fn a_scan_cut_short_by_dispatch_capacity_keeps_the_wait_it_did_not_reach()
     finish_reader.send(()).expect("reader finishes");
     finish_holder.send(()).expect("holder finishes");
     within(reader_pass).await.expect("pass").expect("admitted");
+    within(holder_pass).await.expect("pass").expect("admitted");
+}
+
+#[tokio::test]
+async fn a_head_whose_node_fails_leaves_the_queue_before_its_long_reader_drains() {
+    // Arrange: `holder` takes the one slot; `head` claims a long reader and
+    // a reader that fails, and is refused its writer after reaching every
+    // node, so it heads the queue.
+    let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(2));
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let holder = graph("holder", &[("holder", writer())]);
+    let head = graph(
+        "head",
+        &[
+            ("long", GraphWorkspaceAccess::SharedRead),
+            ("panics", GraphWorkspaceAccess::SharedRead),
+            ("w", writer()),
+        ],
+    );
+    let other = graph("other", &[("other", writer())]);
+    let holder_executor = executor(&holder, &resources, &started);
+    let head_executor = executor(&head, &resources, &started);
+    let other_executor = executor(&other, &resources, &started);
+    let holder_pass = run_ready(&holder_executor, "holder");
+    let (_, _, finish_holder) = within(runs.recv()).await.expect("holder runs");
+    let mut scans = head_executor.subscribe_scans();
+    let head_pass = run_ready(&head_executor, "head");
+    let (long, _, finish_long) = within(runs.recv()).await.expect("long reader runs");
+    within(scans.changed()).await.expect("the head's scan ends");
+
+    // Act: the failure ends the head's starts while `long` drains.
+    until_unqueued(&head_executor).await;
+    run_pass(&other_executor, "other").await.expect("queued");
+    finish_holder.send(()).expect("holder finishes");
+    within(other_executor.capacity_released()).await;
+    let other_pass = run_ready(&other_executor, "other");
+    let (served, _, finish_other) = within(runs.recv()).await.expect("other runs");
+    let head_still_drains = !head_pass.is_finished();
+    finish_other.send(()).expect("other finishes");
+    finish_long.send(()).expect("long finishes");
+
+    // Assert
+    assert_eq!(long, "long");
+    assert_eq!(served, "other", "the freed slot reaches the next session");
+    assert!(head_still_drains, "while the long reader still runs");
+    let failed = within(head_pass).await.expect("pass task");
+    assert_eq!(
+        failed.expect_err("the reader failed").to_string(),
+        "Graph node runner panicked"
+    );
+    within(holder_pass).await.expect("pass").expect("admitted");
+    within(other_pass).await.expect("pass").expect("admitted");
+}
+
+#[tokio::test]
+async fn a_head_canceled_while_a_slow_node_stops_leaves_the_queue_at_once() {
+    // Arrange: `holder` takes the one slot; `head` runs a slow reader and
+    // heads the queue with its refused writer.
+    let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(2));
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let holder = graph("holder", &[("holder", writer())]);
+    let head = graph(
+        "head",
+        &[("slow", GraphWorkspaceAccess::SharedRead), ("w", writer())],
+    );
+    let other = graph("other", &[("other", writer())]);
+    let holder_executor = executor(&holder, &resources, &started);
+    let head_executor = executor(&head, &resources, &started);
+    let other_executor = executor(&other, &resources, &started);
+    let holder_pass = run_ready(&holder_executor, "holder");
+    let (_, _, finish_holder) = within(runs.recv()).await.expect("holder runs");
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let mut scans = head_executor.subscribe_scans();
+    let head_pass = tokio::spawn(crate::in_scope(
+        crate::RunScope {
+            cancellation: Some(cancellation.clone()),
+            ..crate::RunScope::default()
+        },
+        {
+            let head_executor = Arc::clone(&head_executor);
+            async move {
+                head_executor
+                    .run_ready(
+                        "head",
+                        std::num::NonZeroU64::MIN,
+                        &crate::graph::support_test::environments(),
+                        ag_contracts::PermissionMode::AutoEdit,
+                    )
+                    .await
+            }
+        },
+    ));
+    let (slow, _, finish_slow) = within(runs.recv()).await.expect("slow reader runs");
+    within(scans.changed()).await.expect("a scan ends");
+    let queued_before = is_queued(&head_executor);
+
+    // Act: the stop is the only thing that wakes the head; the slow reader
+    // keeps running.
+    cancellation.cancel();
+    until_unqueued(&head_executor).await;
+    run_pass(&other_executor, "other").await.expect("queued");
+    finish_holder.send(()).expect("holder finishes");
+    within(other_executor.capacity_released()).await;
+    let other_pass = run_ready(&other_executor, "other");
+    let (served, _, finish_other) = within(runs.recv()).await.expect("other runs");
+    let head_still_drains = !head_pass.is_finished();
+    finish_other.send(()).expect("other finishes");
+    finish_slow.send(()).expect("slow finishes");
+
+    // Assert
+    assert_eq!(slow, "slow");
+    assert!(queued_before, "the head held its place while awaiting");
+    assert_eq!(served, "other");
+    assert!(head_still_drains, "the slow node still runs");
+    let receipts = within(head_pass)
+        .await
+        .expect("pass task")
+        .expect("canceled");
+    assert_eq!(node_ids(&receipts), ["slow"]);
+    within(holder_pass).await.expect("pass").expect("admitted");
+    within(other_pass).await.expect("pass").expect("admitted");
+}
+
+#[tokio::test]
+async fn a_wave_that_admitted_a_node_and_was_refused_a_writer_gives_its_place_up() {
+    // Arrange: `holder` takes the one slot; the wave admits `r` and is
+    // refused `w`, then awaits `r` without following the pool's wakeup.
+    let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(2));
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let holder = graph("holder", &[("holder", writer())]);
+    let wave = graph(
+        "wave",
+        &[("r", GraphWorkspaceAccess::SharedRead), ("w", writer())],
+    );
+    let other = graph("other", &[("other", writer())]);
+    let holder_executor = executor(&holder, &resources, &started);
+    let wave_executor = Arc::new(
+        crate::graph::GraphExecutor::new(
+            Arc::new(super::rescan::fake_repository(&wave)),
+            Arc::new(resources.with_budgets(HashMap::new())),
+            Arc::new(GatedRunner(started.clone())),
+        )
+        .with_wave_limit(jobs(2)),
+    );
+    let other_executor = executor(&other, &resources, &started);
+    let holder_pass = run_ready(&holder_executor, "holder");
+    let (_, _, finish_holder) = within(runs.recv()).await.expect("holder runs");
+    let mut scans = wave_executor.subscribe_scans();
+    let wave_pass = run_ready(&wave_executor, "wave");
+    let (reader, _, finish_reader) = within(runs.recv()).await.expect("r runs");
+    within(scans.changed()).await.expect("the wave's scan ends");
+    let wave_queued = is_queued(&wave_executor);
+
+    // Act: `other` queues and takes the freed slot while the wave awaits.
+    run_pass(&other_executor, "other").await.expect("queued");
+    finish_holder.send(()).expect("holder finishes");
+    within(other_executor.capacity_released()).await;
+    let other_pass = run_ready(&other_executor, "other");
+    let (served, _, finish_other) = within(runs.recv()).await.expect("other runs");
+    finish_other.send(()).expect("other finishes");
+    within(other_pass).await.expect("pass").expect("admitted");
+    finish_reader.send(()).expect("r finishes");
+    let (next_wave, _, finish_w) = within(runs.recv()).await.expect("w runs");
+    finish_w.send(()).expect("w finishes");
+
+    // Assert
+    assert_eq!(reader, "r");
+    assert!(!wave_queued, "a wave that admitted a node leaves the queue");
+    assert_eq!(served, "other");
+    assert_eq!(next_wave, "w", "its next wave takes the slot");
+    let receipts = within(wave_pass).await.expect("pass").expect("admitted");
+    assert_eq!(node_ids(&receipts), ["r", "w"]);
     within(holder_pass).await.expect("pass").expect("admitted");
 }

@@ -52,6 +52,9 @@ mod lifecycle;
 #[path = "execution_graph_control_test.rs"]
 mod control;
 
+#[path = "execution_graph_wake_test.rs"]
+mod wake;
+
 #[tokio::test]
 async fn graph_launch_rejects_missing_budgets_and_unsupported_profiles_before_persistence() {
     // Arrange
@@ -1455,7 +1458,9 @@ pub(in crate::app) async fn seed_session_in(
 /// empty chat.
 fn driver_session() -> GraphDriverSession {
     GraphDriverSession {
-        disk_rescan: crate::app::session::DISK_WAIT_RESCAN,
+        disk_rescan: crate::app::execution_graph::disk_rescan_every(
+            crate::app::session::DISK_WAIT_RESCAN,
+        ),
         environments: SessionWorktreeEnvs::resolver(
             SessionId::from("sess"),
             PathBuf::from("workspace"),

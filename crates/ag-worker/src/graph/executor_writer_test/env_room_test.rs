@@ -193,3 +193,148 @@ async fn a_writer_without_room_beside_a_long_turn_waits_without_spinning_until_i
     assert_eq!(node_ids(&receipts), ["long"]);
     assert!(!is_woken(&waiting_executor), "no queue place to wake");
 }
+
+#[tokio::test]
+async fn a_rescan_request_places_a_writer_without_room_again_while_a_long_turn_runs() {
+    // Arrange: `long` runs while `new-api` finds no room for its Env.
+    let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(4));
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let waiting = graph(
+        "waiting",
+        &[
+            ("long", GraphWorkspaceAccess::SharedRead),
+            ("new-api", writer()),
+        ],
+    );
+    let executor = executor(&waiting, &resources, &started);
+    let envs = Arc::new(RoomEnvs::default());
+    let mut scans = executor.subscribe_scans();
+    let pass = run_ready_in(&executor, "waiting", envs.clone());
+    let (long, _, finish_long) = within(runs.recv()).await.expect("long turn runs");
+    within(scans.changed()).await.expect("the first scan ends");
+
+    // Act: room frees, which only the host can tell it.
+    envs.room.store(true, Ordering::SeqCst);
+    executor.rescan();
+    let (writer_node, _, finish_writer) = within(runs.recv()).await.expect("writer runs");
+    let long_still_runs = !finish_long.is_closed();
+    finish_writer.send(()).expect("writer finishes");
+    finish_long.send(()).expect("long finishes");
+    let receipts = within(pass).await.expect("pass").expect("admitted");
+
+    // Assert
+    assert_eq!(long, "long");
+    assert_eq!(writer_node, "new-api");
+    assert!(long_still_runs, "it starts during the long turn");
+    assert_eq!(node_ids(&receipts), ["long", "new-api"]);
+}
+
+#[tokio::test]
+async fn rescan_requests_with_nothing_changed_cost_one_scan_each_and_register_nothing() {
+    // Arrange
+    let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(4));
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let waiting = graph(
+        "waiting",
+        &[
+            ("long", GraphWorkspaceAccess::SharedRead),
+            ("new-api", writer()),
+        ],
+    );
+    let executor = executor(&waiting, &resources, &started);
+    let envs = Arc::new(RoomEnvs::default());
+    let mut scans = executor.subscribe_scans();
+    let pass = run_ready_in(&executor, "waiting", envs.clone());
+    let (_, _, finish_long) = within(runs.recv()).await.expect("long turn runs");
+    within(scans.changed()).await.expect("the first scan ends");
+
+    // Act
+    let mut asked = Vec::new();
+    for _ in 0..3 {
+        executor.rescan();
+        within(scans.changed()).await.expect("a scan ends");
+        asked.push(envs.asked.load(Ordering::SeqCst));
+    }
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+    let idle = envs.asked.load(Ordering::SeqCst);
+    let woken = is_woken(&executor);
+    finish_long.send(()).expect("long finishes");
+    let receipts = within(pass).await.expect("pass").expect("admitted");
+
+    // Assert
+    assert_eq!(asked, [2, 3, 4], "one scan per request");
+    assert_eq!(idle, 4, "no scan without a request");
+    assert!(!woken, "no queue place, no wakeup");
+    assert!(runs.try_recv().is_err());
+    assert_eq!(node_ids(&receipts), ["long"]);
+}
+
+/// Places every node in the workspace and, the first time it is asked
+/// about room, refuses it but asks the executor to scan again and makes
+/// room, as a host that saw space free during that scan would.
+#[derive(Default)]
+struct RescanningEnvs {
+    executor: std::sync::OnceLock<std::sync::Weak<crate::graph::GraphExecutor>>,
+    room: AtomicBool,
+}
+
+#[async_trait]
+impl GraphEnvResolver for RescanningEnvs {
+    async fn locate(
+        &self,
+        _graph_id: &str,
+        _node: &GraphNode,
+    ) -> Result<Option<GraphEnvLocation>, OneShotError> {
+        Ok(Some(workspace()))
+    }
+
+    async fn prepare(
+        &self,
+        _dispatch: &GraphDispatch,
+        _location: &GraphEnvLocation,
+    ) -> Result<(), OneShotError> {
+        Ok(())
+    }
+
+    fn admit_new_env(
+        &self,
+        _node: &GraphNode,
+        _demand: &GraphEnvDemand,
+    ) -> Result<(), GraphBlockedReason> {
+        if self.room.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        if let Some(executor) = self.executor.get().and_then(std::sync::Weak::upgrade) {
+            executor.rescan();
+        }
+
+        Err(GraphBlockedReason::DiskSpace {
+            free: 1,
+            needed: 2,
+            unmeasured: 0,
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_rescan_requested_during_the_last_scan_scans_again_before_returning() {
+    // Arrange: nothing else runs, so the refusing scan would end the call.
+    let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(4));
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let waiting = graph("waiting", &[("new-api", writer())]);
+    let executor = executor(&waiting, &resources, &started);
+    let envs = Arc::new(RescanningEnvs::default());
+    let _ = envs.executor.set(Arc::downgrade(&executor));
+
+    // Act
+    let pass = run_ready_in(&executor, "waiting", envs);
+    let (writer_node, _, finish) = within(runs.recv()).await.expect("writer runs");
+    finish.send(()).expect("writer finishes");
+    let receipts = within(pass).await.expect("pass").expect("admitted");
+
+    // Assert
+    assert_eq!(writer_node, "new-api");
+    assert_eq!(node_ids(&receipts), ["new-api"]);
+}

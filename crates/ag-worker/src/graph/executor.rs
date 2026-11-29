@@ -179,11 +179,14 @@ pub struct GraphExecutor {
     resource_waits: ResourceWaits,
     resources: Arc<GraphResources>,
     runner: Arc<dyn GraphNodeRunner>,
+    /// Counts the scans that ended, after each recorded its resource waits.
+    scans: watch::Sender<u64>,
     /// Nodes this executor admitted whose tasks have not ended.
     running: Arc<std::sync::atomic::AtomicUsize>,
-    /// Counts settlements of the nodes this executor admitted, so a
-    /// running call scans again after each.
-    settled: watch::Sender<u64>,
+    /// Counts settlements of the nodes this executor admitted and the
+    /// host's [`Self::rescan`] requests, so a running call scans again after
+    /// each.
+    rescans: watch::Sender<u64>,
     unsettled: UnsettledExecutions,
     wave_limit: Option<NonZeroUsize>,
     /// Nodes the writer pool refused during the current scan.
@@ -256,7 +259,8 @@ impl GraphExecutor {
             resources,
             runner,
             running: Arc::default(),
-            settled: watch::channel(0).0,
+            rescans: watch::channel(0).0,
+            scans: watch::channel(0).0,
             unsettled: Arc::default(),
             wave_limit: None,
             writer_refused: Arc::default(),
@@ -276,10 +280,11 @@ impl GraphExecutor {
     }
 
     /// Dispatches ready branches concurrently and scans again whenever one of
-    /// them settles or a shared resource it waited for frees, so a node that
-    /// becomes ready starts without waiting for its peers. Returns only newly
-    /// admitted receipts, once nothing it admitted still runs and a scan
-    /// admits nothing more, never an inferred graph-complete status. Nodes
+    /// them settles, a shared resource it waited for frees, or the host asks
+    /// through [`Self::rescan`], so a node that becomes ready starts without
+    /// waiting for its peers. Returns only newly admitted receipts, once
+    /// nothing it admitted still runs and a scan admits nothing more, never
+    /// an inferred graph-complete status. Nodes
     /// with exhausted shared budgets, writers that find the shared writer pool
     /// full, and nodes whose Env `environments` cannot offer yet remain
     /// unclaimed for a later call. Each scan reloads the graph that `revision`
@@ -297,8 +302,12 @@ impl GraphExecutor {
     /// host that stops calling while it holds a place calls
     /// [`Self::leave_writer_queue`].
     ///
-    /// Once its run scope is canceled, or a node or a scan fails, it starts
-    /// nothing more and returns after every admitted node settled.
+    /// It returns only after a scan that admitted nothing while nothing it
+    /// admitted still runs and nothing settled or asked for a rescan during
+    /// that scan. Once its run scope is canceled, or a node or a scan fails,
+    /// it starts nothing more, leaves the writer queue, since it no longer
+    /// follows the pool's wakeup, and returns after every admitted node
+    /// settled.
     ///
     /// # Errors
     /// Rejects stale graphs, unsupported profiles, unknown budgets,
@@ -315,51 +324,88 @@ impl GraphExecutor {
         environments: &Arc<dyn GraphEnvResolver>,
         session_permissions: PermissionMode,
     ) -> Result<Vec<GraphExecutionRecord>, OneShotError> {
+        let pass = self
+            .run_ready_pass(graph_id, revision, environments, session_permissions)
+            .await;
+
+        pass.result.map(|()| pass.receipts)
+    }
+
+    /// Like [`Self::run_ready`], keeping the receipts of the nodes it
+    /// admitted when it fails, so a host can still report the nodes that
+    /// succeeded.
+    pub async fn run_ready_pass(
+        &self,
+        graph_id: &str,
+        revision: NonZeroU64,
+        environments: &Arc<dyn GraphEnvResolver>,
+        session_permissions: PermissionMode,
+    ) -> GraphPass {
         let context = RunContext::current();
-        let mut settlements = self.settled.subscribe();
+        let mut settlements = self.rescans.subscribe();
+        // Set before a failed node task signals its end, so no scan starts
+        // after a failure the join set has not reported yet.
+        let failing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut receipts = Vec::new();
         let mut work = GraphWave(JoinSet::new());
         let mut failure = None;
         loop {
-            // A failure that already ended a node task stops any further
-            // start, even when a peer settled first.
             while let Some(result) = work.0.try_join_next() {
                 Self::record_failure(&mut failure, result);
             }
-            if failure.is_none() && !context.is_cancelled() {
-                // Settlements from here on start the next scan.
+            let failed = |failure: &Option<OneShotError>| {
+                failure.is_some() || failing.load(std::sync::atomic::Ordering::SeqCst)
+            };
+            if !failed(&failure) && !context.is_cancelled() {
+                // Settlements and rescan requests from here on start the
+                // next scan.
                 settlements.borrow_and_update();
                 let scan = self
                     .scan(
                         (graph_id, revision),
                         environments,
                         session_permissions,
-                        (&mut work, &mut receipts),
+                        (&mut work, &mut receipts, &failing),
                     )
                     .await;
                 match scan {
-                    // Nothing it admitted still runs and nothing more could
-                    // start, so the call ends, keeping any place it kept.
-                    Ok(false) if self.running_count() == 0 => {
-                        while let Some(result) = work.0.try_join_next() {
+                    // Nothing it admitted still runs, nothing more could
+                    // start, and nothing settled or asked for a rescan during
+                    // the scan, so the call ends, keeping any place it kept.
+                    // A node settles before it stops counting as running.
+                    Ok(false)
+                        if self.running_count() == 0
+                            && !matches!(settlements.has_changed(), Ok(true))
+                            && !failed(&failure) =>
+                    {
+                        // Every node task has ended or is ending; awaiting
+                        // them misses no failure.
+                        while let Some(result) = work.0.join_next().await {
                             Self::record_failure(&mut failure, result);
                         }
                         if failure.is_none() {
-                            return Ok(receipts);
+                            return GraphPass {
+                                receipts,
+                                result: Ok(()),
+                            };
                         }
                     }
                     Ok(_) => {}
                     Err(error) => failure = Some(error),
                 }
             }
-            if failure.is_some() || context.is_cancelled() {
-                // Start nothing more; every admitted node settles first.
+            if failed(&failure) || context.is_cancelled() {
+                // Start nothing more. Leave the queue first: the drain does
+                // not follow the pool's wakeup, and nothing queues again.
+                self.leave_writer_queue();
                 while let Some(result) = work.0.join_next().await {
                     Self::record_failure(&mut failure, result);
                 }
-                self.leave_writer_queue();
 
-                return failure.map_or(Ok(receipts), Err);
+                return GraphPass {
+                    receipts,
+                    result: failure.map_or(Ok(()), Err),
+                };
             }
             if self.wave_limit.is_some() {
                 // A wave settles whole before the next one starts.
@@ -374,7 +420,8 @@ impl GraphExecutor {
     }
 
     /// Waits until a node this executor admitted settles, a shared resource
-    /// it waited for frees, or its run scope is canceled, reaping finished
+    /// it waited for frees, the host asks for a rescan, or its run scope is
+    /// canceled, reaping finished
     /// node tasks meanwhile into `failure`. Node tasks that ended without a
     /// claim start no scan, so an unclaimed node never makes the executor
     /// scan again on its own.
@@ -434,7 +481,11 @@ impl GraphExecutor {
         (graph_id, revision): (&str, NonZeroU64),
         environments: &Arc<dyn GraphEnvResolver>,
         session_permissions: PermissionMode,
-        (work, receipts): (&mut GraphWave, &mut Vec<GraphExecutionRecord>),
+        (work, receipts, failing): (
+            &mut GraphWave,
+            &mut Vec<GraphExecutionRecord>,
+            &Arc<std::sync::atomic::AtomicBool>,
+        ),
     ) -> Result<bool, OneShotError> {
         // Any exit below, including an error, gives up this executor's queue
         // place unless the scan ends waiting only for a slot.
@@ -472,7 +523,7 @@ impl GraphExecutor {
                 continue;
             };
             let (admitted, admission) = oneshot::channel();
-            let node_work = self.admit_and_run(
+            let (node_work, admitted_node) = self.admit_and_run(
                 &graph,
                 node,
                 environments,
@@ -487,7 +538,18 @@ impl GraphExecutor {
                 },
             );
             let context = RunContext::current();
-            work.0.spawn(in_context(context, node_work));
+            let failing_node = Arc::clone(failing);
+            work.0.spawn(in_context(context, async move {
+                let result = Self::unwinding(node_work, "Graph node task panicked").await;
+                if result.is_err() {
+                    failing_node.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                // Its end is signaled only once its failure is visible, and
+                // after every lease of the node returned.
+                drop(admitted_node);
+
+                result
+            }));
             // Acknowledge claims in declaration order. The owned task keeps
             // admission and settlement alive if this receiver drops.
             match admission.await {
@@ -496,13 +558,18 @@ impl GraphExecutor {
                     reusable_capacity = lease.capacity.take();
                 }
                 Err(_) => {
+                    // The node task failed before it answered.
+                    failing.store(true, std::sync::atomic::Ordering::SeqCst);
                     cut_short = true;
+                    unreached_from = index + 1;
                     break;
                 }
             }
         }
         drop(reusable_capacity);
         let refused = self.forget_unrefused_waits(&graph.nodes[unreached_from..]);
+        self.scans
+            .send_modify(|count| *count = count.wrapping_add(1));
         // The executor scans again on its own after a scan that saw every
         // node and was refused a slot; any other scan leaves the queue.
         // A wave executor that admitted a node awaits its whole wave without
@@ -557,6 +624,24 @@ impl GraphExecutor {
     /// idle scans do not broadcast wakeups to one another.
     pub async fn capacity_released(&self) {
         self.capacity_wake.notified().await;
+    }
+
+    /// Makes a running [`Self::run_ready`] call scan once more, for a change
+    /// it cannot observe itself, such as a freed worktree, an accepted
+    /// output, or disk space another program freed. A request made while
+    /// a scan runs, or while no call runs, is covered by that scan or by the
+    /// next call's first one, so it costs at most one scan and registers no
+    /// wakeup of its own.
+    pub fn rescan(&self) {
+        self.rescans
+            .send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    /// Subscribes to the end of each scan, which follows the update of
+    /// [`Self::resource_waits`], so a host can act on a wait a running call
+    /// recorded.
+    pub fn subscribe_scans(&self) -> watch::Receiver<u64> {
+        self.scans.subscribe()
     }
 
     /// Gives up this executor's place in the writer pool's queue. A host that
@@ -677,7 +762,10 @@ impl GraphExecutor {
         session_permissions: PermissionMode,
         admitted: oneshot::Sender<GraphNodeAdmission>,
         lease: GraphNodeLease,
-    ) -> impl Future<Output = Result<(), OneShotError>> + Send + 'static {
+    ) -> (
+        impl Future<Output = Result<(), OneShotError>> + Send + 'static,
+        AdmittedNode,
+    ) {
         let graph_id = graph.id.clone();
         let revision = graph.revision;
         let node = node.clone();
@@ -696,15 +784,13 @@ impl GraphExecutor {
         let runner = self.runner.clone();
         let unsettled = self.unsettled.clone();
         let admitted_node = AdmittedNode {
-            armed: false,
+            armed: Arc::default(),
             running: Arc::clone(&self.running),
-            settled: self.settled.clone(),
+            settled: self.rescans.clone(),
         };
+        let claimed_node = admitted_node.claim_handle();
 
-        async move {
-            // Declared before the lease, so it signals after every lease of
-            // the node returned.
-            let mut admitted_node = admitted_node;
+        let work = async move {
             let mut resource_lease = lease;
             let provider_call_budget = match provider_call_budget {
                 Some(budget) => {
@@ -755,7 +841,7 @@ impl GraphExecutor {
             resource_lease.claimed = true;
             let record = dispatch.record.clone();
             let _unsettled = UnsettledExecution::track(unsettled, record.execution.clone());
-            admitted_node.claimed();
+            claimed_node.claimed();
             let _ = admitted.send(GraphNodeAdmission::Claimed(record.clone()));
             let prepared = Self::unwinding(
                 async { environments.prepare(&dispatch, &location).await },
@@ -788,7 +874,9 @@ impl GraphExecutor {
                     Err(error)
                 }
             }
-        }
+        };
+
+        (work, admitted_node)
     }
 
     fn check_supported(&self, graph: &ExecutionGraph) -> Result<(), OneShotError> {
@@ -854,11 +942,13 @@ struct UnsettledExecution {
 }
 
 /// Counts one node task among the executor's running nodes once it claims
-/// its node, and when the task ends, after every lease of the node returned,
-/// signals the executor's running call to scan again.
+/// its node, and when dropped at the task's end, after its result is known
+/// and every lease of the node returned, signals the executor's running call
+/// to scan again before it stops counting the node, so a call that sees no
+/// running node also sees the signal.
 struct AdmittedNode {
     /// Whether the node was claimed, so it counts.
-    armed: bool,
+    armed: Arc<std::sync::atomic::AtomicBool>,
     /// The executor's count of admitted nodes whose tasks have not ended.
     running: Arc<std::sync::atomic::AtomicUsize>,
     /// The executor's settlement signal.
@@ -866,23 +956,50 @@ struct AdmittedNode {
 }
 
 impl AdmittedNode {
-    /// Counts the node as running, now that its claim admitted it.
-    fn claimed(&mut self) {
-        self.running
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.armed = true;
+    /// The handle the node's work counts its claim with.
+    fn claim_handle(&self) -> ClaimedNode {
+        ClaimedNode {
+            armed: Arc::clone(&self.armed),
+            running: Arc::clone(&self.running),
+        }
     }
 }
 
 impl Drop for AdmittedNode {
     fn drop(&mut self) {
-        if self.armed {
-            self.running
-                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if self.armed.load(std::sync::atomic::Ordering::SeqCst) {
             self.settled
                 .send_modify(|count| *count = count.wrapping_add(1));
+            self.running
+                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         }
     }
+}
+
+/// Counts a node of an [`AdmittedNode`] as running once its claim admitted
+/// it.
+struct ClaimedNode {
+    armed: Arc<std::sync::atomic::AtomicBool>,
+    running: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ClaimedNode {
+    fn claimed(&self) {
+        self.running
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// What one [`GraphExecutor::run_ready_pass`] call admitted and how it
+/// ended.
+#[derive(Debug)]
+pub struct GraphPass {
+    /// Receipts of the nodes the call admitted, also when it failed.
+    pub receipts: Vec<GraphExecutionRecord>,
+    /// The first failure the call found, returned once every node it
+    /// admitted settled.
+    pub result: Result<(), OneShotError>,
 }
 
 impl UnsettledExecution {

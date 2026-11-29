@@ -319,6 +319,30 @@ async fn within<T>(future: impl Future<Output = T>) -> T {
         .expect("served in time")
 }
 
+/// Whether `executor` holds a place in the writer pool's queue.
+fn is_queued(executor: &GraphExecutor) -> bool {
+    let waiter = Arc::downgrade(&executor.capacity_wake);
+
+    executor
+        .resources
+        .writers
+        .lock()
+        .waiters
+        .iter()
+        .any(|queued| queued.ptr_eq(&waiter))
+}
+
+/// Yields until `executor` holds no place in the writer queue, failing the
+/// test instead of hanging.
+async fn until_unqueued(executor: &GraphExecutor) {
+    within(async {
+        while is_queued(executor) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+}
+
 /// Whether `executor` was woken for a writer slot, without waiting.
 fn is_woken(executor: &GraphExecutor) -> bool {
     let mut woken = std::pin::pin!(executor.capacity_released());

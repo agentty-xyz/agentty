@@ -4,20 +4,25 @@
 //! settles each wave first.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::atomic::AtomicBool;
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use ag_contracts::PermissionMode;
-use ag_session::{EnvId, GraphWorkspaceAccess};
-use tokio::sync::{mpsc, oneshot};
+use ag_contracts::{OneShotError, PermissionMode};
+use ag_session::{EnvId, ExecutionGraph, GraphWorkspaceAccess};
+use async_trait::async_trait;
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    FakeRepository, GatedRunner, StartedRun, depend, executor, graph, jobs, run_ready, within,
-    writer,
+    FakeRepository, GatedRunner, StartedRun, depend, executor, executor_with, graph, jobs,
+    node_ids, run_ready, within, writer, writer_wait,
 };
 use crate::graph::support_test::environments;
-use crate::graph::{GraphExecutor, GraphResources};
+use crate::graph::{
+    GraphAdmission, GraphAdmissionGate, GraphDispatch, GraphDispatchRepository, GraphEnvLocation,
+    GraphExecutionRecord, GraphExecutor, GraphResources,
+};
 
 /// A reader node, which takes no writer slot.
 fn reader() -> GraphWorkspaceAccess {
@@ -117,11 +122,14 @@ async fn a_node_waiting_for_its_parents_env_starts_once_the_parent_settles() {
     graph.nodes[0].env_id = EnvId::SessionWorktree("shared".into());
     graph.nodes[2].env_id = EnvId::SessionWorktree("shared".into());
     let executor = executor(&graph, &resources, &started);
+    let mut scans = executor.subscribe_scans();
     let pass = run_ready(&executor, "graph");
     let mut first = vec![next_start(&mut runs).await, next_start(&mut runs).await];
     first.sort_by(|left, right| left.0.cmp(&right.0));
     let [(parent, finish_parent), (sibling, finish_sibling)] =
         <[_; 2]>::try_from(first).expect("two");
+    // The scan has reached `child` once it ended.
+    within(scans.changed()).await.expect("the first scan ends");
     let child_early = runs.try_recv().is_ok();
 
     // Act
@@ -320,7 +328,7 @@ impl Model {
 }
 
 /// A fake repository for `graph` with nothing claimed.
-fn fake_repository(graph: &ag_session::ExecutionGraph) -> FakeRepository {
+pub(super) fn fake_repository(graph: &ag_session::ExecutionGraph) -> FakeRepository {
     FakeRepository {
         claimed: Mutex::default(),
         failing: HashSet::new(),
@@ -328,4 +336,359 @@ fn fake_repository(graph: &ag_session::ExecutionGraph) -> FakeRepository {
         settled: Mutex::default(),
         stale: Arc::new(AtomicBool::new(false)),
     }
+}
+
+/// [`FakeRepository`] whose second claim of `hooked` decides first, then
+/// tells the test and holds its answer until the test resumes it.
+struct HookedRepository {
+    claims: AtomicUsize,
+    entered: Mutex<Option<oneshot::Sender<()>>>,
+    hooked: &'static str,
+    inner: FakeRepository,
+    resume: Notify,
+}
+
+impl HookedRepository {
+    async fn hold(
+        &self,
+        node_id: &str,
+        admission: Result<GraphAdmission, OneShotError>,
+    ) -> Result<GraphAdmission, OneShotError> {
+        if node_id == self.hooked && self.claims.fetch_add(1, Ordering::SeqCst) == 1 {
+            if let Some(entered) = self.entered.lock().expect("entered").take() {
+                let _ = entered.send(());
+            }
+            self.resume.notified().await;
+        }
+
+        admission
+    }
+}
+
+#[async_trait]
+impl GraphDispatchRepository for HookedRepository {
+    async fn graph(&self, id: &str, revision: NonZeroU64) -> Result<ExecutionGraph, OneShotError> {
+        self.inner.graph(id, revision).await
+    }
+
+    async fn claim(
+        &self,
+        _graph_id: &str,
+        _revision: NonZeroU64,
+        node_id: &str,
+        _execution_id: &str,
+        _location: &GraphEnvLocation,
+    ) -> Result<GraphAdmission, OneShotError> {
+        let admission = self.inner.claim_node(node_id, None);
+
+        self.hold(node_id, admission).await
+    }
+
+    async fn claim_gated(
+        &self,
+        _graph_id: &str,
+        _revision: NonZeroU64,
+        node_id: &str,
+        _execution_id: &str,
+        _location: &GraphEnvLocation,
+        gate: Arc<dyn GraphAdmissionGate>,
+    ) -> Result<GraphAdmission, OneShotError> {
+        let admission = self.inner.claim_node(node_id, Some(gate.as_ref()));
+
+        self.hold(node_id, admission).await
+    }
+
+    async fn finish(&self, dispatch: &GraphDispatch, body: &str) -> Result<(), OneShotError> {
+        self.inner.finish(dispatch, body).await
+    }
+
+    async fn fail(&self, record: &GraphExecutionRecord, error: &str) -> Result<(), OneShotError> {
+        self.inner.fail(record, error).await
+    }
+}
+
+#[tokio::test]
+async fn a_node_settling_during_the_last_scan_starts_its_dependent_in_the_same_call() {
+    // Arrange: `a` and `c` run; `b` waits for `a`. `c` settling starts a
+    // scan, during which `a` settles after `b` was found blocked.
+    let resources = GraphResources::new(jobs(8), HashMap::new());
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let mut graph = graph(
+        "graph",
+        &[("a", reader()), ("c", reader()), ("b", reader())],
+    );
+    depend(&mut graph, 2, "a");
+    let (entered, entered_rx) = oneshot::channel();
+    let repository = Arc::new(HookedRepository {
+        claims: AtomicUsize::new(0),
+        entered: Mutex::new(Some(entered)),
+        hooked: "b",
+        inner: fake_repository(&graph),
+        resume: Notify::new(),
+    });
+    let executor = Arc::new(GraphExecutor::new(
+        repository.clone(),
+        Arc::new(resources.with_budgets(HashMap::new())),
+        Arc::new(GatedRunner(started.clone())),
+    ));
+    let pass = run_ready(&executor, "graph");
+    let mut first = vec![next_start(&mut runs).await, next_start(&mut runs).await];
+    first.sort_by(|left, right| left.0.cmp(&right.0));
+    let [(_, finish_a), (_, finish_c)] = <[_; 2]>::try_from(first).expect("two");
+
+    // Act: `c` settles; while the scan it starts holds `b`'s blocked
+    // answer, `a` settles completely, and only then the scan ends.
+    finish_c.send(()).expect("c finishes");
+    within(entered_rx).await.expect("b's second claim is held");
+    finish_a.send(()).expect("a finishes");
+    within(async {
+        while executor.running_count() > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    repository.resume.notify_one();
+    let (dependent, finish_b) = next_start(&mut runs).await;
+    finish_b.send(()).expect("b finishes");
+    let receipts = within(pass).await.expect("pass").expect("admitted");
+
+    // Assert
+    assert_eq!(dependent, "b", "the call starts it before returning");
+    assert_eq!(node_ids(&receipts), ["a", "c", "b"]);
+}
+
+#[tokio::test]
+async fn a_scan_stopped_by_a_failed_claim_keeps_the_waits_it_did_not_reach() {
+    // Arrange: one writer slot, held elsewhere; `late` fails its claim once
+    // `dep` settled, before the scan reaches `w`, which waits for a slot.
+    let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(2));
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let holder = graph("holder", &[("holder", writer())]);
+    let mut waiting = graph(
+        "waiting",
+        &[("dep", reader()), ("late", reader()), ("w", writer())],
+    );
+    depend(&mut waiting, 1, "dep");
+    let holder_executor = executor(&holder, &resources, &started);
+    let waiting_executor = executor_with(
+        &waiting,
+        &resources,
+        &started,
+        &[],
+        HashSet::from(["late".to_string()]),
+    );
+    let holder_pass = run_ready(&holder_executor, "holder");
+    let (_, finish_holder) = next_start(&mut runs).await;
+    let mut scans = waiting_executor.subscribe_scans();
+    let pass = run_ready(&waiting_executor, "waiting");
+    let (dep, finish_dep) = next_start(&mut runs).await;
+    within(scans.changed()).await.expect("the first scan ends");
+    let refused = waiting_executor.resource_waits();
+
+    // Act
+    finish_dep.send(()).expect("dep finishes");
+    let failed = within(pass).await.expect("pass task");
+
+    // Assert
+    assert_eq!(dep, "dep");
+    assert_eq!(refused, writer_wait("w", 1, 1));
+    assert_eq!(
+        failed.expect_err("the claim failed").to_string(),
+        "claim failed"
+    );
+    assert_eq!(
+        waiting_executor.resource_waits(),
+        refused,
+        "w was not reached"
+    );
+    finish_holder.send(()).expect("holder finishes");
+    within(holder_pass).await.expect("pass").expect("admitted");
+}
+
+/// Runs `executor`'s graph as a host would: again on each pool wakeup
+/// after a call that admitted nothing, until a call fails or admits nothing
+/// while none of its writers waits.
+fn host(
+    executor: &Arc<GraphExecutor>,
+    graph_id: &'static str,
+) -> tokio::task::JoinHandle<(Vec<String>, Result<(), OneShotError>)> {
+    let executor = Arc::clone(executor);
+
+    tokio::spawn(async move {
+        let mut admitted = Vec::new();
+        loop {
+            let pass = executor
+                .run_ready_pass(
+                    graph_id,
+                    NonZeroU64::MIN,
+                    &environments(),
+                    PermissionMode::AutoEdit,
+                )
+                .await;
+            admitted.extend(pass.receipts.iter().map(|receipt| receipt.node_id.clone()));
+            if pass.result.is_err() || executor.resource_waits().is_empty() {
+                return (admitted, pass.result);
+            }
+            executor.capacity_released().await;
+        }
+    })
+}
+
+/// Starts [`host`] for `executor`'s graph once its first scan ended, so it
+/// waits in the writer queue, if at all, before the caller goes on.
+async fn queue_in(executor: &Arc<GraphExecutor>, graph_id: &'static str) -> Hosted {
+    let mut scans = executor.subscribe_scans();
+    let host = host(executor, graph_id);
+    within(scans.changed()).await.expect("its first scan ends");
+
+    Hosted(host)
+}
+
+/// A running [`host`].
+struct Hosted(tokio::task::JoinHandle<(Vec<String>, Result<(), OneShotError>)>);
+
+/// Receives starts until exactly `expected` started, in any order.
+async fn starts(
+    runs: &mut mpsc::UnboundedReceiver<StartedRun>,
+    expected: &[&str],
+) -> HashMap<String, oneshot::Sender<()>> {
+    let mut started = HashMap::new();
+    for _ in expected {
+        let (node_id, finish) = next_start(runs).await;
+        started.insert(node_id, finish);
+    }
+    let mut ids = started.keys().cloned().collect::<Vec<_>>();
+    ids.sort();
+    let mut wanted = expected.iter().map(ToString::to_string).collect::<Vec<_>>();
+    wanted.sort();
+    assert_eq!(ids, wanted, "exactly these start");
+
+    started
+}
+
+#[tokio::test]
+async fn two_sessions_with_dependencies_shared_envs_and_a_failure_are_served_in_arrival_order() {
+    for one_first in [true, false] {
+        // Arrange: one writer slot, held by `holder`. Session `one` runs a
+        // long reader in Env `shared`, waits for a slot for `w1`, and then
+        // starts `after1` there and `panics`, which fails; session `two`
+        // waits for a slot for `w2` and then starts `after2` in `shared`.
+        let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(2));
+        let (started, mut runs) = mpsc::unbounded_channel();
+        let holder = graph("holder", &[("holder", writer())]);
+        let mut one = graph(
+            "one",
+            &[
+                ("long", reader()),
+                ("w1", writer()),
+                ("after1", reader()),
+                ("panics", reader()),
+            ],
+        );
+        depend(&mut one, 2, "w1");
+        depend(&mut one, 3, "w1");
+        let mut two = graph("two", &[("w2", writer()), ("after2", reader())]);
+        depend(&mut two, 1, "w2");
+        for node in one.nodes.iter_mut().chain(two.nodes.iter_mut()) {
+            if node.execution.workspace_access == GraphWorkspaceAccess::SharedRead {
+                node.env_id = EnvId::SessionWorktree("shared".into());
+            }
+        }
+        let holder_executor = executor(&holder, &resources, &started);
+        let one_executor = executor(&one, &resources, &started);
+        let two_executor = executor(&two, &resources, &started);
+        let holder_pass = run_ready(&holder_executor, "holder");
+        let (_, finish_holder) = next_start(&mut runs).await;
+        let (first, second, one_host, two_host);
+        let mut long = None;
+        if one_first {
+            one_host = queue_in(&one_executor, "one").await;
+            long = Some(starts(&mut runs, &["long"]).await);
+            two_host = queue_in(&two_executor, "two").await;
+            (first, second) = ("w1", "w2");
+        } else {
+            two_host = queue_in(&two_executor, "two").await;
+            one_host = queue_in(&one_executor, "one").await;
+            (first, second) = ("w2", "w1");
+        }
+        let mut running = long.unwrap_or_else(HashMap::new);
+        if !one_first {
+            running.extend(starts(&mut runs, &["long"]).await);
+        }
+
+        // Act: each freed slot goes to the first session still waiting.
+        finish_holder.send(()).expect("holder finishes");
+        let mut order = Vec::new();
+        let mut served = starts(&mut runs, &[first]).await;
+        order.push(first);
+        let after_first = if first == "w1" { "after1" } else { "after2" };
+        served
+            .remove(first)
+            .expect("first writer")
+            .send(())
+            .expect("finishes");
+        let mut next = starts(&mut runs, &[second, after_first]).await;
+        order.push(second);
+        let after_second = if second == "w1" { "after1" } else { "after2" };
+        next.remove(second)
+            .expect("second writer")
+            .send(())
+            .expect("finishes");
+        running.extend(next);
+        running.extend(starts(&mut runs, &[after_second]).await);
+        for (_, finish) in running.drain() {
+            finish.send(()).expect("finishes");
+        }
+        let (one_admitted, one_result) = within(one_host.0).await.expect("one's host");
+        let (two_admitted, two_result) = within(two_host.0).await.expect("two's host");
+
+        // Assert
+        assert_eq!(order, [first, second], "served in arrival order");
+        assert_eq!(
+            one_result.expect_err("panics failed").to_string(),
+            "Graph node runner panicked"
+        );
+        let mut one_admitted = one_admitted;
+        one_admitted.sort();
+        assert_eq!(one_admitted, ["after1", "long", "panics", "w1"]);
+        assert!(two_result.is_ok(), "the other session is not stranded");
+        assert_eq!(two_admitted, ["w2", "after2"]);
+        within(holder_pass).await.expect("pass").expect("admitted");
+        assert!(runs.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn a_failed_pass_keeps_the_receipts_of_the_nodes_it_admitted() {
+    // Arrange
+    let resources = GraphResources::new(jobs(8), HashMap::new());
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let graph = graph("graph", &[("ok", reader()), ("panics", reader())]);
+    let executor = executor(&graph, &resources, &started);
+    let pass = {
+        let executor = Arc::clone(&executor);
+        tokio::spawn(async move {
+            executor
+                .run_ready_pass(
+                    "graph",
+                    NonZeroU64::MIN,
+                    &environments(),
+                    PermissionMode::AutoEdit,
+                )
+                .await
+        })
+    };
+    let (ok, finish_ok) = next_start(&mut runs).await;
+
+    // Act
+    finish_ok.send(()).expect("ok finishes");
+    let pass = within(pass).await.expect("pass task");
+
+    // Assert
+    assert_eq!(ok, "ok");
+    assert_eq!(node_ids(&pass.receipts), ["ok", "panics"]);
+    assert_eq!(
+        pass.result.expect_err("panics failed").to_string(),
+        "Graph node runner panicked"
+    );
 }

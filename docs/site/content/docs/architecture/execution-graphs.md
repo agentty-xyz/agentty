@@ -166,12 +166,22 @@ cleanup, and runner panics follow the same durable failure path as returned erro
 Successful settlement saves the complete schema-valid response. Question-free outputs
 receive validation evidence; user acceptance and task completion remain separate
 actions. `run_ready` scans again whenever one of its admitted nodes settles, after that
-node returned its leases, or a capacity, writer slot, or Env it waited for frees, so a
-dependent or a waiting writer starts while its peers still run; a node task that ended
-without a claim starts no scan. An executor with a wave limit instead settles each wave
-of at most that many nodes before the next. A failure, or a canceled run scope, starts
-nothing more, and the call returns once every admitted node settled, the first failure
-included.
+node returned its leases, a capacity, writer slot, or Env it waited for frees, or the
+host asks through `GraphExecutor::rescan`, so a dependent or a waiting writer starts
+while its peers still run; a node task that ended without a claim starts no scan. A call
+returns only after a scan that admitted nothing while nothing it admitted still runs and
+nothing settled or asked for a rescan during that scan. An executor with a wave limit
+instead settles each wave of at most that many nodes before the next. A failure, or a
+canceled run scope, starts nothing more: the executor leaves the writer queue, and the
+call returns once every admitted node settled, the first failure included.
+`GraphExecutor::run_ready_pass` returns the receipts with that failure.
+
+The driver follows a running call, which lasts as long as its longest turn. It forwards
+each gate change, such as a freed worktree or an accepted output, and each disk rescan
+tick as one rescan, and when one of the call's nodes settles it reconciles and tidies
+the session's worktrees and says in chat that an output awaits approval, each from a
+tracked task beside the call. The permission and parked-status check still gates only
+the next call.
 
 A run turns terminal before settlement stores its response. Hosts therefore report a
 node as running while its live executor still settles it, sampling
@@ -229,9 +239,10 @@ remain. An executor keeps its place only while it will scan again on that wakeup
 a scan that reached every node and was refused a slot, whether it then awaits its
 running nodes, which it does while also following the pool's wakeup, or returns `Ok` for
 the host's next call. A scan that was not refused, a scan cut short by dispatch capacity
-or the wave limit, and every early return give the place up. Each scan ends by dropping
-the waits of the nodes it reached without a refusal; a node a scan cut short never
-reached keeps the wait an earlier scan recorded. The host calls
+or the wave limit, a scan of a wave executor that admitted a node, and every early
+return give the place up. Each scan ends by dropping the waits of the nodes it reached
+without a refusal; a node a scan cut short never reached, also when a failed claim
+stopped it, keeps the wait an earlier scan recorded. The host calls
 `GraphExecutor::leave_writer_queue` when a driver parks, for example while its session
 waits for an answer, and when it stops. Shrinking the pool stops no running writer; no
 writer starts until fewer run than the new size. A slot is held from admission through
@@ -268,9 +279,8 @@ as a resource wait, the driver says once in chat where to free space, and it pla
 node again every minute while it lasts, with no Git command or size walk. A node refused
 a worktree or disk space registers no wakeup: a node settling, a worktree being freed,
 which wakes every driver, or that minute's rescan places it again, and nothing else
-does. While its executor's call still runs other nodes, only their settlements start a
-scan; the other two reach the driver's next call. A refusal that counted unmeasured
-worktrees asks the sizer to measure the project's ready ones
+does; the driver forwards the other two to a call that still runs other nodes. A refusal
+that counted unmeasured worktrees asks the sizer to measure the project's ready ones
 (`list_unmeasured_task_worktree_sessions`), as startup does for every project, so the
 rescan reads their sizes; a folder that is gone measures as empty. `WorktreeLimit` and
 `DiskSpace` make the graph `Blocked` and release the session's automatic review hold, as
