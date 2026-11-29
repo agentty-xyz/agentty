@@ -13,6 +13,26 @@ rustc-wrapper = ".cargo/rustc-wrapper.sh"
 # `ag-noise` test fails in every build without it.
 rustflags = ["-Zthreads=4", '--cfg=curve25519_dalek_backend="serial"']
 
+# Record workspace sources relative to the checkout root, so the compiler cache
+# behind the wrapper can reuse a workspace crate in another checkout. These
+# settings live here, not in `Cargo.toml`, because a Cargo older than 1.101
+# rejects a manifest that names them.
+[profile.dev]
+trim-paths = "object"
+
+[profile.dev.package."*"]
+trim-paths = "none"
+
+# This procedural macro includes a generated file by its absolute path, which
+# becomes part of its identity. Trimming it keeps every crate that depends on it
+# reusable in another checkout.
+[profile.dev.package.rustversion]
+trim-paths = "all"
+
+# Debuggers resolve absolute source paths.
+[profile.debugging]
+trim-paths = "none"
+
 # The pinned nightly toolchain allows this unstable build-speed option.
 [unstable]
 feature-unification = true

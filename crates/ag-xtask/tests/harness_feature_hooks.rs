@@ -18,8 +18,8 @@ mod hook_catalog;
 /// configured status.
 const CARGO_STUB: &str = r#"#!/bin/sh
 {
-  printf '%s\t%s\t%s' "${CARGO_RESOLVER_FEATURE_UNIFICATION-unset}" "${RUSTFLAGS-unset}" \
-    "${CARGO_LLVM_COV_TARGET_DIR-unset}"
+  printf '%s\t%s\t%s\t%s' "${CARGO_RESOLVER_FEATURE_UNIFICATION-unset}" "${RUSTFLAGS-unset}" \
+    "${CARGO_LLVM_COV_TARGET_DIR-unset}" "${CARGO_PROFILE_DEV_TRIM_PATHS-unset}"
   printf '\t%s' "$@"
   printf '\n'
 } >> invocations
@@ -52,6 +52,7 @@ struct Invocation {
     arguments: Vec<String>,
     target_directory: String,
     rustflags: String,
+    trim_paths: String,
     unification: String,
 }
 
@@ -98,6 +99,7 @@ impl Fixture {
             .envs(environment.iter().copied());
         for name in [
             "CARGO_LLVM_COV_TARGET_DIR",
+            "CARGO_PROFILE_DEV_TRIM_PATHS",
             "CARGO_RESOLVER_FEATURE_UNIFICATION",
             "RUSTFLAGS",
         ] {
@@ -121,11 +123,13 @@ impl Fixture {
                 let unification = field()?;
                 let rustflags = field()?;
                 let target_directory = field()?;
+                let trim_paths = field()?;
 
                 Ok(Invocation {
                     arguments: fields.collect(),
                     target_directory,
                     rustflags,
+                    trim_paths,
                     unification,
                 })
             })
@@ -227,6 +231,7 @@ fn feature_coverage_merges_every_reduced_build_and_checks_without_build_settings
                 .starts_with("-C ambient -C llvm-args=-runtime-counter-relocation")
         );
         assert_eq!(invocation.target_directory, "target/llvm-cov-target");
+        assert_eq!(invocation.trim_paths, "none");
     }
     assert_eq!(coverage[0].arguments[1..], ["clean", "--workspace"]);
     let runs = &coverage[1..coverage.len() - 1];
@@ -267,6 +272,7 @@ fn feature_coverage_merges_every_reduced_build_and_checks_without_build_settings
     assert_eq!(check.unification, "unset");
     assert_eq!(check.rustflags, "-C ambient");
     assert_eq!(check.target_directory, "unset");
+    assert_eq!(check.trim_paths, "unset");
     assert_eq!(fs::read_to_string(fixture.path(REPORT))?, "SF:fresh\n");
 
     Ok(())

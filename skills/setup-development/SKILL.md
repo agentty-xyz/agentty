@@ -89,26 +89,58 @@ prerequisites and backend authentication; this skill covers contributor tooling 
 
 ## Build Cache and Parallelism
 
-Install `sccache` to share third-party dependency compilations across worktrees:
+Install `sccache` 0.20.1 or newer to share compiled crates across worktrees:
 
 ```sh
 cargo install sccache --locked
 ```
 
-The Cargo wrapper uses `sccache` when its server is available and otherwise invokes the
-compiler directly. It also retries directly when `sccache` returns status `254`, such as
-when its server retains a deleted temporary directory, and preserves other exit
-statuses. Keep the wrapper enabled for routine and agent sessions; set `RUSTC_WRAPPER=`
-only to diagnose the cache itself. `SCCACHE_DIR` can select the cache location.
+The Cargo wrapper, `.cargo/rustc-wrapper.sh`, uses `sccache` when its server is
+available and otherwise invokes the compiler directly. It also retries directly when
+`sccache` returns status `254`, such as when its server retains a deleted temporary
+directory, and preserves other exit statuses. Keep the wrapper enabled for routine and
+agent sessions; set `RUSTC_WRAPPER=` only to diagnose the cache itself.
 
-Worktrees keep separate `target/` directories. Registry dependencies compile from the
-same paths in every worktree, so a fresh worktree reuses their cached results. Workspace
-crates do not: `sccache` 0.14.0 keys Rust compilations on absolute source paths, and
-`SCCACHE_BASEDIRS` does not normalize them. Keep Cargo's default incremental compilation
-for workspace crates; disabling it makes them cacheable only for rebuilds within the
-same checkout. Before documenting cross-worktree reuse of workspace crates after an
-upstream change, confirm a cache hit for identical sources built from two checkout
-roots.
+Worktrees keep separate `target/` directories and share compilations through the cache.
+A fresh worktree takes its dependencies and unchanged workspace crates from it and
+compiles only what `sccache` never stores: procedural macros, build scripts, and linked
+binaries. Three parts make a result reusable from another checkout root:
+
+- **Registered roots:** the `sccache` server shares results between the checkout roots
+  it listed as base directories when it started. The first compilation in a checkout
+  restarts the server to add its root and keeps the listed roots that still exist;
+  builds running elsewhere continue. A session that cannot write the cache directory,
+  such as a sandboxed one, leaves the server alone and uses the cache without sharing
+  its workspace crates. Leave `SCCACHE_BASEDIRS` to the wrapper: a root listed by hand
+  also shares builds from a checkout whose wrapper lacks the next rule.
+- **Relative source paths:** the `dev` profile's `trim-paths` settings in
+  `.cargo/config.toml` record workspace sources relative to the root, and the wrapper
+  sends a workspace crate through the cache only then. Builds that keep absolute paths
+  compile workspace crates directly: the coverage hooks, which set
+  `CARGO_PROFILE_DEV_TRIM_PATHS=none`, and the `debugging`, `release`, and `dist`
+  profiles. A Cargo older than 1.101 accepts those settings only with
+  `CARGO_UNSTABLE_TRIM_PATHS=true`, which the E2E container commands set for the image's
+  pinned nightly.
+- **Cached workspace crates:** Cargo still compiles workspace crates incrementally, and
+  the wrapper lets `sccache` store the results. After a cache hit, the first edit of
+  that crate compiles it once without incremental state.
+
+An older `sccache` keeps working, but it stores no workspace crates and shares no result
+that depends on the checkout path. Two limits remain with a current one:
+
+- A worktree inside another checkout, such as one under `.claude/worktrees/`, also loads
+  that checkout's `.cargo/config.toml`, and Cargo joins both `rustflags` lists. Its
+  compiler flags differ, so it shares results only with other worktrees nested the same
+  way. It also inherits the outer checkout's `trim-paths` settings: a nested branch that
+  predates them writes relative paths in coverage reports, and one pinned to a nightly
+  older than 2026-10-19 builds only with `CARGO_UNSTABLE_TRIM_PATHS=true`.
+- Any checkout's wrapper can restart the server, which then runs with that session's
+  environment. Set the cache location or size in the `sccache` configuration file, not
+  in one session's `SCCACHE_DIR` or `SCCACHE_CACHE_SIZE`.
+
+After upgrading `sccache`, or changing these settings or the wrapper, build identical
+sources from two checkout roots and confirm with `sccache --show-stats` that the second
+build reports cache hits and both roots as base directories.
 
 Cargo uses its CPU-based job default. When running several sessions, set
 `CARGO_BUILD_JOBS=2` (or another suitable budget) in each session's environment.

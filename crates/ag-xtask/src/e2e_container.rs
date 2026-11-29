@@ -204,7 +204,9 @@ impl Runner<'_> {
             &cache,
         ];
         // One build job without debug symbols bounds linker memory in small
-        // Podman machines.
+        // Podman machines. The image's nightly predates stable `trim-paths`,
+        // which `.cargo/config.toml` sets; drop that variable once the image
+        // pins a nightly from 2026-10-19 or later.
         for variable in [
             "HOME=/cache/home",
             "CARGO_HOME=/cache/cargo",
@@ -212,6 +214,7 @@ impl Runner<'_> {
             &target_env,
             "CARGO_BUILD_JOBS=1",
             "CARGO_PROFILE_DEV_DEBUG=0",
+            "CARGO_UNSTABLE_TRIM_PATHS=true",
             &mode,
         ] {
             arguments.extend(["--env", variable]);
