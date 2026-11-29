@@ -1,6 +1,7 @@
 //! Release inputs read from `cargo metadata`: the release configuration and
 //! the package data of every configured app.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -83,7 +84,7 @@ impl Workspace {
                         )
                     })?;
 
-                if config.installers.contains(&Installer::Binstall) {
+                if app.installers.contains(&Installer::Binstall) {
                     App::check_binstall(package)?;
                 }
 
@@ -160,6 +161,8 @@ pub(crate) struct App {
     pub(crate) description: Option<String>,
     /// Configured Homebrew formula description, if any.
     pub(crate) homebrew_description: Option<String>,
+    /// Installers this app publishes, a subset of the release-wide ones.
+    pub(crate) installers: BTreeSet<Installer>,
     pub(crate) license: Option<String>,
     pub(crate) name: String,
     pub(crate) npm_scope: Option<String>,
@@ -201,6 +204,7 @@ impl App {
             binaries,
             description: package.description.clone(),
             homebrew_description: config.homebrew_description.clone(),
+            installers: config.installers.clone(),
             license: package.license.clone(),
             name: name.clone(),
             npm_scope: config.npm_scope.clone(),

@@ -173,6 +173,11 @@ x86_64-unknown-linux-musl = "ubuntu-26.04"
 
 # Homebrew wants descriptions under 80 characters that do not start with the
 # formula name, unlike the shared package description.
+[workspace.metadata.release.apps.ag-harness-cli]
+homebrew-description = "Chat with models through a repository-aware, durable terminal harness"
+# Not on crates.io or npm, so `cargo binstall` and npm cannot find it.
+installers = ["shell", "homebrew"]
+
 [workspace.metadata.release.apps.agentty]
 homebrew-description = "Agentic development environment for structured, controllable AI coding"
 

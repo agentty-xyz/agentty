@@ -135,7 +135,7 @@ impl AppNote {
         let repository = &plan.repository;
 
         Self {
-            binstall_command: plan
+            binstall_command: app
                 .installers
                 .contains(&Installer::Binstall)
                 .then(|| format!("cargo binstall {}@{}", app.name, plan.version)),

@@ -21,7 +21,11 @@ fn full_metadata() -> Value {
         "release": {
             "apps": {
                 "demo-app": {},
-                "demo-tool": {"homebrew-description": "Demo tool", "npm-scope": "@demo-org"},
+                "demo-tool": {
+                    "homebrew-description": "Demo tool",
+                    "installers": ["shell", "homebrew"],
+                    "npm-scope": "@demo-org",
+                },
             },
             "homebrew-tap": "demo-org/tap",
             "include": ["README.md", "docs/LICENSE"],
@@ -82,11 +86,18 @@ fn parse_reads_every_release_key() {
         config,
         Ok(ReleaseConfig {
             apps: BTreeMap::from([
-                ("demo-app".to_string(), AppConfig::default()),
+                (
+                    "demo-app".to_string(),
+                    AppConfig {
+                        installers: BTreeSet::from(Installer::ALL),
+                        ..AppConfig::default()
+                    },
+                ),
                 (
                     "demo-tool".to_string(),
                     AppConfig {
                         homebrew_description: Some("Demo tool".to_string()),
+                        installers: BTreeSet::from([Installer::Shell, Installer::Homebrew]),
                         npm_scope: Some("@demo-org".to_string()),
                     },
                 ),
@@ -162,7 +173,7 @@ fn parse_rejects_unknown_keys_and_invalid_tables() {
             "/apps/demo-app/npm_scope",
             Some(json!("@demo-org")),
             "unknown key `$.apps.demo-app.npm_scope`; expected one of: homebrew-description, \
-             npm-scope",
+             installers, npm-scope",
         ),
         ("/apps", None, "missing `[$.apps]`; name at least one app"),
         (
@@ -317,6 +328,40 @@ fn parse_rejects_invalid_values_naming_the_key() {
         .map(|(tap, expected)| ("/homebrew-tap", Some(tap.clone()), expected.as_str()))
         .collect();
     assert_rejected(tap_cases);
+}
+
+#[test]
+fn parse_rejects_invalid_app_installers() {
+    // Arrange
+    let cases: Vec<RejectedCase<'_>> = vec![
+        (
+            "/apps/demo-tool/installers",
+            Some(json!(["shell", "msi"])),
+            "`$.apps.demo-tool.installers` entry `msi` is not a supported installer; supported \
+             installers: shell, homebrew, npm, binstall",
+        ),
+        (
+            "/apps/demo-tool/installers",
+            Some(json!("shell")),
+            "`$.apps.demo-tool.installers` must be a list of nonempty strings",
+        ),
+    ];
+    let mut narrowed = metadata_with("/installers", Some(json!(["homebrew"])));
+    narrowed["release"]["apps"]["demo-tool"]["installers"] = json!(["homebrew", "npm"]);
+
+    // Act
+    let config = ReleaseConfig::parse(Some(&narrowed));
+
+    // Assert
+    assert_rejected(cases);
+    assert_eq!(
+        config,
+        Err(
+            "`workspace.metadata.release.apps.demo-tool.installers` lists `npm`, but \
+             `workspace.metadata.release.installers` does not"
+                .to_string()
+        )
+    );
 }
 
 #[test]

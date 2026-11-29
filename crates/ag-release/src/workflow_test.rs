@@ -211,6 +211,10 @@ fn render_installs_the_homebrew_formulas_in_smoke_when_configured() {
         script.contains("sed \"s|\\\"$download_url/|\\\"file://$artifacts/|\""),
         "{script}"
     );
+    assert!(
+        script.contains("'.apps[] | select(.homebrew_formula) |"),
+        "{script}"
+    );
     assert!(!step_names(&plain, "smoke").contains(&"Install through Homebrew"));
 }
 
@@ -277,6 +281,13 @@ fn render_installs_musl_tools_for_musl_targets_and_tests_distributions_on_them()
         })
     );
     assert_eq!(yaml["jobs"]["distributions"]["runs-on"], "ubuntu-musl");
+    // Apps without a shell installer have nothing to install there.
+    assert!(
+        step(&yaml, "distributions", "Install in the container")["run"]
+            .as_str()
+            .expect("script")
+            .contains("'.apps[] | select(.shell_installer) |")
+    );
 }
 
 #[test]
@@ -454,6 +465,9 @@ fn render_installs_through_the_configured_installers_only() {
             npm
         );
         assert_eq!(text.contains("sh \"$artifacts/$installer\""), shell);
+        // Each installer skips the apps that do not publish it.
+        assert_eq!(text.contains("if [ \"$installer\" != - ]; then"), shell);
+        assert_eq!(text.contains("if [ \"$tarball\" != - ]; then"), npm);
     }
 }
 

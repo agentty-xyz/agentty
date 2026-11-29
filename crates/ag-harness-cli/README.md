@@ -2,6 +2,24 @@
 
 Chat with models through a repository-aware, durable terminal harness.
 
+## Install
+
+Each Agentty release ships a prebuilt `ag-harness` binary for macOS and Linux:
+
+```sh
+brew install agentty-xyz/tap/ag-harness-cli
+```
+
+or
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/agentty-xyz/agentty/releases/latest/download/ag-harness-cli-installer.sh | sh
+```
+
+The CLI is not published to crates.io. From a checkout, run it with
+`cargo run --locked -p ag-harness-cli --` instead of `ag-harness`, as the examples below
+do.
+
 ## Get started
 
 ```sh

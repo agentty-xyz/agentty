@@ -203,13 +203,12 @@ fn body_lists_homebrew_and_binstall_commands_with_the_other_installers() {
         let release = &mut metadata["metadata"]["release"];
         release["installers"] = json!(["binstall", "homebrew", "npm", "shell"]);
         release["homebrew-tap"] = json!("demo-org/tap");
-        let binstall = json!({"binstall": {
+        release["apps"]["demo-tool"]["installers"] = json!(["homebrew", "npm", "shell"]);
+        metadata["packages"][1]["metadata"] = json!({"binstall": {
             "pkg-url": "{ repo }/releases/download/v{ version }/{ name }-{ target }.tar.gz",
             "bin-dir": "{ name }-{ target }/{ bin }{ binary-ext }",
             "pkg-fmt": "tgz",
         }});
-        metadata["packages"][1]["metadata"] = binstall.clone();
-        metadata["packages"][2]["metadata"] = binstall;
     });
     let note = ReleaseNote {
         entry: None,
@@ -243,6 +242,14 @@ fn body_lists_homebrew_and_binstall_commands_with_the_other_installers() {
         app.contains("\n```sh\ncargo binstall demo-app@1.2.3\n```\n"),
         "{app}"
     );
+    let (_, tool) = body
+        .split_once("# demo-tool 1.2.3")
+        .expect("demo-tool section");
+    assert!(
+        tool.contains("brew install demo-org/tap/demo-tool"),
+        "{tool}"
+    );
+    assert!(!tool.contains("cargo binstall"), "{tool}");
 }
 
 #[test]
