@@ -5,7 +5,13 @@ rustc-wrapper = ".cargo/rustc-wrapper.sh"
 # Type-check and borrow-check each crate on several threads. `RUSTFLAGS`
 # replaces this list, so the coverage hooks, which set it, build without it:
 # their instrumented builds were slower with it on 4-core CI runners.
-rustflags = ["-Zthreads=4"]
+#
+# Build `curve25519-dalek` with its serial backend: on nightly compilers its
+# version 4 also compiles the AVX-512 backend and selects it on CPUs with
+# AVX-512 IFMA, and that backend miscomputes some scalar multiplications
+# (RUSTSEC-2026-0620). The coverage hooks pass the same `--cfg`, and an
+# `ag-noise` test fails in every build without it.
+rustflags = ["-Zthreads=4", '--cfg=curve25519_dalek_backend="serial"']
 
 # The pinned nightly toolchain allows this unstable build-speed option.
 [unstable]
