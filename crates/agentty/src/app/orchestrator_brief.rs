@@ -26,10 +26,10 @@ use ag_protocol::{
     OrchestratorBriefOutcome, OrchestratorBriefWaitingItem,
 };
 use ag_session::{
-    AgentDefinitionSummary, EnvId, ExecutionGraphProgress, ExecutionGraphStatus,
-    GraphBlockedReason, GraphExecutionRef, GraphNodeProgress, GraphNodeStatus,
-    GraphProposalCandidate, GraphResultRef, SessionDocumentAuthor, SessionDocumentEntry,
-    SessionError, TASK_WORKTREE_LIMIT,
+    AgentDefinitionSummary, DirectiveNodeRefusal, EnvId, ExecutionGraphProgress,
+    ExecutionGraphStatus, GraphBlockedReason, GraphExecutionRef, GraphNodeProgress,
+    GraphNodeStatus, GraphProposalCandidate, GraphResultRef, SessionDocumentAuthor,
+    SessionDocumentEntry, SessionError, TASK_WORKTREE_LIMIT,
 };
 use ag_worker::GraphWriterUse;
 use async_trait::async_trait;
@@ -43,9 +43,10 @@ use crate::infra::db::{
 };
 use crate::presentation::execution_graph::blocked_reason_labels;
 
-/// Directive kinds the host applies: every kind but starting and
-/// extending graphs, which it refuses.
+/// Directive kinds the host applies: every kind.
 pub(crate) const APPLIED_DIRECTIVE_KINDS: &[GraphDirectiveKind] = &[
+    GraphDirectiveKind::StartGraph,
+    GraphDirectiveKind::ExpandGraph,
     GraphDirectiveKind::WithdrawNode,
     GraphDirectiveKind::CancelNode,
     GraphDirectiveKind::AnswerNode,
@@ -189,6 +190,12 @@ pub(crate) struct ScopedNode {
     pub(crate) execution: Option<GraphExecutionRef>,
     /// Whether it works in a standalone worktree of its own.
     pub(crate) in_own_worktree: bool,
+    /// Whether it is a top-level node, which a node an expansion adds may
+    /// be a step of.
+    pub(crate) is_top_level: bool,
+    /// The one output a node an expansion adds may read, when it has
+    /// exactly one.
+    pub(crate) output: Option<String>,
     /// Its outputs the brief listed as waiting for acceptance.
     pub(crate) outputs: Vec<GraphResultRef>,
     /// The execution whose question the brief listed as waiting.
@@ -256,6 +263,14 @@ pub(crate) enum DirectiveRefusal {
     NotForwardable,
     /// Only a turn answering the user's own message may do this.
     UserTurnOnly,
+    /// A structural directive's nodes do not fit.
+    Nodes(DirectiveNodeRefusal),
+    /// The response already sent the most structural directives.
+    TooManyStructural,
+    /// The response already expands this graph.
+    SecondExpansion,
+    /// The user's message is longer than a graph request may be.
+    RequestTooLong,
 }
 
 impl DirectiveRefusal {
@@ -284,6 +299,12 @@ impl DirectiveRefusal {
                  the answer in `text` instead"
             }
             Self::UserTurnOnly => "only a turn answering your own message may do this",
+            Self::Nodes(refusal) => refusal.reason(),
+            Self::TooManyStructural => {
+                "at most 2 `start_graph` or `expand_graph` directives fit in one response"
+            }
+            Self::SecondExpansion => "one `expand_graph` per graph fits in one response",
+            Self::RequestTooLong => "the message is longer than a graph's request may be",
         }
     }
 }
@@ -676,11 +697,16 @@ fn scoped_graph(graph: &BriefGraph) -> ScopedGraph {
             .nodes
             .iter()
             .map(|node| {
+                let definition = graph
+                    .candidate
+                    .graph
+                    .nodes
+                    .iter()
+                    .find(|definition| definition.id == node.node_id);
                 // Only a worktree's top-level node owns it, as the
                 // inspector's cancel prompt counts it.
-                let in_own_worktree = graph.candidate.graph.nodes.iter().any(|definition| {
-                    definition.id == node.node_id
-                        && definition.parent_id.is_none()
+                let in_own_worktree = definition.is_some_and(|definition| {
+                    definition.parent_id.is_none()
                         && matches!(definition.env_id, EnvId::TaskWorktree(_))
                 });
 
@@ -689,6 +715,14 @@ fn scoped_graph(graph: &BriefGraph) -> ScopedGraph {
                     ScopedNode {
                         execution: node.executions.last().cloned(),
                         in_own_worktree,
+                        is_top_level: definition
+                            .is_some_and(|definition| definition.parent_id.is_none()),
+                        output: definition.and_then(|definition| {
+                            match definition.outputs.as_slice() {
+                                [output] => Some(output.name.clone()),
+                                _ => None,
+                            }
+                        }),
                         outputs: Vec::new(),
                         question: None,
                         status: node.status,

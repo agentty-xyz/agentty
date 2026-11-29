@@ -82,6 +82,8 @@ fn asking_graph() -> ScopedGraph {
             ScopedNode {
                 execution: Some(asking.clone()),
                 in_own_worktree: false,
+                is_top_level: true,
+                output: None,
                 outputs: Vec::new(),
                 question: Some(asking),
                 status: ag_session::GraphNodeStatus::AwaitingAnswers,

@@ -419,9 +419,22 @@ fn directives_naming_anything_the_brief_did_not_list_are_refused() {
         None,
     );
 
+    let mut without_kinds = scope.clone();
+    without_kinds.kinds.clear();
+
     // Act, Assert
+    // The host applies starting graphs now, unless a turn offers no kind.
     assert_eq!(
         scope.check(&directive(
+            GraphDirectiveKind::StartGraph,
+            None,
+            None,
+            Some("planner")
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        without_kinds.check(&directive(
             GraphDirectiveKind::StartGraph,
             None,
             None,
@@ -481,6 +494,10 @@ fn directives_naming_anything_the_brief_did_not_list_are_refused() {
         DirectiveRefusal::UnknownNode,
         DirectiveRefusal::UnexpectedGraph,
         DirectiveRefusal::UserTurnOnly,
+        DirectiveRefusal::TooManyStructural,
+        DirectiveRefusal::SecondExpansion,
+        DirectiveRefusal::RequestTooLong,
+        DirectiveRefusal::Nodes(ag_session::DirectiveNodeRefusal::NoNodes),
     ] {
         assert_ne!(refusal.reason(), "");
     }
@@ -713,4 +730,24 @@ fn steering_counts_are_equal_only_when_they_are_the_same_counter() {
     assert_eq!(counter, shared);
     assert_eq!(shared.count(), 1);
     assert_ne!(counter, other);
+}
+
+#[test]
+fn an_expansion_may_read_a_listed_node_only_when_it_has_one_output() {
+    // Arrange
+    let mut sources = sources();
+    let definition = &mut sources.graphs[0].candidate.graph.nodes[0];
+    let mut second = definition.outputs[0].clone();
+    second.name = "extra".into();
+    definition.outputs.push(second);
+
+    // Act
+    let OrchestratorTurn { scope, .. } = sources.into_turn();
+
+    // Assert
+    let graph = scope.graph("graph-1").expect("listed");
+    assert_eq!(graph.nodes["first"].output, None);
+    assert!(graph.nodes["first"].is_top_level);
+    assert!(graph.nodes["second"].output.is_some());
+    assert!(!graph.nodes["second"].is_top_level);
 }

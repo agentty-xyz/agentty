@@ -14,6 +14,7 @@ mod execution_graph;
 mod harness_model;
 mod message;
 mod model;
+mod orchestration;
 mod project;
 mod question;
 mod review;
@@ -79,6 +80,11 @@ pub use model::{
     ReviewRequestMergeOutcome, ReviewRequestState, ReviewRequestSummary, Session,
     SessionFocusedReview, SessionId, SessionListEntry, SessionListStats, SessionSettings,
     SessionStatus, SessionSummary, SpeedMode, activity_day_key_with_offset, session_branch,
+};
+pub use orchestration::{
+    DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,
+    DirectiveTarget, MAX_UNSETTLED_SESSION_NODES, ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE,
+    directive_proposal,
 };
 pub use project::{
     Project, ProjectListItem, mru_project_order, ordered_project_items, project_name_from_path,

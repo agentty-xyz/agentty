@@ -12,17 +12,21 @@
 //! terminal. Directives a restart left pending or unanswered are refused at
 //! startup.
 
+use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU64;
 
 use ag_protocol::{
-    GraphDirective, GraphDirectiveItem, GraphDirectiveKind, OrchestratorBriefOutcome,
-    OrchestratorBriefOutcomeState, OrchestratorBriefWaitingItem, OrchestratorBriefWaitingKind,
+    GraphDirective, GraphDirectiveItem, GraphDirectiveKind, GraphProposal,
+    InvalidGraphDirectiveReason, OrchestratorBriefOutcome, OrchestratorBriefOutcomeState,
+    OrchestratorBriefWaitingItem, OrchestratorBriefWaitingKind,
 };
 use ag_session::{
-    ContinueGraphNodeRequest, ExecutionGraphStatus, ExtendGraphBudgetRequest, GraphControlRequest,
-    GraphExecutionRef, GraphNodeContinuation, GraphNodeStatus, GraphResultRef,
-    ResumeExecutionGraphRequest, SessionError, WithdrawGraphNodeRequest,
+    ContinueGraphNodeRequest, DirectiveBaseNode, DirectivePublication, DirectiveTarget,
+    ExecutionGraphStatus, ExtendGraphBudgetRequest, GraphControlRequest, GraphExecutionRef,
+    GraphNodeContinuation, GraphNodeStatus, GraphProposalCandidate, GraphProposalLimits,
+    GraphProposalState, GraphResultRef, MAX_UNSETTLED_SESSION_NODES, ResumeExecutionGraphRequest,
+    SessionError, StartExecutionGraphRequest, WithdrawGraphNodeRequest, directive_proposal,
 };
 use serde::{Deserialize, Serialize};
 
@@ -30,20 +34,27 @@ use crate::app::App;
 use crate::app::command_gateway::{
     CommandDelivery, CommandInitiator, SessionCommand, SessionMutation,
 };
+use crate::app::graph_snapshot::SessionGraphSnapshot;
 use crate::app::orchestrator_brief::{
     DirectiveRefusal, ForwardableMessage, OrchestratorScope, ScopedGraph, ScopedNode,
     turn_directives,
 };
-use crate::domain::session::SessionId;
+use crate::domain::session::{SessionId, Status};
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::infra::db::{
-    AppRepositories, DbError, NewOrchestratorDirective, OrchestratorDirectiveKey,
-    OrchestratorDirectiveRecord, OrchestratorDirectiveState, PoolGrant,
+    AppRepositories, DbError, NewOrchestratorDirective, ORCHESTRATOR_PROPOSAL_PREFIX,
+    OrchestratorDirectiveKey, OrchestratorDirectiveRecord, OrchestratorDirectiveState,
+    PoolAllotment, PoolGrant,
 };
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::execution_graph::{
     OWNED_WORKTREE_CANCEL_DROPS, code_node_name, withdrawal_notice,
 };
+
+/// The request the nodes of a graph a turn without a message of the user's
+/// own starts read, such as one answering questions.
+const HOST_REQUEST: &str =
+    "This work comes from the session's chat; each node's task says what to do.";
 
 /// Who the host records as acting on a directive's behalf.
 pub(crate) const ORCHESTRATOR_ACTOR: &str = "orchestrator";
@@ -117,12 +128,31 @@ pub(crate) enum DirectiveAction {
         /// The revision the brief showed.
         revision: NonZeroU64,
     },
+    /// Add the directive's nodes to the graph at the revision the brief
+    /// showed.
+    ExpandGraph {
+        /// The graph.
+        graph_id: String,
+        /// The proposal the nodes converted to.
+        proposal: Box<GraphProposal>,
+        /// The shared request its nodes read.
+        request: String,
+        /// The revision the brief showed.
+        revision: NonZeroU64,
+    },
     /// Resume the paused graph at the revision the brief showed.
     ResumeGraph {
         /// The graph.
         graph_id: String,
         /// The revision the brief showed.
         revision: NonZeroU64,
+    },
+    /// Start a new graph of the directive's nodes.
+    StartGraph {
+        /// The proposal the nodes converted to.
+        proposal: Box<GraphProposal>,
+        /// The shared request its nodes read.
+        request: String,
     },
     /// Withdraw a node that never started.
     WithdrawNode {
@@ -167,20 +197,24 @@ impl OrchestratorScope {
         directive: &GraphDirective,
     ) -> Result<DirectiveAction, DirectiveRefusal> {
         self.check(directive)?;
-        // `check` accepts only kinds the host applies, each of which names a
-        // listed graph, and a listed node where the kind names one.
-        let graph = directive
+        if directive.kind == GraphDirectiveKind::StartGraph {
+            return self.resolve_structural(directive, None);
+        }
+        // `check` accepts only kinds the host applies, each of which but
+        // `start_graph` names a listed graph, and a listed node where the
+        // kind names one.
+        let (handle, graph) = directive
             .graph
             .as_deref()
-            .and_then(|handle| self.graph(handle))
+            .and_then(|handle| self.graph(handle).map(|graph| (handle, graph)))
             .ok_or(DirectiveRefusal::KindUnavailable)?;
         let node = directive
             .node
             .as_deref()
             .and_then(|node| graph.nodes.get(node).map(|scoped| (node, scoped)));
 
-        match (directive.kind, node) {
-            (GraphDirectiveKind::ResumeGraph, _) => {
+        match directive.kind {
+            GraphDirectiveKind::ResumeGraph => {
                 if graph.status != ExecutionGraphStatus::Paused {
                     return Err(DirectiveRefusal::NotPaused);
                 }
@@ -190,13 +224,82 @@ impl OrchestratorScope {
                     revision: graph.revision,
                 })
             }
-            (GraphDirectiveKind::ExtendBudget, _) => Self::resolve_extension(directive, graph),
-            (kind, Some((node_id, node))) => {
+            GraphDirectiveKind::ExtendBudget => Self::resolve_extension(directive, graph),
+            GraphDirectiveKind::ExpandGraph => {
+                self.resolve_structural(directive, Some((handle, graph)))
+            }
+            // Node kinds, which `check` already refused without a listed
+            // node.
+            kind => {
+                let (node_id, node) = node.ok_or(DirectiveRefusal::UnknownNode)?;
+
                 self.resolve_node(kind, directive, graph, node_id, node)
             }
-            // Starting and extending graphs, which `check` already refused.
-            (_, None) => Err(DirectiveRefusal::KindUnavailable),
         }
+    }
+
+    /// Resolves a `start_graph` directive, or an `expand_graph` directive
+    /// of the `listed` graph, into the proposal its nodes convert to, with
+    /// the user's message as the request every node reads.
+    fn resolve_structural(
+        &self,
+        directive: &GraphDirective,
+        listed: Option<(&str, &ScopedGraph)>,
+    ) -> Result<DirectiveAction, DirectiveRefusal> {
+        // The user's words, unless a later message was steered in, which
+        // may retract them; a turn answering questions has none of its own.
+        let request = self
+            .forwardable
+            .as_ref()
+            .and_then(ForwardableMessage::unsteered)
+            .unwrap_or(HOST_REQUEST)
+            .to_string();
+        // The bound a `/graph` request has.
+        if request.len() > GraphProposalLimits::default().bytes {
+            return Err(DirectiveRefusal::RequestTooLong);
+        }
+        let Some((handle, graph)) = listed else {
+            let target = DirectiveTarget::NewGraph {
+                label: directive.label.as_deref(),
+            };
+            let proposal = directive_proposal(&directive.nodes, &self.agent_ids, target)
+                .map_err(DirectiveRefusal::Nodes)?;
+
+            return Ok(DirectiveAction::StartGraph {
+                proposal: Box::new(proposal),
+                request,
+            });
+        };
+        if graph.status == ExecutionGraphStatus::Cancelled {
+            return Err(DirectiveRefusal::SettledGraph);
+        }
+        let nodes = graph
+            .nodes
+            .iter()
+            .map(|(id, node)| {
+                (
+                    id.clone(),
+                    DirectiveBaseNode {
+                        is_top_level: node.is_top_level,
+                        output: node.output.clone(),
+                    },
+                )
+            })
+            .collect();
+        let target = DirectiveTarget::Expansion {
+            handle,
+            nodes: &nodes,
+            revision: graph.revision.get(),
+        };
+        let proposal = directive_proposal(&directive.nodes, &self.agent_ids, target)
+            .map_err(DirectiveRefusal::Nodes)?;
+
+        Ok(DirectiveAction::ExpandGraph {
+            graph_id: graph.graph_id.clone(),
+            proposal: Box::new(proposal),
+            request,
+            revision: graph.revision,
+        })
     }
 
     /// Resolves a directive of `kind` on the listed node `node_id` of
@@ -256,18 +359,16 @@ impl OrchestratorScope {
                     revision,
                 })
             }
-            GraphDirectiveKind::AcceptOutput if !self.is_user_turn => {
-                Err(DirectiveRefusal::UserTurnOnly)
-            }
-            GraphDirectiveKind::AcceptOutput => match node.outputs.as_slice() {
+            // Accepting an output: `resolve` handles every kind that names
+            // no node, so it is the only one left.
+            _ if !self.is_user_turn => Err(DirectiveRefusal::UserTurnOnly),
+            _ => match node.outputs.as_slice() {
                 [reference] => Ok(DirectiveAction::AcceptOutput {
                     reference: Box::new(reference.clone()),
                 }),
                 [] => Err(DirectiveRefusal::NoOutput),
                 _ => Err(DirectiveRefusal::SeveralOutputs),
             },
-            // Starting and extending graphs, which `check` already refused.
-            _ => Err(DirectiveRefusal::KindUnavailable),
         }
     }
 
@@ -346,11 +447,15 @@ impl OrchestratorScope {
         let (read, past_bound) = turn_directives(items);
         let mut directives = Vec::with_capacity(read.len());
         let mut reasons = Vec::<(String, usize)>::new();
+        let mut structural = 0;
+        let mut expanded = BTreeSet::new();
         for (position, item) in (0_u32..).zip(read) {
             let (stored, refusal) = match item {
                 GraphDirectiveItem::Directive(directive) => {
                     let (graph, node) = self.listed_names(directive);
-                    let (action, refusal) = match self.resolve(directive) {
+                    let resolved = batch_limit(directive, &mut structural, &mut expanded)
+                        .and_then(|()| self.resolve(directive));
+                    let (action, refusal) = match resolved {
                         Ok(action) => (Some(action), None),
                         Err(refusal) => (
                             None,
@@ -372,9 +477,17 @@ impl OrchestratorScope {
                         refusal,
                     )
                 }
-                GraphDirectiveItem::Invalid(_) => (
+                GraphDirectiveItem::Invalid(invalid) => (
                     StoredDirective::default(),
-                    Some("a malformed directive".to_string()),
+                    Some(
+                        match invalid.reason {
+                            InvalidGraphDirectiveReason::TooManyNodes => {
+                                "a directive with more than 8 nodes"
+                            }
+                            _ => "a malformed directive",
+                        }
+                        .to_string(),
+                    ),
                 ),
             };
             if let Some(reason) = &refusal {
@@ -417,6 +530,151 @@ impl OrchestratorScope {
 
         RecordedDirectives { directives, notice }
     }
+}
+
+/// Counts `directive` against a response's bounds on structural
+/// directives: at most [`GraphDirective::MAX_STRUCTURAL_PER_RESPONSE`] in
+/// all, and one expansion per graph.
+///
+/// # Errors
+/// Returns the bound `directive` exceeds.
+fn batch_limit(
+    directive: &GraphDirective,
+    structural: &mut usize,
+    expanded: &mut BTreeSet<String>,
+) -> Result<(), DirectiveRefusal> {
+    if !is_structural(directive.kind) {
+        return Ok(());
+    }
+    if *structural == GraphDirective::MAX_STRUCTURAL_PER_RESPONSE {
+        return Err(DirectiveRefusal::TooManyStructural);
+    }
+    *structural += 1;
+    if directive.kind == GraphDirectiveKind::ExpandGraph
+        && let Some(handle) = &directive.graph
+        && !expanded.insert(handle.clone())
+    {
+        return Err(DirectiveRefusal::SecondExpansion);
+    }
+
+    Ok(())
+}
+
+/// Whether directives of `kind` add nodes.
+fn is_structural(kind: GraphDirectiveKind) -> bool {
+    matches!(
+        kind,
+        GraphDirectiveKind::StartGraph | GraphDirectiveKind::ExpandGraph
+    )
+}
+
+/// What a notice says of an answer to `target`, and how the node reads it:
+/// a forwarded `message` as the user's own reply, and a written one framed
+/// as the orchestrator's.
+fn answer_continuation(
+    target: &str,
+    is_forwarded: bool,
+    message: &str,
+) -> (String, GraphNodeContinuation) {
+    if is_forwarded {
+        return (
+            format!("Forwarded your message to {target} as its answer."),
+            GraphNodeContinuation::Reply {
+                attachments: Vec::new(),
+                message: message.to_string(),
+            },
+        );
+    }
+    let quote = quoted(message);
+    // The notice quotes a bounded line; the node's own conversation holds
+    // the whole answer.
+    let shortened = if quote.ends_with('…') {
+        " (shortened here; the node's conversation in the graph view has all of it)"
+    } else {
+        ""
+    };
+
+    (
+        format!("Answered {target} for the chat: {quote}{shortened}"),
+        GraphNodeContinuation::OrchestratorReply {
+            message: message.to_string(),
+        },
+    )
+}
+
+/// `count` nodes, in words.
+fn node_count(count: usize) -> String {
+    if count == 1 {
+        "1 node".to_string()
+    } else {
+        format!("{count} nodes")
+    }
+}
+
+/// The identity of the proposal the directive `key` publishes.
+fn proposal_id(key: &OrchestratorDirectiveKey) -> String {
+    format!(
+        "{ORCHESTRATOR_PROPOSAL_PREFIX}{}:{}",
+        key.batch_id, key.position
+    )
+}
+
+/// A session that can run graphs now, as a structural directive captures
+/// it.
+struct RunnableSession {
+    /// The provider and model every node runs with.
+    agent: ag_session::AgentSelection,
+    /// The session's worktree, whose catalog resolves agents.
+    folder: std::path::PathBuf,
+    /// The session.
+    session_id: SessionId,
+}
+
+/// A structural directive's proposal, captured to publish, with the
+/// launch that starts it.
+struct Publication {
+    /// Whether it adds to an existing graph.
+    is_expansion: bool,
+    /// The launch approval starts.
+    launch: StartExecutionGraphRequest,
+    /// The resolved proposal state.
+    state: GraphProposalState,
+}
+
+/// How many nodes of `snapshot`'s graphs still have to run or settle: those
+/// pending, queued, running, or waiting for answers, in graphs neither
+/// completed nor canceled.
+fn unsettled_nodes(snapshot: &SessionGraphSnapshot) -> usize {
+    snapshot
+        .graphs
+        .iter()
+        .filter_map(|(_, progress)| progress.as_ref())
+        .filter(|progress| {
+            !matches!(
+                progress.status,
+                ExecutionGraphStatus::Completed | ExecutionGraphStatus::Cancelled
+            )
+        })
+        .flat_map(|progress| &progress.nodes)
+        .filter(|node| {
+            matches!(
+                node.status,
+                GraphNodeStatus::Pending
+                    | GraphNodeStatus::Queued
+                    | GraphNodeStatus::Running
+                    | GraphNodeStatus::AwaitingAnswers
+            )
+        })
+        .count()
+}
+
+/// The graph and revision an `expand_graph` directive adds `proposal` to,
+/// with the `request` its nodes read.
+struct ExpansionTarget<'a> {
+    graph_id: &'a str,
+    proposal: &'a GraphProposal,
+    request: &'a str,
+    revision: NonZeroU64,
 }
 
 /// Reads a recorded directive; a row that cannot be read reads as one that
@@ -581,10 +839,13 @@ impl App {
                 return;
             }
         };
-        for record in pending
+        // Node directives apply first, in order, then the ones that add
+        // nodes, so a batch never makes its own targets stale.
+        let (structural, others): (Vec<_>, Vec<_>) = pending
             .iter()
             .filter(|record| record.key.batch_id == batch_id)
-        {
+            .partition(|record| stored_directive(record).kind.is_some_and(is_structural));
+        for record in others.into_iter().chain(structural) {
             Box::pin(self.apply_orchestrator_directive(session_id, record)).await;
         }
         self.graph_chat.invalidate();
@@ -674,32 +935,7 @@ impl App {
                 node_id,
                 revision,
             } => {
-                // A forwarded message reaches the node as the user's reply,
-                // and a written answer framed as the orchestrator's.
-                let (account, kind) = if *is_forwarded {
-                    (
-                        format!("Forwarded your message to {target} as its answer."),
-                        GraphNodeContinuation::Reply {
-                            attachments: Vec::new(),
-                            message: message.clone(),
-                        },
-                    )
-                } else {
-                    let quote = quoted(message);
-                    // The notice quotes a bounded line; the node's own
-                    // conversation holds the whole answer.
-                    let shortened = if quote.ends_with('…') {
-                        " (shortened here; the node's conversation in the graph view has all of it)"
-                    } else {
-                        ""
-                    };
-                    (
-                        format!("Answered {target} for the chat: {quote}{shortened}"),
-                        GraphNodeContinuation::OrchestratorReply {
-                            message: message.clone(),
-                        },
-                    )
-                };
+                let (account, kind) = answer_continuation(&target, *is_forwarded, message);
                 let request = ContinueGraphNodeRequest {
                     action_id,
                     execution: execution.clone(),
@@ -713,6 +949,24 @@ impl App {
             }
             DirectiveAction::AcceptOutput { reference } => {
                 self.apply_acceptance(session_id, reference, &target).await
+            }
+            DirectiveAction::StartGraph { proposal, request } => {
+                self.apply_start(session_id, key, proposal, request).await
+            }
+            DirectiveAction::ExpandGraph {
+                graph_id,
+                proposal,
+                request,
+                revision,
+            } => {
+                let target = ExpansionTarget {
+                    graph_id,
+                    proposal,
+                    request,
+                    revision: *revision,
+                };
+
+                self.apply_expansion(session_id, key, target).await
             }
             DirectiveAction::ResumeGraph { graph_id, revision } => {
                 let control = GraphControlRequest {
@@ -742,6 +996,329 @@ impl App {
                     .await
             }
         }
+    }
+
+    /// Starts a new graph of `proposal`'s nodes from the session's pool:
+    /// its budget is allotted up to a generated proposal's call limit, less
+    /// when the pool has less, but at least one call per node. The proposal
+    /// is written and approved in one store step, then launched as an
+    /// approved proposal is.
+    async fn apply_start(
+        &mut self,
+        session_id: &SessionId,
+        key: &OrchestratorDirectiveKey,
+        proposal: &GraphProposal,
+        request: &str,
+    ) -> Applied {
+        let nodes = proposal.nodes.len();
+        let session = match self.session_runs_graphs(session_id) {
+            Ok(session) => session,
+            Err(reason) => return Applied::refused(reason),
+        };
+        if let Err(reason) = self.unsettled_room(session_id, nodes).await {
+            return Applied::refused(reason);
+        }
+        let orchestration = match self
+            .services
+            .db()
+            .session_orchestration()
+            .load_session_orchestration(session_id)
+            .await
+        {
+            Ok(Some(orchestration)) => orchestration,
+            Ok(None) => return Applied::refused("the session no longer orchestrates its graphs"),
+            Err(error) => return Applied::refused(error.to_string()),
+        };
+        let limit = orchestration.provider_call_pool_limit;
+        let left = limit.saturating_sub(orchestration.provider_call_allotted_count);
+        let normal = u64::try_from(GraphProposalLimits::default().provider_calls).unwrap_or(0);
+        let calls = normal.min(left);
+        if calls < u64::try_from(nodes).unwrap_or(u64::MAX) {
+            return Applied::refused(format!(
+                "the session's pool has {left} calls left, and a new graph needs at least one per \
+                 node; raise it from the graph view"
+            ));
+        }
+        let ordinal = match self.services.launched_graph_ids(session_id).await {
+            Ok(launched) => launched.len() + 1,
+            Err(error) => return Applied::refused(error),
+        };
+        let publication = match self
+            .directive_state(&session, key, proposal, request, None, calls)
+            .await
+        {
+            Ok(publication) => publication,
+            Err(reason) => return Applied::refused(reason),
+        };
+        let label = proposal
+            .target
+            .as_ref()
+            .and_then(|target| target.label.clone())
+            .unwrap_or_default();
+        let detail = format!(
+            "Started graph {ordinal} \"{}\": {}, {calls} calls ({} of {limit} left). It is \
+             `graph-{ordinal}` at revision 1.",
+            quoted(&label),
+            node_count(nodes),
+            left - calls
+        );
+
+        self.publish_directive(publication, key, calls, detail)
+            .await
+    }
+
+    /// Adds `proposal`'s nodes to the graph `graph_id`, while it is still at
+    /// the `revision` the brief showed and can take more work, then runs
+    /// them as an approved expansion does. Its calls come from the graph's
+    /// own budget, not the pool.
+    async fn apply_expansion(
+        &mut self,
+        session_id: &SessionId,
+        key: &OrchestratorDirectiveKey,
+        target: ExpansionTarget<'_>,
+    ) -> Applied {
+        let ExpansionTarget {
+            graph_id,
+            proposal,
+            request,
+            revision,
+        } = target;
+        let session = match self.session_runs_graphs(session_id) {
+            Ok(session) => session,
+            Err(reason) => return Applied::refused(reason),
+        };
+        if let Err(reason) = self.unsettled_room(session_id, proposal.nodes.len()).await {
+            return Applied::refused(reason);
+        }
+        let candidate = match self.services.proposal_candidates(session_id).await {
+            Ok((candidates, _)) => candidates
+                .into_iter()
+                .find(|candidate| candidate.graph.id == graph_id),
+            Err(error) => return Applied::refused(error.to_string()),
+        };
+        let Some(candidate) = candidate else {
+            return Applied::refused("the graph can no longer take more work");
+        };
+        if candidate.graph.revision != revision {
+            return Applied::refused("the graph changed since the chat saw it");
+        }
+        let (handle, name) = (candidate.handle(), candidate.name());
+        let publication = match self
+            .directive_state(
+                &session,
+                key,
+                proposal,
+                request,
+                Some(candidate),
+                GraphProposalLimits::default().provider_calls,
+            )
+            .await
+        {
+            Ok(publication) => publication,
+            Err(reason) => return Applied::refused(reason),
+        };
+        let next = publication.launch.graph.revision;
+        let detail = format!(
+            "Added {} to \"{}\"; `{handle}` is now at revision {next}.",
+            node_count(proposal.nodes.len()),
+            quoted(&name)
+        );
+
+        self.publish_directive(publication, key, 0, detail).await
+    }
+
+    /// The proposal state a structural directive publishes, captured now:
+    /// the session's agent and enabled catalog, the expanded graph's stored
+    /// `candidate`, and `calls` for a new graph's budget.
+    async fn directive_state(
+        &self,
+        session: &RunnableSession,
+        key: &OrchestratorDirectiveKey,
+        proposal: &GraphProposal,
+        request: &str,
+        candidate: Option<GraphProposalCandidate>,
+        calls: impl TryInto<usize>,
+    ) -> Result<Publication, String> {
+        let is_expansion = candidate.is_some();
+        let definitions = self
+            .enabled_agent_definitions(&session.folder)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        DirectivePublication {
+            agent: session.agent,
+            candidate,
+            definitions,
+            id: proposal_id(key),
+            proposal: proposal.clone(),
+            provider_calls: calls.try_into().unwrap_or(0),
+            request: request.to_string(),
+            session_id: session.session_id.clone(),
+        }
+        .state()
+        .map(|(state, launch)| Publication {
+            is_expansion,
+            launch,
+            state,
+        })
+    }
+
+    /// Writes and approves `state` with `calls` from the pool in one store
+    /// step, recording the directive applied with `detail`, then launches
+    /// it as an approved proposal launches.
+    async fn publish_directive(
+        &mut self,
+        publication: Publication,
+        key: &OrchestratorDirectiveKey,
+        calls: u64,
+        detail: String,
+    ) -> Applied {
+        let Publication {
+            is_expansion,
+            launch,
+            state,
+        } = publication;
+        let allotment = PoolAllotment {
+            calls,
+            detail: detail.clone(),
+            directive: key.clone(),
+        };
+        let grant = self
+            .services
+            .db()
+            .graph_proposals()
+            .publish(&state, &allotment)
+            .await;
+        match grant {
+            Ok(PoolGrant::Granted { .. }) => {}
+            Ok(PoolGrant::Short { left }) => {
+                return Applied::refused(format!(
+                    "the session's pool has {left} calls left; raise it from the graph view"
+                ));
+            }
+            Ok(PoolGrant::Settled) => return self.settled_directive(key, &state).await,
+            Err(error) => return Applied::refused(error.to_string()),
+        }
+        self.publish_session_change();
+        let launched = if is_expansion {
+            self.continue_expanded_graph(&launch.graph).await
+        } else {
+            self.start_api_execution_graph(launch).await
+        };
+        // The graph is published either way; the record and the notice
+        // say it did not start, as the inspector shows.
+        let detail = match launched {
+            Ok(()) => detail,
+            Err(error) => {
+                let amended = format!("{detail} It did not start: {}", quoted(&error.to_string()));
+                if let Err(error) = self
+                    .services
+                    .db()
+                    .session_orchestration()
+                    .settle_orchestrator_directive(
+                        key,
+                        OrchestratorDirectiveState::Applied,
+                        OrchestratorDirectiveState::Applied,
+                        &amended,
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "a graph's failed launch could not be recorded");
+                }
+
+                amended
+            }
+        };
+
+        Applied {
+            detail,
+            is_settled: true,
+            state: OrchestratorDirectiveState::Applied,
+        }
+    }
+
+    /// What a directive another delivery already settled records, so the
+    /// notice says where it stands rather than that it just applied.
+    async fn settled_directive(
+        &self,
+        key: &OrchestratorDirectiveKey,
+        state: &GraphProposalState,
+    ) -> Applied {
+        let repository = self.services.db().session_orchestration();
+        for recorded in [
+            OrchestratorDirectiveState::Applied,
+            OrchestratorDirectiveState::Refused,
+        ] {
+            let found = repository
+                .orchestrator_directives(&state.input.session_id, recorded)
+                .await
+                .ok()
+                .and_then(|records| records.into_iter().find(|record| record.key == *key));
+            if let Some(record) = found {
+                return Applied {
+                    detail: record.detail,
+                    is_settled: true,
+                    state: record.state,
+                };
+            }
+        }
+
+        Applied {
+            detail: "Another delivery already settled this directive.".to_string(),
+            is_settled: true,
+            state: OrchestratorDirectiveState::Refused,
+        }
+    }
+
+    /// Whether the session can run graphs now, which a `/graph` approval
+    /// needs too, or the reason the model reads; checked before anything is
+    /// spent, so a graph that cannot run never takes calls from the pool.
+    fn session_runs_graphs(&mut self, session_id: &SessionId) -> Result<RunnableSession, String> {
+        self.sessions.sync_session_from_handle(session_id);
+        let session = self
+            .sessions
+            .session_for_id(session_id)
+            .ok_or_else(|| "the session is not loaded".to_string())?;
+        if matches!(
+            session.status,
+            Status::Draft
+                | Status::Review
+                | Status::AgentReview
+                | Status::Watching
+                | Status::InProgress
+        ) && !session.is_draft_session()
+        {
+            return Ok(RunnableSession {
+                agent: session.agent,
+                folder: session.folder.clone(),
+                session_id: session_id.clone(),
+            });
+        }
+
+        Err(format!(
+            "the session cannot run graphs while it is {}",
+            session.status.to_string().to_lowercase()
+        ))
+    }
+
+    /// Whether the session's graphs have room for `adding` more unsettled
+    /// nodes, or the reason the model reads, saying how many still fit.
+    async fn unsettled_room(&self, session_id: &SessionId, adding: usize) -> Result<(), String> {
+        let snapshot = self
+            .services
+            .session_graph_snapshot(session_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let unsettled = unsettled_nodes(&snapshot);
+        if unsettled + adding > MAX_UNSETTLED_SESSION_NODES {
+            return Err(format!(
+                "the session's graphs have {unsettled} nodes still to run or settle, and at most \
+                 {MAX_UNSETTLED_SESSION_NODES} may, so {} more fit",
+                MAX_UNSETTLED_SESSION_NODES.saturating_sub(unsettled)
+            ));
+        }
+
+        Ok(())
     }
 
     /// Asks the user to confirm canceling `execution` of `node_id`, unless

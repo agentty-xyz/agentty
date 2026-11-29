@@ -888,8 +888,12 @@ press `n` to move it to a waiting item for a direct reply, and again to move bac
 From your message, the model can withdraw a node that never started, answer a node's
 waiting question (marked as its answer, or forwarding your own words, which it can do
 only with the message you just wrote, not with answers to its questions), accept an
-output you asked it to accept, resume a paused graph, or add calls to a graph's budget
-from the session's pool. It cannot start or extend graphs yet. Each action shows a
+output you asked it to accept, resume a paused graph, add calls to a graph's budget from
+the session's pool, add nodes to one of the session's graphs, or start a new one. A new
+graph is approved on the model's word and takes its calls from the pool, up to 48 and at
+least one per node; at most 2 graphs are started or extended per message, with 8 nodes
+each and 32 nodes in the session still to run, and every writer works in the session's
+own worktree. `/graph` still shows you a proposal to approve. Each action shows a
 `[Graph]` notice, and anything the host refuses, such as a node that started since the
 model saw it, shows `[Graph Refused]` with the reason. A cancel of a running node never
 happens on the model's word: the terminal asks you to confirm it once, and declining

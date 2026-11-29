@@ -11,6 +11,13 @@ use sqlx::{Row, SqliteConnection};
 use crate::DbError;
 use crate::connection::{begin_read, begin_write};
 use crate::execution_graph::{GraphProposalReplyRecord, SqliteGraphRepository};
+use crate::session_orchestration::{
+    OrchestratorDirectiveState, PoolAllotment, PoolGrant, SqliteSessionOrchestrationRepository,
+};
+
+/// How the identity of every proposal a session's orchestrator publishes
+/// starts.
+pub const ORCHESTRATOR_PROPOSAL_PREFIX: &str = "orchestrator:";
 
 /// Narrow persistence boundary; querying never generates or dispatches work.
 #[cfg_attr(any(test, feature = "test-utils"), mockall::automock)]
@@ -32,8 +39,12 @@ pub trait GraphProposalRepository: Send + Sync {
     ) -> Result<Option<GraphProposalState>, DbError>;
     /// Lists current proposals for a session, including pending restored work.
     async fn list(&self, session_id: &str) -> Result<Vec<GraphProposalState>, DbError>;
-    /// Loads only the session's most recently created proposal, so frequent
-    /// status reads stay independent of proposal history length.
+    /// Loads only the session's most recently requested proposal, so
+    /// frequent status reads stay independent of proposal history length.
+    /// Proposals a session's orchestrator published, whose identities start
+    /// with [`ORCHESTRATOR_PROPOSAL_PREFIX`], are left out: they are
+    /// approved when written, so they never take a reply, and must never
+    /// hide the user's own proposal.
     async fn latest(&self, session_id: &str) -> Result<Option<GraphProposalState>, DbError>;
     /// Reserves a bounded explicit retry or complete clarification answer set.
     async fn reserve(
@@ -55,6 +66,30 @@ pub trait GraphProposalRepository: Send + Sync {
     /// revision, and leaves that graph's label as it is.
     /// Duplicate approval returns false and must never restart dispatch.
     async fn approve(&self, id: &str, version: u32) -> Result<bool, DbError>;
+    /// Writes and approves the proposal a session orchestrator's directive
+    /// converted to, in one write transaction: the checks of
+    /// [`Self::create`], the body of [`Self::approve`], the allotment of
+    /// `allotment.calls` from the session's call pool, and the directive's
+    /// move from `pending` to `applied` with `allotment.detail`.
+    ///
+    /// `state` must be one resolved, unapproved version whose launch is
+    /// exactly what its target and nodes resolve to, as a generated
+    /// proposal's must be when the user approves it. An expansion keeps the
+    /// exact revision its captured graph was shown at.
+    ///
+    /// Returns [`PoolGrant::Settled`], changing nothing, when the directive
+    /// is no longer pending, as for a redelivery, and [`PoolGrant::Short`]
+    /// when the pool has fewer calls left than the allotment.
+    ///
+    /// # Errors
+    /// Fails, changing nothing, for an invalid capture, a stale, canceled,
+    /// or foreign captured graph, a launch that does not match, a session
+    /// that does not orchestrate, and a proposal identity already used.
+    async fn publish(
+        &self,
+        state: &GraphProposalState,
+        allotment: &PoolAllotment,
+    ) -> Result<PoolGrant, DbError>;
     /// Permanently discards one current unapproved proposal.
     async fn cancel(&self, id: &str, version: u32) -> Result<(), DbError>;
     /// Records a chat reply to the current pending version together with its
@@ -118,6 +153,27 @@ impl SqliteGraphRepository {
         .transpose()
     }
 
+    /// The session's most recently requested proposal, leaving out the
+    /// ones its orchestrator published.
+    async fn latest_requested(
+        connection: &mut SqliteConnection,
+        session_id: &str,
+    ) -> Result<Option<GraphProposalState>, DbError> {
+        let id: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM graph_proposal WHERE session_id = ? AND substr(id, 1, length(?)) <> ? \
+             ORDER BY rowid DESC LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(ORCHESTRATOR_PROPOSAL_PREFIX)
+        .bind(ORCHESTRATOR_PROPOSAL_PREFIX)
+        .fetch_optional(&mut *connection)
+        .await?;
+        match id {
+            Some(id) => Self::proposal_get(connection, &id, None).await,
+            None => Ok(None),
+        }
+    }
+
     pub(super) async fn proposal_current(
         connection: &mut SqliteConnection,
         id: &str,
@@ -159,6 +215,94 @@ impl SqliteGraphRepository {
                 ));
             }
         }
+
+        Ok(())
+    }
+
+    /// Approves the unapproved current version of `state` inside the
+    /// caller's transaction: publishes its inspected launch, or appends an
+    /// expansion's nodes to the chosen graph at its captured revision, then
+    /// records the receipt and switches the session's orchestration on.
+    async fn approve_in(
+        connection: &mut SqliteConnection,
+        state: &GraphProposalState,
+        now: i64,
+    ) -> Result<(), DbError> {
+        let (id, version) = (state.input.id.as_str(), state.version.number);
+        let GraphProposalVersionOutcome::Generated {
+            launch: Some(launch),
+            response,
+        } = &state.version.outcome
+        else {
+            return Err(Self::invalid("Only a resolved preview can be approved"));
+        };
+        let GraphProposalOutcome::Proposal { proposal } = &response.outcome else {
+            return Err(Self::invalid("Clarification cannot be approved"));
+        };
+        // The inspected launch must be exactly what the version's target and
+        // nodes resolve to against the captured graphs.
+        let choice = state.choice(proposal).map_err(Self::invalid)?;
+        let expected = state.launch(&choice, proposal).map_err(Self::invalid)?;
+        if **launch != expected {
+            return Err(Self::invalid(
+                "Resolved snapshot or limits do not match inspected proposal",
+            ));
+        }
+        match choice {
+            GraphProposalChoice::Expansion(candidate) => {
+                // An expansion appends exactly the inspected nodes to the
+                // chosen graph, which must still be at the captured
+                // revision, and spends from the budgets fixed when it
+                // launched.
+                let base = &candidate.graph;
+                let request = ag_session::ExpandExecutionGraphRequest {
+                    graph: ag_session::GraphControlRequest {
+                        graph_id: base.id.clone(),
+                        revision: base.revision,
+                    },
+                    id: format!("graph-proposal:{id}:{version}"),
+                    nodes: expected.graph.nodes[base.nodes.len()..].to_vec(),
+                };
+                Self::expand_in(&mut *connection, &request, now).await?;
+            }
+            GraphProposalChoice::NewGraph { label } => {
+                // Approval fixes the inspected execution limits with the
+                // published snapshot, so execution spending is durable from
+                // its first call.
+                Self::save_in(&mut *connection, &launch.graph, None, now).await?;
+                Self::label_in(&mut *connection, &launch.graph.id, label.as_deref()).await?;
+                Self::open_budgets(
+                    &mut *connection,
+                    &launch.graph.id,
+                    &launch.provider_call_limits,
+                    now,
+                )
+                .await?;
+            }
+        }
+        let receipt = GraphProposalApproval {
+            graph_id: launch.graph.id.clone(),
+            limits: state.limits.clone(),
+            version,
+        };
+        sqlx::query(
+            "UPDATE graph_proposal_version SET approval = ? WHERE graph_proposal_id = ? AND \
+             version = ?",
+        )
+        .bind(serde_json::json!(receipt).to_string())
+        .bind(id)
+        .bind(version)
+        .execute(&mut *connection)
+        .await?;
+        // The session's first approved proposal switches orchestration on;
+        // later approvals find the row and change nothing.
+        sqlx::query(
+            "INSERT OR IGNORE INTO session_orchestration (session_id, enabled_at) VALUES (?, ?)",
+        )
+        .bind(state.input.session_id.as_str())
+        .bind(now)
+        .execute(&mut *connection)
+        .await?;
 
         Ok(())
     }
@@ -267,16 +411,7 @@ impl GraphProposalRepository for SqliteGraphRepository {
 
     async fn latest(&self, session_id: &str) -> Result<Option<GraphProposalState>, DbError> {
         let mut transaction = begin_read(&self.pool, "load latest graph proposal").await?;
-        let id: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM graph_proposal WHERE session_id = ? ORDER BY rowid DESC LIMIT 1",
-        )
-        .bind(session_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let state = match id {
-            Some(id) => Self::proposal_get(&mut transaction, &id, None).await?,
-            None => None,
-        };
+        let state = Self::latest_requested(&mut transaction, session_id).await?;
         transaction.commit().await?;
 
         Ok(state)
@@ -438,84 +573,119 @@ impl GraphProposalRepository for SqliteGraphRepository {
         if state.version.approval.is_some() {
             return Ok(false);
         }
-        let GraphProposalVersionOutcome::Generated {
-            launch: Some(launch),
-            response,
-        } = &state.version.outcome
-        else {
-            return Err(Self::invalid("Only a resolved preview can be approved"));
-        };
-        let GraphProposalOutcome::Proposal { proposal } = &response.outcome else {
-            return Err(Self::invalid("Clarification cannot be approved"));
-        };
         let now = self.timestamp_source.now_timestamp_seconds();
-        // The inspected launch must be exactly what the version's target and
-        // nodes resolve to against the captured graphs.
-        let choice = state.choice(proposal).map_err(Self::invalid)?;
-        let expected = state.launch(&choice, proposal).map_err(Self::invalid)?;
-        if **launch != expected {
-            return Err(Self::invalid(
-                "Resolved snapshot or limits do not match inspected proposal",
-            ));
-        }
-        match choice {
-            GraphProposalChoice::Expansion(candidate) => {
-                // An expansion appends exactly the inspected nodes to the
-                // chosen graph, which must still be at the captured
-                // revision, and spends from the budgets fixed when it
-                // launched.
-                let base = &candidate.graph;
-                let request = ag_session::ExpandExecutionGraphRequest {
-                    graph: ag_session::GraphControlRequest {
-                        graph_id: base.id.clone(),
-                        revision: base.revision,
-                    },
-                    id: format!("graph-proposal:{id}:{version}"),
-                    nodes: expected.graph.nodes[base.nodes.len()..].to_vec(),
-                };
-                Self::expand_in(&mut transaction, &request, now).await?;
-            }
-            GraphProposalChoice::NewGraph { label } => {
-                // Approval fixes the inspected execution limits with the
-                // published snapshot, so execution spending is durable from
-                // its first call.
-                Self::save_in(&mut transaction, &launch.graph, None, now).await?;
-                Self::label_in(&mut transaction, &launch.graph.id, label.as_deref()).await?;
-                Self::open_budgets(
-                    &mut transaction,
-                    &launch.graph.id,
-                    &launch.provider_call_limits,
-                    now,
-                )
-                .await?;
-            }
-        }
-        let receipt = GraphProposalApproval {
-            graph_id: launch.graph.id.clone(),
-            limits: state.limits,
-            version,
-        };
-        sqlx::query(
-            "UPDATE graph_proposal_version SET approval = ? WHERE graph_proposal_id = ? AND \
-             version = ?",
-        )
-        .bind(serde_json::json!(receipt).to_string())
-        .bind(id)
-        .bind(version)
-        .execute(&mut *transaction)
-        .await?;
-        // The session's first approved proposal switches orchestration on;
-        // later approvals find the row and change nothing.
-        sqlx::query(
-            "INSERT OR IGNORE INTO session_orchestration (session_id, enabled_at) VALUES (?, ?)",
-        )
-        .bind(state.input.session_id.as_str())
-        .bind(now)
-        .execute(&mut *transaction)
-        .await?;
+        Self::approve_in(&mut transaction, &state, now).await?;
         transaction.commit().await?;
 
         Ok(true)
+    }
+
+    async fn publish(
+        &self,
+        state: &GraphProposalState,
+        allotment: &PoolAllotment,
+    ) -> Result<PoolGrant, DbError> {
+        if state.input.id.trim().is_empty()
+            || state.version.number != 1
+            || state.input.request.text.trim().is_empty()
+            || state.version.approval.is_some()
+            || state.version.is_cancelled
+            || !matches!(
+                state.version.outcome,
+                GraphProposalVersionOutcome::Generated {
+                    launch: Some(_),
+                    ..
+                }
+            )
+        {
+            return Err(Self::invalid("Invalid published proposal capture"));
+        }
+        // A new graph's budget is exactly what the pool allots it, and an
+        // expansion spends only from its graph's budget.
+        let budget = match &state.version.outcome {
+            GraphProposalVersionOutcome::Generated {
+                launch: Some(launch),
+                ..
+            } => launch.provider_call_limits.values().sum::<usize>(),
+            _ => 0,
+        };
+        if u64::try_from(budget).ok() != Some(allotment.calls)
+            || !state.input.id.starts_with(ORCHESTRATOR_PROPOSAL_PREFIX)
+        {
+            return Err(Self::invalid(
+                "The allotment does not match the published graph's budget",
+            ));
+        }
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = state.input.session_id.as_str();
+        let mut transaction = begin_write(&self.pool, "publish graph proposal").await?;
+        // A directive applies once: a redelivery finds it settled.
+        if !SqliteSessionOrchestrationRepository::is_pending_in(
+            &mut transaction,
+            &allotment.directive,
+            session_id,
+        )
+        .await?
+        {
+            return Ok(PoolGrant::Settled);
+        }
+        // A proposal of the user's keeps its place until they decide it.
+        if Self::latest_requested(&mut transaction, session_id)
+            .await?
+            .is_some_and(|latest| latest.version.approval.is_none() && !latest.version.is_cancelled)
+        {
+            return Err(Self::invalid(
+                "a proposal of the user's awaits their approval",
+            ));
+        }
+        // It may only extend the exact stored revision it was shown.
+        Self::proposal_check_candidates(&mut transaction, state).await?;
+        let (limit, allotted) =
+            SqliteSessionOrchestrationRepository::pool_in(&mut transaction, session_id).await?;
+        let left = u64::try_from(limit - allotted).unwrap_or_default();
+        if allotment.calls > left {
+            return Ok(PoolGrant::Short { left });
+        }
+        sqlx::query(
+            "INSERT INTO graph_proposal (id, session_id, version, capture, created_at) VALUES (?, \
+             ?, 1, ?, ?)",
+        )
+        .bind(&state.input.id)
+        .bind(session_id)
+        .bind(serde_json::json!(state).to_string())
+        .bind(now)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            "INSERT INTO graph_proposal_version (graph_proposal_id, version, snapshot, \
+             is_generating, created_at) VALUES (?, 1, ?, 0, ?)",
+        )
+        .bind(&state.input.id)
+        .bind(serde_json::json!(state.version).to_string())
+        .bind(now)
+        .execute(&mut *transaction)
+        .await?;
+        Self::approve_in(&mut transaction, state, now).await?;
+        SqliteSessionOrchestrationRepository::allot_in(
+            &mut transaction,
+            session_id,
+            allotment.calls,
+        )
+        .await?;
+        SqliteSessionOrchestrationRepository::settle_in(
+            &mut transaction,
+            &allotment.directive,
+            OrchestratorDirectiveState::Pending,
+            OrchestratorDirectiveState::Applied,
+            &allotment.detail,
+            now,
+        )
+        .await?;
+        transaction.commit().await?;
+
+        Ok(PoolGrant::Granted {
+            left: left - allotment.calls,
+        })
     }
 
     async fn cancel(&self, id: &str, version: u32) -> Result<(), DbError> {

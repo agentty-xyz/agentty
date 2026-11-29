@@ -2304,6 +2304,9 @@ reply() {
 directive() {
   printf '{\\"calls\\":%s,\\"graph\\":\\"graph-1\\",\\"kind\\":\\"%s\\",\\"label\\":null,\\"node\\":%s,\\"nodes\\":[],\\"text\\":%s}' "$1" "$2" "$3" "$4"
 }
+nodes() {
+  printf '{\\"calls\\":null,\\"graph\\":%s,\\"kind\\":\\"%s\\",\\"label\\":%s,\\"node\\":null,\\"nodes\\":[{\\"agent_id\\":\\"%s\\",\\"depends_on\\":[],\\"id\\":\\"%s\\",\\"parent_id\\":null,\\"shares_session_worktree\\":false,\\"task\\":\\"%s\\",\\"writes\\":%s}],\\"text\\":null}' "$1" "$2" "$3" "$4" "$5" "$6" "$7"
+}
 case "$prompt" in
   *'Build api'*|*"session's orchestrator, not the user"*)
     case "$prompt" in
@@ -2312,6 +2315,7 @@ case "$prompt" in
         case "$NODE_TURN" in
           long) sleep 120; reply '{\"answer\":\"Built.\"}' ;;
           asks) reply '{\"answer\":\"Need a choice.\",\"questions\":[{\"text\":\"Which cache?\",\"options\":[\"session\",\"global\"]}]}' ;;
+          notes) reply '{\"answer\":\"Researched.\",\"notes\":[\"RESEARCH_NOTE keep the session cache\"]}' ;;
           *) reply '{\"answer\":\"Built.\"}' ;;
         esac ;;
     esac ;;
@@ -2323,6 +2327,11 @@ case "$prompt" in
         reply "{\\\"answer\\\":\\\"Canceling api waits for your confirmation.\\\",\\\"graph_directives\\\":[$(directive null cancel_node '\"api\"' null)]}" ;;
       *'Tell api'*)
         reply "{\\\"answer\\\":\\\"Answered api.\\\",\\\"graph_directives\\\":[$(directive null answer_node '\"api\"' '\"Use the session cache.\"')]}" ;;
+      *'Also document api'*)
+        reply "{\\\"answer\\\":\\\"Asked the host to add docs.\\\",\\\"graph_directives\\\":[$(nodes '\"graph-1\"' expand_graph null planner docs 'Document api.' false)]}" ;;
+      *'Implement it'*)
+        note=$(printf '%s' "$prompt" | grep -o 'RESEARCH_NOTE[a-z ]*' | head -n 1)
+        reply "{\\\"answer\\\":\\\"Asked the host to implement it.\\\",\\\"graph_directives\\\":[$(nodes null start_graph '\"impl\"' implementer build "Apply $note." true)]}" ;;
       *'Fund api'*)
         extension=$(directive 100 extend_budget null null)
         reply "{\\\"answer\\\":\\\"Asked for more calls.\\\",\\\"graph_directives\\\":[$extension,$extension,$extension]}" ;;
@@ -2478,6 +2487,100 @@ async fn orchestrated_chat_withdraws_a_node_that_never_started() -> E2eResult {
                     assert_capture_shows(
                         &report.captures[0],
                         &["Asked the host to withdraw api.", "[Graph] Withdrew api"],
+                    );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// "Also do X" while a graph runs adds a node to it: the chat's directive
+/// expands the running graph at the revision the chat saw.
+#[tokio::test]
+async fn orchestrated_chat_adds_a_node_to_a_running_graph() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_adds_a_node_to_a_running_graph")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, false, "long")))
+        .run(
+            |scenario| {
+                // Act
+                resume_then_send(scenario, "Also document api")
+                    .wait_for_text("is now at revision 2", 30000)
+                    .capture_labeled("added", "The chat's directive added docs")
+                    .press_key("w")
+                    .wait_for_text("docs:", 5000)
+                    .capture_labeled("inspector", "docs joined the running graph")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    assert_capture_shows(
+                        &report.captures[0],
+                        &[
+                            "Asked the host to add docs.",
+                            "[Graph] Added 1 node to \"writers\"",
+                        ],
+                    );
+                    assert_capture_shows(
+                        &report.captures[1],
+                        &["api: Running", "docs:", "revision 2"],
+                    );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// After a research graph left its notes, a chat message starts an
+/// implementation graph whose node's task cites them, from the session's
+/// pool, which the inspector shows spent for the first time.
+#[tokio::test]
+async fn orchestrated_chat_starts_an_implementation_graph_from_the_notes() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_starts_an_implementation_graph_from_the_notes")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, false, "notes")))
+        .run(
+            |scenario| {
+                // Act
+                resume_api(scenario)
+                    .wait_for_text("1/1 done", 30000)
+                    .press_key("Enter")
+                    .write_text("Implement it from the notes")
+                    .press_key("Enter")
+                    .wait_for_text("Started graph 2", 30000)
+                    .capture_labeled("started", "The chat started an implementation graph")
+                    .press_key("w")
+                    .wait_for_text("Calls 48/200", 5000)
+                    // The inspector opens on the user's own latest graph.
+                    .press_key("]")
+                    .wait_for_text("build:", 5000)
+                    .capture_labeled("inspector", "The new graph's task cites the note")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    assert_capture_shows(
+                        &report.captures[0],
+                        &[
+                            "Asked the host to implement it.",
+                            "[Graph] Started graph 2 \"impl\": 1 node, 48 calls (152 of 200 left)",
+                        ],
+                    );
+                    assert_capture_shows(
+                        &report.captures[1],
+                        &[
+                            "Graph 2/2: impl",
+                            "Calls 48/200",
+                            "Objective: Apply RESEARCH_NOTE keep the session cache.",
+                        ],
                     );
                 })
             },

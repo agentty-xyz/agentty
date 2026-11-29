@@ -460,7 +460,7 @@ impl App {
     ///
     /// # Errors
     /// Returns an error when no enabled definition resolves.
-    async fn enabled_agent_definitions(
+    pub(super) async fn enabled_agent_definitions(
         &self,
         folder: &Path,
     ) -> Result<Vec<AgentDefinition>, SessionError> {

@@ -120,6 +120,19 @@ pub struct OrchestratorTurnRecord {
     pub reported: Vec<ReportedOrchestratorDirective>,
 }
 
+/// What publishing an orchestrator directive's graph proposal takes from
+/// the session's pool, and records for the directive.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PoolAllotment {
+    /// Calls allotted from the pool to a new graph's budget; zero for an
+    /// expansion, which spends from its graph's budget.
+    pub calls: u64,
+    /// What the directive records once applied.
+    pub detail: String,
+    /// The directive, still pending.
+    pub directive: OrchestratorDirectiveKey,
+}
+
 /// One directive a brief reported, with the state it reported. It counts as
 /// reported only while it still holds that state, so a change during the
 /// turn reaches the next brief.
@@ -330,7 +343,7 @@ impl SqliteSessionOrchestrationRepository {
     }
 
     /// Moves `key` from `from` to `to` inside the caller's transaction.
-    async fn settle_in(
+    pub(crate) async fn settle_in(
         connection: &mut SqliteConnection,
         key: &OrchestratorDirectiveKey,
         from: OrchestratorDirectiveState,
@@ -359,8 +372,57 @@ WHERE batch_id = ? AND position = ? AND state = ?
         Ok(updated.rows_affected() == 1)
     }
 
+    /// Whether the directive `key` of `session_id` is still pending, inside
+    /// the caller's transaction.
+    pub(crate) async fn is_pending_in(
+        connection: &mut SqliteConnection,
+        key: &OrchestratorDirectiveKey,
+        session_id: &str,
+    ) -> Result<bool, DbError> {
+        let position = i64::from(key.position);
+        let pending = OrchestratorDirectiveState::Pending.as_str();
+
+        Ok(sqlx::query_scalar!(
+            r#"
+SELECT COUNT(*) AS "count!: i64"
+FROM session_orchestration_directive
+WHERE batch_id = ? AND position = ? AND session_id = ? AND state = ?
+"#,
+            key.batch_id,
+            position,
+            session_id,
+            pending
+        )
+        .fetch_one(&mut *connection)
+        .await?
+            == 1)
+    }
+
+    /// Allots `calls` from the pool of `session_id`, inside the caller's
+    /// transaction.
+    pub(crate) async fn allot_in(
+        connection: &mut SqliteConnection,
+        session_id: &str,
+        calls: u64,
+    ) -> Result<(), DbError> {
+        let calls = i64::try_from(calls).unwrap_or(i64::MAX);
+        sqlx::query!(
+            r"
+UPDATE session_orchestration
+SET provider_call_allotted_count = provider_call_allotted_count + ?
+WHERE session_id = ?
+",
+            calls,
+            session_id
+        )
+        .execute(&mut *connection)
+        .await?;
+
+        Ok(())
+    }
+
     /// The pool of `session_id` as `(limit, allotted)`.
-    async fn pool_in(
+    pub(crate) async fn pool_in(
         connection: &mut SqliteConnection,
         session_id: &str,
     ) -> Result<(i64, i64), DbError> {
@@ -517,22 +579,7 @@ ORDER BY created_at, batch_id, position
     ) -> Result<PoolGrant, DbError> {
         let now = self.timestamp_source.now_timestamp_seconds();
         let mut transaction = begin_write(&self.pool, "extend graph budget from pool").await?;
-        let position = i64::from(key.position);
-        let pending = OrchestratorDirectiveState::Pending.as_str();
-        let is_pending = sqlx::query_scalar!(
-            r#"
-SELECT COUNT(*) AS "count!: i64"
-FROM session_orchestration_directive
-WHERE batch_id = ? AND position = ? AND session_id = ? AND state = ?
-"#,
-            key.batch_id,
-            position,
-            session_id,
-            pending
-        )
-        .fetch_one(&mut *transaction)
-        .await?
-            == 1;
+        let is_pending = Self::is_pending_in(&mut transaction, key, session_id).await?;
         if !is_pending {
             return Ok(PoolGrant::Settled);
         }
@@ -544,18 +591,7 @@ WHERE batch_id = ? AND position = ? AND session_id = ? AND state = ?
             return Ok(PoolGrant::Short { left });
         }
         SqliteGraphRepository::record_budget_extension_in(&mut transaction, request, now).await?;
-        let calls_count = i64::try_from(calls).unwrap_or(i64::MAX);
-        sqlx::query!(
-            r"
-UPDATE session_orchestration
-SET provider_call_allotted_count = provider_call_allotted_count + ?
-WHERE session_id = ?
-",
-            calls_count,
-            session_id
-        )
-        .execute(&mut *transaction)
-        .await?;
+        Self::allot_in(&mut transaction, session_id, calls).await?;
         Self::settle_in(
             &mut transaction,
             key,

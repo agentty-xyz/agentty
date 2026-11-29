@@ -35,8 +35,8 @@ pub(crate) use error::DbResultExt;
 pub use execution_graph::{
     GRAPH_NODE_ACTIVITY_OPERATION_KIND, GraphEvidence, GraphExecutionRecord, GraphNodeHistory,
     GraphOutputReplyRecord, GraphProposalReplyRecord, GraphProposalRepository,
-    GraphQuestionMessage, GraphRepository, StoredGraphEvidence, StoredGraphResult,
-    WithdrawnGraphNodes,
+    GraphQuestionMessage, GraphRepository, ORCHESTRATOR_PROPOSAL_PREFIX, StoredGraphEvidence,
+    StoredGraphResult, WithdrawnGraphNodes,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use execution_graph::{MockGraphProposalRepository, MockGraphRepository};
@@ -65,8 +65,8 @@ pub use session_document::SessionDocumentRepository;
 pub use session_orchestration::MockSessionOrchestrationRepository;
 pub use session_orchestration::{
     NewOrchestratorDirective, OrchestratorDirectiveKey, OrchestratorDirectiveRecord,
-    OrchestratorDirectiveState, OrchestratorTurnRecord, PoolGrant, ReportedOrchestratorDirective,
-    SessionOrchestration, SessionOrchestrationRepository,
+    OrchestratorDirectiveState, OrchestratorTurnRecord, PoolAllotment, PoolGrant,
+    ReportedOrchestratorDirective, SessionOrchestration, SessionOrchestrationRepository,
 };
 pub use session_preparation::{
     SessionPreparationRepository, SessionPreparationRow, SessionPreparationState,

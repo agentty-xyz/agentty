@@ -9,7 +9,8 @@ use ag_protocol::{
     OrchestratorBriefWaitingKind,
 };
 use ag_session::{
-    ExecutionGraphStatus, GraphExecutionRef, GraphNodeContinuation, GraphNodeStatus, GraphResultRef,
+    DirectiveNodeRefusal, ExecutionGraphStatus, GraphExecutionRef, GraphNodeContinuation,
+    GraphNodeStatus, GraphResultRef,
 };
 use ag_store::MockGraphRepository;
 use serde_json::json;
@@ -53,6 +54,8 @@ fn node(status: GraphNodeStatus, started: Option<&str>) -> ScopedNode {
     ScopedNode {
         execution: started.map(execution),
         in_own_worktree: false,
+        is_top_level: true,
+        output: None,
         outputs: Vec::new(),
         question: None,
         status,
@@ -276,11 +279,12 @@ fn targets_that_do_not_allow_the_action_are_refused() {
     let mut automatic = scope.clone();
     automatic.is_user_turn = false;
     automatic.forwardable = None;
-    let mut all_kinds = scope.clone();
-    all_kinds.kinds.extend([
-        GraphDirectiveKind::StartGraph,
-        GraphDirectiveKind::ExpandGraph,
-    ]);
+    let mut no_kinds = scope.clone();
+    no_kinds.kinds.clear();
+    let mut canceled = scope.clone();
+    if let Some(graph) = canceled.graphs.get_mut("graph-1") {
+        graph.status = ExecutionGraphStatus::Cancelled;
+    }
     let mut running = scope.clone();
     if let Some(graph) = running.graphs.get_mut("graph-1") {
         graph.status = ExecutionGraphStatus::Running;
@@ -319,12 +323,9 @@ fn targets_that_do_not_allow_the_action_are_refused() {
         (&scope, extend("graph-1", None)),
         (&scope, extend("graph-2", Some(5))),
         (&running, extend("graph-1", Some(5))),
+        (&no_kinds, on(GraphDirectiveKind::ExpandGraph, None)),
         (&scope, on(GraphDirectiveKind::ExpandGraph, None)),
-        (&all_kinds, on(GraphDirectiveKind::ExpandGraph, None)),
-        (
-            &all_kinds,
-            on(GraphDirectiveKind::ExpandGraph, Some("idle")),
-        ),
+        (&canceled, on(GraphDirectiveKind::ExpandGraph, None)),
     ]
     .map(|(scope, directive)| scope.resolve(&directive).err());
 
@@ -347,8 +348,8 @@ fn targets_that_do_not_allow_the_action_are_refused() {
             DirectiveRefusal::SettledGraph,
             DirectiveRefusal::NoBudget,
             DirectiveRefusal::KindUnavailable,
-            DirectiveRefusal::KindUnavailable,
-            DirectiveRefusal::KindUnavailable,
+            DirectiveRefusal::Nodes(DirectiveNodeRefusal::NoNodes),
+            DirectiveRefusal::SettledGraph,
         ]
         .map(Some)
     );
@@ -523,6 +524,8 @@ pub(crate) async fn record_pending(
             directive: serde_json::to_string(&StoredDirective {
                 kind: Some(match &action {
                     Some(DirectiveAction::CancelNode { .. }) => GraphDirectiveKind::CancelNode,
+                    Some(DirectiveAction::StartGraph { .. }) => GraphDirectiveKind::StartGraph,
+                    Some(DirectiveAction::ExpandGraph { .. }) => GraphDirectiveKind::ExpandGraph,
                     _ => GraphDirectiveKind::ResumeGraph,
                 }),
                 action,
@@ -1783,4 +1786,203 @@ async fn a_confirmed_cancel_whose_graph_cannot_be_read_frees_no_worktree() {
     let refused = details(&app, OrchestratorDirectiveState::Refused).await;
     assert_eq!(refused.len(), 1);
     assert!(refused[0].starts_with("`cancel_node` on `first` of `graph-1`:"));
+}
+
+/// A reader node `id` of the agent `planner`.
+pub(crate) fn directive_node(id: &str) -> ag_protocol::GraphDirectiveNode {
+    ag_protocol::GraphDirectiveNode {
+        agent_id: "planner".into(),
+        depends_on: Vec::new(),
+        id: id.into(),
+        parent_id: None,
+        shares_session_worktree: false,
+        task: format!("Do {id}."),
+        writes: false,
+    }
+}
+
+/// A `kind` directive adding `nodes`, on `graph` unless it starts one.
+fn structural(
+    kind: GraphDirectiveKind,
+    graph: Option<&str>,
+    nodes: Vec<ag_protocol::GraphDirectiveNode>,
+) -> GraphDirective {
+    GraphDirective {
+        calls: None,
+        graph: graph.map(Into::into),
+        kind,
+        label: Some("impl".into()),
+        node: None,
+        nodes,
+        text: None,
+    }
+}
+
+#[test]
+fn structural_directives_resolve_to_proposals_the_users_message_frames() {
+    // Arrange
+    let mut scope = scope();
+    scope.agent_ids = ["planner".to_string()].into();
+    if let Some(node) = scope
+        .graphs
+        .get_mut("graph-1")
+        .and_then(|graph| graph.nodes.get_mut("producer"))
+    {
+        node.output = Some("response".into());
+    }
+    let mut answering = scope.clone();
+    answering.forwardable = None;
+    let mut steered = scope.clone();
+    if let Some(message) = &mut steered.forwardable {
+        // Its own count, so the other scopes stay unsteered.
+        message.steered = SteeredPrompts::default();
+        message.steered.record();
+    }
+    let mut oversized = scope.clone();
+    if let Some(message) = &mut oversized.forwardable {
+        message.text = "x".repeat(ag_session::GraphProposalLimits::default().bytes + 1);
+    }
+    let mut reads = directive_node("summary");
+    reads.depends_on = vec!["producer".into()];
+    let start = structural(
+        GraphDirectiveKind::StartGraph,
+        None,
+        vec![directive_node("research")],
+    );
+    let expand = structural(
+        GraphDirectiveKind::ExpandGraph,
+        Some("graph-1"),
+        vec![reads],
+    );
+
+    // Act
+    let started = scope.resolve(&start);
+    let expanded = scope.resolve(&expand);
+    let from_answers = answering.resolve(&start);
+    let after_steering = steered.resolve(&start);
+    let too_long = oversized.resolve(&start);
+
+    // Assert
+    assert!(matches!(
+        started,
+        Ok(DirectiveAction::StartGraph { ref proposal, ref request })
+            if request == "Use the cache."
+                && proposal.target.as_ref().and_then(|target| target.label.as_deref())
+                    == Some("impl")
+    ));
+    assert!(matches!(
+        expanded,
+        Ok(DirectiveAction::ExpandGraph { ref graph_id, ref proposal, revision, .. })
+            if graph_id == "graph"
+                && revision == NonZeroU64::MIN
+                // It reads the listed node's one output.
+                && proposal.nodes[0].inputs[0].output_name == "response"
+    ));
+    assert!(matches!(
+        from_answers,
+        Ok(DirectiveAction::StartGraph { ref request, .. }) if request == super::HOST_REQUEST
+    ));
+    // A later message may retract the first, so nodes never read it.
+    assert!(matches!(
+        after_steering,
+        Ok(DirectiveAction::StartGraph { ref request, .. }) if request == super::HOST_REQUEST
+    ));
+    assert_eq!(too_long, Err(DirectiveRefusal::RequestTooLong));
+    assert!(!super::HOST_REQUEST.contains("user"));
+}
+
+#[test]
+fn a_response_starts_or_expands_at_most_two_graphs_and_each_graph_once() {
+    // Arrange
+    let mut scope = scope();
+    scope.agent_ids = ["planner".to_string()].into();
+    let expand = |id: &str| {
+        GraphDirectiveItem::Directive(structural(
+            GraphDirectiveKind::ExpandGraph,
+            Some("graph-1"),
+            vec![directive_node(id)],
+        ))
+    };
+    let start = GraphDirectiveItem::Directive(structural(
+        GraphDirectiveKind::StartGraph,
+        None,
+        vec![directive_node("one")],
+    ));
+    let crowded = GraphDirectiveItem::from_value(json!({"calls": null, "graph": null,
+        "kind": "start_graph", "label": "big", "node": null,
+        "nodes": (0..9).map(|index| json!({"agent_id": "planner", "depends_on": [],
+            "id": format!("n{index}"), "parent_id": null, "shares_session_worktree": false,
+            "task": "Do it.", "writes": false})).collect::<Vec<_>>(),
+        "text": null}));
+
+    // Act
+    let twice = scope.record_directives(&[expand("a"), expand("b")]);
+    let thrice = scope.record_directives(&[start.clone(), start.clone(), start]);
+    let too_big = scope.record_directives(&[crowded]);
+
+    // Assert
+    let states = |recorded: &super::RecordedDirectives| {
+        recorded
+            .directives
+            .iter()
+            .map(|directive| directive.state)
+            .collect::<Vec<_>>()
+    };
+    let (pending, refused) = (
+        OrchestratorDirectiveState::Pending,
+        OrchestratorDirectiveState::Refused,
+    );
+    assert_eq!(states(&twice), [pending, refused]);
+    assert!(
+        twice
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("one `expand_graph` per graph"))
+    );
+    assert_eq!(states(&thrice), [pending, pending, refused]);
+    assert!(
+        thrice
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("at most 2 `start_graph` or `expand_graph`"))
+    );
+    assert!(
+        too_big
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("a directive with more than 8 nodes"))
+    );
+}
+
+#[tokio::test]
+async fn a_settled_directive_reports_what_its_record_says() {
+    // Arrange
+    let (app, _directory) = orchestrated_app(None).await;
+    record_pending(&app, "one", "first", vec![None]).await;
+    app.services
+        .db()
+        .session_orchestration()
+        .settle_orchestrator_directive(
+            &key("one", 0),
+            OrchestratorDirectiveState::Pending,
+            OrchestratorDirectiveState::Applied,
+            "Started graph 2 earlier.",
+        )
+        .await
+        .expect("settle");
+    let state = ag_session::test_support::graph_proposal_state("orchestrator:one:0", "sess");
+
+    // Act
+    let recorded = app.settled_directive(&key("one", 0), &state).await;
+    let unknown = app.settled_directive(&key("two", 0), &state).await;
+
+    // Assert
+    assert_eq!(
+        (recorded.detail.as_str(), recorded.state),
+        (
+            "Started graph 2 earlier.",
+            OrchestratorDirectiveState::Applied
+        )
+    );
+    assert_eq!(unknown.state, OrchestratorDirectiveState::Refused);
 }
