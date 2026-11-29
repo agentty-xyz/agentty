@@ -5,7 +5,8 @@
 //! parameters, so each failure maps to its JSON-RPC error code. Every
 //! message the server writes is a [`Response`], an [`ErrorResponse`], a
 //! [`Notification`], or a [`ServerRequest`], which the client answers;
-//! [`Answer::parse`] reads those answers.
+//! [`Answer::parse`] reads those answers, and [`AnswerBody`] decodes each
+//! as the request it answers expects.
 //!
 //! A message without `id` is a client notification: the server executes it
 //! like a request but never answers it, not even with an error.
@@ -16,6 +17,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ag_harness::event::{RunEvent, RunId};
+use ag_harness::tool::{ToolDefinition, ToolDefinitionError};
 use ag_harness::{
     ApprovalRequest, Decision, ErrorKind, GenerationParams, LimitKind, OutputMode, OutputSchema,
     OutputSchemaError, RunLimits, TurnRange, TurnRecord, UsageTotals,
@@ -239,6 +241,11 @@ pub(crate) struct SessionCreateParams {
     /// System prompt restored with the session.
     #[serde(default)]
     pub(crate) system_prompt: Option<String>,
+    /// Tools the client runs, offered in every run of the session beside
+    /// the server's own; none when omitted. They are not stored with the
+    /// session, so `session/resume` declares them again.
+    #[serde(default)]
+    pub(crate) tools: Vec<ClientTool>,
 }
 
 /// Parameters of `session/resume`.
@@ -254,6 +261,10 @@ pub(crate) struct SessionResumeParams {
     /// Where the session is stored; in this server's memory when omitted.
     #[serde(default)]
     pub(crate) store: StoreChoice,
+    /// Tools the client runs, offered in every run of the session beside
+    /// the server's own; none when omitted.
+    #[serde(default)]
+    pub(crate) tools: Vec<ClientTool>,
 }
 
 /// Parameters of `run/start`.
@@ -276,6 +287,11 @@ pub(crate) struct RunStartParams {
     pub(crate) output: Option<OutputChoice>,
     /// Identifier of an open session.
     pub(crate) session: String,
+    /// Tools the client runs in this run instead of the session's; the
+    /// server's own tools stay offered. An empty list offers no client
+    /// tools.
+    #[serde(default)]
+    pub(crate) tools: Option<Vec<ClientTool>>,
 }
 
 /// Parameters of `run/cancel`.
@@ -354,6 +370,34 @@ impl OutputChoice {
             Self::Json { schema } => Ok(OutputMode::Json(OutputSchema::new(schema)?)),
             Self::Text => Ok(OutputMode::Text),
         }
+    }
+}
+
+/// A tool the client defines and runs. Each call the model makes to it
+/// follows the run's `tool_call_requested` event as a `tool/call` server
+/// request, and the client's answer is the call's result.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ClientTool {
+    /// What the tool does, sent to the model.
+    pub(crate) description: String,
+    /// Function name: 1 to 64 ASCII letters, digits, `_`, or `-`, unique
+    /// among the run's tools and none of `read`, `write`, or `bash`.
+    pub(crate) name: String,
+    /// JSON Schema of the call's arguments, an object schema with
+    /// `"type": "object"`, sent to the model as given. The server does not
+    /// validate arguments against it.
+    pub(crate) parameters: Value,
+}
+
+impl ClientTool {
+    /// Converts to the definition advertised to the model.
+    ///
+    /// # Errors
+    /// Returns the rejection of a name providers cannot replay or of
+    /// parameters that are not an object schema.
+    pub(crate) fn into_definition(self) -> Result<ToolDefinition, ToolDefinitionError> {
+        ToolDefinition::new(self.name, self.description, self.parameters)
     }
 }
 
@@ -674,46 +718,52 @@ pub(crate) struct RunEventParams {
     pub(crate) session: String,
 }
 
-/// Server request asking the client to decide on one tool call that
-/// changes state. The client answers with a response carrying the same
-/// `id` and an [`ApprovalDecision`] as its `result`. An error response
-/// denies the call with its message as feedback; a `result` that is not a
-/// decision denies it too, and the server reports it with a `-32602` error
-/// without `id`. A run whose answer does not arrive within the server's
-/// approval timeout fails with `approval_timeout`.
+/// Server request the client answers with a response carrying the same
+/// `id`: an [`ApprovalDecision`] for `approval/decide`, or a
+/// [`ClientToolResult`] for `tool/call`, as its `result`. An error response
+/// denies the call, or rejects it, with its message as the model's
+/// feedback; a `result` of the wrong shape does too, and the server reports
+/// it with a `-32602` error without `id`. An answer to a request no run
+/// waits for any more is ignored.
 #[derive(Debug, JsonSchema, Serialize)]
 pub(crate) struct ServerRequest {
+    /// The request's method and parameters.
+    #[serde(flatten)]
+    pub(crate) call: ServerCall,
     /// Identifier the client's answer must carry, unique within this
     /// server.
     pub(crate) id: RequestId,
     /// JSON-RPC version.
     pub(crate) jsonrpc: JsonRpcVersion,
-    /// Request method.
-    pub(crate) method: ServerMethod,
-    /// The call waiting for a decision and the session of its run.
-    pub(crate) params: ApprovalParams,
 }
 
 impl ServerRequest {
-    /// Asks the client, under identifier `id`, to decide on `request`
-    /// made by a run in `session`.
-    pub(crate) fn approval(id: String, session: String, request: ApprovalRequest) -> Self {
+    /// Sends `call` to the client under identifier `id`.
+    pub(crate) fn new(id: String, call: ServerCall) -> Self {
         Self {
+            call,
             id: RequestId(Value::String(id)),
             jsonrpc: JsonRpcVersion::V2,
-            method: ServerMethod::ApprovalDecide,
-            params: ApprovalParams { request, session },
         }
     }
 }
 
-/// Method of a server request.
-#[derive(Clone, Copy, Debug, JsonSchema, Serialize)]
-pub(crate) enum ServerMethod {
-    /// Asks the client to decide on a tool call; it follows the run's
-    /// `approval_requested` event for the call.
+/// A server request's method with its parameters.
+#[derive(Debug, JsonSchema, Serialize)]
+#[serde(tag = "method", content = "params")]
+pub(crate) enum ServerCall {
+    /// Asks the client to decide on a tool call that changes state; it
+    /// follows the run's `approval_requested` event for the call. A run
+    /// whose answer does not arrive within the server's approval timeout
+    /// fails with `approval_timeout`.
     #[serde(rename = "approval/decide")]
-    ApprovalDecide,
+    ApprovalDecide(ApprovalParams),
+    /// Asks the client to run a call to one of its tools; it follows the
+    /// run's `tool_call_requested` event for the call. The run waits for
+    /// the answer until it ends; a cancelled run stops waiting, and its
+    /// answer is ignored.
+    #[serde(rename = "tool/call")]
+    ToolCall(ToolCallParams),
 }
 
 /// Parameters of an `approval/decide` request.
@@ -757,20 +807,72 @@ impl From<ApprovalDecision> for Decision {
     }
 }
 
+/// Parameters of a `tool/call` request.
+#[derive(Debug, JsonSchema, Serialize)]
+pub(crate) struct ToolCallParams {
+    /// The call to run.
+    pub(crate) call: ClientToolCall,
+    /// Identifier of the run's session.
+    pub(crate) session: String,
+}
+
+/// One call the model made to a client tool.
+#[derive(Clone, Debug, JsonSchema, PartialEq, Serialize)]
+pub(crate) struct ClientToolCall {
+    /// Arguments as the model sent them, a JSON object the server did not
+    /// validate against the tool's parameters.
+    pub(crate) arguments: Value,
+    /// Provider identifier of the call, as the run's `tool_call_requested`
+    /// event carries it.
+    pub(crate) call_id: String,
+    /// Identifier of the run that made the call.
+    pub(crate) run: RunId,
+    /// Name of the called tool.
+    pub(crate) tool: String,
+}
+
+/// A client's result of a `tool/call` request, the `result` of its answer.
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ClientToolResult {
+    /// Text the model receives as the call's result, such as a JSON
+    /// object's text. A result over 64 KiB is dropped, and the model is
+    /// told the call ran but its output was too large.
+    pub(crate) content: String,
+}
+
+/// What a client tool call answers the model.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ToolReply {
+    /// The call ran; the model receives this result.
+    Output(String),
+    /// The call did not run; the model receives this feedback in an error
+    /// result and may call the tool again.
+    Rejected(String),
+}
+
 /// A client's answer to a server request.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Answer {
-    /// Decision, or why the answer's `result` is not one.
-    pub(crate) decision: Result<Decision, String>,
+    /// The answer's `result`, or the message of its `error`.
+    pub(crate) body: AnswerBody,
     /// Identifier of the answered server request.
     pub(crate) id: Value,
+}
+
+/// What a client's answer carries.
+#[derive(Debug, PartialEq)]
+pub(crate) enum AnswerBody {
+    /// An error answer, with its message when it has one.
+    Error(Option<String>),
+    /// A successful answer's `result`.
+    Result(Value),
 }
 
 impl Answer {
     /// Reads `message` as an answer to a server request: a JSON-RPC 2.0
     /// object without `method` that carries `id` and exactly one of
-    /// `result` and `error`. An error answer denies the call with the
-    /// error's message. Returns `None` for any other message, which is
+    /// `result` and `error`. Returns `None` for any other message, which is
     /// read, and rejected, as a request.
     pub(crate) fn parse(message: &Value) -> Option<Self> {
         let fields = message.as_object()?;
@@ -778,21 +880,54 @@ impl Answer {
             return None;
         }
         let id = fields.get("id")?.clone();
-        let decision = match (fields.get("result"), fields.get("error")) {
-            (Some(result), None) => serde_json::from_value::<ApprovalDecision>(result.clone())
-                .map(Decision::from)
-                .map_err(|error| error.to_string()),
-            (None, Some(error)) => Ok(Decision::Deny {
-                feedback: error
+        let body = match (fields.get("result"), fields.get("error")) {
+            (Some(result), None) => AnswerBody::Result(result.clone()),
+            (None, Some(error)) => AnswerBody::Error(
+                error
                     .get("message")
                     .and_then(Value::as_str)
-                    .unwrap_or("the client did not decide")
-                    .to_string(),
-            }),
+                    .map(str::to_string),
+            ),
             _ => return None,
         };
 
-        Some(Self { decision, id })
+        Some(Self { body, id })
+    }
+}
+
+impl AnswerBody {
+    /// Reads the answer to an `approval/decide` request. An error answer
+    /// denies the call with the error's message.
+    ///
+    /// # Errors
+    /// Returns why a `result` is not an [`ApprovalDecision`].
+    pub(crate) fn into_decision(self) -> Result<Decision, String> {
+        match self {
+            Self::Result(result) => serde_json::from_value::<ApprovalDecision>(result)
+                .map(Decision::from)
+                .map_err(|error| error.to_string()),
+            Self::Error(message) => Ok(Decision::Deny {
+                feedback: message.unwrap_or_else(|| "the client did not decide".to_string()),
+            }),
+        }
+    }
+
+    /// Reads the answer to a `tool/call` request. An error answer rejects
+    /// the call with the error's message.
+    ///
+    /// # Errors
+    /// Returns why a `result` is not a [`ClientToolResult`].
+    pub(crate) fn into_tool_reply(self) -> Result<ToolReply, String> {
+        match self {
+            Self::Result(result) => serde_json::from_value::<ClientToolResult>(result)
+                .map(|result| ToolReply::Output(result.content))
+                .map_err(|error| error.to_string()),
+            Self::Error(message) => {
+                Ok(ToolReply::Rejected(message.unwrap_or_else(|| {
+                    "the client did not run the call".to_string()
+                })))
+            }
+        }
     }
 }
 

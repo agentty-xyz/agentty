@@ -15,11 +15,12 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
 use super::{
-    Answer, ApprovalDecision, Call, Empty, Envelope, ErrorData, ErrorObject, ErrorResponse,
-    Features, GenerationChoice, INVALID_PARAMS, INVALID_REQUEST, Initialized, JsonRpcVersion,
-    LimitsChoice, METHOD_NOT_FOUND, MethodResult, ModelChoice, NOT_INITIALIZED, Notification,
-    OutputChoice, PROTOCOL_SCHEMA, PROTOCOL_VERSION, RequestId, Response, SERVER_ERROR,
-    ServerRequest, SessionOpened, StoreChoice, line,
+    Answer, AnswerBody, ApprovalDecision, ApprovalParams, Call, ClientTool, ClientToolCall,
+    ClientToolResult, Empty, Envelope, ErrorData, ErrorObject, ErrorResponse, Features,
+    GenerationChoice, INVALID_PARAMS, INVALID_REQUEST, Initialized, JsonRpcVersion, LimitsChoice,
+    METHOD_NOT_FOUND, MethodResult, ModelChoice, NOT_INITIALIZED, Notification, OutputChoice,
+    PROTOCOL_SCHEMA, PROTOCOL_VERSION, RequestId, Response, SERVER_ERROR, ServerCall,
+    ServerRequest, SessionOpened, StoreChoice, ToolCallParams, ToolReply, line,
 };
 
 /// Result definition of each method, in [`Call::METHODS`] order.
@@ -48,6 +49,7 @@ fn protocol_schema() -> Value {
     let notification = generator.subschema_for::<Notification>();
     let server_request = generator.subschema_for::<ServerRequest>();
     let decision = generator.subschema_for::<ApprovalDecision>();
+    let tool_result = generator.subschema_for::<ClientToolResult>();
     let mut definitions = generator.take_definitions(true);
     make_default_params_optional(&mut definitions);
     definitions.insert(
@@ -58,6 +60,19 @@ fn protocol_schema() -> Value {
                             request's `id` denies the call with the error's message.",
             "type": "object",
             "properties": {"id": id, "jsonrpc": version, "result": decision},
+            "required": ["id", "jsonrpc", "result"],
+            "additionalProperties": false
+        }),
+    );
+    definitions.insert(
+        "ToolCallAnswer".to_string(),
+        json!({
+            "description": "Client answer to a `tool/call` server request: the request's `id` \
+                            and the call's result as `result`. An error response with the \
+                            request's `id` rejects the call, and the model receives the error's \
+                            message.",
+            "type": "object",
+            "properties": {"id": id, "jsonrpc": version, "result": tool_result},
             "required": ["id", "jsonrpc", "result"],
             "additionalProperties": false
         }),
@@ -90,18 +105,19 @@ fn protocol_schema() -> Value {
         "title": "ServeMessage",
         "description": "One line of the UNSTABLE `ag-harness serve` JSON-RPC 2.0 protocol: a \
                         client request or answer, or a server response, error response, \
-                        `run/event` notification, or `approval/decide` request. The protocol \
-                        may change in any release.",
+                        `run/event` notification, or `approval/decide` or `tool/call` request. \
+                        The protocol may change in any release.",
         "anyOf": [
             {"$ref": "#/$defs/Request"},
             response,
             error,
             notification,
             server_request,
-            {"$ref": "#/$defs/ApprovalAnswer"}
+            {"$ref": "#/$defs/ApprovalAnswer"},
+            {"$ref": "#/$defs/ToolCallAnswer"}
         ],
         "x-method-results": results,
-        "x-server-request-results": {"approval/decide": decision},
+        "x-server-request-results": {"approval/decide": decision, "tool/call": tool_result},
         "$defs": definitions
     })
 }
@@ -289,7 +305,8 @@ fn session_params_decode_models_outputs_and_stores() {
         "model": {"id": "openai-compatible/local"},
         "output": {"type": "json", "schema": {"type": "object"}},
         "store": {"type": "sqlite", "path": "/tmp/harness.db"},
-        "system_prompt": "Be brief."
+        "system_prompt": "Be brief.",
+        "tools": [{"name": "search_docs", "description": "Searches.", "parameters": {"type": "object"}}]
     });
 
     // Act
@@ -308,6 +325,31 @@ fn session_params_decode_models_outputs_and_stores() {
     );
     assert_eq!(params.system_prompt.as_deref(), Some("Be brief."));
     assert_eq!(params.session, None);
+    let tools: Vec<&str> = params.tools.iter().map(|tool| tool.name.as_str()).collect();
+    assert_eq!(tools, ["search_docs"]);
+}
+
+#[test]
+fn client_tools_convert_to_definitions_or_report_unusable_ones() {
+    // Arrange
+    let tool = |name: &str, parameters: Value| ClientTool {
+        description: "Searches the docs.".to_string(),
+        name: name.to_string(),
+        parameters,
+    };
+
+    // Act
+    let valid = tool("search_docs", json!({"type": "object"})).into_definition();
+    let unnamed = tool("search docs", json!({"type": "object"})).into_definition();
+    let untyped = tool("search_docs", json!({"type": "string"})).into_definition();
+
+    // Assert
+    let valid = valid.expect("a valid tool should convert");
+    assert_eq!(valid.name(), "search_docs");
+    assert_eq!(valid.description(), "Searches the docs.");
+    assert_eq!(valid.parameters(), &json!({"type": "object"}));
+    assert!(unnamed.is_err());
+    assert!(untyped.is_err());
 }
 
 #[test]
@@ -552,6 +594,7 @@ fn answers_decode_into_decisions_and_other_messages_stay_requests() {
         json!({"jsonrpc": "2.0", "id": "approval-1", "error": {"code": 1, "message": "busy"}}),
         json!({"jsonrpc": "2.0", "id": "approval-2", "error": {"code": 1}}),
     ];
+    let decision = |answer: Answer| answer.body.into_decision();
     let not_answers = [
         json!("text"),
         json!({"jsonrpc": "2.0", "id": 1, "method": "shutdown", "result": {}}),
@@ -565,7 +608,7 @@ fn answers_decode_into_decisions_and_other_messages_stay_requests() {
     // Act
     let decisions: Vec<_> = messages
         .iter()
-        .map(|message| Answer::parse(message).map(|answer| answer.decision))
+        .map(|message| Answer::parse(message).map(decision))
         .collect();
     let invalid = Answer::parse(&answer(json!({"decision": "allow", "extra": 1})));
     let requests: Vec<_> = not_answers.iter().map(Answer::parse).collect();
@@ -589,8 +632,38 @@ fn answers_decode_into_decisions_and_other_messages_stay_requests() {
     );
     let invalid = invalid.expect("an answer");
     assert_eq!(invalid.id, json!("approval-0"));
-    assert!(invalid.decision.is_err());
+    assert!(decision(invalid).is_err());
     assert!(requests.iter().all(Option::is_none));
+}
+
+#[test]
+fn answers_decode_into_tool_replies() {
+    // Arrange
+    let bodies = [
+        AnswerBody::Result(json!({"content": "found"})),
+        AnswerBody::Error(Some("index offline".to_string())),
+        AnswerBody::Error(None),
+    ];
+
+    // Act
+    let replies: Vec<_> = bodies
+        .into_iter()
+        .map(AnswerBody::into_tool_reply)
+        .collect();
+    let invalid = AnswerBody::Result(json!({"content": "found", "extra": 1})).into_tool_reply();
+
+    // Assert
+    assert_eq!(
+        replies,
+        [
+            Ok(ToolReply::Output("found".to_string())),
+            Ok(ToolReply::Rejected("index offline".to_string())),
+            Ok(ToolReply::Rejected(
+                "the client did not run the call".to_string()
+            )),
+        ]
+    );
+    assert!(invalid.is_err_and(|reason| reason.contains("extra")));
 }
 
 #[test]
@@ -605,10 +678,24 @@ fn server_requests_and_answers_are_schema_valid() -> Result<(), serde_json::Erro
         "session": "s",
         "tool": "write"
     }))?;
-    let asked: Value = serde_json::from_str(&line(&ServerRequest::approval(
+    let asked: Value = serde_json::from_str(&line(&ServerRequest::new(
         "approval-0".to_string(),
-        "s".to_string(),
-        request,
+        ServerCall::ApprovalDecide(ApprovalParams {
+            request,
+            session: "s".to_string(),
+        }),
+    ))?)?;
+    let tool_call: Value = serde_json::from_str(&line(&ServerRequest::new(
+        "tool-1".to_string(),
+        ServerCall::ToolCall(ToolCallParams {
+            call: ClientToolCall {
+                arguments: json!({"query": "limits"}),
+                call_id: "call-2".to_string(),
+                run: serde_json::from_value(json!("run-1"))?,
+                tool: "search_docs".to_string(),
+            },
+            session: "s".to_string(),
+        }),
     ))?)?;
     let answer = |result: Value| json!({"jsonrpc": "2.0", "id": "approval-0", "result": result});
 
@@ -617,14 +704,22 @@ fn server_requests_and_answers_are_schema_valid() -> Result<(), serde_json::Erro
         validator.is_valid(&asked),
         validator.is_valid(&answer(json!({"decision": "allow"}))),
         validator.is_valid(&answer(json!({"decision": "deny", "feedback": "no"}))),
+        validator.is_valid(&tool_call),
+        validator.is_valid(&answer(json!({"content": "found"}))),
     ];
-    let invalid = validator.is_valid(&answer(json!({"decision": "maybe"})));
+    let invalid = [
+        validator.is_valid(&answer(json!({"decision": "maybe"}))),
+        validator.is_valid(&answer(json!({"content": 5}))),
+    ];
 
     // Assert
-    assert_eq!(valid, [true, true, true]);
-    assert!(!invalid);
+    assert_eq!(valid, [true, true, true, true, true]);
+    assert_eq!(invalid, [false, false]);
     assert_eq!(asked["method"], json!("approval/decide"));
     assert_eq!(asked["params"]["request"]["effects"], json!("writes"));
+    assert_eq!(tool_call["method"], json!("tool/call"));
+    assert_eq!(tool_call["id"], json!("tool-1"));
+    assert_eq!(tool_call["params"]["call"]["tool"], json!("search_docs"));
     let decision: ApprovalDecision = serde_json::from_value(json!({"decision": "allow"}))?;
     assert_eq!(decision, ApprovalDecision::Allow {});
 

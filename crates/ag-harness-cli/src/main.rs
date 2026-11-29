@@ -178,10 +178,12 @@ const SERVE_HELP: &str = concat!(
     "Each line is one JSON message. Requests: initialize, session/create, session/resume, ",
     "run/start, run/cancel, session/transcript, session/usage, and shutdown. Send initialize ",
     "first: it reports the protocol version, which changes with every incompatible change, ",
-    "and the tools runs offer; every other request but shutdown fails until it is sent. A ",
-    "message without an id is executed but never answered. Each run streams its events as ",
-    "run/event notifications, ",
-    "ending with its completed event. Without --read-dir, tools are denied. With it, runs may ",
+    "and the server's own tools that every run offers; every other request but shutdown ",
+    "fails until it is sent. A message without an id is executed but never answered. Each ",
+    "run streams its events as run/event notifications, ending with its completed event. ",
+    "Sessions and runs may declare tools the client runs: each call to one sends the client ",
+    "a tool/call request, whose answer is the call's result. Without --read-dir, the server ",
+    "offers no tools of its own. With it, runs may ",
     "read that repository, and with --allow-write also write to it: each write first sends the ",
     "client an approval/decide request, and a run whose answer does not arrive within ",
     "--approval-timeout-ms fails. The end of input cancels runs in flight and exits.\n\n",
@@ -210,8 +212,8 @@ struct ServeArgs {
     /// Prints the JSON Schema of every protocol message and exits.
     #[arg(long)]
     print_schema: bool,
-    /// Repository directory every run may read; runs offer no tools
-    /// without it.
+    /// Repository directory every run may read; without it, runs offer
+    /// only the tools the client declares.
     #[arg(long, value_name = "DIR")]
     read_dir: Option<PathBuf>,
 }

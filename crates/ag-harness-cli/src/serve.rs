@@ -7,7 +7,7 @@
 //! `crates/ag-harness-cli/schema/serve_protocol.json`, which
 //! `serve --print-schema` prints, describes the current shape.
 
-mod approval;
+mod client_request;
 mod protocol;
 mod server;
 

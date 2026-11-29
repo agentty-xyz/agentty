@@ -456,6 +456,104 @@ async fn serve_asks_the_client_to_approve_writes() -> TestResult<()> {
     Ok(())
 }
 
+/// Starts a provider that answers a request carrying the `search_docs`
+/// call's result with `done`, and any other request with that call.
+async fn searching_provider() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_string_contains("call-search"))
+        .respond_with(answer("done"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call-search",
+                        "type": "function",
+                        "function": {
+                            "name": "search_docs",
+                            "arguments": json!({"query": "limits"}).to_string()
+                        }
+                    }]
+                }
+            }]
+        })))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+
+    server
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn serve_asks_the_client_to_run_its_own_tools() -> TestResult<()> {
+    // Arrange
+    let provider = searching_provider().await;
+    let mut server = Server::spawn(&provider)?;
+    let output = json!({"type": "json", "schema": message_schema()});
+    let model = json!({"id": "openai-compatible/local"});
+    let tool = json!({
+        "name": "search_docs",
+        "description": "Searches the product docs.",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}
+    });
+    server.call(0, "initialize", json!({})).await?;
+    server
+        .call(
+            1,
+            "session/create",
+            json!({"session": "tools", "model": model, "output": output, "tools": [tool]}),
+        )
+        .await?;
+
+    // Act
+    let started = server
+        .call(
+            2,
+            "run/start",
+            json!({"session": "tools", "input": "Search the docs"}),
+        )
+        .await?;
+    let asked = server
+        .wait(|message| message["method"] == "tool/call")
+        .await?;
+    server
+        .send(&json!({"jsonrpc": "2.0", "id": asked["id"], "result": {"content": "found it"}}))
+        .await?;
+    let completed = server.event(&started["result"]["run"], "completed").await?;
+    let (_, exited) = server.finish().await?;
+
+    // Assert
+    assert_eq!(asked["params"]["session"], json!("tools"));
+    assert_eq!(asked["params"]["call"]["tool"], json!("search_docs"));
+    assert_eq!(
+        asked["params"]["call"]["arguments"],
+        json!({"query": "limits"})
+    );
+    assert_eq!(completed["params"]["event"]["kind"]["error"], Value::Null);
+    let bodies: Vec<String> = provider
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect();
+    assert!(
+        bodies.iter().any(|body| body.contains("found it")),
+        "the model receives the client's result"
+    );
+    assert!(exited);
+
+    Ok(())
+}
+
 #[test]
 fn serve_help_marks_the_protocol_unstable() -> TestResult<()> {
     // Arrange
