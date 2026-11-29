@@ -59,6 +59,7 @@ use crate::domain::transient_message::{
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::agent_profile::{AgentCatalogClient, RealAgentCatalogClient};
 use crate::infra::browser::{BrowserClient, RealBrowserClient};
+use crate::infra::build_host::BuildHost;
 use crate::infra::cargo_cache::{CargoCacheClient, RealCargoCacheClient};
 use crate::infra::fs::{FsClient, RealFsClient};
 use crate::infra::project_discovery::{ProjectDiscoveryClient, RealProjectDiscoveryClient};
@@ -140,6 +141,8 @@ pub(crate) struct AppClients {
     pub(super) agent_cli_version_task_enabled: bool,
     /// Opens sign-in pages and clicked links in the user's browser.
     pub(super) browser_client: Arc<dyn BrowserClient>,
+    /// Host cores and user environment that size graph build work.
+    pub(super) build_host: BuildHost,
     /// Refreshes the read-only Cargo cache Harness sessions reuse, when
     /// this launch keeps one.
     pub(super) cargo_cache_client: Option<Arc<dyn CargoCacheClient>>,
@@ -172,6 +175,7 @@ impl AppClients {
             agent_availability_probe: Arc::new(RealAgentAvailabilityProbe),
             agent_cli_version_task_enabled: true,
             browser_client: Arc::new(RealBrowserClient::new()),
+            build_host: BuildHost::from_process(),
             cargo_cache_client: None,
             runtime_config: RuntimeConfig::default(),
             fs_client: Arc::new(RealFsClient),

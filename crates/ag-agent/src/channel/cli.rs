@@ -232,6 +232,7 @@ fn build_command_request<'a>(
         reasoning_level: request.reasoning_level,
         request_kind: &request.request_kind,
         speed_mode: request.speed_mode,
+        tool_environment: &request.tool_environment,
     }
 }
 
@@ -563,6 +564,7 @@ async fn execute_cli_repair_turn(
         reasoning_level: request.reasoning_level,
         request_kind: &request.request_kind,
         speed_mode: request.speed_mode,
+        tool_environment: &request.tool_environment,
     };
     execute_cli_repair_command(backend, kind, build_request, REPAIR_TURN_TIMEOUT, events).await
 }

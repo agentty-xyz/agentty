@@ -11,7 +11,7 @@ use std::{env, io};
 
 use ag_contracts::{
     CommandScope, HostCacheSharing, PermissionMode, ReasoningLevel, SessionCommandOutput,
-    SessionCommandRequest, TranscriptTurn,
+    SessionCommandRequest, ToolEnvironment, TranscriptTurn,
 };
 use ag_harness::bash::{BashArguments, BashConfig};
 use ag_harness::catalog::{
@@ -247,6 +247,7 @@ impl NativeHarnessConfig {
             .await?;
         let configuration = bash_config(
             &environment,
+            &ToolEnvironment::default(),
             &sandbox,
             SESSION_COMMAND_TIMEOUT,
             BashConfig::MAX_CAPTURE_BYTES,
@@ -1199,8 +1200,9 @@ pub(crate) struct RunOptions {
 
 impl RunOptions {
     /// Builds the options for one turn: `read` always, plus `write` and
-    /// `bash` in `sandbox` outside read-only mode, whose model may ask to
-    /// run commands outside the sandbox when `unsandboxed_requests` is set.
+    /// `bash` in `sandbox` outside read-only mode, whose sandboxed commands
+    /// also receive `tool_environment` and whose model may ask to run
+    /// commands outside the sandbox when `unsandboxed_requests` is set.
     ///
     /// # Errors
     /// Returns an error when the schema or `bash` policy is rejected.
@@ -1208,6 +1210,7 @@ impl RunOptions {
         profile: ProtocolRequestProfile,
         permission_mode: PermissionMode,
         environment: &BTreeMap<String, String>,
+        tool_environment: &ToolEnvironment,
         sandbox: &CommandSandbox,
         unsandboxed_requests: bool,
     ) -> Result<Self, String> {
@@ -1222,6 +1225,7 @@ impl RunOptions {
 
         let bash = bash_config(
             environment,
+            tool_environment,
             sandbox,
             BASH_TIMEOUT,
             BashConfig::DEFAULT_CAPTURE_BYTES,
@@ -1254,13 +1258,21 @@ impl RunOptions {
     }
 }
 
-/// Configures `bash` in the native sandbox with `sandbox`'s grants and the
+/// Configures `bash` in the native sandbox with `sandbox`'s grants, the
 /// host environment minus provider variables, keeping essentials first
-/// within the harness grant limits, with each command's `timeout` and
+/// within the harness grant limits, and the turn's `tool_environment` in
+/// place of host values of the same names, with each command's `timeout` and
 /// `capture_bytes`. Host values of the variables the grants set, such as
-/// `TMPDIR` and the tool caches, are not granted.
+/// `TMPDIR` and the tool caches, are not granted. A tool variable the
+/// harness rejects, such as one past the shared environment size bound, is
+/// skipped as a host variable would be, so a writer turn runs wherever a
+/// chat turn does.
+///
+/// # Errors
+/// Returns an error when the policy is rejected.
 fn bash_config(
     environment: &BTreeMap<String, String>,
+    tool_environment: &ToolEnvironment,
     sandbox: &CommandSandbox,
     timeout: Duration,
     capture_bytes: usize,
@@ -1281,6 +1293,16 @@ fn bash_config(
     for (name, value) in bash_environment(environment) {
         if let Ok(granted) = config.clone().with_environment(name.clone(), value.clone()) {
             config = granted;
+        }
+    }
+    // Reserved grants never take the place of a host variable, so a writer
+    // turn keeps every host variable a chat turn gets.
+    for (name, value) in tool_environment.iter() {
+        if let Ok(reserved) = config
+            .clone()
+            .with_reserved_environment(name.to_string(), value.to_string())
+        {
+            config = reserved;
         }
     }
 

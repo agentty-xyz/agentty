@@ -482,6 +482,7 @@ async fn prepare_turn_request(
                     sandbox_escapes,
                     speed_mode: settings.speed_mode,
                     task_milestone: settings.task_milestone,
+                    tool_environment: ag_contracts::ToolEnvironment::default(),
                 },
                 session_project_id,
             }

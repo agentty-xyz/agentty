@@ -288,6 +288,7 @@ async fn prepare(
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,
         task_milestone: platform_sync::load_task_milestone(&context.db, &context.session_id).await,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     Ok((history, prepared))

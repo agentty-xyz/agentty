@@ -465,6 +465,16 @@ pub(crate) fn test_app_clients_with_available_agent_kinds(
         .with_project_discovery_client(Arc::new(project_discovery_client))
         .with_project_discovery_home(None)
         .with_resource_client(Arc::new(resource_client))
+        // The machine's cores and environment would size graph writers.
+        .with_build_host(test_build_host())
+}
+
+/// Returns a four-core host whose user environment sets nothing.
+pub(crate) fn test_build_host() -> crate::infra::build_host::BuildHost {
+    crate::infra::build_host::BuildHost::new(
+        std::num::NonZeroUsize::new(4).unwrap_or(std::num::NonZeroUsize::MIN),
+        std::collections::BTreeMap::new(),
+    )
 }
 
 /// Builds one client bundle with deterministic agent availability for test

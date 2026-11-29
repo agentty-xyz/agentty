@@ -675,11 +675,19 @@ proposals.
 
 Move the selection with `j` / `k`, then press `Enter` to open or edit a setting.
 
-<a id="usage-settings-scope"></a> **Global settings** control the theme and the
+<a id="usage-settings-scope"></a> **Global settings** control the theme, the
 [subagent limit](@/docs/agents/backends.md#subagent-limits), which applies after
-restart. **Project settings** include model, reasoning, speed, and style defaults,
-commit trailers, launch configurations, and automatic review addressing. Defaults affect
-new sessions; use slash commands to change an existing one. `Share Host Caches` is not a
+restart, and two graph limits that apply at once. `Graph Writers` caps how many graph
+nodes that change files run at the same time across all sessions: `Auto`, the default,
+allows half your cores, at least two and at most eight, or choose `1`, `2`, `4`, or `8`;
+it also sizes their [build job caps](@/docs/agents/backends.md#build-job-caps). Lowering
+it lets running nodes finish and starts no new one until fewer run than the limit.
+`Free Disk Floor`, 20 GiB by default, is reserved for when graph nodes get worktrees of
+their own: none does yet, so the setting has no effect so far. It will then be the free
+space a new node worktree needs, or twice the largest existing one when that is more.
+**Project settings** include model, reasoning, speed, and style defaults, commit
+trailers, launch configurations, and automatic review addressing. Defaults affect new
+sessions; use slash commands to change an existing one. `Share Host Caches` is not a
 default: it applies from the next turn of every session in the project and has no slash
 command. It lets sandboxed Harness sessions
 [write your dependency caches](@/docs/agents/backends.md#backends-harness-host-caches),
@@ -734,7 +742,13 @@ for you. A message sent meanwhile starts at once. `Ctrl+C` cancels generation or
 an undecided reply.
 
 Independent read-only nodes run at the same time. Nodes that change files run one at a
-time, and never while a read-only node or a chat turn uses the workspace.
+time, and never while a read-only node or a chat turn uses the workspace. Across all
+sessions, at most the
+[`Graph Writers` setting](@/docs/usage/workflow.md#usage-settings-scope) of them run at
+once; one that waits for a slot shows a reason such as
+`Waiting for build capacity (2 of 2 writers running)` in the inspector and starts when a
+slot frees. Their build and test commands run with
+[capped parallel jobs](@/docs/agents/backends.md#build-job-caps).
 
 Reply in chat to act on a pending proposal. The session model decides what your reply
 means:

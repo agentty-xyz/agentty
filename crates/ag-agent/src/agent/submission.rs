@@ -298,6 +298,7 @@ async fn execute_one_shot_app_server_turns(
         reasoning_level: request.reasoning_level,
         session_id: session_id.to_string(),
         speed_mode: request.speed_mode,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     let turn_result = if pooled {
@@ -463,6 +464,7 @@ async fn attempt_one_shot_app_server_repair(
         reasoning_level: request.reasoning_level,
         session_id: session_id.to_string(),
         speed_mode: request.speed_mode,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let repair_result = if pooled {
         app_server_client.run_retained_turn(repair_turn_request, repair_stream_tx)
@@ -517,6 +519,8 @@ async fn execute_one_shot_command(
         reasoning_level: request.reasoning_level,
         request_kind: &request.request_kind,
         speed_mode: request.speed_mode,
+        // One-shot requests carry no tool environment.
+        tool_environment: &ag_contracts::ToolEnvironment::default(),
     };
     let observer = OneShotCliObserver {
         activity: Mutex::new(super::activity::ActivityObserver::new(move |activity| {

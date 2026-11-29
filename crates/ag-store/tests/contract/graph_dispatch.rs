@@ -26,6 +26,79 @@ use support::{
 };
 use tokio::sync::Notify;
 
+/// Gate that admits or refuses every claim and counts how often it is asked.
+struct CountingGate {
+    admits: bool,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl CountingGate {
+    fn new(admits: bool) -> Arc<Self> {
+        Arc::new(Self {
+            admits,
+            asked: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl ag_worker::GraphAdmissionGate for CountingGate {
+    fn admit(&self) -> bool {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+        self.admits
+    }
+}
+
+#[tokio::test]
+async fn gated_claims_ask_only_for_nodes_that_can_run_and_write_nothing_on_refusal()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::in_memory().await?;
+    populate(&database).await?;
+    let graph = graph();
+    database.graphs().save_graph(&graph, None).await?;
+    let dispatch = database.graph_dispatch();
+    let revision = graph.revision;
+    let claim = |node: &'static str, gate: Arc<CountingGate>| {
+        let dispatch = dispatch.clone();
+        let execution = uuid::Uuid::new_v4().to_string();
+
+        async move {
+            dispatch
+                .claim_gated("graph", revision, node, &execution, &workspace(), gate)
+                .await
+        }
+    };
+    let (gated, refusing, admitting, again) = (
+        CountingGate::new(true),
+        CountingGate::new(false),
+        CountingGate::new(true),
+        CountingGate::new(true),
+    );
+
+    // Act
+    let waiting_for_inputs = claim("join", gated.clone()).await?;
+    let refused = claim("first", refusing.clone()).await?;
+    let admitted = claim("first", admitting.clone()).await?;
+    let existing = claim("first", again.clone()).await?;
+
+    // Assert
+    assert!(matches!(waiting_for_inputs, GraphAdmission::Blocked));
+    assert_eq!(gated.asked(), 0);
+    assert!(matches!(refused, GraphAdmission::Blocked));
+    assert_eq!(refusing.asked(), 1);
+    assert!(matches!(admitted, GraphAdmission::Claimed(_)));
+    assert_eq!(admitting.asked(), 1);
+    assert!(matches!(existing, GraphAdmission::Existing(_)));
+    assert_eq!(again.asked(), 0);
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn graph_task_history_is_immutable_and_accounts_usage_before_effects()
 -> Result<(), Box<dyn Error>> {

@@ -112,6 +112,94 @@ fn grant_limits_reject_the_next_entry_without_changing_the_original() {
     assert_eq!(policy.snapshot.workspace_writes.len(), 64);
 }
 
+#[test]
+fn reserved_environment_values_never_displace_granted_ones() {
+    // Arrange
+    let mut policy = configuration();
+    for index in 0..8 {
+        policy = policy
+            .with_reserved_environment(format!("RESERVED_{index}"), "1".into())
+            .expect("reserved value within limit");
+    }
+    for index in 0..64 {
+        policy = policy
+            .with_environment(format!("HOST_{index:02}"), "value".into())
+            .expect("granted value within limit")
+            .with_excluded_environment(format!("EXCLUDED_{index:02}"), "value".into())
+            .expect("excluded value within limit");
+    }
+
+    // Act / Assert
+    for refused in [
+        policy
+            .clone()
+            .with_environment("HOST_EXTRA".into(), "value".into()),
+        policy
+            .clone()
+            .with_excluded_environment("EXCLUDED_EXTRA".into(), "value".into()),
+        policy
+            .clone()
+            .with_reserved_environment("RESERVED_EXTRA".into(), "1".into()),
+        configuration().with_reserved_environment("TMPDIR".into(), "/tmp".into()),
+        configuration()
+            .with_reserved_environment("SHARED".into(), "1".into())
+            .and_then(|policy| policy.with_reserved_environment("SHARED".into(), "2".into())),
+        configuration()
+            .with_reserved_environment("SHARED".into(), "1".into())
+            .and_then(|policy| policy.with_environment("SHARED".into(), "host".into())),
+    ] {
+        assert_eq!(refused, Err(BashError::InvalidPolicy));
+    }
+    assert_eq!(policy.environment.len(), 72);
+    assert_eq!(policy.snapshot.environment_names.len(), 72);
+    assert_eq!(
+        policy.environment.get("RESERVED_7").map(String::as_str),
+        Some("1")
+    );
+}
+
+#[test]
+fn reserved_environment_values_replace_granted_values_of_their_name() {
+    // Arrange
+    let granted = (0..64).fold(configuration(), |policy, index| {
+        policy
+            .with_environment(format!("HOST_{index:02}"), "host".into())
+            .expect("granted value within limit")
+    });
+
+    // Act
+    let reserved = granted
+        .clone()
+        .with_reserved_environment("HOST_00".into(), "reserved".into())
+        .expect("reserved value replaces the granted one");
+
+    // Assert
+    assert_eq!(
+        reserved.environment.get("HOST_00").map(String::as_str),
+        Some("reserved")
+    );
+    assert_eq!(
+        reserved.snapshot.environment_names,
+        granted.snapshot.environment_names
+    );
+}
+
+#[test]
+fn policies_differ_when_only_which_values_are_reserved_differs() {
+    // Arrange, Act
+    let granted = configuration()
+        .with_environment("CARGO_BUILD_JOBS".into(), "2".into())
+        .expect("granted value");
+    let reserved = configuration()
+        .with_reserved_environment("CARGO_BUILD_JOBS".into(), "2".into())
+        .expect("reserved value");
+
+    // Assert
+    assert_eq!(granted.environment, reserved.environment);
+    assert_ne!(granted, reserved);
+    assert_eq!(reserved.clone(), reserved);
+}
+
 fn options(configuration: BashConfig) -> TurnOptions {
     TurnOptions::from_output(OutputSchema::new(json!({"type":"object"})).expect("schema"))
         .with_tools(ToolSet::empty().with_bash())

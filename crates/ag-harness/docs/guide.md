@@ -641,7 +641,8 @@ too:
 | `with_excluded_command`     | Runs explicitly approved plain commands of one pinned program outside the sandbox, without a shell                                                                             |
 | `with_unsandboxed_requests` | Lets the model ask, with an `outside_sandbox_reason`, to run any command outside the sandbox once explicitly approved                                                          |
 | `with_excluded_environment` | Passes one environment value to excluded and requested commands only                                                                                                           |
-| `with_environment`          | Passes one environment value                                                                                                                                                   |
+| `with_environment`          | Passes one environment value, up to 64                                                                                                                                         |
+| `with_reserved_environment` | Passes one of up to eight host-reserved values, such as build job limits, that never take the place of a `with_environment` value                                              |
 | `with_host_information`     | Exposes host details such as `uname`; required                                                                                                                                 |
 
 Grants are paths: the sandbox never walks a granted directory, so a toolchain-sized read

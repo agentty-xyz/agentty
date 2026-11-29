@@ -1195,6 +1195,7 @@ async fn test_run_turn_with_cancellation_honours_pre_turn_cancel() {
         host_caches: HostCacheSharing::PerSession,
         speed_mode: crate::domain::agent::SpeedMode::default(),
         task_milestone: None,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     // Act — pass the pre-cancelled token directly.
@@ -1319,6 +1320,7 @@ async fn test_run_turn_with_cancellation_returns_stopped_after_drain_timeout() {
             host_caches: HostCacheSharing::PerSession,
             speed_mode: crate::domain::agent::SpeedMode::default(),
             task_milestone: None,
+            tool_environment: ag_contracts::ToolEnvironment::default(),
         };
 
         // Spawn a task that cancels the token after a small delay so the

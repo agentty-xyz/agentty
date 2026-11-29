@@ -1084,6 +1084,7 @@ async fn focused_review_records_its_usage_as_review_work() {
                 crate::test_support::mock_app_server(),
             ),
             available_agent_kinds: AgentKind::ALL.to_vec(),
+            build_host: crate::test_support::test_build_host(),
             clipboard_image_client_override: None,
             fs_client: Arc::new(crate::infra::fs::RealFsClient),
             git_client: Arc::new(ag_git::MockGitClient::new()),

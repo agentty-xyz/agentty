@@ -33,6 +33,47 @@ fn visible_tempdir() -> TempDir {
 }
 
 #[test]
+/// Verifies the turn's tool environment reaches the `agy` process.
+fn test_antigravity_build_command_sets_the_tool_environment() {
+    // Arrange
+    let temp_directory = visible_tempdir();
+    let backend = supported_backend();
+    let tool_environment = ag_contracts::ToolEnvironment::with_build_jobs(
+        std::num::NonZeroUsize::new(2).expect("job cap"),
+        |_| None,
+    );
+
+    // Act
+    let command = AgentBackend::build_command(
+        &backend,
+        BuildCommandRequest {
+            execution_policy: &ag_contracts::ExecutionPolicy::default(),
+            attachments: &[],
+            folder: temp_directory.path(),
+            main_checkout_root: None,
+            replay_transcript: None,
+            model: AgentModel::Gemini4Argon.provider_model_str(),
+            permission_mode: ag_contracts::PermissionMode::AutoEdit,
+            agent_profile_prompt: None,
+            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+            prompt: "Build the project",
+            reasoning_level: ReasoningLevel::default(),
+            request_kind: &session_start_request_kind(),
+            speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &tool_environment,
+        },
+    )
+    .expect("command should build");
+
+    // Assert
+    let environment = command
+        .get_envs()
+        .filter_map(|(name, value)| Some((name.to_str()?, value?.to_str()?)))
+        .collect::<Vec<_>>();
+    assert_eq!(environment, tool_environment.iter().collect::<Vec<_>>());
+}
+
+#[test]
 /// Verifies Antigravity starts in native structured streaming-input mode.
 fn test_antigravity_build_command_uses_stream_input_mode_with_sandbox() {
     // Arrange
@@ -57,6 +98,7 @@ fn test_antigravity_build_command_uses_stream_input_mode_with_sandbox() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");
@@ -123,6 +165,7 @@ fn test_antigravity_read_only_mode_denies_commands_and_writes() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");
@@ -181,6 +224,7 @@ fn test_antigravity_build_command_passes_supported_effort() {
                 reasoning_level,
                 request_kind: &session_start_request_kind(),
                 speed_mode: ag_contracts::SpeedMode::default(),
+                tool_environment: &ag_contracts::ToolEnvironment::default(),
             },
         )
         .expect("command should build");
@@ -226,6 +270,7 @@ fn test_antigravity_build_command_omits_effort_for_orchestrator() {
             reasoning_level: ReasoningLevel::Max,
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");
@@ -274,6 +319,7 @@ fn test_antigravity_build_command_uses_hidden_session_folder_directly() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");
@@ -352,6 +398,7 @@ fn test_antigravity_build_command_rejects_cached_cli_error() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect_err("unsupported Antigravity should fail the turn");
@@ -394,6 +441,7 @@ fn test_antigravity_build_command_adds_workspace_directories() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");

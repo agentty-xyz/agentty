@@ -14,6 +14,7 @@ use ag_worker::GraphUtilityRunner;
 use super::app_mode::ConfirmationViewMode;
 use super::graph_chat::gate_label;
 use crate::domain::agent::ReasoningLevel;
+use crate::domain::graph_resource::format_gib;
 use crate::domain::input::InputState;
 
 /// A session's graph inspector. Editing retains the snapshot that owns the
@@ -542,6 +543,14 @@ fn blocked_reason_label(node_id: &str, reason: &GraphBlockedReason) -> String {
             format!("Provider-call budget exhausted: {name}")
         }
         GraphBlockedReason::ResumeRequired => "Paused; resume required".into(),
+        GraphBlockedReason::WriterCapacity { limit, running } => {
+            format!("Waiting for build capacity ({running} of {limit} writers running)")
+        }
+        GraphBlockedReason::DiskSpace { free, needed } => format!(
+            "Waiting for disk space ({} free, {} needed)",
+            format_gib(*free),
+            format_gib(*needed)
+        ),
     }
 }
 

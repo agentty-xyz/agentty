@@ -39,6 +39,8 @@ fn test_as_str_returns_persisted_keys() {
             "DefaultSmartReasoningLevel",
         ),
         (SettingName::DefaultSmartSpeedMode, "DefaultSmartSpeedMode"),
+        (SettingName::FreeDiskFloor, "FreeDiskFloor"),
+        (SettingName::GraphWriterLimit, "GraphWriterLimit"),
         (
             SettingName::IncludeCoauthoredByAgentty,
             "IncludeCoauthoredByAgentty",

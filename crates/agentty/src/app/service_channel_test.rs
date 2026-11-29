@@ -253,5 +253,6 @@ fn unexpected_turn_request() -> TurnRequest {
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::default(),
         task_milestone: None,
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }

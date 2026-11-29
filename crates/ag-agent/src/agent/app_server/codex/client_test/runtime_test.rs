@@ -43,17 +43,22 @@ async fn runtime_reuse_requires_matching_permission_mode() {
 }
 
 #[tokio::test]
-async fn runtime_reuse_requires_matching_execution_policy() {
+async fn runtime_reuse_requires_matching_execution_policy_and_tool_environment() {
     // Arrange
     let mut runtime = build_stopped_session_runtime("thread-policy");
     let mut request = runtime_request(&runtime);
+    let mut capped = runtime_request(&runtime);
+    capped.tool_environment =
+        ag_contracts::ToolEnvironment::with_build_jobs(std::num::NonZeroUsize::MIN, |_| None);
     // Act
     let original_matches = runtime.matches_request(&request);
+    let capped_matches = runtime.matches_request(&capped);
     request.execution_policy.max_concurrent_subagents = std::num::NonZeroUsize::new(4);
     let changed_matches = runtime.matches_request(&request);
     runtime.shutdown_runtime().await;
     // Assert
     assert!(original_matches);
+    assert!(!capped_matches);
     assert!(!changed_matches);
 }
 
@@ -467,6 +472,7 @@ fn runtime_request(runtime: &CodexSessionRuntime) -> AppServerTurnRequest {
         request_kind: ag_contracts::AgentRequestKind::SessionResume,
         session_id: "session-1".to_string(),
         speed_mode: SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
 

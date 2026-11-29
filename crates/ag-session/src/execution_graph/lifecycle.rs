@@ -273,4 +273,19 @@ pub enum GraphBlockedReason {
     ResumeRequired,
     /// The node was withdrawn and never dispatches.
     Withdrawn(GraphNodeWithdrawal),
+    /// A writer waits for a slot of the host's writer pool, which every
+    /// session of the application shares.
+    WriterCapacity {
+        /// Pool size when the node last found it full.
+        limit: usize,
+        /// Writers holding a slot at that moment.
+        running: usize,
+    },
+    /// The node's Env waits for free disk space on its volume.
+    DiskSpace {
+        /// Bytes available when the node was last refused.
+        free: u64,
+        /// Bytes the host requires before it admits the node.
+        needed: u64,
+    },
 }

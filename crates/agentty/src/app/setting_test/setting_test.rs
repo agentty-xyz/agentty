@@ -18,6 +18,7 @@ use crate::db::AppRepositories;
 use crate::domain::agent::{
     AgentKind, AgentModel, AgentSelection, HarnessModelStatus, ModelCost, ReasoningLevel, SpeedMode,
 };
+use crate::domain::graph_resource::{DiskSpaceFloor, GraphWriterLimit};
 use crate::domain::setting::SettingName;
 use crate::domain::subagent::SubagentLimit;
 use crate::domain::theme::ColorTheme;
@@ -58,17 +59,19 @@ fn settings_rows_include_role_model_coauthor_launch_and_auto_address_options() {
     let rows = manager.settings_rows();
 
     // Assert
-    assert_eq!(rows.len(), 10);
+    assert_eq!(rows.len(), 12);
     assert_eq!(rows[0].0, "Theme");
     assert_eq!(rows[1].0, "Max Subagents");
-    assert_eq!(rows[2].0, "Default Smart Model");
-    assert_eq!(rows[3].0, "Default Fast Model");
-    assert_eq!(rows[4].0, "Default Review Model");
-    assert_eq!(rows[5].0, "Coauthored by Agentty");
-    assert_eq!(rows[6].0, "Launch Configurations");
-    assert_eq!(rows[7].0, "Default Response Style");
-    assert_eq!(rows[8].0, "Auto Address Comments");
-    assert_eq!(rows[9].0, "Share Host Caches");
+    assert_eq!(rows[2], ("Graph Writers", "Auto".to_string()));
+    assert_eq!(rows[3], ("Free Disk Floor", "20 GiB".to_string()));
+    assert_eq!(rows[4].0, "Default Smart Model");
+    assert_eq!(rows[5].0, "Default Fast Model");
+    assert_eq!(rows[6].0, "Default Review Model");
+    assert_eq!(rows[7].0, "Coauthored by Agentty");
+    assert_eq!(rows[8].0, "Launch Configurations");
+    assert_eq!(rows[9].0, "Default Response Style");
+    assert_eq!(rows[10].0, "Auto Address Comments");
+    assert_eq!(rows[11].0, "Share Host Caches");
 }
 
 #[test]
@@ -80,7 +83,7 @@ fn settings_rows_show_empty_placeholder_for_launch_configuration() {
     let rows = manager.settings_rows();
 
     // Assert
-    assert_eq!(rows[6].1, "(none)");
+    assert_eq!(rows[8].1, "(none)");
 }
 
 #[test]
@@ -93,7 +96,7 @@ fn settings_rows_show_single_launch_configuration_summary() {
     let rows = manager.settings_rows();
 
     // Assert
-    assert_eq!(rows[6].1, "http://localhost:5173");
+    assert_eq!(rows[8].1, "http://localhost:5173");
 }
 
 #[test]
@@ -107,7 +110,7 @@ fn settings_rows_show_multiple_launch_configuration_summary() {
     let rows = manager.settings_rows();
 
     // Assert
-    assert_eq!(rows[6].1, "cargo test (+2 more)");
+    assert_eq!(rows[8].1, "cargo test (+2 more)");
 }
 
 #[test]
@@ -120,7 +123,7 @@ fn settings_rows_show_last_used_model_as_default_value_when_enabled() {
     let rows = manager.settings_rows();
 
     // Assert
-    assert_eq!(rows[2].1, "Last used model as default [high]");
+    assert_eq!(rows[4].1, "Last used model as default [high]");
 }
 
 #[test]
@@ -134,7 +137,7 @@ fn settings_rows_show_default_smart_model_with_agent_prefix() {
     let rows = manager.settings_rows();
 
     // Assert
-    assert_eq!(rows[2].1, "antigravity/gemini-4-argon [high]");
+    assert_eq!(rows[4].1, "antigravity/gemini-4-argon [high]");
 }
 
 #[test]
@@ -148,7 +151,7 @@ fn settings_rows_show_default_fast_model_value() {
 
     // Assert
     assert_eq!(
-        rows[3].1,
+        rows[5].1,
         format!("codex/{} [low, Normal]", model_fixture::CODEX_MODEL_ID)
     );
 }
@@ -163,7 +166,7 @@ fn settings_rows_show_coauthored_by_agentty_value() {
     let rows = manager.settings_rows();
 
     // Assert
-    assert_eq!(rows[5].1, "Disabled");
+    assert_eq!(rows[7].1, "Disabled");
 }
 
 #[test]
@@ -478,9 +481,9 @@ fn settings_rows_show_share_host_caches_with_its_risk() {
     let mut manager = new_settings_manager();
 
     // Act
-    let disabled = manager.settings_rows()[9].clone();
+    let disabled = manager.settings_rows()[11].clone();
     manager.fixture_view_mut().host_caches = HostCacheSharing::Shared;
-    let enabled = manager.settings_rows()[9].clone();
+    let enabled = manager.settings_rows()[11].clone();
 
     // Assert
     assert_eq!(
@@ -509,7 +512,7 @@ fn settings_rows_show_auto_address_review_comments_value() {
     let rows = manager.settings_rows();
 
     // Assert
-    assert_eq!(rows[8], ("Auto Address Comments", "Disabled".to_string()));
+    assert_eq!(rows[10], ("Auto Address Comments", "Disabled".to_string()));
 }
 
 #[tokio::test]
@@ -637,6 +640,57 @@ async fn selector_dropdown_selects_max_subagents_and_persists_global_value() {
     );
     assert_eq!(persisted_limit, Some("4".to_string()));
     assert_eq!(reloaded, SubagentLimit::Four);
+}
+
+#[tokio::test]
+async fn graph_resource_settings_persist_and_fall_back_from_invalid_values() {
+    // Arrange
+    let (services, project_id) = test_services().await;
+    for label in ["Graph Writers", "Free Disk Floor"] {
+        let mut manager = settings_manager(&services, project_id).await;
+        select_row(&mut manager, label);
+        manager.handle_enter();
+        manager.next_selector_dropdown_option();
+        manager.select_selector_dropdown_option().await;
+    }
+
+    // Act
+    let saved = settings_manager(&services, project_id).await;
+    let mut invalid_loads = Vec::new();
+    for (writers, floor) in [("0", "-5"), ("9", "1025")] {
+        for (name, invalid) in [
+            (SettingName::GraphWriterLimit, writers),
+            (SettingName::FreeDiskFloor, floor),
+        ] {
+            services
+                .db()
+                .settings()
+                .upsert_setting(name, invalid)
+                .await
+                .expect("persist invalid value");
+        }
+        let invalid = settings_manager(&services, project_id).await;
+        invalid_loads.push((
+            invalid.settings().graph_writer_limit,
+            invalid.settings().disk_space_floor,
+        ));
+    }
+
+    // Assert
+    assert_eq!(
+        (
+            saved.settings().graph_writer_limit,
+            saved.settings().disk_space_floor
+        ),
+        (
+            GraphWriterLimit::Fixed(std::num::NonZeroUsize::MIN),
+            DiskSpaceFloor::ALL[3]
+        )
+    );
+    assert_eq!(
+        invalid_loads,
+        [(GraphWriterLimit::default(), DiskSpaceFloor::default()); 2]
+    );
 }
 
 #[tokio::test]

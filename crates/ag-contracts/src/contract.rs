@@ -340,6 +340,9 @@ pub struct TurnRequest {
     /// every interactive session turn as fenced reference data, never as
     /// instructions. Other request kinds ignore it.
     pub task_milestone: Option<TaskMilestone>,
+    /// Host-chosen variables the agent's tool commands receive, such as the
+    /// build job caps of a graph writer; empty for ordinary turns.
+    pub tool_environment: crate::ToolEnvironment,
 }
 
 /// The milestone a session's shared task belongs to: a higher-level goal

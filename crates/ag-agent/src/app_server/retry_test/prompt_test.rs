@@ -99,6 +99,7 @@ fn read_latest_replay_transcript_prefers_live_buffer_over_snapshot() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     // Act
@@ -128,6 +129,7 @@ fn read_latest_replay_transcript_falls_back_to_snapshot_when_live_buffer_is_empt
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     // Act
@@ -157,6 +159,7 @@ fn read_latest_replay_transcript_falls_back_to_snapshot_when_no_live_buffer() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     // Act
@@ -186,6 +189,7 @@ fn read_latest_replay_transcript_returns_none_when_both_are_absent() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     // Act

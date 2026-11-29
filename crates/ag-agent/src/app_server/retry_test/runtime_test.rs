@@ -53,6 +53,7 @@ async fn cancellation_during_startup_stops_the_runtime_before_the_first_attempt(
         reasoning_level: ReasoningLevel::default(),
         session_id: "startup-cancellation".into(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let shutdown_count = Arc::new(AtomicUsize::new(0));
     let root = Span::root("test.startup.cancellation", Vec::new());
@@ -145,6 +146,7 @@ async fn replay_attempt_owns_archive_and_stops_runtime_on_archive_error() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "replay-test".into(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
     // Act
@@ -240,6 +242,7 @@ async fn run_turn_with_restart_retry_uses_live_output_on_retry() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let captured_retry_prompt = Arc::new(Mutex::new(String::new()));
 
@@ -323,6 +326,7 @@ async fn successful_turn_shuts_down_runtime_when_retention_is_disabled() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let shutdown_count = Arc::new(AtomicUsize::new(0));
 
@@ -398,6 +402,7 @@ async fn run_turn_with_restart_retry_restarts_once_after_first_failure() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let start_count = Arc::new(AtomicUsize::new(0));
     let run_count = Arc::new(AtomicUsize::new(0));
@@ -508,6 +513,7 @@ async fn run_turn_with_restart_retry_shutdown_signal_interrupts_in_flight_runtim
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let run_count = Arc::new(AtomicUsize::new(0));
     let shutdown_count = Arc::new(AtomicUsize::new(0));
@@ -587,6 +593,7 @@ async fn run_turn_with_restart_retry_skips_replay_when_runtime_restores_context(
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let captured_prompt = Arc::new(Mutex::new(String::new()));
 
@@ -660,6 +667,7 @@ fn retry_request(session_id: &str) -> AppServerTurnRequest {
         reasoning_level: ReasoningLevel::default(),
         session_id: session_id.to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
 
@@ -879,6 +887,7 @@ async fn size_rejections_shutdown_without_restarting() {
             reasoning_level: ReasoningLevel::default(),
             session_id: "size-error".into(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: ag_contracts::ToolEnvironment::default(),
         };
         let starts = AtomicUsize::new(0);
         let shutdowns = AtomicUsize::new(0);

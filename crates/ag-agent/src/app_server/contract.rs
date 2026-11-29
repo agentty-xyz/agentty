@@ -97,6 +97,9 @@ pub struct AppServerTurnRequest {
     pub session_id: String,
     /// Response-speed preference for this turn.
     pub speed_mode: SpeedMode,
+    /// Host-chosen variables the runtime's tool commands receive, set when
+    /// the runtime process starts.
+    pub tool_environment: ag_contracts::ToolEnvironment,
 }
 
 /// Normalized result for one app-server turn.

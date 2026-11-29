@@ -1,7 +1,7 @@
 //! Graph executor that admits and runs ready nodes in waves under shared
-//! capacity, Env, and budget limits.
+//! capacity, Env, writer, and budget limits.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::{Future, poll_fn};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -9,13 +9,15 @@ use std::sync::{Arc, Mutex, Weak};
 use std::task::Poll;
 
 use ag_contracts::{OneShotError, PermissionMode, ProviderCallBudget};
-use ag_session::{EnvId, ExecutionGraph, GraphExecutionRef, GraphNode, GraphWorkspaceAccess};
+use ag_session::{
+    EnvId, ExecutionGraph, GraphBlockedReason, GraphExecutionRef, GraphNode, GraphWorkspaceAccess,
+};
 use tokio::sync::{Notify, OwnedSemaphorePermit, RwLock, Semaphore, oneshot, watch};
 use tokio::task::JoinSet;
 
 use super::{
-    GraphAdmission, GraphDispatchRepository, GraphEnvResolver, GraphExecutionRecord,
-    GraphNodeRunner, GraphRunRequest,
+    GraphAdmission, GraphAdmissionGate, GraphDispatchRepository, GraphEnvLocation,
+    GraphEnvResolver, GraphExecutionRecord, GraphNodeRunner, GraphRunRequest,
 };
 use crate::scope::{RunContext, in_context};
 
@@ -28,12 +30,14 @@ pub struct GraphResources {
     environment_waiters: EnvironmentWaiters,
     environments: Arc<Mutex<HashMap<EnvId, Arc<RwLock<()>>>>>,
     releases: watch::Sender<u64>,
+    writers: Arc<GraphWriterPool>,
 }
 
 impl GraphResources {
     /// Captures host-owned budgets and an additional graph concurrency ceiling.
     /// Existing worker capacity and execution policy remain independent
-    /// ceilings.
+    /// ceilings. Writers share a pool of `capacity` slots and get no build
+    /// job cap until [`Self::with_writers`] sizes the pool.
     pub fn new(capacity: NonZeroUsize, budgets: HashMap<String, ProviderCallBudget>) -> Self {
         Self {
             background_readers: Arc::default(),
@@ -43,7 +47,27 @@ impl GraphResources {
             environment_waiters: Arc::default(),
             environments: Arc::default(),
             releases: watch::channel(0).0,
+            writers: Arc::new(GraphWriterPool::new(capacity, None)),
         }
+    }
+
+    /// Lets at most `limit` writer nodes, which hold
+    /// [`GraphWorkspaceAccess::ExclusiveWrite`], run at once across every
+    /// executor sharing these resources, whatever their Env. Each admitted
+    /// writer's run carries a build job cap of `cores / limit`, at least one.
+    /// Readers never take a slot.
+    #[must_use]
+    pub fn with_writers(mut self, limit: NonZeroUsize, cores: NonZeroUsize) -> Self {
+        self.writers = Arc::new(GraphWriterPool::new(limit, Some(cores)));
+
+        self
+    }
+
+    /// Resizes the shared writer pool. Running writers keep their slots, so
+    /// a smaller pool admits no writer until enough of them settle; a larger
+    /// one wakes the first driver queued for a slot.
+    pub fn set_writer_limit(&self, limit: NonZeroUsize) {
+        self.writers.set_limit(limit);
     }
 
     /// Captures graph-local budgets while sharing the application's Env gates
@@ -58,6 +82,7 @@ impl GraphResources {
             environment_waiters: Arc::clone(&self.environment_waiters),
             environments: Arc::clone(&self.environments),
             releases: self.releases.clone(),
+            writers: Arc::clone(&self.writers),
         }
     }
 
@@ -123,13 +148,34 @@ pub struct GraphExecutor {
     capacity_wake: Arc<Notify>,
     environment_wake: Arc<Notify>,
     repository: Arc<dyn GraphDispatchRepository>,
+    /// Why each node the latest scans left unclaimed waits for a shared
+    /// resource, by node. Code that holds both locks takes this one before
+    /// `writer_refused`, here and in [`WriterGate`].
+    resource_waits: ResourceWaits,
     resources: Arc<GraphResources>,
     runner: Arc<dyn GraphNodeRunner>,
     unsettled: UnsettledExecutions,
     wave_limit: Option<NonZeroUsize>,
+    /// Nodes the writer pool refused during the current scan.
+    writer_refused: RefusedWriters,
 }
 
 impl GraphExecutor {
+    /// Lists, by node, why the nodes this executor's scans last left
+    /// unclaimed wait for a shared resource, such as
+    /// [`GraphBlockedReason::WriterCapacity`] with the writers that hold a
+    /// slot. A node is listed only when its claim in the latest scan got as
+    /// far as asking for the resource, so it could otherwise run; a scan
+    /// that does not reach it, or claims it, drops it from the list.
+    pub fn resource_waits(&self) -> Vec<(String, GraphBlockedReason)> {
+        self.resource_waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(node_id, reason)| (node_id.clone(), reason.clone()))
+            .collect()
+    }
+
     /// Lists the executions this executor admitted and has not finished
     /// settling. Settlement stores the graph response, or records the failure,
     /// only after the run itself is terminal, so an unsettled execution may
@@ -174,10 +220,12 @@ impl GraphExecutor {
             capacity_wake: Arc::default(),
             environment_wake: Arc::default(),
             repository,
+            resource_waits: Arc::default(),
             resources,
             runner,
             unsettled: Arc::default(),
             wave_limit: None,
+            writer_refused: Arc::default(),
         }
     }
 
@@ -193,10 +241,21 @@ impl GraphExecutor {
 
     /// Dispatches ready branches concurrently, then reevaluates joins. Returns
     /// only newly admitted receipts, never an inferred graph-complete status.
-    /// Nodes with exhausted shared budgets, or whose Env `environments`
-    /// cannot offer yet, remain unclaimed for a later call. Each wave
+    /// Nodes with exhausted shared budgets, writers that find the shared
+    /// writer pool full, and nodes whose Env `environments` cannot offer yet
+    /// remain unclaimed for a later call. Each wave
     /// reloads the graph that `revision` addresses, so nodes an expansion
     /// appended dispatch in the same call.
+    ///
+    /// A writer takes a pool slot inside its durable claim, through
+    /// [`GraphDispatchRepository::claim_gated`], so only a node that can run
+    /// holds one. Executors that the pool refused wait in arrival order: a
+    /// later one is refused while an earlier one still waits. A call keeps
+    /// its executor's place only when it returns `Ok` after a wave that
+    /// reached every node, admitted none, and was refused a slot, so the
+    /// host's next call follows the pool's wakeup; every other return, and a
+    /// wave that awaits admitted turns, leaves the queue. A host that stops
+    /// calling while it holds a place calls [`Self::leave_writer_queue`].
     ///
     /// # Errors
     /// Rejects stale graphs, unsupported profiles, unknown budgets,
@@ -215,6 +274,9 @@ impl GraphExecutor {
     ) -> Result<Vec<GraphExecutionRecord>, OneShotError> {
         let mut receipts = Vec::new();
         loop {
+            // Any exit below, including an error, gives up this executor's
+            // queue place unless the wave ends waiting only for a slot.
+            let place = WriterQueuePlace::new(self);
             // Reload every wave: an expansion appended since the last one
             // adds nodes, and `revision` keeps addressing the current one.
             let graph = self.repository.graph(graph_id, revision).await?;
@@ -222,17 +284,21 @@ impl GraphExecutor {
             let mut work = GraphWave(JoinSet::new());
             let initial_receipt_count = receipts.len();
             let mut reusable_capacity = None;
+            let mut cut_short = false;
+            self.refused_writers().clear();
             for node in &graph.nodes {
                 if self
                     .wave_limit
                     .is_some_and(|limit| receipts.len() - initial_receipt_count >= limit.get())
                 {
+                    cut_short = true;
                     break;
                 }
                 let Some(capacity) = reusable_capacity
                     .take()
                     .or_else(|| self.resources.try_capacity(&self.capacity_wake))
                 else {
+                    cut_short = true;
                     break;
                 };
                 let Ok(lease) = self.try_environment(node) else {
@@ -251,6 +317,7 @@ impl GraphExecutor {
                         claimed: false,
                         environment: lease,
                         releases: self.resources.releases.clone(),
+                        writer: None,
                     },
                 );
                 let context = RunContext::current();
@@ -262,10 +329,19 @@ impl GraphExecutor {
                     Ok(GraphNodeAdmission::Unclaimed(mut lease)) => {
                         reusable_capacity = lease.capacity.take();
                     }
-                    Err(_) => break,
+                    Err(_) => {
+                        cut_short = true;
+                        break;
+                    }
                 }
             }
             drop(reusable_capacity);
+            let refused = self.forget_unrefused_waits();
+            let admitted = receipts.len() > initial_receipt_count;
+            // The executor scans again on its own only after a wave that
+            // admitted nothing, saw every node, and was refused a slot; any
+            // other wave leaves the queue before awaiting admitted turns.
+            let place = (refused && !admitted && !cut_short).then_some(place);
             let mut failure = None;
             while let Some(result) = work.0.join_next().await {
                 let result = result
@@ -278,18 +354,53 @@ impl GraphExecutor {
             if let Some(error) = failure {
                 return Err(error);
             }
-            if receipts.len() == initial_receipt_count {
+            if !admitted {
+                if let Some(place) = place {
+                    place.keep();
+                }
+
                 return Ok(receipts);
             }
         }
     }
 
-    /// Waits for a permit return after this executor encountered full capacity.
+    fn refused_writers(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+        self.writer_refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Drops the writer waits of nodes the pool did not refuse in this scan,
+    /// such as nodes a scan cut short never reached, and returns whether it
+    /// refused any.
+    fn forget_unrefused_waits(&self) -> bool {
+        let mut waits = self
+            .resource_waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let refused = self.refused_writers();
+        waits.retain(|node_id, _| refused.contains(node_id));
+
+        !refused.is_empty()
+    }
+
+    /// Waits for a permit return after this executor found full capacity, or
+    /// for its turn at a writer slot after the pool refused it: a returned
+    /// slot or a larger pool wakes only the first executor in the pool's
+    /// queue, and that one taking a slot wakes the next while slots remain.
     /// The wakeup survives a release racing the host's wait. Only contending
     /// executors are notified, including releases from unclaimed checks;
     /// idle scans do not broadcast wakeups to one another.
     pub async fn capacity_released(&self) {
         self.capacity_wake.notified().await;
+    }
+
+    /// Gives up this executor's place in the writer pool's queue. A host that
+    /// stops calling [`Self::run_ready`] while one of its writers waits calls
+    /// this, so the pool serves the executors behind it; a later refusal
+    /// queues it again at the back.
+    pub fn leave_writer_queue(&self) {
+        self.resources.writers.withdraw(&self.capacity_wake);
     }
 
     /// Waits for an Env release after this executor encountered a conflicting
@@ -345,6 +456,45 @@ impl GraphExecutor {
         Ok(Some(lease))
     }
 
+    /// Returns the writer gate an `ExclusiveWrite` node's claim asks; other
+    /// nodes take no writer slot.
+    fn writer_gate(&self, node: &GraphNode) -> Option<Arc<WriterGate>> {
+        (node.execution.workspace_access == GraphWorkspaceAccess::ExclusiveWrite).then(|| {
+            Arc::new(WriterGate {
+                lease: Mutex::new(None),
+                node_id: node.id.clone(),
+                pool: Arc::clone(&self.resources.writers),
+                refused: Arc::clone(&self.writer_refused),
+                waits: Arc::clone(&self.resource_waits),
+                wake: Arc::clone(&self.capacity_wake),
+            })
+        })
+    }
+
+    /// Claims `node` of graph revision `graph` at `location` under a fresh
+    /// execution ID, asking `writer_gate` inside the claim for a writer.
+    async fn claim(
+        repository: &dyn GraphDispatchRepository,
+        (graph_id, revision, node_id): (&str, NonZeroU64, &str),
+        location: &GraphEnvLocation,
+        writer_gate: Option<&Arc<WriterGate>>,
+    ) -> Result<GraphAdmission, OneShotError> {
+        let execution_id = uuid::Uuid::new_v4().to_string();
+        match writer_gate {
+            Some(gate) => {
+                let gate: Arc<dyn GraphAdmissionGate> = gate.clone();
+                repository
+                    .claim_gated(graph_id, revision, node_id, &execution_id, location, gate)
+                    .await
+            }
+            None => {
+                repository
+                    .claim(graph_id, revision, node_id, &execution_id, location)
+                    .await
+            }
+        }
+    }
+
     /// Captures owned admission inputs before spawning. The same task owns
     /// commit, execution and settlement, independently of driver cancellation.
     fn admit_and_run(
@@ -369,6 +519,7 @@ impl GraphExecutor {
             .as_ref()
             .and_then(|id| self.resources.budgets.get(id))
             .cloned();
+        let writer_gate = self.writer_gate(&node);
         let repository = self.repository.clone();
         let runner = self.runner.clone();
         let unsettled = self.unsettled.clone();
@@ -396,19 +547,19 @@ impl GraphExecutor {
 
                 return Ok(());
             };
-            let admission = repository
-                .claim(
-                    &graph_id,
-                    revision,
-                    &node.id,
-                    &uuid::Uuid::new_v4().to_string(),
-                    &location,
-                )
-                .await;
+            let admission = Self::claim(
+                repository.as_ref(),
+                (&graph_id, revision, &node.id),
+                &location,
+                writer_gate.as_ref(),
+            )
+            .await;
             let dispatch = match admission {
                 Ok(GraphAdmission::Claimed(dispatch)) => *dispatch,
                 unclaimed => {
                     drop(provider_call_budget);
+                    // Dropping the gate returns any slot a failed claim took.
+                    drop(writer_gate);
                     // A failed claim fails the pass; nothing was admitted.
                     unclaimed?;
                     let _ = admitted.send(GraphNodeAdmission::Unclaimed(resource_lease));
@@ -416,6 +567,11 @@ impl GraphExecutor {
                     return Ok(());
                 }
             };
+            resource_lease.writer = writer_gate.and_then(|gate| gate.take_lease());
+            let build_jobs = resource_lease
+                .writer
+                .as_ref()
+                .and_then(|writer| writer.build_jobs);
             resource_lease.claimed = true;
             let record = dispatch.record.clone();
             let _unsettled = UnsettledExecution::track(unsettled, record.execution.clone());
@@ -428,6 +584,7 @@ impl GraphExecutor {
             let result = match prepared {
                 Ok(()) => {
                     let request = GraphRunRequest {
+                        build_jobs,
                         dispatch: dispatch.clone(),
                         location,
                         permission_mode,
@@ -538,17 +695,19 @@ impl Drop for UnsettledExecution {
     }
 }
 
-/// One task retains both guards from before admission through settlement.
+/// One task retains every guard from before admission through settlement.
 struct GraphNodeLease {
     capacity: Option<GraphCapacityLease>,
     claimed: bool,
     environment: Option<EnvironmentLease>,
     releases: watch::Sender<u64>,
+    writer: Option<GraphWriterLease>,
 }
 
 impl Drop for GraphNodeLease {
     fn drop(&mut self) {
         drop(self.environment.take());
+        drop(self.writer.take());
         drop(self.capacity.take());
         if self.claimed {
             self.releases
@@ -574,6 +733,215 @@ impl Drop for GraphCapacityLease {
         for waiter in waiters.drain(..).filter_map(|waiter| waiter.upgrade()) {
             waiter.notify_one();
         }
+    }
+}
+
+/// Writer slots shared by every executor of one host, counted under the same
+/// lock as the queue of refused executors, so no release is lost between a
+/// refusal and its registration.
+struct GraphWriterPool {
+    cores: Option<NonZeroUsize>,
+    state: Mutex<GraphWriterPoolState>,
+}
+
+struct GraphWriterPoolState {
+    limit: NonZeroUsize,
+    running: usize,
+    /// Refused executors' wakes in arrival order; only the first may take a
+    /// slot while any of them lives.
+    waiters: VecDeque<Weak<Notify>>,
+}
+
+impl GraphWriterPool {
+    fn new(limit: NonZeroUsize, cores: Option<NonZeroUsize>) -> Self {
+        Self {
+            cores,
+            state: Mutex::new(GraphWriterPoolState {
+                limit,
+                running: 0,
+                waiters: VecDeque::new(),
+            }),
+        }
+    }
+
+    /// Takes a slot for the executor of `wake` when one is free and no
+    /// earlier waiter is queued, leaving the queue if it was first. Otherwise
+    /// queues it, once, and returns the pool's use.
+    fn try_acquire(
+        self: &Arc<Self>,
+        wake: &Arc<Notify>,
+    ) -> Result<GraphWriterLease, GraphBlockedReason> {
+        let mut state = self.lock();
+        state.waiters.retain(|waiter| waiter.strong_count() > 0);
+        let waiter = Arc::downgrade(wake);
+        let is_first = state
+            .waiters
+            .front()
+            .is_none_or(|first| first.ptr_eq(&waiter));
+        if state.running < state.limit.get() && is_first {
+            state.running += 1;
+            state.waiters.pop_front();
+            let build_jobs = self.cores.map(|cores| {
+                NonZeroUsize::new(cores.get() / state.limit).unwrap_or(NonZeroUsize::MIN)
+            });
+            Self::wake_first(&state);
+
+            return Ok(GraphWriterLease {
+                build_jobs,
+                pool: Arc::clone(self),
+            });
+        }
+        if !state
+            .waiters
+            .iter()
+            .any(|existing| existing.ptr_eq(&waiter))
+        {
+            state.waiters.push_back(waiter);
+        }
+
+        Err(GraphBlockedReason::WriterCapacity {
+            limit: state.limit.get(),
+            running: state.running,
+        })
+    }
+
+    fn set_limit(&self, limit: NonZeroUsize) {
+        let mut state = self.lock();
+        state.limit = limit;
+        Self::wake_first(&state);
+    }
+
+    fn release(&self) {
+        let mut state = self.lock();
+        state.running = state.running.saturating_sub(1);
+        Self::wake_first(&state);
+    }
+
+    /// Removes the executor of `wake` from the queue, waking the next one.
+    fn withdraw(&self, wake: &Arc<Notify>) {
+        let mut state = self.lock();
+        let waiter = Arc::downgrade(wake);
+        state
+            .waiters
+            .retain(|existing| existing.strong_count() > 0 && !existing.ptr_eq(&waiter));
+        Self::wake_first(&state);
+    }
+
+    /// Wakes the first live waiter while a slot is free; only it can take
+    /// the slot, and taking it wakes the next.
+    fn wake_first(state: &GraphWriterPoolState) {
+        if state.running >= state.limit.get() {
+            return;
+        }
+        if let Some(first) = state.waiters.iter().find_map(Weak::upgrade) {
+            first.notify_one();
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, GraphWriterPoolState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Asks the writer pool for a slot inside one writer's durable claim, and
+/// records why the node waits when the pool refuses.
+struct WriterGate {
+    lease: Mutex<Option<GraphWriterLease>>,
+    node_id: String,
+    pool: Arc<GraphWriterPool>,
+    refused: RefusedWriters,
+    waits: ResourceWaits,
+    wake: Arc<Notify>,
+}
+
+impl WriterGate {
+    /// Takes the slot the claim took, if the gate admitted it.
+    fn take_lease(&self) -> Option<GraphWriterLease> {
+        self.lease
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
+impl GraphAdmissionGate for WriterGate {
+    fn admit(&self) -> bool {
+        let acquired = self.pool.try_acquire(&self.wake);
+        let mut waits = self
+            .waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match acquired {
+            Ok(lease) => {
+                waits.remove(&self.node_id);
+                *self
+                    .lease
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(lease);
+
+                true
+            }
+            Err(wait) => {
+                waits.insert(self.node_id.clone(), wait);
+                self.refused
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(self.node_id.clone());
+
+                false
+            }
+        }
+    }
+}
+
+/// Why each pending node of one executor waits for a shared resource.
+type ResourceWaits = Arc<Mutex<BTreeMap<String, GraphBlockedReason>>>;
+
+/// Nodes the writer pool refused during an executor's current scan.
+type RefusedWriters = Arc<Mutex<BTreeSet<String>>>;
+
+/// An executor's place in the writer pool's queue during one wave, which it
+/// gives up when dropped unless [`Self::keep`] marks that the executor will
+/// scan again on its own once a slot frees.
+struct WriterQueuePlace<'a> {
+    executor: &'a GraphExecutor,
+    kept: bool,
+}
+
+impl<'a> WriterQueuePlace<'a> {
+    fn new(executor: &'a GraphExecutor) -> Self {
+        Self {
+            executor,
+            kept: false,
+        }
+    }
+
+    /// Keeps the place for the host's next scan.
+    fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for WriterQueuePlace<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.executor.leave_writer_queue();
+        }
+    }
+}
+
+/// One writer slot, returned to its pool on drop, with the build job cap its
+/// node's run receives.
+struct GraphWriterLease {
+    build_jobs: Option<NonZeroUsize>,
+    pool: Arc<GraphWriterPool>,
+}
+
+impl Drop for GraphWriterLease {
+    fn drop(&mut self) {
+        self.pool.release();
     }
 }
 
@@ -697,3 +1065,7 @@ impl EnvironmentContention {
 #[cfg(test)]
 #[path = "executor_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "executor_writer_test.rs"]
+mod writer_tests;

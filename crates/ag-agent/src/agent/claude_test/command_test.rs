@@ -61,6 +61,7 @@ fn transcript_replay_is_independent_of_claude_native_resume() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &request_kind,
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         };
 
         // Act
@@ -114,6 +115,7 @@ fn test_claude_fast_mode_sets_workspace_setting() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::Fast,
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");
@@ -158,6 +160,7 @@ fn test_claude_command_sets_anthropic_model_to_claude_opus_55() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");
@@ -204,6 +207,7 @@ fn test_claude_command_passes_effort_flag_for_each_reasoning_level() {
                 reasoning_level,
                 request_kind: &session_start_request_kind(),
                 speed_mode: ag_contracts::SpeedMode::default(),
+                tool_environment: &ag_contracts::ToolEnvironment::default(),
             },
         )
         .expect("command should build");
@@ -260,6 +264,7 @@ fn test_claude_command_adds_attachment_access_directories() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");
@@ -300,6 +305,7 @@ fn test_claude_prompt_stdin_payload_includes_repo_root_path_instructions() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
         ProtocolSchemaInstructionMode::TransportSchema,
         "Claude",
@@ -337,6 +343,7 @@ fn test_claude_one_shot_command_enforces_json_schema() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &utility_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");
@@ -356,6 +363,7 @@ fn test_claude_one_shot_command_enforces_json_schema() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &utility_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
         ProtocolSchemaInstructionMode::TransportSchema,
         "Claude",
@@ -403,6 +411,7 @@ fn test_claude_start_command_includes_json_schema() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
     .expect("command should build");
@@ -422,6 +431,7 @@ fn test_claude_start_command_includes_json_schema() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
         ProtocolSchemaInstructionMode::TransportSchema,
         "Claude",

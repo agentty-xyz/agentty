@@ -140,6 +140,7 @@ fn test_services(
                 crate::test_support::mock_app_server(),
             ),
             available_agent_kinds: crate::domain::agent::AgentKind::ALL.to_vec(),
+            build_host: crate::test_support::test_build_host(),
             clipboard_image_client_override: None,
             fs_client: Arc::new(create_passthrough_mock_fs_client()),
             git_client,

@@ -48,6 +48,7 @@ fn request(folder: PathBuf) -> AppServerTurnRequest {
         request_kind: ag_contracts::AgentRequestKind::SessionStart,
         session_id: "session-1".to_string(),
         speed_mode: SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
 
@@ -80,6 +81,9 @@ fn runtime_rejects_changed_launch_settings_and_new_attachment_roots() {
     changed_permission.permission_mode = PermissionMode::ReadOnly;
     let mut changed_reasoning = request.clone();
     changed_reasoning.reasoning_level = ReasoningLevel::Low;
+    let mut changed_tool_environment = request.clone();
+    changed_tool_environment.tool_environment =
+        ag_contracts::ToolEnvironment::with_build_jobs(std::num::NonZeroUsize::MIN, |_| None);
     let mut added_attachment = request;
     added_attachment.prompt.attachments = vec![TurnPromptAttachment {
         placeholder: "[Image #1]".to_string(),
@@ -90,6 +94,7 @@ fn runtime_rejects_changed_launch_settings_and_new_attachment_roots() {
     assert!(!state.matches_request(&changed_model));
     assert!(!state.matches_request(&changed_permission));
     assert!(!state.matches_request(&changed_reasoning));
+    assert!(!state.matches_request(&changed_tool_environment));
     assert!(!state.matches_request(&added_attachment));
 }
 

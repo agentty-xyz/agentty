@@ -152,6 +152,7 @@ impl AgentChannel for AppServerAgentChannel {
                 reasoning_level: req.reasoning_level,
                 session_id,
                 speed_mode: req.speed_mode,
+                tool_environment: req.tool_environment,
             };
             let protocol_profile = request.request_kind.protocol_profile();
             let repair_request = request.clone();
@@ -312,6 +313,7 @@ async fn parse_or_repair_app_server_response(
                 reasoning_level: repair_request.reasoning_level,
                 session_id: repair_request.session_id,
                 speed_mode: repair_request.speed_mode,
+                tool_environment: repair_request.tool_environment,
             };
             let (repair_stream_tx, mut repair_stream_rx) = mpsc::unbounded_channel();
             let repair_bridge = {

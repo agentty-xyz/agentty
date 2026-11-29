@@ -67,6 +67,14 @@ pub(super) struct GraphDriverSession {
 /// Locates every node in its session's worktree, the only Env a graph can
 /// name today. Session setup provisions that worktree and session cleanup
 /// removes it, so preparing a node changes nothing.
+///
+/// It creates no worktree, so it applies no disk space floor. A future
+/// resolver that creates a worktree per node is to decide in `locate`, before
+/// offering a new one, with `DiskSpaceFloor::admit` over
+/// `FsClient::available_space` of the worktree volume and the largest
+/// measured sibling; its refusal would leave the node unclaimed, and its
+/// `GraphBlockedReason::DiskSpace` would reach graph progress through
+/// [`GraphDriverReport`] as writer waits do.
 pub(super) struct SessionWorktreeEnvs {
     env: EnvId,
     folder: PathBuf,
@@ -172,14 +180,18 @@ impl GraphNodeRunner for SessionStatusGraphRunner {
 }
 
 /// What one live driver adds to its graph's persisted progress: the
-/// executions it still settles and the nodes whose shared budget it has
-/// spent. Graph progress projects from it, and remote clients compare it.
+/// executions it still settles, the nodes whose shared budget it has spent,
+/// and the nodes it left waiting for a shared resource. Graph progress
+/// projects from it, and remote clients compare it.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct GraphDriverReport {
     /// Nodes whose shared provider-call budget has no calls left, with that
     /// budget, in definition order.
     exhausted_nodes: Vec<(String, String)>,
     graph_id: String,
+    /// Nodes the driver's last scans left unclaimed for a shared resource,
+    /// such as the writer pool, with why, by node.
+    resource_waits: Vec<(String, GraphBlockedReason)>,
     /// Executions that ended but whose settlement is not stored yet.
     unsettled_executions: Vec<GraphExecutionRef>,
 }
@@ -208,6 +220,7 @@ impl GraphDriverReport {
         Some(Self {
             exhausted_nodes,
             graph_id: graph_id.to_string(),
+            resource_waits: driver.executor.resource_waits(),
             unsettled_executions: driver.executor.unsettled_executions(),
         })
     }
@@ -219,6 +232,14 @@ impl GraphDriverReport {
             .iter()
             .find(|(exhausted_node_id, _)| exhausted_node_id == node_id)
             .map(|(_, budget)| budget.as_str())
+    }
+
+    /// Returns why `node_id` waits for a shared resource, when it does.
+    fn resource_wait(&self, node_id: &str) -> Option<&GraphBlockedReason> {
+        self.resource_waits
+            .iter()
+            .find(|(waiting_node_id, _)| waiting_node_id == node_id)
+            .map(|(_, reason)| reason)
     }
 }
 
@@ -343,8 +364,12 @@ impl App {
     }
 
     /// Projects persisted graph progress with the live driver's state: nodes
-    /// it is still settling stay running, pending nodes report spent budgets,
-    /// and a graph without a live driver is paused.
+    /// it is still settling stay running, pending nodes report spent budgets
+    /// and the shared resource they wait for, and a graph without a live
+    /// driver is paused. The store asks for a writer slot only once every
+    /// dependency, Env, and existing-execution check passed, so a resource
+    /// wait is projected only onto a pending node that waits for no
+    /// dependency.
     ///
     /// A run turns terminal before its settlement stores the graph response,
     /// so the persisted projection alone reads a settling node as failed. Only
@@ -382,6 +407,15 @@ impl App {
                     node.blocked
                         .push(GraphBlockedReason::BudgetExhausted(id.to_string()));
                 }
+                let waits_for_dependency = node
+                    .blocked
+                    .iter()
+                    .any(|reason| matches!(reason, GraphBlockedReason::Dependency { .. }));
+                if let Some(wait) = driver.resource_wait(&node.node_id)
+                    && !waits_for_dependency
+                {
+                    node.blocked.push(wait.clone());
+                }
             } else {
                 node.blocked.push(GraphBlockedReason::ResumeRequired);
             }
@@ -393,11 +427,15 @@ impl App {
             if driver.is_none() {
                 progress.status = ExecutionGraphStatus::Paused;
             } else if progress.nodes.iter().all(|node| {
+                // A writer slot frees on its own, as dispatch capacity does.
                 node.status != GraphNodeStatus::Pending
-                    || node
-                        .blocked
-                        .iter()
-                        .any(|reason| !matches!(reason, GraphBlockedReason::AwaitingDispatch))
+                    || node.blocked.iter().any(|reason| {
+                        !matches!(
+                            reason,
+                            GraphBlockedReason::AwaitingDispatch
+                                | GraphBlockedReason::WriterCapacity { .. }
+                        )
+                    })
             }) && !progress.nodes.iter().any(|node| {
                 matches!(
                     node.status,
@@ -945,6 +983,9 @@ impl AppServices {
             return;
         }
         let activity = GraphDriverActivity(running);
+        // However the driver stops, even aborted or panicking, it waits for
+        // no writer slot, so the next queued session takes the one it held.
+        let queue_place = GraphDriverQueuePlace(Arc::clone(&executor));
         let services = self.clone();
         self.track_cleanup_task(spawn::spawn_detached(async move {
             services
@@ -952,6 +993,7 @@ impl AppServices {
                     services.graph_session_permission(graph.session_id.as_str())
                 })
                 .await;
+            drop(queue_place);
             // The stopped driver no longer holds the session's automatic
             // review; the update lets the reducer start a deferred one.
             drop(activity);
@@ -986,6 +1028,9 @@ impl AppServices {
             }
             let current_permission = load_permission().await;
             let Some(permission) = current_permission else {
+                // A parked driver scans again only after outside input, so it
+                // holds no place in the writer queue meanwhile.
+                executor.leave_writer_queue();
                 tokio::select! {
                     () = cancellation.cancelled() => break,
                     changed = wake.changed() => if changed.is_err() { break; },
@@ -1323,6 +1368,16 @@ struct GraphDriverActivity(Arc<AtomicBool>);
 impl Drop for GraphDriverActivity {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Gives up the driver's executor's place in the writer queue when the
+/// driver task ends, including when it is aborted or panics.
+struct GraphDriverQueuePlace(Arc<GraphExecutor>);
+
+impl Drop for GraphDriverQueuePlace {
+    fn drop(&mut self) {
+        self.0.leave_writer_queue();
     }
 }
 

@@ -99,6 +99,8 @@ impl AgentBackend for ClaudeBackend {
         if let Some(limit) = execution_policy.max_concurrent_subagents {
             command.env("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", limit.to_string());
         }
+        // Claude Code runs its `Bash` tool with its own environment.
+        request.apply_tool_environment(&mut command);
 
         Ok(command)
     }

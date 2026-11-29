@@ -88,6 +88,19 @@ failed summary as `TurnEvent::Notice`, which the host saves as a transcript noti
 before the turn's answer and leaves out of provider replay; a compaction with nothing to
 cover reports none.
 
+## Tool Environment
+
+`TurnRequest::tool_environment` carries variables the host chooses for the turn's tool
+commands, such as a graph writer's
+[build job caps](@/docs/agents/backends.md#build-job-caps); one-shot requests carry
+none. External adapters set them on the provider process, whose tool commands inherit
+it, and Codex also through `shell_environment_policy.set`. In-process `ag-harness` turns
+grant them to `bash` with `BashConfig::with_reserved_environment`, in place of host
+values of the same names. Up to eight such values sit beside the 64 host grants without
+counting against them, so a writer turn grants the same host variables as a chat turn; a
+value the harness rejects, such as one past the environment size bound, is skipped as a
+host value would be.
+
 ## Streamed Output
 
 `TurnEvent::Output` carries the model output an in-process `ag-harness` session turn

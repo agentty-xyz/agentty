@@ -195,6 +195,7 @@ async fn test_status_transition_from_services_updates_handle_and_persistence() {
                 crate::test_support::mock_app_server(),
             ),
             available_agent_kinds: AgentKind::ALL.to_vec(),
+            build_host: crate::test_support::test_build_host(),
             clipboard_image_client_override: None,
             fs_client: Arc::new(fs::MockFsClient::new()),
             git_client: Arc::new(MockGitClient::new()),

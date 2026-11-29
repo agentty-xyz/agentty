@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
-    AgentDefinitionPrompt, AgentRequestKind, OneShotError, SandboxEscapes, TurnContinuation,
-    TurnRequest,
+    AgentDefinitionPrompt, AgentRequestKind, OneShotError, SandboxEscapes, ToolEnvironment,
+    TurnContinuation, TurnRequest,
 };
 use ag_session::{
     GraphExecutionRef, GraphPostProcessing, GraphWorkspaceAccess, SessionDocumentAuthor,
@@ -40,6 +40,9 @@ pub(super) struct GraphTaskCommand {
     pub(super) operation_id: String,
     pub(super) request: GraphRunRequest,
     pub(super) resources: Arc<ag_worker::GraphResources>,
+    /// Build job caps a writer's tool commands receive, resolved against
+    /// the user's environment; empty for readers.
+    pub(super) tool_environment: ToolEnvironment,
 }
 
 impl GraphTaskCommand {
@@ -223,7 +226,7 @@ async fn execute(
     let (prepared, effects_prompt) = tokio::select! {
         biased;
         () = task.cancellation.cancelled() => return Err(stopped()),
-        prepared = prepare(context, &task.request, &author) => prepared?,
+        prepared = prepare(context, task, &author) => prepared?,
     };
     let permission_mode = prepared.permission_mode;
     let client = task
@@ -455,16 +458,18 @@ async fn warn_unreadable_document(context: &SessionWorkerContext, graph_id: &str
 }
 
 /// Builds the node's turn request, whose prompt carries the session
-/// document as `author` reads it, and the same prompt without the document
-/// for host effects.
+/// document as `author` reads it and whose tool commands get the task's
+/// build job caps, and the same prompt without the document for host
+/// effects.
 ///
 /// A document that cannot be read fails no node: the node runs without the
 /// document section, and session chat says so once per graph.
 async fn prepare(
     context: &SessionWorkerContext,
-    request: &GraphRunRequest,
+    task: &GraphTaskCommand,
     author: &SessionDocumentAuthor,
 ) -> Result<(TurnRequest, TurnPrompt), SessionError> {
+    let request = &task.request;
     drop(context.branch_operation_lock.lock().await);
     let env = isolation::validate_session_worktree(
         context.fs_client.as_ref(),
@@ -531,6 +536,7 @@ async fn prepare(
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,
         task_milestone: platform_sync::load_task_milestone(&context.db, &context.session_id).await,
+        tool_environment: task.tool_environment.clone(),
     };
 
     Ok((turn, effects_prompt))

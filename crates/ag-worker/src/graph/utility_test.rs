@@ -45,6 +45,7 @@ async fn malformed_dispatches_are_rejected_before_utility_submission() {
         // Act
         let result = runner
             .run(GraphRunRequest {
+                build_jobs: None,
                 dispatch,
                 location: workspace(),
                 permission_mode: PermissionMode::ReadOnly,
@@ -112,6 +113,7 @@ async fn fresh_utility_nodes_send_request_images_after_their_data() {
     // Act
     let result = runner
         .run(GraphRunRequest {
+            build_jobs: None,
             dispatch,
             location: workspace(),
             permission_mode: PermissionMode::ReadOnly,

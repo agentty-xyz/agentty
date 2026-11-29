@@ -51,6 +51,14 @@ pub(crate) const MAX_OUTSIDE_SANDBOX_REASON_CHARS: usize = 1000;
 /// excluded commands.
 const MAX_PATH_GRANTS: usize = 64;
 
+/// Most values one configuration grants through
+/// [`BashConfig::with_environment`], and passes to excluded commands.
+const MAX_ENVIRONMENT_VALUES: usize = 64;
+
+/// Most values one configuration grants through
+/// [`BashConfig::with_reserved_environment`].
+const MAX_RESERVED_ENVIRONMENT_VALUES: usize = 8;
+
 /// Shell syntax that keeps a command from leaving the sandbox: operators,
 /// quotes, escapes, expansions, globs, history, and comments, whose meaning
 /// the harness would have to reproduce to show the exact arguments.
@@ -80,6 +88,9 @@ pub struct BashConfig {
     /// Resolved identities of the host caches, which preparation requires
     /// each command's resolution to match.
     pub(crate) host_cache_pins: HostCachePins,
+    /// Names of the [`Self::environment`] values
+    /// [`Self::with_reserved_environment`] granted.
+    pub(crate) reserved_environment: BTreeSet<String>,
     pub(crate) snapshot: BashPolicySnapshot,
 }
 
@@ -228,6 +239,7 @@ impl BashConfig {
             excluded_environment: BTreeMap::new(),
             executor,
             host_cache_pins: HostCachePins::default(),
+            reserved_environment: BTreeSet::new(),
             snapshot: BashPolicySnapshot {
                 bash,
                 capabilities: BTreeSet::new(),
@@ -742,12 +754,46 @@ impl BashConfig {
     /// Rejects empty, duplicate, NUL-containing, or invalid variable names,
     /// and `TMPDIR` once [`Self::with_temporary_directory`] set it.
     pub fn with_environment(mut self, name: String, value: String) -> Result<Self, BashError> {
+        let granted = self.environment.len() - self.reserved_environment.len();
         if (name == TEMPORARY_DIRECTORY_VARIABLE && self.snapshot.temporary_directory.is_some())
+            || granted >= MAX_ENVIRONMENT_VALUES
             || !valid_variable(&self.environment, &name, &value)
         {
             return Err(BashError::InvalidPolicy);
         }
         self.environment.insert(name, value);
+        self.snapshot.environment_names = self.environment.keys().cloned().collect();
+
+        Ok(self)
+    }
+
+    /// Grants one of at most eight environment values the host reserves for
+    /// every command, such as limits on parallel build jobs, in place of a
+    /// value [`Self::with_environment`] granted under the same name. Like
+    /// those values they reach commands, the policy revision identifies them,
+    /// and they share the size bounds, but they do not count against the 64
+    /// values, so granting them never displaces another granted value: a
+    /// configuration keeps every name it granted before.
+    ///
+    /// # Errors
+    /// Rejects empty, reserved twice, NUL-containing, or invalid variable
+    /// names, `TMPDIR`, and a ninth reserved value.
+    pub fn with_reserved_environment(
+        mut self,
+        name: String,
+        value: String,
+    ) -> Result<Self, BashError> {
+        let mut others = self.environment.clone();
+        others.remove(&name);
+        if name == TEMPORARY_DIRECTORY_VARIABLE
+            || self.reserved_environment.len() >= MAX_RESERVED_ENVIRONMENT_VALUES
+            || self.reserved_environment.contains(&name)
+            || !valid_variable(&others, &name, &value)
+        {
+            return Err(BashError::InvalidPolicy);
+        }
+        self.environment.insert(name.clone(), value);
+        self.reserved_environment.insert(name);
         self.snapshot.environment_names = self.environment.keys().cloned().collect();
 
         Ok(self)
@@ -770,7 +816,10 @@ impl BashConfig {
         name: String,
         value: String,
     ) -> Result<Self, BashError> {
-        if name == "PATH" || !valid_variable(&self.excluded_environment, &name, &value) {
+        if name == "PATH"
+            || self.excluded_environment.len() >= MAX_ENVIRONMENT_VALUES
+            || !valid_variable(&self.excluded_environment, &name, &value)
+        {
             return Err(BashError::InvalidPolicy);
         }
         self.excluded_environment.insert(name, value);
@@ -931,6 +980,7 @@ impl PartialEq for BashConfig {
         self.enforcement == other.enforcement
             && self.environment == other.environment
             && self.excluded_environment == other.excluded_environment
+            && self.reserved_environment == other.reserved_environment
             && self.snapshot == other.snapshot
     }
 }
@@ -1213,7 +1263,6 @@ fn valid_variable(environment: &BTreeMap<String, String>, name: &str, value: &st
         && !name.contains(['=', '\0'])
         && !value.contains('\0')
         && name.len() <= 256
-        && environment.len() < 64
         && environment
             .iter()
             .map(|(key, value)| key.len() + value.len())

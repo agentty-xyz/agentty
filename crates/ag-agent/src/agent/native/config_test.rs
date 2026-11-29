@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use ag_contracts::{
     CommandScope, HostCacheSharing, PermissionMode, ReasoningLevel, SessionCommandRequest,
-    TurnNotice,
+    ToolEnvironment, TurnNotice,
 };
 use ag_harness::bash::BashConfig;
 use ag_harness::catalog::ModelId;
@@ -1081,6 +1081,105 @@ fn bash_environment_prioritizes_tool_variables_in_large_environments() {
     assert_eq!(granted.len(), 102);
 }
 
+#[test]
+/// Grants a writer turn exactly the host variables a chat turn gets, with
+/// its build job caps in place of host values of their names, even when the
+/// host environment exceeds the harness grant limit.
+fn writer_and_chat_turns_grant_the_same_host_variables() {
+    // Arrange
+    let mut environment = (0..100)
+        .map(|index| (format!("AAA_{index:03}"), "value".to_string()))
+        .collect::<BTreeMap<_, _>>();
+    environment.insert("CARGO_BUILD_JOBS".to_string(), "64".to_string());
+    environment.insert("PATH".to_string(), "/usr/bin".to_string());
+    let sandbox = CommandSandbox::new(
+        Path::new("/data-root"),
+        PathBuf::from("/data-root/session-1/tmp"),
+        &environment,
+    );
+    let tool_environment = ToolEnvironment::with_build_jobs(
+        std::num::NonZeroUsize::new(4).expect("job cap"),
+        |name| environment.get(name).cloned(),
+    );
+    let policy = |tool_environment: &ToolEnvironment| {
+        RunOptions::new(
+            ProtocolRequestProfile::SessionTurn,
+            PermissionMode::AutoEdit,
+            &environment,
+            tool_environment,
+            &sandbox,
+            false,
+        )
+        .expect("options")
+        .bash
+        .expect("bash")
+    };
+
+    // Act
+    let chat = policy(&ToolEnvironment::default());
+    let writer = policy(&tool_environment);
+
+    // Assert
+    let chat_with_caps = tool_environment.iter().fold(chat, |config, (name, value)| {
+        config
+            .with_reserved_environment(name.to_string(), value.to_string())
+            .expect("reserved grant")
+    });
+    assert_eq!(writer, chat_with_caps);
+    assert_eq!(tool_environment.get("CARGO_BUILD_JOBS"), Some("4"));
+}
+
+#[test]
+/// Skips a build job cap the harness rejects, as it skips host variables,
+/// so a writer turn whose `MAKEFLAGS` would overflow the shared
+/// environment bound still runs, with its other caps.
+fn writer_turns_skip_a_cap_past_the_environment_bound() {
+    // Arrange
+    let environment = BTreeMap::from([
+        (
+            "MAKEFLAGS".to_string(),
+            format!("{} -j16", "-k ".repeat(30_000)),
+        ),
+        ("PATH".to_string(), "/usr/bin".to_string()),
+    ]);
+    let sandbox = CommandSandbox::new(
+        Path::new("/data-root"),
+        PathBuf::from("/data-root/session-1/tmp"),
+        &environment,
+    );
+    let tool_environment = ToolEnvironment::with_build_jobs(
+        std::num::NonZeroUsize::new(4).expect("job cap"),
+        |name| environment.get(name).cloned(),
+    );
+    let policy = |tool_environment: &ToolEnvironment| {
+        RunOptions::new(
+            ProtocolRequestProfile::SessionTurn,
+            PermissionMode::AutoEdit,
+            &environment,
+            tool_environment,
+            &sandbox,
+            false,
+        )
+        .map(|options| options.bash.expect("bash"))
+    };
+
+    // Act
+    let chat = policy(&ToolEnvironment::default()).expect("chat turn runs");
+    let writer = policy(&tool_environment);
+
+    // Assert
+    let chat_with_counts = tool_environment
+        .iter()
+        .filter(|(name, _)| *name != "MAKEFLAGS")
+        .fold(chat, |config, (name, value)| {
+            config
+                .with_reserved_environment(name.to_string(), value.to_string())
+                .expect("reserved grant")
+        });
+    assert!(tool_environment.get("MAKEFLAGS").is_some());
+    assert_eq!(writer, Ok(chat_with_counts));
+}
+
 #[tokio::test]
 /// Gives each session one stable temporary directory beside its harness
 /// database, and rejects invalid session ids.
@@ -1115,6 +1214,7 @@ async fn session_sandbox_keeps_one_temporary_directory_per_session() {
             ProtocolRequestProfile::SessionTurn,
             PermissionMode::AutoEdit,
             &environment,
+            &ToolEnvironment::default(),
             &sandbox,
             false,
         )
@@ -1495,6 +1595,7 @@ fn bash_policies_replace_host_temporary_and_cache_directories() {
             ProtocolRequestProfile::SessionTurn,
             PermissionMode::AutoEdit,
             environment,
+            &ToolEnvironment::default(),
             &sandbox,
             false,
         )
@@ -1528,6 +1629,7 @@ fn run_options_tolerate_oversized_environments() {
         ProtocolRequestProfile::SessionTurn,
         PermissionMode::AutoEdit,
         &environment,
+        &ToolEnvironment::default(),
         &sandbox,
         false,
     );
@@ -1535,6 +1637,7 @@ fn run_options_tolerate_oversized_environments() {
         ProtocolRequestProfile::SessionTurn,
         PermissionMode::AutoEdit,
         &environment,
+        &ToolEnvironment::default(),
         &sandbox,
         true,
     );
@@ -1542,6 +1645,7 @@ fn run_options_tolerate_oversized_environments() {
         ProtocolRequestProfile::SessionTurn,
         PermissionMode::ReadOnly,
         &environment,
+        &ToolEnvironment::default(),
         &sandbox,
         true,
     );
