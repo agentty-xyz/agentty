@@ -2,10 +2,16 @@
 
 use ag_session::{AgentSelectionMetadata, test_support as model_fixture};
 
-use super::super::load_default_review_agent_setting;
-use super::support::{new_settings_manager, test_services};
-use crate::domain::agent::{AgentKind, AgentModel, AgentSelection, ReasoningLevel, SpeedMode};
+use super::super::{SettingsManager, load_default_review_agent_setting};
+use super::support::{
+    new_settings_manager, test_services, test_services_with_available_agent_kinds,
+};
+use crate::app::AppServices;
+use crate::domain::agent::{
+    AgentKind, AgentModel, AgentSelection, HarnessModelStatus, ReasoningLevel, SpeedMode,
+};
 use crate::domain::setting::SettingName;
+use crate::presentation::setting::SettingsOperation;
 
 #[test]
 fn settings_rows_show_default_review_model_value() {
@@ -89,4 +95,67 @@ async fn load_default_review_agent_setting_uses_inactive_project_baseline() {
     );
     assert_eq!(reasoning_level, ReasoningLevel::default());
     assert_eq!(speed_mode, SpeedMode::default());
+}
+
+/// Loads the active project's settings from `services`.
+async fn load_settings_manager(services: &AppServices, project_id: i64) -> SettingsManager {
+    SettingsManager::from_repositories(
+        services.db().clone(),
+        services.available_agent_kinds(),
+        services.harness_model_options(),
+        project_id,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn review_default_uses_a_saved_harness_model_while_it_is_ready() {
+    // Arrange
+    let (mut services, project_id) =
+        test_services_with_available_agent_kinds(vec![AgentKind::Codex]).await;
+    crate::test_support::set_test_harness_models(&mut services, Some(AgentModel::Qwen38Flash));
+    let qwen_flash = AgentSelection::new(AgentKind::Harness, AgentModel::Qwen38Flash);
+    let ready = crate::test_support::ready_harness_model(AgentModel::Qwen38Flash);
+    let mut unready = ready.clone();
+    unready.status = HarnessModelStatus::ApiKeyRequired("qwen");
+    let mut manager = load_settings_manager(&services, project_id).await;
+
+    // Act
+    let offered = manager.view().harness_models;
+    manager
+        .apply_operation(SettingsOperation::DefaultReviewSelection {
+            reasoning_level: ReasoningLevel::High,
+            selection: qwen_flash,
+            speed_mode: SpeedMode::Normal,
+        })
+        .await;
+    let reloaded = load_settings_manager(&services, project_id).await.view();
+    let background = load_default_review_agent_setting(&services, project_id).await;
+    manager.replace_harness_models(vec![unready.clone()]).await;
+    let unready_view = manager.view();
+    services.replace_harness_model_options(vec![unready]);
+    let background_unready = load_default_review_agent_setting(&services, project_id).await;
+    manager.replace_harness_models(vec![ready]).await;
+    let ready_again_view = manager.view();
+
+    // Assert
+    assert_eq!(
+        offered,
+        [crate::test_support::ready_harness_model(
+            AgentModel::Qwen38Flash
+        )]
+    );
+    assert_eq!(reloaded.default_review_selection, qwen_flash);
+    assert_eq!(
+        background,
+        (qwen_flash, ReasoningLevel::High, SpeedMode::Normal)
+    );
+    // While the saved model is not ready, review falls back to the Smart
+    // default as if unset, and uses the saved model again once it is.
+    assert_eq!(
+        unready_view.default_review_selection.kind(),
+        AgentKind::Codex
+    );
+    assert_eq!(background_unready.0.kind(), AgentKind::Codex);
+    assert_eq!(ready_again_view.default_review_selection, qwen_flash);
 }

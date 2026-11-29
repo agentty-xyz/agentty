@@ -383,7 +383,7 @@ async fn apply_app_events_harness_models_updates_app_services_outside_prompts() 
     assert_eq!(
         app.settings
             .view()
-            .fast_harness_models
+            .harness_models
             .iter()
             .map(|option| option.model)
             .collect::<Vec<_>>(),

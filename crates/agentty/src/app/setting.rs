@@ -92,7 +92,8 @@ pub(crate) async fn load_default_fast_agent_setting(
 /// active UI project, so generation keeps the model, reasoning, and speed
 /// configured for the session's project. Unconfigured projects use the same
 /// provider-aware baseline as normal project loading, independent of the
-/// active project's defaults.
+/// active project's defaults. A Review default naming a Harness model applies
+/// while this launch lists that model as ready.
 pub(crate) async fn load_default_review_agent_setting(
     services: &AppServices,
     project_id: i64,
@@ -106,16 +107,14 @@ pub(crate) async fn load_default_review_agent_setting(
         &available_agent_kinds,
     )
     .await;
-    let default_review_agent = load_model_selection_setting(
+    let default_review_agent = load_default_review_selection(
         services.db(),
-        Some(project_id),
-        SettingName::DefaultReviewAgent,
-        SettingName::DefaultReviewModel,
+        project_id,
         default_smart_agent,
         &available_agent_kinds,
+        &services.harness_models().ready_models(),
     )
-    .await
-    .unwrap_or(default_smart_agent);
+    .await;
     let defaults = load_model_role_defaults(
         services.db(),
         project_id,
@@ -386,7 +385,8 @@ pub struct SettingsManager {
     /// New projects start with this enabled until the user disables it.
     auto_address_review_comments: bool,
     available_agent_kinds: Vec<AgentKind>,
-    /// Harness models this launch lists; ready ones are Fast-model choices.
+    /// Harness models this launch lists; ready ones are Fast- and
+    /// Review-model choices.
     harness_models: Vec<HarnessModelOption>,
     /// Which dependency caches the active project's sandboxed harness
     /// sessions use; per session until the user enables sharing.
@@ -405,8 +405,9 @@ pub struct SettingsManager {
 
 impl SettingsManager {
     /// Loads persisted settings using only the repositories and available
-    /// provider capability required by this feature. A Fast default naming a
-    /// Harness model applies while `harness_models` lists it as ready.
+    /// provider capability required by this feature. A Fast or Review default
+    /// naming a Harness model applies while `harness_models` lists it as
+    /// ready.
     pub async fn from_repositories(
         repositories: AppRepositories,
         available_agent_kinds: Vec<AgentKind>,
@@ -429,16 +430,14 @@ impl SettingsManager {
             &harness_models,
         )
         .await;
-        let default_review_agent = load_model_selection_setting(
+        let default_review_agent = load_default_review_selection(
             &repositories,
-            Some(project_id),
-            SettingName::DefaultReviewAgent,
-            SettingName::DefaultReviewModel,
+            project_id,
             default_smart_agent,
             &available_agent_kinds,
+            &ready_harness_models(&harness_models),
         )
-        .await
-        .unwrap_or(default_smart_agent);
+        .await;
         let default_smart = load_model_role_defaults(
             &repositories,
             project_id,
@@ -525,12 +524,12 @@ impl SettingsManager {
     }
 
     /// Replaces the listed harness models after a background refresh, which
-    /// changes the Fast-model choices, and reloads the Fast default, so a
-    /// saved Harness model shows once it becomes ready and stops showing once
-    /// it is not.
+    /// changes the Fast- and Review-model choices, and reloads both defaults,
+    /// so a saved Harness model shows once it becomes ready and stops showing
+    /// once it is not.
     pub(crate) async fn replace_harness_models(&mut self, harness_models: Vec<HarnessModelOption>) {
         self.harness_models = harness_models;
-        let selection = Self::load_default_fast_selection(
+        let fast_selection = Self::load_default_fast_selection(
             &self.repositories,
             self.project_id,
             self.default_smart_selection,
@@ -539,8 +538,20 @@ impl SettingsManager {
         )
         .await;
         self.default_fast_speed_mode =
-            normalized_speed_mode(selection, self.default_fast_speed_mode);
-        self.default_fast_selection = selection;
+            normalized_speed_mode(fast_selection, self.default_fast_speed_mode);
+        self.default_fast_selection = fast_selection;
+
+        let review_selection = load_default_review_selection(
+            &self.repositories,
+            self.project_id,
+            self.default_smart_selection,
+            &self.available_agent_kinds,
+            &ready_harness_models(&self.harness_models),
+        )
+        .await;
+        self.default_review_speed_mode =
+            normalized_speed_mode(review_selection, self.default_review_speed_mode);
+        self.default_review_selection = review_selection;
     }
 
     /// Returns whether completed turns automatically address focused-review
@@ -557,7 +568,7 @@ impl SettingsManager {
                 .into_iter()
                 .map(ModelSelectorOption::selection)
                 .collect(),
-            fast_harness_models: self
+            harness_models: self
                 .harness_models
                 .iter()
                 .filter(|option| option.is_ready())
@@ -671,7 +682,7 @@ impl SettingsManager {
         harness_models: &[HarnessModelOption],
     ) -> AgentSelection {
         if let Some(selection) = load_harness_fast_selection(repositories, Some(project_id)).await
-            && is_ready_harness_model(harness_models, selection.model())
+            && ready_harness_models(harness_models).contains(&selection.model())
         {
             return selection;
         }
@@ -993,11 +1004,52 @@ pub(crate) async fn load_project_bool_setting_from_repositories(
         .unwrap_or(default_value)
 }
 
-/// Returns whether `harness_models` lists `model` as ready to run.
-fn is_ready_harness_model(harness_models: &[HarnessModelOption], model: AgentModel) -> bool {
+/// Returns the models `harness_models` lists as ready to run.
+fn ready_harness_models(harness_models: &[HarnessModelOption]) -> Vec<AgentModel> {
     harness_models
         .iter()
-        .any(|option| option.is_ready() && option.model == model)
+        .filter(|option| option.is_ready())
+        .map(|option| option.model)
+        .collect()
+}
+
+/// Loads the Review default: a Harness model while `ready_harness_models`
+/// lists it, otherwise the persisted CLI selection or `default_smart_agent`.
+/// A saved Harness model that is not ready falls back to
+/// `default_smart_agent` as if unset, so review never moves to a CLI the
+/// user did not pick.
+async fn load_default_review_selection(
+    repositories: &AppRepositories,
+    project_id: i64,
+    default_smart_agent: AgentSelection,
+    available_agent_kinds: &[AgentKind],
+    ready_harness_models: &[AgentModel],
+) -> AgentSelection {
+    if let Some(selection) = load_harness_role_selection(
+        repositories,
+        Some(project_id),
+        SettingName::DefaultReviewAgent,
+        SettingName::DefaultReviewModel,
+    )
+    .await
+    {
+        if ready_harness_models.contains(&selection.model()) {
+            return selection;
+        }
+
+        return default_smart_agent;
+    }
+
+    load_model_selection_setting(
+        repositories,
+        Some(project_id),
+        SettingName::DefaultReviewAgent,
+        SettingName::DefaultReviewModel,
+        default_smart_agent,
+        available_agent_kinds,
+    )
+    .await
+    .unwrap_or(default_smart_agent)
 }
 
 /// Returns all selectable model options in settings display order for the
@@ -1119,20 +1171,32 @@ async fn load_harness_fast_selection(
     repositories: &AppRepositories,
     project_id: Option<i64>,
 ) -> Option<AgentSelection> {
-    let project_id = project_id?;
-    if load_agent_setting(
+    load_harness_role_selection(
         repositories,
-        Some(project_id),
+        project_id,
         SettingName::DefaultFastAgent,
+        SettingName::DefaultFastModel,
     )
-    .await?
+    .await
+}
+
+/// Loads one project role default when its agent and model settings name a
+/// Harness model, or `None` for any other default or a project without one.
+async fn load_harness_role_selection(
+    repositories: &AppRepositories,
+    project_id: Option<i64>,
+    agent_setting_name: SettingName,
+    model_setting_name: SettingName,
+) -> Option<AgentSelection> {
+    let project_id = project_id?;
+    if load_agent_setting(repositories, Some(project_id), agent_setting_name).await?
         != AgentKind::Harness
     {
         return None;
     }
     let model = repositories
         .settings()
-        .get_project_setting(project_id, SettingName::DefaultFastModel)
+        .get_project_setting(project_id, model_setting_name)
         .await
         .ok()
         .flatten()?;

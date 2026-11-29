@@ -550,6 +550,7 @@ impl App {
                 .await,
             parse_persisted_session_agent_model(Some(&row.agent), &row.model),
             &self.services.available_agent_kinds(),
+            &self.services.harness_models().ready_models(),
         );
         let folder = session::session_folder(self.services.base_path(), session_id.as_str());
         let source = SessionDiffTaskSource::Worktree {
@@ -860,6 +861,7 @@ impl App {
             review::normalize_review_agent(self.review_agent()),
             session.agent,
             &self.services.available_agent_kinds(),
+            &self.services.harness_models().ready_models(),
         );
         let (folder, source) = self.session_diff_task_target(session);
 

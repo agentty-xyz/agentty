@@ -32,10 +32,10 @@ pub(crate) struct SettingsView {
     /// Free disk space below which the host creates no further graph
     /// worktree.
     pub(crate) disk_space_floor: DiskSpaceFloor,
-    /// Ready harness models the Fast model may use.
-    pub(crate) fast_harness_models: Vec<HarnessModelOption>,
     /// Graph writer nodes that run at once across every session.
     pub(crate) graph_writer_limit: GraphWriterLimit,
+    /// Ready harness models the Fast and Review models may use.
+    pub(crate) harness_models: Vec<HarnessModelOption>,
     /// Which dependency caches the active project's sandboxed harness
     /// sessions use.
     pub(crate) host_caches: HostCacheSharing,
@@ -1116,28 +1116,12 @@ fn selector_options_for_row(view: &SettingsView, row: SettingRow) -> Vec<Setting
 
             options
         }
-        SettingRow::DefaultFastModel => {
+        SettingRow::DefaultFastModel | SettingRow::DefaultReviewModel => {
             let mut options = model_selector_options(view);
-            options.extend(view.fast_harness_models.iter().map(|option| {
-                let selection = AgentSelection::new(AgentKind::Harness, option.model);
-                let mut label = format!(
-                    "{} · {}",
-                    display_model_selector_value(selection),
-                    option.cost.label()
-                );
-                if option.trains_on_prompts {
-                    label.push_str(" · trains on prompts");
-                }
-
-                SettingSelectorOption {
-                    label,
-                    value: SettingSelectorValue::ModelSelection(selection),
-                }
-            }));
+            options.extend(harness_model_selector_options(view));
 
             options
         }
-        SettingRow::DefaultReviewModel => model_selector_options(view),
         SettingRow::DefaultResponseStyle => ResponseStyle::ALL
             .iter()
             .copied()
@@ -1199,6 +1183,29 @@ fn model_selector_options(view: &SettingsView) -> Vec<SettingSelectorOption> {
             value: SettingSelectorValue::ModelSelection(selection),
         })
         .collect()
+}
+
+/// Returns one option per ready harness model, labeled with its price class
+/// and whether the provider trains on prompts.
+fn harness_model_selector_options(
+    view: &SettingsView,
+) -> impl Iterator<Item = SettingSelectorOption> + '_ {
+    view.harness_models.iter().map(|option| {
+        let selection = AgentSelection::new(AgentKind::Harness, option.model);
+        let mut label = format!(
+            "{} · {}",
+            display_model_selector_value(selection),
+            option.cost.label()
+        );
+        if option.trains_on_prompts {
+            label.push_str(" · trains on prompts");
+        }
+
+        SettingSelectorOption {
+            label,
+            value: SettingSelectorValue::ModelSelection(selection),
+        }
+    })
 }
 
 fn reasoning_selector_option_labels() -> Vec<String> {

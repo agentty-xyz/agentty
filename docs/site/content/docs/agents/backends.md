@@ -506,7 +506,9 @@ every ready harness model with its price class, such as `harness/qwen3.8-flash Â
 to run commit messages and titles for every session type, and to summarize long harness
 sessions when it has structured output, which this Qwen example lacks. Agentty never
 picks a harness model for this itself; while the chosen model is not ready, the Fast
-default falls back as if unset.
+default falls back as if unset. **Settings â†’ Default Review Model** lists the same ready
+harness models to run focused reviews; while the chosen one is not ready, reviews use
+the Default Smart Model.
 
 ### Choosing a Model
 

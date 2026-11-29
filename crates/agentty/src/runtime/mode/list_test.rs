@@ -91,7 +91,7 @@ impl SettingsFixture {
             default_smart_selection: selection,
             default_smart_speed_mode: SpeedMode::Normal,
             disk_space_floor: crate::domain::graph_resource::DiskSpaceFloor::default(),
-            fast_harness_models: Vec::new(),
+            harness_models: Vec::new(),
             graph_writer_limit: crate::domain::graph_resource::GraphWriterLimit::default(),
             include_coauthored_by_agentty: false,
             launch_configuration: launch_configuration.unwrap_or_default().to_string(),

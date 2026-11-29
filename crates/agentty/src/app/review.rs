@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::task;
 use crate::app::session_state::SessionState;
 use crate::app::setting;
-use crate::domain::agent::{AgentKind, AgentSelection, ReasoningLevel, SpeedMode};
+use crate::domain::agent::{AgentKind, AgentModel, AgentSelection, ReasoningLevel, SpeedMode};
 use crate::domain::review::FocusedReviewStatus;
 use crate::domain::session::{Session, SessionId, Status};
 use crate::domain::transient_message::{
@@ -598,15 +598,20 @@ pub(crate) async fn start_review_assist(
 }
 
 /// Returns the review agent for one session: the configured review agent when
-/// its CLI is installed, otherwise the session's own selection, so a Harness
-/// session in a launch without CLIs never reviews through a missing CLI.
+/// its CLI is installed or it names a Harness model in
+/// `ready_harness_models`, otherwise the session's own selection, so a
+/// Harness session in a launch without CLIs never reviews through a missing
+/// CLI.
 pub(crate) fn session_review_agent(
     review_agent: ReviewAgent,
     session_agent: AgentSelection,
     available_agent_kinds: &[AgentKind],
+    ready_harness_models: &[AgentModel],
 ) -> ReviewAgent {
     let (review_selection, reasoning_level, speed_mode) = review_agent;
-    if available_agent_kinds.contains(&review_selection.kind()) {
+    let is_ready_harness_review = review_selection.kind() == AgentKind::Harness
+        && ready_harness_models.contains(&review_selection.model());
+    if available_agent_kinds.contains(&review_selection.kind()) || is_ready_harness_review {
         return review_agent;
     }
 
