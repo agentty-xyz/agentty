@@ -7,6 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{
     cancel_confirmation_mode, handle, settings_input_for_key, settings_overlay_action_for_key,
+    sync_all_sessions_confirmation_mode,
 };
 use crate::app::test_support::{MockSyncMainRunner, SyncMainOutcome, SyncSessionStartError};
 use crate::app::{App, AppEvent, ProjectSyncPhase, Tab};
@@ -1233,6 +1234,117 @@ async fn test_handle_cancel_key_ignores_non_review_session() {
     // Assert
     assert!(matches!(event_result, EventResult::Continue));
     assert!(matches!(app.mode, AppMode::List));
+}
+
+#[test]
+fn sync_all_confirmation_counts_the_syncable_sessions() {
+    // Arrange
+    let message = |count| match sync_all_sessions_confirmation_mode(count) {
+        Some(AppMode::Confirmation {
+            confirmation_intent: ConfirmationIntent::SyncAllSessions,
+            confirmation_message,
+            confirmation_title,
+            restore_view: None,
+            session_id: None,
+            selected_confirmation_index: DEFAULT_OPTION_INDEX,
+        }) if confirmation_title == "Confirm Sync" => Some(confirmation_message),
+        _ => None,
+    };
+
+    // Act
+    let messages = [0, 1, 3].map(message);
+
+    // Assert
+    assert_eq!(
+        messages,
+        [
+            None,
+            Some("Sync 1 session with its base branch?".to_string()),
+            Some("Sync 3 sessions with their base branches?".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn sync_all_key_asks_only_when_a_session_admits_sync() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    app.create_session()
+        .await
+        .expect("failed to create session");
+    app.tabs.set(Tab::Sessions);
+    let sync_all = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE);
+
+    // Act
+    handle(&mut app, sync_all)
+        .await
+        .expect("failed to handle key");
+    let draft_mode = std::mem::replace(&mut app.mode, AppMode::List);
+    app.sessions.sessions_mut()[0].status = Status::Review;
+    handle(&mut app, sync_all)
+        .await
+        .expect("failed to handle key");
+
+    // Assert
+    assert!(matches!(draft_mode, AppMode::List));
+    assert!(matches!(
+        app.mode,
+        AppMode::Confirmation {
+            confirmation_intent: ConfirmationIntent::SyncAllSessions,
+            ref confirmation_message,
+            ..
+        } if confirmation_message == "Sync 1 session with its base branch?"
+    ));
+}
+
+#[tokio::test]
+async fn sync_all_key_is_ignored_outside_the_sessions_tab() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    app.create_session()
+        .await
+        .expect("failed to create session");
+    app.sessions.sessions_mut()[0].status = Status::Review;
+    app.tabs.set(Tab::Projects);
+
+    // Act
+    handle(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+    )
+    .await
+    .expect("failed to handle key");
+
+    // Assert
+    assert!(matches!(app.mode, AppMode::List));
+}
+
+#[tokio::test]
+async fn session_list_help_offers_sync_all_with_a_syncable_session() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    app.create_session()
+        .await
+        .expect("failed to create session");
+    app.sessions.sessions_mut()[0].status = Status::InProgress;
+    app.tabs.set(Tab::Sessions);
+
+    // Act
+    handle(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE),
+    )
+    .await
+    .expect("failed to handle key");
+
+    // Assert
+    assert!(matches!(
+        app.mode,
+        AppMode::Help {
+            context: HelpContext::List { ref keybindings },
+            ..
+        } if keybindings.iter().any(|action| action.key == "r")
+    ));
 }
 
 #[tokio::test]

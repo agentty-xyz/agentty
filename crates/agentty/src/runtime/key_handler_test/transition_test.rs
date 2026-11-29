@@ -400,6 +400,27 @@ async fn test_handle_confirmation_decision_confirm_quits_when_no_session_context
 }
 
 #[tokio::test]
+async fn confirming_sync_all_returns_to_the_list() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app_with_mock_tmux_client().await;
+    app.mode = AppMode::Confirmation {
+        confirmation_intent: ConfirmationIntent::SyncAllSessions,
+        confirmation_message: "Sync 1 session with its base branch?".to_string(),
+        confirmation_title: "Confirm Sync".to_string(),
+        restore_view: None,
+        session_id: None,
+        selected_confirmation_index: 0,
+    };
+
+    // Act
+    let event_result = handle_confirmation_decision(&mut app, ConfirmationDecision::Confirm).await;
+
+    // Assert
+    assert!(matches!(event_result, Ok(EventResult::Continue)));
+    assert!(matches!(app.mode, AppMode::List));
+}
+
+#[tokio::test]
 async fn test_handle_confirmation_decision_reject_and_cancel_return_to_list() {
     for decision in [ConfirmationDecision::Reject, ConfirmationDecision::Cancel] {
         // Arrange

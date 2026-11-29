@@ -767,6 +767,12 @@ async fn handle_confirmation_confirm(app: &mut App) -> io::Result<EventResult> {
             confirmation_session_id,
             restore_view,
         )),
+        ConfirmationIntent::SyncAllSessions => {
+            app.mode = AppMode::List;
+            app.rebase_syncable_sessions().await;
+
+            Ok(EventResult::Continue)
+        }
         ConfirmationIntent::WatchPublishedReviewRequest => {
             app.answer_review_watch_before_publish(true).await;
 

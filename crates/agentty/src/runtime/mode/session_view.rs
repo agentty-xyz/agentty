@@ -578,7 +578,8 @@ async fn handle_workflow_view_key(
             return Some(false);
         }
         KeyCode::Char('r') if view_session_snapshot.can_rebase_session() => {
-            rebase_view_session(app, &view_context.session_id).await;
+            app.rebase_session_reporting_rejection(&view_context.session_id)
+                .await;
         }
         KeyCode::Char('c')
             if key.modifiers.contains(event::KeyModifiers::CONTROL)
@@ -1088,14 +1089,6 @@ fn show_diff_for_view_session(app: &mut App, view_context: &ViewContext) -> bool
     }
 
     app.start_diff_view_load(&view_context.session_id, None, DiffSidebarFocus::Files)
-}
-
-/// Starts session sync and reports a rejected rebase in the transcript.
-async fn rebase_view_session(app: &mut App, session_id: &str) {
-    if let Err(error) = app.rebase_session(session_id).await {
-        app.append_output_for_session(session_id, &TranscriptNotice::RebaseError.format(error))
-            .await;
-    }
 }
 
 #[cfg(test)]

@@ -1,9 +1,7 @@
 //! Session-view merge-queue state, merge confirmation, rebase output, and
 //! queued-message resync unit tests.
 
-use super::super::{
-    end_in_progress_turn, open_merge_confirmation, rebase_view_session, view_context,
-};
+use super::super::{end_in_progress_turn, open_merge_confirmation, view_context};
 use super::support::{
     new_test_app_with_session, queued_message, session_fixture, session_replay_text,
 };
@@ -66,13 +64,13 @@ async fn test_open_merge_confirmation_sets_confirmation_mode_with_view_restore_s
 }
 
 #[tokio::test]
-async fn test_rebase_view_session_appends_error_output_without_review_status() {
+async fn test_rebase_session_reporting_rejection_appends_error_output_without_review_status() {
     // Arrange
     let (app, _base_dir, session_id) = new_test_app_with_session().await;
     let mut app = app;
 
     // Act
-    rebase_view_session(&mut app, &session_id).await;
+    app.rebase_session_reporting_rejection(&session_id).await;
 
     // Assert
     app.sessions.sync_from_handles();

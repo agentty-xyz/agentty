@@ -20,6 +20,7 @@ For session states and behavior, see [Workflow](@/docs/usage/workflow.md).
 | `q`                 | Quit after confirmation                              |
 | `a`                 | Check hooks, then open the session creation selector |
 | `s`                 | Sync active project branch                           |
+| `r`                 | Sync all running and review-ready sessions           |
 | `c`                 | Cancel selected session after confirmation           |
 | `Enter`             | Open session, or load more / show less archive rows  |
 | `j` / `k`           | Navigate sessions                                    |

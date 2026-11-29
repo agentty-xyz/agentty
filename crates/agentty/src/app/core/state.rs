@@ -1888,6 +1888,38 @@ impl App {
         Ok(())
     }
 
+    /// Returns the identifiers of the active project's sessions whose status
+    /// admits session sync, in list order.
+    pub(crate) fn syncable_session_ids(&self) -> Vec<SessionId> {
+        self.sessions
+            .sessions()
+            .iter()
+            .filter(|session| session.status.allows_rebase_action())
+            .map(|session| session.id.clone())
+            .collect()
+    }
+
+    /// Starts or queues session sync for every active-project session that
+    /// admits it, reporting each rejected rebase in that session's transcript.
+    pub(crate) async fn rebase_syncable_sessions(&mut self) {
+        for session_id in self.syncable_session_ids() {
+            self.rebase_session_reporting_rejection(session_id.as_str())
+                .await;
+        }
+    }
+
+    /// Starts or queues one session's sync, reporting a rejected rebase in
+    /// that session's transcript instead of returning it.
+    pub(crate) async fn rebase_session_reporting_rejection(&mut self, session_id: &str) {
+        if let Err(error) = self.rebase_session(session_id).await {
+            self.append_output_for_session(
+                session_id,
+                &TranscriptNotice::RebaseError.format(error),
+            )
+            .await;
+        }
+    }
+
     /// Starts the active project's branch sync without changing the active
     /// mode, resolving conflicts with the active project's default model.
     ///

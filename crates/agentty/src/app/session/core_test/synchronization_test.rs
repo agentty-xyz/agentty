@@ -1169,3 +1169,35 @@ async fn test_sync_main_pushes_local_commits_to_remote() {
         [] as [std::string::String; 0]
     );
 }
+
+/// Verifies syncing all sessions starts every syncable session, reports a
+/// rejected admission in that session's transcript, and skips the rest.
+#[tokio::test]
+async fn syncing_all_sessions_starts_each_syncable_session_and_reports_rejections() {
+    // Arrange
+    let directory = tempdir().expect("directory");
+    let db = AppRepositories::in_memory().await.expect("database");
+    let mut app = new_test_app_with_git_and_db(directory.path(), db).await;
+    let review_id = app.create_session().await.expect("review session");
+    let running_id = app.create_session().await.expect("running session");
+    let draft_id = app.create_session().await.expect("draft session");
+    crate::test_support::set_session_status_for_test(&mut app, &review_id, Status::Review);
+    crate::test_support::set_session_status_for_test(&mut app, &running_id, Status::InProgress);
+
+    // Act
+    let syncable_ids = app.syncable_session_ids();
+    app.rebase_syncable_sessions().await;
+
+    // Assert
+    assert_eq!(syncable_ids.len(), 2);
+    assert!(!syncable_ids.iter().any(|id| id.as_str() == draft_id));
+    wait_for_output_contains(&mut app, &review_id, "[Sync] Successfully synced", 200).await;
+    wait_for_output_contains(
+        &mut app,
+        &running_id,
+        "active session worker is unavailable",
+        200,
+    )
+    .await;
+    assert_eq!(session_status_or_done(&app, &draft_id), Status::Draft);
+}
