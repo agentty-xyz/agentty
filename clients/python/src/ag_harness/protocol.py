@@ -2011,6 +2011,18 @@ class RequestInitialize(TypedDict):
     params: NotRequired[InitializeParams]
 
 
+class RequestInitialize(TypedDict):
+    """Reports the protocol version and the server's features. Every other
+    method except `shutdown` fails until the client sent it; a client
+    checks `protocol_version` before relying on any other method.
+    """
+
+    id: NotRequired[RequestId]
+    jsonrpc: JsonRpcVersion
+    method: Literal["initialize"]
+    params: NotRequired[InitializeParams]
+
+
 class RequestSessionCreate(TypedDict):
     """Creates a durable session and opens it on this server."""
 
