@@ -54,9 +54,19 @@ ast-grep rules reject `#[expect(clippy::...)]` and `ast-grep-ignore` comments.
   entry.
 - **SonarQube:** a rule exception in `sonar-project.properties`, with a comment
   explaining why the rule does not apply.
+- **`cargo audit`:** an advisory ID in the `ignore` list of `.cargo/audit.toml`, with
+  its reason in a comment above the entry, because the format has no reason field.
 
 `#[expect(<rustc lint>, reason = "...")]` stays available for rustc lints such as
 `unsafe_code`, where the exception is a reviewed property of one site.
+
+`.cargo/audit.toml` ignores `RUSTSEC-2026-0620`, which affects only the AVX-512 backend
+that `curve25519-dalek` 4 compiles on nightly compilers for x86_64. The workspace builds
+that crate with its serial backend instead: `.cargo/config.toml` and the coverage hooks
+pass `--cfg=curve25519_dalek_backend="serial"`, an `ag-noise` test fails in any build
+without it, and `ag-xtask` tests fail when the ignore and that flag drift apart. No
+`snow` release accepts the fixed 5.1.0 yet. Once `snow` accepts `curve25519-dalek` 5.1.0
+or later, the ignore and the flag go together.
 
 ## Proposing a Rule
 

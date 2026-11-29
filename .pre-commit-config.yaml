@@ -369,7 +369,7 @@ repos:
         description: Generate coverage once from the `test-workspace` selection, write the CI LCOV report, and list every uncovered line and function; anything uncovered fails.
         entry: >-
           bash -eu -o pipefail -c 'rm -f coverage.lcov;
-          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
+          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation --cfg=curve25519_dalek_backend=\"serial\"";
           case "$(uname -s)" in Darwin)
           coverage_rustflags="$coverage_rustflags
           -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_cnts,0x4000
@@ -407,7 +407,7 @@ repos:
           filter_args=(); if [[ -n "${AGENTTY_TEST_FILTER:-}" ]]; then filter_args=(-E "$AGENTTY_TEST_FILTER"); fi;
           check_args=("$report");
           for coverage_path in ${coverage_paths[@]+"${coverage_paths[@]}"}; do check_args+=(--path "$coverage_path"); done;
-          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
+          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation --cfg=curve25519_dalek_backend=\"serial\"";
           case "$(uname -s)" in Darwin)
           coverage_rustflags="$coverage_rustflags
           -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_cnts,0x4000
@@ -437,7 +437,7 @@ repos:
         name: native sandbox coverage
         description: Cover ag-harness source and public contracts with native launcher profiling, and run Agentty's command grants under the real sandbox, on qualified Linux and macOS hosts.
         entry: >-
-          bash -eu -o pipefail -c 'coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
+          bash -eu -o pipefail -c 'coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation --cfg=curve25519_dalek_backend=\"serial\"";
           case "$(uname -s)" in Darwin)
           coverage_rustflags="$coverage_rustflags
           -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_cnts,0x4000
@@ -477,7 +477,7 @@ repos:
         entry: >-
           bash -eu -o pipefail -c 'report=target/coverage-ag-harness-features.lcov; rm -f "$report";
           export CARGO_RESOLVER_FEATURE_UNIFICATION=selected;
-          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
+          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation --cfg=curve25519_dalek_backend=\"serial\"";
           case "$(uname -s)" in Darwin)
           coverage_rustflags="$coverage_rustflags
           -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_cnts,0x4000

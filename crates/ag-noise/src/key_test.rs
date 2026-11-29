@@ -60,6 +60,25 @@ fn generated_keypairs_differ_and_restore_from_their_parts() {
     assert_eq!(restored, Ok(first));
 }
 
+/// Every crate of a build sees the same `--cfg` flags, so this test passing
+/// means `curve25519-dalek` was compiled with only its serial backend and
+/// cannot select the AVX-512 one that RUSTSEC-2026-0620 describes.
+#[test]
+#[expect(
+    unexpected_cfgs,
+    reason = "`curve25519-dalek` reads this cfg; the workspace sets it in `.cargo/config.toml`"
+)]
+fn curve25519_dalek_builds_with_its_serial_backend() {
+    // Arrange, Act
+    let serial = cfg!(curve25519_dalek_backend = "serial");
+
+    // Assert
+    assert!(
+        serial,
+        "build with `--cfg=curve25519_dalek_backend=\"serial\"`, as `.cargo/config.toml` does"
+    );
+}
+
 #[test]
 fn from_parts_rejects_halves_of_the_wrong_length() {
     // Arrange
