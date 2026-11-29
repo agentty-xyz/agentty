@@ -28,6 +28,16 @@ class ToolFailed(Exception):
     and the model reads the message and may call the tool again.
     """
 
+SCALARS: dict[Any, str] = {
+    str: "string",
+    bool: "boolean",
+    int: "integer",
+    float: "number",
+    None: "null",
+    type(None): "null",
+}
+"""JSON Schema type of each scalar annotation."""
+
 
 class Tool:
     """A function the model may call, with the definition the model sees.
@@ -151,16 +161,9 @@ def schema_for(annotation: Any) -> dict[str, Any]:
     if origin in (NotRequired, Required):
         return schema_for(arguments[0])
     if origin is Annotated:
-        schema = schema_for(arguments[0])
-        notes = [note for note in arguments[1:] if isinstance(note, str)]
-        if notes:
-            schema["description"] = " ".join(notes)
-        return schema
-    scalars: dict[Any, str] = {str: "string", bool: "boolean", int: "integer", float: "number", None: "null"}
-    if annotation is type(None):
-        annotation = None
-    if annotation in scalars:
-        return {"type": scalars[annotation]}
+        return annotated_schema(arguments)
+    if annotation in SCALARS:
+        return {"type": SCALARS[annotation]}
     if origin is Literal:
         return {"enum": list(arguments)}
     if origin in (Union, types.UnionType):
@@ -171,19 +174,34 @@ def schema_for(annotation: Any) -> dict[str, Any]:
         values = schema_for(arguments[1]) if arguments else {}
         return {"type": "object", "additionalProperties": values}
     if is_typeddict(annotation):
-        fields = get_type_hints(annotation, include_extras=True)
-        # Under postponed annotations `__required_keys__` misses the
-        # `Required` and `NotRequired` markers, which the hints keep.
-        required = [
-            field
-            for field, hint in fields.items()
-            if get_origin(hint) is Required
-            or (field in annotation.__required_keys__ and get_origin(hint) is not NotRequired)
-        ]
-        return {
-            "type": "object",
-            "properties": {field: schema_for(hint) for field, hint in fields.items()},
-            "required": required,
-            "additionalProperties": False,
-        }
+        return typeddict_schema(annotation)
     raise TypeError(f"cannot describe {annotation!r} as JSON Schema; pass `parameters` instead")
+
+
+def annotated_schema(arguments: tuple[Any, ...]) -> dict[str, Any]:
+    """Returns the JSON Schema of ``Annotated[*arguments]``, described by its
+    string metadata."""
+    schema = schema_for(arguments[0])
+    notes = [note for note in arguments[1:] if isinstance(note, str)]
+    if notes:
+        schema["description"] = " ".join(notes)
+    return schema
+
+
+def typeddict_schema(annotation: Any) -> dict[str, Any]:
+    """Returns the JSON Schema of the ``TypedDict`` class ``annotation``."""
+    fields = get_type_hints(annotation, include_extras=True)
+    # Under postponed annotations `__required_keys__` misses the
+    # `Required` and `NotRequired` markers, which the hints keep.
+    required = [
+        field
+        for field, hint in fields.items()
+        if get_origin(hint) is Required
+        or (field in annotation.__required_keys__ and get_origin(hint) is not NotRequired)
+    ]
+    return {
+        "type": "object",
+        "properties": {field: schema_for(hint) for field, hint in fields.items()},
+        "required": required,
+        "additionalProperties": False,
+    }

@@ -22,6 +22,12 @@ LINE_LIMIT = 64 * 1024 * 1024
 SERVER_ERROR = -32_000
 """JSON-RPC code of the error answer the client sends when its approver fails."""
 
+APPROVAL_METHOD = "approval/decide"
+"""Method of the server request that asks the client to decide on a tool call."""
+
+TOOL_METHOD = "tool/call"
+"""Method of the server request that asks the client to run one of its tools."""
+
 type Approver = Callable[
     [protocol.ApprovalParams],
     protocol.ApprovalDecision | Awaitable[protocol.ApprovalDecision],
@@ -327,7 +333,7 @@ class Client:
         method = message.get("method") if isinstance(message, dict) else None
         if method == "run/event":
             self._event(message["params"]["event"])
-        elif method in ("approval/decide", "tool/call"):
+        elif method in (APPROVAL_METHOD, TOOL_METHOD):
             self._spawn_answer(message)
         elif isinstance(message, dict) and message.get("id") in self._pending:
             future = self._pending[message["id"]]
@@ -352,7 +358,7 @@ class Client:
 
     def _spawn_answer(self, request: dict[str, Any]) -> None:
         params = request["params"]
-        run = params["request"].get("run") if request["method"] == "approval/decide" else params["call"]["run"]
+        run = params["request"].get("run") if request["method"] == APPROVAL_METHOD else params["call"]["run"]
         task = asyncio.create_task(self._answer(request))
         tasks = self._tasks.setdefault(run, set())
         tasks.add(task)
@@ -362,7 +368,7 @@ class Client:
         params = request["params"]
         reply: dict[str, Any] = {"jsonrpc": "2.0", "id": request["id"]}
         try:
-            if request["method"] == "approval/decide":
+            if request["method"] == APPROVAL_METHOD:
                 reply["result"] = await self._decide(params)
             else:
                 reply["result"] = await self._call_tool(params)
@@ -509,6 +515,7 @@ class Run:
         Raises :class:`RunFailed` when the run failed or was cancelled.
         """
         async for _ in self:
+            # Iterating records the output and the `completed` event.
             pass
         assert self.completed is not None
         if (failure := self.completed.get("error")) is not None:
