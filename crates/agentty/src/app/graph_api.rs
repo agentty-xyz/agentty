@@ -7,11 +7,11 @@ use std::collections::BTreeSet;
 
 use ag_protocol::{GraphProposalOutcome, GraphProposalResponse};
 use ag_session::{
-    ExecutionGraph, GraphNodeContinuation, GraphNodeStatus, GraphProposalState,
-    GraphProposalVersionOutcome, SessionError, SessionGraph, SessionGraphAction,
-    SessionGraphActionKind, SessionGraphActionRequest, SessionGraphEntry, SessionGraphNode,
-    SessionGraphOutput, SessionGraphProposal, SessionGraphProposalPhase, SessionGraphRequirement,
-    SessionGraphSummary, SessionGraphs, SessionGraphsRequest,
+    ExecutionGraph, ExecutionGraphProgress, GraphNodeContinuation, GraphNodeStatus,
+    GraphProposalState, GraphProposalVersionOutcome, SessionError, SessionGraph,
+    SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest, SessionGraphEntry,
+    SessionGraphNode, SessionGraphOutput, SessionGraphProposal, SessionGraphProposalPhase,
+    SessionGraphRequirement, SessionGraphSummary, SessionGraphs, SessionGraphsRequest,
 };
 
 use crate::app::App;
@@ -23,9 +23,9 @@ use crate::app::graph_view::{
 use crate::domain::agent::ReasoningLevel;
 use crate::domain::session::Session;
 use crate::presentation::execution_graph::{
-    FOCUSED_REVIEW_NOTE, GraphActionTarget, PROPOSAL_REPLY_HINT, QUESTION_REPLY_HINT,
-    UNAVAILABLE_STATUS_LABEL, blocked_reason_labels, is_focused_review_graph, node_reasoning_level,
-    outputs_awaiting_acceptance, outputs_take_replies,
+    FOCUSED_REVIEW_NOTE, GraphActionTarget, GraphViewOutput, PROPOSAL_REPLY_HINT,
+    QUESTION_REPLY_HINT, UNAVAILABLE_STATUS_LABEL, blocked_reason_labels, is_focused_review_graph,
+    node_reasoning_level, outputs_awaiting_acceptance, outputs_take_replies,
 };
 use crate::presentation::graph_chat::{
     NodeStatus, edge_label, gate_label, graph_status_label, graph_summary, is_dependency_satisfied,
@@ -269,12 +269,7 @@ impl App {
             ),
             None => None,
         };
-        let target = GraphActionTarget {
-            graph: Some(graph),
-            node: snapshot.selected_node,
-            output,
-            progress,
-        };
+        let target = api_target(graph, snapshot.selected_node, output, progress);
         // An unknown node selects the first one, which the action must not
         // reach instead.
         let names_target_node = node_id.is_none_or(|node_id| {
@@ -333,6 +328,24 @@ fn offered_actions<const COUNT: usize>(
         .collect()
 }
 
+/// The action target of node `node` and `output` of `graph`, as the API
+/// sees it: it never discards worktrees, so the session's end does not
+/// matter.
+fn api_target<'a>(
+    graph: &'a ExecutionGraph,
+    node: usize,
+    output: Option<&'a GraphViewOutput>,
+    progress: Option<&'a ExecutionGraphProgress>,
+) -> GraphActionTarget<'a> {
+    GraphActionTarget {
+        graph: Some(graph),
+        node,
+        output,
+        progress,
+        session_ended: false,
+    }
+}
+
 /// The selected `graph` of `snapshot` with what the inspector shows about
 /// each node; task-conversation nodes run with the session's
 /// `reasoning_level`.
@@ -367,12 +380,7 @@ fn api_graph(
                 .map(|previous| graph.nodes[previous].id.as_str());
 
             SessionGraphNode {
-                actions: node_actions(GraphActionTarget {
-                    graph: Some(graph),
-                    node: index,
-                    output: None,
-                    progress,
-                }),
+                actions: node_actions(api_target(graph, index, None, progress)),
                 awaits_approval,
                 blocked: state.map_or_default(blocked_reason_labels),
                 hint: (live_status == GraphNodeStatus::AwaitingAnswers)
@@ -397,12 +405,8 @@ fn api_graph(
     let is_focused_review = is_focused_review_graph(graph);
     // Which graph actions apply does not depend on the selected node, but
     // the spent budget does, as the terminal's inspector shows it.
-    let (actions, exhausted_budget) = graph_actions(GraphActionTarget {
-        graph: Some(graph),
-        node: snapshot.selected_node,
-        output: None,
-        progress,
-    });
+    let (actions, exhausted_budget) =
+        graph_actions(api_target(graph, snapshot.selected_node, None, progress));
 
     SessionGraph {
         actions,
@@ -421,13 +425,7 @@ fn api_graph(
             .map(|output| SessionGraphOutput {
                 actions: offered_actions([(
                     SessionGraphActionKind::Accept,
-                    GraphActionTarget {
-                        graph: Some(graph),
-                        node: snapshot.selected_node,
-                        output: Some(output),
-                        progress,
-                    }
-                    .can_accept(),
+                    api_target(graph, snapshot.selected_node, Some(output), progress).can_accept(),
                 )]),
                 body: output.body.clone(),
                 display: output.display().to_string(),

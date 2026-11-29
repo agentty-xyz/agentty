@@ -98,6 +98,8 @@ enum GraphKeyAction {
 enum AdmittedAction {
     /// The running node that was asked to stop.
     CancelNode(String),
+    /// The parked node whose worktree went.
+    DiscardWorktree(String),
     Other,
     /// The node whose withdrawal may also have taken its dependents.
     Withdraw(String),
@@ -108,6 +110,9 @@ impl AdmittedAction {
     fn of(action: &GraphViewAction, view: &GraphView) -> Self {
         match (action, view.node()) {
             (GraphViewAction::CancelNode, Some(node)) => Self::CancelNode(node.node_id.clone()),
+            (GraphViewAction::DiscardWorktree { .. }, Some(node)) => {
+                Self::DiscardWorktree(node.node_id.clone())
+            }
             (GraphViewAction::Withdraw, Some(node)) => Self::Withdraw(node.node_id.clone()),
             _ => Self::Other,
         }
@@ -122,6 +127,9 @@ impl AdmittedAction {
                 "Stopping node {node_id}; the rest of the graph keeps running. Refresh to inspect \
                  progress."
             ),
+            Self::DiscardWorktree(node_id) => {
+                format!("Discarding the worktree of node {node_id}; the chat says how it ends.")
+            }
             Self::Other => "Action admitted. Refresh to inspect progress.".into(),
             Self::Withdraw(node_id) => {
                 withdrawal_notice(view.graph(), view.progress.as_ref(), node_id)
@@ -197,6 +205,20 @@ fn resolve_key(view: &mut GraphView, key: KeyEvent) -> GraphKeyAction {
             }
 
             return GraphKeyAction::Submit(GraphViewAction::Withdraw);
+        }
+        KeyCode::Char('d') if view.can_discard_worktree() => {
+            // Work that exists nowhere else asks first.
+            if view
+                .kept_worktree
+                .as_ref()
+                .is_some_and(|kept| kept.holds_commits || kept.holds_uncommitted)
+            {
+                open_editor(view, GraphEditKind::DiscardWorktree);
+
+                return GraphKeyAction::None;
+            }
+
+            return GraphKeyAction::Submit(GraphViewAction::DiscardWorktree { confirmed: false });
         }
         KeyCode::Char('c') if view.can_cancel_node() => {
             open_editor(view, GraphEditKind::CancelNode);

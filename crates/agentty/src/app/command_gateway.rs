@@ -9,8 +9,8 @@ mod command;
 mod review;
 
 pub(crate) use command::{
-    CommandDelivery, CommandInitiator, GraphProposalCommand, RemoteScope, SessionCommand,
-    SessionMutation,
+    CommandDelivery, CommandInitiator, DiscardTaskWorktreeRequest, GraphProposalCommand,
+    RemoteScope, SessionCommand, SessionMutation,
 };
 pub(crate) use review::ReviewRequestCommand;
 

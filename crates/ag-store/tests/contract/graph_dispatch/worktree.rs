@@ -13,7 +13,8 @@ use ag_session::{
     TASK_WORKTREE_LIMIT, TaskWorktreeId,
 };
 use ag_store::{
-    Database, TaskWorktreeOwner, TaskWorktreeReservation, TaskWorktreeRow, TaskWorktreeState,
+    Database, TaskWorktreeOwner, TaskWorktreeReservation, TaskWorktreeRetirement,
+    TaskWorktreeRetirementCheck, TaskWorktreeRow, TaskWorktreeState,
 };
 use ag_worker::{GraphAdmission, GraphAdmissionGate, GraphDispatch};
 
@@ -206,6 +207,187 @@ async fn a_claim_refuses_a_worktree_another_node_owns() -> Result<(), Box<dyn Er
         )]
     );
     assert_eq!(progress.status, ExecutionGraphStatus::Blocked);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn retirement_waits_until_no_execution_works_in_the_worktree() -> Result<(), Box<dyn Error>> {
+    // Arrange: the claim comes first, so retirement finds its execution.
+    let database = database(&[standalone("api"), standalone("ui")]).await?;
+    let api = claimed(claim(&database, "api", true).await?)?;
+    claimed(claim(&database, "ui", true).await?)?;
+    let worktrees = database.task_worktrees();
+
+    // Act
+    let while_running = worktrees
+        .retire_task_worktree(
+            &worktree("api"),
+            &TaskWorktreeRetirementCheck::Unconditional,
+        )
+        .await?;
+    database
+        .graph_dispatch()
+        .fail(&api.record, "stopped")
+        .await?;
+    let settled = worktrees
+        .retire_task_worktree(
+            &worktree("api"),
+            &TaskWorktreeRetirementCheck::Unconditional,
+        )
+        .await?;
+    let again = worktrees
+        .retire_task_worktree(
+            &worktree("api"),
+            &TaskWorktreeRetirementCheck::Unconditional,
+        )
+        .await?;
+    let missing = worktrees
+        .retire_task_worktree(
+            &worktree("docs"),
+            &TaskWorktreeRetirementCheck::Unconditional,
+        )
+        .await?;
+
+    // Assert: work in another worktree never keeps this one.
+    assert_eq!(while_running, TaskWorktreeRetirement::Busy);
+    let TaskWorktreeRetirement::Retired(before) = settled else {
+        return Err("expected a retirement".into());
+    };
+    assert_eq!(before.state, TaskWorktreeState::Creating);
+    assert!(matches!(
+        again,
+        TaskWorktreeRetirement::Retired(row) if row.state == TaskWorktreeState::Removing
+    ));
+    assert_eq!(missing, TaskWorktreeRetirement::Missing);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claim_after_retirement_waits_until_the_worktree_returns() -> Result<(), Box<dyn Error>> {
+    // Arrange: retirement comes first, so the child's claim finds the
+    // worktree being removed.
+    let mut tests = standalone("tests");
+    tests.env_id = EnvId::TaskWorktree(worktree("api"));
+    tests.parent_id = Some("api".into());
+    let database = database(&[standalone("api"), tests]).await?;
+    let owner = claimed(claim(&database, "api", true).await?)?;
+    let worktrees = database.task_worktrees();
+    worktrees
+        .fix_task_worktree_base(&worktree("api"), "base-commit")
+        .await?;
+    worktrees.mark_task_worktree_ready(&worktree("api")).await?;
+    database
+        .graph_dispatch()
+        .fail(&owner.record, "stopped")
+        .await?;
+    let TaskWorktreeRetirement::Retired(before) = worktrees
+        .retire_task_worktree(
+            &worktree("api"),
+            &TaskWorktreeRetirementCheck::Unconditional,
+        )
+        .await?
+    else {
+        return Err("expected a retirement".into());
+    };
+
+    // Act
+    let while_retired = claim(&database, "tests", true).await?;
+    let waiting = blocked(&database, "tests").await?;
+    let reinstated = worktrees.reinstate_task_worktree(&before).await?;
+    let once_back = claim(&database, "tests", true).await?;
+
+    // Assert
+    assert!(matches!(while_retired, GraphAdmission::Blocked));
+    assert_eq!(waiting, [GraphBlockedReason::EnvironmentBusy]);
+    assert!(reinstated);
+    assert!(matches!(once_back, GraphAdmission::Claimed(_)));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_parked_owners_worktree_retires_only_while_its_graph_still_leaves_it_unneeded()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: `api` failed in its worktree, which `ui` starts from.
+    let mut ui = standalone("ui");
+    ui.dependencies.push(ag_session::GraphDependency {
+        gate: ag_session::GraphCompletionGate::ExecutionSucceeded,
+        node_id: "api".into(),
+    });
+    let database = database(&[standalone("api"), ui]).await?;
+    let api = claimed(claim(&database, "api", true).await?)?;
+    let worktrees = database.task_worktrees();
+    worktrees
+        .fix_task_worktree_base(&worktree("api"), "base-commit")
+        .await?;
+    worktrees.mark_task_worktree_ready(&worktree("api")).await?;
+    database
+        .graph_dispatch()
+        .fail(&api.record, "stopped")
+        .await?;
+    let parked = TaskWorktreeRetirementCheck::OwnerParked {
+        execution: Some(api.record.execution.clone()),
+    };
+    let control = ag_session::GraphControlRequest {
+        graph_id: "graph".into(),
+        revision: NonZeroU64::MIN,
+    };
+
+    // Act: the owner moved on, then `ui` needs the worktree, then an
+    // expansion adds a child that will work in it.
+    let moved_on = worktrees
+        .retire_task_worktree(
+            &worktree("api"),
+            &TaskWorktreeRetirementCheck::OwnerParked { execution: None },
+        )
+        .await?;
+    let needed_by_dependent = worktrees
+        .retire_task_worktree(&worktree("api"), &parked)
+        .await?;
+    database
+        .graphs()
+        .withdraw_node(&ag_session::WithdrawGraphNodeRequest {
+            action_id: uuid::Uuid::new_v4().to_string(),
+            actor: "user".into(),
+            graph: control.clone(),
+            node_id: "ui".into(),
+        })
+        .await?;
+    let mut tests = standalone("tests");
+    tests.env_id = EnvId::TaskWorktree(worktree("api"));
+    tests.parent_id = Some("api".into());
+    database
+        .graphs()
+        .expand_graph(&ag_session::ExpandExecutionGraphRequest {
+            graph: control,
+            id: "add-tests".into(),
+            nodes: vec![tests],
+        })
+        .await?;
+    let needed_by_expansion = worktrees
+        .retire_task_worktree(&worktree("api"), &parked)
+        .await?;
+
+    // Assert
+    assert_eq!(moved_on, TaskWorktreeRetirement::Changed);
+    assert_eq!(
+        needed_by_dependent,
+        TaskWorktreeRetirement::Needed(vec!["ui".into()])
+    );
+    assert_eq!(
+        needed_by_expansion,
+        TaskWorktreeRetirement::Needed(vec!["tests".into()])
+    );
+    assert_eq!(
+        worktrees
+            .load_task_worktree(&worktree("api"))
+            .await?
+            .ok_or("record")?
+            .state,
+        TaskWorktreeState::Ready
+    );
 
     Ok(())
 }

@@ -7,7 +7,7 @@ use ag_session::{
     EnvId, ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphBlockedReason,
     GraphCompletionGate, GraphContext, GraphExecutionRef, GraphNode, GraphNodePlacement,
     GraphNodeProgress, GraphNodeStatus, GraphProposalState, GraphResult, GraphResultState,
-    GraphWorkspaceAccess, TASK_WORKTREE_LIMIT,
+    GraphWorkspaceAccess, TASK_WORKTREE_LIMIT, TaskWorktreeId,
 };
 use ag_worker::GraphUtilityRunner;
 
@@ -28,6 +28,9 @@ pub struct GraphView {
     pub(crate) graphs: Vec<ExecutionGraph>,
     /// Selects the proposal instead of a launched execution graph.
     pub(crate) is_proposal_selected: bool,
+    /// The ready worktree the selected node owns, which `d` can discard
+    /// once the node is parked.
+    pub(crate) kept_worktree: Option<KeptWorktree>,
     /// Purpose labels of the labeled graphs, by graph identity.
     pub(crate) labels: BTreeMap<String, String>,
     /// How every view names the session's graphs.
@@ -65,6 +68,7 @@ impl GraphView {
             editor: None,
             graphs: Vec::new(),
             is_proposal_selected: true,
+            kept_worktree: None,
             labels: BTreeMap::new(),
             names: GraphNames::default(),
             notice: String::new(),
@@ -233,6 +237,9 @@ impl GraphView {
                 refreshed.can_extend_budget()
                     && refreshed.exhausted_budget() == self.exhausted_budget()
             }
+            GraphEditKind::DiscardWorktree => {
+                refreshed.can_discard_worktree() && refreshed.kept_worktree == self.kept_worktree
+            }
         }
     }
 
@@ -243,6 +250,10 @@ impl GraphView {
             node: self.selected_node,
             output: self.outputs.get(self.selected_output),
             progress: self.progress.as_ref(),
+            session_ended: self
+                .kept_worktree
+                .as_ref()
+                .is_some_and(|kept| kept.session_ended),
         }
     }
 
@@ -286,6 +297,17 @@ impl GraphView {
         self.action_target().can_cancel_node()
     }
 
+    /// Whether `d` discards the selected node's worktree: the node owns a
+    /// worktree the session keeps, which only this terminal inspector
+    /// discards, and has stopped, or the session has ended, so nothing runs
+    /// there again.
+    pub(crate) fn can_discard_worktree(&self) -> bool {
+        self.action_target()
+            .discardable_worktree()
+            .zip(self.kept_worktree.as_ref())
+            .is_some_and(|(owned, kept)| *owned == kept.id)
+    }
+
     /// See [`GraphActionTarget::is_running_utility`].
     pub(crate) fn is_running_utility(&self) -> bool {
         self.action_target().is_running_utility()
@@ -320,6 +342,9 @@ pub(crate) struct GraphActionTarget<'a> {
     pub(crate) output: Option<&'a GraphViewOutput>,
     /// Live progress of the selected graph.
     pub(crate) progress: Option<&'a ExecutionGraphProgress>,
+    /// Whether the session merged or was canceled, so none of its nodes
+    /// runs again.
+    pub(crate) session_ended: bool,
 }
 
 impl<'a> GraphActionTarget<'a> {
@@ -429,6 +454,48 @@ impl<'a> GraphActionTarget<'a> {
             node_id: node.id.clone(),
             others: ids(others),
         })
+    }
+
+    /// The worktree the selected node owns: it is a standalone node of a
+    /// graph its user drives.
+    pub(crate) fn owned_worktree(&self) -> Option<&'a TaskWorktreeId> {
+        let node = self.graph?.nodes.get(self.node)?;
+        let EnvId::TaskWorktree(worktree) = &node.env_id else {
+            return None;
+        };
+
+        (!self.is_focused_review() && node.parent_id.is_none()).then_some(worktree)
+    }
+
+    /// The worktree `d` may discard: the one the selected node owns once it
+    /// has stopped, or at all once the session has ended.
+    pub(crate) fn discardable_worktree(&self) -> Option<&'a TaskWorktreeId> {
+        self.parked_worktree()
+            .or_else(|| self.owned_worktree().filter(|_| self.session_ended))
+    }
+
+    /// The worktree the selected node owns once it has stopped: it is a
+    /// standalone node that ran and succeeded, failed, or was canceled.
+    pub(crate) fn parked_worktree(&self) -> Option<&'a TaskWorktreeId> {
+        let worktree = self.owned_worktree()?;
+        let parked = self.node_progress().is_some_and(|progress| {
+            matches!(
+                progress.status,
+                GraphNodeStatus::Succeeded | GraphNodeStatus::Failed | GraphNodeStatus::Cancelled
+            ) && !progress.executions.is_empty()
+        });
+
+        parked.then_some(worktree)
+    }
+
+    /// Whether the selected node owns a worktree of its own, whose
+    /// uncommitted changes go with it when canceling it removes it.
+    pub(crate) fn owns_worktree(&self) -> bool {
+        self.graph
+            .and_then(|graph| graph.nodes.get(self.node))
+            .is_some_and(|node| {
+                node.parent_id.is_none() && matches!(node.env_id, EnvId::TaskWorktree(_))
+            })
     }
 
     /// Whether the selected node's queued or running task-conversation
@@ -886,11 +953,30 @@ pub(crate) struct GraphEditor {
     pub(crate) needs_reconciliation: bool,
 }
 
+/// The ready worktree the selected node owns.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct KeptWorktree {
+    /// Whether its branch holds commits since its base commit, or its
+    /// checkout is on another commit, so discarding it asks first.
+    pub(crate) holds_commits: bool,
+    /// Whether its folder holds uncommitted changes, so discarding it asks
+    /// first.
+    pub(crate) holds_uncommitted: bool,
+    /// The worktree.
+    pub(crate) id: TaskWorktreeId,
+    /// Whether its session merged or was canceled, so `d` discards it
+    /// whatever its nodes were doing.
+    pub(crate) session_ended: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GraphEditKind {
     Cancel,
     /// Typed confirmation that cancels the selected running node.
     CancelNode,
+    /// Typed confirmation that discards the selected node's worktree with
+    /// the commits on its branch.
+    DiscardWorktree,
     /// Number of provider calls to add to the exhausted budget.
     ExtendBudget,
     Reply,

@@ -391,6 +391,45 @@ pub(crate) async fn delete_branch(repo_path: PathBuf, branch_name: String) -> Re
     Ok(())
 }
 
+/// Deletes branch `branch_name` in the repository at `repo_path` only while
+/// it still points at `commit`, the head its caller read, and no worktree
+/// is checked out on it, so a commit made since then, or a checkout still
+/// using it, fails the deletion instead of losing work.
+///
+/// # Errors
+/// Returns [`GitError::CommandFailed`] when the branch moved, is gone, is
+/// checked out, or Git cannot delete it.
+pub(crate) async fn delete_branch_at(
+    repo_path: PathBuf,
+    branch_name: String,
+    commit: String,
+) -> Result<(), GitError> {
+    // `update-ref` does not check what `git branch -D` would: a worktree
+    // still checked out on the branch.
+    if !crate::worktree::branch_worktrees(repo_path.clone(), branch_name.clone())
+        .await?
+        .is_empty()
+    {
+        return Err(GitError::CommandFailed {
+            command: "git update-ref -d".to_string(),
+            stderr: "a worktree is still checked out on the branch".to_string(),
+        });
+    }
+    run_git_command(
+        repo_path,
+        vec![
+            "update-ref".to_string(),
+            "-d".to_string(),
+            format!("refs/heads/{branch_name}"),
+            commit,
+        ],
+        "Git branch deletion failed".to_string(),
+    )
+    .await?;
+
+    Ok(())
+}
+
 /// Returns the output of `git diff` for the given repository path, showing
 /// all changes (committed and uncommitted) relative to the base branch.
 ///

@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use ag_session::{GraphNodePlacement, GraphNodeStatus};
+use ag_session::{EnvId, GraphNodePlacement, GraphNodeStatus};
 use ag_tui_text::text_util::{
     borrowed_paint_line, split_line_at_width, wrap_lines_breaking_long_words,
 };
@@ -222,10 +222,36 @@ fn render_details(frame: &mut Frame, area: Rect, view: &GraphView, markdown: &Ma
 fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &GraphEditor) {
     let label = match editor.kind {
         GraphEditKind::Reply => "Reply to selected task (Enter sends; Esc cancels)".into(),
-        GraphEditKind::Cancel => "Type cancel, then Enter to cancel this graph".into(),
+        GraphEditKind::Cancel => format!(
+            "Type cancel, then Enter to cancel this graph{}",
+            if view.graph().is_some_and(|graph| {
+                graph.nodes.iter().any(|node| {
+                    node.parent_id.is_none() && matches!(node.env_id, EnvId::TaskWorktree(_))
+                })
+            }) {
+                ". The worktrees of its running standalone nodes go with the changes they have not \
+                 committed, unless they hold commits"
+            } else {
+                ""
+            }
+        ),
         GraphEditKind::CancelNode => format!(
-            "Type cancel, then Enter to stop running node {}; the rest of the graph keeps running",
-            view.node().map_or_default(|node| node.node_id.as_str())
+            "Type cancel, then Enter to stop running node {}; the rest of the graph keeps \
+             running{}",
+            view.node().map_or_default(|node| node.node_id.as_str()),
+            if view.action_target().owns_worktree() {
+                ". Its worktree goes with the changes it has not committed, unless it holds commits"
+            } else {
+                ""
+            }
+        ),
+        GraphEditKind::DiscardWorktree => format!(
+            "Type discard, then Enter to delete the worktree of node {}, its branch {}, and the \
+             work in them that nothing else keeps: its commits and uncommitted changes",
+            view.node().map_or_default(|node| node.node_id.as_str()),
+            view.kept_worktree
+                .as_ref()
+                .map_or_default(|kept| kept.id.branch())
         ),
         GraphEditKind::ExtendBudget => format!(
             "Type how many provider calls to add to budget {}, then Enter (recorded; Esc cancels)",
@@ -333,6 +359,9 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
     }
     if view.can_withdraw() {
         actions.push("d withdraw node");
+    }
+    if view.can_discard_worktree() {
+        actions.push("d discard worktree");
     }
     if view.can_cancel_node() {
         actions.push("c cancel node");

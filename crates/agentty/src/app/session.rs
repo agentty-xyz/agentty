@@ -28,5 +28,6 @@ pub(crate) use workflow::published_branch::{
     ReviewCommentSyncInput, resolve_review_comments_after_push,
 };
 pub(crate) use workflow::refresh::SyncReviewRequestOutcome;
+pub(crate) use workflow::task_worktree_removal::TaskWorktreeLedger;
 pub(crate) use workflow::timeline::LiveTurn;
 pub(crate) use workflow::worktree_sweep::ArchivedWorktreeSweep;

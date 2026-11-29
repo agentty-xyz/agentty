@@ -10,7 +10,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::{AdmittedAction, GraphKeyAction, open_editor, resolve_editor_key, resolve_key};
 use crate::app::graph_view::GraphViewAction;
 use crate::domain::input::InputState;
-use crate::presentation::execution_graph::tests::{budget_exhausted_view, graph_view};
+use crate::presentation::execution_graph::tests::{
+    budget_exhausted_view, graph_view, parked_owner_view,
+};
 use crate::presentation::execution_graph::{GraphEditKind, GraphView};
 
 fn key(view: &mut GraphView, code: KeyCode) -> GraphKeyAction {
@@ -306,6 +308,7 @@ fn admitted_node_actions_say_what_they_did_to_the_node() {
     let notices = [
         GraphViewAction::Withdraw,
         GraphViewAction::CancelNode,
+        GraphViewAction::DiscardWorktree { confirmed: false },
         GraphViewAction::Resume,
     ]
     .map(|action| AdmittedAction::of(&action, &view).notice(&withdrawn));
@@ -318,6 +321,7 @@ fn admitted_node_actions_say_what_they_did_to_the_node() {
             "Stopping node second; the rest of the graph keeps running. Refresh to inspect \
              progress."
                 .to_string(),
+            "Discarding the worktree of node second; the chat says how it ends.".to_string(),
             "Action admitted. Refresh to inspect progress.".to_string(),
         ]
     );
@@ -383,4 +387,36 @@ fn nodes_awaiting_answers_open_no_inspector_editor() {
     );
     assert!(!view.can_continue());
     assert!(view.editor.is_none());
+}
+
+#[test]
+fn d_discards_a_parked_worktree_and_asks_first_only_for_commits() {
+    // Arrange
+    let mut empty = parked_owner_view(false);
+    let mut committed = parked_owner_view(true);
+
+    // Act
+    let at_once = key(&mut empty, KeyCode::Char('d'));
+    let asked = key(&mut committed, KeyCode::Char('d'));
+    let kind = committed.editor.as_ref().map(|editor| editor.kind);
+    key(&mut committed, KeyCode::Enter);
+    let unconfirmed = committed.notice.clone();
+    committed.editor.as_mut().expect("editor").input = InputState::with_text("discard".into());
+    let confirmed = key(&mut committed, KeyCode::Enter);
+
+    // Assert
+    assert!(matches!(
+        at_once,
+        GraphKeyAction::Submit(GraphViewAction::DiscardWorktree { confirmed: false })
+    ));
+    assert!(matches!(asked, GraphKeyAction::None));
+    assert_eq!(kind, Some(GraphEditKind::DiscardWorktree));
+    assert_eq!(
+        unconfirmed,
+        "Type discard to confirm deleting the worktree with the work it holds"
+    );
+    assert!(matches!(
+        confirmed,
+        GraphKeyAction::Submit(GraphViewAction::DiscardWorktree { confirmed: true })
+    ));
 }

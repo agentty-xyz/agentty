@@ -1012,10 +1012,14 @@ fn creating_task_worktree(worktree: &ag_session::TaskWorktreeId) -> (MockFsClien
     fs_client
         .expect_is_dir()
         .returning(move |_| is_created.load(std::sync::atomic::Ordering::SeqCst));
+    fs_client.expect_is_symlink().returning(|_| false);
     let mut git_client = MockGitClient::new();
     git_client
         .expect_main_repo_root()
         .returning(|_| Box::pin(async { Ok(PathBuf::from("/repo")) }));
+    git_client
+        .expect_worktree_lock()
+        .returning(|_, _| Box::pin(async { Ok(ag_git::WorktreeLock::Unlocked) }));
     git_client
         .expect_prune_worktrees()
         .returning(|_| Box::pin(async { Ok(()) }));
@@ -1098,9 +1102,18 @@ pub(crate) fn task_operation_id(execution: &ag_session::GraphExecutionRef) -> &s
 }
 
 pub(in crate::app) async fn seed_session(manager: &mut SessionManager, db: &AppRepositories) {
+    seed_session_in(manager, db, "project").await;
+}
+
+/// [`seed_session`] whose project lives at `project_path`.
+pub(in crate::app) async fn seed_session_in(
+    manager: &mut SessionManager,
+    db: &AppRepositories,
+    project_path: &str,
+) {
     let project = db
         .projects()
-        .upsert_project("project", None)
+        .upsert_project(project_path, None)
         .await
         .expect("project");
     db.sessions()
@@ -1421,4 +1434,32 @@ fn node(id: &str) -> GraphNode {
             ..TurnPrompt::from_text(String::new())
         },
     }
+}
+
+#[tokio::test]
+async fn graphs_with_standalone_nodes_reconcile_their_sessions_worktrees() {
+    // Arrange
+    let (app, _directory) = crate::test_support::new_test_app().await;
+    let mut standalone = graph();
+    standalone.nodes[0].env_id = EnvId::TaskWorktree(ag_session::TaskWorktreeId::for_node(
+        &"sess".into(),
+        "graph",
+        "first",
+    ));
+
+    // Act: the session keeps no worktree, so nothing is removed.
+    app.services.reconcile_graph_worktrees(&graph());
+    app.services.reconcile_graph_worktrees(&standalone);
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert_eq!(
+        app.services
+            .db()
+            .task_worktrees()
+            .list_task_worktrees("sess")
+            .await
+            .expect("rows"),
+        Vec::new()
+    );
 }

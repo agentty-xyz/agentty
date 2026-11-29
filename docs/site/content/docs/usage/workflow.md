@@ -758,18 +758,42 @@ Each is created when its node starts, which the chat reports, such as
 it starts from the branch of the work its node depends on, or from your base branch. The
 node commits there, on its own branch, which is never pushed and does not reach the
 session's branch; the chat names the node and branch of each such commit. A session
-keeps at most 10 worktrees until it is deleted or canceled; the inspector header shows
-the use, such as `Worktrees 2/10`, and a node that would need another shows
+keeps at most 10 worktrees; the inspector header shows the use, such as
+`Worktrees 2/10`, and a node that would need another shows
 `Waiting for a worktree (10 of 10 in use)`.
+
+Agentty never drops a worktree's uncommitted changes or commits unless a confirmation
+said so. A worktree gives its place back when:
+
+- you cancel its running standalone node with `c`, or its graph with `x`; both
+  confirmations say that the worktree goes with the changes it has not committed, and a
+  worktree whose branch holds commits stays. Stopping a turn or quitting Agentty stops
+  the node without dropping anything;
+- its creation fails, or its node fails or succeeds and the worktree holds nothing;
+- you press `d` on its stopped standalone node in the inspector, or on any node that
+  owns one once the session has merged or been canceled, which deletes the worktree and
+  its branch in the background and reports in chat how it went; when the worktree holds
+  commits or uncommitted changes you type `discard` first. While the session runs, a
+  worktree stays as long as a node of a running graph that works in it or starts from
+  its branch is pending, a pending retry included, or waits for answers; withdrawing
+  those nodes or canceling their graph frees it;
+- the session merges, for each worktree that holds nothing;
+- Agentty restarts after a crash cut its creation short.
+
+So a session sits at 10 of 10 only while its worktrees hold work you have not discarded.
+A removal that keeps failing, for example because Git keeps the worktree's record
+locked, is reported in chat once; fix the cause, then press `d` on its node to try
+again, or delete the session.
 
 These worktrees have limits for now:
 
 - A standalone node's work stays on its own unpushed branch: Agentty has no way yet to
   merge or publish it.
-- Deleting or canceling the session removes its worktrees and their branches, and with
-  them that work.
-- A worktree whose node failed, was canceled, or was withdrawn keeps its place until the
-  session ends, so a session can sit at 10 of 10.
+- Canceling the session in the terminal removes its worktrees and their branches, and
+  with them that work; its confirmation says how many it keeps. A cancel from anywhere
+  else, such as a paired device or a closed pull request, removes only the worktrees
+  that hold nothing and says in chat how many it kept; press `d` on their owners' nodes
+  in the session's graph view (`w`) to discard them.
 
 Reply in chat to act on a pending proposal. The session model decides what your reply
 means:

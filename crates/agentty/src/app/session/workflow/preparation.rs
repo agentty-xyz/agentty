@@ -117,7 +117,7 @@ impl SessionManager {
             services,
             folder,
             session_branch(session_id),
-            has_worktree,
+            (has_worktree, false),
             session_id.to_string(),
         );
     }

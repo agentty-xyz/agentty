@@ -565,6 +565,10 @@ pub(super) fn run_git_command_sync(
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Environment under which Git prints untranslated text, for commands
+/// that run no hooks or filters and whose output Agentty parses.
+pub(super) const UNTRANSLATED: [(&str, &str); 1] = [("LC_ALL", "C")];
+
 /// Formats the full git invocation string from command arguments.
 fn format_git_invocation(args: &[&str]) -> String {
     if args.is_empty() {

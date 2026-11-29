@@ -870,8 +870,8 @@ async fn test_run_channel_turn_refreshes_the_cargo_cache_for_harness_turns_only(
 
     // Act
     let (harness_result, harness_refreshes, folder, main_checkout) =
-        run_turn_with_cargo_cache(harness).await;
-    let (other_result, other_refreshes, _, _) = run_turn_with_cargo_cache(other).await;
+        Box::pin(run_turn_with_cargo_cache(harness)).await;
+    let (other_result, other_refreshes, _, _) = Box::pin(run_turn_with_cargo_cache(other)).await;
 
     // Assert
     assert!(harness_result.is_ok(), "{harness_result:?}");

@@ -184,3 +184,225 @@ fn detect_git_info_sync_returns_none_for_non_repo() {
     // Assert
     assert!(result.is_none());
 }
+
+/// Runs `git` in `repo_path` and asserts it succeeds. A failure reports
+/// only the exit status, so no path or name in the arguments or in Git's
+/// output reaches the message.
+fn git(repo_path: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(repo_path)
+        .output()
+        .expect("git should run");
+    assert!(output.status.success(), "git exited with {}", output.status);
+
+    String::from_utf8_lossy(&output.stdout).to_string()
+}
+
+/// A repository with one commit and the linked worktree `<base>/wt` on
+/// branch `wt/task`, whose record is locked as `lock` and whose directory
+/// is then deleted, as a crash in `git worktree add` leaves it.
+fn interrupted_worktree(lock: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let temp_dir = tempfile::tempdir().expect("should create temp dir");
+    let repo = temp_dir.path().join("repo");
+    fs::create_dir(&repo).expect("should create repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
+    let worktree = temp_dir.path().join("base").join("wt");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt/task",
+            &worktree.to_string_lossy(),
+            "main",
+        ],
+    );
+    fs::write(repo.join(".git/worktrees/wt/locked"), lock).expect("should lock the record");
+    fs::remove_dir_all(&worktree).expect("should delete the worktree");
+
+    (temp_dir, repo, worktree)
+}
+
+#[tokio::test]
+async fn a_lifted_lock_lets_prune_drop_the_record_and_any_lock_reads_as_locked() {
+    // Arrange
+    let (_interrupted_dir, repo, worktree) = interrupted_worktree("initializing");
+    let (_held_dir, held_repo, held) = interrupted_worktree("kept on a USB drive");
+    let (_unnamed_dir, unnamed_repo, unnamed) = interrupted_worktree("");
+
+    // Act
+    let locks = [
+        crate::worktree::worktree_lock(repo.clone(), worktree.clone()).await,
+        crate::worktree::worktree_lock(held_repo, held).await,
+        crate::worktree::worktree_lock(unnamed_repo, unnamed).await,
+        crate::worktree::worktree_lock(repo.clone(), worktree.with_file_name("none")).await,
+    ]
+    .map(|lock| lock.expect("listing"));
+    crate::worktree::unlock_worktree(repo.clone(), worktree.clone())
+        .await
+        .expect("unlock");
+    let after_unlock = crate::worktree::worktree_lock(repo.clone(), worktree.clone())
+        .await
+        .expect("listing");
+    crate::worktree::prune_worktrees(repo.clone())
+        .await
+        .expect("prune");
+    let no_repository =
+        crate::worktree::worktree_lock(worktree.with_file_name("none"), worktree.clone()).await;
+    let no_record = crate::worktree::unlock_worktree(repo.clone(), worktree).await;
+
+    // Assert
+    assert_eq!(
+        locks,
+        [
+            crate::WorktreeLock::Locked("initializing".into()),
+            crate::WorktreeLock::Locked("kept on a USB drive".into()),
+            crate::WorktreeLock::Locked(String::new()),
+            crate::WorktreeLock::Unlocked,
+        ]
+    );
+    assert_eq!(after_unlock, crate::WorktreeLock::Unlocked);
+    assert!(no_repository.is_err());
+    assert!(no_record.is_err());
+    assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains("wt/task"));
+}
+
+#[test]
+fn only_the_parsed_worktree_listing_runs_untranslated() {
+    // Arrange
+    let repo = PathBuf::from("/repository");
+
+    // Act
+    let command = crate::worktree::worktree_list_command(repo);
+
+    // Assert
+    assert_eq!(
+        command.environment,
+        [("LC_ALL".to_string(), "C".to_string())]
+    );
+    assert_eq!(command.arguments, ["worktree", "list", "--porcelain"]);
+}
+
+#[tokio::test]
+async fn worktree_creation_keeps_the_callers_locale_for_filters_it_runs() {
+    // Arrange: a smudge filter records the locale `git worktree add` gives
+    // it while checking out.
+    let (temp_dir, repo, _worktree) = interrupted_worktree("");
+    let probe = temp_dir.path().join("locale.txt");
+    fs::write(repo.join(".gitattributes"), "probe.txt filter=probe\n").expect("attributes");
+    fs::write(repo.join("probe.txt"), "probe\n").expect("probe file");
+    git(
+        &repo,
+        &[
+            "config",
+            "filter.probe.smudge",
+            &format!(
+                "sh -c 'printf %s \"${{LC_ALL-unset}}\" > {}; cat'",
+                probe.display()
+            ),
+        ],
+    );
+    git(&repo, &["add", ".gitattributes", "probe.txt"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "probe",
+        ],
+    );
+
+    // Act
+    crate::worktree::create_worktree(
+        repo.clone(),
+        temp_dir.path().join("base").join("created"),
+        "wt/created".into(),
+        "main".into(),
+    )
+    .await
+    .expect("created");
+
+    // Assert
+    let seen = fs::read_to_string(&probe).expect("filter ran");
+    assert_eq!(
+        seen,
+        std::env::var("LC_ALL").unwrap_or_else(|_| "unset".to_string())
+    );
+}
+
+#[tokio::test]
+async fn a_moved_checkout_keeps_its_branch_from_deletion() {
+    // Arrange: the user moved the worktree away from the path Agentty
+    // created it at.
+    let temp_dir = tempfile::tempdir().expect("should create temp dir");
+    let (_other_dir, repo, _interrupted) = interrupted_worktree("");
+    let created = temp_dir.path().join("created");
+    crate::worktree::create_worktree(
+        repo.clone(),
+        created.clone(),
+        "wt/moved".into(),
+        "main".into(),
+    )
+    .await
+    .expect("created");
+    let moved = temp_dir.path().join("moved");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "move",
+            &created.to_string_lossy(),
+            &moved.to_string_lossy(),
+        ],
+    );
+    let head = git(&repo, &["rev-parse", "wt/moved"]).trim().to_string();
+
+    // Act
+    let elsewhere = crate::worktree::branch_checked_out_elsewhere(
+        repo.clone(),
+        "wt/moved".into(),
+        created.clone(),
+    )
+    .await
+    .expect("listing");
+    let at_its_own_path =
+        crate::worktree::branch_checked_out_elsewhere(repo.clone(), "wt/moved".into(), moved)
+            .await
+            .expect("listing");
+    let deletion = crate::sync::delete_branch_at(repo.clone(), "wt/moved".into(), head).await;
+    let no_repository = crate::worktree::branch_checked_out_elsewhere(
+        temp_dir.path().join("none"),
+        "wt/moved".into(),
+        created,
+    )
+    .await;
+
+    // Assert
+    assert!(elsewhere, "the moved checkout uses the branch");
+    assert!(!at_its_own_path, "its own path is not elsewhere");
+    assert!(deletion.is_err(), "a checked out branch stays");
+    assert!(no_repository.is_err());
+    git(&repo, &["rev-parse", "--verify", "wt/moved"]);
+}

@@ -790,6 +790,10 @@ async fn handle_cancel_session_confirmation(
     let Some(session_id) = confirmation_session_id else {
         return Ok(EventResult::Continue);
     };
+    // The prompt named the standalone worktrees this cancel deletes.
+    app.services
+        .task_worktree_ledger
+        .confirm_session_cancel(session_id.as_str());
     let service = app.session_view_service();
     let request = service.cancel_session(&session_id);
     if let Err(error) = app.drive_session_request(request).await {
@@ -799,6 +803,11 @@ async fn handle_cancel_session_confirmation(
             "failed to cancel confirmed session"
         );
     }
+    // A cancel that did not proceed must not leave its confirmation to a
+    // later one.
+    app.services
+        .task_worktree_ledger
+        .take_session_cancel(session_id.as_str());
 
     Ok(EventResult::Continue)
 }

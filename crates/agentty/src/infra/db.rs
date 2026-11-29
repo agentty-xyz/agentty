@@ -18,8 +18,9 @@ pub use ag_store::{
     SessionReviewCommentResolutionRow, SessionReviewRequestRow, SessionReviewWatchRow, SessionRow,
     SessionTurnMetadata, SessionUsageContextRow, SessionUsageRow, SettingRepository,
     StoredGraphEvidence, StoredGraphResult, TaskAgentContextRow, TaskAgentHistoryRow,
-    TaskAgentTurnMetadata, TaskAgentTurnRow, TaskRepository, TaskWorktreeOwner, TaskWorktreeRow,
-    TaskWorktreeState, TimestampSource, UsageRepository,
+    TaskAgentTurnMetadata, TaskAgentTurnRow, TaskRepository, TaskWorktreeOwner,
+    TaskWorktreeRetirement, TaskWorktreeRetirementCheck, TaskWorktreeRow, TaskWorktreeState,
+    TimestampSource, UsageRepository,
 };
 
 use crate::infra::clock;

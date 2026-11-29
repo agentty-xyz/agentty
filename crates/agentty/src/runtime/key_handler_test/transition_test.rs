@@ -527,3 +527,22 @@ async fn test_handle_confirmation_decision_cancel_restores_view_for_regenerate_c
         }
     ));
 }
+
+#[tokio::test]
+async fn a_refused_cancel_leaves_no_confirmation_to_a_later_cancel() {
+    // Arrange
+    let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+
+    // Act: the confirmed cancel does not proceed, as for a session that is
+    // gone.
+    let result = handle_cancel_session_confirmation(&mut app, Some("missing-session".into())).await;
+
+    // Assert: a later remote cancel of that session finds no confirmation,
+    // so it keeps the worktrees that hold work.
+    assert!(matches!(result, Ok(EventResult::Continue)));
+    assert!(
+        !app.services
+            .task_worktree_ledger
+            .take_session_cancel("missing-session")
+    );
+}

@@ -55,7 +55,10 @@ A session keeps at most `TASK_WORKTREE_LIMIT` (10) task worktrees, counting ones
 being created or removed, so parallel writers cannot fill the disk. A graph node's claim
 checks the limit and records the worktree in its own transaction. The base commit is
 fixed once, when the host creates the worktree, so a retry starts from the same commit;
-a `ready` record always has one.
+a `ready` record always has one. A record goes to `removing` only while no queued or
+running execution works in its worktree, after the host read what the worktree holds;
+[removal](@/docs/architecture/execution-graphs.md#standalone-worktrees) frees the place
+once the directory and branch are gone.
 
 ## Resolution
 

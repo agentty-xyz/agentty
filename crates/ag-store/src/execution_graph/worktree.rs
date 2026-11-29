@@ -2,15 +2,16 @@
 //! start in a worktree, who reserves it, and the per-session limit.
 
 use ag_session::{
-    EnvId, ExecutionGraph, GraphBlockedReason, GraphNode, TASK_WORKTREE_LIMIT, TaskWorktreeBase,
-    TaskWorktreeId, session_branch,
+    EnvId, ExecutionGraph, GraphBlockedReason, GraphExecutionRef, GraphNode, TASK_WORKTREE_LIMIT,
+    TaskWorktreeBase, TaskWorktreeId, session_branch,
 };
 use sqlx::SqliteConnection;
 
 use super::SqliteGraphRepository;
 use crate::DbError;
 use crate::task_worktree::{
-    SqliteTaskWorktreeRepository, TaskWorktreeOwner, TaskWorktreeReservation, TaskWorktreeState,
+    SqliteTaskWorktreeRepository, TaskWorktreeOwner, TaskWorktreeReservation,
+    TaskWorktreeRetirement, TaskWorktreeRow, TaskWorktreeState,
 };
 
 /// Whether a node's Env lets a claim start it now.
@@ -176,6 +177,37 @@ impl SqliteGraphRepository {
             base_ref,
             owner,
             worktree: worktree.clone(),
+        })
+    }
+
+    /// Why the worktree of `row` may not retire as a parked owner's, read
+    /// inside the caller's transaction from the session's current graph
+    /// revisions, or `None` when it may: its owner moved past `execution`,
+    /// or unstarted nodes still need it.
+    pub(crate) async fn retirement_refusal(
+        connection: &mut SqliteConnection,
+        row: &TaskWorktreeRow,
+        execution: Option<&GraphExecutionRef>,
+    ) -> Result<Option<TaskWorktreeRetirement>, DbError> {
+        let mut dependents = Vec::new();
+        let mut parked = false;
+        for graph in Self::session_graphs(connection, row.id.session_id.as_str()).await? {
+            let progress = Self::progress_in(connection, &graph).await?;
+            parked |= row.owner.as_ref().is_some_and(|owner| {
+                owner.graph_id == graph.id
+                    && progress.nodes.iter().any(|node| {
+                        node.node_id == owner.node_id && node.executions.last() == execution
+                    })
+            });
+            dependents.extend(graph.worktree_dependents(&progress, &row.id));
+        }
+
+        Ok(if !parked {
+            Some(TaskWorktreeRetirement::Changed)
+        } else if dependents.is_empty() {
+            None
+        } else {
+            Some(TaskWorktreeRetirement::Needed(dependents))
         })
     }
 

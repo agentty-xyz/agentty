@@ -1155,7 +1155,7 @@ fn cancel_confirmation_preserves_session_and_default_for_allowed_statuses() {
             .build();
 
         // Act
-        let mode = cancel_confirmation_mode(&session);
+        let mode = cancel_confirmation_mode(&session, 0);
 
         // Assert
         if allowed {
@@ -1176,6 +1176,39 @@ fn cancel_confirmation_preserves_session_and_default_for_allowed_statuses() {
             assert!(mode.is_none());
         }
     }
+}
+
+#[test]
+fn cancel_confirmation_names_the_standalone_worktrees_it_deletes() {
+    // Arrange
+    let session = SessionFixtureBuilder::new()
+        .status(Status::Review)
+        .title(Some("Example session".to_string()))
+        .build();
+    let message = |count| match cancel_confirmation_mode(&session, count) {
+        Some(AppMode::Confirmation {
+            confirmation_message,
+            ..
+        }) => confirmation_message,
+        _ => String::new(),
+    };
+
+    // Act
+    let messages = [0, 1, 3].map(message);
+
+    // Assert
+    assert_eq!(
+        messages,
+        [
+            "Cancel session \"Example session\"?".to_string(),
+            "Cancel session \"Example session\"? This also deletes its standalone worktree and \
+             its branch, with the changes and commits there that exist nowhere else."
+                .to_string(),
+            "Cancel session \"Example session\"? This also deletes its 3 standalone worktrees and \
+             their branches, with the changes and commits there that exist nowhere else."
+                .to_string(),
+        ]
+    );
 }
 
 #[tokio::test]

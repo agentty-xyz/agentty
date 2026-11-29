@@ -292,7 +292,50 @@ worktree, prepares the backend, checks its isolation, marks it ready, and tells 
 session chat. Nodes in a task worktree run beside the session worker, never change the
 session's status or diff, and commit there as one evolving commit against the base
 commit, with commit hooks in their own runtime's sandbox; their branch is never pushed.
-Removing a worktree before its session ends is not implemented yet.
+
+`SessionManager::remove_task_worktree` removes one worktree for a
+`TaskWorktreeRemovalReason`. It waits briefly for both Env gates, outside the cleanup
+lane so a busy worktree never delays another's creation, then, under the lane, reads
+what the worktree holds before it changes anything, once the record is still in the
+state its reason was decided on (otherwise the answer is `Changed`): Git's lock on its
+record, whether another worktree, such as one moved with `git worktree move`, is checked
+out on its branch, whether its branch holds commits since the base commit or its
+checkout is on another commit, and whether its folder holds uncommitted changes. Work
+its reason may not discard keeps the worktree as it is, except for interrupted creations
+and ownerless records, whose record goes while the work stays on disk. Only then does
+`retire_task_worktree` move the record to `removing`, in the writer transaction claims
+and expansions take, refusing while a queued or running execution works in it, so a
+claim either precedes the retirement or finds the worktree being removed. For a stopped
+owner's worktree it also refuses, from the session's current graph revisions, when the
+owner moved past the execution the removal was decided on, or when a node still to run,
+pending, retried, or waiting for answers, an expansion's included, works in the worktree
+or starts from its branch (`ExecutionGraph::worktree_dependents`). Removal refuses an
+identifier Agentty never generates, resolves the repository from the session's worktree
+or project, deletes a real folder without following links in it, unlinks a link or file
+in its place, lifts the lock on the record of a worktree it left being created, which
+only its interrupted `git worktree add` places, then prunes and deletes the branch only
+while it still points at the commit it read and no worktree is checked out on it, so a
+commit or checkout made meanwhile keeps the record. Any other lock keeps everything.
+
+`SessionManager::reconcile_task_worktrees` picks each worktree's reason. A `removing`
+record whose removal was cut off goes only when it holds nothing; otherwise it is put
+back into use and the chat says so, since nothing records what allowed the removal. It
+discards `creating` records no execution uses; removes the worktree of an owner canceled
+through the inspector's confirmed node or graph cancel, which `TaskWorktreeLedger`
+records for that execution and forgets after its first removal attempt, a busy one
+included, with its uncommitted changes; removes the worktrees of other stopped owners,
+failed, succeeded, or canceled by a stopped turn or a quit, only when they hold nothing;
+and on merge or archive removes every worktree that holds nothing. A graph's driver
+reconciles its session after each pass that settled or failed nodes and when it stops,
+and the startup sweep reconciles every session that keeps a worktree. The chat hears
+once of work left on disk, a worktree put back, or a removal that fails. The inspector's
+`d` discards a parked owner's worktree in a tracked background task, asking for typed
+confirmation when it holds commits or uncommitted changes, under the same check; once
+the session merged or was canceled, nothing in it runs again, so it discards any owner's
+worktree no execution works in. It also takes a record whose removal keeps failing. A
+session cancel the terminal confirmed, and that proceeds, deletes every task worktree,
+as its prompt says; any other cancel reconciles them as ended, keeping those that hold
+work and saying how many in chat.
 
 ## Controlled Expansion
 

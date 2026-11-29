@@ -110,6 +110,61 @@ async fn the_first_base_commit_recorded_for_a_creation_wins() -> Result<(), DbEr
     Ok(())
 }
 
+#[tokio::test]
+async fn a_retired_record_can_return_and_sessions_with_worktrees_are_listed() -> Result<(), DbError>
+{
+    // Arrange
+    let database = session_database().await?;
+    let other_project = database.projects().upsert_project("other", None).await?;
+    database
+        .sessions()
+        .insert_session("other", "gpt-5.6-sol", "main", "Review", other_project)
+        .await?;
+    let worktrees = database.task_worktrees();
+    let (created, interrupted) = (id("created"), id("interrupted"));
+    let elsewhere = TaskWorktreeId {
+        session_id: "other".into(),
+        worktree_id: "elsewhere".into(),
+    };
+    for id in [&created, &interrupted, &elsewhere] {
+        worktrees
+            .reserve_task_worktree(id, &owner(&id.worktree_id), "main")
+            .await?;
+    }
+    worktrees.fix_task_worktree_base(&created, "base").await?;
+    worktrees.mark_task_worktree_ready(&created).await?;
+    let ready = worktrees
+        .load_task_worktree(&created)
+        .await?
+        .expect("ready");
+
+    // Act
+    worktrees.begin_task_worktree_removal(&created).await?;
+    let reinstated = worktrees.reinstate_task_worktree(&ready).await?;
+    let reinstated_again = worktrees.reinstate_task_worktree(&ready).await?;
+    let sessions = worktrees.list_task_worktree_sessions().await?;
+    let states = worktrees
+        .list_task_worktrees("session")
+        .await?
+        .into_iter()
+        .map(|row| (row.id.worktree_id, row.state))
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert!(reinstated);
+    assert!(!reinstated_again, "only a record being removed returns");
+    assert_eq!(sessions, ["other", "session"]);
+    assert_eq!(
+        states,
+        [
+            ("created".to_string(), TaskWorktreeState::Ready),
+            ("interrupted".to_string(), TaskWorktreeState::Creating),
+        ]
+    );
+
+    Ok(())
+}
+
 async fn session_database() -> Result<Database, DbError> {
     let database = Database::in_memory_with_timestamp_source(Arc::new(|| 123)).await?;
     let project = database.projects().upsert_project("project", None).await?;

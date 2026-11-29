@@ -231,7 +231,7 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `a`                              | Accept the displayed output version              |
 | `e`                              | Reply to or revise the selected task             |
 | `t`                              | Retry selected failed node                       |
-| `d`                              | Withdraw selected unstarted node (may confirm)   |
+| `d`                              | Withdraw unstarted node, or discard its worktree |
 | `c`                              | Confirm stopping the selected running node       |
 | `s`                              | Resume paused graph dispatch                     |
 | `b`                              | Add provider calls to a spent budget             |
@@ -242,6 +242,10 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `Alt+Enter` / `Shift+Enter`      | Insert newline in graph input                    |
 | `Esc`                            | Cancel graph input, or return to session view    |
 | `q`                              | Return to session view while outside graph input |
+
+On a stopped standalone node, or on any standalone node once its session has merged or
+been canceled, `d` discards its worktree and branch instead, asking you to type
+`discard` first when it holds commits or uncommitted changes.
 
 ## Review Comments in Diff Mode
 

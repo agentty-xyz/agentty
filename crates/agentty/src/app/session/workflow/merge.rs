@@ -840,9 +840,11 @@ impl SessionMergeService {
         };
         let mut trace = Span::root("session.merge", Vec::new());
         trace.identify("agentty.session.id", id.to_string());
+        let cleanup_services = services.clone();
         spawn::spawn_detached(async move {
             let _environment = environment;
             SessionManager::run_merge_task(merge_task_input, trace).await;
+            SessionManager::remove_merged_task_worktrees(&cleanup_services, &id).await;
         });
 
         Ok(())
@@ -2822,6 +2824,19 @@ impl SessionManager {
                 error = %error,
                 "failed to abort rebase after assistance failure"
             );
+        }
+    }
+
+    /// Removes the task worktrees of `session_id` once its merge made it
+    /// `Done`. Only worktrees holding nothing go; standalone work stays on
+    /// its branch until the session is deleted.
+    pub(super) async fn remove_merged_task_worktrees(services: &AppServices, session_id: &str) {
+        let merged = matches!(
+            services.db().sessions().load_session(session_id).await,
+            Ok(Some(row)) if row.status.parse::<Status>() == Ok(Status::Done)
+        );
+        if merged {
+            Self::reconcile_task_worktrees(services, session_id, true).await;
         }
     }
 
