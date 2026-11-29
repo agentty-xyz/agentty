@@ -114,9 +114,10 @@ impl App {
                 matches!(panel.restore, SessionDocumentRestore::View(_))
                     && self.session_has_tick_driven_ui(panel.restore.session_id())
             }
-            AppMode::ExecutionGraph(_) | AppMode::DiffLoading { .. } | AppMode::Diff { .. } => {
-                false
-            }
+            AppMode::ExecutionGraph(_)
+            | AppMode::Trajectory(_)
+            | AppMode::DiffLoading { .. }
+            | AppMode::Diff { .. } => false,
             AppMode::Help { context, .. } => self.help_overlay_has_tick_driven_ui(context),
         }
     }

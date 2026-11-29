@@ -134,6 +134,7 @@ The full set in **Review**, subject to session and forge availability:
 | `j` / `k`           | Scroll output                                       |
 | `g` / `G`           | Scroll to top / bottom                              |
 | `Ctrl+d` / `Ctrl+u` | Half page down / up                                 |
+| `T`                 | Inspect the `ag-harness` trajectory                 |
 | `?`                 | Help                                                |
 
 State-specific differences:
@@ -188,6 +189,24 @@ Press `N` from session view or the execution graph inspector; see
 | `Enter`         | Confirm clearing once the input reads `clear`    |
 | `Esc`           | Cancel clearing, or close and return to the page |
 | `q`             | Close and return to the page, outside the input  |
+
+## Trajectory Page
+
+Press `T` from session view; see
+[Session Trajectory](@/docs/usage/workflow.md#usage-session-trajectory).
+
+| Key                 | Action                                                   |
+| ------------------- | -------------------------------------------------------- |
+| `j` / `k`           | Move through the tree, or scroll the focused inspector   |
+| `h` / `l`           | Collapse / expand a node, or go to its parent / child    |
+| `Enter`             | Toggle a turn or tool call; inspect any other node       |
+| `H` / `L`           | Collapse / expand every node                             |
+| `g` / `G`           | Jump to the first / last row                             |
+| `PgDn` / `PgUp`     | Move or scroll by a page                                 |
+| `Tab` / `Shift+Tab` | Switch focus between the tree and the inspector          |
+| `/`                 | Filter rows by text; `Enter` keeps it, `Esc` clears it   |
+| `Esc`               | Leave the inspector, then clear the filter, then go back |
+| `q`                 | Back to the session view                                 |
 
 ## Execution Graph Inspector
 

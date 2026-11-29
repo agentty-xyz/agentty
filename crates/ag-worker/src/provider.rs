@@ -6,7 +6,10 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ag_contracts::{AgentError, ExecutionPolicy, McpPolicy, SessionCommandClient, ToolPolicy};
+use ag_contracts::{
+    AgentError, ExecutionPolicy, McpPolicy, SessionCommandClient, SessionTranscriptClient,
+    ToolPolicy,
+};
 use ag_scheduler::SessionAdmission;
 use ag_session::{
     AgentAvailabilityProbe, AgentCliInfo, AgentKind, ChatGptSignInOutcome, ChatGptSignInUrlHandler,
@@ -85,6 +88,13 @@ impl RuntimeConfig {
     /// session directories; without it, each fails before it runs.
     pub fn session_commands(&self) -> Arc<dyn SessionCommandClient> {
         self.factory.session_commands()
+    }
+
+    /// Returns the client that reads the durable transcripts of in-process
+    /// [`AgentKind::Harness`] sessions; without
+    /// [`Self::with_native_harness`], every read returns no turns.
+    pub fn session_transcripts(&self) -> Arc<dyn SessionTranscriptClient> {
+        self.factory.session_transcripts()
     }
 
     /// Returns the configured controls for one harness.

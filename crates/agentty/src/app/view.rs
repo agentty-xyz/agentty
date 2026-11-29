@@ -175,6 +175,7 @@ pub(super) fn visible_review_session_id(mode: &AppMode) -> Option<&str> {
             SessionDocumentRestore::Graph(_) => None,
         },
         AppMode::ExecutionGraph(_)
+        | AppMode::Trajectory(_)
         | AppMode::List
         | AppMode::SessionCreation { .. }
         | AppMode::PreCommitHookWarning { .. }

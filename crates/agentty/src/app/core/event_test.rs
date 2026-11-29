@@ -398,6 +398,27 @@ async fn chatgpt_sign_in_popup_is_viewing_its_composer_session() {
 }
 
 #[tokio::test]
+async fn trajectory_page_keeps_session_questions_from_replacing_it() {
+    // Arrange
+    let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    app.mode = AppMode::Trajectory(Box::new(
+        crate::presentation::trajectory::TrajectoryPanel::new(
+            Ok(crate::domain::trajectory::Trajectory::new(Vec::new())),
+            crate::presentation::app_mode::ConfirmationViewMode {
+                scroll_offset: None,
+                session_id: "trajectory-session".into(),
+            },
+        ),
+    ));
+
+    // Act
+    let is_session_visible = app.is_viewing_session("trajectory-session");
+
+    // Assert
+    assert!(!is_session_visible);
+}
+
+#[tokio::test]
 async fn api_key_popup_is_viewing_its_composer_session() {
     // Arrange
     let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;

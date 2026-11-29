@@ -11,7 +11,7 @@ use std::{env, io};
 
 use ag_contracts::{
     CommandScope, HostCacheSharing, PermissionMode, ReasoningLevel, SessionCommandOutput,
-    SessionCommandRequest,
+    SessionCommandRequest, TranscriptTurn,
 };
 use ag_harness::bash::{BashArguments, BashConfig};
 use ag_harness::catalog::{
@@ -27,9 +27,10 @@ use ag_harness::provider::{
     chatgpt_auth_file_in,
 };
 use ag_harness::sandbox::{Sandbox, run_command};
+use ag_harness::store::SqliteStore;
 use ag_harness::{
     ApprovalHandler, Harness, HarnessError, InstructionFiles, Model, ModelError, OutputSchema,
-    Repository, RepositoryError, RunRequest, ToolSet,
+    Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnRange,
 };
 use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, protocol_output_schema};
 use ag_session::{
@@ -43,6 +44,7 @@ use super::cargo_cache::TrustedCargoCache;
 use super::sandbox::{
     CommandSandbox, SESSION_SANDBOX, UTILITY_SANDBOX, command_output, sandbox_state,
 };
+use super::transcript;
 use crate::agent::model_profile;
 
 /// Revision of Agentty's harness model registrations. Durable sessions record
@@ -274,11 +276,7 @@ impl NativeHarnessConfig {
     /// Returns an error for an identifier that is not one path component or
     /// when the session directory cannot be created.
     pub(crate) async fn session_database(&self, session_id: &str) -> Result<PathBuf, String> {
-        let is_single_component = !session_id.is_empty()
-            && session_id != "."
-            && session_id != ".."
-            && !session_id.contains(['/', '\\', '\0']);
-        if !is_single_component {
+        if !is_single_path_component(session_id) {
             return Err(format!("Invalid harness session id `{session_id}`."));
         }
         let directory = self.data_root.join(session_id);
@@ -287,6 +285,40 @@ impl NativeHarnessConfig {
             .map_err(|error| format!("Failed to create the harness session directory: {error}"))?;
 
         Ok(directory.join(SESSION_DATABASE_FILE))
+    }
+
+    /// Returns every settled turn of the session's durable harness history,
+    /// oldest first, read without a model; a session that never ran a
+    /// harness turn has none.
+    ///
+    /// Opening the database can apply pending migrations, and the read
+    /// settles turns whose lease expired, so it may write and wait on the
+    /// database's busy timeout; run it off any foreground task.
+    ///
+    /// # Errors
+    /// Returns an error for an identifier that is not one path component,
+    /// or when the session database exists but cannot be read.
+    pub async fn session_transcript(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<TranscriptTurn>, String> {
+        if !is_single_path_component(session_id) {
+            return Err(format!("Invalid harness session id `{session_id}`."));
+        }
+        let database = self.data_root.join(session_id).join(SESSION_DATABASE_FILE);
+        if !tokio::fs::try_exists(&database).await.unwrap_or(false) {
+            return Ok(Vec::new());
+        }
+        let store = SqliteStore::open(&database)
+            .await
+            .map_err(failure("Failed to open the harness session history"))?;
+
+        let records = match store.transcript(session_id, TurnRange::All).await {
+            Err(SessionError::NotFound { .. }) => Vec::new(),
+            result => result.map_err(failure("Failed to read the harness session history"))?,
+        };
+
+        Ok(records.into_iter().map(transcript::turn).collect())
     }
 
     /// Returns the sandbox of the session's commands run in `folder`, with
@@ -1325,6 +1357,15 @@ pub(crate) fn repository(
 /// Returns an error mapper that prefixes a harness failure with `context`.
 pub(crate) fn failure<E: Display>(context: &'static str) -> impl FnOnce(E) -> String {
     move |error| format!("{context}: {error}")
+}
+
+/// Returns whether `session_id` names exactly one directory under the data
+/// root, so it can never reach outside it.
+fn is_single_path_component(session_id: &str) -> bool {
+    !session_id.is_empty()
+        && session_id != "."
+        && session_id != ".."
+        && !session_id.contains(['/', '\\', '\0'])
 }
 
 /// Maps Agentty's reasoning level to the harness reasoning effort.

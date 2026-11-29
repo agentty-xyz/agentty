@@ -21,3 +21,5 @@ pub mod session_chat;
 pub mod session_list;
 /// Project settings page.
 pub mod setting;
+/// Harness session trajectory tree and inspector page.
+pub(crate) mod trajectory;

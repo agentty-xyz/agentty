@@ -19,6 +19,7 @@ mod session;
 #[cfg(any(test, feature = "test-utils"))]
 #[path = "test_support_test.rs"]
 pub mod test_support;
+mod transcript;
 mod usage;
 
 pub use activity::{
@@ -50,6 +51,12 @@ pub use provider_call_budget::{ProviderCallBudget, ProviderCallLedger};
 pub use reasoning::ReasoningLevel;
 pub use sandbox_escape::{SandboxEscapeRequest, SandboxEscapeScope, SandboxEscapes};
 pub use session::{ResponseStyle, SessionDiffState, SessionStats, SpeedMode};
+#[cfg(any(test, feature = "test-utils"))]
+pub use transcript::MockSessionTranscriptClient;
+pub use transcript::{
+    SessionTranscriptClient, TranscriptItem, TranscriptToolCall, TranscriptTurn,
+    TranscriptTurnStatus, TranscriptUsage,
+};
 pub use usage::{
     ApiEquivalentCost, ContextFill, CostBasis, CostEstimate, ModelUsage, PlanLogin, PricedCost,
     TurnUsage, UsageCheckpoint, UsagePurpose,

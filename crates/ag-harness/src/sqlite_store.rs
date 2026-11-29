@@ -31,7 +31,7 @@ use crate::session::{
 };
 use crate::store::{StoreBackend, StoredTurn};
 use crate::tool::{MalformedArguments, ReadArguments, ToolCall, UnknownToolCall, WriteArguments};
-use crate::transcript::{TurnRange, TurnStatus};
+use crate::transcript::{TurnRange, TurnRecord, TurnStatus};
 use crate::turn_options_snapshot::StoredTurnOptions;
 use crate::usage::{StoredTurnUsage, TurnUsage};
 use crate::write_journal::{WriteRecord, WriteStatus, content_hash};
@@ -358,6 +358,28 @@ impl Database {
     /// database cannot be opened, or a migration fails.
     pub async fn open(path: &Path) -> Result<Self, SessionError> {
         Self::open_with_timestamp_source(path, system_timestamp_source()).await
+    }
+
+    /// Returns the settled turns `range` selects of session `session_id`,
+    /// oldest first, as [`crate::Session::transcript`] reads them, without
+    /// constructing a harness or its model, so a host can show a session's
+    /// trajectory read-only.
+    ///
+    /// Like a resume, the read first settles turns whose lease expired, so
+    /// they are returned as interrupted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::NotFound`] for a missing session, and another
+    /// [`SessionError`] when the store cannot load or decode the turns.
+    pub async fn transcript(
+        &self,
+        session_id: &str,
+        range: TurnRange,
+    ) -> Result<Vec<TurnRecord>, SessionError> {
+        let turns = self.load_transcript(session_id, &range).await?;
+
+        Ok(turns.into_iter().map(TurnRecord::from_stored).collect())
     }
 
     /// Opens a SQLite database with an injected persistence timestamp source.

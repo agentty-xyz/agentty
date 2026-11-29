@@ -19,9 +19,9 @@ use crate::domain::session::{DailyActivity, Session, SessionId, activity_day_key
 use crate::domain::session_usage::{LiveUsageKey, SessionUsage};
 use crate::presentation::api_key::{API_KEY_TITLE, ApiKeyDialog};
 use crate::presentation::app_mode::{
-    AppMode, ConfirmationIntent, DiffFocus, DiffLineComments, DiffPreview, DiffRestoreTarget,
-    DiffReviewComments, DiffSidebarFocus, HelpContext, PromptModeSnapshot, UsagePanel,
-    allows_diff_line_comment_reply,
+    AppMode, ConfirmationIntent, ConfirmationViewMode, DiffFocus, DiffLineComments, DiffPreview,
+    DiffRestoreTarget, DiffReviewComments, DiffSidebarFocus, HelpContext, PromptModeSnapshot,
+    UsagePanel, allows_diff_line_comment_reply,
 };
 use crate::presentation::chatgpt_sign_in::{
     CHATGPT_SIGN_IN_LOADING_LABEL, CHATGPT_SIGN_IN_TITLE, ChatGptSignInDialog,
@@ -242,6 +242,22 @@ pub(crate) fn route_frame(frame: &mut Frame, area: Rect, context: RenderContext<
     if route_graph_page(frame, area, &context) {
         return;
     }
+    if let AppMode::Trajectory(panel) = context.mode {
+        let session_title = context
+            .sessions
+            .iter()
+            .find(|session| session.id == panel.restore.session_id)
+            .map_or("", Session::display_title);
+        page::trajectory::render(
+            frame,
+            area,
+            panel,
+            session_title,
+            context.render_cache_store.trajectory_inspector_cache(),
+        );
+
+        return;
+    }
     let RenderContext {
         graph_chat,
         active_project_id,
@@ -378,9 +394,8 @@ pub(crate) fn active_project_name(
 /// Resolves the base page painted for every mode before any overlay.
 fn surface_for_mode(mode: &AppMode) -> Surface<'_> {
     match mode {
-        AppMode::ExecutionGraph(view) => {
-            session_view_surface(&view.restore.session_id, view.restore.scroll_offset)
-        }
+        AppMode::ExecutionGraph(view) => restored_view_surface(&view.restore),
+        AppMode::Trajectory(panel) => restored_view_surface(&panel.restore),
         AppMode::Confirmation {
             confirmation_intent:
                 ConfirmationIntent::ContinueSession
@@ -486,6 +501,11 @@ fn session_view_surface(session_id: &str, scroll_offset: Option<usize>) -> Surfa
         scroll_offset,
         session_id,
     }
+}
+
+/// Resolves the session view a page restores on exit, painted behind it.
+fn restored_view_surface(restore: &ConfirmationViewMode) -> Surface<'_> {
+    session_view_surface(&restore.session_id, restore.scroll_offset)
 }
 
 /// Resolves the session page painted behind a popup opened from the
@@ -640,6 +660,7 @@ fn render_mode_overlay(
         AppMode::List
         | AppMode::ExecutionGraph(_)
         | AppMode::SessionDocument(_)
+        | AppMode::Trajectory(_)
         | AppMode::View { .. }
         | AppMode::Prompt { .. }
         | AppMode::Question { .. }

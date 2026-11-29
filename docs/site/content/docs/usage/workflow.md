@@ -619,6 +619,25 @@ uses the panel's marks, reads `$?` for a cost without a price and `local` for a 
 model, and as space narrows drops the tokens, the gauge cells, and the turn cost in that
 order.
 
+### Session Trajectory
+
+<a id="usage-session-trajectory"></a> `T` in session view opens the trajectory of an
+`ag-harness` session: every settled turn as a collapsible tree beside an inspector. Each
+turn shows its duration, tokens, and tool calls; expanding it lists, in order, the
+prompt envelope (`CONTEXT`), your prompt (`USER`), reasoning (`THINKING`), assistant
+text (`ASSISTANT`), each tool call with its target (`TOOL CALL`) and nested result
+(`RESULT`), and the final answer (`ANSWER`). The inspector shows the selected node in
+full: arguments, the whole tool output, and the turn's token usage. `/` filters the tree
+to nodes whose text matches. Terminals narrower than 100 columns show one pane at a
+time; `Enter` on a leaf opens the inspector.
+
+The page reads the session's durable harness history in the background, showing
+`Reading the trajectory…` meanwhile, and never calls a model. It shows settled turns
+only, so a running turn appears once it ends. The history keeps no tool durations or
+exit statuses, so a result reads as answered or, when the turn stopped first,
+`NO RESULT`; the session's system prompt is not part of it. Sessions on other agents
+have no harness history, and the page says so.
+
 ## Agent Definitions
 
 Generated graph proposals and the Task API choose agents from a catalog of bundled

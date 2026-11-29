@@ -12,6 +12,7 @@ mod sandbox;
 mod sandbox_escape;
 mod sign_in;
 mod tool_description;
+mod transcript;
 mod turn;
 mod turn_error;
 mod usage;

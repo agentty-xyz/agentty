@@ -322,6 +322,12 @@ async fn handle_view_key(
         return false;
     }
 
+    if key.code == KeyCode::Char('T') && is_insertable_char_key(key) {
+        app.open_trajectory(confirmation_view_mode(view_context));
+
+        return false;
+    }
+
     if let Some(choice) = view_session_snapshot.platform_task_choice
         && handle_platform_task_key(app, key, view_context, choice).await
     {

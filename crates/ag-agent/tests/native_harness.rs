@@ -291,6 +291,21 @@ async fn session_turn_answers_and_resumes_with_stored_history() {
     assert_eq!(bodies[1].matches(FULL_CONTRACT).count(), 1);
     assert!(bodies[1].contains(REFRESH_REMINDER));
     assert!(data_root.path().join("session-a/harness.db").is_file());
+    let transcript = config
+        .session_transcript("session-a")
+        .await
+        .expect("transcript");
+    assert_eq!(transcript.len(), 2);
+    assert!(
+        transcript[0]
+            .input
+            .iter()
+            .any(|input| input.contains("First question"))
+    );
+    assert!(matches!(
+        transcript[1].items.last(),
+        Some(ag_contracts::TranscriptItem::Output(output)) if output.contains("Second answer")
+    ));
     assert!(
         channel
             .start_session(ag_contracts::StartSessionRequest {

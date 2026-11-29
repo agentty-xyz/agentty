@@ -615,6 +615,7 @@ impl AppServices {
             AppEvent::PromptImagePasted { .. } => "PromptImagePasted",
             AppEvent::DiffPreviewLoaded { .. } => "DiffPreviewLoaded",
             AppEvent::SessionDiffLoaded { .. } => "SessionDiffLoaded",
+            AppEvent::SessionTranscriptLoaded { .. } => "SessionTranscriptLoaded",
             AppEvent::GitStatusUpdated { .. } => "GitStatusUpdated",
             AppEvent::VersionAvailabilityUpdated { .. } => "VersionAvailabilityUpdated",
             AppEvent::RemoteControlStatusUpdated { .. } => "RemoteControlStatusUpdated",
@@ -816,6 +817,12 @@ pub(crate) trait SessionRunFactory: Send + Sync {
     /// commit hooks, inside the sandbox of a session's own commands.
     fn session_commands(&self) -> Arc<dyn ag_contracts::SessionCommandClient>;
 
+    /// Returns the client that reads the durable transcripts of in-process
+    /// harness sessions for display. A read may first apply database
+    /// migrations or settle turns whose lease expired, so callers run it
+    /// off the foreground task.
+    fn session_transcripts(&self) -> Arc<dyn ag_contracts::SessionTranscriptClient>;
+
     /// Prepares the selected provider's resources in a session workspace
     /// before work is admitted.
     fn setup_backend(&self, kind: AgentKind, folder: &Path)
@@ -857,6 +864,10 @@ impl SessionRunFactory for RealSessionRunFactory {
 
     fn session_commands(&self) -> Arc<dyn ag_contracts::SessionCommandClient> {
         self.config.session_commands()
+    }
+
+    fn session_transcripts(&self) -> Arc<dyn ag_contracts::SessionTranscriptClient> {
+        self.config.session_transcripts()
     }
 
     fn setup_backend(

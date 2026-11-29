@@ -77,10 +77,40 @@ fn production_factory_delegates_workspace_setup_to_the_runtime() {
     assert!(result.is_ok());
 }
 
+#[tokio::test]
+async fn production_factory_reads_session_transcripts_through_the_runtime() {
+    // Arrange
+    let factory = RealSessionRunFactory::new(RuntimeConfig::default());
+
+    // Act
+    let transcript = factory
+        .session_transcripts()
+        .load("session-1".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(transcript.expect("no harness history"), Vec::new());
+}
+
 impl Drop for CleanupResource {
     fn drop(&mut self) {
         assert!(self.should_succeed, "injected cleanup failure");
     }
+}
+
+#[test]
+fn app_event_label_names_session_transcript_loads() {
+    // Arrange
+    let event = AppEvent::SessionTranscriptLoaded(crate::app::trajectory::TranscriptLoad {
+        load_id: 1,
+        result: Ok(Vec::new()),
+    });
+
+    // Act
+    let label = AppServices::app_event_label(&event);
+
+    // Assert
+    assert_eq!(label, "SessionTranscriptLoaded");
 }
 
 #[test]

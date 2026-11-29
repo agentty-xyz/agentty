@@ -27,3 +27,5 @@ pub(crate) mod review_comment;
 /// Session notes panel, its clear confirmation, and the page it restores.
 pub mod session_document;
 pub(crate) mod setting;
+/// Trajectory page of a harness session: tree, inspector, and filter.
+pub mod trajectory;

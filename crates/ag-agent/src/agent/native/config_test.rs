@@ -20,7 +20,7 @@ use ag_harness::model::{
 };
 use ag_harness::provider::{AnthropicConfig, CostTier, ModelConfiguration, ModelProvider};
 use ag_harness::recovery::ExecutionIdentity;
-use ag_harness::store::{MemoryStore, SessionStore};
+use ag_harness::store::{MemoryStore, SessionStore, SqliteStore};
 use ag_harness::{Harness, HarnessBuildError, Model};
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::{AgentModel, HarnessModelOption, HarnessModelStatus, ModelCost, ServedModel};
@@ -969,6 +969,46 @@ async fn session_database_uses_one_directory_per_session() {
         assert!(config.session_database(invalid).await.is_err(), "{invalid}");
     }
     assert!(!config.environment().is_empty());
+}
+
+#[tokio::test]
+/// Reads no turns for a session without harness history, rejects paths,
+/// and reports history it cannot open.
+async fn session_transcript_reads_only_existing_history() {
+    // Arrange
+    let data_root = tempfile::tempdir().expect("data root");
+    let config = NativeHarnessConfig::new(data_root.path().to_path_buf());
+    let other_session = data_root.path().join("other").join("harness.db");
+    std::fs::create_dir_all(other_session.parent().expect("session directory"))
+        .expect("session directory");
+    SqliteStore::open(&other_session)
+        .await
+        .expect("empty session database");
+    let corrupt = data_root.path().join("corrupt").join("harness.db");
+    std::fs::create_dir_all(corrupt.parent().expect("session directory"))
+        .expect("session directory");
+    std::fs::write(&corrupt, "not a database").expect("corrupt database");
+
+    // Act
+    let missing = config.session_transcript("missing").await;
+    let unknown = config.session_transcript("other").await;
+    let unreadable = config.session_transcript("corrupt").await;
+
+    // Assert
+    assert_eq!(missing, Ok(Vec::new()));
+    assert!(!data_root.path().join("missing").exists());
+    assert_eq!(unknown, Ok(Vec::new()));
+    assert!(
+        unreadable
+            .expect_err("a corrupt database should fail")
+            .contains("Failed to open the harness session history")
+    );
+    for invalid in ["", ".", "..", "a/b"] {
+        assert!(
+            config.session_transcript(invalid).await.is_err(),
+            "{invalid}"
+        );
+    }
 }
 
 #[tokio::test]

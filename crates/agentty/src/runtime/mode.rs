@@ -20,4 +20,5 @@ pub(crate) mod session_document;
 pub(crate) mod session_output_metric;
 pub(crate) mod session_view;
 pub(crate) mod sync_blocked;
+pub(crate) mod trajectory;
 pub(crate) mod usage;

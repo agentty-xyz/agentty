@@ -7,9 +7,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
-    AgentChannel, AgentError, AgentFuture, MockSessionCommandClient, SessionCommandClient,
-    SessionCommandOutput, SessionRef, StartSessionRequest, TurnEvent, TurnNotice, TurnRequest,
-    TurnResult,
+    AgentChannel, AgentError, AgentFuture, MockSessionCommandClient, MockSessionTranscriptClient,
+    SessionCommandClient, SessionCommandOutput, SessionRef, SessionTranscriptClient,
+    StartSessionRequest, TurnEvent, TurnNotice, TurnRequest, TurnResult,
 };
 use ag_forge::ReviewRequestClient;
 use ag_git::GitClient;
@@ -96,6 +96,16 @@ impl SessionRunFactory for TestSessionRunFactory {
 
     fn session_commands(&self) -> Arc<dyn SessionCommandClient> {
         accepting_session_commands()
+    }
+
+    /// Scripted channels keep no harness history, so transcripts are empty.
+    fn session_transcripts(&self) -> Arc<dyn SessionTranscriptClient> {
+        let mut client = MockSessionTranscriptClient::new();
+        client
+            .expect_load()
+            .returning(|_| Box::pin(async { Ok(Vec::new()) }));
+
+        Arc::new(client)
     }
 
     /// Scripted channels replace provider CLIs, so workspaces need no setup.

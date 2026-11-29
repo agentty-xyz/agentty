@@ -2512,6 +2512,7 @@ impl core::marker::StructuralPartialEq for ag_harness::store::SessionInfo
 pub struct ag_harness::store::SqliteStore
 impl ag_harness::store::SqliteStore
 pub async fn ag_harness::store::SqliteStore::open(&std::path::Path) -> core::result::Result<Self, ag_harness::SessionError>
+pub async fn ag_harness::store::SqliteStore::transcript(&self, &str, ag_harness::transcript::TurnRange) -> core::result::Result<alloc::vec::Vec<ag_harness::transcript::TurnRecord>, ag_harness::SessionError>
 impl core::clone::Clone for ag_harness::store::SqliteStore
 pub fn ag_harness::store::SqliteStore::clone(&self) -> Self
 #[non_exhaustive] pub struct ag_harness::store::WriteRecord

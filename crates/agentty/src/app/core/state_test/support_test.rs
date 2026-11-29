@@ -741,6 +741,10 @@ impl SessionRunFactory for AppServerOverrideSessionRunFactory {
         app::service::test_support::accepting_session_commands()
     }
 
+    fn session_transcripts(&self) -> Arc<dyn ag_contracts::SessionTranscriptClient> {
+        self.inner.session_transcripts()
+    }
+
     fn setup_backend(&self, _kind: AgentKind, _folder: &Path) -> Result<(), AgentError> {
         Ok(())
     }
