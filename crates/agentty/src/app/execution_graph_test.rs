@@ -975,7 +975,7 @@ async fn session_envs_place_task_worktree_nodes_and_announce_each_creation() {
     assert_eq!(prepared, Ok(()));
     assert_eq!(session_node, Ok(()));
     let missing = missing.expect_err("no record").to_string();
-    assert!(missing.ends_with("has no record"), "{missing}");
+    assert!(missing.ends_with("has no record"));
     let notice = transcript
         .lock()
         .expect("transcript")
@@ -986,7 +986,7 @@ async fn session_envs_place_task_worktree_nodes_and_announce_each_creation() {
             "[Worktree] Created {} for node first from main (1 of 10 worktrees in use)",
             worktree.branch()
         )),
-        "{notice}"
+        "creation notice"
     );
     // Each preparation held the session's status until the pass settles.
     assert_eq!(leases.0.lock().expect("leases").len(), 2);

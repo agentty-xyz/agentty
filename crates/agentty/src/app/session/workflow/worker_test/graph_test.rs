@@ -743,13 +743,13 @@ async fn assert_task_worktree_commit(has_base: bool) {
     let response = receiver.await.expect("worker completion");
     if !has_base {
         let error = result.expect_err("no base commit").to_string();
-        assert!(error.contains("has no base commit"), "{error}");
+        assert!(error.contains("has no base commit"));
         assert!(response.is_err());
         assert!(scopes.lock().expect("scopes").is_empty());
 
         return;
     }
-    assert!(result.is_ok(), "{result:?}");
+    assert!(result.is_ok());
     assert!(response.is_ok());
     // The commit hook ran in the node's own runtime sandbox.
     assert_eq!(
@@ -770,7 +770,7 @@ async fn assert_task_worktree_commit(has_base: bool) {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(notices.contains(&expected), "{notices:?}");
+    assert!(notices.contains(&expected), "commit notice");
 }
 
 /// Git of task worktree `worktree` at `folder`: on its own branch, with

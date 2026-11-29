@@ -139,7 +139,7 @@ async fn a_branch_holding_other_work_is_left_alone() {
 
     // Assert
     let error = refused.expect_err("refused").to_string();
-    assert!(error.contains("already exists with other work"), "{error}");
+    assert!(error.contains("already exists with other work"));
     assert_eq!(
         std::fs::read_to_string(folder.join("work.txt")).expect("work kept"),
         "uncommitted"
@@ -422,7 +422,9 @@ fn node(id: &str) -> GraphNode {
     }
 }
 
-/// Runs `git` with `args` in `folder` and returns its trimmed output.
+/// Runs `git` with `args` in `folder` and returns its trimmed output. A
+/// failure reports only the exit status, so no identifier in the arguments
+/// or in Git's output reaches the message.
 fn git_in(folder: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .args(args)
@@ -430,11 +432,7 @@ fn git_in(folder: &Path, args: &[&str]) -> String {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "git exited with {}", output.status);
 
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }

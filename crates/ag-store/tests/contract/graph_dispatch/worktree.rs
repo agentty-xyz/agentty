@@ -247,7 +247,7 @@ async fn claim(
 fn claimed(admission: GraphAdmission) -> Result<GraphDispatch, Box<dyn Error>> {
     match admission {
         GraphAdmission::Claimed(dispatch) => Ok(*dispatch),
-        other => Err(format!("expected a claim, got {other:?}").into()),
+        _ => Err("expected a claim".into()),
     }
 }
 

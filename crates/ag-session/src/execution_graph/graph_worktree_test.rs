@@ -71,10 +71,13 @@ fn worktree_ids_accept_only_short_ascii_names() {
     };
 
     // Act and Assert
-    for valid in ["a", "writer-1", "ABC123", &"x".repeat(64)] {
-        assert!(id(valid).is_valid(), "{valid}");
+    for (index, valid) in ["a", "writer-1", "ABC123", &"x".repeat(64)]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(id(valid).is_valid(), "valid case {index}");
     }
-    for invalid in [
+    for (index, invalid) in [
         "",
         "../..",
         "a/b",
@@ -83,8 +86,11 @@ fn worktree_ids_accept_only_short_ascii_names() {
         "é",
         "wt\n",
         &"x".repeat(65),
-    ] {
-        assert!(!id(invalid).is_valid(), "{invalid:?}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(!id(invalid).is_valid(), "invalid case {index}");
     }
 }
 
