@@ -3,7 +3,7 @@
 #![cfg(unix)]
 
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
@@ -18,12 +18,15 @@ const CACHE_STUB: &str = r#"#!/bin/sh
 case "$1" in
 --show-stats)
   if [ -n "${CACHE_WITHOUT_BASE_DIRECTORIES:-}" ]; then
-    printf '{"stats":{},"version":"0.14.0"}'
+    printf '{"stats":{},"cache_location":"Local disk: \\"%s\\"","version":"0.13.0"}' \
+      "${CACHE_LOCATION:-$CACHE_STATE}"
   else
-    printf '{"stats":{},"cache_location":"Local disk: \\"%s\\"","basedirs":[%s]}' \
-      "${CACHE_LOCATION:-$CACHE_STATE}" "$(cat "$CACHE_STATE/directories")"
+    printf '{"stats":{},"cache_location":"Local disk: \\"%s\\"","basedirs":[%s],"version":"%s"}' \
+      "${CACHE_LOCATION:-$CACHE_STATE}" "$(cat "$CACHE_STATE/directories")" \
+      "${CACHE_SERVER_VERSION:-${CACHE_VERSION:-0.20.1}}"
   fi
   exit 0;;
+--version) echo "sccache ${CACHE_VERSION:-0.20.1}"; exit 0;;
 --stop-server) echo stop >> "$CACHE_STATE/server-log"; exit 0;;
 --start-server)
   echo "start $SCCACHE_BASEDIRS" >> "$CACHE_STATE/server-log"
@@ -37,6 +40,7 @@ esac
 printf '%s\0' "$@" > "$CACHE_STATE/cache-arguments"
 printf '%s\n' "${SCCACHE_ALLOW_INCREMENTAL-unset}" "${SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS-unset}" \
   "${SCCACHE_IGNORE_SERVER_IO_ERROR-unset}" > "$CACHE_STATE/cache-environment"
+printf '%s' "${AGENTTY_CRATE_FILES-unset}" > "$CACHE_STATE/crate-files"
 exit "${CACHE_STATUS:-0}"
 "#;
 
@@ -61,14 +65,20 @@ const FAILED_RESTART: &str = "temporary/sccache-base-directories.failed";
 /// lists that checkout, and a dependency's source directory.
 struct Fixture {
     directory: TempDir,
+    parent: &'static str,
 }
 
 impl Fixture {
     fn new() -> Result<Self, Box<dyn Error>> {
+        Self::under("")
+    }
+
+    /// Places every path of the fixture in the directory `parent`.
+    fn under(parent: &'static str) -> Result<Self, Box<dyn Error>> {
         // Cargo names the wrapper and the working directory by their real
         // paths.
         let directory = tempfile::tempdir_in(env::temp_dir().canonicalize()?)?;
-        let fixture = Self { directory };
+        let fixture = Self { directory, parent };
         for name in ["bin", "cache", "checkout/.cargo", "dependency", "temporary"] {
             fs::create_dir_all(fixture.path(name))?;
         }
@@ -118,6 +128,9 @@ impl Fixture {
             .arg(self.path("compiler with spaces"))
             .args(arguments)
             .current_dir(self.path(working_directory))
+            // The test runner's own Cargo variables name another crate.
+            .env_remove("AGENTTY_CRATE_FILES")
+            .env_remove("CARGO_MANIFEST_DIR")
             .env(
                 "PATH",
                 format!("{}:/usr/bin:/bin", self.path("bin").display()),
@@ -142,7 +155,7 @@ impl Fixture {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.directory.path().join(name)
+        self.directory.path().join(self.parent).join(name)
     }
 }
 
@@ -222,6 +235,54 @@ fn cached_calls_share_workspace_crates_and_tolerate_a_restarting_server()
 }
 
 #[test]
+fn a_new_file_in_a_workspace_crate_changes_what_the_cache_is_told_it_holds()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let fixture = Fixture::new()?;
+    fs::create_dir_all(fixture.path("checkout/member/migrations"))?;
+    fs::write(fixture.path("checkout/member/migrations/001_first.sql"), "")?;
+    let remap = format!(
+        "--remap-path-prefix={}=.",
+        fixture.path("checkout").display()
+    );
+    let manifest = fixture.path("checkout/member");
+    let manifest = manifest.to_str().ok_or("temporary path is not UTF-8")?;
+    let compile = |manifest_directory: &str| -> Result<Option<String>, Box<dyn Error>> {
+        let output = fixture.run(
+            "checkout",
+            &["--crate-name", "member", remap.as_str()],
+            &[("CARGO_MANIFEST_DIR", manifest_directory)],
+        )?;
+        assert!(output.status.success());
+
+        Ok(fixture.recorded("crate-files"))
+    };
+
+    // Act
+    let first = compile(manifest)?;
+    fs::write(
+        fixture.path("checkout/member/migrations/001_first.sql"),
+        "edited",
+    )?;
+    let edited = compile(manifest)?;
+    fs::write(
+        fixture.path("checkout/member/migrations/002_second.sql"),
+        "",
+    )?;
+    let added = compile(manifest)?;
+    let dependency = fixture.path("dependency");
+    let outside = compile(dependency.to_str().ok_or("temporary path is not UTF-8")?)?;
+
+    // Assert
+    assert!(first.as_deref().is_some_and(|files| !files.is_empty()));
+    assert_eq!(edited, first);
+    assert_ne!(added, first);
+    assert_eq!(outside.as_deref(), Some(""));
+
+    Ok(())
+}
+
+#[test]
 fn checkout_sources_use_the_cache_only_when_cargo_remaps_the_root() -> Result<(), Box<dyn Error>> {
     for (working_directory, remapped, cached) in [
         ("checkout", None, false),
@@ -259,9 +320,37 @@ fn checkout_sources_use_the_cache_only_when_cargo_remaps_the_root() -> Result<()
 }
 
 #[test]
+fn a_checkout_entered_through_a_symbolic_link_is_still_inside_it() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let fixture = Fixture::new()?;
+    symlink(fixture.path("checkout"), fixture.path("linked"))?;
+    let linked = fixture.path("linked");
+
+    // Act
+    let output = fixture.run(
+        "linked",
+        &["--crate-name", "member"],
+        &[("PWD", linked.to_str().ok_or("temporary path is not UTF-8")?)],
+    )?;
+
+    // Assert
+    assert!(output.status.success());
+    assert_eq!(fixture.recorded("cache-arguments"), None);
+    assert!(fixture.recorded("compiler-arguments").is_some());
+
+    Ok(())
+}
+
+#[test]
 fn an_unlisted_checkout_restarts_the_server_with_its_root_and_the_listed_directories_that_remain()
 -> Result<(), Box<dyn Error>> {
-    for abandoned_lock in [false, true] {
+    for (abandoned_lock, version, server_version) in [
+        (false, "0.20.1", "0.20.1"),
+        (true, "0.20.1", "0.20.1"),
+        (false, "1.0.0", "1.0.0"),
+        // A server that outlived an upgrade is replaced by the new version.
+        (false, "0.20.1", "0.19.0"),
+    ] {
         // Arrange
         let fixture = Fixture::new()?;
         fs::create_dir(fixture.path("other"))?;
@@ -271,10 +360,17 @@ fn an_unlisted_checkout_restarts_the_server_with_its_root_and_the_listed_directo
         }
 
         // Act
-        let output = fixture.run("dependency", &["--crate-name", "dependency"], &[])?;
+        let output = fixture.run(
+            "dependency",
+            &["--crate-name", "dependency"],
+            &[
+                ("CACHE_VERSION", version),
+                ("CACHE_SERVER_VERSION", server_version),
+            ],
+        )?;
 
         // Assert
-        assert!(output.status.success());
+        assert!(output.status.success(), "{version}");
         assert_eq!(
             fixture.server_log(),
             [
@@ -368,15 +464,22 @@ fn an_abandoned_lock_that_cannot_be_removed_leaves_the_server_alone() -> Result<
 
 #[test]
 fn a_checkout_that_cannot_be_registered_uses_the_cache_as_it_is() -> Result<(), Box<dyn Error>> {
-    for (obstacle, server_status, cached) in [
+    for (parent, obstacle, server_status, cached) in [
         // A server that does not report its base directories.
-        (("CACHE_WITHOUT_BASE_DIRECTORIES", "1"), "0", true),
-        (("CACHE_WITHOUT_BASE_DIRECTORIES", "1"), "1", false),
+        ("", ("CACHE_WITHOUT_BASE_DIRECTORIES", "1"), "0", true),
+        ("", ("CACHE_WITHOUT_BASE_DIRECTORIES", "1"), "1", false),
+        // Servers that report base directories but key Rust results on
+        // absolute paths.
+        ("", ("CACHE_VERSION", "0.14.0"), "0", true),
+        ("", ("CACHE_VERSION", "0.19.0"), "0", true),
+        ("", ("CACHE_VERSION", "unknown"), "0", true),
         // A cache this process cannot write, as in a sandboxed session.
-        (("CACHE_LOCATION", "/nonexistent/cache"), "0", true),
+        ("", ("CACHE_LOCATION", "/nonexistent/cache"), "0", true),
+        // A root that the server's list of base directories cannot hold.
+        ("list]end", ("CACHE_VERSION", "0.20.1"), "0", true),
     ] {
         // Arrange
-        let fixture = Fixture::new()?;
+        let fixture = Fixture::under(parent)?;
         fixture.list(&[])?;
 
         // Act
@@ -387,17 +490,18 @@ fn a_checkout_that_cannot_be_registered_uses_the_cache_as_it_is() -> Result<(), 
         )?;
 
         // Assert
-        assert!(output.status.success(), "{obstacle:?}");
-        assert_eq!(fixture.server_log(), ["status"], "{obstacle:?}");
+        let case = format!("{parent} {obstacle:?}");
+        assert!(output.status.success(), "{case}");
+        assert_eq!(fixture.server_log(), ["status"], "{case}");
         assert_eq!(
             fixture.recorded("cache-arguments").is_some(),
             cached,
-            "{obstacle:?}"
+            "{case}"
         );
         assert_eq!(
             fixture.recorded("compiler-arguments").is_some(),
             !cached,
-            "{obstacle:?}"
+            "{case}"
         );
     }
 
