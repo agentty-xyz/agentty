@@ -796,3 +796,33 @@ async fn a_queue_head_that_fails_hands_the_slot_to_the_next_session_in_arrival_o
     within(holder_pass).await.expect("pass").expect("admitted");
     assert!(runs.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn a_node_failing_while_the_call_awaits_its_peers_stops_further_starts() {
+    // Arrange: `fails` and `slow` run; `after` waits for `fails`.
+    let resources = GraphResources::new(jobs(8), HashMap::new());
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let mut graph = graph(
+        "graph",
+        &[("fails", reader()), ("slow", reader()), ("after", reader())],
+    );
+    depend(&mut graph, 2, "fails");
+    let executor = executor(&graph, &resources, &started);
+    let pass = run_ready(&executor, "graph");
+    let mut first = vec![next_start(&mut runs).await, next_start(&mut runs).await];
+    first.sort_by(|left, right| left.0.cmp(&right.0));
+    let [(_, finish_fails), (_, finish_slow)] = <[_; 2]>::try_from(first).expect("two");
+
+    // Act: `fails` fails while the call awaits both; `slow` then settles.
+    finish_fails.send(()).expect("fails finishes");
+    tokio::task::yield_now().await;
+    finish_slow.send(()).expect("slow finishes");
+    let failed = within(pass).await.expect("pass task");
+
+    // Assert
+    assert_eq!(
+        failed.expect_err("fails failed").to_string(),
+        "scripted failure"
+    );
+    assert!(runs.try_recv().is_err(), "its dependent never started");
+}

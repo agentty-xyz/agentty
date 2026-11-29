@@ -371,9 +371,8 @@ impl GraphExecutor {
         let mut work = GraphWave(JoinSet::new());
         let mut failure = None;
         loop {
-            while let Some(result) = work.0.try_join_next() {
-                Self::record_failure(&mut failure, result);
-            }
+            // Finished node tasks are reaped while the call awaits a rescan;
+            // `failing` tells of a failure before its task is reaped.
             let failed = |failure: &Option<OneShotError>| {
                 failure.is_some() || failing.load(std::sync::atomic::Ordering::SeqCst)
             };
@@ -394,18 +393,14 @@ impl GraphExecutor {
                     // start, and nothing settled or asked for a rescan during
                     // the scan, so the call ends, keeping any place it kept.
                     // A node settles before it stops counting as running.
-                    Ok(false)
-                        if self.running_count() == 0
-                            && !matches!(settlements.has_changed(), Ok(true))
-                            && !failed(&failure) =>
-                    {
+                    Ok(false) if self.running_count() == 0 => {
                         // Every node task has ended or is ending; awaiting
-                        // them misses no failure, and a rescan asked for
-                        // meanwhile scans again.
+                        // them misses no failure, and a settlement or rescan
+                        // request during the scan or the drain scans again.
                         while let Some(result) = work.0.join_next().await {
                             Self::record_failure(&mut failure, result);
                         }
-                        if failure.is_none() && !matches!(settlements.has_changed(), Ok(true)) {
+                        if !failed(&failure) && !matches!(settlements.has_changed(), Ok(true)) {
                             return GraphPass {
                                 receipts,
                                 result: Ok(()),
@@ -476,15 +471,15 @@ impl GraphExecutor {
         self.running.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Keeps the first failure among node task results.
+    /// Keeps the first failure among node task results. A node task turns
+    /// its own panic into a failure and is never aborted, so it ends in a
+    /// join error only when the runtime shuts down, which ends this call
+    /// too; such a result carries no failure to keep.
     fn record_failure(
         failure: &mut Option<OneShotError>,
         result: Result<Result<(), OneShotError>, tokio::task::JoinError>,
     ) {
-        if let Err(error) = result
-            .map_err(|error| OneShotError::new(error.to_string()))
-            .and_then(|result| result)
-        {
+        if let Ok(Err(error)) = result {
             failure.get_or_insert(error);
         }
     }

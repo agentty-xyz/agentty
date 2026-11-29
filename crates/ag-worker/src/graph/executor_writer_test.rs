@@ -29,7 +29,8 @@ use crate::graph::{
 type StartedRun = (String, Option<NonZeroUsize>, oneshot::Sender<()>);
 
 /// Runner whose runs report their start and wait until the test lets them
-/// finish; a node named `panics` panics instead.
+/// finish; a node named `panics` panics instead, and one named `fails`
+/// fails once let finish.
 struct GatedRunner(mpsc::UnboundedSender<StartedRun>);
 
 #[async_trait]
@@ -45,6 +46,9 @@ impl GraphNodeRunner for GatedRunner {
             .0
             .send((request.dispatch.node.id.clone(), request.build_jobs, finish));
         let _ = finished.await;
+        if request.dispatch.node.id == "fails" {
+            return Err(OneShotError::new("scripted failure"));
+        }
 
         Ok("response".into())
     }
