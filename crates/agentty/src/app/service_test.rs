@@ -99,6 +99,20 @@ impl Drop for CleanupResource {
 }
 
 #[test]
+fn app_event_label_names_recorded_orchestrator_directives() {
+    // Arrange
+    let event = AppEvent::OrchestratorDirectivesRecorded {
+        session_id: "sess".into(),
+    };
+
+    // Act
+    let label = AppServices::app_event_label(&event);
+
+    // Assert
+    assert_eq!(label, "OrchestratorDirectivesRecorded");
+}
+
+#[test]
 fn app_event_label_names_session_transcript_loads() {
     // Arrange
     let event = AppEvent::SessionTranscriptLoaded(crate::app::trajectory::TranscriptLoad {

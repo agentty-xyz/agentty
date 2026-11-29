@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO session_orchestration_pool_extension\n    (id, session_id, additional_provider_call_count, created_at)\nVALUES (?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "fad2fa34893390fcb0ec654d806a6f0cd7489a691fcb29a74f200b45899ffeea"
+}

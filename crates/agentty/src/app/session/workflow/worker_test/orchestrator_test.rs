@@ -24,17 +24,19 @@ use super::support::{
     insert_in_progress_test_session, mock_fs_client_with_existing_directories,
     mock_git_client_detecting_main_repo, transcript_text,
 };
+use crate::app::AppEvent;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
 use crate::app::orchestrator_brief::{
-    OrchestratorBriefSource, OrchestratorScope, OrchestratorTurn,
+    APPLIED_DIRECTIVE_KINDS, OrchestratorBriefSource, OrchestratorScope, OrchestratorTurn,
+    ScopedGraph,
 };
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::domain::session::{SessionId, Status};
 use crate::domain::transient_message::GeneratedTurnLabels;
-use crate::infra::db::AppRepositories;
+use crate::infra::db::{AppRepositories, OrchestratorDirectiveState};
 
 /// A session that orchestrates its graphs, whose brief shows one graph.
 struct OneGraph;
@@ -47,15 +49,55 @@ impl OrchestratorBriefSource for OneGraph {
                 omitted_graphs: 3,
                 ..OrchestratorBrief::default()
             },
-            scope: OrchestratorScope::default(),
+            scope: OrchestratorScope {
+                graphs: [(
+                    "graph-1".to_string(),
+                    ScopedGraph {
+                        budget_id: None,
+                        graph_id: "graph".into(),
+                        nodes: std::collections::BTreeMap::new(),
+                        revision: std::num::NonZeroU64::MIN,
+                        status: ag_session::ExecutionGraphStatus::Paused,
+                    },
+                )]
+                .into(),
+                kinds: APPLIED_DIRECTIVE_KINDS.to_vec(),
+                ..OrchestratorScope::default()
+            },
         })
     }
+}
+
+/// What one directing turn left: whether its request carried the brief,
+/// its transcript, how many directives it recorded pending, and whether it
+/// told the app to apply them.
+struct DirectingTurn {
+    briefed: bool,
+    pending: usize,
+    signaled: bool,
+    transcript: String,
+}
+
+/// A Git boundary over a clean worktree of the main repository `main`.
+fn clean_git_client(main: &Path) -> ag_git::MockGitClient {
+    let mut git_client = mock_git_client_detecting_main_repo(main.to_path_buf());
+    git_client
+        .expect_tracked_worktree_status()
+        .returning(|_| Box::pin(async { Ok(String::new()) }));
+    git_client
+        .expect_diff_stats()
+        .returning(|_, _| Box::pin(async { Ok(DiffStats::default()) }));
+    git_client
+        .expect_is_worktree_clean()
+        .returning(|_| Box::pin(async { Ok(true) }));
+
+    git_client
 }
 
 /// Runs one turn of `turn_metadata` whose provider returns two graph
 /// directives, one of them malformed, and returns whether the request
 /// carried the brief and the transcript after the turn.
-async fn run_directing_turn(turn_metadata: TurnMetadata) -> (bool, String) {
+async fn run_directing_turn(turn_metadata: TurnMetadata, sends_malformed: bool) -> DirectingTurn {
     let base_dir = tempdir().expect("temporary directory");
     let db = AppRepositories::in_memory().await.expect("db");
     insert_in_progress_test_session(&db).await;
@@ -71,7 +113,7 @@ async fn run_directing_turn(turn_metadata: TurnMetadata) -> (bool, String) {
                 .as_ref()
                 .is_some_and(|brief| brief.omitted_graphs == 3);
 
-            Box::pin(async {
+            Box::pin(async move {
                 let mut assistant_message = AgentResponse::plain("Graph 1 waits for a worktree.");
                 assistant_message.graph_directives = vec![
                     GraphDirectiveItem::from_value(json!({"calls": null, "graph": "graph-1",
@@ -79,6 +121,9 @@ async fn run_directing_turn(turn_metadata: TurnMetadata) -> (bool, String) {
                         "text": null})),
                     GraphDirectiveItem::from_value(json!("resume everything")),
                 ];
+                assistant_message
+                    .graph_directives
+                    .truncate(if sends_malformed { 2 } else { 1 });
 
                 Ok(TurnResult {
                     assistant_message,
@@ -89,20 +134,13 @@ async fn run_directing_turn(turn_metadata: TurnMetadata) -> (bool, String) {
                 })
             })
         });
-    let mut git_client = mock_git_client_detecting_main_repo(base_dir.path().join("main"));
-    git_client
-        .expect_tracked_worktree_status()
-        .returning(|_| Box::pin(async { Ok(String::new()) }));
-    git_client
-        .expect_diff_stats()
-        .returning(|_, _| Box::pin(async { Ok(DiffStats::default()) }));
-    git_client
-        .expect_is_worktree_clean()
-        .returning(|_| Box::pin(async { Ok(true) }));
+    let git_client = clean_git_client(&base_dir.path().join("main"));
     let transcript = empty_transcript();
+    let (app_event_tx, mut app_events) = mpsc::unbounded_channel();
+    let repositories = db.clone();
     let context = SessionWorkerContext {
         agentty_root: base_dir.path().to_path_buf(),
-        app_event_tx: mpsc::unbounded_channel().0,
+        app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -138,8 +176,23 @@ async fn run_directing_turn(turn_metadata: TurnMetadata) -> (bool, String) {
     .await
     .expect("turn");
     let briefed = *briefed.lock().expect("briefed");
+    let pending = repositories
+        .session_orchestration()
+        .orchestrator_directives("sess1", OrchestratorDirectiveState::Pending)
+        .await
+        .expect("directives")
+        .len();
+    let mut signaled = false;
+    while let Ok(event) = app_events.try_recv() {
+        signaled |= matches!(event, AppEvent::OrchestratorDirectivesRecorded { .. });
+    }
 
-    (briefed, transcript_text(&transcript))
+    DirectingTurn {
+        briefed,
+        pending,
+        signaled,
+        transcript: transcript_text(&transcript),
+    }
 }
 
 #[tokio::test]
@@ -151,16 +204,18 @@ async fn a_user_chat_turn_reads_the_brief_and_its_directives_are_refused_with_a_
     };
 
     // Act
-    let (briefed, transcript) = Box::pin(run_directing_turn(user)).await;
+    let turn = Box::pin(run_directing_turn(user, true)).await;
 
     // Assert
-    assert!(briefed);
-    assert!(transcript.contains("Graph 1 waits for a worktree."));
-    assert!(transcript.contains(
-        "[Graph Refused] The host applied none of this turn's 2 graph directive(s):\n- 1 × \
-         `resume_graph`: graph directives are not available yet\n- 1 × a malformed directive"
+    assert!(turn.briefed);
+    assert!(turn.transcript.contains("Graph 1 waits for a worktree."));
+    assert!(turn.transcript.contains(
+        "[Graph Refused] The host refused 1 of this turn's 2 graph directive(s):\n- 1 × a \
+         malformed directive"
     ));
-    assert!(!transcript.contains("resume everything"));
+    assert!(!turn.transcript.contains("resume everything"));
+    assert_eq!(turn.pending, 1);
+    assert!(turn.signaled);
 }
 
 #[tokio::test]
@@ -170,10 +225,29 @@ async fn a_generated_turn_reads_no_brief_and_its_directives_are_dropped_unseen()
     generated.generated_turn = Some(GeneratedTurnLabels::review_comments(1));
 
     // Act
-    let (briefed, transcript) = Box::pin(run_directing_turn(generated)).await;
+    let turn = Box::pin(run_directing_turn(generated, true)).await;
 
     // Assert
-    assert!(!briefed);
-    assert!(transcript.contains("Graph 1 waits for a worktree."));
-    assert!(!transcript.contains("[Graph Refused]"));
+    assert!(!turn.briefed);
+    assert!(turn.transcript.contains("Graph 1 waits for a worktree."));
+    assert!(!turn.transcript.contains("[Graph Refused]"));
+    assert_eq!(turn.pending, 0);
+    assert!(!turn.signaled);
+}
+
+#[tokio::test]
+async fn a_user_chat_turn_whose_directives_all_pass_writes_no_refusal() {
+    // Arrange
+    let user = TurnMetadata {
+        is_user_message: true,
+        ..default_turn_metadata()
+    };
+
+    // Act
+    let turn = Box::pin(run_directing_turn(user, false)).await;
+
+    // Assert
+    assert!(!turn.transcript.contains("[Graph Refused]"));
+    assert_eq!(turn.pending, 1);
+    assert!(turn.signaled);
 }

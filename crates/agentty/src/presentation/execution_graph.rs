@@ -278,6 +278,7 @@ impl GraphView {
             // The listing stays what the user confirms; freeing checks each
             // directory again.
             GraphEditKind::ReclaimSpace => refreshed.can_offer_reclaim(),
+            GraphEditKind::ExtendPool => refreshed.can_extend_pool(),
         }
     }
 
@@ -322,6 +323,12 @@ impl GraphView {
     /// See [`GraphActionTarget::can_extend_budget`].
     pub(crate) fn can_extend_budget(&self) -> bool {
         self.action_target().can_extend_budget()
+    }
+
+    /// Whether `b` raises the session's provider-call pool: the session's
+    /// chat orchestrates its graphs and no spent budget is selected.
+    pub(crate) fn can_extend_pool(&self) -> bool {
+        self.orchestrator_calls.is_some() && !self.can_extend_budget()
     }
 
     /// See [`GraphActionTarget::is_focused_review`].
@@ -1066,6 +1073,11 @@ pub(crate) struct KeptWorktree {
     pub(crate) session_ended: bool,
 }
 
+/// What a confirmation to cancel a node that owns its standalone worktree
+/// says the cancel drops, as the inspector and the chat's cancel ask it.
+pub(crate) const OWNED_WORKTREE_CANCEL_DROPS: &str =
+    "Its worktree goes with the changes it has not committed, unless it holds commits";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GraphEditKind {
     Cancel,
@@ -1079,6 +1091,9 @@ pub(crate) enum GraphEditKind {
     /// Typed confirmation that frees the listed ignored worktree
     /// directories.
     ReclaimSpace,
+    /// Number of provider calls to add to the session's pool, which the
+    /// session's chat allots from.
+    ExtendPool,
     Reply,
     /// Confirmation of a withdrawal that takes more than the selected node
     /// or leaves the graph nothing to run.

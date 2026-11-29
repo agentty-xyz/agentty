@@ -9,9 +9,7 @@ use std::sync::{Arc, Mutex};
 use ag_contracts::{AgentError, TurnResult, TurnUsage};
 use ag_forge as forge;
 use ag_git::{CommitHookRunner, GitClient};
-use ag_protocol::{
-    AgentResponse, GraphDirectiveItem, ReviewCommentOutcome, ReviewCommentResolution,
-};
+use ag_protocol::{AgentResponse, ReviewCommentOutcome, ReviewCommentResolution};
 use ag_telemetry::{FutureExt as _, Outcome, Span};
 use ag_worker::RunClient;
 use serde_json;
@@ -31,14 +29,15 @@ use super::{SessionTaskService, StatusTransition, published_branch};
 use crate::app::AppEvent;
 use crate::app::assist::AssistContext;
 use crate::app::graph_activity::GraphActivityRegistry;
-use crate::app::orchestrator_brief::{OrchestratorScope, refusal_notice};
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, TurnAppliedState};
 use crate::domain::agent::{AgentKind, AgentSelection};
 use crate::domain::session::{QueuedMessage, SessionFollowUpTask, SessionId, Status};
 use crate::domain::session_message::{SessionMessageKind, SessionTranscript};
 use crate::domain::transcript_notice::TranscriptNotice;
-use crate::infra::db::{AppRepositories, NewSessionReviewCommentResolution, SessionTurnMetadata};
+use crate::infra::db::{
+    AppRepositories, NewSessionReviewCommentResolution, OrchestratorTurnRecord, SessionTurnMetadata,
+};
 use crate::infra::fs::FsClient;
 
 /// Completion requirements for ordered effects after a persisted response.
@@ -238,6 +237,9 @@ impl TurnFinalizerContext {
 /// corresponding reducer projection.
 struct TurnPersistence<'a> {
     context: &'a PostTurnContext,
+    /// The directives an orchestrator turn sent and the outcomes its brief
+    /// reported, recorded in the same transaction as the turn.
+    orchestrator: Option<OrchestratorTurnRecord>,
     review_comment_resolutions: &'a [NewSessionReviewCommentResolution],
     session_agent: AgentSelection,
 }
@@ -276,6 +278,7 @@ impl TurnPersistence<'_> {
             .persist_session_turn_metadata(
                 &self.context.session_id,
                 &SessionTurnMetadata {
+                    orchestrator: self.orchestrator.clone(),
                     harness_turn_report: harness_report,
                     instruction_conversation_id,
                     model: session_model.as_str().to_string(),
@@ -491,11 +494,8 @@ async fn apply_successful_turn_result(
         .await;
     }
     activity.clear_live(&context.app_event_tx, &context.session_id);
-    if let Some(scope) = &turn_metadata.orchestrator
-        && !assistant_message.graph_directives.is_empty()
-    {
-        append_refused_directives_notice(context, scope, &assistant_message.graph_directives).await;
-    }
+    let (orchestrator, has_pending_directives) =
+        check_orchestrator_directives(context, &turn_metadata, &assistant_message).await;
     // Review-comment replies cite the commit the withheld effects never make.
     let review_comment_resolutions =
         if assistant_message.questions.is_empty() && branch_effects == BranchEffects::Run {
@@ -511,6 +511,7 @@ async fn apply_successful_turn_result(
     let persistence = Span::child("turn.persist");
     let turn_applied_state = match (TurnPersistence {
         context,
+        orchestrator,
         review_comment_resolutions: &review_comment_resolutions,
         session_agent: turn_metadata.session_agent,
     }
@@ -543,6 +544,13 @@ async fn apply_successful_turn_result(
         session_id: context.session_id.clone(),
         turn_applied_state,
     });
+    if has_pending_directives {
+        let _ = context
+            .app_event_tx
+            .send(AppEvent::OrchestratorDirectivesRecorded {
+                session_id: context.session_id.clone(),
+            });
+    }
     if branch_effects == BranchEffects::Run {
         apply_successful_turn_effects(
             context,
@@ -836,18 +844,47 @@ fn validate_review_comment_outcomes(
     }
 }
 
-/// Tells the user why the host applied none of an orchestrator turn's
-/// graph directives, in the bounded notice [`refusal_notice`] writes, so
-/// none is silently ignored. While the host applies no directive kind,
-/// every directive is refused this way. The work is boxed, so it adds
-/// nothing to the state of every turn's future.
+/// Checks the graph directives of a turn that read a brief and returns
+/// what its persistence records, with whether any directive waits for the
+/// app to apply it, after telling the user which the host refused. Every
+/// other turn's directives are ignored unseen.
+async fn check_orchestrator_directives(
+    context: &PostTurnContext,
+    turn_metadata: &TurnMetadata,
+    assistant_message: &AgentResponse,
+) -> (Option<OrchestratorTurnRecord>, bool) {
+    let Some(scope) = turn_metadata.orchestrator.as_deref() else {
+        return (None, false);
+    };
+    let recorded = scope.record_directives(&assistant_message.graph_directives);
+    append_refused_directives_notice(context, recorded.notice.as_deref()).await;
+    let has_pending = recorded.has_pending();
+
+    (
+        Some(OrchestratorTurnRecord {
+            batch_id: Uuid::new_v4().to_string(),
+            directives: recorded.directives,
+            reported: scope.reported.clone(),
+        }),
+        has_pending,
+    )
+}
+
+/// Tells the user which of an orchestrator turn's graph directives the
+/// host refused when it recorded them, in the bounded `notice`, if any,
+/// [`crate::app::orchestrator_brief::OrchestratorScope::record_directives`]
+/// wrote, so none is silently
+/// ignored. The work is boxed, so it adds nothing to the state of every
+/// turn's future.
 fn append_refused_directives_notice<'a>(
     context: &'a PostTurnContext,
-    scope: &'a OrchestratorScope,
-    directives: &'a [GraphDirectiveItem],
+    notice: Option<&'a str>,
 ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
-        let message = TranscriptNotice::GraphRefused.format(refusal_notice(scope, directives));
+        let Some(notice) = notice else {
+            return;
+        };
+        let message = TranscriptNotice::GraphRefused.format(notice);
         SessionTaskService::append_workflow_notice(
             &context.transcript,
             &context.db,

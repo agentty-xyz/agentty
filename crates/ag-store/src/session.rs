@@ -41,6 +41,9 @@ pub struct SessionTurnMetadata {
     pub instruction_conversation_id: Option<String>,
     /// Session model the harness turn report is recorded under.
     pub model: String,
+    /// The directives an orchestrator turn sent and the outcomes its brief
+    /// reported; `None` for every other turn.
+    pub orchestrator: Option<crate::OrchestratorTurnRecord>,
     /// Persisted provider-native conversation identifier for future resumes.
     pub provider_conversation_id: Option<String>,
     /// Serialized clarification-question payload stored on the session row.
@@ -1682,6 +1685,15 @@ WHERE id = ?
             &turn_metadata.review_comment_resolutions,
         )
         .await?;
+        if let Some(record) = &turn_metadata.orchestrator {
+            crate::session_orchestration::record_orchestrator_turn(
+                &mut transaction,
+                session_id,
+                record,
+                now,
+            )
+            .await?;
+        }
 
         transaction.commit().await?;
 

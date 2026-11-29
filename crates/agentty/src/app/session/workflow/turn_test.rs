@@ -105,6 +105,7 @@ async fn resumed_upgrade_clears_legacy_instructions_until_successful_persistence
         .persist_session_turn_metadata(
             "worker",
             &SessionTurnMetadata {
+                orchestrator: None,
                 harness_turn_report: None,
                 instruction_conversation_id: Some("current-bootstrap".into()),
                 model: model_fixture::CODEX_MODEL_ID.into(),

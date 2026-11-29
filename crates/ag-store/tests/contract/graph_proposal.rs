@@ -16,7 +16,7 @@ use ag_session::{
 };
 use ag_store::Database;
 
-async fn seed(database: &Database) -> Result<(), Box<dyn Error>> {
+pub(crate) async fn seed(database: &Database) -> Result<(), Box<dyn Error>> {
     let project = database.projects().upsert_project("project", None).await?;
     database
         .sessions()
@@ -101,7 +101,7 @@ fn resolved_expansion(
 
 /// Approves a new-graph proposal `id` whose target asks for `label`, and
 /// returns the published graph.
-async fn approve_new_graph(
+pub(crate) async fn approve_new_graph(
     database: &Database,
     id: &str,
     label: &str,

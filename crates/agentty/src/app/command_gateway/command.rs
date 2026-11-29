@@ -18,6 +18,9 @@ pub(crate) enum CommandInitiator {
     SessionApi,
     /// A paired device connected through remote control.
     Remote,
+    /// The session's orchestrator, applying a graph directive its chat
+    /// turn sent.
+    Orchestrator,
 }
 
 /// One admission attempt. Its identity is not a durable-operation deduplication
@@ -175,6 +178,17 @@ pub(crate) struct DiscardTaskWorktreeRequest {
     pub(crate) worktree: ag_session::TaskWorktreeId,
 }
 
+/// An increase of a session's provider-call pool by `additional_calls`,
+/// under the idempotency key `action_id`.
+pub(crate) struct SessionCallPoolExtension {
+    /// Idempotency key of the increase.
+    pub(crate) action_id: String,
+    /// Calls to add.
+    pub(crate) additional_calls: usize,
+    /// The orchestrated session.
+    pub(crate) session_id: SessionId,
+}
+
 /// Application inputs for workflows that return an admission result.
 pub(crate) enum SessionMutation {
     GraphProposal {
@@ -203,6 +217,9 @@ pub(crate) enum SessionMutation {
     ExtendExecutionGraphBudget {
         request: ag_session::ExtendGraphBudgetRequest,
     },
+    /// Raises a session's provider-call pool, which its chat allots from;
+    /// only the terminal may.
+    ExtendSessionCallPool(SessionCallPoolExtension),
     ContinueExecutionGraphNode {
         request: Box<ag_session::ContinueGraphNodeRequest>,
     },
@@ -314,6 +331,9 @@ impl SessionMutation {
             Self::DiscardTaskWorktree { .. } => ("discard_task_worktree", None),
             Self::ResumeExecutionGraph { .. } => ("resume_execution_graph", None),
             Self::ExtendExecutionGraphBudget { .. } => ("extend_execution_graph_budget", None),
+            Self::ExtendSessionCallPool(extension) => {
+                ("extend_session_call_pool", Some(&extension.session_id))
+            }
             Self::ContinueExecutionGraphNode { .. } => ("continue_execution_graph_node", None),
             Self::AcceptExecutionGraphResult { .. } => ("accept_execution_graph_result", None),
             Self::ActOnSessionGraph { request } => {
@@ -378,6 +398,7 @@ impl SessionMutation {
             | Self::DiscardTaskWorktree { .. }
             | Self::ResumeExecutionGraph { .. }
             | Self::ExtendExecutionGraphBudget { .. }
+            | Self::ExtendSessionCallPool(_)
             | Self::ContinueExecutionGraphNode { .. }
             | Self::StartExecutionGraph { .. }
             | Self::AcceptExecutionGraphResult { .. }

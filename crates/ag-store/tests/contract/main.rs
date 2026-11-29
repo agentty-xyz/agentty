@@ -8,6 +8,7 @@ mod graph_proposal;
 mod repository;
 mod schema_naming;
 mod session_document;
+mod session_orchestration;
 mod task;
 mod task_agent;
 mod task_agent_turn;

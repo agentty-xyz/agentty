@@ -64,6 +64,7 @@ fn remote_control_is_served_exactly_the_mutations_the_owner_approved() {
         (discard_task_worktree(), RemoteScope::NotServed),
         (resume_execution_graph(), RemoteScope::NotServed),
         (extend_execution_graph_budget(), RemoteScope::NotServed),
+        (extend_session_call_pool(), RemoteScope::NotServed),
         (continue_execution_graph_node(), RemoteScope::NotServed),
         (start_execution_graph(), RemoteScope::NotServed),
         (accept_execution_graph_result(), RemoteScope::NotServed),
@@ -102,7 +103,7 @@ fn remote_control_is_served_exactly_the_mutations_the_owner_approved() {
 }
 
 /// Number of [`SessionMutation`] shapes [`variant_number`] tells apart.
-const MUTATION_VARIANTS: usize = 28;
+const MUTATION_VARIANTS: usize = 29;
 
 /// Numbers each mutation shape. A new variant fails to compile here until
 /// it is numbered; keep [`MUTATION_VARIANTS`] one past the highest number,
@@ -142,6 +143,7 @@ fn variant_number(mutation: &SessionMutation) -> usize {
         SessionMutation::WithdrawExecutionGraphNode { .. } => 25,
         SessionMutation::CancelExecutionGraphNode { .. } => 26,
         SessionMutation::DiscardTaskWorktree { .. } => 27,
+        SessionMutation::ExtendSessionCallPool(_) => 28,
     }
 }
 
@@ -460,6 +462,14 @@ fn extend_execution_graph_budget() -> SessionMutation {
             graph: graph_control(),
         },
     }
+}
+
+fn extend_session_call_pool() -> SessionMutation {
+    SessionMutation::ExtendSessionCallPool(super::SessionCallPoolExtension {
+        action_id: "pool".into(),
+        additional_calls: 1,
+        session_id: "sess".into(),
+    })
 }
 
 fn continue_execution_graph_node() -> SessionMutation {

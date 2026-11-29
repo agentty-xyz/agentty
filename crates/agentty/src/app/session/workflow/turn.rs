@@ -514,8 +514,12 @@ fn attach_orchestrator_brief<'a>(
             .orchestrator_turn(&context.session_id, &request.folder)
             .await
         {
+            let mut scope = turn.scope;
+            // Only a user's turn reads a brief, so its prompt is the
+            // message the user wrote.
+            scope.user_message = Some(request.prompt.text.clone());
             request.orchestrator_brief = Some(Box::new(turn.brief));
-            turn_metadata.orchestrator = Some(Box::new(turn.scope));
+            turn_metadata.orchestrator = Some(Box::new(scope));
         }
     })
 }

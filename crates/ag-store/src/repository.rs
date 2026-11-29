@@ -160,6 +160,7 @@ impl AppRepositories {
                 session_orchestration: Arc::new(
                     crate::session_orchestration::SqliteSessionOrchestrationRepository::new(
                         pool.clone(),
+                        Arc::clone(&timestamp_source),
                     ),
                 ),
                 setting: Arc::new(setting::SqliteSettingRepository::new(pool.clone())),

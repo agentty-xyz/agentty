@@ -14,8 +14,8 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::domain::graph_resource::{MeasuredSize, ReclaimOffer};
 use crate::presentation::execution_graph::{
-    FOCUSED_REVIEW_NOTE, GraphEditKind, GraphEditor, GraphView, PROPOSAL_REPLY_HINT,
-    QUESTION_REPLY_HINT, UNAVAILABLE_STATUS_LABEL, blocked_reason_labels,
+    FOCUSED_REVIEW_NOTE, GraphEditKind, GraphEditor, GraphView, OWNED_WORKTREE_CANCEL_DROPS,
+    PROPOSAL_REPLY_HINT, QUESTION_REPLY_HINT, UNAVAILABLE_STATUS_LABEL, blocked_reason_labels,
 };
 use crate::presentation::graph_chat::{
     CHILD_INDENT, ChildrenProgress, gate_label, proposal_preview,
@@ -251,9 +251,9 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
              running{}",
             view.node().map_or_default(|node| node.node_id.as_str()),
             if view.action_target().owns_worktree() {
-                ". Its worktree goes with the changes it has not committed, unless it holds commits"
+                format!(". {OWNED_WORKTREE_CANCEL_DROPS}")
             } else {
-                ""
+                String::new()
             }
         ),
         GraphEditKind::DiscardWorktree => format!(
@@ -279,6 +279,9 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
             "Type how many provider calls to add to budget {}, then Enter (recorded; Esc cancels)",
             view.exhausted_budget().unwrap_or_default()
         ),
+        GraphEditKind::ExtendPool => "Type how many provider calls to add to the session's pool, \
+                                      then Enter (Esc cancels)"
+            .into(),
         GraphEditKind::Withdraw => view
             .withdrawal_preview()
             .map_or_default(|preview| preview.prompt()),
@@ -436,6 +439,8 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
     }
     if view.can_extend_budget() {
         actions.push("b add provider calls");
+    } else if view.can_extend_pool() {
+        actions.push("b raise chat call pool");
     }
     if view.can_cancel() {
         actions.push("x cancel graph");

@@ -307,7 +307,10 @@ impl App {
     /// pages it names: every caller's but the terminal's, which shows only
     /// the active page.
     fn leases_pages(initiator: CommandInitiator) -> bool {
-        initiator != CommandInitiator::SessionView
+        matches!(
+            initiator,
+            CommandInitiator::SessionApi | CommandInitiator::Remote
+        )
     }
 
     /// Loads or reloads the viewed page of the switcher's project

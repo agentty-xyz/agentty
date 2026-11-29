@@ -40,6 +40,9 @@ pub enum TranscriptNotice {
     ForkError,
     /// Follow-up task execution failure.
     FollowUpTaskError,
+    /// A graph directive of an orchestrator turn that the host applied, or
+    /// one that waits for the user's confirmation.
+    Graph,
     /// Graph directives of an orchestrator turn that the host did not
     /// apply.
     GraphRefused,
@@ -103,6 +106,7 @@ impl TranscriptNotice {
             Self::Error => "[Error]",
             Self::ForkError => "[Fork Error]",
             Self::FollowUpTaskError => "[Follow-Up Task Error]",
+            Self::Graph => "[Graph]",
             Self::GraphRefused => "[Graph Refused]",
             Self::Merge => "[Merge]",
             Self::MergeError => "[Merge Error]",

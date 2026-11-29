@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT COUNT(*) AS \"count!: i64\"\nFROM session_orchestration_directive\nWHERE state = 'pending'\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "09b5e3c38abe4bfd15c6b9d051b2e8faa9a3cee957b144c1047b55a52afb0d44"
+}

@@ -4,8 +4,8 @@ use ag_session::{CreateSessionRequest, ProjectScope, ReviewRequest, SessionError
 use tokio::sync::oneshot;
 
 use super::{
-    CommandDelivery, CommandInitiator, RemoteScope, ReviewRequestCommand, SessionCommand,
-    SessionMutation,
+    CommandDelivery, CommandInitiator, RemoteScope, ReviewRequestCommand, SessionCallPoolExtension,
+    SessionCommand, SessionMutation,
 };
 use crate::app::message_admission::{MessageIntent, MessagePlan};
 use crate::app::session_api::api_error_from_app;
@@ -67,7 +67,7 @@ impl App {
                 response_tx,
             } => {
                 let changes_graph = request.changes_graph();
-                let result = self.execute_session_mutation(request).await;
+                let result = self.execute_session_mutation(request, initiator).await;
                 // Remote devices refetch the graphs they show, whichever
                 // frontend admitted the change.
                 if changes_graph {
@@ -255,6 +255,7 @@ impl App {
     async fn execute_session_mutation(
         &mut self,
         request: SessionMutation,
+        initiator: CommandInitiator,
     ) -> Result<(), SessionError> {
         match request {
             SessionMutation::GraphProposal { command } => {
@@ -278,6 +279,9 @@ impl App {
             SessionMutation::ExtendExecutionGraphBudget { request } => {
                 self.extend_api_execution_graph_budget(request).await
             }
+            SessionMutation::ExtendSessionCallPool(extension) => {
+                self.extend_session_call_pool(extension).await
+            }
             SessionMutation::ContinueExecutionGraphNode { request } => {
                 self.continue_api_execution_graph_node(*request).await
             }
@@ -285,11 +289,14 @@ impl App {
                 self.start_api_execution_graph(*request).await
             }
             SessionMutation::AcceptExecutionGraphResult { reference } => {
-                self.accept_api_execution_graph_result(*reference).await
+                self.accept_api_execution_graph_result(*reference, initiator)
+                    .await
             }
             SessionMutation::ActOnSessionGraph { request } => {
                 match self.api_graph_action_mutation(*request).await {
-                    Ok(mutation) => Box::pin(self.execute_session_mutation(mutation)).await,
+                    Ok(mutation) => {
+                        Box::pin(self.execute_session_mutation(mutation, initiator)).await
+                    }
                     Err(error) => Err(SessionError::Operation(error)),
                 }
             }
@@ -325,13 +332,7 @@ impl App {
             SessionMutation::CreateTask {
                 request,
                 session_id,
-            } => self
-                .services
-                .db()
-                .tasks()
-                .create_task(&session_id, &request)
-                .await
-                .map_err(|error| SessionError::Operation(error.to_string())),
+            } => self.create_api_task(&session_id, &request).await,
             SessionMutation::SubmitTask {
                 request,
                 session_id,
@@ -350,6 +351,39 @@ impl App {
             SessionMutation::Merge { session_id } => self.merge_api_session(&session_id).await,
             SessionMutation::SyncProject { scope } => self.sync_api_project(scope).await,
         }
+    }
+
+    /// Raises a session's provider-call pool as `extension` asks; a
+    /// redelivery adds nothing.
+    async fn extend_session_call_pool(
+        &self,
+        extension: SessionCallPoolExtension,
+    ) -> Result<(), SessionError> {
+        self.services
+            .db()
+            .session_orchestration()
+            .extend_session_call_pool(
+                &extension.session_id,
+                &extension.action_id,
+                u64::try_from(extension.additional_calls).unwrap_or(u64::MAX),
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| SessionError::Operation(error.to_string()))
+    }
+
+    /// Records the task `request` describes for `session_id`.
+    async fn create_api_task(
+        &self,
+        session_id: &SessionId,
+        request: &ag_session::CreateTaskRequest,
+    ) -> Result<(), SessionError> {
+        self.services
+            .db()
+            .tasks()
+            .create_task(session_id, request)
+            .await
+            .map_err(|error| SessionError::Operation(error.to_string()))
     }
 
     /// Routes one prepared turn prompt through the lifecycle path for the

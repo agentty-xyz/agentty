@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO session_orchestration_directive\n    (batch_id, position, session_id, directive, state, detail, created_at, settled_at)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "48c4bd78a4c1c25db2fca787fe29f145665a320d2f059a7ea5903ec17801a200"
+}

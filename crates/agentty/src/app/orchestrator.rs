@@ -1,0 +1,1090 @@
+//! The graph directives of an orchestrator turn: how the worker checks and
+//! records them with the turn, and how the app applies each recorded one,
+//! at most once, through the command gateway.
+//!
+//! A directive acts only on what its turn's brief showed: the worker
+//! resolves each one against the turn's [`OrchestratorScope`] into the
+//! exact execution, output, or revision it names, and records it `pending`,
+//! or `refused` with the reason. The app then applies each pending one,
+//! checking that its target is still the one the turn saw, writes a notice,
+//! and records where it stands for the next turn's brief. A cancel is never
+//! applied from a directive: it waits for the user's confirmation in the
+//! terminal. Directives left pending by a restart are refused at startup.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::num::NonZeroU64;
+
+use ag_protocol::{
+    GraphDirective, GraphDirectiveItem, GraphDirectiveKind, OrchestratorBriefOutcome,
+    OrchestratorBriefOutcomeState, OrchestratorBriefWaitingItem, OrchestratorBriefWaitingKind,
+};
+use ag_session::{
+    ContinueGraphNodeRequest, ExecutionGraphStatus, ExtendGraphBudgetRequest, GraphControlRequest,
+    GraphExecutionRef, GraphNodeContinuation, GraphNodeStatus, GraphResultRef,
+    ResumeExecutionGraphRequest, SessionError, WithdrawGraphNodeRequest,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::app::App;
+use crate::app::command_gateway::{
+    CommandDelivery, CommandInitiator, SessionCommand, SessionMutation,
+};
+use crate::app::orchestrator_brief::{
+    DirectiveRefusal, OrchestratorScope, ScopedGraph, ScopedNode, turn_directives,
+};
+use crate::domain::session::SessionId;
+use crate::domain::transcript_notice::TranscriptNotice;
+use crate::infra::db::{
+    AppRepositories, NewOrchestratorDirective, OrchestratorDirectiveKey,
+    OrchestratorDirectiveRecord, OrchestratorDirectiveState, PoolGrant,
+};
+use crate::presentation::app_mode::AppMode;
+use crate::presentation::execution_graph::{OWNED_WORKTREE_CANCEL_DROPS, withdrawal_notice};
+
+/// Who the host records as acting on a directive's behalf.
+pub(crate) const ORCHESTRATOR_ACTOR: &str = "orchestrator";
+
+/// How a node reads an answer the session's model wrote, so it never takes
+/// it for the user's.
+const ORCHESTRATOR_ANSWER_LEAD: &str = "Answer from the session's orchestrator, not the user:";
+
+/// Why a directive a restart left pending is refused.
+pub(crate) const RESTART_REFUSAL: &str =
+    "the application restarted before it applied this directive";
+
+/// Longest model text a notice quotes, in characters.
+const NOTICE_TEXT_MAX_CHARS: usize = 200;
+
+/// One recorded directive: what it asked for, by the host-validated names
+/// the turn's brief showed, and the exact action it resolved to.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct StoredDirective {
+    /// The exact action, for a directive the host accepted.
+    pub(crate) action: Option<DirectiveAction>,
+    /// The handle of the graph it names, when the brief listed it.
+    pub(crate) graph: Option<String>,
+    /// Its kind, when it was well formed.
+    pub(crate) kind: Option<GraphDirectiveKind>,
+    /// The node it names, when the brief listed it in that graph.
+    pub(crate) node: Option<String>,
+}
+
+/// The exact action a directive resolved to against its turn's brief.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "type")]
+pub(crate) enum DirectiveAction {
+    /// Accept the exact output version the brief listed as waiting.
+    AcceptOutput {
+        /// The output version.
+        reference: Box<GraphResultRef>,
+    },
+    /// Answer the exact execution whose question the brief listed.
+    AnswerNode {
+        /// The asking execution.
+        execution: GraphExecutionRef,
+        /// The graph.
+        graph_id: String,
+        /// Whether `message` is the user's own message, forwarded.
+        is_forwarded: bool,
+        /// What the node reads as the answer.
+        message: String,
+        /// The asking node.
+        node_id: String,
+        /// The revision the brief showed.
+        revision: NonZeroU64,
+    },
+    /// Ask the user to cancel the exact running execution.
+    CancelNode {
+        /// The execution to cancel.
+        execution: GraphExecutionRef,
+        /// The graph.
+        graph_id: String,
+        /// Whether the node works in a standalone worktree of its own.
+        in_own_worktree: bool,
+        /// The node.
+        node_id: String,
+        /// The revision the brief showed.
+        revision: NonZeroU64,
+    },
+    /// Add calls from the session's pool to the graph's only budget.
+    ExtendBudget {
+        /// The budget.
+        budget_id: String,
+        /// Calls to add.
+        calls: usize,
+        /// The graph.
+        graph_id: String,
+        /// The revision the brief showed.
+        revision: NonZeroU64,
+    },
+    /// Resume the paused graph at the revision the brief showed.
+    ResumeGraph {
+        /// The graph.
+        graph_id: String,
+        /// The revision the brief showed.
+        revision: NonZeroU64,
+    },
+    /// Withdraw a node that never started.
+    WithdrawNode {
+        /// The graph.
+        graph_id: String,
+        /// The node.
+        node_id: String,
+        /// The revision the brief showed.
+        revision: NonZeroU64,
+    },
+}
+
+/// What the worker records for a turn's directives, and the notice of the
+/// ones it refused.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(crate) struct RecordedDirectives {
+    /// One row per directive the host read, in order.
+    pub(crate) directives: Vec<NewOrchestratorDirective>,
+    /// The bounded refusal notice, when it refused any or ignored some past
+    /// the per-response bound.
+    pub(crate) notice: Option<String>,
+}
+
+impl RecordedDirectives {
+    /// Whether any recorded directive waits for the app to apply it.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.directives
+            .iter()
+            .any(|directive| directive.state == OrchestratorDirectiveState::Pending)
+    }
+}
+
+impl OrchestratorScope {
+    /// Resolves `directive` into the exact action it asks for on what the
+    /// brief showed.
+    ///
+    /// # Errors
+    /// Returns why the directive is refused: it names something the brief
+    /// did not list, or asks for what its target did not allow then.
+    pub(crate) fn resolve(
+        &self,
+        directive: &GraphDirective,
+    ) -> Result<DirectiveAction, DirectiveRefusal> {
+        self.check(directive)?;
+        // `check` accepts only kinds the host applies, each of which names a
+        // listed graph, and a listed node where the kind names one.
+        let graph = directive
+            .graph
+            .as_deref()
+            .and_then(|handle| self.graph(handle))
+            .ok_or(DirectiveRefusal::KindUnavailable)?;
+        let node = directive
+            .node
+            .as_deref()
+            .and_then(|node| graph.nodes.get(node).map(|scoped| (node, scoped)));
+
+        match (directive.kind, node) {
+            (GraphDirectiveKind::ResumeGraph, _) => {
+                if graph.status != ExecutionGraphStatus::Paused {
+                    return Err(DirectiveRefusal::NotPaused);
+                }
+
+                Ok(DirectiveAction::ResumeGraph {
+                    graph_id: graph.graph_id.clone(),
+                    revision: graph.revision,
+                })
+            }
+            (GraphDirectiveKind::ExtendBudget, _) => Self::resolve_extension(directive, graph),
+            (kind, Some((node_id, node))) => {
+                self.resolve_node(kind, directive, graph, node_id, node)
+            }
+            // Starting and extending graphs, which `check` already refused.
+            (_, None) => Err(DirectiveRefusal::KindUnavailable),
+        }
+    }
+
+    /// Resolves a directive of `kind` on the listed node `node_id` of
+    /// `graph`.
+    fn resolve_node(
+        &self,
+        kind: GraphDirectiveKind,
+        directive: &GraphDirective,
+        graph: &ScopedGraph,
+        node_id: &str,
+        node: &ScopedNode,
+    ) -> Result<DirectiveAction, DirectiveRefusal> {
+        let (graph_id, revision, node_id) =
+            (graph.graph_id.clone(), graph.revision, node_id.to_string());
+        match kind {
+            GraphDirectiveKind::WithdrawNode => {
+                if node.execution.is_some() || node.status != GraphNodeStatus::Pending {
+                    return Err(DirectiveRefusal::NodeStarted);
+                }
+
+                Ok(DirectiveAction::WithdrawNode {
+                    graph_id,
+                    node_id,
+                    revision,
+                })
+            }
+            GraphDirectiveKind::CancelNode => {
+                let execution = node
+                    .execution
+                    .clone()
+                    .filter(|_| {
+                        matches!(
+                            node.status,
+                            GraphNodeStatus::Queued | GraphNodeStatus::Running
+                        )
+                    })
+                    .ok_or(DirectiveRefusal::NodeNotRunning)?;
+
+                Ok(DirectiveAction::CancelNode {
+                    execution,
+                    graph_id,
+                    in_own_worktree: node.in_own_worktree,
+                    node_id,
+                    revision,
+                })
+            }
+            GraphDirectiveKind::AnswerNode => {
+                let execution = node.question.clone().ok_or(DirectiveRefusal::NoQuestion)?;
+                let (message, is_forwarded) = self.answer_of(directive)?;
+
+                Ok(DirectiveAction::AnswerNode {
+                    execution,
+                    graph_id,
+                    is_forwarded,
+                    message,
+                    node_id,
+                    revision,
+                })
+            }
+            GraphDirectiveKind::AcceptOutput if self.user_message.is_none() => {
+                Err(DirectiveRefusal::UserTurnOnly)
+            }
+            GraphDirectiveKind::AcceptOutput => match node.outputs.as_slice() {
+                [reference] => Ok(DirectiveAction::AcceptOutput {
+                    reference: Box::new(reference.clone()),
+                }),
+                [] => Err(DirectiveRefusal::NoOutput),
+                _ => Err(DirectiveRefusal::SeveralOutputs),
+            },
+            // Starting and extending graphs, which `check` already refused.
+            _ => Err(DirectiveRefusal::KindUnavailable),
+        }
+    }
+
+    /// What an `answer_node` directive sends, and whether it forwards the
+    /// user's own message: a written answer is cleaned, bounded, and marked
+    /// as the orchestrator's.
+    fn answer_of(&self, directive: &GraphDirective) -> Result<(String, bool), DirectiveRefusal> {
+        let Some(text) = &directive.text else {
+            let message = self
+                .user_message
+                .clone()
+                .ok_or(DirectiveRefusal::UserTurnOnly)?;
+
+            return Ok((message, true));
+        };
+        let answer = cleaned_text(text);
+        if answer.is_empty() || answer.len() > GraphDirective::TEXT_MAX_BYTES {
+            return Err(DirectiveRefusal::InvalidAnswer);
+        }
+
+        Ok((format!("{ORCHESTRATOR_ANSWER_LEAD}\n\n{answer}"), false))
+    }
+
+    /// Resolves an `extend_budget` directive on `graph`.
+    fn resolve_extension(
+        directive: &GraphDirective,
+        graph: &ScopedGraph,
+    ) -> Result<DirectiveAction, DirectiveRefusal> {
+        let calls = directive
+            .calls
+            .filter(|calls| (1..=GraphDirective::MAX_CALLS).contains(calls))
+            .ok_or(DirectiveRefusal::CallsOutOfRange)?;
+        if matches!(
+            graph.status,
+            ExecutionGraphStatus::Completed | ExecutionGraphStatus::Cancelled
+        ) {
+            return Err(DirectiveRefusal::SettledGraph);
+        }
+        let budget_id = graph.budget_id.clone().ok_or(DirectiveRefusal::NoBudget)?;
+
+        Ok(DirectiveAction::ExtendBudget {
+            budget_id,
+            // Bounded by `MAX_CALLS`, so it fits.
+            calls: usize::try_from(calls).unwrap_or(usize::MAX),
+            graph_id: graph.graph_id.clone(),
+            revision: graph.revision,
+        })
+    }
+
+    /// The names `directive` gives that the brief listed, so a record
+    /// never keeps a name the model made up.
+    fn listed_names(&self, directive: &GraphDirective) -> (Option<String>, Option<String>) {
+        let graph = directive
+            .graph
+            .as_deref()
+            .and_then(|handle| self.graph(handle).map(|graph| (handle, graph)));
+        let node = graph.and_then(|(_, graph)| {
+            directive
+                .node
+                .as_ref()
+                .filter(|node| graph.nodes.contains_key(*node))
+                .cloned()
+        });
+
+        (graph.map(|(handle, _)| handle.to_string()), node)
+    }
+
+    /// Checks each of the turn's directive `items` the host reads and
+    /// returns the rows to record with the turn, and the notice of the
+    /// ones it refused, grouped by reason with counts.
+    pub(crate) fn record_directives(&self, items: &[GraphDirectiveItem]) -> RecordedDirectives {
+        let (read, past_bound) = turn_directives(items);
+        let mut directives = Vec::with_capacity(read.len());
+        let mut reasons = Vec::<(String, usize)>::new();
+        for (position, item) in (0_u32..).zip(read) {
+            let (stored, refusal) = match item {
+                GraphDirectiveItem::Directive(directive) => {
+                    let (graph, node) = self.listed_names(directive);
+                    let (action, refusal) = match self.resolve(directive) {
+                        Ok(action) => (Some(action), None),
+                        Err(refusal) => (
+                            None,
+                            Some(format!(
+                                "`{}`: {}",
+                                directive.kind.as_str(),
+                                refusal.reason()
+                            )),
+                        ),
+                    };
+
+                    (
+                        StoredDirective {
+                            action,
+                            graph,
+                            kind: Some(directive.kind),
+                            node,
+                        },
+                        refusal,
+                    )
+                }
+                GraphDirectiveItem::Invalid(_) => (
+                    StoredDirective::default(),
+                    Some("a malformed directive".to_string()),
+                ),
+            };
+            if let Some(reason) = &refusal {
+                match reasons.iter_mut().find(|(known, _)| known == reason) {
+                    Some((_, count)) => *count += 1,
+                    None => reasons.push((reason.clone(), 1)),
+                }
+            }
+            directives.push(NewOrchestratorDirective {
+                detail: refusal.unwrap_or_default(),
+                directive: serde_json::to_string(&stored).unwrap_or_default(),
+                position,
+                state: if stored.action.is_some() {
+                    OrchestratorDirectiveState::Pending
+                } else {
+                    OrchestratorDirectiveState::Refused
+                },
+            });
+        }
+        let refused = reasons.iter().map(|(_, count)| count).sum::<usize>() + past_bound;
+        let notice = (refused > 0).then(|| {
+            let mut lines = vec![format!(
+                "The host refused {refused} of this turn's {} graph directive(s):",
+                items.len()
+            )];
+            lines.extend(
+                reasons
+                    .into_iter()
+                    .map(|(reason, count)| format!("- {count} × {reason}")),
+            );
+            if past_bound > 0 {
+                lines.push(format!(
+                    "- {past_bound} more past the limit of {} per response",
+                    GraphDirective::MAX_PER_RESPONSE
+                ));
+            }
+
+            lines.join("\n")
+        });
+
+        RecordedDirectives { directives, notice }
+    }
+}
+
+/// Reads a recorded directive; a row that cannot be read reads as one that
+/// names nothing.
+pub(crate) fn stored_directive(record: &OrchestratorDirectiveRecord) -> StoredDirective {
+    serde_json::from_str(&record.directive).unwrap_or_default()
+}
+
+/// Where a recorded directive stands, as a brief reports it.
+pub(crate) fn brief_outcome(record: &OrchestratorDirectiveRecord) -> OrchestratorBriefOutcome {
+    let stored = stored_directive(record);
+
+    OrchestratorBriefOutcome {
+        detail: record.detail.clone(),
+        graph: stored.graph,
+        kind: stored.kind,
+        node: stored.node,
+        state: match record.state {
+            OrchestratorDirectiveState::Applied | OrchestratorDirectiveState::Confirmed => {
+                OrchestratorBriefOutcomeState::Applied
+            }
+            OrchestratorDirectiveState::Refused => OrchestratorBriefOutcomeState::Refused,
+            OrchestratorDirectiveState::Declined => OrchestratorBriefOutcomeState::Declined,
+            OrchestratorDirectiveState::Pending
+            | OrchestratorDirectiveState::AwaitingConfirmation => {
+                OrchestratorBriefOutcomeState::AwaitingConfirmation
+            }
+        },
+    }
+}
+
+/// A cancel that waits for the user's confirmation, as a brief's waiting
+/// item.
+pub(crate) fn confirmation_item(
+    record: &OrchestratorDirectiveRecord,
+) -> OrchestratorBriefWaitingItem {
+    let stored = stored_directive(record);
+
+    OrchestratorBriefWaitingItem {
+        graph: stored.graph,
+        kind: OrchestratorBriefWaitingKind::Confirmation,
+        node: stored.node,
+        text: "Canceling this node waits for the user's confirmation in the terminal.".to_string(),
+    }
+}
+
+/// The action identity of the directive `key`: a UUID derived from its
+/// batch and position, so a redelivered directive applies nothing twice.
+fn action_id(key: &OrchestratorDirectiveKey) -> String {
+    let half = |salt: u8| {
+        let mut hasher = DefaultHasher::new();
+        (salt, &key.batch_id, key.position).hash(&mut hasher);
+
+        u128::from(hasher.finish())
+    };
+
+    uuid::Uuid::from_u128((half(0) << 64) | half(1)).to_string()
+}
+
+/// `text` without hidden characters, trimmed.
+fn cleaned_text(text: &str) -> String {
+    text.chars()
+        .filter(|character| !ag_protocol::is_hidden_character(*character))
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// `text` as a notice may quote it: cleaned, on one line, without code
+/// spans, and bounded.
+fn quoted(text: &str) -> String {
+    let line = cleaned_text(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('`', "'");
+    let mut quoted = line.chars().take(NOTICE_TEXT_MAX_CHARS).collect::<String>();
+    if quoted.len() < line.len() {
+        quoted.push('…');
+    }
+
+    quoted
+}
+
+/// How a notice names the node `node` of the graph `graph`.
+fn target_name(stored: &StoredDirective) -> String {
+    match (&stored.node, &stored.graph) {
+        (Some(node), Some(graph)) => format!("`{node}` of `{graph}`"),
+        (None, Some(graph)) => format!("`{graph}`"),
+        _ => "a graph".to_string(),
+    }
+}
+
+/// What applying one directive came to.
+struct Applied {
+    /// The account the next brief reports and the notice states.
+    detail: String,
+    /// Whether the store already moved the directive to its new state.
+    is_settled: bool,
+    /// Where it stands now.
+    state: OrchestratorDirectiveState,
+}
+
+impl Applied {
+    /// A directive the host applied, with `detail`.
+    fn done(detail: String) -> Self {
+        Self {
+            detail,
+            is_settled: false,
+            state: OrchestratorDirectiveState::Applied,
+        }
+    }
+
+    /// A directive the host refused when it applied it, because `reason`.
+    fn refused(reason: impl Into<String>) -> Self {
+        Self {
+            detail: quoted(&reason.into()),
+            is_settled: false,
+            state: OrchestratorDirectiveState::Refused,
+        }
+    }
+}
+
+impl App {
+    /// Refuses every directive a previous run of the application left
+    /// pending, so none is applied late.
+    pub(crate) async fn refuse_leftover_orchestrator_directives(repositories: &AppRepositories) {
+        if let Err(error) = repositories
+            .session_orchestration()
+            .refuse_pending_orchestrator_directives(RESTART_REFUSAL)
+            .await
+        {
+            tracing::warn!(%error, "leftover orchestrator directives could not be refused");
+        }
+    }
+
+    /// Applies each pending directive of `session_id` in the order its turn
+    /// sent them, writing a notice for each and recording where it stands.
+    pub(crate) async fn apply_orchestrator_directives(&mut self, session_id: &SessionId) {
+        let pending = match self
+            .services
+            .db()
+            .session_orchestration()
+            .orchestrator_directives(session_id, OrchestratorDirectiveState::Pending)
+            .await
+        {
+            Ok(pending) => pending,
+            Err(error) => {
+                tracing::warn!(%error, "pending orchestrator directives could not be read");
+
+                return;
+            }
+        };
+        for record in pending {
+            Box::pin(self.apply_orchestrator_directive(session_id, &record)).await;
+        }
+        self.graph_chat.invalidate();
+    }
+
+    /// Applies one pending directive and records and announces where it
+    /// stands.
+    async fn apply_orchestrator_directive(
+        &mut self,
+        session_id: &SessionId,
+        record: &OrchestratorDirectiveRecord,
+    ) {
+        let stored = stored_directive(record);
+        let applied = match &stored.action {
+            Some(action) => {
+                self.apply_directive_action(session_id, &record.key, &stored, action)
+                    .await
+            }
+            None => Applied::refused("the recorded directive could not be read"),
+        };
+        if !applied.is_settled
+            && let Err(error) = self
+                .services
+                .db()
+                .session_orchestration()
+                .settle_orchestrator_directive(
+                    &record.key,
+                    OrchestratorDirectiveState::Pending,
+                    applied.state,
+                    &applied.detail,
+                )
+                .await
+        {
+            tracing::warn!(%error, "an orchestrator directive's outcome could not be recorded");
+        }
+        let notice = match applied.state {
+            OrchestratorDirectiveState::Refused => TranscriptNotice::GraphRefused.format(format!(
+                "`{}` on {}: {}",
+                stored.kind.map_or("directive", GraphDirectiveKind::as_str),
+                target_name(&stored),
+                applied.detail
+            )),
+            _ => TranscriptNotice::Graph.format(&applied.detail),
+        };
+        self.append_output_for_session(session_id, &notice).await;
+    }
+
+    /// Applies `action`, checking first that its target is still the one
+    /// the turn saw.
+    async fn apply_directive_action(
+        &mut self,
+        session_id: &SessionId,
+        key: &OrchestratorDirectiveKey,
+        stored: &StoredDirective,
+        action: &DirectiveAction,
+    ) -> Applied {
+        let target = target_name(stored);
+        let action_id = action_id(key);
+        match action {
+            DirectiveAction::WithdrawNode {
+                graph_id,
+                node_id,
+                revision,
+            } => {
+                let control = GraphControlRequest {
+                    graph_id: graph_id.clone(),
+                    revision: *revision,
+                };
+
+                self.apply_withdrawal(action_id, control, node_id, &target)
+                    .await
+            }
+            DirectiveAction::CancelNode { .. } => Applied {
+                detail: format!(
+                    "The chat asks to cancel {target}, which is running. Confirm or decline it in \
+                     the terminal."
+                ),
+                is_settled: false,
+                state: OrchestratorDirectiveState::AwaitingConfirmation,
+            },
+            DirectiveAction::AnswerNode {
+                execution,
+                graph_id,
+                is_forwarded,
+                message,
+                node_id,
+                revision,
+            } => {
+                let account = if *is_forwarded {
+                    format!("Forwarded your message to {target} as its answer.")
+                } else {
+                    let answer = message
+                        .strip_prefix(ORCHESTRATOR_ANSWER_LEAD)
+                        .unwrap_or(message);
+
+                    format!("Answered {target} for the chat: {}", quoted(answer))
+                };
+                let request = ContinueGraphNodeRequest {
+                    action_id,
+                    execution: execution.clone(),
+                    graph_id: graph_id.clone(),
+                    kind: GraphNodeContinuation::Reply {
+                        attachments: Vec::new(),
+                        message: message.clone(),
+                    },
+                    node_id: node_id.clone(),
+                    revision: *revision,
+                };
+
+                self.apply_answer(session_id, request, account).await
+            }
+            DirectiveAction::AcceptOutput { reference } => {
+                self.apply_acceptance(session_id, reference, &target).await
+            }
+            DirectiveAction::ResumeGraph { graph_id, revision } => {
+                let control = GraphControlRequest {
+                    graph_id: graph_id.clone(),
+                    revision: *revision,
+                };
+
+                self.apply_resume(control, &target).await
+            }
+            DirectiveAction::ExtendBudget {
+                budget_id,
+                calls,
+                graph_id,
+                revision,
+            } => {
+                let request = ExtendGraphBudgetRequest {
+                    action_id,
+                    additional_calls: *calls,
+                    budget_id: budget_id.clone(),
+                    graph: GraphControlRequest {
+                        graph_id: graph_id.clone(),
+                        revision: *revision,
+                    },
+                };
+
+                self.extend_graph_budget_from_pool(session_id, key, &target, &request)
+                    .await
+            }
+        }
+    }
+
+    /// Withdraws `node_id`, which never started, and its unstarted
+    /// dependents, under `action_id`.
+    async fn apply_withdrawal(
+        &mut self,
+        action_id: String,
+        graph: GraphControlRequest,
+        node_id: &str,
+        target: &str,
+    ) -> Applied {
+        let graph_id = graph.graph_id.clone();
+        let mutation = SessionMutation::WithdrawExecutionGraphNode {
+            request: WithdrawGraphNodeRequest {
+                action_id,
+                actor: ORCHESTRATOR_ACTOR.to_string(),
+                graph,
+                node_id: node_id.to_string(),
+            },
+        };
+        if let Err(error) = self.admit_orchestrator_mutation(mutation).await {
+            return Applied::refused(error.to_string());
+        }
+        let definition = self
+            .services
+            .db()
+            .graphs()
+            .load_graph(&graph_id, None)
+            .await;
+        let progress = self.services.execution_graph_progress(&graph_id).await;
+        let account = withdrawal_notice(
+            definition.ok().flatten().as_ref(),
+            progress.ok().flatten().as_ref(),
+            node_id,
+        );
+
+        Applied::done(format!("{account} The chat asked for this in {target}."))
+    }
+
+    /// Sends `request`'s answer to the execution that asked, while it still
+    /// waits for one, and gives `account` of it.
+    async fn apply_answer(
+        &mut self,
+        session_id: &SessionId,
+        request: ContinueGraphNodeRequest,
+        account: String,
+    ) -> Applied {
+        let waits = self
+            .services
+            .session_graph_snapshot(session_id)
+            .await
+            .map(|snapshot| {
+                self.services
+                    .awaiting_nodes_in(&snapshot)
+                    .iter()
+                    .any(|node| node.execution == request.execution)
+            });
+        match waits {
+            Ok(true) => {}
+            Ok(false) => return Applied::refused("the node no longer waits for this answer"),
+            Err(error) => return Applied::refused(error.to_string()),
+        }
+        let mutation = SessionMutation::ContinueExecutionGraphNode {
+            request: Box::new(request),
+        };
+        if let Err(error) = self.admit_orchestrator_mutation(mutation).await {
+            return Applied::refused(error.to_string());
+        }
+
+        Applied::done(account)
+    }
+
+    /// Accepts the exact output version `reference`, while it still waits
+    /// for acceptance.
+    async fn apply_acceptance(
+        &mut self,
+        session_id: &SessionId,
+        reference: &GraphResultRef,
+        target: &str,
+    ) -> Applied {
+        let waits = match self.services.session_graph_snapshot(session_id).await {
+            Ok(snapshot) => self
+                .services
+                .awaiting_outputs_in(&snapshot)
+                .await
+                .map(|outputs| {
+                    outputs
+                        .iter()
+                        .any(|(output, _)| output.reference == *reference)
+                }),
+            Err(error) => Err(error.to_string()),
+        };
+        match waits {
+            Ok(true) => {}
+            Ok(false) => return Applied::refused("the output no longer waits for acceptance"),
+            Err(error) => return Applied::refused(error),
+        }
+        let mutation = SessionMutation::AcceptExecutionGraphResult {
+            reference: Box::new(reference.clone()),
+        };
+        if let Err(error) = self.admit_orchestrator_mutation(mutation).await {
+            return Applied::refused(error.to_string());
+        }
+
+        Applied::done(format!(
+            "Accepted output `{}` of {target}, as you asked.",
+            reference.output_name
+        ))
+    }
+
+    /// Resumes `graph`, while it is still paused at the revision the turn
+    /// saw.
+    async fn apply_resume(&mut self, graph: GraphControlRequest, target: &str) -> Applied {
+        match self
+            .services
+            .execution_graph_progress(&graph.graph_id)
+            .await
+        {
+            Ok(Some(progress))
+                if progress.status == ExecutionGraphStatus::Paused
+                    && progress.revision == graph.revision => {}
+            Ok(_) => {
+                return Applied::refused(
+                    "the graph is no longer paused at the revision the chat saw",
+                );
+            }
+            Err(error) => return Applied::refused(error.to_string()),
+        }
+        let mutation = SessionMutation::ResumeExecutionGraph {
+            request: ResumeExecutionGraphRequest { graph },
+        };
+        if let Err(error) = self.admit_orchestrator_mutation(mutation).await {
+            return Applied::refused(error.to_string());
+        }
+
+        Applied::done(format!("Resumed {target}."))
+    }
+
+    /// Adds a directive's calls from the session's pool to a graph's
+    /// budget, in one store transaction that also records the directive
+    /// applied, then hands them to the graph's live driver.
+    async fn extend_graph_budget_from_pool(
+        &mut self,
+        session_id: &SessionId,
+        key: &OrchestratorDirectiveKey,
+        target: &str,
+        request: &ExtendGraphBudgetRequest,
+    ) -> Applied {
+        let detail = format!(
+            "Added {} calls to {target} from the session's pool.",
+            request.additional_calls
+        );
+        let grant = self
+            .services
+            .db()
+            .session_orchestration()
+            .extend_graph_budget_from_pool(key, session_id, request, &detail)
+            .await;
+        match grant {
+            Ok(PoolGrant::Granted { left }) => {
+                self.services.add_live_budget_calls(
+                    &request.graph.graph_id,
+                    &request.budget_id,
+                    request.additional_calls,
+                );
+
+                Applied {
+                    detail: format!("{detail} {left} calls are left in the pool."),
+                    is_settled: true,
+                    state: OrchestratorDirectiveState::Applied,
+                }
+            }
+            Ok(PoolGrant::Short { left }) => Applied::refused(format!(
+                "the session's pool has {left} calls left; raise it from the graph view"
+            )),
+            Ok(PoolGrant::Settled) => Applied {
+                detail,
+                is_settled: true,
+                state: OrchestratorDirectiveState::Applied,
+            },
+            Err(error) => Applied::refused(error.to_string()),
+        }
+    }
+
+    /// The oldest cancel of `session_id` that waits for the user's
+    /// confirmation, with the question the terminal asks.
+    pub(crate) async fn pending_orchestrator_confirmation(
+        &self,
+        session_id: &SessionId,
+    ) -> Option<(OrchestratorDirectiveKey, String)> {
+        let awaiting = self
+            .services
+            .db()
+            .session_orchestration()
+            .orchestrator_directives(session_id, OrchestratorDirectiveState::AwaitingConfirmation)
+            .await
+            .ok()?;
+
+        awaiting.into_iter().find_map(|record| {
+            let stored = stored_directive(&record);
+            let Some(DirectiveAction::CancelNode {
+                in_own_worktree, ..
+            }) = &stored.action
+            else {
+                return None;
+            };
+            let worktree = if *in_own_worktree {
+                format!(" {OWNED_WORKTREE_CANCEL_DROPS}.")
+            } else {
+                String::new()
+            };
+
+            Some((
+                record.key,
+                format!(
+                    "The session's chat asks to cancel {}, which is running. Canceling stops its \
+                     turn, which then produces no result.{worktree}",
+                    target_name(&stored)
+                ),
+            ))
+        })
+    }
+
+    /// Applies the user's answer to the open orchestrator cancel
+    /// confirmation and returns to the session view.
+    pub(crate) async fn answer_orchestrator_cancel(&mut self, is_confirmed: bool) {
+        if let AppMode::Confirmation {
+            restore_view: Some(restore_view),
+            ..
+        } = &self.mode
+        {
+            self.mode = restore_view.clone().into_view_mode();
+        }
+        let Some((session_id, confirmation)) = self.graph_chat.take_asked() else {
+            return;
+        };
+        let key = OrchestratorDirectiveKey {
+            batch_id: confirmation.batch_id,
+            position: confirmation.position,
+        };
+        self.decide_orchestrator_cancel(&session_id, &key, is_confirmed)
+            .await;
+    }
+
+    /// Applies the user's answer to the cancel `key` of `session_id`
+    /// waits for: a confirmation cancels exactly the execution the chat
+    /// saw running, and anything else declines it. Each answer counts once.
+    pub(crate) async fn decide_orchestrator_cancel(
+        &mut self,
+        session_id: &SessionId,
+        key: &OrchestratorDirectiveKey,
+        is_confirmed: bool,
+    ) {
+        let repository = self.services.db().session_orchestration();
+        let Some(record) = repository
+            .orchestrator_directives(session_id, OrchestratorDirectiveState::AwaitingConfirmation)
+            .await
+            .ok()
+            .and_then(|awaiting| awaiting.into_iter().find(|record| record.key == *key))
+        else {
+            return;
+        };
+        let stored = stored_directive(&record);
+        let target = target_name(&stored);
+        let (state, detail) = match (&stored.action, is_confirmed) {
+            (
+                Some(DirectiveAction::CancelNode {
+                    execution,
+                    graph_id,
+                    node_id,
+                    revision,
+                    ..
+                }),
+                true,
+            ) => {
+                let mutation = SessionMutation::CancelExecutionGraphNode {
+                    request: Box::new(ag_session::CancelGraphNodeRequest {
+                        execution: execution.clone(),
+                        graph: GraphControlRequest {
+                            graph_id: graph_id.clone(),
+                            revision: *revision,
+                        },
+                        node_id: node_id.clone(),
+                    }),
+                };
+                // The user's confirmation, which said what the cancel drops,
+                // lets the worktree of exactly this execution go with it, as
+                // the inspector's cancel does.
+                self.confirm_orchestrator_owner_cancel(graph_id, node_id, execution)
+                    .await;
+                // The user's confirmation admits the cancel, not the chat.
+                let admitted = Box::pin(self.admit_session_command(SessionCommand::new(
+                    CommandInitiator::SessionView,
+                    CommandDelivery::Admission {
+                        request: mutation,
+                        response_tx: None,
+                    },
+                )))
+                .await;
+                match admitted {
+                    Ok(()) => (
+                        OrchestratorDirectiveState::Confirmed,
+                        format!("Canceled {target}, as you confirmed."),
+                    ),
+                    Err(error) => (
+                        OrchestratorDirectiveState::Refused,
+                        format!("`cancel_node` on {target}: {}", quoted(&error.to_string())),
+                    ),
+                }
+            }
+            _ => (
+                OrchestratorDirectiveState::Declined,
+                format!("Kept {target} running, as you chose."),
+            ),
+        };
+        let notice = if state == OrchestratorDirectiveState::Refused {
+            TranscriptNotice::GraphRefused.format(&detail)
+        } else {
+            TranscriptNotice::Graph.format(&detail)
+        };
+        if let Err(error) = self
+            .services
+            .db()
+            .session_orchestration()
+            .settle_orchestrator_directive(
+                key,
+                OrchestratorDirectiveState::AwaitingConfirmation,
+                state,
+                &detail,
+            )
+            .await
+        {
+            tracing::warn!(%error, "an orchestrator cancel's answer could not be recorded");
+        }
+        self.append_output_for_session(session_id, &notice).await;
+        self.graph_chat.invalidate();
+    }
+
+    /// Records the user's confirmed cancel of `node_id` of `graph_id` in
+    /// the worktree ledger, as the inspector's cancel does, while its latest
+    /// execution is still `execution`.
+    async fn confirm_orchestrator_owner_cancel(
+        &self,
+        graph_id: &str,
+        node_id: &str,
+        execution: &GraphExecutionRef,
+    ) {
+        let definition = self.services.db().graphs().load_graph(graph_id, None).await;
+        let progress = self.services.execution_graph_progress(graph_id).await;
+        if let (Ok(Some(graph)), Ok(Some(progress))) = (definition, progress)
+            && let Some(node) = graph.nodes.iter().find(|node| node.id == node_id)
+            && let Some(state) = progress.nodes.iter().find(|state| {
+                state.node_id == node_id && state.executions.last() == Some(execution)
+            })
+        {
+            self.confirm_owner_cancel(node, state);
+        }
+    }
+
+    /// Admits `mutation` through the command gateway as the session's
+    /// orchestrator.
+    async fn admit_orchestrator_mutation(
+        &mut self,
+        mutation: SessionMutation,
+    ) -> Result<(), SessionError> {
+        Box::pin(self.admit_session_command(SessionCommand::new(
+            CommandInitiator::Orchestrator,
+            CommandDelivery::Admission {
+                request: mutation,
+                response_tx: None,
+            },
+        )))
+        .await
+    }
+}
+
+#[cfg(test)]
+#[path = "orchestrator_test.rs"]
+pub(crate) mod tests;

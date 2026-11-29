@@ -241,6 +241,9 @@ fn resolve_key(view: &mut GraphView, key: KeyEvent) -> GraphKeyAction {
         KeyCode::Char('b') if view.can_extend_budget() => {
             open_editor(view, GraphEditKind::ExtendBudget);
         }
+        KeyCode::Char('b') if view.can_extend_pool() => {
+            open_editor(view, GraphEditKind::ExtendPool);
+        }
         KeyCode::Char('s') if view.can_resume() => {
             return GraphKeyAction::Submit(GraphViewAction::Resume);
         }

@@ -775,6 +775,18 @@ pub(crate) enum GraphReplyTarget {
     },
 }
 
+/// An orchestrator cancel that waits for the user's confirmation in the
+/// terminal.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct OrchestratorConfirmation {
+    /// The batch of the turn that asked for it.
+    pub(crate) batch_id: String,
+    /// Its position in that batch.
+    pub(crate) position: u32,
+    /// The question the terminal asks.
+    pub(crate) question: String,
+}
+
 /// Which waiting item a chat message may answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum GraphReplyBinding {
@@ -805,23 +817,28 @@ pub(crate) struct GraphReplyItem {
 pub(crate) struct GraphReplyTitle<'a> {
     /// How many items wait.
     pub(crate) count: usize,
-    /// The item the next reply answers.
-    pub(crate) item: &'a GraphReplyItem,
+    /// The item the next reply answers, or `None` when it reaches the
+    /// session's orchestrator.
+    pub(crate) item: Option<&'a GraphReplyItem>,
     /// Zero-based position of `item` among the waiting items.
     pub(crate) position: usize,
 }
 
 impl GraphReplyTitle<'_> {
-    /// The composer title's lead, such as `Reply to research › inspect (1/2)`;
-    /// the count shows only while several items wait.
+    /// The composer title's lead, such as `Reply to research › inspect (1/2)`,
+    /// or `Chat (2 waiting)` while the next message reaches the session's
+    /// orchestrator; the position shows only while several items wait.
     pub(crate) fn label(&self) -> String {
+        let Some(item) = self.item else {
+            return format!("Chat ({} waiting)", self.count);
+        };
         if self.count < 2 {
-            return format!("Reply to {}", self.item.title);
+            return format!("Reply to {}", item.title);
         }
 
         format!(
             "Reply to {} ({}/{})",
-            self.item.title,
+            item.title,
             self.position + 1,
             self.count
         )
@@ -956,6 +973,12 @@ impl GraphChatSnapshot {
 /// graphs started without one can have too.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct GraphChatRead {
+    /// The oldest orchestrator cancel that waits for the user's
+    /// confirmation, with the question to ask.
+    pub(crate) confirmation: Option<OrchestratorConfirmation>,
+    /// Whether the session's chat orchestrates its graphs, so a message
+    /// reaches the orchestrator unless the user moved it to an item.
+    pub(crate) is_orchestrated: bool,
     /// Items waiting for a chat reply, in the order they arose.
     pub(crate) replies: Vec<GraphReplyItem>,
     /// The sidebar snapshot, once the session has a proposal.
@@ -968,8 +991,15 @@ pub(crate) struct GraphChatRead {
 /// the user moved the next reply to.
 #[derive(Debug, Default)]
 pub(crate) struct GraphChatCache {
+    /// The orchestrator cancel the open confirmation asks about, with its
+    /// session, until the user answers it.
+    asked: Option<(SessionId, OrchestratorConfirmation)>,
     /// The waiting item the user moved the next reply to with `n`.
     choice: Option<GraphReplyTarget>,
+    /// The orchestrator cancel that waits for the user's confirmation.
+    confirmation: Option<OrchestratorConfirmation>,
+    /// Whether the session's chat orchestrates its graphs.
+    is_orchestrated: bool,
     is_stale: bool,
     refreshed_at: Option<Instant>,
     replies: Vec<GraphReplyItem>,
@@ -989,25 +1019,63 @@ impl GraphChatCache {
     /// The item the next chat reply in `session_id` answers, as the composer
     /// names it: the one the user moved to while it still waits, or else
     /// the one that arose first.
+    ///
+    /// In an orchestrated session the next message reaches the session's
+    /// orchestrator until the user moves it to an item, so the title names
+    /// no item then.
     pub(crate) fn reply_title(&self, session_id: &str) -> Option<GraphReplyTitle<'_>> {
         if !self.is_session(session_id) || self.replies.is_empty() {
             return None;
         }
-        let position = self
-            .choice
-            .as_ref()
-            .and_then(|choice| {
-                self.replies
-                    .iter()
-                    .position(|reply| reply.target == *choice)
-            })
-            .unwrap_or_default();
+        let chosen = self.choice.as_ref().and_then(|choice| {
+            self.replies
+                .iter()
+                .position(|reply| reply.target == *choice)
+        });
+        let position = match chosen {
+            Some(position) => Some(position),
+            None if self.is_orchestrated => None,
+            None => Some(0),
+        };
 
         Some(GraphReplyTitle {
             count: self.replies.len(),
-            item: &self.replies[position],
-            position,
+            item: position.map(|position| &self.replies[position]),
+            position: position.unwrap_or_default(),
         })
+    }
+
+    /// The orchestrator cancel of `session_id` that waits for the user's
+    /// confirmation, with the question to ask.
+    pub(crate) fn confirmation(&self, session_id: &str) -> Option<&OrchestratorConfirmation> {
+        self.confirmation
+            .as_ref()
+            .filter(|_| self.is_session(session_id))
+    }
+
+    /// Records that the terminal asks about `confirmation` of `session_id`,
+    /// unless it already asks about one, and returns whether it does now.
+    pub(crate) fn ask(
+        &mut self,
+        session_id: &SessionId,
+        confirmation: OrchestratorConfirmation,
+    ) -> bool {
+        if self.asked.is_some() {
+            return false;
+        }
+        self.asked = Some((session_id.clone(), confirmation));
+
+        true
+    }
+
+    /// Takes the confirmation the terminal asked about, once it is answered.
+    pub(crate) fn take_asked(&mut self) -> Option<(SessionId, OrchestratorConfirmation)> {
+        self.asked.take()
+    }
+
+    /// Whether `session_id`'s chat orchestrates its graphs, as last read.
+    pub(crate) fn is_orchestrated(&self, session_id: &str) -> bool {
+        self.is_orchestrated && self.is_session(session_id)
     }
 
     /// Which waiting item a composer message in `session_id` may answer: the
@@ -1021,7 +1089,8 @@ impl GraphChatCache {
 
         GraphReplyBinding::Shown(
             self.reply_title(session_id)
-                .map(|title| title.item.target.clone()),
+                .and_then(|title| title.item)
+                .map(|item| item.target.clone()),
         )
     }
 
@@ -1033,12 +1102,24 @@ impl GraphChatCache {
     /// Moves the next reply in `session_id` to the waiting item after the
     /// one it answers now, wrapping around. Returns whether it moved, which
     /// needs at least two waiting items.
+    ///
+    /// In an orchestrated session the orchestrator comes first, so one
+    /// waiting item is enough to move to it, and the last one moves back
+    /// to the orchestrator.
     pub(crate) fn choose_next_reply(&mut self, session_id: &str) -> bool {
-        let Some(title) = self.reply_title(session_id).filter(|title| title.count > 1) else {
+        let is_orchestrated = self.is_orchestrated(session_id);
+        let Some(title) = self
+            .reply_title(session_id)
+            .filter(|title| is_orchestrated || title.count > 1)
+        else {
             return false;
         };
-        let next = (title.position + 1) % title.count;
-        self.choice = Some(self.replies[next].target.clone());
+        let next = match title.item {
+            None => Some(0),
+            Some(_) if is_orchestrated && title.position + 1 == title.count => None,
+            Some(_) => Some((title.position + 1) % title.count),
+        };
+        self.choice = next.map(|next| self.replies[next].target.clone());
 
         true
     }
@@ -1070,6 +1151,8 @@ impl GraphChatCache {
     ) -> bool {
         if self.session_id.as_ref() != Some(&session_id) {
             self.choice = None;
+            self.confirmation = None;
+            self.is_orchestrated = false;
             self.replies.clear();
             self.snapshot = None;
         }
@@ -1080,7 +1163,11 @@ impl GraphChatCache {
         self.retry = result.is_err();
         match result {
             Ok(read) => {
-                let changed = self.snapshot != read.snapshot || self.replies != read.replies;
+                let changed = self.snapshot != read.snapshot
+                    || self.replies != read.replies
+                    || self.is_orchestrated != read.is_orchestrated;
+                self.confirmation = read.confirmation;
+                self.is_orchestrated = read.is_orchestrated;
                 self.snapshot = read.snapshot;
                 self.replies = read.replies;
 

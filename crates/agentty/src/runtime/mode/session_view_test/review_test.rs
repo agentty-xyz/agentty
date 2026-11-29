@@ -1248,6 +1248,8 @@ async fn n_moves_the_next_reply_to_the_following_waiting_graph_item() {
         0,
         now,
         Ok(crate::presentation::graph_chat::GraphChatRead {
+            confirmation: None,
+            is_orchestrated: false,
             replies: vec![item("first")],
             snapshot: None,
         }),
@@ -1258,6 +1260,8 @@ async fn n_moves_the_next_reply_to_the_following_waiting_graph_item() {
         0,
         now,
         Ok(crate::presentation::graph_chat::GraphChatRead {
+            confirmation: None,
+            is_orchestrated: false,
             replies: vec![item("first"), item("second")],
             snapshot: None,
         }),
@@ -1272,7 +1276,7 @@ async fn n_moves_the_next_reply_to_the_following_waiting_graph_item() {
     assert_eq!(
         app.graph_chat
             .reply_title(&session_id)
-            .map(|title| title.item.title.clone()),
+            .and_then(|title| title.item.map(|item| item.title.clone())),
         Some("second".to_string())
     );
 }

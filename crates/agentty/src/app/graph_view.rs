@@ -6,13 +6,14 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
     ExecutionGraphProgress, ExtendGraphBudgetRequest, GraphControlRequest, GraphNode,
-    GraphNodeContinuation, GraphNodeStatus, GraphProposalState, ResumeExecutionGraphRequest,
-    WithdrawGraphNodeRequest,
+    GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState,
+    ResumeExecutionGraphRequest, WithdrawGraphNodeRequest,
 };
 use uuid::Uuid;
 
 use super::command_gateway::{
-    CommandDelivery, CommandInitiator, DiscardTaskWorktreeRequest, SessionCommand, SessionMutation,
+    CommandDelivery, CommandInitiator, DiscardTaskWorktreeRequest, SessionCallPoolExtension,
+    SessionCommand, SessionMutation,
 };
 use super::{App, SessionManager};
 use crate::app::session::RECLAIM_MIN_BYTES;
@@ -379,18 +380,28 @@ impl App {
             .as_ref()
             .is_some_and(|editor| editor.kind == GraphEditKind::CancelNode);
         for (index, (node, state)) in graph.nodes.iter().zip(&progress.nodes).enumerate() {
-            if let (EnvId::TaskWorktree(worktree), None, Some(execution)) =
-                (&node.env_id, &node.parent_id, state.executions.last())
-                && (!editing_node || index == view.selected_node)
-                && matches!(
-                    state.status,
-                    GraphNodeStatus::Queued | GraphNodeStatus::Running
-                )
-            {
-                self.services
-                    .task_worktree_ledger
-                    .confirm_cancel(worktree.clone(), execution.clone());
+            if !editing_node || index == view.selected_node {
+                self.confirm_owner_cancel(node, state);
             }
+        }
+    }
+
+    /// Records that the user confirmed canceling `node`, as `state` shows
+    /// it, through a prompt that said what the cancel drops: when `node`
+    /// owns a standalone worktree and its latest execution is queued or
+    /// running, that execution's worktree may then go with its uncommitted
+    /// changes. The inspector and the chat's cancel both record here.
+    pub(crate) fn confirm_owner_cancel(&self, node: &GraphNode, state: &GraphNodeProgress) {
+        if let (EnvId::TaskWorktree(worktree), None, Some(execution)) =
+            (&node.env_id, &node.parent_id, state.executions.last())
+            && matches!(
+                state.status,
+                GraphNodeStatus::Queued | GraphNodeStatus::Running
+            )
+        {
+            self.services
+                .task_worktree_ledger
+                .confirm_cancel(worktree.clone(), execution.clone());
         }
     }
 
@@ -420,6 +431,14 @@ impl App {
                 .parse::<usize>()
                 .map_err(|_| GraphViewAction::budget_range_error())
                 .and_then(GraphViewAction::extend_budget),
+            GraphEditKind::ExtendPool => text
+                .parse::<usize>()
+                .ok()
+                .filter(|calls| {
+                    (1..=ExtendGraphBudgetRequest::MAX_ADDITIONAL_CALLS).contains(calls)
+                })
+                .map(GraphViewAction::ExtendPool)
+                .ok_or_else(GraphViewAction::budget_range_error),
             GraphEditKind::Reply => GraphViewAction::reply(text),
         }
     }
@@ -452,6 +471,8 @@ pub(crate) enum GraphViewAction {
     ExtendBudget(usize),
     /// Frees the ignored worktree directories the inspector listed.
     ReclaimSpace,
+    /// Adds this many provider calls to the session's pool.
+    ExtendPool(usize),
     Resume,
     /// Withdraws the selected node, which never started, with its unstarted
     /// dependents.
@@ -555,6 +576,13 @@ impl GraphViewAction {
                         graph: control,
                     },
                 }
+            }
+            Self::ExtendPool(additional_calls) => {
+                SessionMutation::ExtendSessionCallPool(SessionCallPoolExtension {
+                    action_id: Uuid::new_v4().to_string(),
+                    additional_calls,
+                    session_id: graph.session_id.clone(),
+                })
             }
             Self::Continue(kind)
                 if match &kind {

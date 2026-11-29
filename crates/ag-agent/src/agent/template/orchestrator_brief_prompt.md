@@ -49,14 +49,16 @@ key: set those its `kind` does not use to null and `nodes` to `[]`. This turn ma
 
 {% if self.offers("answer_node") %}
 
-- `answer_node`: answers the waiting question of the node `node` of `graph` with `text`;
-  a null `text` forwards the user's message unchanged.
+- `answer_node`: answers the waiting question of the node `node` of `graph` with `text`,
+  which the node reads as the orchestrator's answer, not the user's; a null `text`
+  forwards the user's message unchanged, when the user means it as the answer.
 
 {% endif %}
 
 {% if self.offers("accept_output") %}
 
-- `accept_output`: accepts the waiting output of the node `node` of `graph`.
+- `accept_output`: accepts the waiting output of the node `node` of `graph`, only when
+  the user asks for it.
 
 {% endif %}
 
@@ -69,7 +71,7 @@ key: set those its `kind` does not use to null and `nodes` to `[]`. This turn ma
 {% if self.offers("extend_budget") %}
 
 - `extend_budget`: adds `calls` provider calls, from 1 to {{ max_calls }}, to the budget
-  of `graph`.
+  of `graph`, from the session's pool in `limits.calls_allotted_by_chat`.
 
 {% endif %}
 
