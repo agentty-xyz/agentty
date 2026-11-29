@@ -15,6 +15,7 @@ use super::support::{
 };
 use crate::context::{self, HistoryProjection, HistoryTurn};
 use crate::context_budget_fixture::unbounded_context_budget;
+use crate::error::ErrorKind;
 use crate::harness::{Harness, SessionHistory};
 use crate::lifecycle::{LifecycleEventKind, TurnErrorType};
 use crate::model::{ModelError, ModelErrorType, ModelMessage, ModelResponse};
@@ -481,8 +482,8 @@ async fn session_replays_a_failed_turn_with_its_stop_note() {
                 &[
                     ModelMessage::User("failed question".to_string()),
                     ModelMessage::User(
-                        "[harness] The turn above failed (Model(InvalidResponse)) before \
-                         completing and shows only what it recorded."
+                        "[harness] The turn above failed (invalid_output) before completing and \
+                         shows only what it recorded."
                             .to_string()
                     ),
                     ModelMessage::User("retry".to_string()),
@@ -557,8 +558,8 @@ async fn session_replays_a_failed_turn_after_completed_turns() {
                     ModelMessage::Assistant(r#"{"summary":"first"}"#.to_string()),
                     ModelMessage::User("failed".to_string()),
                     ModelMessage::User(
-                        "[harness] The turn above failed (Model(InvalidOutput)) before completing \
-                         and shows only what it recorded."
+                        "[harness] The turn above failed (invalid_output) before completing and \
+                         shows only what it recorded."
                             .to_string(),
                     ),
                     ModelMessage::User("retry".to_string()),
@@ -823,6 +824,7 @@ END
         events[3].kind(),
         LifecycleEventKind::TurnFailed {
             error_type: TurnErrorType::Session,
+            kind: ErrorKind::Store,
             turn_id: event_turn_id,
             ..
         } if *event_turn_id == turn_id
@@ -895,6 +897,7 @@ END
         events[3].kind(),
         LifecycleEventKind::TurnFailed {
             error_type: TurnErrorType::Model(ModelErrorType::InvalidResponse),
+            kind: ErrorKind::Store,
             report: Some(report),
             ..
         } if report.model_requests().is_empty()

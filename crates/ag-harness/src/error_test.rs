@@ -10,14 +10,29 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::bash::{BashError, CommandCleanupScope, CommandExit, CommandOutcome};
+use crate::catalog::{CatalogError, ModelId};
 use crate::error::{ErrorKind, ErrorKindName, ErrorKindWireError, HarnessError, RunError};
+use crate::lifecycle::TurnErrorType;
 use crate::limit::LimitKind;
-use crate::model::{ModelError, ModelErrorType, ModelRegistryError, ProviderStatus};
+use crate::model::{
+    ModelError, ModelErrorType, ModelMetadataError, ModelRegistryError, ProviderStatus,
+};
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+use crate::provider::ProviderSpecError;
+#[cfg(feature = "providers-openai")]
+use crate::provider::{AuthFileUnavailable, ChatGptAuthError, ChatGptSignInError};
 use crate::recovery::{HostRequest, HostTurnRecord, HostTurnStatus};
 use crate::sandbox::SandboxUnavailableReason;
 use crate::store::CheckpointError;
-use crate::tool::{ReadError, WriteError};
-use crate::{OutputSchemaError, RepositoryError, SessionError, TurnError, TurnInputError};
+use crate::tool::{ReadError, ToolSetError, WriteError};
+use crate::{
+    ComparisonBaseError, OutputSchemaError, RepositoryError, SessionError, TurnError,
+    TurnInputError,
+};
 
 /// Database failure carrying a fixed backend result code.
 #[cfg(feature = "sqlite")]
@@ -129,7 +144,29 @@ fn sqlite_failure(source: impl std::error::Error + Send + Sync + 'static) -> Ses
 #[test]
 fn classifies_every_turn_failure() {
     // Arrange
-    let cases = [
+    let cases = turn_failures();
+
+    for (error, expected) in cases {
+        let message = error.to_string();
+        let label = error.error_type();
+
+        // Act
+        let kind = error.kind();
+        let run_error = RunError::from(error);
+
+        // Assert
+        assert_eq!(kind, expected, "{message}");
+        assert!(label_admits(label, kind), "{label:?} disagrees with {kind}");
+        assert_eq!(run_error.kind(), expected, "{message}");
+        assert!(!run_error.is_retryable(), "{message}");
+        assert_eq!(run_error.retry_after(), None, "{message}");
+        assert_eq!(run_error.to_string(), message);
+    }
+}
+
+/// Returns one turn failure of every variant with the kind it reports.
+fn turn_failures() -> Vec<(TurnError, ErrorKind)> {
+    vec![
         (
             TurnError::CommandFailed {
                 outcome: command_outcome(),
@@ -212,25 +249,49 @@ fn classifies_every_turn_failure() {
             ErrorKind::BudgetExhausted(LimitKind::ToolCalls),
         ),
         (
+            TurnError::budget_refused(LimitKind::Cost),
+            ErrorKind::BudgetExhausted(LimitKind::Cost),
+        ),
+        (
             TurnError::ToolFailed {
                 source: "connection refused".into(),
                 tool: "fetch".to_string(),
             },
             ErrorKind::ToolFailed,
         ),
-    ];
+    ]
+}
 
-    for (error, expected) in cases {
-        let message = error.to_string();
-
-        // Act
-        let run_error = RunError::from(error);
-
-        // Assert
-        assert_eq!(run_error.kind(), expected, "{message}");
-        assert!(!run_error.is_retryable(), "{message}");
-        assert_eq!(run_error.retry_after(), None, "{message}");
-        assert_eq!(run_error.to_string(), message);
+/// Returns whether the telemetry `label` of a turn failure agrees with its
+/// `kind`: the label may be coarser, never contradictory.
+fn label_admits(label: TurnErrorType, kind: ErrorKind) -> bool {
+    match label {
+        TurnErrorType::Cancelled => kind == ErrorKind::Cancelled,
+        TurnErrorType::Model(_) => matches!(
+            kind,
+            ErrorKind::RateLimited
+                | ErrorKind::Overloaded
+                | ErrorKind::Auth
+                | ErrorKind::QuotaExceeded
+                | ErrorKind::ContextOverflow
+                | ErrorKind::InvalidOutput
+                | ErrorKind::Transport
+                | ErrorKind::InvalidRequest
+                | ErrorKind::Other
+                | ErrorKind::Config
+        ),
+        TurnErrorType::Tool => matches!(kind, ErrorKind::ToolFailed | ErrorKind::Config),
+        TurnErrorType::ApprovalTimeout => kind == ErrorKind::ApprovalTimeout,
+        TurnErrorType::ContextBudget => kind == ErrorKind::ContextOverflow,
+        TurnErrorType::RepeatedToolCalls => kind == ErrorKind::Repetition,
+        TurnErrorType::RunLimit(limit) | TurnErrorType::BudgetLedger(limit) => {
+            kind == ErrorKind::BudgetExhausted(limit)
+        }
+        TurnErrorType::RepositoryRequired | TurnErrorType::ComparisonRepositoryMismatch => {
+            kind == ErrorKind::Config
+        }
+        TurnErrorType::Session => kind == ErrorKind::Store,
+        TurnErrorType::SandboxUnavailable => kind == ErrorKind::SandboxUnavailable,
     }
 }
 
@@ -450,6 +511,14 @@ fn harness_error_classifies_build_failures_as_configuration() {
             path: "/repo/.git".into(),
         }),
         HarnessError::from(ModelRegistryError::UnknownKey { key: "k".into() }),
+        HarnessError::from(ToolSetError::DuplicateName {
+            name: "read".into(),
+        }),
+        HarnessError::from(ComparisonBaseError::InvalidOid),
+        HarnessError::from(CatalogError::DuplicateModel {
+            id: ModelId::new("model"),
+        }),
+        HarnessError::from(ModelMetadataError::EmptyProvider),
     ];
 
     for error in cases {
@@ -459,6 +528,23 @@ fn harness_error_classifies_build_failures_as_configuration() {
         // Assert
         assert_eq!(classification, (ErrorKind::Config, false, None), "{error}");
     }
+}
+
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[test]
+fn harness_error_classifies_provider_specification_failures_as_configuration() {
+    // Arrange
+    let error = ProviderSpecError::MissingModel;
+
+    // Act
+    let error = HarnessError::from(error);
+
+    // Assert
+    assert_eq!(error.kind(), ErrorKind::Config);
 }
 
 #[test]
@@ -542,8 +628,18 @@ fn classifies_provider_rejections_by_quota_and_status() {
         (Some(529), false, three_seconds, ErrorKind::Overloaded, true),
         (Some(501), false, three_seconds, ErrorKind::Other, false),
         (Some(505), false, None, ErrorKind::Other, false),
-        (Some(400), false, None, ErrorKind::Other, false),
-        (Some(404), false, None, ErrorKind::Other, false),
+        (
+            Some(400),
+            false,
+            three_seconds,
+            ErrorKind::InvalidRequest,
+            false,
+        ),
+        (Some(404), false, None, ErrorKind::InvalidRequest, false),
+        (Some(409), false, None, ErrorKind::InvalidRequest, false),
+        (Some(413), false, None, ErrorKind::InvalidRequest, false),
+        (Some(422), false, None, ErrorKind::InvalidRequest, false),
+        (Some(410), false, None, ErrorKind::Other, false),
         (None, false, None, ErrorKind::Other, false),
     ];
 
@@ -671,6 +767,7 @@ fn kinds_have_stable_names() {
         (ErrorKind::ContextOverflow, "context_overflow"),
         (ErrorKind::InvalidOutput, "invalid_output"),
         (ErrorKind::Transport, "transport"),
+        (ErrorKind::InvalidRequest, "invalid_request"),
         (ErrorKind::Other, "other"),
         (ErrorKind::ToolFailed, "tool_failed"),
         (ErrorKind::Repetition, "repetition"),
@@ -698,6 +795,109 @@ fn kinds_have_stable_names() {
         } else {
             assert_eq!(restored.ok(), Some(kind));
         }
+    }
+}
+
+#[test]
+fn stored_names_round_trip_every_kind_and_limit() {
+    // Arrange
+    let limits = [
+        LimitKind::ModelRequests,
+        LimitKind::ToolCalls,
+        LimitKind::Tokens,
+        LimitKind::WallTime,
+        LimitKind::Cost,
+    ];
+    let kinds = [
+        ErrorKind::Cancelled,
+        ErrorKind::RateLimited,
+        ErrorKind::Overloaded,
+        ErrorKind::Auth,
+        ErrorKind::QuotaExceeded,
+        ErrorKind::ContextOverflow,
+        ErrorKind::InvalidOutput,
+        ErrorKind::Transport,
+        ErrorKind::InvalidRequest,
+        ErrorKind::Other,
+        ErrorKind::ToolFailed,
+        ErrorKind::Repetition,
+        ErrorKind::ApprovalTimeout,
+        ErrorKind::Busy,
+        ErrorKind::Conflict,
+        ErrorKind::NotFound,
+        ErrorKind::Store,
+        ErrorKind::Config,
+        ErrorKind::SandboxUnavailable,
+    ]
+    .into_iter()
+    .chain(limits.into_iter().map(ErrorKind::BudgetExhausted));
+
+    for kind in kinds {
+        // Act
+        let stored = kind.stored_name();
+
+        // Assert
+        assert_eq!(ErrorKind::from_stored_name(&stored), Some(kind), "{stored}");
+    }
+    assert_eq!(
+        ErrorKind::BudgetExhausted(LimitKind::WallTime).stored_name(),
+        "budget_exhausted:wall_time"
+    );
+    assert_eq!(ErrorKind::RateLimited.stored_name(), "rate_limited");
+}
+
+#[test]
+fn stored_names_reject_unknown_and_mismatched_limits() {
+    // Arrange
+    let stored = [
+        "interrupted",
+        "Model(Provider)",
+        "budget_exhausted",
+        "budget_exhausted:minutes",
+        "cancelled:tokens",
+        "",
+    ];
+
+    for stored in stored {
+        // Act
+        let kind = ErrorKind::from_stored_name(stored);
+
+        // Assert
+        assert_eq!(kind, None, "{stored}");
+    }
+}
+
+#[cfg(feature = "providers-openai")]
+#[test]
+fn harness_error_classifies_chatgpt_sign_in_failures() {
+    // Arrange
+    let cases = [
+        (
+            ChatGptSignInError::Auth(ChatGptAuthError::Denied {
+                error: "access_denied".into(),
+            }),
+            ErrorKind::Auth,
+        ),
+        (ChatGptSignInError::TimedOut, ErrorKind::Transport),
+        (
+            ChatGptSignInError::AuthFile(AuthFileUnavailable),
+            ErrorKind::Config,
+        ),
+        (
+            ChatGptSignInError::Callback(io::Error::other("port in use")),
+            ErrorKind::Config,
+        ),
+    ];
+
+    for (error, expected) in cases {
+        let message = error.to_string();
+
+        // Act
+        let error = HarnessError::from(error);
+
+        // Assert
+        assert_eq!(error.kind(), expected, "{message}");
+        assert_eq!(error.to_string(), message);
     }
 }
 

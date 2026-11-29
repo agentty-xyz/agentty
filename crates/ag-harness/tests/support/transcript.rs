@@ -6,6 +6,7 @@
 
 use std::error::Error;
 use std::future::IntoFuture;
+use std::io;
 use std::num::{NonZeroU32, NonZeroUsize};
 #[cfg(feature = "sqlite")]
 use std::path::Path;
@@ -42,8 +43,10 @@ const CALL_TEXT: &str = "Reading";
 
 /// Answers JSON requests with `{"answer": <prompt>}` and text requests with
 /// `plain <prompt>`, reporting 10 input and 5 output tokens per request. A
-/// `batch` prompt first calls `read` twice; a `hang` prompt never answers.
-/// A named model reports itself as provider and model `name`.
+/// `batch` prompt first calls `read` twice; a `hang` prompt never answers;
+/// `throttled` and `rejected` prompts fail as provider responses with HTTP
+/// status `429` and `400`. A named model reports itself as provider and
+/// model `name`.
 #[derive(Clone, Default)]
 struct ScriptedModel {
     name: Option<&'static str>,
@@ -85,6 +88,20 @@ impl Model for ScriptedModel {
                 self.started.notify_one();
 
                 return std::future::pending().await;
+            }
+            ("throttled", _) => {
+                return Err(ModelError::provider(
+                    429,
+                    None,
+                    io::Error::other("slow down"),
+                ));
+            }
+            ("rejected", _) => {
+                return Err(ModelError::provider(
+                    400,
+                    None,
+                    io::Error::other("bad request"),
+                ));
             }
             ("batch", _) if !answered => ModelResponse::ToolCalls(vec![
                 read_call("call-0", true)?,
@@ -350,6 +367,47 @@ async fn transcript_records_completed_failed_and_interrupted_turns() -> Result<(
             }]
         );
         assert_recorded_usage(&session, &all).await?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn transcript_keeps_the_provider_classification_of_failed_turns() -> Result<(), Box<dyn Error>>
+{
+    for store in journaled_stores().await? {
+        // Arrange
+        let model = ScriptedModel::default();
+        let session = harness(&model, store)?
+            .session("classified", answer_schema()?)
+            .create()
+            .await?;
+        let throttled = session.run(RunRequest::new("throttled")).await;
+        let rejected = session.run(RunRequest::new("rejected")).await;
+        let live: Vec<_> = [throttled, rejected]
+            .into_iter()
+            .map(|outcome| outcome.result.err().map(|error| error.kind()))
+            .collect();
+
+        // Act
+        let all = session.transcript(TurnRange::All).await?;
+
+        // Assert
+        let stored: Vec<_> = all
+            .iter()
+            .map(|record| record.error.map(|error| error.kind))
+            .collect();
+        assert_eq!(
+            live,
+            [
+                Some(ErrorKind::RateLimited),
+                Some(ErrorKind::InvalidRequest)
+            ]
+        );
+        assert_eq!(
+            stored, live,
+            "a failed turn reads as the live run reported it"
+        );
     }
 
     Ok(())

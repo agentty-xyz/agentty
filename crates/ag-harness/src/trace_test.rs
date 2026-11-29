@@ -26,6 +26,7 @@ use super::{
 use crate::bash::CommandExit;
 use crate::catalog::{Pricing, PricingSource};
 use crate::context_budget_fixture::unbounded_context_budget;
+use crate::error::ErrorKind;
 use crate::file_system::{FileSystem, MockFileSystem};
 use crate::harness::Harness;
 use crate::lifecycle::{
@@ -218,7 +219,10 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
         .start_model_request(Some(metadata.clone()), 1, Some(failed_turn_id))
         .expect("observer should enable model calls")
         .failed(ModelErrorType::Transport, None);
-    failed_turn.failed(TurnErrorType::Model(ModelErrorType::Transport));
+    failed_turn.failed(
+        TurnErrorType::Model(ModelErrorType::Transport),
+        ErrorKind::Transport,
+    );
 
     emitter
         .start_model_request(Some(metadata.clone()), 0, None)
@@ -238,7 +242,7 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
         )
         .expect("turn should enable tools")
         .denied(ToolUnavailableReason::Denied);
-    denied_turn.failed(TurnErrorType::RepeatedToolCalls);
+    denied_turn.failed(TurnErrorType::RepeatedToolCalls, ErrorKind::Repetition);
 
     let tool_failure_turn = emitter.start_turn().expect("observer should enable turns");
     let tool_failure_turn_id = tool_failure_turn.id();
@@ -251,7 +255,7 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
         .expect("turn should enable tools");
     failed_tool.started();
     failed_tool.failed(ToolErrorType::Execution);
-    tool_failure_turn.failed(TurnErrorType::Tool);
+    tool_failure_turn.failed(TurnErrorType::Tool, ErrorKind::ToolFailed);
 
     let cancelled_turn = emitter.start_turn().expect("observer should enable turns");
     drop(cancelled_turn);
@@ -275,7 +279,7 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
         )
         .expect("turn should enable tools")
         .failed(ToolErrorType::Execution);
-    budget_turn.failed(TurnErrorType::ContextBudget);
+    budget_turn.failed(TurnErrorType::ContextBudget, ErrorKind::ContextOverflow);
 
     let cancelled_tool_turn = emitter.start_turn().expect("observer should enable turns");
     let cancelled_tool_turn_id = cancelled_tool_turn.id();
@@ -288,7 +292,7 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
         .expect("turn should enable tools");
     cancelled_tool.started();
     drop(cancelled_tool);
-    cancelled_tool_turn.failed(TurnErrorType::Tool);
+    cancelled_tool_turn.failed(TurnErrorType::Tool, ErrorKind::ToolFailed);
 }
 
 fn project_optional_metadata(emitter: &LifecycleEmitter, metadata: ModelMetadata) {
@@ -917,7 +921,7 @@ async fn records_repeated_tool_calls_as_turn_span_events() {
     emitter.repeated_tool_calls("read", 3, false, Some(turn_id));
     emitter.repeated_tool_calls("read", 5, true, Some(turn_id));
     emitter.repeated_tool_calls("read", 5, true, None);
-    turn.failed(TurnErrorType::RepeatedToolCalls);
+    turn.failed(TurnErrorType::RepeatedToolCalls, ErrorKind::Repetition);
     provider
         .force_flush()
         .expect("finished spans should flush to memory");

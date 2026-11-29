@@ -1186,8 +1186,23 @@ saturated store) are retryable; a retryable provider failure also carries its
 provider's `RetryPolicy`, by default at sixty seconds. A spent quota (`402`, or a `429`
 with OpenAI's `insufficient_quota` or Kimi's `exceeded_current_quota_error`) is
 `QuotaExceeded`, not retryable, and not retried internally; `401`/`403` are `Auth`.
-Custom models report the same classes with `ModelError::provider` and
-`ModelError::quota_exceeded`. `TurnErrorType` stays the telemetry label.
+`400`, `404`, `409`, `413`, and `422` are `InvalidRequest`: the provider rejected the
+request itself, so resending it fails the same way. Custom models report the same
+classes with `ModelError::provider` and `ModelError::quota_exceeded`; a failure reported
+through `ModelError::request` is `Other`.
+
+Each detailed error reports its classification itself through `kind()`: `TurnError`,
+`SessionError`, `ModelError`, and `BashError`; the conversions only delegate to it.
+`HarnessError` also converts from `ToolSetError`, `ComparisonBaseError`, `CatalogError`,
+`ModelMetadataError`, and `ProviderSpecError` as `Config`, and from `ChatGptSignInError`
+as `Auth`, `Transport` for a sign-in not finished in time, or `Config`; `RunError`
+converts from `SettlementError`. Sessions store the same `ErrorKind` a failed or
+interrupted turn reported, so `TurnRecord::error`, `recovery::HostTurnStatus`, and
+`LifecycleEventKind::TurnFailed::kind` read the kind the live run returned.
+`TurnErrorType` is only the telemetry label (`error.type`); it agrees with the kind,
+only coarser. The exception is a turn whose failure could not be recorded: `TurnFailed`
+keeps the turn's own label but reports the `Store` kind the returned
+`SessionError::TurnPersistence` carries.
 
 ## Stores
 

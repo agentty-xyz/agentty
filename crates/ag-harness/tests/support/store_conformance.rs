@@ -344,11 +344,8 @@ fn write_call(id: &str) -> ToolCall {
 
 fn failed_stop() -> TurnStop {
     TurnStop {
-        error_type: format!(
-            "{:?}",
-            TurnError::Model(ModelError::InvalidResponse).error_type()
-        ),
         failed: true,
+        kind: Some(TurnError::Model(ModelError::InvalidResponse).kind()),
         ..TurnStop::default()
     }
 }
@@ -1631,10 +1628,8 @@ async fn expired_renewal_acknowledgment_cancels_a_short_lease_turn() {
         store.load_session("expired").await.expect("history").turns,
         vec![(
             0,
-            loaded_turn(vec![ModelMessage::User("work".to_string())]).with_stop(TurnStop {
-                error_type: "interrupted".to_string(),
-                ..TurnStop::default()
-            })
+            loaded_turn(vec![ModelMessage::User("work".to_string())])
+                .with_stop(TurnStop::default())
         )]
     );
 }

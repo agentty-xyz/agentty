@@ -1,15 +1,17 @@
 //! Session recovery tests: atomic recovery acquisition, corrupt terminal
 //! data, expired host requests, and outcome migration.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::TurnOutcome;
+use crate::error::ErrorKind;
 use crate::input::TurnInput;
 use crate::lifecycle::ModelResponseType;
+use crate::limit::LimitKind;
 use crate::recovery::{HostRequest, HostTurnAcquisition, HostTurnStatus};
 use crate::reservation::tests::fixture::AcquiredTurnFixture as _;
 use crate::session::SessionError;
@@ -17,6 +19,7 @@ use crate::sqlite_store::Database;
 use crate::sqlite_store::tests::support::{schema, turn_options};
 use crate::store::{AcquiredTurn, HistoryProjection, NewSession, StoreBackend};
 use crate::turn::{ModelRequestActivity, TurnReport};
+use crate::{TurnError, TurnOutcome};
 
 #[tokio::test]
 async fn recovery_acquisition_is_atomic_across_independent_sqlite_pools() {
@@ -271,5 +274,135 @@ async fn migration_drops_removed_resume_activities_from_recorded_outcomes() {
     let HostTurnStatus::Completed(recorded) = record.status else {
         std::panic::resume_unwind(Box::new("expected completed request"));
     };
-    assert_eq!(recorded, outcome);
+    assert_eq!(*recorded, outcome);
+}
+
+#[tokio::test]
+async fn migration_rewrites_legacy_stop_classifications_to_stored_kinds() {
+    // Arrange
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("sessions.sqlite");
+    record_failed_request(&path).await;
+    let cases = legacy_classifications();
+
+    for (status, legacy, expected_stored, expected_status) in cases {
+        let legacy_database = Database::open(&path).await.expect("database");
+        // Restore the pre-migration-018 classification.
+        sqlx::query("UPDATE session_turn SET status = ?, error_type = ?")
+            .bind(status)
+            .bind(legacy)
+            .execute(&legacy_database.pool)
+            .await
+            .expect("legacy classification");
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 18")
+            .execute(&legacy_database.pool)
+            .await
+            .expect("pre-migration schema");
+        legacy_database.pool.close().await;
+
+        // Act
+        let migrated = Database::open(&path).await.expect("migrated database");
+        let stored: String = sqlx::query_scalar("SELECT error_type FROM session_turn")
+            .fetch_one(&migrated.pool)
+            .await
+            .expect("stored classification");
+        let record = migrated
+            .load_request("session", "id")
+            .await
+            .expect("lookup")
+            .expect("record");
+        migrated.pool.close().await;
+
+        // Assert
+        assert_eq!(stored, expected_stored, "{legacy}");
+        assert_eq!(record.status, expected_status, "{legacy}");
+    }
+}
+
+/// Records host request `id` of a new session at `path` as a failed turn.
+async fn record_failed_request(path: &Path) {
+    let database = Arc::new(Database::open(path).await.expect("database"));
+    database
+        .create_session(&NewSession::new("session", schema()), None, 1024)
+        .await
+        .expect("create");
+    let request = HostRequest::from_configuration("id".into(), json!({})).expect("request");
+    let HostTurnAcquisition::Acquired(turn) = AcquiredTurn::begin_request(
+        database.clone(),
+        "session",
+        &TurnInput::from("hello"),
+        &turn_options(),
+        &request,
+        0,
+    )
+    .await
+    .expect("turn") else {
+        std::panic::resume_unwind(Box::new("expected acquisition"));
+    };
+    StoreBackend::fail_turn(database.as_ref(), turn.owner(), &TurnError::Cancelled)
+        .await
+        .expect("fail");
+    drop(turn);
+    database.pool.close().await;
+}
+
+/// Returns pre-migration-018 stop records: the turn status, the legacy
+/// classification, what the migration stores, and how it reads back.
+fn legacy_classifications() -> [(&'static str, &'static str, &'static str, HostTurnStatus); 7] {
+    [
+        (
+            "failed",
+            "Model(Provider)",
+            "other",
+            HostTurnStatus::Failed {
+                kind: ErrorKind::Other,
+            },
+        ),
+        (
+            "failed",
+            "RunLimit(Tokens)",
+            "budget_exhausted:tokens",
+            HostTurnStatus::Failed {
+                kind: ErrorKind::BudgetExhausted(LimitKind::Tokens),
+            },
+        ),
+        (
+            "failed",
+            "Session",
+            "store",
+            HostTurnStatus::Failed {
+                kind: ErrorKind::Store,
+            },
+        ),
+        (
+            "interrupted",
+            "tool_execution_error",
+            "tool_failed",
+            HostTurnStatus::Interrupted {
+                kind: Some(ErrorKind::ToolFailed),
+            },
+        ),
+        (
+            "interrupted",
+            "budget_ledger_cost",
+            "budget_exhausted:cost",
+            HostTurnStatus::Interrupted {
+                kind: Some(ErrorKind::BudgetExhausted(LimitKind::Cost)),
+            },
+        ),
+        (
+            "interrupted",
+            "interrupted",
+            "interrupted",
+            HostTurnStatus::Interrupted { kind: None },
+        ),
+        (
+            "failed",
+            "unknown",
+            "unknown",
+            HostTurnStatus::Failed {
+                kind: ErrorKind::Other,
+            },
+        ),
+    ]
 }

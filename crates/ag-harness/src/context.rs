@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::bash::Enforcement;
 use crate::calibration::UNCALIBRATED_CAPACITY_PERCENT;
+use crate::error::ErrorKind;
 use crate::input::TurnInput;
 use crate::lifecycle::ContextSummaryTrigger;
 use crate::model::{ModelMessage, ModelRequest};
@@ -1047,10 +1048,11 @@ fn reproject(
 /// outcome, as named by the turn's stop note.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct TurnStop {
-    /// Stored content-free error type, such as `cancelled` or `Tool`.
-    pub error_type: String,
     /// Whether the turn failed rather than being interrupted.
     pub failed: bool,
+    /// Stored classification, such as [`ErrorKind::Cancelled`], or `None`
+    /// for a turn whose owner stopped renewing it.
+    pub kind: Option<ErrorKind>,
     /// Shell sources of commands without a recorded outcome.
     pub unfinished_commands: Vec<String>,
     /// Repository paths of writes without a recorded outcome.
@@ -1064,12 +1066,18 @@ impl TurnStop {
     /// Renders the bounded note that closes this turn's replay.
     fn note(&self) -> ModelMessage {
         let ending = if self.failed {
-            format!("failed ({})", self.error_type)
+            "failed"
         } else {
-            format!("was interrupted ({})", self.error_type)
+            "was interrupted"
+        };
+        let reason = match self.kind {
+            Some(ErrorKind::BudgetExhausted(limit)) => format!(" (budget_exhausted: {limit})"),
+            Some(kind) => format!(" ({kind})"),
+            None => String::new(),
         };
         let mut note = format!(
-            "[harness] The turn above {ending} before completing and shows only what it recorded."
+            "[harness] The turn above {ending}{reason} before completing and shows only what it \
+             recorded."
         );
         if !self.unfinished_writes.is_empty() {
             note.push_str(" Writes with unknown outcome: ");

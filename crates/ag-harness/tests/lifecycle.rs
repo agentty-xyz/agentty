@@ -8,6 +8,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ag_harness::ErrorKind;
 use ag_harness::lifecycle::{
     LifecycleEvent, LifecycleEventKind, LifecycleObserver, ModelResponseType, TurnErrorType,
 };
@@ -163,6 +164,7 @@ fn assert_durable_terminal(events: &[LifecycleEvent], cancel: bool, persistence_
             events[3].kind(),
             LifecycleEventKind::TurnFailed {
                 error_type: TurnErrorType::Cancelled,
+                kind: ErrorKind::Cancelled,
                 turn_id: failed_id,
                 ..
             } if failed_id == turn_id
@@ -410,6 +412,7 @@ async fn cancelling_harness_turn_closes_model_and_turn_lifecycles_once() {
         harness_events[3].kind(),
         LifecycleEventKind::TurnFailed {
             error_type: TurnErrorType::Cancelled,
+            kind: ErrorKind::Cancelled,
             ..
         }
     ));

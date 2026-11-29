@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::support::{read_call, reasoned_read_call, result_json, tool_result, write_call};
 use crate::context::{CLEARED_REASONING, ELIDED_SOURCE_LIMIT_FACTOR, HistoryTurn, TurnStop};
+use crate::error::ErrorKind;
 use crate::model::ModelMessage;
 use crate::tool::ToolCall;
 
@@ -90,7 +91,7 @@ fn brief_turns_keep_the_input_and_any_final_output() {
         ],
         model: None,
         stop: Some(TurnStop {
-            error_type: "cancelled".to_string(),
+            kind: Some(ErrorKind::Cancelled),
             ..TurnStop::default()
         }),
     };

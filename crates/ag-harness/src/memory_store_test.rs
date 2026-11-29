@@ -261,13 +261,7 @@ async fn journal_ids_are_store_wide_and_paths_and_terminal_prompts_are_retained(
         let state = store.lock();
         let saved = &state.sessions[name].turns[0];
         assert!(saved.status == Status::Failed);
-        assert_eq!(
-            saved.error_type,
-            Some(format!(
-                "{:?}",
-                TurnError::Model(ModelError::InvalidResponse).error_type()
-            ))
-        );
+        assert_eq!(saved.error_type.as_deref(), Some("invalid_output"));
         assert_eq!(
             saved.messages,
             vec![ModelMessage::User("retained prompt".to_string())]
@@ -480,10 +474,7 @@ async fn expiry_and_stale_cleanup_match_sqlite() {
                     HistoryTurn {
                         messages: vec![ModelMessage::User("expired".to_string())],
                         model: Some(unselected_model()),
-                        stop: Some(TurnStop {
-                            error_type: "interrupted".to_string(),
-                            ..TurnStop::default()
-                        }),
+                        stop: Some(TurnStop::default()),
                     }
                 )
             );

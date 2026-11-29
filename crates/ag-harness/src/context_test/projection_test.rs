@@ -8,6 +8,7 @@ use crate::context::{
     ELIDED_SOURCE_LIMIT_FACTOR, HistoryLimit, HistoryProjection, HistoryTurn, ReplayForm,
     ReplayedHistory, SentHistory, TurnStop, project_history,
 };
+use crate::error::ErrorKind;
 use crate::model::{ModelMessage, ModelMetadata};
 use crate::session_model::{self, RecordedModel, ReplayTarget};
 use crate::store_fixture::HistoryTurnFixture as _;
@@ -233,7 +234,7 @@ fn reprojection_keeps_only_the_input_and_note_of_a_stopped_turn_that_does_not_fi
         ],
         model: None,
         stop: Some(TurnStop {
-            error_type: "cancelled".to_string(),
+            kind: Some(ErrorKind::Cancelled),
             ..TurnStop::default()
         }),
     };

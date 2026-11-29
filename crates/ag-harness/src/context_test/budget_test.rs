@@ -12,7 +12,9 @@ use crate::context::{
     TurnStop, admit_mandatory_content, advertised_tools, payload_bytes_within,
     window_history_bytes,
 };
+use crate::error::ErrorKind;
 use crate::input::{ImageContent, ImageMediaType, InputBlock, TurnInput};
+use crate::limit::LimitKind;
 use crate::model::ModelMessage;
 use crate::schema_contract::OutputSchema;
 use crate::tool::{ToolDefinition, ToolSet};
@@ -506,7 +508,7 @@ fn placeholder(id: &str) -> ModelMessage {
 
 fn interrupted() -> TurnStop {
     TurnStop {
-        error_type: "cancelled".to_string(),
+        kind: Some(ErrorKind::Cancelled),
         ..TurnStop::default()
     }
 }
@@ -523,8 +525,8 @@ fn stopped_turn_replay_answers_unfinished_tool_calls_and_ends_with_its_note() {
         ],
         model: None,
         stop: Some(TurnStop {
-            error_type: "Tool".to_string(),
             failed: true,
+            kind: Some(ErrorKind::ToolFailed),
             unfinished_commands: vec!["cargo test".to_string()],
             unfinished_writes: vec!["src/lib.rs".to_string()],
         }),
@@ -544,9 +546,9 @@ fn stopped_turn_replay_answers_unfinished_tool_calls_and_ends_with_its_note() {
             result("first"),
             placeholder("second"),
             ModelMessage::User(
-                "[harness] The turn above failed (Tool) before completing and shows only what it \
-                 recorded. Writes with unknown outcome: `src/lib.rs`. Commands with unknown \
-                 outcome: `cargo test`."
+                "[harness] The turn above failed (tool_failed) before completing and shows only \
+                 what it recorded. Writes with unknown outcome: `src/lib.rs`. Commands with \
+                 unknown outcome: `cargo test`."
                     .to_string()
             ),
         ]
@@ -581,6 +583,50 @@ fn stop_note_bounds_the_effects_it_names() {
     assert!(note.contains("`command 7`, and 2 more."));
     assert!(!note.contains("command 8"));
     assert!(!note.contains("Writes"));
+}
+
+#[test]
+fn stop_note_names_the_stored_kind_and_the_limit_it_reached() {
+    // Arrange
+    let stops = [
+        TurnStop::default(),
+        TurnStop {
+            failed: true,
+            kind: Some(ErrorKind::BudgetExhausted(LimitKind::Tokens)),
+            ..TurnStop::default()
+        },
+    ];
+
+    // Act
+    let notes: Vec<_> = stops
+        .into_iter()
+        .map(|stop| {
+            HistoryTurn {
+                messages: vec![ModelMessage::User("run".to_string())],
+                model: None,
+                stop: Some(stop),
+            }
+            .replay()
+            .remove(1)
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(
+        notes,
+        [
+            ModelMessage::User(
+                "[harness] The turn above was interrupted before completing and shows only what \
+                 it recorded."
+                    .to_string()
+            ),
+            ModelMessage::User(
+                "[harness] The turn above failed (budget_exhausted: tokens) before completing and \
+                 shows only what it recorded."
+                    .to_string()
+            ),
+        ]
+    );
 }
 
 #[test]

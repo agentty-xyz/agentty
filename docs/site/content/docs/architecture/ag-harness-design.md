@@ -187,6 +187,9 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
   leases mark turns `interrupted`.
 - Failed and interrupted turns re-enter model context with what they recorded and a
   closing stop note, never as completed history.
+- A stopped turn stores the `ErrorKind` its run reported, so transcripts, host-turn
+  recovery, and the stop note read the same classification as the live run. The
+  telemetry label `TurnErrorType` is never stored.
 - Reservation and model switching run in one store-owned atomic section. Within one
   process, a single reservation lifecycle owns admission, lease renewal, finalization,
   and recovery of abandoned owners.
@@ -461,12 +464,13 @@ are awaited sends under the stream's lossless backpressure, into reasoning, mess
 tool-call items opened at their first fragment. After the response, the engine completes
 those same items instead of starting new ones. Summary and compaction requests do not
 stream into items. The harness `ErrorKind`, exposed through `RunError` and
-`HarnessError`, maps these failures to `RateLimited`, `Overloaded`, `QuotaExceeded`, and
-`Auth` with a retryable flag and the capped `Retry-After`. Provider context-overflow
-rejections map to `ErrorClass::ContextOverflow` so the engine can refit. Invalid final
-output is re-requested a bounded number of times with request-only feedback, and tool
-calls with undecodable arguments are answered with a rejected result instead of failing
-the response. Diagnostics never include model content.
+`HarnessError`, maps these failures to `RateLimited`, `Overloaded`, `QuotaExceeded`,
+`Auth`, and `InvalidRequest` with a retryable flag and the capped `Retry-After`.
+Provider context-overflow rejections map to `ErrorClass::ContextOverflow` so the engine
+can refit. Invalid final output is re-requested a bounded number of times with
+request-only feedback, and tool calls with undecodable arguments are answered with a
+rejected result instead of failing the response. Diagnostics never include model
+content.
 
 ## Input and output
 

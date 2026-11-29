@@ -2,14 +2,13 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::json;
 
-use super::{TranscriptInput, TurnErrorKind, TurnRange, TurnRecord, TurnStatus};
+use super::{TranscriptInput, TurnRange, TurnRecord, TurnStatus};
 use crate::catalog::Pricing;
 use crate::error::ErrorKind;
 use crate::event::{Item, ToolCallItem, ToolCallStatus, TurnIndex};
 use crate::input::{ImageContent, ImageMediaType, InputBlock, TurnInput};
-use crate::lifecycle::TurnErrorType;
 use crate::limit::LimitKind;
-use crate::model::{ModelErrorType, ModelMessage};
+use crate::model::ModelMessage;
 use crate::run::{RunOutput, Usage};
 use crate::store::StoredTurn;
 use crate::tool::ToolCall;
@@ -345,68 +344,34 @@ fn record_keeps_text_output_unanswered_calls_and_image_input() {
 #[test]
 fn stored_classifications_read_as_the_kinds_live_runs_report() {
     // Arrange
-    let stored_forms: Vec<(String, String)> = TurnErrorKind::ALL
-        .iter()
-        .map(|error| (format!("{:?}", error.0), error.0.as_str().to_string()))
-        .collect();
+    let stored = [
+        "rate_limited",
+        "invalid_request",
+        "budget_exhausted:tokens",
+        "interrupted",
+        "Model(Provider)",
+        "unknown",
+    ];
 
     // Act
-    let kinds: Vec<_> = stored_forms
+    let kinds: Vec<_> = stored
         .iter()
-        .map(|(debug, telemetry)| {
-            (
-                TurnRecord::stored_error(debug).map(|error| error.kind),
-                TurnRecord::stored_error(telemetry).map(|error| error.kind),
-            )
-        })
+        .map(|stored| TurnRecord::stored_error(stored).map(|error| error.kind))
         .collect();
 
     // Assert
-    let expected: Vec<_> = [
-        ErrorKind::Cancelled,
-        ErrorKind::ToolFailed,
-        ErrorKind::ContextOverflow,
-        ErrorKind::Repetition,
-        ErrorKind::Config,
-        ErrorKind::Config,
-        ErrorKind::Store,
-        ErrorKind::BudgetExhausted(LimitKind::ModelRequests),
-        ErrorKind::BudgetExhausted(LimitKind::ToolCalls),
-        ErrorKind::BudgetExhausted(LimitKind::Tokens),
-        ErrorKind::BudgetExhausted(LimitKind::WallTime),
-        ErrorKind::Other,
-        ErrorKind::Transport,
-        ErrorKind::Other,
-        ErrorKind::ContextOverflow,
-        ErrorKind::InvalidOutput,
-        ErrorKind::InvalidOutput,
-        ErrorKind::Config,
-        ErrorKind::Config,
-        ErrorKind::InvalidOutput,
-        ErrorKind::InvalidOutput,
-        ErrorKind::InvalidOutput,
-        ErrorKind::BudgetExhausted(LimitKind::Cost),
-        ErrorKind::BudgetExhausted(LimitKind::Tokens),
-        ErrorKind::BudgetExhausted(LimitKind::ModelRequests),
-        ErrorKind::BudgetExhausted(LimitKind::ToolCalls),
-        ErrorKind::BudgetExhausted(LimitKind::WallTime),
-        ErrorKind::ApprovalTimeout,
-        ErrorKind::SandboxUnavailable,
-    ]
-    .into_iter()
-    .map(|kind| (Some(kind), Some(kind)))
-    .collect();
-    assert_eq!(kinds, expected);
     assert_eq!(
-        stored_forms[7].0, "RunLimit(ModelRequests)",
-        "failed turns record the classification's Debug form"
+        kinds,
+        [
+            Some(ErrorKind::RateLimited),
+            Some(ErrorKind::InvalidRequest),
+            Some(ErrorKind::BudgetExhausted(LimitKind::Tokens)),
+            None,
+            None,
+            None,
+        ],
+        "only stored kind names read as failures"
     );
-    assert_eq!(
-        TurnErrorKind::ALL[13].0,
-        TurnErrorType::Model(ModelErrorType::Provider)
-    );
-    assert_eq!(TurnRecord::stored_error("interrupted"), None);
-    assert_eq!(TurnRecord::stored_error("unknown"), None);
 }
 
 #[test]
@@ -416,7 +381,8 @@ fn record_round_trips_with_millisecond_times_and_typed_errors() -> Result<(), se
         .with_error_type(Some("cancelled".to_string()));
     cancelled.started_at = UNIX_EPOCH + Duration::from_millis(1_500);
     cancelled.status = TurnStatus::Interrupted;
-    let mut limited = stored(Vec::new()).with_error_type(Some("RunLimit(ToolCalls)".to_string()));
+    let mut limited =
+        stored(Vec::new()).with_error_type(Some("budget_exhausted:tool_calls".to_string()));
     limited.status = TurnStatus::Failed;
     let records = [
         TurnRecord::from_stored(cancelled),

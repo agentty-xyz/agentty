@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use serde_json::json;
 
 use crate::context::{CLEARED_REASONING, HistoryTurn, TurnStop};
+use crate::error::ErrorKind;
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 use crate::model::{Model, ReasoningFamily};
 use crate::model::{ModelMessage, ModelMetadata};
@@ -147,7 +148,7 @@ fn snapshot_rejects_incomplete_or_invalid_identity() {
 fn foreign_turn_replays_reasoning_as_visible_notes_and_tool_calls_without_it() {
     // Arrange
     let stop = TurnStop {
-        error_type: "cancelled".to_string(),
+        kind: Some(ErrorKind::Cancelled),
         ..TurnStop::default()
     };
     let turn = turn_from(

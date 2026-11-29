@@ -13,6 +13,8 @@ use super::{
     TurnErrorType,
 };
 use crate::catalog::Pricing;
+use crate::error::ErrorKind;
+use crate::limit::LimitKind;
 use crate::model::{CompletionMetadata, CompletionUsage, ModelErrorType};
 
 fn completion_metadata() -> CompletionMetadata {
@@ -297,7 +299,7 @@ fn emits_ordered_terminal_events_for_every_operation() {
     emitter
         .start_turn()
         .expect("turn should be observed")
-        .failed(TurnErrorType::RepositoryRequired);
+        .failed(TurnErrorType::RepositoryRequired, ErrorKind::Config);
     drop(emitter.start_turn().expect("turn should be observed"));
     emitter
         .start_model_request(None, 0, Some(turn_id))
@@ -695,6 +697,63 @@ fn context_summary_kinds_have_stable_telemetry_values() {
             "context_summary_model_error",
             "context_summary_rejected",
             "context_summary_budget_exhausted"
+        ]
+    );
+}
+
+#[test]
+fn turn_error_types_have_stable_telemetry_values() {
+    // Arrange
+    let labels = [
+        TurnErrorType::Cancelled,
+        TurnErrorType::Model(ModelErrorType::Provider),
+        TurnErrorType::Tool,
+        TurnErrorType::ApprovalTimeout,
+        TurnErrorType::ContextBudget,
+        TurnErrorType::RepeatedToolCalls,
+        TurnErrorType::RunLimit(LimitKind::ModelRequests),
+        TurnErrorType::RunLimit(LimitKind::ToolCalls),
+        TurnErrorType::RunLimit(LimitKind::Tokens),
+        TurnErrorType::RunLimit(LimitKind::WallTime),
+        TurnErrorType::RunLimit(LimitKind::Cost),
+        TurnErrorType::BudgetLedger(LimitKind::Cost),
+        TurnErrorType::BudgetLedger(LimitKind::Tokens),
+        TurnErrorType::BudgetLedger(LimitKind::ModelRequests),
+        TurnErrorType::BudgetLedger(LimitKind::ToolCalls),
+        TurnErrorType::BudgetLedger(LimitKind::WallTime),
+        TurnErrorType::RepositoryRequired,
+        TurnErrorType::ComparisonRepositoryMismatch,
+        TurnErrorType::Session,
+        TurnErrorType::SandboxUnavailable,
+    ];
+
+    // Act
+    let values = labels.map(TurnErrorType::as_str);
+
+    // Assert
+    assert_eq!(
+        values,
+        [
+            "cancelled",
+            "provider_error",
+            "tool_execution_error",
+            "approval_timeout",
+            "context_budget_exceeded",
+            "repeated_tool_calls",
+            "run_limit_model_requests",
+            "run_limit_tool_calls",
+            "run_limit_tokens",
+            "run_limit_wall_time",
+            "budget_ledger_cost",
+            "budget_ledger_cost",
+            "budget_ledger_tokens",
+            "budget_ledger_model_requests",
+            "budget_ledger_tool_calls",
+            "budget_ledger_wall_time",
+            "repository_required",
+            "comparison_repository_mismatch",
+            "session_error",
+            "sandbox_unavailable",
         ]
     );
 }

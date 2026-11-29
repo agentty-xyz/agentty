@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use tempfile::tempdir;
 
-use crate::TurnError;
 use crate::context::{HistoryProjection, HistoryTurn, TurnStop};
 use crate::gated_store_test::{GatedStore, PauseAt};
 use crate::input::TurnInput;
@@ -21,6 +20,7 @@ use crate::sqlite_store::tests::support::{
 };
 use crate::store::{AcquiredTurn, StoreBackend, WriteStatus};
 use crate::store_fixture::unselected_model;
+use crate::{ErrorKind, TurnError};
 
 #[tokio::test]
 async fn expired_and_wrong_owners_cannot_mutate_but_existing_writes_can_settle() {
@@ -118,7 +118,7 @@ async fn expired_and_wrong_owners_cannot_mutate_but_existing_writes_can_settle()
                 messages: vec![ModelMessage::User("prompt".to_string())],
                 model: Some(unselected_model()),
                 stop: Some(TurnStop {
-                    error_type: "cancelled".to_string(),
+                    kind: Some(ErrorKind::Cancelled),
                     ..TurnStop::default()
                 }),
             }
