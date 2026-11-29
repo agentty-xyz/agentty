@@ -276,20 +276,21 @@ node waiting for a worktree or for disk never joins the writer queue. Agentty's 
 samples `FsClient::available_space` of the worktree volume in `locate`, when the
 worktree does not exist yet, and answers with `DiskSpaceFloor::admit`: the
 `Free Disk Floor` setting or twice the largest sibling, whichever is more, plus the
-largest sibling, or the default floor while none is measured, for each worktree not
-measured yet, so nodes that become ready together are not all admitted on one reading. A
-failed sample admits. A refusal deletes nothing: it records
-`GraphBlockedReason::DiskSpace` with the bytes free and needed and the unmeasured count
-as a resource wait, the driver says once in chat where to free space, and it places the
-node again every minute while it lasts, with no Git command or size walk. A node refused
-a worktree or disk space registers no wakeup: a node settling, a worktree being freed,
-which wakes every driver, or that minute's rescan places it again, and nothing else
-does; the driver forwards the other two to a call that still runs other nodes. A refusal
-that counted unmeasured worktrees asks the sizer to measure the project's ready ones
-(`list_unmeasured_task_worktree_sessions`), as startup does for every project, so the
-rescan reads their sizes; a folder that is gone measures as empty. `WorktreeLimit` and
-`DiskSpace` make the graph `Blocked` and release the session's automatic review hold, as
-an exhausted budget does.
+largest sibling, or, while none is measured, the floor or the default floor, whichever
+is less, so only a floor below the default lowers it and a floor of zero reserves
+nothing, for each worktree not measured yet, so nodes that become ready together are not
+all admitted on one reading. A failed sample admits. A refusal deletes nothing: it
+records `GraphBlockedReason::DiskSpace` with the bytes free and needed and the
+unmeasured count as a resource wait, the driver says once in chat where to free space,
+and it places the node again every minute while it lasts, with no Git command or size
+walk. A node refused a worktree or disk space registers no wakeup: a node settling, a
+worktree being freed, which wakes every driver, or that minute's rescan places it again,
+and nothing else does; the driver forwards the other two to a call that still runs other
+nodes. A refusal that counted unmeasured worktrees asks the sizer to measure the
+project's ready ones (`list_unmeasured_task_worktree_sessions`), as startup does for
+every project, so the rescan reads their sizes; a folder that is gone measures as empty.
+`WorktreeLimit` and `DiskSpace` make the graph `Blocked` and release the session's
+automatic review hold, as an exhausted budget does.
 
 ## Standalone Worktrees
 

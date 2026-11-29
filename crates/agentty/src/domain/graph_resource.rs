@@ -94,7 +94,8 @@ pub struct DiskSpaceFloor(u64);
 impl DiskSpaceFloor {
     /// Selectable floors in settings display order. Zero keeps no fixed
     /// amount free: a new worktree then needs only twice the largest
-    /// measured worktree, plus room for those not measured yet.
+    /// measured worktree, plus as much again for each one not measured
+    /// yet, and nothing for those while none is measured.
     pub const ALL: [Self; 5] = [Self(0), Self(10), Self(20), Self(50), Self(100)];
     /// Largest floor a persisted value may name, in GiB.
     pub const MAX_GIB: u64 = 1024;
@@ -133,7 +134,10 @@ impl DiskSpaceFloor {
     /// It needs the larger of this floor and twice that sibling, since a new
     /// worktree's build output can grow as large as an existing one's, plus
     /// what the unmeasured ones are expected to take once they fill: the
-    /// largest sibling each, or the default floor while none is measured.
+    /// largest sibling each, or, while none is measured, this floor or the
+    /// default floor, whichever is less: the floor says how much to keep
+    /// free, not how large a worktree grows, so only a floor below the
+    /// default lowers that estimate, and a floor of zero reserves nothing.
     /// So nodes that become ready together are not all admitted on one
     /// reading of the free space.
     ///
@@ -147,7 +151,7 @@ impl DiskSpaceFloor {
         unmeasured: usize,
     ) -> Result<(), GraphBlockedReason> {
         let expected = if largest_sibling == 0 {
-            Self::default().0.saturating_mul(GIB)
+            self.0.min(Self::default().0).saturating_mul(GIB)
         } else {
             largest_sibling
         };
