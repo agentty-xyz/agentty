@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ag-harness"
+version = "0.1.0"
+description = "Async Python client of the unstable `ag-harness serve` JSON-RPC protocol"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+# The protocol is unstable, so the client is installed from this repository
+# rather than published.
+classifiers = ["Private :: Do Not Upload"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ag_harness"]
+
+[tool.coverage.run]
+branch = true
+source = ["ag_harness"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true

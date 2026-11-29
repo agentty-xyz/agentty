@@ -23,6 +23,19 @@ use super::{
     ServerRequest, SessionOpened, StoreChoice, ToolCallParams, ToolReply, line,
 };
 
+#[path = "protocol_test/python_test.rs"]
+mod python;
+
+/// The committed JSON Schema, relative to the repository root.
+const SCHEMA_PATH: &str = "crates/ag-harness-cli/schema/serve_protocol.json";
+/// The committed Python declarations, relative to the repository root.
+const PYTHON_PATH: &str = "clients/python/src/ag_harness/protocol.py";
+/// Environment variable that makes the drift check rewrite both files.
+const UPDATE_VARIABLE: &str = "AG_HARNESS_SERVE_SCHEMA_UPDATE";
+/// Command that regenerates both files.
+const REGENERATE: &str = "AG_HARNESS_SERVE_SCHEMA_UPDATE=1 cargo test --locked -p ag-harness-cli \
+                          --bin ag-harness serve::protocol::tests::committed";
+
 /// Result definition of each method, in [`Call::METHODS`] order.
 const METHOD_RESULTS: [(&str, &str); 8] = [
     ("initialize", "Initialized"),
@@ -169,17 +182,34 @@ fn completed_event() -> RunEvent {
 }
 
 #[test]
-fn protocol_schema_matches_the_committed_snapshot() -> Result<(), serde_json::Error> {
+fn committed_schema_and_python_types_match_the_wire_types() -> Result<(), serde_json::Error> {
     // Arrange
     let schema = protocol_schema();
 
     // Act
     let generated = format!("{}\n", serde_json::to_string_pretty(&schema)?);
+    let python = python::render_module(&schema, SCHEMA_PATH, REGENERATE)
+        .expect("the schema should render as Python");
 
     // Assert
+    if std::env::var(UPDATE_VARIABLE).is_ok_and(|update| update == "1") {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        std::fs::write(format!("{root}/{SCHEMA_PATH}"), generated)
+            .expect("the schema should be written");
+        std::fs::write(format!("{root}/{PYTHON_PATH}"), python)
+            .expect("the Python declarations should be written");
+
+        return Ok(());
+    }
     assert!(
         generated == PROTOCOL_SCHEMA,
-        "crates/ag-harness-cli/schema/serve_protocol.json is stale; replace it with:\n{generated}"
+        "{SCHEMA_PATH} is stale: the protocol types changed. Regenerate it with `{REGENERATE}` \
+         and review the diff."
+    );
+    assert!(
+        python == include_str!("../../../../clients/python/src/ag_harness/protocol.py"),
+        "{PYTHON_PATH} is stale: the protocol types changed. Regenerate it with `{REGENERATE}` \
+         and review the diff."
     );
 
     Ok(())

@@ -155,6 +155,7 @@ cargo run --locked -p ag-harness-cli -- serve
   not a decision (also reported with a `-32602` error), denies the write. A run whose
   answer does not arrive within `--approval-timeout-ms` (five minutes by default) fails
   with `approval_timeout`, and a late answer is ignored.
+- The [Python client](../../clients/python/README.md) wraps the protocol.
 - `shutdown` or closing standard input cancels runs in flight, writes their last events,
   and exits.
 
