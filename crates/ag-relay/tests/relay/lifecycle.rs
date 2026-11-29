@@ -34,7 +34,7 @@ async fn shutdown_with_a_silent_client_waits_its_close_timeout_within_the_shutdo
     ] {
         // Arrange: a client that upgrades and then never sends or answers.
         let relay = start(limits).await?;
-        let _silent = raw_upgrade(&relay, REGISTER_PATH, None).await?;
+        let _silent = raw_upgrade(&relay, REGISTER_PATH).await?;
         // Paused, the clock skips straight to whichever deadline ends the
         // wait.
         tokio::time::pause();

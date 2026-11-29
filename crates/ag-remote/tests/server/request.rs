@@ -1434,8 +1434,7 @@ async fn requests_keep_working_after_the_host_drops_revisions() -> TestResult {
     Ok(())
 }
 
-/// Standard base64 of a PNG file of `bytes` bytes, larger than a frame
-/// without images may be.
+/// Standard base64 of a PNG file of `bytes` bytes.
 fn large_png(bytes: usize) -> String {
     let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     png.resize(bytes, 0);
@@ -1445,16 +1444,20 @@ fn large_png(bytes: usize) -> String {
 
 #[tokio::test]
 async fn a_message_with_megabytes_of_images_fits_one_frame() -> TestResult {
-    // Arrange
+    // Arrange: two megabytes of images, whose frame of over 2.6 MB spans
+    // dozens of relay messages. Both ends encrypt every byte, the test's
+    // whole cost in a debug build, so the images stay at a third of the
+    // most a message carries; the compile-time check beside that most
+    // keeps it within one frame.
     let server = TestServer::start().await?;
     let (mut client, _device_id) = server.pair("Phone").await?;
     let request = RemoteRequest::SendMessage {
         images: vec![
             RemoteImage {
-                data: large_png(5 << 20),
+                data: large_png(3 << 19),
             },
             RemoteImage {
-                data: large_png(1 << 20),
+                data: large_png(1 << 19),
             },
         ],
         message: "Look at [Image #1]".to_string(),
@@ -1468,7 +1471,7 @@ async fn a_message_with_megabytes_of_images_fits_one_frame() -> TestResult {
     assert_eq!(sent, RemoteResult::Ok(RemoteResponse::Accepted));
     assert_eq!(
         server.backend.calls().last().map(String::as_str),
-        Some("send:session-1:Look at [Image #1]:png=5242880,png=1048576")
+        Some("send:session-1:Look at [Image #1]:png=1572864,png=524288")
     );
 
     Ok(())
