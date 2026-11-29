@@ -52,6 +52,24 @@ fn resource_waits_name_their_counts_for_the_user() {
             "Waiting for disk space (0.5 GiB free, 40 GiB needed)",
         ),
         (
+            GraphBlockedReason::DiskSpace {
+                free: 12 * gib,
+                needed: 40 * gib,
+                unmeasured: 1,
+            },
+            "Waiting for disk space (12 GiB free, 40 GiB needed, counting 1 worktree not measured \
+             yet)",
+        ),
+        (
+            GraphBlockedReason::DiskSpace {
+                free: 12 * gib,
+                needed: 80 * gib,
+                unmeasured: 3,
+            },
+            "Waiting for disk space (12 GiB free, 80 GiB needed, counting 3 worktrees not \
+             measured yet)",
+        ),
+        (
             GraphBlockedReason::WorktreeLimit {
                 limit: 10,
                 used: 10,

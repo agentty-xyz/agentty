@@ -114,6 +114,21 @@ fn app_event_label_names_session_transcript_loads() {
 }
 
 #[test]
+fn app_event_label_names_reclaim_offer_loads() {
+    // Arrange
+    let event = AppEvent::ReclaimOfferLoaded(
+        "sess".into(),
+        crate::domain::graph_resource::ReclaimOffer::default(),
+    );
+
+    // Act
+    let label = AppServices::app_event_label(&event);
+
+    // Assert
+    assert_eq!(label, "ReclaimOfferLoaded");
+}
+
+#[test]
 fn app_event_label_names_session_review_comment_snapshot_loads() {
     // Arrange
     let event = AppEvent::SessionReviewCommentSnapshotLoaded {
