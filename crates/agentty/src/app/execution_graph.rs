@@ -76,6 +76,17 @@ struct DiskWait {
     waited: bool,
 }
 
+/// What a driver does after it settled a dispatch pass.
+enum PassOutcome {
+    /// The graph failed for good, so the driver stops.
+    Stop,
+    /// A failed pass was asked for a rescan it ignored, so the driver
+    /// passes again at once.
+    PassAgain,
+    /// The driver checks the graph and waits for a change.
+    Settled,
+}
+
 /// What a running dispatch pass told its driver.
 enum PassEvent {
     /// A scan of the pass ended.
@@ -92,6 +103,8 @@ enum PassEvent {
 #[derive(Default)]
 struct PassFollow {
     announced: Vec<GraphExecutionRef>,
+    /// Whether the driver asked the pass for a rescan.
+    forwarded: bool,
     seen: Vec<GraphExecutionRef>,
 }
 
@@ -1386,34 +1399,13 @@ impl AppServices {
                     pass,
                 )
                 .await;
-            // The pass settled every node it admitted; a node that becomes
-            // ready later takes a new lease when it starts.
-            session.leases.finish(self).await;
-            // Also after a failure, a node that succeeded in the pass may
-            // leave an output waiting for approval.
-            let unannounced = follow.unannounced(&receipts);
-            self.announce_outputs_awaiting_acceptance(graph, &unannounced, &session.transcript)
-                .await;
-            match result {
-                Ok(()) if !receipts.is_empty() => {
-                    self.reconcile_graph_worktrees(graph);
-                    self.tidy_graph_space(graph);
-                    // Settlement stores results after the worker's own status
-                    // updates; refresh session views that project them.
-                    SessionTaskService::emit_session_updated(
-                        &self.event_sender(),
-                        &self.session_update_versions(),
-                        &graph.session_id,
-                    );
-                    self.wake_graphs();
-                }
-                Ok(()) => {}
-                Err(error) => {
-                    tracing::warn!(graph_id = graph.id, %error, "Graph dispatch failed");
-                    if !self.keeps_driving_after_failed_pass(graph).await {
-                        return false;
-                    }
-                }
+            match self
+                .settle_pass(graph, executor, session, &follow, (receipts, result))
+                .await
+            {
+                PassOutcome::Stop => return false,
+                PassOutcome::PassAgain => continue,
+                PassOutcome::Settled => {}
             }
             // Dispatch can be idle at an acceptance or clarification gate;
             // only a persisted complete projection proves completion.
@@ -1433,7 +1425,7 @@ impl AppServices {
             {
                 return true;
             }
-            self.track_disk_wait(executor, graph, session, &mut disk);
+            self.track_disk_wait(executor, graph, session, (&mut disk, false));
             tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return false,
@@ -1496,6 +1488,63 @@ impl AppServices {
         }
 
         waits
+    }
+
+    /// Settles a dispatch pass of `graph` that ended with `receipts` and
+    /// `result`: finishes its status leases, announces outputs awaiting
+    /// approval that `follow` did not announce yet, also after a failure,
+    /// and tidies the session's worktrees after admitted work.
+    async fn settle_pass(
+        &self,
+        graph: &ExecutionGraph,
+        executor: &GraphExecutor,
+        session: &GraphDriverSession,
+        follow: &PassFollow,
+        (receipts, result): (Vec<GraphExecutionRecord>, Result<(), OneShotError>),
+    ) -> PassOutcome {
+        // The pass settled every node it admitted; a node that becomes
+        // ready later takes a new lease when it starts.
+        session.leases.finish(self).await;
+        // Also after a failure, a node that succeeded in the pass may leave
+        // an output waiting for approval.
+        let unannounced = follow.unannounced(&receipts);
+        let unsettled = executor.unsettled_executions();
+        self.announce_outputs_awaiting_acceptance(
+            graph,
+            (&unannounced, &unsettled),
+            &session.transcript,
+        )
+        .await;
+        match result {
+            Ok(()) if !receipts.is_empty() => {
+                self.reconcile_graph_worktrees(graph);
+                self.tidy_graph_space(graph);
+                // Settlement stores results after the worker's own status
+                // updates; refresh session views that project them.
+                SessionTaskService::emit_session_updated(
+                    &self.event_sender(),
+                    &self.session_update_versions(),
+                    &graph.session_id,
+                );
+                self.wake_graphs();
+
+                PassOutcome::Settled
+            }
+            Ok(()) => PassOutcome::Settled,
+            Err(error) => {
+                tracing::warn!(graph_id = graph.id, %error, "Graph dispatch failed");
+                if !self.keeps_driving_after_failed_pass(graph).await {
+                    return PassOutcome::Stop;
+                }
+                // A failed pass ignores rescans it was asked for, and the
+                // driver consumed their wakes: pass again.
+                if follow.forwarded {
+                    return PassOutcome::PassAgain;
+                }
+
+                PassOutcome::Settled
+            }
+        }
     }
 
     /// Settles a dispatch pass that failed: reconciles the session's task
@@ -1620,11 +1669,13 @@ impl AppServices {
                 // A closed wake channel only disables this branch.
                 Ok(()) = wake.changed() => {
                     executor.rescan();
+                    follow.forwarded = true;
 
                     PassEvent::Forwarded
                 }
                 () = Self::disk_rescan_due(disk) => {
                     executor.rescan();
+                    follow.forwarded = true;
 
                     PassEvent::Forwarded
                 }
@@ -1632,7 +1683,7 @@ impl AppServices {
             match event {
                 PassEvent::Scanned => {
                     follow.observe(executor);
-                    self.track_disk_wait(executor, graph, session, disk);
+                    self.track_disk_wait(executor, graph, session, (disk, true));
                 }
                 PassEvent::Settled => {
                     let settled = follow.settled(executor);
@@ -1642,12 +1693,19 @@ impl AppServices {
                         // which may hold a storage connection meanwhile.
                         self.reconcile_graph_worktrees(graph);
                         self.tidy_graph_space(graph);
+                        // Sampled before the progress read, so a node still
+                        // settling reads as running.
+                        let unsettled = executor.unsettled_executions();
                         let services = self.clone();
                         let graph = graph.clone();
                         let transcript = Arc::clone(&session.transcript);
                         self.track_cleanup_task(spawn::spawn_detached(async move {
                             services
-                                .announce_outputs_awaiting_acceptance(&graph, &settled, &transcript)
+                                .announce_outputs_awaiting_acceptance(
+                                    &graph,
+                                    (&settled, &unsettled),
+                                    &transcript,
+                                )
                                 .await;
                         }));
                     }
@@ -1659,16 +1717,20 @@ impl AppServices {
 
     /// Tells `graph`'s session once that a node of `executor` waits for
     /// disk space, and keeps `disk`'s rescan timer armed exactly while one
-    /// does, from the moment the wait began.
+    /// does, from the moment the wait began. A wait episode ends only
+    /// between passes: within one, a scan that finds no disk wait, such as
+    /// one that refused the node a budget first, does not let a later scan
+    /// announce it again.
     fn track_disk_wait(
         &self,
         executor: &GraphExecutor,
         graph: &ExecutionGraph,
         session: &GraphDriverSession,
-        disk: &mut DiskWait,
+        (disk, within_pass): (&mut DiskWait, bool),
     ) {
-        disk.waited = self.announce_disk_wait(executor, graph, session, disk.waited);
-        if !disk.waited {
+        let waits = self.announce_disk_wait(executor, graph, session, disk.waited);
+        disk.waited = waits || (within_pass && disk.waited);
+        if !waits {
             disk.timer = None;
         } else if disk.timer.is_none() {
             disk.timer = Some((session.disk_rescan)());
@@ -1696,14 +1758,24 @@ impl AppServices {
     async fn announce_outputs_awaiting_acceptance(
         &self,
         graph: &ExecutionGraph,
-        executions: &[GraphExecutionRef],
+        (executions, unsettled): (&[GraphExecutionRef], &[GraphExecutionRef]),
         transcript: &Arc<Mutex<SessionTranscript>>,
     ) {
         if executions.is_empty() {
             return;
         }
         let repository = self.db().graphs();
-        let progress = repository.progress(&graph.id).await.ok().flatten();
+        // A node another one settles meanwhile is running, not failed.
+        let progress = repository
+            .progress(&graph.id)
+            .await
+            .ok()
+            .flatten()
+            .map(|mut progress| {
+                project_unsettled_nodes_running(&mut progress, unsettled);
+
+                progress
+            });
         // An expansion may have appended dependents since the driver started.
         let current = repository.load_graph(&graph.id, None).await.ok().flatten();
         let graph = current.as_ref().unwrap_or(graph);

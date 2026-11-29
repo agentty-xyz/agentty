@@ -341,11 +341,33 @@ impl SessionManager {
         }
         let graphs = Self::session_graph_states(services, session_id).await?;
         let ledger = &services.task_worktree_ledger;
+        let ready = rows
+            .iter()
+            .filter(|row| row.state == TaskWorktreeState::Ready)
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>();
         let mut freed = 0;
         for row in rows {
             let Some((reason, check)) = removal_reason(&row, &graphs, session_ended, ledger) else {
                 continue;
             };
+            // A stopped owner's worktree that unstarted nodes still need
+            // stays, decided from the store before its Env gates are taken,
+            // so no node waits for them; retirement checks it again.
+            if matches!(check, TaskWorktreeRetirementCheck::OwnerParked { .. })
+                && graphs.iter().any(|(graph, progress)| {
+                    !graph
+                        .worktree_dependents(progress, &row.id, &ready)
+                        .is_empty()
+                })
+            {
+                // As when retirement finds it needed, a confirmed cancel
+                // covers this attempt only.
+                if reason == TaskWorktreeRemovalReason::OwnerCanceled {
+                    ledger.forget_cancel(&row.id);
+                }
+                continue;
+            }
             let branch = row.id.branch();
             let removal = Self::remove_task_worktree(services, &row.id, reason, &check).await;
             // A confirmed cancel covers one attempt only, a busy one too: a
@@ -793,27 +815,19 @@ impl SessionManager {
 
     /// Waits up to `settle` for both Env gates of worktree `id`, which only
     /// a turn still running or settling there can hold, and holds them
-    /// while removal runs.
+    /// while removal runs. Releasing them wakes the graph executors that
+    /// found the worktree's Env taken meanwhile, so a node the worktree is
+    /// kept for is placed again.
     pub(super) async fn settled_environment(
         services: &AppServices,
         id: &TaskWorktreeId,
         settle: Duration,
-    ) -> Option<(
-        tokio::sync::OwnedRwLockWriteGuard<()>,
-        tokio::sync::OwnedRwLockWriteGuard<()>,
-    )> {
+    ) -> Option<ag_worker::GraphEnvironmentLease> {
         let env = EnvId::TaskWorktree(id.clone());
-        let background = services.graph_resources.background_readers(&env);
-        let environment = services.graph_resources.environment(&env);
 
-        tokio::time::timeout(settle, async move {
-            (
-                background.write_owned().await,
-                environment.write_owned().await,
-            )
-        })
-        .await
-        .ok()
+        tokio::time::timeout(settle, services.graph_resources.write_environment(&env))
+            .await
+            .ok()
     }
 
     /// Reads what the worktree of `resources` holds against `base_commit`,

@@ -692,3 +692,107 @@ async fn a_failed_pass_keeps_the_receipts_of_the_nodes_it_admitted() {
         "Graph node runner panicked"
     );
 }
+
+#[tokio::test]
+async fn a_host_env_lease_wakes_a_node_that_found_the_env_taken() {
+    // Arrange: a host step holds Env `w`, where `child` works, while
+    // `long` keeps the call running elsewhere.
+    let resources = GraphResources::new(jobs(8), HashMap::new());
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let mut graph = graph("graph", &[("long", reader()), ("child", reader())]);
+    let env = EnvId::SessionWorktree("w".into());
+    graph.nodes[1].env_id = env.clone();
+    let executor = executor(&graph, &resources, &started);
+    let host_step = executor.resources.write_environment(&env).await;
+    let mut scans = executor.subscribe_scans();
+    let pass = run_ready(&executor, "graph");
+    let (long, finish_long) = next_start(&mut runs).await;
+    within(scans.changed()).await.expect("the first scan ends");
+    let child_early = runs.try_recv().is_ok();
+
+    // Act: the host step ends.
+    drop(host_step);
+    let (child, finish_child) = next_start(&mut runs).await;
+    let long_still_runs = !finish_long.is_closed();
+    finish_child.send(()).expect("child finishes");
+    finish_long.send(()).expect("long finishes");
+    let receipts = within(pass).await.expect("pass").expect("admitted");
+
+    // Assert
+    assert_eq!(long, "long");
+    assert!(!child_early, "the Env was taken");
+    assert_eq!(child, "child", "the release places it again");
+    assert!(long_still_runs);
+    assert_eq!(node_ids(&receipts), ["long", "child"]);
+}
+
+#[tokio::test]
+async fn a_queue_head_that_fails_hands_the_slot_to_the_next_session_in_arrival_order() {
+    // Arrange: one writer slot, held by `holder`. Session `one` runs a long
+    // reader in Env `shared` and `trigger`, and heads the queue with `w1`;
+    // session `two` queues `w2` behind it, then starts `after2` in
+    // `shared`. `panics` fails once `trigger` settles.
+    let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(2));
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let holder = graph("holder", &[("holder", writer())]);
+    let mut one = graph(
+        "one",
+        &[
+            ("long", reader()),
+            ("trigger", reader()),
+            ("w1", writer()),
+            ("panics", reader()),
+        ],
+    );
+    depend(&mut one, 3, "trigger");
+    let mut two = graph("two", &[("w2", writer()), ("after2", reader())]);
+    depend(&mut two, 1, "w2");
+    for node in one.nodes.iter_mut().chain(two.nodes.iter_mut()) {
+        if node.execution.workspace_access == GraphWorkspaceAccess::SharedRead {
+            node.env_id = EnvId::SessionWorktree("shared".into());
+        }
+    }
+    let holder_executor = executor(&holder, &resources, &started);
+    let one_executor = executor(&one, &resources, &started);
+    let two_executor = executor(&two, &resources, &started);
+    let holder_pass = run_ready(&holder_executor, "holder");
+    let (_, finish_holder) = next_start(&mut runs).await;
+    let one_host = queue_in(&one_executor, "one").await;
+    let mut running = starts(&mut runs, &["long", "trigger"]).await;
+    let two_host = queue_in(&two_executor, "two").await;
+    let one_was_head = super::is_queued(&one_executor);
+
+    // Act: `one` fails while it heads the queue, then the slot frees.
+    running
+        .remove("trigger")
+        .expect("trigger")
+        .send(())
+        .expect("finishes");
+    super::until_unqueued(&one_executor).await;
+    finish_holder.send(()).expect("holder finishes");
+    let mut served = starts(&mut runs, &["w2"]).await;
+    served.remove("w2").expect("w2").send(()).expect("finishes");
+    running.extend(starts(&mut runs, &["after2"]).await);
+    let long_still_runs = running.contains_key("long");
+    for (_, finish) in running.drain() {
+        finish.send(()).expect("finishes");
+    }
+    let (one_admitted, one_result) = within(one_host.0).await.expect("one's host");
+    let (two_admitted, two_result) = within(two_host.0).await.expect("two's host");
+
+    // Assert
+    assert!(one_was_head);
+    assert!(long_still_runs, "served while the failed head drained");
+    assert!(one_result.is_err());
+    let mut one_admitted = one_admitted;
+    one_admitted.sort();
+    assert_eq!(
+        one_admitted,
+        ["long", "panics", "trigger"],
+        "its writer never ran"
+    );
+    assert!(two_result.is_ok(), "the next session is not stranded");
+    assert_eq!(two_admitted, ["w2", "after2"]);
+    within(holder_pass).await.expect("pass").expect("admitted");
+    assert!(runs.try_recv().is_err());
+}

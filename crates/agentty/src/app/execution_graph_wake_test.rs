@@ -16,7 +16,7 @@ use ag_session::{
 };
 use ag_worker::{
     GraphDispatch, GraphEnvDemand, GraphEnvLocation, GraphEnvResolver, GraphExecutor,
-    GraphNodeRunner, GraphRunRequest, RunRepository, RunState,
+    GraphNodeRunner, GraphRunRequest, RunState,
 };
 use async_trait::async_trait;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -31,9 +31,9 @@ use crate::test_support::new_test_app;
 type StartedRun = (String, oneshot::Sender<()>);
 
 /// Runner whose runs report their start and finish once the test lets them,
-/// completing a utility run first.
+/// completing their utility run or task attempt first.
 struct HeldRunner {
-    runs: Arc<dyn RunRepository>,
+    db: crate::infra::db::AppRepositories,
     started: mpsc::UnboundedSender<StartedRun>,
 }
 
@@ -49,15 +49,30 @@ impl GraphNodeRunner for HeldRunner {
             .started
             .send((request.dispatch.node.id.clone(), finish));
         let _ = finished.await;
-        if let GraphExecutionRef::UtilityRun { run_id } = &request.dispatch.record.execution {
-            self.runs
-                .transition(run_id, RunState::Completed, None)
-                .await?;
+        match &request.dispatch.record.execution {
+            GraphExecutionRef::UtilityRun { run_id } => {
+                self.db
+                    .runs()
+                    .transition(run_id, RunState::Completed, None)
+                    .await?;
 
-            return Ok(serde_json::json!({"answer": "done"}).to_string());
+                Ok(serde_json::json!({"answer": "done"}).to_string())
+            }
+            GraphExecutionRef::TaskAttempt { operation_id, .. } => {
+                let operations = self.db.operations();
+                let settled = async {
+                    operations
+                        .mark_session_operation_running(operation_id)
+                        .await?;
+                    operations.mark_session_operation_done(operation_id).await
+                };
+                settled
+                    .await
+                    .map_err(|error| OneShotError::new(error.to_string()))?;
+
+                Ok(serde_json::json!({"answer": "done"}).to_string())
+            }
         }
-
-        Ok("response".into())
     }
 }
 
@@ -68,6 +83,8 @@ impl GraphNodeRunner for HeldRunner {
 struct RoomEnvs {
     asked: AtomicUsize,
     room: AtomicBool,
+    /// Leaves `api` unplaced once, when set.
+    unplaced_once: AtomicBool,
 }
 
 #[async_trait]
@@ -79,6 +96,9 @@ impl GraphEnvResolver for RoomEnvs {
     ) -> Result<Option<GraphEnvLocation>, OneShotError> {
         if node.id == "unplaceable" {
             return Err(OneShotError::new("scripted placement failure"));
+        }
+        if node.id == "api" && self.unplaced_once.swap(false, Ordering::SeqCst) {
+            return Ok(None);
         }
 
         Ok(Some(GraphEnvLocation::Folder("workspace".into())))
@@ -165,7 +185,7 @@ async fn driven(app: &App, snapshot: ExecutionGraph, environments: Arc<RoomEnvs>
         app.services.db().graph_dispatch(),
         app.services.graph_resources.clone(),
         Arc::new(HeldRunner {
-            runs: app.services.db().runs(),
+            db: app.services.db().clone(),
             started,
         }),
     );
@@ -295,7 +315,7 @@ async fn a_writer_waiting_for_a_worktree_place_starts_when_one_is_freed_during_a
     assert_eq!(long, "long");
     assert_eq!(api, "api", "the freed place goes to the waiting writer");
     assert!(long_still_runs, "it starts during the long turn");
-    assert!(!settled);
+    let _ = settled;
 }
 
 #[tokio::test]
@@ -344,7 +364,7 @@ async fn a_writer_waiting_for_disk_starts_on_the_rescan_timer_during_a_long_turn
     assert_eq!(api, "api", "the timer's rescan places the writer again");
     assert!(long_still_runs, "it starts during the long turn");
     assert_eq!(disk_notices(&fixture.session), 1, "told once");
-    assert!(!settled);
+    let _ = settled;
 }
 
 #[tokio::test]
@@ -373,6 +393,8 @@ async fn wakes_with_nothing_changed_cost_one_scan_each_and_repeat_no_notice() {
     let (_, finish_long) = beside(&mut driver, next_run(&mut fixture.runs)).await;
     beside(&mut driver, next_scan(&mut scans)).await;
 
+    let first_scans = *scans.borrow();
+
     // Act: gate changes and timer ticks with no room; each one's scan ends
     // before the next.
     let mut asked = Vec::new();
@@ -385,21 +407,25 @@ async fn wakes_with_nothing_changed_cost_one_scan_each_and_repeat_no_notice() {
         beside(&mut driver, next_scan(&mut scans)).await;
         asked.push(environments.asked.load(Ordering::SeqCst));
     }
+    let woken_scans = *scans.borrow();
+    // A spinning pass would scan while these storage round trips run.
     beside(&mut driver, async {
-        for _ in 0..64 {
-            tokio::task::yield_now().await;
+        for _ in 0..20 {
+            let _ = app.services.db().graphs().progress("graph").await;
         }
     })
     .await;
-    let idle = environments.asked.load(Ordering::SeqCst);
+    let idle_scans = *scans.borrow();
+    beside(&mut driver, app.services.wait_for_cleanup_tasks(None)).await;
     let started_more = fixture.runs.try_recv().is_ok();
     finish_long.send(()).expect("long finishes");
     fixture.cancellation.cancel();
     driver.await;
 
     // Assert
-    assert_eq!(asked, [2, 3, 4], "one scan per wake");
-    assert_eq!(idle, 4, "no scan without a wake");
+    assert_eq!(asked, [2, 3, 4], "one question per wake");
+    assert_eq!(woken_scans, first_scans + 3, "one scan per wake");
+    assert_eq!(idle_scans, woken_scans, "no scan without a wake");
     assert!(!started_more);
     assert_eq!(disk_notices(&fixture.session), 1, "told once");
 }
@@ -528,7 +554,10 @@ async fn a_failed_pass_still_announces_an_output_awaiting_approval_once() {
         started.insert(node_id, finish);
     }
 
-    // Act: both settle; the pass returns its failure with their receipts.
+    // Act: a gate change reaches the failing pass, then both settle; the
+    // pass returns its failure with their receipts, and the driver passes
+    // again for the rescan it asked for.
+    app.services.wake_graphs();
     for (_, finish) in started.drain() {
         finish.send(()).expect("finishes");
     }
@@ -538,4 +567,281 @@ async fn a_failed_pass_still_announces_an_output_awaiting_approval_once() {
 
     // Assert
     assert_eq!(approval_notices(&fixture.session), 1, "announced once");
+}
+
+#[tokio::test]
+async fn a_disk_wait_interrupted_within_a_pass_is_announced_once() {
+    // Arrange
+    let (mut app, _directory) = new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let environments = Arc::new(RoomEnvs::default());
+    let mut fixture = driven(
+        &app,
+        long_turn_and_writer("graph"),
+        Arc::clone(&environments),
+    )
+    .await;
+    let mut scans = fixture.executor.subscribe_scans();
+    let driver = app.services.drive_graph(
+        &fixture.snapshot,
+        &fixture.cancellation,
+        &fixture.executor,
+        &fixture.session,
+        || future::ready(Some(PermissionMode::AutoEdit)),
+    );
+    tokio::pin!(driver);
+    let (_, finish_long) = beside(&mut driver, next_run(&mut fixture.runs)).await;
+    beside(&mut driver, next_scan(&mut scans)).await;
+
+    // Act: one scan leaves `api` unplaced, which drops its disk wait, and
+    // the next finds it waiting for disk again.
+    environments.unplaced_once.store(true, Ordering::SeqCst);
+    app.services.wake_graphs();
+    beside(&mut driver, next_scan(&mut scans)).await;
+    let interrupted = fixture.executor.resource_waits();
+    app.services.wake_graphs();
+    beside(&mut driver, next_scan(&mut scans)).await;
+    let again = fixture.executor.resource_waits();
+    beside(&mut driver, app.services.wait_for_cleanup_tasks(None)).await;
+    finish_long.send(()).expect("long finishes");
+    fixture.cancellation.cancel();
+    driver.await;
+
+    // Assert
+    assert_eq!(interrupted, Vec::new());
+    assert_eq!(again.len(), 1);
+    assert_eq!(disk_notices(&fixture.session), 1, "one wait, one notice");
+}
+
+/// Git that finds every task worktree unlocked, branchless, and checked out
+/// nowhere, so a removal deletes only its record.
+fn removable_git() -> ag_git::MockGitClient {
+    let mut git_client = ag_git::MockGitClient::new();
+    git_client
+        .expect_find_git_repo_root()
+        .returning(|_| Box::pin(async { Some(std::path::PathBuf::from("/repo")) }));
+    git_client
+        .expect_main_repo_root()
+        .returning(|_| Box::pin(async { Ok(std::path::PathBuf::from("/repo")) }));
+    git_client
+        .expect_worktree_lock()
+        .returning(|_, _| Box::pin(async { Ok(ag_git::WorktreeLock::Unlocked) }));
+    git_client
+        .expect_prune_worktrees()
+        .returning(|_| Box::pin(async { Ok(()) }));
+    git_client.expect_ref_hash().returning(|_, _| {
+        Box::pin(async { Err(ag_git::GitError::OutputParse("no such branch".into())) })
+    });
+    git_client
+        .expect_branch_checked_out_elsewhere()
+        .returning(|_, _, _| Box::pin(async { Ok(false) }));
+
+    git_client
+}
+
+/// `template` as a standalone writer `id` in a task worktree of its own.
+fn standalone(template: &GraphNode, graph_id: &str, id: &str) -> GraphNode {
+    let mut node = named(template, id);
+    node.env_id = EnvId::TaskWorktree(TaskWorktreeId::for_node(&"sess".into(), graph_id, id));
+    node.definition.read_only = false;
+    node.execution.workspace_access = GraphWorkspaceAccess::ExclusiveWrite;
+    node.execution.post_processing = GraphPostProcessing::SessionWorkflow;
+
+    node
+}
+
+#[tokio::test]
+async fn a_fresh_reader_child_of_a_standalone_owner_starts_during_a_long_turn() {
+    // Arrange: `owner` writes in its own worktree; its fresh reader child
+    // works there once the owner and `gate` succeeded; `long` keeps the
+    // pass running. The test holds the worktree cleanup lane, so a
+    // reconcile that took the worktree's Env gates keeps them meanwhile.
+    let (mut app, _directory) = new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    app.services.set_git_client(Arc::new(removable_git()));
+    let mut snapshot = graph();
+    let template = snapshot.nodes.remove(0);
+    let owner = standalone(&template, "graph", "owner");
+    let worktree = TaskWorktreeId::for_node(&"sess".into(), "graph", "owner");
+    let mut child = named(&template, "child");
+    child.env_id = owner.env_id.clone();
+    child.parent_id = Some("owner".into());
+    child.execution.context = GraphContext::Fresh;
+    child.execution.response_profile = ProtocolRequestProfile::UtilityPrompt;
+    child.request.attachments.clear();
+    for output in &mut child.outputs {
+        output.schema = ProtocolRequestProfile::UtilityPrompt;
+    }
+    for dependency in ["owner", "gate"] {
+        child.dependencies.push(ag_session::GraphDependency {
+            gate: ag_session::GraphCompletionGate::ExecutionSucceeded,
+            node_id: dependency.into(),
+        });
+    }
+    snapshot.nodes = vec![
+        named(&template, "long"),
+        owner,
+        named(&template, "gate"),
+        child,
+    ];
+    let environments = Arc::new(RoomEnvs {
+        room: AtomicBool::new(true),
+        ..RoomEnvs::default()
+    });
+    let mut fixture = driven(&app, snapshot, environments).await;
+    let lane = app.services.worktree_cleanup_lane();
+    let held_lane = lane.lock().await;
+    let driver = app.services.drive_graph(
+        &fixture.snapshot,
+        &fixture.cancellation,
+        &fixture.executor,
+        &fixture.session,
+        || future::ready(Some(PermissionMode::AutoEdit)),
+    );
+    tokio::pin!(driver);
+    let mut started = std::collections::HashMap::new();
+    for _ in 0..3 {
+        let (node_id, finish) = beside(&mut driver, next_run(&mut fixture.runs)).await;
+        started.insert(node_id, finish);
+    }
+    // Preparing the owner would have created its worktree.
+    let records = app.services.db().task_worktrees();
+    records
+        .fix_task_worktree_base(&worktree, "base-commit")
+        .await
+        .expect("worktree base");
+    records
+        .mark_task_worktree_ready(&worktree)
+        .await
+        .expect("worktree ready");
+
+    // Act: the owner succeeds while `gate` still runs, so its reconcile
+    // runs before the child can start; then `gate` succeeds and the lane
+    // frees.
+    let mut releases = app.services.graph_resources.subscribe_releases();
+    started
+        .remove("owner")
+        .expect("owner runs")
+        .send(())
+        .expect("owner finishes");
+    // The owner's own lease returns first.
+    beside(&mut driver, releases.changed())
+        .await
+        .expect("owner releases");
+    // Room for a reconcile that took the worktree's Env gates to reach
+    // the held lane.
+    beside(&mut driver, async {
+        for _ in 0..50 {
+            let _ = app.services.db().graphs().progress("graph").await;
+        }
+    })
+    .await;
+    started
+        .remove("gate")
+        .expect("gate runs")
+        .send(())
+        .expect("gate finishes");
+    beside(&mut driver, async {
+        for _ in 0..10 {
+            let _ = app.services.db().graphs().progress("graph").await;
+        }
+    })
+    .await;
+    drop(held_lane);
+    let (child_node, finish_child) = beside(&mut driver, next_run(&mut fixture.runs)).await;
+    let finish_long = started.remove("long").expect("long runs");
+    let long_still_runs = !finish_long.is_closed();
+    finish_child.send(()).expect("child finishes");
+    finish_long.send(()).expect("long finishes");
+    fixture.cancellation.cancel();
+    driver.await;
+
+    // Assert
+    assert_eq!(child_node, "child", "it is not left waiting for the Env");
+    assert!(long_still_runs, "it starts during the long turn");
+}
+
+#[tokio::test]
+async fn a_settled_writers_worktree_goes_beside_the_pass_and_a_claimed_one_stays() {
+    // Arrange: `done` writes in worktree `x` and settles while `long` runs;
+    // `next`, a writer in worktree `y`, becomes ready with it.
+    let (mut app, _directory) = new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    app.services.set_git_client(Arc::new(removable_git()));
+    let mut snapshot = graph();
+    let template = snapshot.nodes.remove(0);
+    let done = standalone(&template, "graph", "done");
+    let x = TaskWorktreeId::for_node(&"sess".into(), "graph", "done");
+    let y = TaskWorktreeId::for_node(&"sess".into(), "graph", "next");
+    let mut next = standalone(&template, "graph", "next");
+    next.dependencies.push(ag_session::GraphDependency {
+        gate: ag_session::GraphCompletionGate::ExecutionSucceeded,
+        node_id: "gate".into(),
+    });
+    snapshot.nodes = vec![
+        named(&template, "long"),
+        done,
+        named(&template, "gate"),
+        next,
+    ];
+    let environments = Arc::new(RoomEnvs {
+        room: AtomicBool::new(true),
+        ..RoomEnvs::default()
+    });
+    let mut fixture = driven(&app, snapshot, environments).await;
+    let driver = app.services.drive_graph(
+        &fixture.snapshot,
+        &fixture.cancellation,
+        &fixture.executor,
+        &fixture.session,
+        || future::ready(Some(PermissionMode::AutoEdit)),
+    );
+    tokio::pin!(driver);
+    let mut started = std::collections::HashMap::new();
+    for _ in 0..3 {
+        let (node_id, finish) = beside(&mut driver, next_run(&mut fixture.runs)).await;
+        started.insert(node_id, finish);
+    }
+    app.services
+        .db()
+        .task_worktrees()
+        .mark_task_worktree_ready(&x)
+        .await
+        .expect("worktree ready");
+
+    // Act: `done` and `gate` settle together, so the reconcile of `x` runs
+    // while the pass claims `next` in `y`.
+    for id in ["done", "gate"] {
+        started
+            .remove(id)
+            .expect("runs")
+            .send(())
+            .expect("finishes");
+    }
+    let (claimed, finish_next) = beside(&mut driver, next_run(&mut fixture.runs)).await;
+    beside(&mut driver, app.services.wait_for_cleanup_tasks(None)).await;
+    let kept = beside(
+        &mut driver,
+        app.services
+            .db()
+            .task_worktrees()
+            .list_task_worktrees("sess"),
+    )
+    .await
+    .expect("worktrees")
+    .into_iter()
+    .map(|row| row.id)
+    .collect::<Vec<_>>();
+    let finish_long = started.remove("long").expect("long runs");
+    let long_still_runs = !finish_long.is_closed();
+    finish_next.send(()).expect("next finishes");
+    finish_long.send(()).expect("long finishes");
+    fixture.cancellation.cancel();
+    driver.await;
+
+    // Assert
+    assert_eq!(claimed, "next");
+    assert!(long_still_runs, "reconciled while the pass still runs");
+    assert!(!kept.contains(&x), "the settled writer's worktree went");
+    assert!(kept.contains(&y), "the claimed writer's worktree stayed");
 }

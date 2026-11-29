@@ -138,6 +138,27 @@ impl GraphResources {
             .clone()
     }
 
+    /// Takes both gates of Env `id` for writing, as a host step that changes
+    /// the Env outside any graph node does, such as removing a task
+    /// worktree. Dropping the lease wakes the executors that found the Env
+    /// taken meanwhile, as the end of a node's lease does, so a node that
+    /// waits for it is placed again.
+    pub async fn write_environment(&self, id: &EnvId) -> GraphEnvironmentLease {
+        let background = self.background_readers(id).write_owned().await;
+        let lease = self.environment(id).write_owned().await;
+
+        GraphEnvironmentLease {
+            _lease: EnvironmentLease {
+                guard: Some(EnvironmentGuard::Write {
+                    _background: background,
+                    _lease: lease,
+                }),
+                id: id.clone(),
+                waiters: Arc::clone(&self.environment_waiters),
+            },
+        }
+    }
+
     /// Register contention under the same lock as permit return, preventing a
     /// release between a failed acquire and registration from losing a wakeup.
     fn try_capacity(&self, wake: &Arc<Notify>) -> Option<GraphCapacityLease> {
@@ -379,11 +400,12 @@ impl GraphExecutor {
                             && !failed(&failure) =>
                     {
                         // Every node task has ended or is ending; awaiting
-                        // them misses no failure.
+                        // them misses no failure, and a rescan asked for
+                        // meanwhile scans again.
                         while let Some(result) = work.0.join_next().await {
                             Self::record_failure(&mut failure, result);
                         }
-                        if failure.is_none() {
+                        if failure.is_none() && !matches!(settlements.has_changed(), Ok(true)) {
                             return GraphPass {
                                 receipts,
                                 result: Ok(()),
@@ -1317,6 +1339,13 @@ impl EnvironmentWaiter {
 
         !available
     }
+}
+
+/// Both gates of an Env a host step holds for writing, from
+/// [`GraphResources::write_environment`].
+pub struct GraphEnvironmentLease {
+    /// Held only for its release, which wakes the Env's waiters.
+    _lease: EnvironmentLease,
 }
 
 /// Registration and guard release share one lock so no release can race past

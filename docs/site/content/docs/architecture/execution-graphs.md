@@ -180,8 +180,13 @@ The driver follows a running call, which lasts as long as its longest turn. It f
 each gate change, such as a freed worktree or an accepted output, and each disk rescan
 tick as one rescan, and when one of the call's nodes settles it reconciles and tidies
 the session's worktrees and says in chat that an output awaits approval, each from a
-tracked task beside the call. The permission and parked-status check still gates only
-the next call.
+tracked task beside the call; an announcement reads a node another one is still settling
+as running. A disk wait is announced once per wait, which ends only between calls, and a
+failed call that was asked for a rescan is followed by another. A worktree removal takes
+the worktree's Env gates through `GraphResources::write_environment` only when it may
+inspect or delete the worktree: a stopped owner's worktree that unstarted nodes still
+need stays without them, and releasing them wakes the executors that found the Env
+taken. The permission and parked-status check still gates only the next call.
 
 A run turns terminal before settlement stores its response. Hosts therefore report a
 node as running while its live executor still settles it, sampling
