@@ -16,6 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CARGO_TARGET_DIR: target
+      # The image's nightly predates stable `trim-paths`, which
+      # `.cargo/config.toml` sets. Drop this once the image pins a nightly from
+      # 2026-10-19 or later.
+      CARGO_UNSTABLE_TRIM_PATHS: "true"
       TRUNK_API_TOKEN_AVAILABLE: ${{ secrets.TRUNK_API_TOKEN != '' }}
     container:
       image: ghcr.io/agentty-xyz/agentty-e2e@sha256:a72f0ec28f53b2746b3b3cd224aaa1e511e555c6a1b5c2bbdfa21e79538e55f4

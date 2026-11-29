@@ -20,7 +20,8 @@ case "$1" in
 llvm-cov)
   printf '%s\0' "$@" > coverage-arguments
   printf '%s\n' "${RUSTFLAGS-unset}" "${CARGO_LLVM_COV_TARGET_DIR-unset}" \
-    "${LLVM_PROFILE_FILE_NAME-unset}" > coverage-environment
+    "${LLVM_PROFILE_FILE_NAME-unset}" "${CARGO_PROFILE_DEV_TRIM_PATHS-unset}" \
+    > coverage-environment
   report=
   while [ "$#" -gt 0 ]; do
     if [ "$1" = --output-path ]; then report=$2; fi
@@ -33,7 +34,8 @@ llvm-cov)
   exit "${AGENTTY_TEST_COVERAGE_EXIT:-0}";;
 run)
   printf '%s\0' "$@" > check-arguments
-  printf '%s\n' "${RUSTFLAGS-unset}" "${CARGO_LLVM_COV_TARGET_DIR-unset}" > check-environment
+  printf '%s\n' "${RUSTFLAGS-unset}" "${CARGO_LLVM_COV_TARGET_DIR-unset}" \
+    "${CARGO_PROFILE_DEV_TRIM_PATHS-unset}" > check-environment
   exit "${AGENTTY_TEST_CHECK_EXIT:-0}";;
 esac
 exit 99
@@ -91,6 +93,7 @@ impl Fixture {
             "AGENTTY_TEST_FILTER",
             "AGENTTY_TEST_PACKAGES",
             "CARGO_LLVM_COV_TARGET_DIR",
+            "CARGO_PROFILE_DEV_TRIM_PATHS",
             "RUSTFLAGS",
         ] {
             if !environment.iter().any(|(key, _)| *key == name) {
@@ -338,7 +341,10 @@ fn coverage_hook_checks_its_fresh_report_without_coverage_build_settings()
             "coverage.lcov"
         ]
     );
-    assert_eq!(fixture.lines("check-environment")?, ["-C ambient", "unset"]);
+    assert_eq!(
+        fixture.lines("check-environment")?,
+        ["-C ambient", "unset", "unset"]
+    );
     assert_eq!(
         fs::read_to_string(fixture.path("coverage.lcov"))?,
         "SF:fresh\n"
@@ -399,7 +405,7 @@ fn focused_hook_forwards_packages_filters_and_paths_literally() -> Result<(), Bo
     );
     assert_eq!(
         fixture.lines("check-environment")?,
-        ["unset", "target/relocated"]
+        ["unset", "target/relocated", "unset"]
     );
 
     Ok(())
@@ -553,6 +559,31 @@ fn coverage_hooks_build_curve25519_dalek_with_its_serial_backend() -> Result<(),
                 .any(|flag| flag == r#"--cfg=curve25519_dalek_backend="serial""#),
             "{hook}: {rustflags}"
         );
+    }
+
+    Ok(())
+}
+
+#[test]
+fn coverage_hooks_build_with_absolute_source_paths() -> Result<(), Box<dyn Error>> {
+    for hook in COVERAGE_HOOKS {
+        // Arrange
+        let fixture = Fixture::new(hook)?;
+
+        // Act
+        let output = fixture.run(&[
+            ("AGENTTY_TEST_PACKAGES", "ag-xtask"),
+            ("AGENTTY_TEST_WRITE_REPORT", "1"),
+            ("CARGO_PROFILE_DEV_TRIM_PATHS", "object"),
+        ])?;
+
+        // Assert
+        assert!(
+            output.status.success(),
+            "{hook}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fixture.lines("coverage-environment")?[3], "none", "{hook}");
     }
 
     Ok(())

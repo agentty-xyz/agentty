@@ -381,6 +381,7 @@ repos:
           env CARGO_LLVM_COV_TARGET_DIR="${CARGO_LLVM_COV_TARGET_DIR:-target/llvm-cov-target}"
           CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT=false
           CARGO_UNSTABLE_FINE_GRAIN_LOCKING=false
+          CARGO_PROFILE_DEV_TRIM_PATHS=none
           LLVM_PROFILE_FILE_NAME=agentty-%9m.profraw
           RUSTFLAGS="$coverage_rustflags"
           cargo llvm-cov nextest --timings --workspace
@@ -419,6 +420,7 @@ repos:
           env CARGO_LLVM_COV_TARGET_DIR="${CARGO_LLVM_COV_TARGET_DIR:-target/llvm-cov-target}"
           CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT=false
           CARGO_UNSTABLE_FINE_GRAIN_LOCKING=false
+          CARGO_PROFILE_DEV_TRIM_PATHS=none
           LLVM_PROFILE_FILE_NAME=agentty-%9m.profraw
           RUSTFLAGS="$coverage_rustflags"
           cargo llvm-cov nextest --timings "${package_args[@]}"
@@ -449,6 +451,7 @@ repos:
           env CARGO_LLVM_COV_TARGET_DIR="${CARGO_LLVM_COV_TARGET_DIR:-target/llvm-cov-target}"
           CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT=false
           CARGO_UNSTABLE_FINE_GRAIN_LOCKING=false
+          CARGO_PROFILE_DEV_TRIM_PATHS=none
           LLVM_PROFILE_FILE_NAME=agentty-%9m.profraw
           RUSTFLAGS="$coverage_rustflags"
           cargo llvm-cov nextest --locked --timings --profile ci -p ag-harness --test sandbox
@@ -489,6 +492,7 @@ repos:
           coverage() { env CARGO_LLVM_COV_TARGET_DIR="${CARGO_LLVM_COV_TARGET_DIR:-target/llvm-cov-target}"
           CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT=false
           CARGO_UNSTABLE_FINE_GRAIN_LOCKING=false
+          CARGO_PROFILE_DEV_TRIM_PATHS=none
           LLVM_PROFILE_FILE_NAME=agentty-%9m.profraw
           RUSTFLAGS="$coverage_rustflags" cargo llvm-cov "$@"; };
           coverage clean --workspace;

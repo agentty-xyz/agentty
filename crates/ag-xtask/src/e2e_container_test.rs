@@ -118,8 +118,9 @@ fn pinned_runs_pull_inside_the_lock_and_run_the_filtered_target() {
                  --mount type=bind,source=/cache-root,target=/cache --env HOME=/cache/home --env \
                  CARGO_HOME=/cache/cargo --env PREK_HOME=/cache/prek --env \
                  CARGO_TARGET_DIR=/cache/target-c52ddf65 --env CARGO_BUILD_JOBS=1 --env \
-                 CARGO_PROFILE_DEV_DEBUG=0 --env TESTTY_GIF_MODE=generate {PINNED} cargo nextest \
-                 run --locked --profile ci -p agentty --test e2e -E test(help)"
+                 CARGO_PROFILE_DEV_DEBUG=0 --env CARGO_UNSTABLE_TRIM_PATHS=true --env \
+                 TESTTY_GIF_MODE=generate {PINNED} cargo nextest run --locked --profile ci -p \
+                 agentty --test e2e -E test(help)"
             ),
             "pages /workspace/docs/site/content/features".into(),
         ]

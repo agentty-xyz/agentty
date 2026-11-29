@@ -23,7 +23,14 @@ isolation of coverage build settings from `check-coverage`, and failure propagat
 without default features under selected feature unification, keep it and the coverage
 build settings away from `check-coverage`, and propagate failures.
 `crates/ag-xtask/tests/coverage_hook.rs` also checks that all four coverage hooks pool
-their raw profiles and delete them after passing and failing runs.
+their raw profiles, delete them after passing and failing runs, and build with absolute
+source paths.
+
+The coverage hooks set `CARGO_PROFILE_DEV_TRIM_PATHS=none`, so reports name sources by
+absolute path and `.cargo/rustc-wrapper.sh` keeps those workspace builds out of the
+compiler cache that worktrees share. `crates/ag-xtask/tests/rustc_wrapper.rs` runs the
+wrapper with a stub cache and compiler to verify that rule, registration of the checkout
+with the cache server, and failure fallbacks.
 
 The coverage hooks set `LLVM_PROFILE_FILE_NAME` to a name with a `%9m` merge pool and no
 `%p`, so the test processes of one binary merge their counters into at most nine files.
