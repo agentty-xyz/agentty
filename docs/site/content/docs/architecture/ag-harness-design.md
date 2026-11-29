@@ -12,8 +12,9 @@ durable sessions, and content-free lifecycle events. Product decisions stay in t
 application. Agentty runs it as the `AgentKind::Harness` backend, following the
 [Execution](@/docs/core-components/execution-components/execution-boundary.md) boundary.
 
-This page describes the design and its boundaries. `crates/ag-harness/README.md` covers
-construction and usage, and module documentation holds thresholds and algorithms.
+This page describes the design and its boundaries. `crates/ag-harness/README.md`
+introduces construction and usage, `crates/ag-harness/docs/guide.md` covers the full
+integration contract, and module documentation holds thresholds and algorithms.
 
 ```mermaid
 flowchart LR
