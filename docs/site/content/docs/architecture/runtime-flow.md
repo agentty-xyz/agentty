@@ -137,14 +137,14 @@ stays unchanged while nothing a device reads changes. Explicit publishes remain 
 state the database alone holds: session updates, which carry transcripts, reloads,
 mailbox mutations, and admitted graph mutations, which write graph tables without a
 session event. A graph driver reports a session update each time a node settles, so
-remote views follow a pass that runs wave after wave, and graph questions change only
-with one of these. Creation defaults of the host context come from stored settings and
-are not followed. Connected clients then fetch the list and the open session again, so
-remote views converge on durable state instead of replaying events. A session diff query
-captures its diff source in the mailbox and runs Git in a detached task that answers the
-caller directly, so it adds no reducer event. A session file listing works the same way:
-the mailbox captures the worktree folder, or answers from the `@`-mention index cache,
-and a blocking worker walks the worktree.
+remote views follow a pass whose nodes start and settle at their own pace, and graph
+questions change only with one of these. Creation defaults of the host context come from
+stored settings and are not followed. Connected clients then fetch the list and the open
+session again, so remote views converge on durable state instead of replaying events. A
+session diff query captures its diff source in the mailbox and runs Git in a detached
+task that answers the caller directly, so it adds no reducer event. A session file
+listing works the same way: the mailbox captures the worktree folder, or answers from
+the `@`-mention index cache, and a blocking worker walks the worktree.
 
 ## App Event Reducer
 

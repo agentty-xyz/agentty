@@ -337,3 +337,5 @@ mod env_room;
 mod queue;
 #[path = "executor_writer_test/release_test.rs"]
 mod release;
+#[path = "executor_writer_test/rescan_test.rs"]
+mod rescan;

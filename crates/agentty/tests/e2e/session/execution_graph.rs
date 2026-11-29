@@ -444,6 +444,129 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"\"
     install_claude_stub(env, &script)
 }
 
+/// A dependent of a fast node starts as soon as that node settles, while a
+/// slow peer of the same pass still runs.
+#[tokio::test]
+async fn graph_dependent_starts_while_a_slow_peer_runs() -> E2eResult {
+    // Arrange
+    // Outlives the scenario, so the stubs' marker directory stays until the
+    // end of the test.
+    let markers = tempfile::tempdir()?;
+    let marker_path = markers.path().to_path_buf();
+    let ready_markers = marker_path.clone();
+    let gate = ReleaseGate::new()?;
+    let hold = gate.shell_wait();
+    FeatureTest::new("graph_dependent_starts_while_a_slow_peer_runs")
+        .with_git()
+        .with_terminal_size(120, 30)
+        .setup(move |env| {
+            Box::pin(async move { seed_fast_slow_dependent_graph(env, &marker_path, &hold).await })
+        })
+        .run(
+            move |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("rescan", 5000)
+                    .wait_for_text("s resume graph", 5000)
+                    .press_key("s")
+                    .wait_for_text("Action admitted", 5000)
+                    .step(wait_for_markers(
+                        ready_markers.clone(),
+                        &["slow", "after-fast"],
+                    ))
+                    .press_key("r")
+                    .wait_for_text("after-fast: Running", 5000)
+                    .capture_labeled("overlap", "The dependent runs while the slow peer runs")
+                    .compose(&gate.release())
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let overlap = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(overlap.cols(), overlap.rows());
+                    for expected in ["fast: Succeeded", "slow: Running", "after-fast: Running"] {
+                        assertion::assert_text_in_region(&overlap, expected, &full);
+                    }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds the restored graph `rescan` of three readers: `fast` answers at
+/// once, while `slow` and `after-fast`, which depends on `fast`, mark their
+/// start in `markers` and then wait for `release`.
+async fn seed_fast_slow_dependent_graph(
+    env: &BuilderEnv,
+    markers: &std::path::Path,
+    release: &str,
+) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let definition = AgentDefinition::bundled("planner").ok_or("Bundled planner missing")?;
+    let agent = AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeHaiku55);
+    let mut after = reader_node(agent, &definition, "after-fast");
+    after.dependencies.push(GraphDependency {
+        node_id: "fast".into(),
+        gate: GraphCompletionGate::ExecutionSucceeded,
+    });
+    let graph = ExecutionGraph {
+        id: "rescan".into(),
+        nodes: vec![
+            reader_node(agent, &definition, "fast"),
+            reader_node(agent, &definition, "slow"),
+            after,
+        ],
+        revision: NonZeroU64::MIN,
+        session_id: SESSION.into(),
+    };
+    database
+        .graphs()
+        .launch_graph(&graph, &BTreeMap::from([("calls".into(), 3)]))
+        .await?;
+    let markers = markers.to_str().ok_or("UTF-8 marker path")?;
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = "update" ]; then exit 0; fi
+if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
+IFS= read -r prompt
+case "$prompt" in
+  *'Inspect slow'*) touch "{markers}/slow"; {release} ;;
+  *'Inspect after-fast'*) touch "{markers}/after-fast"; {release} ;;
+esac
+printf '%s\n' '{{"type":"system","subtype":"init"}}'
+printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"Done.\"}}","usage":{{"input_tokens":5,"output_tokens":9}}}}'
+"#
+    );
+
+    install_claude_stub(env, &script)
+}
+
+/// Waits until every one of `names` marked its start in `markers`.
+fn wait_for_markers(markers: std::path::PathBuf, names: &'static [&'static str]) -> Step {
+    Step::eventually(
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        move |frame| {
+            if names.iter().all(|name| markers.join(name).is_file()) {
+                return Ok(());
+            }
+
+            // Retries on the next poll; on timeout the failure names the wait.
+            assertion::match_text_in_region(
+                frame,
+                "every marked node started",
+                &Region::full(frame.cols(), frame.rows()),
+            )
+        },
+    )
+}
+
 /// Waits until both readers of [`seed_cancellable_readers_graph`] are inside
 /// their turns, which their operations reach only once they run.
 fn wait_for_running_readers(markers: std::path::PathBuf) -> Step {

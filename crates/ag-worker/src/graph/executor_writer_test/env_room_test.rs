@@ -4,14 +4,14 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ag_contracts::OneShotError;
-use ag_session::{GraphBlockedReason, GraphNode};
+use ag_session::{GraphBlockedReason, GraphNode, GraphWorkspaceAccess};
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
-use super::{executor, graph, is_woken, jobs, node_ids, run_ready, run_ready_in, writer};
+use super::{executor, graph, is_woken, jobs, node_ids, run_ready, run_ready_in, within, writer};
 use crate::graph::support_test::workspace;
 use crate::graph::{
     GraphDispatch, GraphEnvDemand, GraphEnvLocation, GraphEnvResolver, GraphResources,
@@ -19,8 +19,10 @@ use crate::graph::{
 
 /// Places every node in the workspace and has room for a new Env only
 /// while `room` is set, refusing for disk space with the sibling it was
-/// asked about.
+/// asked about; `asked` counts the questions.
+#[derive(Default)]
 struct RoomEnvs {
+    asked: AtomicUsize,
     room: AtomicBool,
 }
 
@@ -47,6 +49,7 @@ impl GraphEnvResolver for RoomEnvs {
         _node: &GraphNode,
         demand: &GraphEnvDemand,
     ) -> Result<(), GraphBlockedReason> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         if self.room.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -68,9 +71,7 @@ async fn a_writer_without_room_for_its_env_takes_no_slot_and_no_queue_place() {
     let other = graph("other", &[("ui", writer())]);
     let waiting_executor = executor(&waiting, &resources, &started);
     let other_executor = executor(&other, &resources, &started);
-    let envs = Arc::new(RoomEnvs {
-        room: AtomicBool::new(false),
-    });
+    let envs = Arc::new(RoomEnvs::default());
 
     // Act
     let refused = run_ready_in(&waiting_executor, "waiting", envs.clone())
@@ -119,9 +120,7 @@ async fn a_node_in_an_existing_env_is_not_asked_about_room() {
     let (started, mut runs) = mpsc::unbounded_channel();
     let existing = graph("existing", &[("api", writer())]);
     let existing_executor = executor(&existing, &resources, &started);
-    let envs: Arc<dyn GraphEnvResolver> = Arc::new(RoomEnvs {
-        room: AtomicBool::new(false),
-    });
+    let envs: Arc<dyn GraphEnvResolver> = Arc::new(RoomEnvs::default());
 
     // Act
     let pass = run_ready_in(&existing_executor, "existing", envs);
@@ -135,4 +134,62 @@ async fn a_node_in_an_existing_env_is_not_asked_about_room() {
     assert_eq!(node, "api");
     assert_eq!(node_ids(&receipts), ["api"]);
     assert_eq!(default_room, Ok(()));
+}
+
+#[tokio::test]
+async fn a_writer_without_room_beside_a_long_turn_waits_without_spinning_until_it_settles() {
+    // Arrange: `long` runs while `new-api` finds no room for its Env.
+    let resources = GraphResources::new(jobs(8), HashMap::new()).with_writers(jobs(1), jobs(4));
+    let (started, mut runs) = mpsc::unbounded_channel();
+    let waiting = graph(
+        "waiting",
+        &[
+            ("long", GraphWorkspaceAccess::SharedRead),
+            ("new-api", writer()),
+        ],
+    );
+    let other = graph("other", &[("ui", writer())]);
+    let waiting_executor = executor(&waiting, &resources, &started);
+    let other_executor = executor(&other, &resources, &started);
+    let envs = Arc::new(RoomEnvs::default());
+    let pass = run_ready_in(&waiting_executor, "waiting", envs.clone());
+    let (long, _, finish_long) = within(runs.recv()).await.expect("long turn runs");
+
+    // Act: the call idles beside the long turn; another session's writer
+    // takes the slot, since the refused writer holds no queue place.
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+    let asked_while_idle = envs.asked.load(Ordering::SeqCst);
+    let other_pass = run_ready(&other_executor, "other");
+    let (other_node, _, finish_other) = within(runs.recv()).await.expect("the slot is free");
+    finish_other.send(()).expect("other writer runs");
+    within(other_pass).await.expect("pass").expect("admitted");
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+    let asked_after_other = envs.asked.load(Ordering::SeqCst);
+    let waits = waiting_executor.resource_waits();
+
+    // Act: the long turn settles, so the next scan asks again and, still
+    // without room, the call ends.
+    finish_long.send(()).expect("long turn finishes");
+    let receipts = within(pass).await.expect("pass").expect("admitted");
+
+    // Assert
+    assert_eq!(long, "long");
+    assert_eq!(asked_while_idle, 1, "one question, then no rescan");
+    assert_eq!(other_node, "ui");
+    assert_eq!(asked_after_other, 1, "a slot freeing does not wake it");
+    assert!(matches!(
+        waits.as_slice(),
+        [(node, GraphBlockedReason::DiskSpace { .. })] if node == "new-api"
+    ));
+    assert_eq!(
+        envs.asked.load(Ordering::SeqCst),
+        2,
+        "the settlement wakes it"
+    );
+    assert_eq!(node_ids(&receipts), ["long"]);
+    assert!(!is_woken(&waiting_executor), "no queue place to wake");
 }

@@ -1483,10 +1483,10 @@ impl AppServices {
     }
 
     /// Runs one dispatch `pass` and refreshes the views of `session_id`
-    /// whenever a graph node settles meanwhile. A pass runs wave after wave
-    /// until nothing more is ready, and its own update follows only the last
-    /// wave, so remote devices would otherwise see none of the waves before
-    /// it.
+    /// whenever a graph node settles meanwhile. A pass starts nodes as
+    /// others settle until nothing more is ready, and its own update follows
+    /// only its end, so remote devices would otherwise see none of the
+    /// settlements before it.
     async fn announce_settlements_during<Output>(
         &self,
         session_id: &SessionId,
