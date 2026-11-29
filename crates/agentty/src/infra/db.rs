@@ -13,7 +13,7 @@ pub use ag_store::{
     NewSessionReviewCommentResolution, OperationRepository, OrchestratorDirectiveKey,
     OrchestratorDirectiveRecord, OrchestratorDirectiveState, OrchestratorTurnRecord,
     PersistedSessionCreation, PlatformTaskClaim, PlatformTaskName, PlatformTaskRow,
-    PlatformTaskState, PoolGrant, ProjectListRow, ProjectRepository, ProjectRow,
+    PlatformTaskState, PoolAllotment, PoolGrant, ProjectListRow, ProjectRepository, ProjectRow,
     ReportedOrchestratorDirective, ReviewRepository, SessionAgentModelRow, SessionDetailRow,
     SessionFocusedReviewRow, SessionListRow, SessionMessageRow, SessionOperationRow,
     SessionOrchestration, SessionPreparationRepository, SessionPreparationRow,

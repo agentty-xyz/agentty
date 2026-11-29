@@ -1,13 +1,21 @@
 //! Orchestrator directives are recorded with their turn, settle once, and
-//! spend the session's provider-call pool atomically.
+//! spend the session's provider-call pool atomically, including the graph
+//! proposals structural directives publish.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 
 use ag_contracts::TurnUsage;
-use ag_session::{ExtendGraphBudgetRequest, GraphControlRequest};
+use ag_protocol::GraphDirectiveNode;
+use ag_session::{
+    DirectivePublication, DirectiveTarget, ExecutionGraph, ExecutionGraphStatus,
+    ExtendGraphBudgetRequest, GraphControlRequest, GraphProposalApproval, GraphProposalCandidate,
+    GraphProposalState, directive_proposal,
+};
 use ag_store::{
     Database, NewOrchestratorDirective, OrchestratorDirectiveKey, OrchestratorDirectiveState,
-    OrchestratorTurnRecord, PoolGrant, ReportedOrchestratorDirective, SessionTurnMetadata,
+    OrchestratorTurnRecord, PoolAllotment, PoolGrant, ReportedOrchestratorDirective,
+    SessionTurnMetadata,
 };
 
 use super::graph_proposal::{approve_new_graph, seed};
@@ -364,6 +372,249 @@ async fn a_directive_whose_stored_state_is_unknown_fails_the_read() -> Result<()
 
     // Assert
     assert!(read.is_err());
+
+    Ok(())
+}
+
+/// A pending batch `batch` of `count` directives.
+fn pending(batch: &str, count: u32) -> OrchestratorTurnRecord {
+    OrchestratorTurnRecord {
+        batch_id: batch.to_string(),
+        directives: (0..count)
+            .map(|position| NewOrchestratorDirective {
+                detail: String::new(),
+                directive: "{}".to_string(),
+                position,
+                state: OrchestratorDirectiveState::Pending,
+            })
+            .collect(),
+        reported: Vec::new(),
+    }
+}
+
+/// The proposal of a structural directive at `position` of batch `batch`:
+/// one reader `inspect` in a new graph labeled `impl` when `candidate` is
+/// `None`, else added to it, with `calls` for a new graph's budget.
+fn publication(
+    batch: &str,
+    position: u32,
+    candidate: Option<GraphProposalCandidate>,
+    calls: usize,
+) -> Result<GraphProposalState, Box<dyn Error>> {
+    let node = GraphDirectiveNode {
+        agent_id: "inspector".to_string(),
+        depends_on: Vec::new(),
+        id: format!("step-{batch}-{position}"),
+        parent_id: None,
+        shares_session_worktree: false,
+        task: "Inspect the change.".to_string(),
+        writes: false,
+    };
+    let nodes = BTreeMap::new();
+    let target = match &candidate {
+        Some(candidate) => DirectiveTarget::Expansion {
+            handle: "graph-1",
+            nodes: &nodes,
+            revision: candidate.graph.revision.get(),
+        },
+        None => DirectiveTarget::NewGraph {
+            label: Some("impl"),
+        },
+    };
+    let proposal = directive_proposal(&[node], &BTreeSet::from(["inspector".to_string()]), target)
+        .map_err(ag_session::DirectiveNodeRefusal::reason)?;
+
+    Ok(DirectivePublication {
+        agent: ag_session::test_support::codex_selection(),
+        candidate,
+        definitions: vec![ag_session::test_support::agent_definition("inspector")],
+        id: format!("orchestrator:{batch}:{position}"),
+        proposal,
+        provider_calls: calls,
+        request: "Inspect it.".to_string(),
+        session_id: "session".into(),
+    }
+    .state()?
+    .0)
+}
+
+/// What `calls` from the pool takes for the directive at `position` of
+/// batch `batch`.
+fn allotment(batch: &str, position: u32, calls: u64) -> PoolAllotment {
+    PoolAllotment {
+        calls,
+        detail: format!("Published {batch}:{position}"),
+        directive: key(batch, position),
+    }
+}
+
+#[tokio::test]
+async fn publishing_a_directive_starts_a_graph_and_spends_the_pool_once()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    database
+        .sessions()
+        .persist_session_turn_metadata("session", &turn(pending("one", 1)))
+        .await?;
+    let state = publication("one", 0, None, 40)?;
+    let proposals = database.graph_proposals();
+
+    // Act
+    let granted = proposals.publish(&state, &allotment("one", 0, 40)).await?;
+    let redelivered = proposals.publish(&state, &allotment("one", 0, 40)).await?;
+
+    // Assert
+    assert_eq!(granted, PoolGrant::Granted { left: 160 });
+    assert_eq!(redelivered, PoolGrant::Settled);
+    let published = proposals
+        .get("orchestrator:one:0", None)
+        .await?
+        .ok_or("published proposal")?;
+    let approval = published.version.approval.ok_or("approval receipt")?;
+    assert_eq!(approval.graph_id, "proposal:orchestrator:one:0:1");
+    assert_eq!(approval.limits.provider_calls, 40);
+    let budgets = database
+        .graphs()
+        .budget_remaining(&approval.graph_id)
+        .await?;
+    assert_eq!(budgets.values().copied().sum::<usize>(), 40);
+    let pool = database
+        .session_orchestration()
+        .load_session_orchestration("session")
+        .await?
+        .ok_or("orchestration")?;
+    assert_eq!(pool.provider_call_allotted_count, 40);
+    let applied = database
+        .session_orchestration()
+        .orchestrator_directives("session", OrchestratorDirectiveState::Applied)
+        .await?;
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0].detail, "Published one:0");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_publication_that_cannot_complete_changes_nothing() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    database
+        .sessions()
+        .persist_session_turn_metadata("session", &turn(pending("one", 4)))
+        .await?;
+    let proposals = database.graph_proposals();
+    let mut mismatched = publication("one", 1, None, 40)?;
+    mismatched.limits.provider_calls = 41;
+    let mut approved = publication("one", 2, None, 40)?;
+    approved.version.approval = Some(GraphProposalApproval {
+        graph_id: "graph".into(),
+        limits: approved.limits.clone(),
+        version: 1,
+    });
+    let mut foreign = publication("one", 3, None, 40)?;
+    foreign.input.session_id = "elsewhere".into();
+
+    // Act
+    let short = proposals
+        .publish(&publication("one", 0, None, 40)?, &allotment("one", 0, 201))
+        .await?;
+    let mismatch = proposals
+        .publish(&mismatched, &allotment("one", 1, 41))
+        .await;
+    let invalid = proposals.publish(&approved, &allotment("one", 2, 40)).await;
+    let elsewhere = proposals
+        .publish(&foreign, &allotment("one", 3, 40))
+        .await?;
+
+    // Assert
+    assert_eq!(short, PoolGrant::Short { left: 200 });
+    assert!(mismatch.is_err());
+    assert!(invalid.is_err());
+    assert_eq!(elsewhere, PoolGrant::Settled);
+    for position in 0..2 {
+        assert!(
+            proposals
+                .get(&format!("orchestrator:one:{position}"), None)
+                .await?
+                .is_none()
+        );
+    }
+    let pool = database
+        .session_orchestration()
+        .load_session_orchestration("session")
+        .await?
+        .ok_or("orchestration")?;
+    assert_eq!(pool.provider_call_allotted_count, 0);
+    let still_pending = database
+        .session_orchestration()
+        .orchestrator_directives("session", OrchestratorDirectiveState::Pending)
+        .await?;
+    assert_eq!(still_pending.len(), 4);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_published_expansion_needs_the_exact_shown_revision_of_a_graph_not_canceled()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    let graph = approve_new_graph(&database, "first", "research").await?;
+    let canceled = approve_new_graph(&database, "second", "other").await?;
+    database
+        .graphs()
+        .cancel(&GraphControlRequest {
+            graph_id: canceled.id.clone(),
+            revision: canceled.revision,
+        })
+        .await?;
+    database
+        .sessions()
+        .persist_session_turn_metadata("session", &turn(pending("one", 3)))
+        .await?;
+    let candidate = |graph: &ExecutionGraph| GraphProposalCandidate {
+        graph: graph.clone(),
+        label: Some("research".into()),
+        ordinal: Some(1),
+        shares_label: false,
+        status: ExecutionGraphStatus::Running,
+    };
+    let mut canceled_candidate = candidate(&canceled);
+    canceled_candidate.label = Some("other".into());
+    let proposals = database.graph_proposals();
+    let expansion = publication("one", 0, Some(candidate(&graph)), 48)?;
+    let stale = publication("one", 1, Some(candidate(&graph)), 48)?;
+    let of_canceled = publication("one", 2, Some(canceled_candidate), 48)?;
+
+    // Act
+    let granted = proposals
+        .publish(&expansion, &allotment("one", 0, 0))
+        .await?;
+    let moved_on = proposals.publish(&stale, &allotment("one", 1, 0)).await;
+    let refused = proposals
+        .publish(&of_canceled, &allotment("one", 2, 0))
+        .await;
+
+    // Assert
+    assert_eq!(granted, PoolGrant::Granted { left: 200 });
+    assert!(moved_on.is_err());
+    assert!(refused.is_err());
+    let expanded = database
+        .graphs()
+        .load_graph(&graph.id, None)
+        .await?
+        .ok_or("graph")?;
+    assert_eq!(expanded.revision.get(), 2);
+    assert_eq!(
+        expanded.nodes.last().map(|node| node.id.as_str()),
+        Some("step-one-0")
+    );
 
     Ok(())
 }

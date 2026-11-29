@@ -419,9 +419,22 @@ fn directives_naming_anything_the_brief_did_not_list_are_refused() {
         None,
     );
 
+    let mut without_kinds = scope.clone();
+    without_kinds.kinds.clear();
+
     // Act, Assert
+    // The host applies starting graphs now, unless a turn offers no kind.
     assert_eq!(
         scope.check(&directive(
+            GraphDirectiveKind::StartGraph,
+            None,
+            None,
+            Some("planner")
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        without_kinds.check(&directive(
             GraphDirectiveKind::StartGraph,
             None,
             None,
@@ -481,6 +494,9 @@ fn directives_naming_anything_the_brief_did_not_list_are_refused() {
         DirectiveRefusal::UnknownNode,
         DirectiveRefusal::UnexpectedGraph,
         DirectiveRefusal::UserTurnOnly,
+        DirectiveRefusal::TooManyStructural,
+        DirectiveRefusal::SecondExpansion,
+        DirectiveRefusal::Nodes(ag_session::DirectiveNodeRefusal::NoNodes),
     ] {
         assert_ne!(refusal.reason(), "");
     }

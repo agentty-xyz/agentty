@@ -65,8 +65,8 @@ pub use session_document::SessionDocumentRepository;
 pub use session_orchestration::MockSessionOrchestrationRepository;
 pub use session_orchestration::{
     NewOrchestratorDirective, OrchestratorDirectiveKey, OrchestratorDirectiveRecord,
-    OrchestratorDirectiveState, OrchestratorTurnRecord, PoolGrant, ReportedOrchestratorDirective,
-    SessionOrchestration, SessionOrchestrationRepository,
+    OrchestratorDirectiveState, OrchestratorTurnRecord, PoolAllotment, PoolGrant,
+    ReportedOrchestratorDirective, SessionOrchestration, SessionOrchestrationRepository,
 };
 pub use session_preparation::{
     SessionPreparationRepository, SessionPreparationRow, SessionPreparationState,

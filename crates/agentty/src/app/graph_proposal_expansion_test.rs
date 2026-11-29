@@ -25,6 +25,9 @@ use crate::app::execution_graph::tests::seed_session;
 use crate::app::orchestrator_brief::OrchestratorBriefSource as _;
 use crate::test_support::{new_test_app, new_test_app_with_clients, test_app_clients};
 
+#[path = "graph_proposal_orchestrator_test.rs"]
+mod orchestrator;
+
 #[tokio::test]
 async fn expansion_proposals_append_nodes_to_a_completed_graph_and_run_them() {
     // Arrange
