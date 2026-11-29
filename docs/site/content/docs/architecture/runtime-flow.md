@@ -434,8 +434,11 @@ inside the native sandbox, writing a throwaway index and object directory in the
 command's temporary directory rather than Git metadata, and host Git then commits with
 hooks disabled. The trajectory page reads a harness session's settled turns, also
 without a model, through `SessionTranscriptClient` from
-`RuntimeConfig::session_transcripts`. Subprocesses have bounded execution and cleanup,
-and background results keep their original session and project identity.
+`RuntimeConfig::session_transcripts`, in a background task that reports
+`AppEvent::SessionTranscriptLoaded`; the page shows a loading state until then and
+ignores a read for a page that closed or reopened meanwhile. Subprocesses have bounded
+execution and cleanup, and background results keep their original session and project
+identity.
 
 An automatic focused review keeps its durable trigger while a live driver dispatches a
 graph that does the session's work and can still finish. It starts once that graph

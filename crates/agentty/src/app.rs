@@ -65,7 +65,7 @@ mod startup;
 mod sync;
 pub(crate) mod tab;
 mod task;
-mod trajectory;
+pub(crate) mod trajectory;
 mod view;
 
 pub use core::{AGENTTY_HARNESS_DIR, AGENTTY_WT_DIR, App, UpdateStatus};

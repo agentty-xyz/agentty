@@ -323,8 +323,7 @@ async fn handle_view_key(
     }
 
     if key.code == KeyCode::Char('T') && is_insertable_char_key(key) {
-        app.open_trajectory(confirmation_view_mode(view_context))
-            .await;
+        app.open_trajectory(confirmation_view_mode(view_context));
 
         return false;
     }

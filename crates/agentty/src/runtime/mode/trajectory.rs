@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::trajectory::{TrajectoryFocus, TrajectoryPanel};
 use crate::runtime::EventResult;
-use crate::ui::page::trajectory::{self, TrajectoryLayout};
+use crate::ui::page::trajectory::{self, TrajectoryInspectorCache, TrajectoryLayout};
 
 /// Rows `PageDown` and `PageUp` move the tree selection by.
 const PAGE_ROWS: isize = 10;
@@ -24,11 +24,19 @@ const PAGE_LINES: i32 = 10;
 /// filter, and `Tab` switches focus. The tree moves with `j`/`k`, folds with
 /// `h`/`l`, toggles or inspects with `Enter`, and folds everything with
 /// `H`/`L`; the inspector scrolls with `j`/`k` and pages.
-pub(crate) fn handle(app: &mut App, content_area: Rect, key: KeyEvent) -> EventResult {
+///
+/// Inspector scroll limits are measured through `cache`, the snapshot the
+/// page paints from.
+pub(crate) fn handle(
+    app: &mut App,
+    content_area: Rect,
+    cache: &TrajectoryInspectorCache,
+    key: KeyEvent,
+) -> EventResult {
     let AppMode::Trajectory(panel) = &mut app.mode else {
         return EventResult::Continue;
     };
-    if resolve_key(panel, content_area, key) == PageAction::Close {
+    if resolve_key(panel, content_area, cache, key) == PageAction::Close {
         app.close_trajectory();
     }
 
@@ -46,7 +54,12 @@ enum PageAction {
 
 /// Applies `key` to the page's own state, laid out in `content_area`, and
 /// returns what else it asks.
-fn resolve_key(panel: &mut TrajectoryPanel, content_area: Rect, key: KeyEvent) -> PageAction {
+fn resolve_key(
+    panel: &mut TrajectoryPanel,
+    content_area: Rect,
+    cache: &TrajectoryInspectorCache,
+    key: KeyEvent,
+) -> PageAction {
     if panel.is_filter_editing {
         edit_filter(panel, key);
     } else {
@@ -56,7 +69,7 @@ fn resolve_key(panel: &mut TrajectoryPanel, content_area: Rect, key: KeyEvent) -
             KeyCode::Char('/') => panel.start_filter(),
             KeyCode::Tab | KeyCode::BackTab => panel.focus = switched_focus(panel.focus),
             _ if panel.focus == TrajectoryFocus::Inspector => {
-                scroll_inspector(panel, content_area, key);
+                scroll_inspector(panel, content_area, cache, key);
             }
             _ => navigate_tree(panel, key),
         }
@@ -125,9 +138,14 @@ fn navigate_tree(panel: &mut TrajectoryPanel, key: KeyEvent) {
 }
 
 /// Applies one key to the focused inspector, never scrolling past its
-/// content laid out in `content_area`.
-fn scroll_inspector(panel: &mut TrajectoryPanel, content_area: Rect, key: KeyEvent) {
-    let max_scroll = trajectory::inspector_max_scroll(panel, content_area);
+/// content laid out in `content_area`; only scroll keys measure that content,
+/// through the `cache` the page paints from.
+fn scroll_inspector(
+    panel: &mut TrajectoryPanel,
+    content_area: Rect,
+    cache: &TrajectoryInspectorCache,
+    key: KeyEvent,
+) {
     let delta = match key.code {
         KeyCode::Char('j') | KeyCode::Down => 1,
         KeyCode::Char('k') | KeyCode::Up => -1,
@@ -142,8 +160,9 @@ fn scroll_inspector(panel: &mut TrajectoryPanel, content_area: Rect, key: KeyEve
 
             return;
         }
-        _ => 0,
+        _ => return,
     };
+    let max_scroll = trajectory::inspector_max_scroll(panel, content_area, cache);
     panel.scroll_inspector(delta, max_scroll);
 }
 

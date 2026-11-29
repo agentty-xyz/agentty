@@ -9,8 +9,9 @@ use ag_contracts::{
 };
 use ag_session::SessionId;
 
-use crate::app::App;
 use crate::app::service::MockSessionRunFactory;
+use crate::app::trajectory::TranscriptLoad;
+use crate::app::{App, AppEvent};
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
 use crate::ui::style::ColorSupport;
 
@@ -44,6 +45,21 @@ async fn app_with_transcript(
     (app, directory)
 }
 
+/// Opens the trajectory page and applies the completion of its background
+/// read, returning the page drawn before the read was applied.
+async fn open_and_load(app: &mut App) -> String {
+    app.open_trajectory(view());
+    let loading = render(app);
+    loop {
+        let event = app.next_app_event().await.expect("app event");
+        let is_transcript = matches!(event, AppEvent::SessionTranscriptLoaded(_));
+        app.apply_single_app_event(event).await;
+        if is_transcript {
+            return loading;
+        }
+    }
+}
+
 /// Returns the session view the page restores.
 fn view() -> ConfirmationViewMode {
     ConfirmationViewMode {
@@ -69,11 +85,12 @@ async fn opening_loads_the_session_turns_and_draws_the_page() {
     let (mut app, _directory) = app_with_transcript(Ok(vec![turn])).await;
 
     // Act
-    app.open_trajectory(view()).await;
+    let loading = open_and_load(&mut app).await;
     let page = render(&app);
     app.close_trajectory();
 
     // Assert
+    assert!(loading.contains("Reading the trajectory…"), "{loading}");
     assert!(page.contains("Trajectory  Add notes"), "{page}");
     assert!(page.contains("Create notes"), "{page}");
     assert!(page.contains("Created notes."), "{page}");
@@ -89,7 +106,7 @@ async fn a_failed_read_opens_the_page_with_the_reason() {
     let (mut app, _directory) = app_with_transcript(Err("database is locked".to_string())).await;
 
     // Act
-    app.open_trajectory(view()).await;
+    open_and_load(&mut app).await;
     let page = render(&app);
 
     // Assert
@@ -108,6 +125,10 @@ async fn closing_the_page_leaves_any_other_mode_alone() {
 
     // Act
     app.close_trajectory();
+    app.apply_trajectory_loaded(TranscriptLoad {
+        load_id: 1,
+        result: Ok(Vec::new()),
+    });
 
     // Assert
     assert!(matches!(app.mode, AppMode::List));

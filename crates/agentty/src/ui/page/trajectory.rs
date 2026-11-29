@@ -4,10 +4,13 @@
 //! Narrow terminals show one pane at a time: the tree, or the inspector
 //! while it has focus.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use ag_contracts::TranscriptTurnStatus;
 use ag_tui_text::text_util::{
-    format_duration_compact, format_token_count, split_line_at_width, truncate_with_ellipsis,
-    wrap_lines_breaking_long_words,
+    borrowed_paint_line, format_duration_compact, format_token_count, split_line_at_width,
+    truncate_with_ellipsis, wrap_lines_breaking_long_words,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -115,9 +118,67 @@ impl TrajectoryLayout {
     }
 }
 
+/// Cache of the wrapped inspector lines of the last drawn node.
+///
+/// Keyed by the page's read identity ([`TrajectoryPanel::load_id`]), the
+/// selected node, the inspector's content width, and the active theme: the
+/// turns never change under one read, so a new selection, a reload, a
+/// resize, or a theme switch rebuilds it, and only one node is kept. The key
+/// handler measures scroll limits and [`render`] paints from the same
+/// snapshot, so a scroll key builds the lines at most once.
+#[derive(Default)]
+pub(crate) struct TrajectoryInspectorCache {
+    cached: RefCell<Option<CachedInspectorLines>>,
+}
+
+impl TrajectoryInspectorCache {
+    /// Returns the inspector lines of `panel`'s selected node wrapped to
+    /// `width`, reusing the last ones when the key matches.
+    fn lines(&self, panel: &TrajectoryPanel, width: usize) -> Rc<[Line<'static>]> {
+        let key = InspectorKey {
+            load_id: panel.load_id,
+            node: panel.selected_node(),
+            theme_cache_version: style::active_theme_cache_version(),
+            width,
+        };
+        let mut cached = self.cached.borrow_mut();
+        if let Some(entry) = cached.as_ref().filter(|entry| entry.key == key) {
+            return Rc::clone(&entry.lines);
+        }
+        let lines: Rc<[Line<'static>]> = inspector_lines(panel, width).into();
+        *cached = Some(CachedInspectorLines {
+            key,
+            lines: Rc::clone(&lines),
+        });
+
+        lines
+    }
+}
+
+/// Identity of one cached set of inspector lines.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct InspectorKey {
+    load_id: u64,
+    node: Option<TrajectoryNode>,
+    theme_cache_version: u64,
+    width: usize,
+}
+
+/// One cached set of inspector lines and its key.
+struct CachedInspectorLines {
+    key: InspectorKey,
+    lines: Rc<[Line<'static>]>,
+}
+
 /// Paints the trajectory page of `panel` for the session titled
-/// `session_title` into `area`.
-pub(crate) fn render(frame: &mut Frame, area: Rect, panel: &TrajectoryPanel, session_title: &str) {
+/// `session_title` into `area`, wrapping the inspector through `cache`.
+pub(crate) fn render(
+    frame: &mut Frame,
+    area: Rect,
+    panel: &TrajectoryPanel,
+    session_title: &str,
+    cache: &TrajectoryInspectorCache,
+) {
     let layout = TrajectoryLayout::new(area, panel.focus);
     frame.render_widget(
         Paragraph::new(header_line(panel, session_title)),
@@ -127,19 +188,23 @@ pub(crate) fn render(frame: &mut Frame, area: Rect, panel: &TrajectoryPanel, ses
         render_tree(frame, tree, panel);
     }
     if let Some(inspector) = layout.inspector {
-        render_inspector(frame, inspector, panel);
+        render_inspector(frame, inspector, panel, cache);
     }
     frame.render_widget(Paragraph::new(footer_line(panel)), layout.footer);
 }
 
 /// Returns how far the inspector of `panel` can scroll while it has focus
-/// in `area`, laid out as [`render`] draws it.
-pub(crate) fn inspector_max_scroll(panel: &TrajectoryPanel, area: Rect) -> u16 {
+/// in `area`, laid out as [`render`] draws it through `cache`.
+pub(crate) fn inspector_max_scroll(
+    panel: &TrajectoryPanel,
+    area: Rect,
+    cache: &TrajectoryInspectorCache,
+) -> u16 {
     // A focused inspector always shows, beside the tree or alone.
     let inspector = TrajectoryLayout::new(area, TrajectoryFocus::Inspector)
         .inspector
         .unwrap_or_default();
-    let lines = inspector_lines(panel, inner_width(inspector));
+    let lines = cache.lines(panel, inner_width(inspector));
     let height = usize::from(inspector.height.saturating_sub(2));
 
     u16::try_from(lines.len().saturating_sub(height)).unwrap_or(u16::MAX)
@@ -159,7 +224,7 @@ fn header_line(panel: &TrajectoryPanel, session_title: &str) -> Line<'static> {
             Style::default().fg(palette::text()),
         ),
     ];
-    if let Ok(trajectory) = &panel.trajectory {
+    if let (false, Ok(trajectory)) = (panel.is_loading, &panel.trajectory) {
         let (calls, tokens) = trajectory.totals();
         spans.push(Span::styled(
             format!(
@@ -205,7 +270,9 @@ fn footer_line(panel: &TrajectoryPanel) -> Line<'static> {
 fn render_tree(frame: &mut Frame, area: Rect, panel: &TrajectoryPanel) {
     let block = pane_block("Turns", panel.focus == TrajectoryFocus::Tree);
     let width = inner_width(area);
+    let height = usize::from(area.height.saturating_sub(2));
     let lines = match &panel.trajectory {
+        _ if panel.is_loading => message_lines("Reading the trajectory…", width),
         Err(error) => message_lines(&format!("Could not read the trajectory: {error}"), width),
         Ok(trajectory) if trajectory.is_empty() => {
             message_lines("No ag-harness turns recorded for this session yet.", width)
@@ -215,7 +282,8 @@ fn render_tree(frame: &mut Frame, area: Rect, panel: &TrajectoryPanel) {
             .rows
             .iter()
             .enumerate()
-            .skip(panel.tree_offset)
+            .skip(panel.visible_tree_offset(height))
+            .take(height)
             .map(|(position, row)| {
                 let line = tree_row_line(trajectory, *row, width);
                 if position == panel.selected {
@@ -303,15 +371,24 @@ fn turn_stat_spans(trajectory: &Trajectory, turn: usize) -> Vec<Span<'static>> {
 }
 
 /// Paints the inspector pane.
-fn render_inspector(frame: &mut Frame, area: Rect, panel: &TrajectoryPanel) {
+///
+/// Only the visible lines are borrowed from the cached snapshot, so a frame
+/// copies no content it does not paint.
+fn render_inspector(
+    frame: &mut Frame,
+    area: Rect,
+    panel: &TrajectoryPanel,
+    cache: &TrajectoryInspectorCache,
+) {
     let block = pane_block("Inspector", panel.focus == TrajectoryFocus::Inspector);
-    let lines = inspector_lines(panel, inner_width(area));
-    frame.render_widget(
-        Paragraph::new(lines)
-            .scroll((panel.inspector_scroll, 0))
-            .block(block),
-        area,
-    );
+    let lines = cache.lines(panel, inner_width(area));
+    let visible: Vec<Line<'_>> = lines
+        .iter()
+        .skip(usize::from(panel.inspector_scroll))
+        .take(usize::from(area.height.saturating_sub(2)))
+        .map(borrowed_paint_line)
+        .collect();
+    frame.render_widget(Paragraph::new(visible).block(block), area);
 }
 
 /// Returns the inspector content of the selected node wrapped to `width`.

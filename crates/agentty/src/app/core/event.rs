@@ -108,6 +108,9 @@ pub(crate) enum AppEvent {
         /// Session whose diff preview requested the file.
         session_id: SessionId,
     },
+    /// Indicates completion of one background read of a session's settled
+    /// harness turns for the trajectory page, with the read's identity.
+    SessionTranscriptLoaded(crate::app::trajectory::TranscriptLoad),
     /// Indicates completion of one background full session-diff load.
     SessionDiffLoaded {
         /// Request generation used to reject stale completions.
@@ -537,6 +540,8 @@ pub(super) struct AppEventBatch {
     pub(super) sync_main_completions: Vec<SyncMainCompletion>,
     /// Retains every conflict phase in arrival order for the same reason.
     pub(super) sync_main_conflicts: Vec<(ProjectSyncContext, Vec<String>)>,
+    /// Completed trajectory transcript reads, in arrival order.
+    pub(super) transcript_loads: Vec<crate::app::trajectory::TranscriptLoad>,
     pub(super) update_status: Option<UpdateStatus>,
     project_discovery_completions: Vec<crate::app::project_catalog::ProjectDiscoveryCompletion>,
 }
@@ -589,6 +594,7 @@ impl AppEventBatch {
             || !self.branch_publish_resolved_session_ids.is_empty()
             || !self.branch_publish_started_session_ids.is_empty()
             || !self.diff_preview_updates.is_empty()
+            || !self.transcript_loads.is_empty()
             || !self.prompt_image_paste_updates.is_empty()
             || !self.published_branch_sync_updates.is_empty()
             || !self.review_request_merge_completions.is_empty()
@@ -759,6 +765,7 @@ impl AppEventBatch {
                 result,
                 session_id,
             } => self.collect_diff_preview_loaded(path, request_id, result, session_id),
+            AppEvent::SessionTranscriptLoaded(load) => self.transcript_loads.push(load),
             AppEvent::SessionDiffLoaded {
                 request_id,
                 result,
@@ -1902,6 +1909,9 @@ impl App {
 
         for diff_preview_update in std::mem::take(&mut event_batch.diff_preview_updates) {
             self.apply_diff_preview_update(&diff_preview_update);
+        }
+        for load in std::mem::take(&mut event_batch.transcript_loads) {
+            self.apply_trajectory_loaded(load);
         }
         self.apply_live_usage_ops(std::mem::take(&mut event_batch.session_live_usage_ops))
             .await;

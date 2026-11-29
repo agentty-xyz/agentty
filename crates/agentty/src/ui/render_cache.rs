@@ -20,6 +20,7 @@ pub struct RenderCacheStore {
     markdown_render: markdown::MarkdownRenderCache,
     session_document_layout: component::session_document_overlay::SessionDocumentLayoutCache,
     session_output_layout: component::session_output::SessionOutputLayoutCache,
+    trajectory_inspector: page::trajectory::TrajectoryInspectorCache,
 }
 
 impl RenderCacheStore {
@@ -51,6 +52,11 @@ impl RenderCacheStore {
         &self,
     ) -> &component::session_output::SessionOutputLayoutCache {
         &self.session_output_layout
+    }
+
+    /// Returns the cache for the trajectory inspector's wrapped lines.
+    pub(crate) fn trajectory_inspector_cache(&self) -> &page::trajectory::TrajectoryInspectorCache {
+        &self.trajectory_inspector
     }
 }
 

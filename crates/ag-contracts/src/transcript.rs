@@ -14,6 +14,10 @@ pub trait SessionTranscriptClient: Send + Sync {
     /// Returns every settled turn of `session_id`, oldest first; a session
     /// whose harness keeps no transcript returns no turns.
     ///
+    /// The read may wait on the session's database, which can first apply
+    /// migrations or settle turns whose lease expired, so hosts call it off
+    /// their foreground task.
+    ///
     /// # Errors
     /// Returns an error when the transcript exists but cannot be read.
     fn load(&self, session_id: String) -> AgentFuture<Result<Vec<TranscriptTurn>, AgentError>>;
@@ -29,8 +33,8 @@ pub struct TranscriptTurn {
     pub finished_at: SystemTime,
     /// Durable position of the turn within its session, from zero.
     pub index: u64,
-    /// The turn's input blocks in order, as text; an image is described by
-    /// its media type.
+    /// The turn's input blocks in order, as text; a block that is not text,
+    /// such as an image, reads `[image input]`.
     pub input: Vec<String>,
     /// Host instructions given for this turn only.
     pub instructions: Option<String>,

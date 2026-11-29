@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use ag_contracts::{
@@ -7,7 +8,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 
-use super::{TrajectoryLayout, inspector_max_scroll, render};
+use super::{TrajectoryInspectorCache, TrajectoryLayout, inspector_max_scroll, render};
 use crate::domain::trajectory::{Trajectory, TrajectoryNode};
 use crate::presentation::app_mode::ConfirmationViewMode;
 use crate::presentation::trajectory::{TrajectoryFocus, TrajectoryPanel};
@@ -84,7 +85,15 @@ fn panel() -> TrajectoryPanel {
 fn draw(panel: &TrajectoryPanel, width: u16, height: u16) -> Vec<String> {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     terminal
-        .draw(|frame| render(frame, frame.area(), panel, "Add notes"))
+        .draw(|frame| {
+            render(
+                frame,
+                frame.area(),
+                panel,
+                "Add notes",
+                &TrajectoryInspectorCache::default(),
+            );
+        })
         .expect("draw");
     let buffer = terminal.backend().buffer();
 
@@ -147,11 +156,12 @@ fn wide_page_shows_totals_tree_and_inspector_side_by_side() {
 fn selected_row_is_highlighted_across_the_tree() {
     // Arrange
     let panel = panel();
+    let cache = TrajectoryInspectorCache::default();
     let mut terminal = Terminal::new(TestBackend::new(120, 12)).expect("terminal");
 
     // Act
     terminal
-        .draw(|frame| render(frame, frame.area(), &panel, "Add notes"))
+        .draw(|frame| render(frame, frame.area(), &panel, "Add notes", &cache))
         .expect("draw");
 
     // Assert
@@ -267,7 +277,7 @@ fn inspector_scroll_limit_and_tree_height_follow_the_layout() {
     let area = Rect::new(0, 0, 120, 8);
 
     // Act
-    let max_scroll = inspector_max_scroll(&panel, area);
+    let max_scroll = inspector_max_scroll(&panel, area, &TrajectoryInspectorCache::default());
     let wide = TrajectoryLayout::new(area, TrajectoryFocus::Tree);
     let narrow = TrajectoryLayout::new(Rect::new(0, 0, 60, 8), TrajectoryFocus::Inspector);
 
@@ -277,4 +287,78 @@ fn inspector_scroll_limit_and_tree_height_follow_the_layout() {
     assert!(wide.inspector.is_some());
     assert_eq!(narrow.tree_height(), 0);
     assert!(narrow.inspector.is_some());
+}
+
+#[test]
+fn inspector_lines_are_built_once_per_node_and_width() {
+    // Arrange
+    let mut panel = panel();
+    let cache = TrajectoryInspectorCache::default();
+    let first = cache.lines(&panel, 60);
+
+    // Act
+    let same = cache.lines(&panel, 60);
+    let resized = cache.lines(&panel, 40);
+    panel.move_selection(1);
+    let reselected = cache.lines(&panel, 40);
+
+    // Assert
+    assert!(
+        Rc::ptr_eq(&first, &same),
+        "measuring then painting reuses it"
+    );
+    assert!(!Rc::ptr_eq(&same, &resized), "a resize rebuilds it");
+    assert!(!Rc::ptr_eq(&resized, &reselected), "a new node rebuilds it");
+}
+
+#[test]
+fn opening_on_more_turns_than_rows_shows_the_selected_newest_turn() {
+    // Arrange
+    let turns = (0..30)
+        .map(|index| turn(index, TranscriptTurnStatus::Completed, Vec::new()))
+        .collect();
+    let panel = TrajectoryPanel::new(
+        Ok(Trajectory::new(turns)),
+        ConfirmationViewMode {
+            scroll_offset: None,
+            session_id: "sess".into(),
+        },
+    );
+
+    // Act
+    let page = draw(&panel, 120, 12).join("\n");
+
+    // Assert
+    assert_eq!(panel.tree_offset, 0, "nothing scrolled the tree yet");
+    assert!(page.contains("- Turn 30"), "{page}");
+    assert!(page.contains("+ Turn 23 "), "{page}");
+    assert!(!page.contains("+ Turn 22 "), "{page}");
+}
+
+#[test]
+fn loading_page_shows_progress_until_its_read_completes() {
+    // Arrange
+    let restore = ConfirmationViewMode {
+        scroll_offset: None,
+        session_id: "sess".into(),
+    };
+    let mut panel = TrajectoryPanel::loading(restore, 7);
+    let loading = draw(&panel, 120, 10).join("\n");
+
+    // Act
+    let stale = panel.finish_loading(6, Ok(Trajectory::new(Vec::new())));
+    let finished = panel.finish_loading(7, Err("locked".to_string()));
+    let repeated = panel.finish_loading(7, Ok(Trajectory::new(Vec::new())));
+    let failed = draw(&panel, 120, 10).join("\n");
+
+    // Assert
+    assert!(loading.contains("Reading the trajectory…"), "{loading}");
+    assert!(!loading.contains("0 turns"), "{loading}");
+    assert!(!stale);
+    assert!(finished);
+    assert!(!repeated);
+    assert!(
+        failed.contains("Could not read the trajectory: locked"),
+        "{failed}"
+    );
 }

@@ -9,6 +9,7 @@ use crate::domain::trajectory::{Trajectory, TrajectoryNode};
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
 use crate::presentation::trajectory::{TrajectoryFocus, TrajectoryPanel};
 use crate::runtime::EventResult;
+use crate::ui::page::trajectory::TrajectoryInspectorCache;
 
 /// Content area wide enough for the tree and inspector side by side.
 const WIDE: Rect = Rect::new(0, 0, 120, 20);
@@ -55,8 +56,15 @@ fn panel() -> TrajectoryPanel {
 
 /// Applies each of `keys` in order in `area`, returning the last action.
 fn press(panel: &mut TrajectoryPanel, area: Rect, keys: &[KeyCode]) -> PageAction {
+    let cache = TrajectoryInspectorCache::default();
+
     keys.iter().fold(PageAction::None, |_, code| {
-        resolve_key(panel, area, KeyEvent::new(*code, KeyModifiers::NONE))
+        resolve_key(
+            panel,
+            area,
+            &cache,
+            KeyEvent::new(*code, KeyModifiers::NONE),
+        )
     })
 }
 
@@ -152,6 +160,7 @@ fn filter_keys_edit_keep_and_clear_the_filter() {
     resolve_key(
         &mut panel,
         WIDE,
+        &TrajectoryInspectorCache::default(),
         KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
     );
     press(&mut panel, WIDE, &[KeyCode::Tab]);
@@ -201,6 +210,7 @@ async fn keys_leave_other_modes_alone() {
     let result = handle(
         &mut app,
         WIDE,
+        &TrajectoryInspectorCache::default(),
         KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
     );
 

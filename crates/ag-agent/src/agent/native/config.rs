@@ -291,6 +291,10 @@ impl NativeHarnessConfig {
     /// oldest first, read without a model; a session that never ran a
     /// harness turn has none.
     ///
+    /// Opening the database can apply pending migrations, and the read
+    /// settles turns whose lease expired, so it may write and wait on the
+    /// database's busy timeout; run it off any foreground task.
+    ///
     /// # Errors
     /// Returns an error for an identifier that is not one path component,
     /// or when the session database exists but cannot be read.

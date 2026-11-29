@@ -133,5 +133,8 @@ sandbox cannot run. These commands involve no model, so they skip turn admission
 
 Hosts read a session's settled turns, for display only, through
 `SessionTranscriptClient`, which `RuntimeConfig::session_transcripts` returns. It opens
-the session's harness database read-side with `SqliteStore::transcript`, without a model
-or turn admission, and returns no turns for a session that never ran a harness turn.
+the session's harness database with `SqliteStore::transcript`, without a model or turn
+admission, and returns no turns for a session that never ran a harness turn. Opening the
+database can apply pending migrations, and the read first settles turns whose lease
+expired as interrupted, so it may write and wait on the database; hosts run it off their
+foreground task.

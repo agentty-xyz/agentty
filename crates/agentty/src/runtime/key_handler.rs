@@ -127,12 +127,7 @@ where
 
             Ok(mode::session_document::handle(app, max_scroll_offset, key).await)
         }
-        AppMode::Trajectory(_) => {
-            let size = terminal.size().map_err(backend_err)?;
-            let content_area = content_area_for_terminal(Rect::new(0, 0, size.width, size.height));
-
-            Ok(mode::trajectory::handle(app, content_area, key))
-        }
+        AppMode::Trajectory(_) => handle_trajectory_key(app, presentation, terminal, key),
     };
 
     if result.is_ok() {
@@ -170,6 +165,26 @@ where
         key,
     )
     .await)
+}
+
+/// Resolves the page content area and routes one trajectory-page key event
+/// through the inspector cache the page paints from.
+fn handle_trajectory_key<B: Backend>(
+    app: &mut App,
+    presentation: &PresentationState,
+    terminal: &mut Terminal<B>,
+    key: KeyEvent,
+) -> io::Result<EventResult>
+where
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    let size = terminal.size().map_err(backend_err)?;
+    let content_area = content_area_for_terminal(Rect::new(0, 0, size.width, size.height));
+    let cache = presentation
+        .render_cache_store()
+        .trajectory_inspector_cache();
+
+    Ok(mode::trajectory::handle(app, content_area, cache, key))
 }
 
 /// Resolves the page content area and routes one review-comment key event.

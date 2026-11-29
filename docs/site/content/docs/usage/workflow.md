@@ -631,11 +631,12 @@ full: arguments, the whole tool output, and the turn's token usage. `/` filters 
 to nodes whose text matches. Terminals narrower than 100 columns show one pane at a
 time; `Enter` on a leaf opens the inspector.
 
-The page reads the session's durable harness history and never calls a model. It shows
-settled turns only, so a running turn appears once it ends. The history keeps no tool
-durations or exit statuses, so a result reads as answered or, when the turn stopped
-first, `NO RESULT`; the session's system prompt is not part of it. Sessions on other
-agents have no harness history, and the page says so.
+The page reads the session's durable harness history in the background, showing
+`Reading the trajectory…` meanwhile, and never calls a model. It shows settled turns
+only, so a running turn appears once it ends. The history keeps no tool durations or
+exit statuses, so a result reads as answered or, when the turn stopped first,
+`NO RESULT`; the session's system prompt is not part of it. Sessions on other agents
+have no harness history, and the page says so.
 
 ## Agent Definitions
 

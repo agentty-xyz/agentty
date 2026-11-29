@@ -248,7 +248,13 @@ pub(crate) fn route_frame(frame: &mut Frame, area: Rect, context: RenderContext<
             .iter()
             .find(|session| session.id == panel.restore.session_id)
             .map_or("", Session::display_title);
-        page::trajectory::render(frame, area, panel, session_title);
+        page::trajectory::render(
+            frame,
+            area,
+            panel,
+            session_title,
+            context.render_cache_store.trajectory_inspector_cache(),
+        );
 
         return;
     }

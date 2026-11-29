@@ -27,15 +27,22 @@ pub struct TrajectoryPanel {
     pub inspector_scroll: u16,
     /// Whether keys edit [`Self::filter`].
     pub is_filter_editing: bool,
+    /// Whether the turns are still being read in the background.
+    pub is_loading: bool,
+    /// Identity of the read that produced, or will produce, the turns; a
+    /// completion of any other read is stale.
+    pub load_id: u64,
     /// Session view restored when the page closes.
     pub restore: ConfirmationViewMode,
     /// Visible tree rows, rebuilt when expansion or the filter changes.
     pub rows: Vec<TrajectoryRow>,
     /// Position of the selected row in [`Self::rows`].
     pub selected: usize,
-    /// Turns loaded when the page opened, or why they could not be read.
+    /// Turns read for the page, or why they could not be read; empty while
+    /// [`Self::is_loading`].
     pub trajectory: Result<Trajectory, String>,
-    /// First tree row drawn, kept so the selection stays visible.
+    /// First tree row drawn last; [`Self::visible_tree_offset`] derives the
+    /// row a frame starts at from it.
     pub tree_offset: usize,
 }
 
@@ -46,29 +53,63 @@ impl TrajectoryPanel {
         trajectory: Result<Trajectory, String>,
         restore: ConfirmationViewMode,
     ) -> Self {
-        let expanded = trajectory
-            .as_ref()
-            .map_or_else(|_| HashSet::new(), Trajectory::default_expanded);
         let mut panel = Self {
-            expanded,
+            expanded: HashSet::new(),
             filter: String::new(),
             focus: TrajectoryFocus::Tree,
             inspector_scroll: 0,
             is_filter_editing: false,
+            is_loading: false,
+            load_id: 0,
             restore,
             rows: Vec::new(),
             selected: 0,
-            trajectory,
+            trajectory: Ok(Trajectory::default()),
             tree_offset: 0,
         };
-        panel.rebuild_rows();
-        let newest_turn = panel
-            .trajectory
-            .as_ref()
-            .map_or(0, |trajectory| trajectory.turn_count().saturating_sub(1));
-        panel.select_node(TrajectoryNode::Turn(newest_turn));
+        panel.show(trajectory);
 
         panel
+    }
+
+    /// Opens the page while read `load_id` of its turns runs in the
+    /// background.
+    pub(crate) fn loading(restore: ConfirmationViewMode, load_id: u64) -> Self {
+        let mut panel = Self::new(Ok(Trajectory::default()), restore);
+        panel.is_loading = true;
+        panel.load_id = load_id;
+
+        panel
+    }
+
+    /// Shows the turns read `load_id` produced, returning `false` and
+    /// changing nothing when that read is not the one the page waits for.
+    pub(crate) fn finish_loading(
+        &mut self,
+        load_id: u64,
+        trajectory: Result<Trajectory, String>,
+    ) -> bool {
+        if !self.is_loading || load_id != self.load_id {
+            return false;
+        }
+        self.is_loading = false;
+        self.show(trajectory);
+
+        true
+    }
+
+    /// Returns the first tree row to draw in `height` rows: the last offset,
+    /// moved just enough that the selected row shows, so a selection made
+    /// before the first frame or a resize never falls outside the pane.
+    pub(crate) fn visible_tree_offset(&self, height: usize) -> usize {
+        let height = height.max(1);
+        if self.selected < self.tree_offset {
+            self.selected
+        } else if self.selected >= self.tree_offset + height {
+            self.selected + 1 - height
+        } else {
+            self.tree_offset
+        }
     }
 
     /// Returns the selected node, or `None` when no row shows.
@@ -185,21 +226,29 @@ impl TrajectoryPanel {
             .min(max_scroll);
     }
 
-    /// Moves [`Self::tree_offset`] so the selected row shows within
-    /// `height` rows.
+    /// Keeps the offset [`Self::visible_tree_offset`] derives for `height`
+    /// rows, so the next move scrolls from where the pane shows.
     pub(crate) fn keep_selection_visible(&mut self, height: usize) {
-        let height = height.max(1);
-        if self.selected < self.tree_offset {
-            self.tree_offset = self.selected;
-        } else if self.selected >= self.tree_offset + height {
-            self.tree_offset = self.selected + 1 - height;
-        }
+        self.tree_offset = self.visible_tree_offset(height);
     }
 
     /// Restores the session view that opened the page.
     #[must_use]
     pub fn into_mode(self) -> AppMode {
         self.restore.into_view_mode()
+    }
+
+    /// Shows `trajectory` with the newest turn expanded and selected.
+    fn show(&mut self, trajectory: Result<Trajectory, String>) {
+        self.expanded = trajectory
+            .as_ref()
+            .map_or_else(|_| HashSet::new(), Trajectory::default_expanded);
+        let newest_turn = trajectory
+            .as_ref()
+            .map_or(0, |trajectory| trajectory.turn_count().saturating_sub(1));
+        self.trajectory = trajectory;
+        self.rebuild_rows();
+        self.select_node(TrajectoryNode::Turn(newest_turn));
     }
 
     /// Rebuilds the visible rows, keeping the selected node, or the node
