@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE node_pull_request\nSET state = ?, display_id = ?, forge_kind = ?, web_url = ?, title = ?,\n    is_draft = ?, problem = NULL, last_refreshed_at = ?, updated_at = ?\nWHERE session_id = ? AND worktree_id = ? AND generation = ?\n    AND state = 'pushed'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "c0600c62e23397b54cfb786a5ade23c258a52b215ec6435a9a3df9647e5c754d"
+}

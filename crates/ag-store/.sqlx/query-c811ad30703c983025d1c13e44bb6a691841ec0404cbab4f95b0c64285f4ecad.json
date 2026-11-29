@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO node_pull_request (\n    session_id, worktree_id, generation, graph_id, node_id, state, remote_name,\n    head_branch, base_branch, base_worktree_id, intended_commit, pushed_commit,\n    created_at, updated_at\n)\nSELECT ?, ?, ?, ?, ?, 'publishing', ?, ?, ?, ?, ?,\n    (\n        SELECT pushed_commit FROM node_pull_request\n        WHERE session_id = ? AND worktree_id = ? AND generation = ? - 1\n    ),\n    ?, ?\nWHERE COALESCE(\n    (SELECT MAX(generation) FROM node_pull_request WHERE session_id = ? AND worktree_id = ?),\n    0\n) = ? - 1\n    AND NOT EXISTS (\n        SELECT 1 FROM node_pull_request\n        WHERE session_id = ? AND worktree_id = ? AND state NOT IN ('merged', 'closed')\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 20
+    },
+    "nullable": []
+  },
+  "hash": "c811ad30703c983025d1c13e44bb6a691841ec0404cbab4f95b0c64285f4ecad"
+}

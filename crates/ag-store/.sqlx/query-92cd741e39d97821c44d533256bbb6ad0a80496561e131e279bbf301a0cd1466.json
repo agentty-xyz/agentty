@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT\n    remote_name, repository_url, is_enabled AS \"is_enabled!: bool\",\n    decided_at AS \"decided_at!: i64\"\nFROM session_node_publish\nWHERE session_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "remote_name",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_node_publish",
+            "name": "remote_name"
+          }
+        }
+      },
+      {
+        "name": "repository_url",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_node_publish",
+            "name": "repository_url"
+          }
+        }
+      },
+      {
+        "name": "is_enabled!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_node_publish",
+            "name": "is_enabled"
+          }
+        }
+      },
+      {
+        "name": "decided_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_node_publish",
+            "name": "decided_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "92cd741e39d97821c44d533256bbb6ad0a80496561e131e279bbf301a0cd1466"
+}

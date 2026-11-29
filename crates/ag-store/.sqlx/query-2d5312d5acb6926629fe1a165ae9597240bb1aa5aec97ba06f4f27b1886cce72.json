@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO session_node_publish (\n    session_id, remote_name, repository_url, is_enabled, decided_at\n)\nVALUES (?, ?, ?, ?, ?)\nON CONFLICT (session_id) DO UPDATE SET\n    remote_name = excluded.remote_name,\n    repository_url = excluded.repository_url,\n    is_enabled = excluded.is_enabled,\n    decided_at = excluded.decided_at\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "2d5312d5acb6926629fe1a165ae9597240bb1aa5aec97ba06f4f27b1886cce72"
+}

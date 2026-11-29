@@ -1,0 +1,290 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT\n    session_id, worktree_id, generation, graph_id, node_id, state, problem,\n    remote_name, head_branch, base_branch, base_worktree_id, intended_commit,\n    pushed_commit, display_id, forge_kind, web_url, title, status_summary,\n    is_draft AS \"is_draft!: bool\", stack_number, last_refreshed_at,\n    created_at, updated_at\nFROM node_pull_request AS record\nWHERE session_id = ?\n    AND generation = (\n        SELECT MAX(generation) FROM node_pull_request AS later\n        WHERE later.session_id = record.session_id AND later.worktree_id = record.worktree_id\n    )\nORDER BY created_at, worktree_id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "worktree_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "worktree_id"
+          }
+        }
+      },
+      {
+        "name": "generation",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "generation"
+          }
+        }
+      },
+      {
+        "name": "graph_id",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "graph_id"
+          }
+        }
+      },
+      {
+        "name": "node_id",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "problem",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "problem"
+          }
+        }
+      },
+      {
+        "name": "remote_name",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "remote_name"
+          }
+        }
+      },
+      {
+        "name": "head_branch",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "head_branch"
+          }
+        }
+      },
+      {
+        "name": "base_branch",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "base_branch"
+          }
+        }
+      },
+      {
+        "name": "base_worktree_id",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "base_worktree_id"
+          }
+        }
+      },
+      {
+        "name": "intended_commit",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "intended_commit"
+          }
+        }
+      },
+      {
+        "name": "pushed_commit",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "pushed_commit"
+          }
+        }
+      },
+      {
+        "name": "display_id",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "display_id"
+          }
+        }
+      },
+      {
+        "name": "forge_kind",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "forge_kind"
+          }
+        }
+      },
+      {
+        "name": "web_url",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "web_url"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "status_summary",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "status_summary"
+          }
+        }
+      },
+      {
+        "name": "is_draft!: bool",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "is_draft"
+          }
+        }
+      },
+      {
+        "name": "stack_number",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "stack_number"
+          }
+        }
+      },
+      {
+        "name": "last_refreshed_at",
+        "ordinal": 20,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "last_refreshed_at"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 21,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 22,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "b34838656ff170d24c272f1619c6392589419312b5a83c6ba68d4c940409f184"
+}

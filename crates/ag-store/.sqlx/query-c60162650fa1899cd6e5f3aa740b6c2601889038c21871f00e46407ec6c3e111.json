@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE node_pull_request\nSET state = CASE WHEN state = 'publishing' THEN 'pushed' ELSE state END,\n    pushed_commit = ?, problem = NULL, updated_at = ?\nWHERE session_id = ? AND worktree_id = ? AND generation = ?\n    AND state IN ('publishing', 'pushed', 'open')\n    AND intended_commit = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "c60162650fa1899cd6e5f3aa740b6c2601889038c21871f00e46407ec6c3e111"
+}

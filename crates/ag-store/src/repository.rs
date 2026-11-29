@@ -37,6 +37,12 @@ impl AppRepositories {
         self.repositories.activity.as_ref()
     }
 
+    /// Returns the draft pull requests of node worktrees and each session's
+    /// decision about publishing them.
+    pub fn node_pull_requests(&self) -> &dyn crate::NodePullRequestRepository {
+        self.repositories.node_pull_request.as_ref()
+    }
+
     /// Returns the session-operation repository.
     pub fn operations(&self) -> &dyn operation::OperationRepository<crate::DbError> {
         self.repositories.operation.as_ref()
@@ -124,6 +130,12 @@ impl AppRepositories {
                 graph: graph.clone(),
                 graph_dispatch: graph.clone(),
                 graph_proposal: graph,
+                node_pull_request: Arc::new(
+                    crate::node_pull_request::SqliteNodePullRequestRepository::new(
+                        pool.clone(),
+                        Arc::clone(&timestamp_source),
+                    ),
+                ),
                 operation: Arc::new(operation::SqliteOperationRepository::new(
                     pool.clone(),
                     Arc::clone(&timestamp_source),
@@ -185,6 +197,7 @@ struct RepositorySet {
     graph: Arc<dyn crate::GraphRepository>,
     graph_dispatch: Arc<dyn ag_worker::GraphDispatchRepository>,
     graph_proposal: Arc<dyn crate::GraphProposalRepository>,
+    node_pull_request: Arc<dyn crate::NodePullRequestRepository>,
     operation: Arc<dyn operation::OperationRepository<crate::DbError>>,
     platform_task: Arc<dyn platform_task::PlatformTaskRepository>,
     project: Arc<dyn project::ProjectRepository>,

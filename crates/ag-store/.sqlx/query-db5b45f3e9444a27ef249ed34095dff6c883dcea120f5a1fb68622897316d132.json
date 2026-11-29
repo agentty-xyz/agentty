@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE node_pull_request\nSET problem = ?, updated_at = ?\nWHERE session_id = ? AND worktree_id = ?\n    AND generation = (\n        SELECT MAX(generation) FROM node_pull_request\n        WHERE session_id = ? AND worktree_id = ?\n    )\n    AND generation = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "db5b45f3e9444a27ef249ed34095dff6c883dcea120f5a1fb68622897316d132"
+}
