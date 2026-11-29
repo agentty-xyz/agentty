@@ -507,6 +507,7 @@ async fn test_apply_turn_result_rejects_incomplete_review_comment_outcome_batch(
     };
     let turn_result = TurnResult {
         assistant_message: AgentResponse {
+            graph_directives: Vec::new(),
             notes: Vec::new(),
             answer: "Implemented one change.".to_string(),
             questions: Vec::new(),

@@ -12,6 +12,15 @@ use crate::graph::{GraphNodeRunner, GraphRunRequest, GraphUtilityRunner};
 use crate::run::mock::MockRunRepository;
 use crate::{HeartbeatClock, RunWorker};
 
+#[test]
+fn no_utility_node_runs_as_a_session_turn_that_could_return_directives() {
+    // Arrange, Act
+    let profiles = GraphUtilityRunner::REQUEST_KINDS.map(|kind| kind.protocol_profile());
+
+    // Assert
+    assert!(!profiles.contains(&ProtocolRequestProfile::SessionTurn));
+}
+
 #[tokio::test]
 async fn malformed_dispatches_are_rejected_before_utility_submission() {
     // Arrange

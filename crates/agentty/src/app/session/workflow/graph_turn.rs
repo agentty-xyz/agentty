@@ -292,8 +292,11 @@ async fn execute(
     check_cancellation(&task.cancellation)?;
     // Notes reach other nodes only through the session document, so the
     // saved response and the output bound consumers read leave them out.
+    // Nodes never orchestrate: the run worker already drops their graph
+    // directives, and the saved response leaves them out as well.
     let mut saved_response = result.assistant_message.clone();
     saved_response.notes.clear();
+    saved_response.graph_directives.clear();
     let body = serde_json::json!(saved_response).to_string();
     let instruction_conversation_id =
         if ag_worker::uses_persistent_session(dispatch.node.agent.kind()) {
@@ -636,6 +639,8 @@ async fn prepare(
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,
         task_milestone: platform_sync::load_task_milestone(&context.db, &context.session_id).await,
+        // Nodes never orchestrate, so their directives are never honoured.
+        orchestrator_brief: None,
         tool_environment: task.tool_environment.clone(),
     };
 

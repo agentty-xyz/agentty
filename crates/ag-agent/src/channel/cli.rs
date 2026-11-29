@@ -445,9 +445,12 @@ async fn parse_or_keep_follow_up_response(
 
 /// Appends the reply of a follow-up turn the same run answered, such as a
 /// steering prompt Claude read after its turn ended, so neither reply is lost.
+/// The follow-up's graph directives come after the primary's, and the host
+/// bounds the joined list as one response's.
 fn append_follow_up_response(response: &mut AgentResponse, follow_up: AgentResponse) {
     let AgentResponse {
         answer,
+        graph_directives,
         notes,
         questions,
         review_comment_outcomes,
@@ -458,6 +461,7 @@ fn append_follow_up_response(response: &mut AgentResponse, follow_up: AgentRespo
         }
         response.answer.push_str(&answer);
     }
+    response.graph_directives.extend(graph_directives);
     response.notes.extend(notes);
     response.questions.extend(questions);
     response

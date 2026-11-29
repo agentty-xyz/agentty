@@ -45,9 +45,15 @@ fn test_agent_response_output_schema_contains_required_fields() {
             .iter()
             .any(|value| value.as_str() == Some("notes"))
     );
-    assert_eq!(required_fields.len(), 4);
-    assert_eq!(properties.len(), 4);
+    assert!(
+        required_fields
+            .iter()
+            .any(|value| value.as_str() == Some("graph_directives"))
+    );
+    assert_eq!(required_fields.len(), 5);
+    assert_eq!(properties.len(), 5);
     assert!(properties.contains_key("answer"));
+    assert!(properties.contains_key("graph_directives"));
     assert!(properties.contains_key("notes"));
     assert!(properties.contains_key("questions"));
     assert!(properties.contains_key("review_comment_outcomes"));

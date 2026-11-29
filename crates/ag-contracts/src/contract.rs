@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use ag_protocol::{AgentResponse, ProtocolRequestProfile, TurnPrompt};
+use ag_protocol::{AgentResponse, OrchestratorBrief, ProtocolRequestProfile, TurnPrompt};
 use tokio::sync::mpsc;
 
 use crate::{PermissionMode, ReasoningLevel, ResponseStyle, SpeedMode};
@@ -313,6 +313,15 @@ pub struct TurnRequest {
     pub main_checkout_root: Option<PathBuf>,
     /// Provider-specific model identifier.
     pub model: String,
+    /// Status of the session's execution graphs, for a session turn that
+    /// orchestrates them; `None` for every other turn.
+    ///
+    /// Adapters fence it as untrusted data in the turn prompt. Only a turn
+    /// that carries one may have its response's `graph_directives`
+    /// honoured: the run worker clears them from every other turn's
+    /// response. Other request kinds ignore it. Boxed, so requests without
+    /// one stay small in every future that holds them.
+    pub orchestrator_brief: Option<Box<OrchestratorBrief>>,
     /// Filesystem and command permission policy for this turn.
     pub permission_mode: PermissionMode,
     /// Agent prompt state resolved from the session worktree.

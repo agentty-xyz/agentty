@@ -252,6 +252,7 @@ fn unexpected_turn_request() -> TurnRequest {
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::default(),
+        orchestrator_brief: None,
         task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }

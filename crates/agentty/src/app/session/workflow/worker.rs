@@ -887,6 +887,7 @@ impl SessionWorkerRebaseAssistClient {
             folder: self.folder.clone(),
             main_checkout_root: self.main_checkout_root.clone(),
             model: self.session_agent.model().provider_model_str().to_string(),
+            orchestrator_brief: None,
             permission_mode: ag_contracts::PermissionMode::AutoEdit,
             agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
             prompt: TurnPrompt::from_agent_data(prompt),

@@ -30,6 +30,11 @@ use crate::{Clock, RunInfo, RunRepository, RunState, usage_telemetry};
 pub trait RunClient: Send + Sync {
     /// Submits an isolated prompt. Dropping the caller cancels its execution;
     /// the worker retains ownership until terminal bookkeeping completes.
+    ///
+    /// Unlike [`crate::SessionRunClient::submit`], this path keeps a
+    /// response's `graph_directives`: production one-shots never use the
+    /// session-turn profile that carries them, and the prompt evaluation
+    /// grades the raw field through it.
     async fn submit(&self, request: OneShotRequest) -> Result<OneShotSubmission, OneShotError>;
 }
 

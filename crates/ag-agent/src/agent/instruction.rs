@@ -12,7 +12,21 @@ use ag_protocol::{
 };
 
 /// Fingerprints every bootstrap template and task schema once per process.
-static INSTRUCTION_FINGERPRINT: LazyLock<u64> = LazyLock::new(|| {
+static INSTRUCTION_FINGERPRINT: LazyLock<u64> =
+    LazyLock::new(|| instruction_fingerprint(&FINGERPRINTED_TEMPLATES));
+
+/// Turn templates beside the protocol envelopes whose policy a changed
+/// fingerprint delivers again to every persistent conversation.
+const FINGERPRINTED_TEMPLATES: [&str; 5] = [
+    include_str!("template/resume_with_transcript_prompt.md"),
+    include_str!("template/agent_profile_prompt.md"),
+    include_str!("template/response_style_prompt.md"),
+    include_str!("template/task_milestone_prompt.md"),
+    include_str!("template/orchestrator_brief_prompt.md"),
+];
+
+/// Hashes every protocol envelope and task schema with `templates`.
+fn instruction_fingerprint(templates: &[&str]) -> u64 {
     let mut hasher = DefaultHasher::new();
     for profile in [
         ProtocolRequestProfile::SessionTurn,
@@ -29,12 +43,12 @@ static INSTRUCTION_FINGERPRINT: LazyLock<u64> = LazyLock::new(|| {
         }
         prepend_protocol_refresh_reminder("", profile, Path::new("WORKSPACE")).hash(&mut hasher);
     }
-    include_str!("template/resume_with_transcript_prompt.md").hash(&mut hasher);
-    include_str!("template/agent_profile_prompt.md").hash(&mut hasher);
-    include_str!("template/response_style_prompt.md").hash(&mut hasher);
-    include_str!("template/task_milestone_prompt.md").hash(&mut hasher);
+    for template in templates {
+        template.hash(&mut hasher);
+    }
+
     hasher.finish()
-});
+}
 
 /// Returns the opaque persisted bootstrap key for a provider conversation.
 ///

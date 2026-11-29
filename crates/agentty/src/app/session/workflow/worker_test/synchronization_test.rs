@@ -303,6 +303,7 @@ async fn test_apply_turn_result_skips_background_push_while_sync_is_queued() {
     };
     let turn_result = Ok(TurnResult {
         assistant_message: AgentResponse {
+            graph_directives: Vec::new(),
             notes: Vec::new(),
             answer: "Implemented the change.".to_string(),
             questions: Vec::new(),

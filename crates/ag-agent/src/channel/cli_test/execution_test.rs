@@ -95,6 +95,7 @@ fn test_build_command_request_uses_agent_facing_prompt_text() {
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
         host_caches: ag_contracts::HostCacheSharing::PerSession,
         speed_mode: ag_contracts::SpeedMode::default(),
+        orchestrator_brief: None,
         task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };

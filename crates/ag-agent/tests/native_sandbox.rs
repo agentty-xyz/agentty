@@ -1181,6 +1181,7 @@ fn turn_request(folder: &Path, main_checkout: Option<&Path>, prompt: &str) -> Tu
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
+        orchestrator_brief: None,
         task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }

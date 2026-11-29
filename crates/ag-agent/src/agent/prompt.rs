@@ -5,8 +5,9 @@ use std::process::Command;
 
 use ag_contracts::{AgentDefinitionPromptUpdate, TaskMilestone, TurnRequest};
 use ag_protocol::{
+    GraphDirective, GraphDirectiveKind, GraphDirectiveNode, OrchestratorBrief,
     ProtocolRequestProfile, ProtocolSchemaInstructionMode, TurnPrompt, TurnPromptAttachment,
-    TurnPromptContentPart, escaped_json_string, is_hidden_character,
+    TurnPromptContentPart, escaped_json, escaped_json_string, is_hidden_character,
     prepend_protocol_instructions as protocol_prepend_instructions,
     prepend_protocol_refresh_reminder as protocol_prepend_refresh_reminder,
     split_turn_prompt_content,
@@ -46,6 +47,46 @@ struct ResponseStylePromptTemplate<'a> {
     instruction: &'a str,
     /// Remaining turn prompt content.
     prompt: &'a str,
+}
+
+/// Askama view model for placing an orchestrator brief, fenced as untrusted
+/// data, and the rules for graph directives before a turn.
+#[derive(Template)]
+#[template(path = "orchestrator_brief_prompt.md", escape = "none")]
+struct OrchestratorBriefPromptTemplate<'a> {
+    /// The brief as one JSON object that cannot close its block.
+    brief: &'a str,
+    /// Directive kinds the host applies on this turn; none means the turn
+    /// may only describe the graphs.
+    kinds: &'a [GraphDirectiveKind],
+    /// Most provider calls one `extend_budget` directive adds.
+    max_calls: u32,
+    /// Most directives the host reads from one response.
+    max_directives: usize,
+    /// Most nodes one directive adds.
+    max_nodes: usize,
+    /// Most `start_graph` and `expand_graph` directives in one response.
+    max_structural: usize,
+    /// Longest node identifier, in characters.
+    node_id_max_chars: usize,
+    /// Remaining turn prompt content.
+    prompt: &'a str,
+    /// Longest node task, in bytes.
+    task_max_bytes: usize,
+    /// Longest answer text, in bytes.
+    text_max_bytes: usize,
+}
+
+impl OrchestratorBriefPromptTemplate<'_> {
+    /// Whether the turn may use the directive kind named `name`.
+    fn offers(&self, name: &str) -> bool {
+        self.kinds.iter().any(|kind| kind.as_str() == name)
+    }
+
+    /// Whether the turn may use a kind that adds nodes.
+    fn adds_nodes(&self) -> bool {
+        self.kinds.iter().any(|kind| kind.is_structural())
+    }
 }
 
 /// Askama view model for placing a task's milestone, fenced as reference
@@ -203,9 +244,10 @@ pub(crate) fn build_cli_prompt_text(
 
 /// Returns the prompt of `request` with the standing context of interactive
 /// session turns prepended: the task's milestone, when the session's task
-/// has one, then response-style guidance. Every session turn carries both,
-/// so they survive context compaction and resumed provider conversations;
-/// other request profiles keep their prompt unchanged.
+/// has one, then the orchestrator brief, when the turn orchestrates the
+/// session's graphs, then response-style guidance. Every session turn
+/// carries them, so they survive context compaction and resumed provider
+/// conversations; other request profiles keep their prompt unchanged.
 pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, AgentBackendError> {
     let mut prompt = request.prompt.clone();
     if request.request_kind.protocol_profile() == ProtocolRequestProfile::SessionTurn {
@@ -215,16 +257,75 @@ pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, A
             prompt: &prompt_text,
         };
         let styled = render_template(&template)?;
+        let orchestrated = match request.orchestrator_brief.as_ref() {
+            Some(brief) => render_template(&OrchestratorBriefPromptTemplate {
+                brief: &fenced_brief(brief),
+                kinds: &brief.directive_kinds,
+                max_calls: GraphDirective::MAX_CALLS,
+                max_directives: GraphDirective::MAX_PER_RESPONSE,
+                max_nodes: GraphDirective::MAX_NODES,
+                max_structural: GraphDirective::MAX_STRUCTURAL_PER_RESPONSE,
+                node_id_max_chars: GraphDirectiveNode::ID_MAX_CHARS,
+                prompt: &styled,
+                task_max_bytes: GraphDirectiveNode::TASK_MAX_BYTES,
+                text_max_bytes: GraphDirective::TEXT_MAX_BYTES,
+            })
+            .map(|rendered| without_blank_runs_before_status(&rendered))?,
+            None => styled,
+        };
         prompt.text = match request.task_milestone.as_ref().and_then(fenced_milestone) {
             Some(milestone) => render_template(&TaskMilestonePromptTemplate {
                 milestone: &milestone,
-                prompt: &styled,
+                prompt: &orchestrated,
             })?,
-            None => styled,
+            None => orchestrated,
         };
     }
 
     Ok(prompt)
+}
+
+/// Returns `brief` as the one-line JSON object its prompt block holds.
+///
+/// Every string in it is untrusted, so each is normalized as a milestone
+/// goal is, keeping line breaks as `\n`, and every key and string is then
+/// encoded by [`escaped_json`]: nothing inside can close the block, forge a
+/// heading, or form a path mention or image placeholder. The host bounds
+/// the brief's size before it reaches the request.
+fn fenced_brief(brief: &OrchestratorBrief) -> String {
+    let mut value = serde_json::to_value(brief).unwrap_or_default();
+    normalize_strings(&mut value);
+
+    escaped_json(&value)
+}
+
+/// Returns the rendered brief section with the blank lines that the
+/// template's unused directive rules leave collapsed into one, up to the
+/// template's own `<orchestrator-status>` tag; the brief and the prompt
+/// after it stay as they are.
+fn without_blank_runs_before_status(rendered: &str) -> String {
+    let (rules, rest) = rendered
+        .split_once("<orchestrator-status>")
+        .unwrap_or((rendered, ""));
+    let mut collapsed = String::with_capacity(rendered.len());
+    for line in rules.split_inclusive('\n') {
+        let is_blank = line.trim().is_empty();
+        if !(is_blank && (collapsed.is_empty() || collapsed.ends_with("\n\n"))) {
+            collapsed.push_str(if is_blank { "\n" } else { line });
+        }
+    }
+
+    format!("{collapsed}<orchestrator-status>{rest}")
+}
+
+/// Normalizes every string inside `value` with [`normalized_text`].
+fn normalize_strings(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) => *text = normalized_text(text, usize::MAX, '\n'),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(normalize_strings),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(normalize_strings),
+        _ => {}
+    }
 }
 
 /// Returns `milestone` as the one-line JSON object its prompt block holds,
@@ -238,11 +339,11 @@ pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, A
 /// no tag can close the block, and `@`, `[`, and `]`, so prompt rendering
 /// finds no path mention or image placeholder inside it.
 fn fenced_milestone(milestone: &TaskMilestone) -> Option<String> {
-    let title = normalized_milestone_text(&milestone.title, TaskMilestone::MAX_TITLE_CHARS, ' ');
+    let title = normalized_text(&milestone.title, TaskMilestone::MAX_TITLE_CHARS, ' ');
     if title.is_empty() {
         return None;
     }
-    let goal = normalized_milestone_text(&milestone.goal, TaskMilestone::MAX_GOAL_CHARS, '\n');
+    let goal = normalized_text(&milestone.goal, TaskMilestone::MAX_GOAL_CHARS, '\n');
 
     Some(format!(
         "{{\"number\":{},\"title\":{},\"goal\":{}}}",
@@ -255,7 +356,7 @@ fn fenced_milestone(milestone: &TaskMilestone) -> Option<String> {
 /// Returns `text` with every line break replaced by `line_break`, tabs by
 /// spaces, and other control or invisible formatting characters removed,
 /// without outer whitespace and cut to `max_chars` characters.
-fn normalized_milestone_text(text: &str, max_chars: usize, line_break: char) -> String {
+fn normalized_text(text: &str, max_chars: usize, line_break: char) -> String {
     let text = text.replace("\r\n", "\n");
     let text: String = text
         .chars()

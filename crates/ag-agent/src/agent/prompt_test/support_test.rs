@@ -36,6 +36,7 @@ pub(super) fn session_request(
         host_caches: HostCacheSharing::PerSession,
         main_checkout_root: None,
         model: "claude-sonnet-5-5".to_string(),
+        orchestrator_brief: None,
         permission_mode: PermissionMode::AutoEdit,
         prompt,
         provider_call_budget: None,

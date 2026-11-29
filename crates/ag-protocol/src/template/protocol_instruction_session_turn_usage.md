@@ -4,6 +4,7 @@ For this session turn:
   `review_comment_outcomes` only for forge thread IDs explicitly supplied by the turn,
   and `notes` only when the turn explicitly invites session notes; otherwise use empty
   arrays.
+- Emit `graph_directives` only when the turn holds an `orchestrator-status` block.
 - Do not create commits; do not suggest creating them at turn end.
 - When a diagram clarifies the answer, put the diagram only in `answer` using an
   unindented ```` ```mermaid ```` opening fence and a closing fence of exactly three

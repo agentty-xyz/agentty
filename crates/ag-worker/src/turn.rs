@@ -119,6 +119,10 @@ impl SessionRunClient {
     /// adapter shutdown. Before a turn starts, cleanup admission may delay
     /// the interruption result; its five-second timer starts after admission.
     ///
+    /// A response keeps its `graph_directives` only when `request` carried an
+    /// orchestrator brief, so no other turn can ask the host to act on a
+    /// graph, whatever its model wrote.
+    ///
     /// # Errors
     /// Returns the runtime failure or a typed user interruption.
     pub async fn submit(
@@ -128,6 +132,7 @@ impl SessionRunClient {
         cancellation: CancellationToken,
     ) -> Result<TurnResult, AgentError> {
         request.execution_policy = self.execution_policy.clone();
+        let orchestrates = request.orchestrator_brief.is_some();
         let runtime = &self.runtime;
         let session_id = self.session_id.clone();
         let runtime_id = self.runtime_id.clone();
@@ -184,7 +189,13 @@ impl SessionRunClient {
         span.finish(outcome);
         drop(turn_permit);
 
-        result
+        result.map(|mut result| {
+            if !orchestrates {
+                result.assistant_message.graph_directives.clear();
+            }
+
+            result
+        })
     }
 
     /// Delivers one user prompt into this client's running session turn so

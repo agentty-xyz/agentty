@@ -5,6 +5,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::orchestrator::{GraphDirective, GraphDirectiveItem, deserialize_graph_directives};
 use super::question::QuestionItem;
 
 /// Protocol-owned request family preserved across prompt submission and repair
@@ -114,6 +115,33 @@ pub struct AgentResponse {
                        them through `questions` instead."
     )]
     pub answer: String,
+    /// Actions an orchestrator turn asks the host to take on its session's
+    /// execution graphs.
+    ///
+    /// Only a turn whose request carried an orchestrator brief may have
+    /// them honoured; the run worker clears them from every session turn
+    /// whose request carried none. Hosts read them only from such a turn's
+    /// live result, never from a stored response, where an invalid entry
+    /// keeps only its summary.
+    /// Entries are read one at a time, so a malformed one becomes one
+    /// [`GraphDirectiveItem::Invalid`] item rather than a failed response.
+    /// The schema leaves the bound of [`GraphDirective::MAX_PER_RESPONSE`]
+    /// to its description, since not every transport is known to accept
+    /// `maxItems`; the host refuses the entries past it.
+    /// Omitted from serialized responses when empty, so responses without
+    /// directives keep their stored shape.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_graph_directives",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    #[schemars(
+        title = "graph_directives",
+        description = "Up to 8 actions on the session's execution graphs; emit an empty array \
+                       unless the prompt holds an `orchestrator-status` block.",
+        with = "Vec<GraphDirective>"
+    )]
+    pub graph_directives: Vec<GraphDirectiveItem>,
     /// Notes this turn adds to its session's shared document.
     ///
     /// Only graph task nodes, whose prompt invites notes, have them
@@ -158,6 +186,7 @@ impl AgentResponse {
     pub fn plain(text: impl Into<String>) -> Self {
         Self {
             answer: text.into(),
+            graph_directives: Vec::new(),
             notes: Vec::new(),
             questions: Vec::new(),
             review_comment_outcomes: Vec::new(),
