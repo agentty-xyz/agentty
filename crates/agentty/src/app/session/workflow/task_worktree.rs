@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ag_git as git;
-use ag_session::TaskWorktreeId;
+use ag_session::{GraphNode, TASK_WORKTREE_LIMIT, TaskWorktreeId, TranscriptNotice};
 use tracing::warn;
 
-use crate::app::SessionManager;
+use super::isolation;
 use crate::app::session::SessionError;
-use crate::infra::db::AppRepositories;
+use crate::app::{AppServices, SessionManager};
+use crate::infra::db::{AppRepositories, TaskWorktreeState};
 use crate::infra::fs::{FsClient, FsError};
 
 /// Directory and branch of one task worktree on this host.
@@ -39,6 +40,166 @@ impl TaskWorktreeResources {
 }
 
 impl SessionManager {
+    /// Returns the directory of `worktree` under the worktree base `base`.
+    pub(in crate::app) fn task_worktree_folder(base: &Path, worktree: &TaskWorktreeId) -> PathBuf {
+        TaskWorktreeResources::new(base, worktree.clone()).folder
+    }
+
+    /// Makes `worktree`, which graph node `node` works in, ready for the
+    /// node's run, creating it when its record says it is still being
+    /// created, and returns the chat notice of a creation.
+    ///
+    /// Creation holds the worktree cleanup lane, so no prune or removal of
+    /// Agentty's overlaps it. A branch of the worktree's name that does not
+    /// point at the recorded base commit holds other work, so creation then
+    /// stops before touching it or its checkout. Otherwise it first discards
+    /// what an interrupted creation left: the directory, its Git record, and
+    /// the branch. It then fixes the base commit
+    /// from the recorded base branch (the first commit recorded wins, so a
+    /// retry starts from the same one), adds the worktree on its own branch,
+    /// prepares the node's backend there, checks its isolation, and marks
+    /// it ready. A failure leaves the record being created, so a retry
+    /// starts over.
+    ///
+    /// # Errors
+    /// Returns an error when the record is missing or being removed, a
+    /// ready worktree's folder is missing, a branch with other work holds
+    /// its name, or any Git, filesystem, backend, or database step fails.
+    pub(in crate::app) async fn prepare_task_worktree(
+        services: &AppServices,
+        session_folder: &Path,
+        worktree: &TaskWorktreeId,
+        node: &GraphNode,
+    ) -> Result<Option<String>, SessionError> {
+        let records = services.db().task_worktrees();
+        let resources = TaskWorktreeResources::new(services.base_path(), worktree.clone());
+        let fs_client = services.fs_client();
+        let git_client = services.git_client();
+        let row = records
+            .load_task_worktree(worktree)
+            .await?
+            .ok_or_else(|| task_worktree_error(&resources, "has no record"))?;
+        match row.state {
+            TaskWorktreeState::Ready if fs_client.is_dir(resources.folder.clone()) => {
+                return Ok(None);
+            }
+            TaskWorktreeState::Ready => {
+                return Err(task_worktree_error(
+                    &resources,
+                    "is ready but its folder is missing",
+                ));
+            }
+            TaskWorktreeState::Removing => {
+                return Err(task_worktree_error(&resources, "is being removed"));
+            }
+            TaskWorktreeState::Creating => {}
+        }
+
+        let lane = services.worktree_cleanup_lane();
+        let _creation_turn = lane.lock().await;
+        let repo_root = git_client
+            .main_repo_root(session_folder.to_path_buf())
+            .await?;
+        Self::discard_creation_leftovers(
+            (fs_client.as_ref(), git_client.as_ref()),
+            &resources,
+            &repo_root,
+            row.base_commit.as_deref(),
+        )
+        .await?;
+        let base_ref = row.base_ref.unwrap_or_default();
+        let base_commit = match row.base_commit {
+            Some(base_commit) => base_commit,
+            None => {
+                git_client
+                    .ref_hash(repo_root.clone(), base_ref.clone())
+                    .await?
+            }
+        };
+        let base_commit = records
+            .fix_task_worktree_base(worktree, &base_commit)
+            .await?
+            .ok_or_else(|| task_worktree_error(&resources, "stopped being created"))?;
+        git_client
+            .create_worktree(
+                repo_root,
+                resources.folder.clone(),
+                resources.branch.clone(),
+                base_commit,
+            )
+            .await?;
+        services
+            .setup_session_backend(node.agent.kind(), &resources.folder)
+            .map_err(|error| {
+                SessionError::Workflow(format!("Failed to set up the node's backend: {error}"))
+            })?;
+        isolation::validate_task_worktree(
+            fs_client.as_ref(),
+            git_client.as_ref(),
+            &resources.folder,
+            worktree,
+        )
+        .await?;
+        if !records.mark_task_worktree_ready(worktree).await? {
+            return Err(task_worktree_error(&resources, "stopped being created"));
+        }
+        let used = records
+            .list_task_worktrees(worktree.session_id.as_str())
+            .await?
+            .len();
+
+        Ok(Some(TranscriptNotice::Worktree.format(format!(
+            "Created {} for node {} from {base_ref} ({used} of {TASK_WORKTREE_LIMIT} worktrees in \
+             use)",
+            resources.branch, node.id
+        ))))
+    }
+
+    /// Discards what an interrupted creation of `resources` left in
+    /// `repo_root`: its directory, Git record, and branch. A branch that
+    /// does not point at `base_commit`, the recorded one, holds other work,
+    /// so it refuses before touching anything, and a checkout holding other
+    /// work keeps its files as well as its branch.
+    ///
+    /// # Errors
+    /// Refuses such a branch, and returns filesystem and Git failures.
+    async fn discard_creation_leftovers(
+        (fs_client, git_client): (&dyn FsClient, &dyn git::GitClient),
+        resources: &TaskWorktreeResources,
+        repo_root: &Path,
+        base_commit: Option<&str>,
+    ) -> Result<(), SessionError> {
+        let leftover_branch = git_client
+            .ref_hash(
+                repo_root.to_path_buf(),
+                format!("refs/heads/{}", resources.branch),
+            )
+            .await
+            .ok();
+        if leftover_branch
+            .as_deref()
+            .is_some_and(|head| base_commit != Some(head))
+        {
+            return Err(task_worktree_error(
+                resources,
+                "cannot be created because its branch already exists with other work; Agentty \
+                 leaves that branch and its checkout alone, so rename or delete it, then retry \
+                 the node",
+            ));
+        }
+        if fs_client.is_dir(resources.folder.clone()) {
+            fs_client.remove_dir_all(resources.folder.clone()).await?;
+        }
+        git_client.prune_worktrees(repo_root.to_path_buf()).await?;
+        if leftover_branch.is_some() {
+            git_client
+                .delete_branch(repo_root.to_path_buf(), resources.branch.clone())
+                .await?;
+        }
+
+        Ok(())
+    }
+
     /// Loads a session's task worktrees, so deletion can still remove them
     /// after the session's records cascade away.
     ///
@@ -160,3 +321,12 @@ impl SessionManager {
         cleanup_errors
     }
 }
+
+/// Says what keeps the task worktree of `resources` from being used.
+fn task_worktree_error(resources: &TaskWorktreeResources, detail: &str) -> SessionError {
+    SessionError::Workflow(format!("Task worktree `{}` {detail}", resources.branch))
+}
+
+#[cfg(test)]
+#[path = "task_worktree_test.rs"]
+mod tests;

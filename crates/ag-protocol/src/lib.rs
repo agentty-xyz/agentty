@@ -23,9 +23,9 @@ pub use envelope::{
 };
 pub use fence::diff_fence;
 pub use graph_proposal::{
-    GraphProposal, GraphProposalContext, GraphProposalDependency, GraphProposalExecution,
-    GraphProposalGate, GraphProposalInput, GraphProposalNode, GraphProposalOutcome,
-    GraphProposalOutput, GraphProposalPostProcessing, GraphProposalResponse,
+    GraphProposal, GraphProposalContext, GraphProposalDependency, GraphProposalEnvironment,
+    GraphProposalExecution, GraphProposalGate, GraphProposalInput, GraphProposalNode,
+    GraphProposalOutcome, GraphProposalOutput, GraphProposalPostProcessing, GraphProposalResponse,
     GraphProposalWorkspaceAccess,
 };
 pub use model::{

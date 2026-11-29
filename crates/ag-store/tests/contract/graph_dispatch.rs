@@ -5,6 +5,8 @@
 mod support;
 #[path = "graph_dispatch/withdrawal.rs"]
 mod withdrawal;
+#[path = "graph_dispatch/worktree.rs"]
+mod worktree;
 
 use std::collections::HashMap;
 use std::error::Error;

@@ -11,8 +11,8 @@ use ag_worker::MockRunClient;
 use tokio::sync::mpsc;
 
 use super::super::{
-    AutoCommitOutcome, CommitPromptEvidence, SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER,
-    SessionTaskService, is_input_size_error,
+    AutoCommitBase, AutoCommitOutcome, CommitPromptEvidence,
+    SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER, SessionTaskService, is_input_size_error,
 };
 use super::support::insert_review_session;
 use crate::app::AppEvent;
@@ -86,7 +86,7 @@ async fn test_handle_auto_commit_stops_on_input_size() {
     };
 
     // Act
-    let outcome = SessionTaskService::handle_auto_commit(context).await;
+    let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
     assert!(matches!(outcome, AutoCommitOutcome::Failed));

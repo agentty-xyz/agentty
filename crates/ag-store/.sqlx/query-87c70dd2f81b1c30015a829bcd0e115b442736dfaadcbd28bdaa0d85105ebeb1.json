@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT session_id AS \"session_id!: String\",\n       id AS \"id!: String\",\n       base_commit,\n       state AS \"state: TaskWorktreeState\",\n       created_at,\n       updated_at\nFROM task_worktree\nWHERE session_id = ?\nORDER BY created_at, id\n",
+  "query": "\nSELECT session_id AS \"session_id!: String\",\n       id AS \"id!: String\",\n       graph_id,\n       node_id,\n       base_ref,\n       base_commit,\n       state AS \"state: TaskWorktreeState\",\n       created_at,\n       updated_at\nFROM task_worktree\nWHERE session_id = ? AND id = ?\n",
   "describe": {
     "columns": [
       {
@@ -26,8 +26,41 @@
         }
       },
       {
-        "name": "base_commit",
+        "name": "graph_id",
         "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "graph_id"
+          }
+        }
+      },
+      {
+        "name": "node_id",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "name": "base_ref",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "base_ref"
+          }
+        }
+      },
+      {
+        "name": "base_commit",
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +71,7 @@
       },
       {
         "name": "state: TaskWorktreeState",
-        "ordinal": 3,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +82,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 4,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +93,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 5,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,16 +104,19 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
       false,
-      false,
+      true,
+      true,
+      true,
+      true,
       false,
       false,
       false
     ]
   },
-  "hash": "aeee86c423545dcf50083e18b00c306edfe1158cea45f663873b1d5bd8e4b8d3"
+  "hash": "87c70dd2f81b1c30015a829bcd0e115b442736dfaadcbd28bdaa0d85105ebeb1"
 }

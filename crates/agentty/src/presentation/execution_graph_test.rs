@@ -46,6 +46,21 @@ fn resource_waits_name_their_counts_for_the_user() {
             },
             "Waiting for disk space (0.5 GiB free, 40 GiB needed)",
         ),
+        (
+            GraphBlockedReason::WorktreeLimit {
+                limit: 10,
+                used: 10,
+            },
+            "Waiting for a worktree (10 of 10 in use)",
+        ),
+        (
+            GraphBlockedReason::AwaitingParentWorktree,
+            "Waiting for its parent's worktree",
+        ),
+        (
+            GraphBlockedReason::WorktreeConflict("Graph node `api` already belongs".into()),
+            "Graph node `api` already belongs",
+        ),
     ];
 
     for (reason, expected) in cases {
@@ -55,6 +70,28 @@ fn resource_waits_name_their_counts_for_the_user() {
         // Assert
         assert_eq!(label, expected);
     }
+}
+
+#[test]
+fn the_header_shows_worktree_use_once_a_worktree_is_kept_or_named() {
+    // Arrange
+    let shared = graph_view();
+    let mut kept = graph_view();
+    kept.task_worktrees = 2;
+    let mut named = graph_view();
+    named.graphs[0].nodes[0].env_id = EnvId::TaskWorktree(ag_session::TaskWorktreeId {
+        session_id: named.graphs[0].session_id.clone(),
+        worktree_id: "writer".into(),
+    });
+
+    // Act
+    let uses = [&shared, &kept, &named].map(GraphView::worktree_use);
+
+    // Assert
+    assert_eq!(
+        uses,
+        ["", " | Worktrees 2/10", " | Worktrees 0/10"].map(String::from)
+    );
 }
 
 pub(crate) fn graph_view() -> GraphView {

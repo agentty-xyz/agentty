@@ -49,7 +49,7 @@ pub(crate) fn render(
                 || "Execution graphs: none saved for this session".into(),
                 |graph| {
                     format!(
-                        "Graph {}/{}: {} | revision {} | {}",
+                        "Graph {}/{}: {} | revision {} | {}{}",
                         view.selected_graph + 1,
                         view.graphs.len(),
                         graph.id,
@@ -57,7 +57,8 @@ pub(crate) fn render(
                         view.progress.as_ref().map_or_else(
                             || UNAVAILABLE_STATUS_LABEL.into(),
                             |progress| format!("{:?}", progress.status)
-                        )
+                        ),
+                        view.worktree_use()
                     )
                 },
             )

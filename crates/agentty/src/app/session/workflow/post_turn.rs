@@ -16,7 +16,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use uuid::Uuid;
 
-use super::task::{AutoCommitOutcome, SessionTranscriptMessageAppend};
+use super::task::{
+    AutoCommitBase, AutoCommitOutcome, SessionTranscriptMessageAppend, TaskWorktreeCommit,
+};
 use super::worker::{
     SessionWorkerContext, TurnMetadata, has_queued_session_operation,
     has_unfinished_branch_operation,
@@ -36,9 +38,13 @@ use crate::infra::fs::FsClient;
 
 /// Completion requirements for ordered effects after a persisted response.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum TurnEffectPolicy {
+pub(super) enum TurnEffectPolicy<'a> {
     Ordinary,
     Task,
+    /// A graph node in a task worktree: its changes go into one evolving
+    /// commit on the worktree's own branch against its base commit, a
+    /// failed commit fails the node, and nothing is ever pushed.
+    TaskWorktree(TaskWorktreeCommit<'a>),
 }
 
 /// Whether a completed session turn's commit and publish effects run after
@@ -547,19 +553,28 @@ pub(super) async fn apply_successful_turn_effects(
     turn_metadata: TurnMetadata,
     review_comment_resolutions: &[NewSessionReviewCommentResolution],
     target_status: Status,
-    policy: TurnEffectPolicy,
+    policy: TurnEffectPolicy<'_>,
 ) -> Result<(), SessionError> {
+    let base = match policy {
+        TurnEffectPolicy::TaskWorktree(commit) => AutoCommitBase::TaskWorktree(commit),
+        TurnEffectPolicy::Ordinary | TurnEffectPolicy::Task => AutoCommitBase::Session,
+    };
     let (can_auto_push, review_request_commit_message) = run_auto_commit(
         context,
-        turn_metadata.session_agent,
+        (turn_metadata.session_agent, base),
         !turn_metadata.review_comment_thread_ids.is_empty(),
         review_comment_resolutions,
     )
     .await?;
-    if !can_auto_push && policy == TurnEffectPolicy::Task {
+    let is_task_worktree = matches!(policy, TurnEffectPolicy::TaskWorktree(_));
+    if !can_auto_push && (policy == TurnEffectPolicy::Task || is_task_worktree) {
         return Err(SessionError::Workflow(
             "Task automatic commit failed".to_string(),
         ));
+    }
+    // A task worktree's branch is never published.
+    if is_task_worktree {
+        return Ok(());
     }
     if can_auto_push
         && (turn_metadata.review_comment_thread_ids.is_empty() || target_status != Status::Question)
@@ -669,30 +684,34 @@ async fn append_review_comment_persistence_failure_notice(context: &PostTurnCont
     .await;
 }
 
-/// Runs the automatic commit and returns whether post-commit branch effects
-/// may continue plus the optional generated commit message.
+/// Runs the automatic commit on the branch `base` names and returns whether
+/// post-commit branch effects may continue plus the optional generated
+/// commit message.
 async fn run_auto_commit(
     context: &PostTurnContext,
-    session_agent: AgentSelection,
+    (session_agent, base): (AgentSelection, AutoCommitBase<'_>),
     has_review_comment_targets: bool,
     review_comment_resolutions: &[NewSessionReviewCommentResolution],
 ) -> Result<(bool, Option<String>), SessionError> {
     let phase = Span::child("commit.auto");
-    let outcome = SessionTaskService::handle_auto_commit(AssistContext {
-        app_event_tx: context.app_event_tx.clone(),
-        available_agent_kinds: Arc::clone(&context.available_agent_kinds),
-        child_pid: Arc::clone(&context.child_pid),
-        commit_hooks: Arc::clone(&context.commit_hooks),
-        db: context.db.clone(),
-        folder: context.folder.clone(),
-        git_client: Arc::clone(&context.git_client),
-        harness_models: context.harness_models.clone(),
-        id: context.session_id.to_string(),
-        run_client: Arc::clone(&context.run_client),
-        session_agent,
-        session_update_versions: context.session_update_versions.clone(),
-        transcript: Arc::clone(&context.transcript),
-    })
+    let outcome = SessionTaskService::handle_auto_commit(
+        AssistContext {
+            app_event_tx: context.app_event_tx.clone(),
+            available_agent_kinds: Arc::clone(&context.available_agent_kinds),
+            child_pid: Arc::clone(&context.child_pid),
+            commit_hooks: Arc::clone(&context.commit_hooks),
+            db: context.db.clone(),
+            folder: context.folder.clone(),
+            git_client: Arc::clone(&context.git_client),
+            harness_models: context.harness_models.clone(),
+            id: context.session_id.to_string(),
+            run_client: Arc::clone(&context.run_client),
+            session_agent,
+            session_update_versions: context.session_update_versions.clone(),
+            transcript: Arc::clone(&context.transcript),
+        },
+        base,
+    )
     .with_context(phase.context())
     .await;
     phase.finish(if matches!(outcome, AutoCommitOutcome::Failed) {
@@ -854,7 +873,7 @@ async fn start_published_branch_auto_push(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
     review_request_commit_message: Option<String>,
-    policy: TurnEffectPolicy,
+    policy: TurnEffectPolicy<'_>,
 ) -> Result<(), SessionError> {
     let Some(published_upstream_ref) = turn_metadata.published_upstream_ref else {
         return Ok(());

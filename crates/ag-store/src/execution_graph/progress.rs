@@ -207,6 +207,15 @@ impl SqliteGraphRepository {
         if Self::env_busy(connection, graph, node).await? {
             reasons.push(GraphBlockedReason::EnvironmentBusy);
         }
+        // A claim asks for the worktree only once every check above passed,
+        // so only then can it wait for one.
+        if reasons.is_empty() {
+            reasons.extend(
+                Self::worktree_admission(connection, graph, node)
+                    .await?
+                    .blocked_reason(),
+            );
+        }
         if reasons.is_empty() {
             reasons.push(GraphBlockedReason::AwaitingDispatch);
         }

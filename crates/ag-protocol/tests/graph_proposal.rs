@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use ag_protocol::{
-    GraphProposalOutcome, GraphProposalResponse, ProtocolRequestProfile,
+    GraphProposalEnvironment, GraphProposalOutcome, GraphProposalResponse, ProtocolRequestProfile,
     ProtocolSchemaInstructionMode, QuestionItem, ReviewCommentOutcome, SchemaRequiredPolicy,
     parse_protocol_response_strict, prepend_protocol_instructions,
     prepend_protocol_refresh_reminder, protocol_output_schema,
@@ -39,6 +39,7 @@ fn proposal_response() -> Value {
         nodes.push(json!({
             "agent_id": id,
             "dependencies": [],
+            "environment": null,
             "execution": {
                 "context": context,
                 "post_processing": post_processing,
@@ -53,6 +54,8 @@ fn proposal_response() -> Value {
         }));
     }
     nodes[2]["parent_id"] = json!("plan");
+    nodes[0]["environment"] = json!("standalone");
+    nodes[1]["environment"] = json!("shared");
     nodes[1]["dependencies"] = json!([
         {"node_id": "plan", "gate": {"kind": "execution_succeeded"}},
         {"node_id": "plan", "gate": {"kind": "result_validated", "output_name": "result"}}
@@ -72,16 +75,18 @@ fn proposal_response() -> Value {
     json!({"outcome": {"kind": "proposal", "proposal": {"nodes": nodes}}})
 }
 
-/// `raw` as the typed response serializes it: a null or missing parent is
-/// omitted, so top-level nodes keep their bytes.
-fn without_null_parents(mut raw: Value) -> Value {
+/// `raw` as the typed response serializes it: a null or missing parent or
+/// environment is omitted, so top-level shared nodes keep their bytes.
+fn without_null_options(mut raw: Value) -> Value {
     if let Some(nodes) = raw
         .pointer_mut("/outcome/proposal/nodes")
         .and_then(Value::as_array_mut)
     {
         for node in nodes.iter_mut().filter_map(Value::as_object_mut) {
-            if node.get("parent_id") == Some(&Value::Null) {
-                node.remove("parent_id");
+            for key in ["environment", "parent_id"] {
+                if node.get(key) == Some(&Value::Null) {
+                    node.remove(key);
+                }
             }
         }
     }
@@ -95,13 +100,15 @@ fn proposal_outcomes_round_trip_without_entering_session_question_state() {
     let clarification = json!({"outcome": {"kind": "clarification", "questions": [
         {"text": "Which component?", "options": ["Protocol", "Storage"]}
     ]}});
-    let mut omitted_parents = without_null_parents(proposal_response());
-    omitted_parents["outcome"]["proposal"]["nodes"][2]
-        .as_object_mut()
-        .expect("node object")
-        .remove("parent_id");
+    let mut omitted_options = without_null_options(proposal_response());
+    for (index, key) in [(2, "parent_id"), (0, "environment"), (1, "environment")] {
+        omitted_options["outcome"]["proposal"]["nodes"][index]
+            .as_object_mut()
+            .expect("node object")
+            .remove(key);
+    }
 
-    for raw in [proposal_response(), omitted_parents, clarification] {
+    for raw in [proposal_response(), omitted_options, clarification] {
         // Act
         let response =
             parse_protocol_response_strict(&raw.to_string(), ProtocolRequestProfile::GraphProposal)
@@ -112,7 +119,7 @@ fn proposal_outcomes_round_trip_without_entering_session_question_state() {
         // Assert
         assert_eq!(
             serde_json::to_value(&typed).expect("round trip"),
-            without_null_parents(raw)
+            without_null_options(raw.clone())
         );
         assert_eq!(response.questions, Vec::<QuestionItem>::new());
         assert_eq!(
@@ -124,6 +131,11 @@ fn proposal_outcomes_round_trip_without_entering_session_question_state() {
                 assert_eq!(proposal.nodes.len(), 3);
                 assert_eq!(proposal.nodes[2].inputs[0].name, "accepted_plan");
                 assert_eq!(proposal.nodes[0].parent_id, None);
+                let environment = raw
+                    .pointer("/outcome/proposal/nodes/0/environment")
+                    .map(|_| GraphProposalEnvironment::Standalone);
+                assert_eq!(proposal.nodes[0].environment, environment);
+                assert_eq!(proposal.nodes[2].environment, None);
             }
             GraphProposalOutcome::Clarification { questions } => {
                 assert_eq!(questions[0].text, "Which component?");
@@ -148,6 +160,8 @@ fn proposal_parser_rejects_incomplete_mixed_or_host_authored_fields() {
     for (pointer, value) in [
         ("/outcome/proposal/nodes/0/id", json!(null)),
         ("/outcome/proposal/nodes/2/parent_id", json!(5)),
+        ("/outcome/proposal/nodes/0/environment", json!("../..")),
+        ("/outcome/proposal/nodes/0/environment", json!(5)),
         (
             "/outcome/proposal/nodes/0/execution/context",
             json!("unknown"),
@@ -250,6 +264,19 @@ fn proposal_schemas_enforce_exclusive_outcomes_for_both_transport_policies() {
         let mut numeric_parent = proposal.clone();
         numeric_parent["outcome"]["proposal"]["nodes"][2]["parent_id"] = json!(5);
         assert!(!validator.is_valid(&numeric_parent));
+        // The environment is required the same way, and only names a kind.
+        let mut omitted_environment = proposal.clone();
+        omitted_environment["outcome"]["proposal"]["nodes"][2]
+            .as_object_mut()
+            .expect("node object")
+            .remove("environment");
+        assert_eq!(
+            validator.is_valid(&omitted_environment),
+            policy == SchemaRequiredPolicy::MinimumProtocolKeys
+        );
+        let mut named_environment = proposal.clone();
+        named_environment["outcome"]["proposal"]["nodes"][0]["environment"] = json!("wt/x");
+        assert!(!validator.is_valid(&named_environment));
     }
 }
 

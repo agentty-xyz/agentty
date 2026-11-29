@@ -702,14 +702,30 @@ impl SessionWorkerContext {
     pub(super) fn commit_hooks(&self) -> Arc<dyn CommitHookRunner> {
         Arc::new(SandboxedCommitHookRunner::session(
             Arc::clone(&self.session_commands),
-            SessionHookTarget {
-                app_event_tx: self.app_event_tx.clone(),
-                db: self.db.clone(),
-                session_id: self.session_id.clone(),
-                session_update_versions: Arc::clone(&self.session_update_versions),
-                transcript: Arc::clone(&self.transcript),
-            },
+            self.hook_target(),
         ))
+    }
+
+    /// Returns the runner of a task worktree's commit hooks inside the
+    /// sandbox of graph node runtime `runtime_id`, reporting its sandbox
+    /// state to the session transcript.
+    pub(super) fn runtime_commit_hooks(&self, runtime_id: String) -> Arc<dyn CommitHookRunner> {
+        Arc::new(SandboxedCommitHookRunner::runtime(
+            Arc::clone(&self.session_commands),
+            self.hook_target(),
+            runtime_id,
+        ))
+    }
+
+    /// Returns the session that hook runs report their sandbox state to.
+    fn hook_target(&self) -> SessionHookTarget {
+        SessionHookTarget {
+            app_event_tx: self.app_event_tx.clone(),
+            db: self.db.clone(),
+            session_id: self.session_id.clone(),
+            session_update_versions: Arc::clone(&self.session_update_versions),
+            transcript: Arc::clone(&self.transcript),
+        }
     }
 
     /// Returns the submission order of the next queued chat prompt.
@@ -1573,19 +1589,20 @@ impl SessionWorkerService {
         worker
     }
 
-    /// Runs one read-only graph conversation beside the session mailbox, with
-    /// the same operation tracking.
+    /// Runs one graph conversation beside the session mailbox, with the same
+    /// operation tracking: a read-only one, or one in a task worktree of
+    /// its own.
     ///
-    /// Readers neither wait for each other nor queue behind ordinary chat;
-    /// their Env lease alone orders them against writers and session work.
-    /// Each reader owns its cancellation slot and child process, so
-    /// concurrent readers never replace each other's. Session stop and
-    /// cleanup reach it through its registered task cancellation. A stopped
-    /// reader leaves queued chat prompts alone: they wait on the worker's
-    /// turns, which clear them when a session stop interrupts those. A reader
-    /// shares the session worker's execution client but runs its own
-    /// task-owned runtime.
-    fn spawn_graph_reader(
+    /// Such conversations neither wait for each other nor queue behind
+    /// ordinary chat; their Env lease alone orders them against writers and
+    /// session work, and a task worktree holds no session work. Each owns
+    /// its cancellation slot and child process, so concurrent ones never
+    /// replace each other's. Session stop and cleanup reach it through its
+    /// registered task cancellation. A stopped one leaves queued chat prompts
+    /// alone: they wait on the worker's turns, which clear them when a
+    /// session stop interrupts those. Each shares the session worker's
+    /// execution client but runs its own task-owned runtime.
+    fn spawn_graph_beside_worker(
         &mut self,
         services: &AppServices,
         runtime: &SessionWorkerRuntime,
@@ -2423,6 +2440,12 @@ impl SessionManager {
             let session_id = node.env_id.session_id();
             self.state.sync_from_handles();
             let session = self.session_or_err(session_id)?;
+            let env_folder = match &node.env_id {
+                ag_session::EnvId::SessionWorktree(_) => session.folder.clone(),
+                ag_session::EnvId::TaskWorktree(worktree) => {
+                    Self::task_worktree_folder(services.base_path(), worktree)
+                }
+            };
             if !matches!(
                 session.status,
                 Status::Draft
@@ -2431,7 +2454,7 @@ impl SessionManager {
                     | Status::Watching
                     | Status::InProgress
                     | Status::Question
-            ) || request.location != ag_worker::GraphEnvLocation::Folder(session.folder.clone())
+            ) || request.location != ag_worker::GraphEnvLocation::Folder(env_folder)
             {
                 return Err(SessionError::Workflow(
                     "Graph session is unavailable or its Env changed".into(),
@@ -2466,11 +2489,11 @@ impl SessionManager {
                 resources: services.graph_resources.clone(),
                 tool_environment,
             };
-            let is_reader = task.is_reader();
+            let runs_beside_worker = task.runs_beside_worker();
             let command = SessionCommand::RunGraphTask(Box::new(task));
-            if is_reader {
+            if runs_beside_worker {
                 self.worker_service_mut()
-                    .spawn_graph_reader(services, &runtime, command);
+                    .spawn_graph_beside_worker(services, &runtime, command);
 
                 return Ok(());
             }

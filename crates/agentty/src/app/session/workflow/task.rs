@@ -256,6 +256,28 @@ impl<'a> SessionCommitMode<'a> {
     }
 }
 
+/// The branch an automatic commit records pending changes on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AutoCommitBase<'a> {
+    /// The session branch, as [`SessionTaskService::session_commit_mode`]
+    /// selects; a new session-wide message also retitles the session.
+    Session,
+    /// A task worktree's own branch, as one evolving commit against its
+    /// base commit.
+    TaskWorktree(TaskWorktreeCommit<'a>),
+}
+
+/// A graph node's commit on its task worktree's own branch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TaskWorktreeCommit<'a> {
+    /// Commit the task worktree's branch started from, its fork point.
+    pub(crate) base_commit: &'a str,
+    /// The task worktree's branch, which the commit notice names.
+    pub(crate) branch: &'a str,
+    /// Graph node whose work the commit holds, which the notice names.
+    pub(crate) node_id: &'a str,
+}
+
 /// Generated session commit details for one successful auto-commit run.
 pub(crate) struct SessionCommitOutcome {
     /// Short hash of the rewritten or created `HEAD` commit.
@@ -461,20 +483,30 @@ impl SessionTaskService {
     /// also request an immediate git-status refresh so footer ahead/behind
     /// counts do not wait for the background poller. The active loader shows a
     /// dedicated committing label for the full auto-commit phase.
-    pub(in crate::app) async fn handle_auto_commit(context: AssistContext) -> AutoCommitOutcome {
-        Self::set_session_progress(
-            &context.app_event_tx,
-            &context.id,
-            Some(COMMITTING_PROGRESS_LABEL.to_string()),
-        );
+    ///
+    /// A task worktree's commit, which `base` names, runs beside the
+    /// session's own work, so it neither shows the committing label nor
+    /// retitles the session.
+    pub(in crate::app) async fn handle_auto_commit(
+        context: AssistContext,
+        base: AutoCommitBase<'_>,
+    ) -> AutoCommitOutcome {
+        let is_session = base == AutoCommitBase::Session;
+        if is_session {
+            Self::set_session_progress(
+                &context.app_event_tx,
+                &context.id,
+                Some(COMMITTING_PROGRESS_LABEL.to_string()),
+            );
+        }
 
-        let outcome = match Self::commit_changes_with_assist(&context).await {
+        let outcome = match Self::commit_changes_with_assist(&context, base).await {
             Ok(Some(outcome)) => {
                 Self::append_pre_commit_hook_warning(&context).await;
                 // A follow-up commit describes one turn, so the title keeps
                 // the session-wide wording it had when the branch was
                 // published.
-                if !outcome.is_follow_up {
+                if is_session && !outcome.is_follow_up {
                     SessionManager::update_session_title_from_commit_message(
                         &context.db,
                         &context.id,
@@ -484,8 +516,16 @@ impl SessionTaskService {
                     .await;
                 }
 
-                let message = TranscriptNotice::Commit
-                    .format_line(format!("committed with hash `{}`", outcome.commit_hash));
+                let place = match base {
+                    AutoCommitBase::Session => String::new(),
+                    AutoCommitBase::TaskWorktree(commit) => {
+                        format!("node `{}` on `{}` ", commit.node_id, commit.branch)
+                    }
+                };
+                let message = TranscriptNotice::Commit.format_line(format!(
+                    "committed {place}with hash `{}`",
+                    outcome.commit_hash
+                ));
                 Self::emit_session_workflow_notice(&context.app_event_tx, &context.id, message);
                 Self::request_git_status_refresh(&context.app_event_tx);
 
@@ -513,7 +553,9 @@ impl SessionTaskService {
             }
         };
 
-        Self::clear_session_progress(&context.app_event_tx, &context.id);
+        if is_session {
+            Self::clear_session_progress(&context.app_event_tx, &context.id);
+        }
 
         outcome
     }
@@ -876,6 +918,7 @@ impl SessionTaskService {
 
     async fn commit_changes_with_assist(
         context: &AssistContext,
+        base: AutoCommitBase<'_>,
     ) -> Result<Option<SessionCommitOutcome>, SessionError> {
         let mut failure_tracker =
             FailureTracker::new(AUTO_COMMIT_ASSIST_POLICY.max_identical_failure_streak);
@@ -884,7 +927,7 @@ impl SessionTaskService {
         let mut assist_attempt = 0;
         loop {
             assist_attempt += 1;
-            match Self::commit_changes_with_git_client(context).await {
+            match Self::commit_changes_with_git_client(context, base).await {
                 Ok(commit_outcome) => {
                     return Ok(Some(commit_outcome));
                 }
@@ -928,22 +971,30 @@ impl SessionTaskService {
     /// Commits all worktree changes and returns the current `HEAD` short hash.
     ///
     /// The model used for commit-message generation is resolved from the
-    /// session's auto-commit settings before the git commit is attempted.
+    /// session's auto-commit settings before the git commit is attempted. A
+    /// task worktree's changes always go into one evolving commit against
+    /// its base commit, since its branch is never published.
     ///
     /// # Errors
     /// Returns an error if commit-message generation, staging/commit, or
     /// `HEAD` resolution fails.
     async fn commit_changes_with_git_client(
         context: &AssistContext,
+        base: AutoCommitBase<'_>,
     ) -> Result<SessionCommitOutcome, SessionError> {
-        let base_branch = context
-            .db
-            .sessions()
-            .get_session_base_branch(&context.id)
-            .await?
-            .ok_or_else(|| {
-                SessionError::Workflow("Missing session base branch for auto-commit".to_string())
-            })?;
+        let base_branch = match base {
+            AutoCommitBase::Session => context
+                .db
+                .sessions()
+                .get_session_base_branch(&context.id)
+                .await?
+                .ok_or_else(|| {
+                    SessionError::Workflow(
+                        "Missing session base branch for auto-commit".to_string(),
+                    )
+                })?,
+            AutoCommitBase::TaskWorktree(commit) => commit.base_commit.to_string(),
+        };
         let auto_commit_agent = Self::load_auto_commit_agent_setting(
             &context.db,
             &context.id,
@@ -956,7 +1007,14 @@ impl SessionTaskService {
             Self::load_auto_commit_reasoning_level(&context.db, &context.id).await;
         let auto_commit_speed_mode =
             Self::load_auto_commit_speed_mode(&context.db, &context.id).await;
-        let commit_mode = Self::session_commit_mode(&context.db, &context.id, &base_branch).await?;
+        let commit_mode = match base {
+            AutoCommitBase::Session => {
+                Self::session_commit_mode(&context.db, &context.id, &base_branch).await?
+            }
+            AutoCommitBase::TaskWorktree(_) => SessionCommitMode::Evolving {
+                base_branch: &base_branch,
+            },
+        };
 
         Self::commit_session_changes(
             (

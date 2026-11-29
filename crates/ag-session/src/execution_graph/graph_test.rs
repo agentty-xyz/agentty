@@ -72,7 +72,7 @@ fn graphs_reject_empty_and_conflicting_identities() {
                     worktree_id: "writer".into(),
                 });
             },
-            GraphContractError::UnsupportedEnv,
+            GraphContractError::ReadOnlyTaskWorktree("first".into()),
         ),
         (
             |graph| {
@@ -286,20 +286,21 @@ fn graphs_reject_children_outside_a_two_level_hierarchy_in_one_env() {
 }
 
 #[test]
-fn task_worktree_rejection_yields_to_errors_found_before_it() {
-    // Arrange: `UnsupportedEnv` is checked per node after the first pass
-    // over every node and after that node's parent, so those errors win.
+fn invalid_worktree_id_rejection_yields_to_errors_found_before_it() {
+    // Arrange: an identifier that could escape the worktree base is checked
+    // per node after the first pass over every node and after that node's
+    // parent, so those errors win.
     type Mutation = fn(&mut ExecutionGraph);
     fn task_worktree(graph: &mut ExecutionGraph, index: usize) {
         graph.nodes[index].env_id = EnvId::TaskWorktree(TaskWorktreeId {
             session_id: graph.session_id.clone(),
-            worktree_id: "writer".into(),
+            worktree_id: "../..".into(),
         });
     }
     let cases: &[(Mutation, GraphContractError)] = &[
         (
             |graph| task_worktree(graph, 0),
-            GraphContractError::UnsupportedEnv,
+            GraphContractError::InvalidWorktreeId("first".into()),
         ),
         (
             |graph| {
@@ -340,7 +341,7 @@ fn task_worktree_rejection_yields_to_errors_found_before_it() {
                 task_worktree(graph, 1);
                 graph.nodes[1].dependencies[0].node_id = "missing".into();
             },
-            GraphContractError::UnsupportedEnv,
+            GraphContractError::InvalidWorktreeId("second".into()),
         ),
     ];
 

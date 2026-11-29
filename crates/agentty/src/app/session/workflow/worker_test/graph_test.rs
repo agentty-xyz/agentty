@@ -6,13 +6,14 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
-    AgentError, HostCacheSharing, MockAgentChannel, PermissionMode, ProviderCallBudget,
+    AgentError, CommandScope, HostCacheSharing, MockAgentChannel, MockSessionCommandClient,
+    PermissionMode, ProviderCallBudget, SessionCommandOutput, TurnNotice,
 };
 use ag_git::{DiffStats, GitError, MockGitClient};
 use ag_protocol::QuestionItem;
 use ag_session::{
-    ExecutionGraph, GraphPostProcessing, GraphWorkspaceAccess, SESSION_DOCUMENT_NOTE_MAX_BYTES,
-    SessionDocumentAuthor, TaskAttemptStatus,
+    EnvId, ExecutionGraph, GraphPostProcessing, GraphWorkspaceAccess,
+    SESSION_DOCUMENT_NOTE_MAX_BYTES, SessionDocumentAuthor, TaskAttemptStatus, TaskWorktreeId,
 };
 use ag_store::{MockGraphRepository, SessionMessageRow};
 use ag_worker::{
@@ -664,6 +665,151 @@ async fn a_graph_node_stopped_after_its_response_is_saved_adds_no_notes() {
     assert!(result.is_err(), "{result:?}");
     assert!(receiver.await.expect("worker completion").is_err());
     assert_eq!(session_notes(&context).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_task_worktree_writer_commits_on_its_own_branch_beside_the_session() {
+    // Act & Assert
+    for has_base in [true, false] {
+        assert_task_worktree_commit(has_base).await;
+    }
+}
+
+/// Runs a writer in its task worktree, which records a base commit when
+/// `has_base`, and checks its commit there; without a base commit the node
+/// fails before committing.
+async fn assert_task_worktree_commit(has_base: bool) {
+    // Arrange: a chat question stays pending, as the session worker would
+    // keep it while the node runs beside it.
+    let mut context = graph_context("effects").await;
+    *context.status.lock().expect("status") = Status::Question;
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
+    context.app_event_tx = events_tx;
+    let worktree = TaskWorktreeId::for_node(&"sess".into(), "graph", "first");
+    let folder = std::path::PathBuf::from("/worktrees").join(worktree.directory_name());
+    let scopes = Arc::new(Mutex::new(Vec::new()));
+    let mut commands = MockSessionCommandClient::new();
+    let recorded = Arc::clone(&scopes);
+    commands.expect_run().returning(move |request| {
+        recorded.lock().expect("scopes").push(request.scope);
+
+        Box::pin(async {
+            Ok(SessionCommandOutput {
+                exit_code: Some(0),
+                output: String::new(),
+                sandbox: TurnNotice::SandboxAvailable,
+            })
+        })
+    });
+    context.session_commands = Arc::new(commands);
+    context.git_client = Arc::new(task_worktree_git(&worktree, &folder, usize::from(has_base)));
+    let mut graph = single_node_graph();
+    graph.nodes[0].definition.read_only = false;
+    graph.nodes[0].env_id = EnvId::TaskWorktree(worktree.clone());
+    graph.nodes[0].execution.workspace_access = GraphWorkspaceAccess::ExclusiveWrite;
+    graph.nodes[0].execution.post_processing = GraphPostProcessing::SessionWorkflow;
+    let (mut task, receiver) = graph_task_command(&context, "effects", graph).await;
+    task.request.location = GraphEnvLocation::Folder(folder);
+    if has_base {
+        let worktrees = context.db.task_worktrees();
+        worktrees
+            .fix_task_worktree_base(&worktree, "base-commit")
+            .await
+            .expect("base commit");
+        worktrees
+            .mark_task_worktree_ready(&worktree)
+            .await
+            .expect("ready");
+    }
+    let mut run_client = MockRunClient::new();
+    run_client.expect_submit().returning(|_| {
+        Ok(ag_contracts::OneShotSubmission {
+            response: ag_protocol::AgentResponse::plain("Add the API"),
+            usage: ag_contracts::TurnUsage::default(),
+        })
+    });
+
+    // Act
+    let result = SessionWorkerService::process_session_command(
+        &context,
+        &(Arc::new(run_client) as Arc<dyn ag_worker::RunClient>),
+        SessionCommand::RunGraphTask(Box::new(task)),
+    )
+    .await
+    .expect("selected");
+
+    // Assert
+    assert_eq!(context.current_status(), Status::Question);
+    let response = receiver.await.expect("worker completion");
+    if !has_base {
+        let error = result.expect_err("no base commit").to_string();
+        assert!(error.contains("has no base commit"));
+        assert!(response.is_err());
+        assert!(scopes.lock().expect("scopes").is_empty());
+
+        return;
+    }
+    assert!(result.is_ok());
+    assert!(response.is_ok());
+    // The commit hook ran in the node's own runtime sandbox.
+    assert_eq!(
+        *scopes.lock().expect("scopes"),
+        [CommandScope::Session {
+            host_caches: HostCacheSharing::Shared,
+            session_id: "task-aaaaaaaa-0000-0000-0000-000000000001".into(),
+        }]
+    );
+    // The commit notice names the node and its branch.
+    let expected = format!(
+        "[Commit] committed node `first` on `{}` with hash `abc1234`",
+        worktree.branch()
+    );
+    let notices = std::iter::from_fn(|| events_rx.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::SessionWorkflowNoticeUpdated { notice, .. } => Some(notice),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(notices.contains(&expected), "commit notice");
+}
+
+/// Git of task worktree `worktree` at `folder`: on its own branch, with
+/// changes that `commits` evolving commits against `base-commit` record
+/// after running the commit hooks; nothing is pushed.
+fn task_worktree_git(
+    worktree: &TaskWorktreeId,
+    folder: &std::path::Path,
+    commits: usize,
+) -> MockGitClient {
+    let mut git = MockGitClient::new();
+    let branch = worktree.branch();
+    git.expect_detect_git_info()
+        .returning(move |_| Box::pin(std::future::ready(Some(branch.clone()))));
+    git.expect_main_checkout_working_tree()
+        .returning(|_| Box::pin(async { Ok(None) }));
+    let in_worktree = folder.to_path_buf();
+    git.expect_is_worktree_clean()
+        .withf(move |path| *path == in_worktree)
+        .returning(|_| Box::pin(async { Ok(false) }));
+    git.expect_diff()
+        .withf(|_, base| base == "base-commit")
+        .returning(|_, _| Box::pin(async { Ok("diff --git a/api.rs b/api.rs".into()) }));
+    git.expect_has_commits_since()
+        .withf(|_, base| base == "base-commit")
+        .returning(|_, _| Box::pin(async { Ok(false) }));
+    let in_worktree = folder.to_path_buf();
+    git.expect_commit_all_preserving_single_commit()
+        .withf(move |path, base, _, _, _| *path == in_worktree && base == "base-commit")
+        .times(commits)
+        .returning(|path, _, _, _, hooks| {
+            Box::pin(async move { hooks.run_pre_commit(path).await.map(|_| ()) })
+        });
+    git.expect_head_short_hash()
+        .returning(|_| Box::pin(async { Ok("abc1234".into()) }));
+    git.expect_check_pre_commit_hook_ready()
+        .returning(|_| Box::pin(async { Ok(()) }));
+
+    git
 }
 
 #[tokio::test]

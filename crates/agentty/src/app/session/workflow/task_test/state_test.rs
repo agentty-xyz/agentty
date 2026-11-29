@@ -12,7 +12,8 @@ use ag_worker::MockRunClient;
 use tokio::sync::mpsc;
 
 use super::super::{
-    RunAgentAssistTaskInput, SessionTaskService, SessionTranscriptMessageAppend, StatusTransition,
+    AutoCommitBase, RunAgentAssistTaskInput, SessionTaskService, SessionTranscriptMessageAppend,
+    StatusTransition,
 };
 use super::support::{StaticClock, insert_review_session, one_shot_submission};
 use crate::app::AppEvent;
@@ -144,7 +145,7 @@ async fn test_handle_auto_commit_updates_session_title() {
     };
 
     // Act
-    SessionTaskService::handle_auto_commit(context).await;
+    SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
     let sessions = database
         .sessions()
         .load_sessions()

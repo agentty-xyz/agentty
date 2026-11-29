@@ -682,9 +682,8 @@ nodes that change files run at the same time across all sessions: `Auto`, the de
 allows half your cores, at least two and at most eight, or choose `1`, `2`, `4`, or `8`;
 it also sizes their [build job caps](@/docs/agents/backends.md#build-job-caps). Lowering
 it lets running nodes finish and starts no new one until fewer run than the limit.
-`Free Disk Floor`, 20 GiB by default, is reserved for when graph nodes get worktrees of
-their own: none does yet, so the setting has no effect so far. It will then be the free
-space a new node worktree needs, or twice the largest existing one when that is more.
+`Free Disk Floor`, 20 GiB by default, is not enforced yet. It will be the free space a
+new standalone node worktree needs, or twice the largest existing one when that is more.
 **Project settings** include model, reasoning, speed, and style defaults, commit
 trailers, launch configurations, and automatic review addressing. Defaults affect new
 sessions; use slash commands to change an existing one. `Share Host Caches` is not a
@@ -749,6 +748,27 @@ once; one that waits for a slot shows a reason such as
 `Waiting for build capacity (2 of 2 writers running)` in the inspector and starts when a
 slot frees. Their build and test commands run with
 [capped parallel jobs](@/docs/agents/backends.md#build-job-caps).
+
+When your request asks for separate branches or separate pull requests, the proposal can
+make a node standalone: it and its children then work in a worktree of their own beside
+the session's, so standalone nodes run at the same time as each other and as your chat.
+Each is created when its node starts, which the chat reports, such as
+`[Worktree] Created wt/1a2b3c4d-5e6f7a8b for node api from main (2 of 10 worktrees in use)`;
+it starts from the branch of the work its node depends on, or from your base branch. The
+node commits there, on its own branch, which is never pushed and does not reach the
+session's branch; the chat names the node and branch of each such commit. A session
+keeps at most 10 worktrees until it is deleted or canceled; the inspector header shows
+the use, such as `Worktrees 2/10`, and a node that would need another shows
+`Waiting for a worktree (10 of 10 in use)`.
+
+These worktrees have limits for now:
+
+- A standalone node's work stays on its own unpushed branch: Agentty has no way yet to
+  merge or publish it.
+- Deleting or canceling the session removes its worktrees and their branches, and with
+  them that work.
+- A worktree whose node failed, was canceled, or was withdrawn keeps its place until the
+  session ends, so a session can sit at 10 of 10.
 
 Reply in chat to act on a pending proposal. The session model decides what your reply
 means:

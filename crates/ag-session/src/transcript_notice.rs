@@ -78,6 +78,8 @@ pub enum TranscriptNotice {
     StartError,
     /// Completed-turn metadata persistence failure.
     TurnMetadataError,
+    /// A graph node's standalone worktree was created.
+    Worktree,
 }
 
 impl TranscriptNotice {
@@ -117,6 +119,7 @@ impl TranscriptNotice {
             Self::SessionNotesWarning => "[Session Notes Warning]",
             Self::StartError => "[Start Error]",
             Self::TurnMetadataError => "[Turn Metadata Error]",
+            Self::Worktree => "[Worktree]",
         }
     }
 

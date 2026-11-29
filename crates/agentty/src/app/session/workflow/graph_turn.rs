@@ -2,6 +2,7 @@
 //! beside it.
 
 use std::fmt::Write as _;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
@@ -9,17 +10,17 @@ use ag_contracts::{
     TurnContinuation, TurnRequest,
 };
 use ag_session::{
-    GraphExecutionRef, GraphPostProcessing, GraphWorkspaceAccess, SessionDocumentAuthor,
-    TranscriptNotice, node_question_notice,
+    EnvId, GraphExecutionRef, GraphPostProcessing, GraphWorkspaceAccess, SessionDocumentAuthor,
+    TaskWorktreeId, TranscriptNotice, node_question_notice,
 };
-use ag_worker::{GraphRunRequest, RunClient};
+use ag_worker::{GraphEnvLocation, GraphRunRequest, RunClient};
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::base_branch::BaseBranchSnapshot;
 use super::post_turn::{PostTurnContext, TurnFinalizerContext};
-use super::task::SessionTaskService;
+use super::task::{SessionTaskService, TaskWorktreeCommit};
 use super::worker::{SessionWorkerContext, TurnMetadata};
 use super::{StatusTransition, isolation, post_turn, session_document, turn};
 use crate::app::service::SessionRunFactory;
@@ -47,19 +48,47 @@ pub(super) struct GraphTaskCommand {
 
 impl GraphTaskCommand {
     /// Whether this conversation runs beside the session worker instead of
-    /// on its serial mailbox.
+    /// on its serial mailbox: it reads, or it works in a task worktree.
     ///
     /// Read-only nodes make no host effects, so only their shared Env lease
-    /// orders them against writers and ordinary session work. Their node's
-    /// graph lease owns the session status, so a reader never hides a pending
-    /// chat question behind `InProgress`.
-    pub(super) fn is_reader(&self) -> bool {
+    /// orders them against writers and ordinary session work. A node in a
+    /// task worktree touches no session work at all, and its Env lease
+    /// orders it against the other nodes in that worktree. Their node's
+    /// graph lease owns the session status, so neither hides a pending chat
+    /// question behind `InProgress`.
+    pub(super) fn runs_beside_worker(&self) -> bool {
+        self.is_reader() || self.task_worktree().is_some()
+    }
+
+    /// Whether this conversation only reads its Env.
+    fn is_reader(&self) -> bool {
         self.request
             .dispatch
             .node
             .execution
             .workspace_access
             .is_read()
+    }
+
+    /// Whether this conversation may change the session worktree, whose
+    /// diff its edits then refresh.
+    fn edits_session_worktree(&self) -> bool {
+        self.request.permission_mode != PermissionMode::ReadOnly && self.task_worktree().is_none()
+    }
+
+    /// The task worktree this conversation works in, if any.
+    fn task_worktree(&self) -> Option<&TaskWorktreeId> {
+        match &self.request.dispatch.node.env_id {
+            EnvId::TaskWorktree(worktree) => Some(worktree),
+            EnvId::SessionWorktree(_) => None,
+        }
+    }
+
+    /// The folder the claim located this conversation in.
+    fn folder(&self) -> &Path {
+        let GraphEnvLocation::Folder(folder) = &self.request.location;
+
+        folder
     }
 }
 
@@ -119,6 +148,11 @@ pub(super) async fn run(
         .lock()
         .map_err(|_| SessionError::Workflow("cancel token lock poisoned".into()))? =
         task.cancellation.as_ref().clone();
+    // Work in a task worktree changes neither the session's status nor its
+    // diff.
+    if task.task_worktree().is_some() {
+        return attempt(context, run_client, task).await;
+    }
     if task.is_reader() {
         let result = attempt(context, run_client, task).await;
         // Provider read-only modes are not a sandbox, so still surface any
@@ -243,7 +277,7 @@ async fn execute(
         BaseBranchSnapshot::capture(&base_branch_scope, dispatch.node.agent.kind()).await?;
     let (result, _) = tokio::join!(
         client.submit(prepared, event_tx, task.cancellation.as_ref().clone()),
-        turn::relay_turn_events(context, permission_mode, relayed_rx, relay_tx),
+        turn::relay_turn_events(context, task.edits_session_worktree(), relayed_rx, relay_tx),
     );
     if let Ok(result) = &result {
         ag_worker::record_turn_usage(&result.usage);
@@ -296,7 +330,7 @@ async fn execute(
         apply_effects(
             context,
             run_client,
-            task,
+            (task, attempt_id),
             &effects_prompt,
             &result.assistant_message,
         )
@@ -345,10 +379,13 @@ fn mirror_node_questions(
 /// Runs host effects with only the graph node's explicit input and
 /// response: `prompt` is the node's prompt without the session document,
 /// so commit messages and review requests never quote other nodes' notes.
+///
+/// A node in a task worktree commits there, as one evolving commit against
+/// the worktree's base commit, and never publishes.
 async fn apply_effects(
     context: &SessionWorkerContext,
     run_client: Arc<dyn RunClient>,
-    task: &GraphTaskCommand,
+    (task, attempt_id): (&GraphTaskCommand, &str),
     prompt: &TurnPrompt,
     response: &ag_protocol::AgentResponse,
 ) -> Result<(), SessionError> {
@@ -373,21 +410,71 @@ async fn apply_effects(
     transcript.append_message(SessionMessageKind::UserPrompt, &prompt.agent_text());
     transcript.append_message(SessionMessageKind::AssistantAnswer, &response.answer);
     post.transcript = Arc::new(Mutex::new(transcript));
+    let base_commit = match task.task_worktree() {
+        Some(worktree) => {
+            // The node's commit hooks run in its own runtime's sandbox, since
+            // nodes in other worktrees of the session commit meanwhile.
+            let runtime_id = ag_worker::SessionRunClient::isolated_runtime_id(attempt_id)
+                .map_err(turn::session_error_from_agent_error)?;
+            post.commit_hooks = context.runtime_commit_hooks(runtime_id);
+            post.folder = task.folder().to_path_buf();
+
+            Some((
+                task_worktree_base_commit(context, worktree).await?,
+                worktree.branch(),
+            ))
+        }
+        None => None,
+    };
+    let (published_upstream_ref, policy) = match &base_commit {
+        Some((base_commit, branch)) => (
+            None,
+            post_turn::TurnEffectPolicy::TaskWorktree(TaskWorktreeCommit {
+                base_commit,
+                branch,
+                node_id: &dispatch.node.id,
+            }),
+        ),
+        None => (
+            context.load_published_upstream_ref().await,
+            post_turn::TurnEffectPolicy::Task,
+        ),
+    };
     post_turn::apply_successful_turn_effects(
         &post,
         TurnMetadata {
-            published_upstream_ref: context.load_published_upstream_ref().await,
+            published_upstream_ref,
             generated_turn: None,
             review_comment_thread_ids: Vec::new(),
             session_agent: dispatch.node.agent,
         },
         &[],
         Status::Review,
-        post_turn::TurnEffectPolicy::Task,
+        policy,
     )
     .await?;
 
     Ok(())
+}
+
+/// Loads the commit task worktree `worktree` started from, which its
+/// creation recorded before marking it ready.
+async fn task_worktree_base_commit(
+    context: &SessionWorkerContext,
+    worktree: &TaskWorktreeId,
+) -> Result<String, SessionError> {
+    context
+        .db
+        .task_worktrees()
+        .load_task_worktree(worktree)
+        .await?
+        .and_then(|row| row.base_commit)
+        .ok_or_else(|| {
+            SessionError::Workflow(format!(
+                "Task worktree `{}` has no base commit to commit against",
+                worktree.branch()
+            ))
+        })
 }
 
 /// Publishes the `notes` of a graph node's completed turn as `author` and
@@ -471,13 +558,26 @@ async fn prepare(
 ) -> Result<(TurnRequest, TurnPrompt), SessionError> {
     let request = &task.request;
     drop(context.branch_operation_lock.lock().await);
-    let env = isolation::validate_session_worktree(
-        context.fs_client.as_ref(),
-        context.git_client.as_ref(),
-        &context.folder,
-        &context.session_id,
-    )
-    .await?;
+    let env = match task.task_worktree() {
+        Some(worktree) => {
+            isolation::validate_task_worktree(
+                context.fs_client.as_ref(),
+                context.git_client.as_ref(),
+                task.folder(),
+                worktree,
+            )
+            .await?
+        }
+        None => {
+            isolation::validate_session_worktree(
+                context.fs_client.as_ref(),
+                context.git_client.as_ref(),
+                &context.folder,
+                &context.session_id,
+            )
+            .await?
+        }
+    };
     let node = &request.dispatch.node;
     let history = context
         .db

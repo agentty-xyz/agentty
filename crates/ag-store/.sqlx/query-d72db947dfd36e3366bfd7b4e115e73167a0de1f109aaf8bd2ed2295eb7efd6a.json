@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT session_id AS \"session_id!: String\",\n       id AS \"id!: String\",\n       graph_id,\n       node_id,\n       base_ref,\n       base_commit,\n       state AS \"state: TaskWorktreeState\",\n       created_at,\n       updated_at\nFROM task_worktree\nWHERE session_id = ?\nORDER BY created_at, id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "id!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "graph_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "graph_id"
+          }
+        }
+      },
+      {
+        "name": "node_id",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "name": "base_ref",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "base_ref"
+          }
+        }
+      },
+      {
+        "name": "base_commit",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "base_commit"
+          }
+        }
+      },
+      {
+        "name": "state: TaskWorktreeState",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d72db947dfd36e3366bfd7b4e115e73167a0de1f109aaf8bd2ed2295eb7efd6a"
+}

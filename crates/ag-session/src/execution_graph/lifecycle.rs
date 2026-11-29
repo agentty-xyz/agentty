@@ -281,6 +281,21 @@ pub enum GraphBlockedReason {
         /// Writers holding a slot at that moment.
         running: usize,
     },
+    /// A child waits for its standalone parent to create their task
+    /// worktree.
+    AwaitingParentWorktree,
+    /// The node's task worktree is recorded for another node, or another
+    /// worktree of the session shares its names; the message names both,
+    /// and the node waits until that record goes.
+    WorktreeConflict(String),
+    /// A standalone node waits for its session to keep fewer task
+    /// worktrees; only removing one frees a place.
+    WorktreeLimit {
+        /// Most task worktrees one session may keep.
+        limit: usize,
+        /// Task worktrees the session keeps, in any state.
+        used: usize,
+    },
     /// The node's Env waits for free disk space on its volume.
     DiskSpace {
         /// Bytes available when the node was last refused.

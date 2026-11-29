@@ -1,0 +1,329 @@
+//! Task worktree reservation inside durable graph claims: one creator per
+//! worktree, children after it is ready, and the per-session limit.
+
+use std::error::Error;
+use std::num::NonZeroU64;
+use std::sync::Arc;
+
+use ag_protocol::{ProtocolRequestProfile, TurnPrompt};
+use ag_session::{
+    AgentDefinition, AgentKind, AgentModel, AgentSelection, ContinueGraphNodeRequest, EnvId,
+    ExecutionGraph, ExecutionGraphStatus, GraphBlockedReason, GraphContext, GraphExecutionProfile,
+    GraphNode, GraphNodeContinuation, GraphOutput, GraphPostProcessing, GraphWorkspaceAccess,
+    TASK_WORKTREE_LIMIT, TaskWorktreeId,
+};
+use ag_store::{
+    Database, TaskWorktreeOwner, TaskWorktreeReservation, TaskWorktreeRow, TaskWorktreeState,
+};
+use ag_worker::{GraphAdmission, GraphAdmissionGate, GraphDispatch};
+
+use super::support::{populate, workspace};
+
+/// Gate that admits or refuses every claim.
+struct FixedGate(bool);
+
+impl GraphAdmissionGate for FixedGate {
+    fn admit(&self) -> bool {
+        self.0
+    }
+}
+
+#[tokio::test]
+async fn an_owner_reserves_its_worktree_with_its_claim_and_a_refusal_writes_nothing()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = database(&[standalone("api")]).await?;
+
+    // Act
+    let refused = claim(&database, "api", false).await?;
+    let after_refusal = database
+        .task_worktrees()
+        .list_task_worktrees("session")
+        .await?;
+    let admitted = claim(&database, "api", true).await?;
+
+    // Assert
+    assert!(matches!(refused, GraphAdmission::Blocked));
+    assert_eq!(after_refusal, Vec::<TaskWorktreeRow>::new());
+    assert!(matches!(admitted, GraphAdmission::Claimed(_)));
+    let rows = database
+        .task_worktrees()
+        .list_task_worktrees("session")
+        .await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, worktree("api"));
+    assert_eq!(rows[0].owner, Some(owner("api")));
+    assert_eq!(rows[0].base_ref.as_deref(), Some("main"));
+    assert_eq!(rows[0].base_commit, None);
+    assert_eq!(rows[0].state, TaskWorktreeState::Creating);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_child_waits_until_its_parents_worktree_is_ready() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let mut tests = standalone("tests");
+    tests.env_id = EnvId::TaskWorktree(worktree("api"));
+    tests.parent_id = Some("api".into());
+    let database = database(&[standalone("api"), tests]).await?;
+
+    // Act
+    let before_owner = claim(&database, "tests", true).await?;
+    let waiting = blocked(&database, "tests").await?;
+    let owner = claimed(claim(&database, "api", true).await?)?;
+    database
+        .graph_dispatch()
+        .fail(&owner.record, "stopped before the turn")
+        .await?;
+    let while_created = claim(&database, "tests", true).await?;
+    let worktrees = database.task_worktrees();
+    worktrees
+        .fix_task_worktree_base(&worktree("api"), "base-commit")
+        .await?;
+    worktrees.mark_task_worktree_ready(&worktree("api")).await?;
+    let once_ready = claim(&database, "tests", true).await?;
+
+    // Assert
+    assert!(matches!(before_owner, GraphAdmission::Blocked));
+    assert_eq!(waiting, [GraphBlockedReason::AwaitingParentWorktree]);
+    assert!(matches!(while_created, GraphAdmission::Blocked));
+    assert!(matches!(once_ready, GraphAdmission::Claimed(_)));
+    assert_eq!(worktrees.list_task_worktrees("session").await?.len(), 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_retry_reuses_its_worktree_until_removal_begins() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = database(&[standalone("api")]).await?;
+    let first = claimed(claim(&database, "api", true).await?)?;
+    database
+        .graph_dispatch()
+        .fail(&first.record, "creation failed")
+        .await?;
+    retry(&database, &first).await?;
+
+    // Act
+    let retried = claimed(claim(&database, "api", true).await?)?;
+    database
+        .graph_dispatch()
+        .fail(&retried.record, "creation failed again")
+        .await?;
+    retry(&database, &retried).await?;
+    database
+        .task_worktrees()
+        .begin_task_worktree_removal(&worktree("api"))
+        .await?;
+    let while_removed = claim(&database, "api", true).await?;
+    let waiting = blocked(&database, "api").await?;
+
+    // Assert
+    assert_ne!(retried.record.execution, first.record.execution);
+    assert!(matches!(while_removed, GraphAdmission::Blocked));
+    assert_eq!(waiting, [GraphBlockedReason::EnvironmentBusy]);
+    assert_eq!(
+        database
+            .task_worktrees()
+            .list_task_worktrees("session")
+            .await?
+            .len(),
+        1
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_waits_at_the_session_limit_until_a_worktree_goes() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = database(&[standalone("api")]).await?;
+    let kept = (0..TASK_WORKTREE_LIMIT)
+        .map(|index| TaskWorktreeId {
+            session_id: "session".into(),
+            worktree_id: format!("{index:02}-kept"),
+        })
+        .collect::<Vec<_>>();
+    for id in &kept {
+        let reservation = database
+            .task_worktrees()
+            .reserve_task_worktree(id, &owner("earlier"), "main")
+            .await?;
+        assert_eq!(reservation, TaskWorktreeReservation::Reserved);
+    }
+
+    // Act
+    let at_limit = claim(&database, "api", true).await?;
+    let progress = database.graphs().progress("graph").await?.ok_or("graph")?;
+    database
+        .task_worktrees()
+        .delete_task_worktree(&kept[0])
+        .await?;
+    let freed = claim(&database, "api", true).await?;
+
+    // Assert
+    assert!(matches!(at_limit, GraphAdmission::Blocked));
+    assert_eq!(
+        progress.nodes[0].blocked,
+        [GraphBlockedReason::WorktreeLimit {
+            limit: TASK_WORKTREE_LIMIT,
+            used: TASK_WORKTREE_LIMIT,
+        }]
+    );
+    assert_eq!(progress.status, ExecutionGraphStatus::Blocked);
+    assert!(matches!(freed, GraphAdmission::Claimed(_)));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claim_refuses_a_worktree_another_node_owns() -> Result<(), Box<dyn Error>> {
+    // Arrange: a graph started through the session API can name any
+    // worktree, including one another graph's node reserved.
+    let database = database(&[standalone("api")]).await?;
+    let taken = TaskWorktreeOwner {
+        graph_id: "other-graph".into(),
+        node_id: "ui".into(),
+    };
+    database
+        .task_worktrees()
+        .reserve_task_worktree(&worktree("api"), &taken, "main")
+        .await?;
+
+    // Act
+    let refused = claim(&database, "api", true).await?;
+    let progress = database.graphs().progress("graph").await?.ok_or("graph")?;
+
+    // Assert: the node waits with the conflict, which progress shows.
+    assert!(matches!(refused, GraphAdmission::Blocked));
+    assert_eq!(
+        progress.nodes[0].blocked,
+        [GraphBlockedReason::WorktreeConflict(
+            "Graph node `api` of graph `graph` works in a standalone worktree that already \
+             belongs to node `ui` of graph `other-graph`"
+                .into()
+        )]
+    );
+    assert_eq!(progress.status, ExecutionGraphStatus::Blocked);
+
+    Ok(())
+}
+
+/// Opens a database whose `session` runs the one-revision graph `graph` of
+/// `nodes`.
+async fn database(nodes: &[GraphNode]) -> Result<Database, Box<dyn Error>> {
+    let database = Database::in_memory().await?;
+    populate(&database).await?;
+    let graph = ExecutionGraph {
+        id: "graph".into(),
+        nodes: nodes.to_vec(),
+        revision: NonZeroU64::MIN,
+        session_id: "session".into(),
+    };
+    database.graphs().save_graph(&graph, None).await?;
+
+    Ok(database)
+}
+
+async fn claim(
+    database: &Database,
+    node_id: &str,
+    admits: bool,
+) -> Result<GraphAdmission, ag_contracts::OneShotError> {
+    database
+        .graph_dispatch()
+        .claim_gated(
+            "graph",
+            NonZeroU64::MIN,
+            node_id,
+            &uuid::Uuid::new_v4().to_string(),
+            &workspace(),
+            Arc::new(FixedGate(admits)),
+        )
+        .await
+}
+
+fn claimed(admission: GraphAdmission) -> Result<GraphDispatch, Box<dyn Error>> {
+    match admission {
+        GraphAdmission::Claimed(dispatch) => Ok(*dispatch),
+        _ => Err("expected a claim".into()),
+    }
+}
+
+/// Records an explicit retry of `dispatch`'s execution.
+async fn retry(database: &Database, dispatch: &GraphDispatch) -> Result<(), Box<dyn Error>> {
+    database
+        .graphs()
+        .continue_node(&ContinueGraphNodeRequest {
+            action_id: uuid::Uuid::new_v4().to_string(),
+            execution: dispatch.record.execution.clone(),
+            graph_id: "graph".into(),
+            kind: GraphNodeContinuation::Retry,
+            node_id: dispatch.node.id.clone(),
+            revision: NonZeroU64::MIN,
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// Returns why node `node_id` of `graph` is pending.
+async fn blocked(
+    database: &Database,
+    node_id: &str,
+) -> Result<Vec<GraphBlockedReason>, Box<dyn Error>> {
+    let progress = database.graphs().progress("graph").await?.ok_or("graph")?;
+
+    Ok(progress
+        .nodes
+        .into_iter()
+        .find(|node| node.node_id == node_id)
+        .ok_or("node")?
+        .blocked)
+}
+
+fn worktree(node_id: &str) -> TaskWorktreeId {
+    TaskWorktreeId::for_node(&"session".into(), "graph", node_id)
+}
+
+fn owner(node_id: &str) -> TaskWorktreeOwner {
+    TaskWorktreeOwner {
+        graph_id: "graph".into(),
+        node_id: node_id.into(),
+    }
+}
+
+/// A top-level writer task conversation in its own task worktree.
+fn standalone(id: &str) -> GraphNode {
+    GraphNode {
+        agent: AgentSelection::new(AgentKind::Codex, AgentModel::Gpt61Sol),
+        definition: AgentDefinition {
+            description: "Implement".into(),
+            id: "implementer".into(),
+            name: "Implementer".into(),
+            prompt: "Change the code".into(),
+            read_only: false,
+        },
+        dependencies: Vec::new(),
+        env_id: EnvId::TaskWorktree(worktree(id)),
+        execution: GraphExecutionProfile {
+            context: GraphContext::TaskConversation {
+                task_id: format!("task-{id}"),
+            },
+            post_processing: GraphPostProcessing::SessionWorkflow,
+            response_profile: ProtocolRequestProfile::SessionTurn,
+            shared_budget_id: Some("budget".into()),
+            workspace_access: GraphWorkspaceAccess::ExclusiveWrite,
+        },
+        id: id.into(),
+        inputs: Vec::new(),
+        objective: format!("Implement {id}"),
+        outputs: vec![GraphOutput {
+            name: "response".into(),
+            schema: ProtocolRequestProfile::SessionTurn,
+        }],
+        parent_id: None,
+        request: TurnPrompt::from_agent_data(id.into()),
+    }
+}

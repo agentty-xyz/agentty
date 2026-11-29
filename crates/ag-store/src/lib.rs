@@ -71,7 +71,8 @@ pub use task_agent_turn::{TaskAgentHistoryRow, TaskAgentTurnMetadata, TaskAgentT
 #[cfg(any(test, feature = "test-utils"))]
 pub use task_worktree::MockTaskWorktreeRepository;
 pub use task_worktree::{
-    TaskWorktreeRepository, TaskWorktreeReservation, TaskWorktreeRow, TaskWorktreeState,
+    TaskWorktreeOwner, TaskWorktreeRepository, TaskWorktreeReservation, TaskWorktreeRow,
+    TaskWorktreeState,
 };
 pub use timestamp::TimestampSource;
 pub use usage::{SessionUsageContextRow, SessionUsageRow, UsageRepository};

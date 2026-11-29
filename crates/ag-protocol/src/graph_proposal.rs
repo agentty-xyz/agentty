@@ -50,6 +50,19 @@ pub struct GraphProposalNode {
     pub agent_id: String,
     /// All prerequisites required before this node may run.
     pub dependencies: Vec<GraphProposalDependency>,
+    /// Workspace a top-level node asks for; absent or null means the shared
+    /// session workspace. A child always works in its parent's workspace,
+    /// so the host ignores this on a child. Omitted from JSON when absent,
+    /// so proposals of shared nodes keep their bytes.
+    #[schemars(
+        description = "Workspace of a top-level node: null or \"shared\" for the session's shared \
+                       workspace, or \"standalone\" for a separate worktree whose work stays on \
+                       its own branch, only for work the request asks to keep on separate \
+                       branches or in separate pull requests. A child always works in its \
+                       parent's workspace."
+    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<GraphProposalEnvironment>,
     /// Declarative requirements, subject to host support and permissions.
     pub execution: GraphProposalExecution,
     /// Logical identifier unique within this proposal, not a runtime ID.
@@ -90,6 +103,17 @@ pub struct GraphProposalExecution {
     pub response_profile: ProtocolRequestProfile,
     /// Requested Env access, intersected with host and agent restrictions.
     pub workspace_access: GraphProposalWorkspaceAccess,
+}
+
+/// Workspace a proposed top-level node asks to work in, without naming it:
+/// the host derives the worktree, its branch, and its directory.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphProposalEnvironment {
+    /// The session's shared worktree.
+    Shared,
+    /// A separate worktree of the session, on its own branch.
+    Standalone,
 }
 
 /// Context lifetime requested without a host-owned task identity.

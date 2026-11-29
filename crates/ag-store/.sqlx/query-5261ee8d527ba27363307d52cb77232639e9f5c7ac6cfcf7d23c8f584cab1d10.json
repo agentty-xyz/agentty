@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE task_worktree\nSET base_commit = ?, updated_at = ?\nWHERE session_id = ? AND id = ? AND state = 'creating' AND base_commit IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "5261ee8d527ba27363307d52cb77232639e9f5c7ac6cfcf7d23c8f584cab1d10"
+}

@@ -47,7 +47,7 @@ pub use discovery::{
     AgentAvailabilityProbe, AgentCliInfo, AgentCliVersion, ChatGptSignInOutcome,
     ChatGptSignInUrlHandler, StaticAgentAvailabilityProbe,
 };
-pub use env::{EnvId, ResolvedEnv, TASK_WORKTREE_LIMIT, TaskWorktreeId};
+pub use env::{EnvId, ResolvedEnv, TASK_WORKTREE_LIMIT, TaskWorktreeBase, TaskWorktreeId};
 pub use error::SessionError;
 pub use execution_graph::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, ExecutionGraph, ExecutionGraphProgress,
