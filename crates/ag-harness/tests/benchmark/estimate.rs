@@ -31,7 +31,7 @@ const SIZES: [usize; 3] = [2_000, 8_000, 32_000];
 const BASH_ENFORCEMENT: Enforcement = Enforcement::None;
 const PROMPT: &str = "Reply with the JSON object {\"answer\":\"ok\"} and nothing else.";
 const PROSE: &str = concat!(
-    include_str!("../../README.md"),
+    include_str!("../../docs/guide.md"),
     include_str!("../../../../docs/site/content/docs/architecture/ag-harness-design.md"),
 );
 const CODE: &str = include_str!("../../src/context.rs");
