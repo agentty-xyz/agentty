@@ -22,7 +22,8 @@ use tokio::task::{JoinHandle, LocalSet};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{INVALID_ANSWER, Settings, event_line, serve};
+use super::{Settings, event_line, serve};
+use crate::serve::client_request::{INVALID_ANSWER, INVALID_TOOL_RESULT};
 use crate::serve::protocol::{
     INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NOT_INITIALIZED, PARSE_ERROR,
     PROTOCOL_VERSION, SERVER_ERROR,
@@ -1367,6 +1368,371 @@ async fn an_unanswered_write_times_out_and_the_session_runs_again() {
             assert_eq!(
                 next_completed["params"]["event"]["kind"]["error"],
                 Value::Null
+            );
+            assert!(
+                !rest.iter().any(|message| message.get("error").is_some()),
+                "a late answer is dropped without a reply: {rest:?}"
+            );
+            assert!(served.is_ok());
+        })
+        .await;
+}
+
+/// Starts a provider that answers prompts containing `Search` with a
+/// `search_docs` call, and every request carrying that call's result with
+/// `done`.
+async fn searching_provider() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_string_contains("call-search"))
+        .respond_with(answer("done"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_string_contains("Search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call-search",
+                        "type": "function",
+                        "function": {
+                            "name": "search_docs",
+                            "arguments": json!({"query": "limits"}).to_string()
+                        }
+                    }]
+                }
+            }]
+        })))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+
+    server
+}
+
+/// The client tool `name`, taking a `query` string.
+fn client_tool(name: &str) -> Value {
+    json!({
+        "name": name,
+        "description": "Searches the docs.",
+        "parameters": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"]
+        }
+    })
+}
+
+fn is_tool_call(message: &Value) -> bool {
+    message["method"] == "tool/call"
+}
+
+/// Returns the bodies of every request `provider` received.
+async fn provider_bodies(provider: &MockServer) -> Vec<String> {
+    provider
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_client_tool_call_follows_its_event_and_the_answer_is_its_result() {
+    LocalSet::new()
+        .run_until(async {
+            // Arrange
+            let provider = searching_provider().await;
+            let mut client = Client::start(environment(&provider.uri(), &[]));
+            let output = json!({"type": "json", "schema": message_schema()});
+            client
+                .call(
+                    1,
+                    "session/create",
+                    json!({
+                        "session": "s",
+                        "model": local_model(),
+                        "output": output,
+                        "tools": [client_tool("search_docs")]
+                    }),
+                )
+                .await;
+
+            // Act
+            client
+                .send(&request(
+                    2,
+                    "run/start",
+                    json!({"session": "s", "input": "Search the docs"}),
+                ))
+                .await;
+            let mut messages = Vec::new();
+            while !messages.last().is_some_and(is_tool_call) {
+                messages.push(client.read().await.expect("server should ask"));
+            }
+            let asked = messages.last().cloned().expect("tool call request");
+            client
+                .send(&json!({
+                    "jsonrpc": "2.0",
+                    "id": asked["id"],
+                    "result": {"content": "max_wall_time_ms bounds a run"}
+                }))
+                .await;
+            let run = messages[0]["result"]["run"].clone();
+            let completed = client.completed(&run).await;
+            let (_, served) = client.finish().await;
+
+            // Assert
+            assert_eq!(asked["id"], json!("tool-0"));
+            assert_eq!(asked["params"]["session"], json!("s"));
+            assert_eq!(
+                asked["params"]["call"],
+                json!({
+                    "arguments": {"query": "limits"},
+                    "call_id": "call-search",
+                    "run": run,
+                    "tool": "search_docs"
+                })
+            );
+            let event = &messages[messages.len() - 2]["params"]["event"]["kind"];
+            assert_eq!(event["type"], json!("tool_call_requested"));
+            assert_eq!(event["call_id"], json!("call-search"));
+            assert_eq!(completed["params"]["event"]["kind"]["error"], Value::Null);
+            let bodies = provider_bodies(&provider).await;
+            assert!(
+                bodies[0].contains("Searches the docs."),
+                "the model is offered the client tool"
+            );
+            assert!(
+                bodies
+                    .iter()
+                    .any(|body| body.contains("max_wall_time_ms bounds a run")),
+                "the model receives the client's result"
+            );
+            assert!(served.is_ok());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn invalid_and_error_tool_answers_reject_the_call() {
+    LocalSet::new()
+        .run_until(async {
+            // Arrange
+            let provider = searching_provider().await;
+            let mut client = Client::start(environment(&provider.uri(), &[]));
+            let output = json!({"type": "json", "schema": message_schema()});
+            for (id, session) in [(1, "s"), (2, "t")] {
+                client
+                    .call(
+                        id,
+                        "session/create",
+                        json!({
+                            "session": session,
+                            "model": local_model(),
+                            "output": output,
+                            "tools": [client_tool("search_docs")]
+                        }),
+                    )
+                    .await;
+            }
+
+            // Act
+            let invalid_run = client
+                .call(
+                    3,
+                    "run/start",
+                    json!({"session": "s", "input": "Search the docs"}),
+                )
+                .await["result"]["run"]
+                .clone();
+            let asked = client.wait(is_tool_call).await;
+            client
+                .send(&json!({"jsonrpc": "2.0", "id": asked["id"], "result": {"text": "x"}}))
+                .await;
+            let invalid = client
+                .wait(|message| message["error"]["code"] == INVALID_PARAMS)
+                .await;
+            let invalid_completed = client.completed(&invalid_run).await;
+            let error_run = client
+                .call(
+                    4,
+                    "run/start",
+                    json!({"session": "t", "input": "Search the docs"}),
+                )
+                .await["result"]["run"]
+                .clone();
+            let asked_again = client.wait(is_tool_call).await;
+            client
+                .send(&json!({
+                    "jsonrpc": "2.0",
+                    "id": asked_again["id"],
+                    "error": {"code": 1, "message": "the index is offline"}
+                }))
+                .await;
+            let error_completed = client.completed(&error_run).await;
+            let (_, served) = client.finish().await;
+
+            // Assert
+            assert_eq!(invalid["id"], Value::Null);
+            assert!(
+                invalid["error"]["message"]
+                    .as_str()
+                    .is_some_and(|message| message
+                        .starts_with("invalid answer to server request \"tool-0\": ")),
+                "{invalid}"
+            );
+            for completed in [&invalid_completed, &error_completed] {
+                assert_eq!(completed["params"]["event"]["kind"]["error"], Value::Null);
+            }
+            let bodies = provider_bodies(&provider).await;
+            for feedback in [INVALID_TOOL_RESULT, "the index is offline"] {
+                assert!(
+                    bodies.iter().any(|body| body.contains(feedback)),
+                    "the model receives the rejection `{feedback}`"
+                );
+            }
+            assert!(served.is_ok());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn run_tools_replace_the_sessions_and_unusable_tools_are_config_errors() {
+    LocalSet::new()
+        .run_until(async {
+            // Arrange
+            let provider = searching_provider().await;
+            let repository = tempfile::tempdir().expect("temporary repository should exist");
+            let tools = (
+                crate::repository_or_default(repository.path().to_path_buf(), None)
+                    .expect("repository should open"),
+                ToolSet::empty().with_read(),
+                READ_TIMEOUT,
+            );
+            let mut client =
+                Client::start_with(environment(&provider.uri(), &[]), settings(Some(tools)));
+            let output = json!({"type": "json", "schema": message_schema()});
+            let create = |id, session: &str, tools: Value| {
+                request(
+                    id,
+                    "session/create",
+                    json!({"session": session, "model": local_model(), "output": output, "tools": tools}),
+                )
+            };
+            let created = create(1, "s", json!([client_tool("lookup")]));
+            client.send(&created).await;
+            client.wait(|reply| reply["id"] == 1).await;
+
+            // Act
+            let unusable = [
+                create(2, "a", json!([client_tool("search docs")])),
+                create(3, "b", json!([client_tool("read")])),
+                create(4, "c", json!([client_tool("lookup"), client_tool("lookup")])),
+                request(
+                    5,
+                    "run/start",
+                    json!({"session": "s", "input": "Hi", "tools": [{
+                        "name": "lookup", "description": "", "parameters": {"type": "array"}
+                    }]}),
+                ),
+                request(
+                    7,
+                    "session/resume",
+                    json!({
+                        "session": "missing",
+                        "model": local_model(),
+                        "tools": [client_tool("bash")]
+                    }),
+                ),
+            ];
+            let mut errors = Vec::new();
+            for message in &unusable {
+                let id = message["id"].clone();
+                client.send(message).await;
+                errors.push(client.wait(|reply| reply["id"] == id).await);
+            }
+            let replaced = client
+                .call(
+                    6,
+                    "run/start",
+                    json!({"session": "s", "input": "Search the docs", "tools": [client_tool("search_docs")]}),
+                )
+                .await;
+            let asked = client.wait(is_tool_call).await;
+            client
+                .send(&json!({"jsonrpc": "2.0", "id": asked["id"], "result": {"content": "found"}}))
+                .await;
+            let replaced_completed = client.completed(&replaced["result"]["run"]).await;
+            let (_, served) = client.finish().await;
+
+            // Assert
+            for error in &errors {
+                assert_eq!(error_kind(error), &json!("config"), "{error}");
+            }
+            assert_eq!(
+                replaced_completed["params"]["event"]["kind"]["error"],
+                Value::Null
+            );
+            let bodies = provider_bodies(&provider).await;
+            let offered = &bodies[0];
+            assert!(offered.contains("\"search_docs\""), "the run's tool is offered");
+            assert!(offered.contains("\"read\""), "the server's tool stays offered");
+            assert!(!offered.contains("\"lookup\""), "the session's tool is replaced");
+            assert!(served.is_ok());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_run_stops_waiting_for_its_tool_call() {
+    LocalSet::new()
+        .run_until(async {
+            // Arrange
+            let provider = searching_provider().await;
+            let mut client = Client::start(environment(&provider.uri(), &[]));
+            let output = json!({"type": "json", "schema": message_schema()});
+            client
+                .call(
+                    1,
+                    "session/create",
+                    json!({
+                        "session": "s",
+                        "model": local_model(),
+                        "output": output,
+                        "tools": [client_tool("search_docs")]
+                    }),
+                )
+                .await;
+            let started = client
+                .call(
+                    2,
+                    "run/start",
+                    json!({"session": "s", "input": "Search the docs"}),
+                )
+                .await;
+            let run = started["result"]["run"].clone();
+            let asked = client.wait(is_tool_call).await;
+
+            // Act
+            client.call(3, "run/cancel", json!({"run": run})).await;
+            let cancelled = client.completed(&run).await;
+            client
+                .send(&json!({"jsonrpc": "2.0", "id": asked["id"], "result": {"content": "late"}}))
+                .await;
+            let (rest, served) = client.finish().await;
+
+            // Assert
+            assert_eq!(
+                cancelled["params"]["event"]["kind"]["error"]["kind"],
+                json!("cancelled")
             );
             assert!(
                 !rest.iter().any(|message| message.get("error").is_some()),

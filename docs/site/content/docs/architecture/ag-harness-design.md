@@ -513,13 +513,16 @@ methods and wire types may change in any release.
   and invalid parameters use the standard codes without stopping the server; harness
   failures use `-32000` with the `ErrorKind` name and retry flag as `data`. Client
   notifications are executed but never answered.
-- Tools are offered only when the server is started with a repository: `read`, plus
-  `write` when writes are allowed. Approvals are server-to-client requests. The server's
-  `ApprovalHandler` hands each call to the task forwarding its run's events, which reads
-  events first, so the `approval/decide` request always follows the run's
-  `ApprovalRequested` event. The client's answer, matched by request `id`, resolves the
-  waiting run; a late answer is dropped, and the harness's approval timeout fails a run
-  whose answer never arrives.
+- The server offers built-in tools only when started with a repository: `read`, plus
+  `write` when writes are allowed. Clients may declare their own tools per session or
+  run; each becomes a `ToolHandler` after the built-ins in the run's `ToolSet`.
+- Approvals and client tool calls are server-to-client requests. The server's
+  `ApprovalHandler` and client tool handlers hand each call to the task forwarding its
+  run's events, which reads events first, so the `approval/decide` request always
+  follows the run's `ApprovalRequested` event, and the `tool/call` request its
+  `ToolCallRequested` event. The client's answer, matched by request `id`, resolves the
+  waiting run; a late answer is dropped. The harness's approval timeout fails a run
+  whose approval never arrives, while a tool call waits until its run ends.
 - `shutdown` and the end of input cancel runs in flight and wait for their `Completed`
   events before exiting.
 

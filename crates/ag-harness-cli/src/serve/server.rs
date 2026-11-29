@@ -15,8 +15,8 @@ use ag_harness::model::ReasoningEffort;
 use ag_harness::provider::ModelProvider;
 use ag_harness::store::{MemoryStore, SessionInfo};
 use ag_harness::{
-    CancelToken, Decision, ErrorKind, EventStream, Harness, HarnessBuilder, HarnessError,
-    Repository, RunHandle, RunRequest, Session, SessionError, ToolSet,
+    CancelToken, ErrorKind, EventStream, Harness, HarnessBuilder, HarnessError, Repository,
+    RunHandle, RunRequest, Session, SessionError, ToolSet,
 };
 use futures_core::Stream;
 use serde::Serialize;
@@ -26,19 +26,15 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWrite, AsyncWriteExt as
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::approval::Approvals;
+use super::client_request::ClientRequests;
 use super::protocol::{
-    Answer, Call, Empty, Envelope, ErrorData, ErrorObject, ErrorResponse, Features, INVALID_PARAMS,
-    Initialized, MethodResult, ModelChoice, NOT_INITIALIZED, Notification, PARSE_ERROR,
-    PROTOCOL_VERSION, RequestId, Response, RunStartParams, RunStarted, SERVER_ERROR,
+    Answer, Call, ClientTool, Empty, Envelope, ErrorData, ErrorObject, ErrorResponse, Features,
+    INVALID_PARAMS, Initialized, MethodResult, ModelChoice, NOT_INITIALIZED, Notification,
+    PARSE_ERROR, PROTOCOL_VERSION, RequestId, Response, RunStartParams, RunStarted, SERVER_ERROR,
     SessionCreateParams, SessionOpened, SessionResumeParams, SessionTranscriptParams, SessionUsage,
     StoreChoice, Transcript, line,
 };
 use crate::{connect_model, login, select_cataloged, select_direct, stored_model_identity_parts};
-
-/// Feedback for a call whose client answered with something other than a
-/// decision.
-const INVALID_ANSWER: &str = "the client's answer was not a valid decision";
 
 /// Event lines runs may queue before the next one waits for the server to
 /// write them.
@@ -51,8 +47,9 @@ const EVENT_LINE_BUFFER: usize = 64;
 /// Requests are answered in order, and a run's identifier is answered
 /// before its first event. Client notifications are executed but never
 /// answered. Runs execute concurrently; their events, and the
-/// `approval/decide` requests that follow their `approval_requested`
-/// events, are written between responses, one whole line at a time.
+/// `approval/decide` and `tool/call` requests that follow their
+/// `approval_requested` and `tool_call_requested` events, are written
+/// between responses, one whole line at a time.
 ///
 /// # Errors
 /// Returns a failure to read `input` or to write to `output`.
@@ -68,7 +65,6 @@ where
 {
     let (event_sender, event_lines) = mpsc::channel(EVENT_LINE_BUFFER);
     let mut server = Server {
-        approvals: Approvals::default(),
         environment,
         event_lines,
         event_sender,
@@ -76,6 +72,7 @@ where
         initialized: false,
         memory: MemoryStore::new(),
         output,
+        requests: ClientRequests::default(),
         runs: HashMap::new(),
         sessions: HashMap::new(),
         settings,
@@ -99,8 +96,8 @@ pub(crate) struct Settings {
     /// Time the client has to answer each `approval/decide` request.
     pub(crate) approval_timeout: Duration,
     pub(crate) reasoning_effort: ReasoningEffort,
-    /// Repository the built-in tools work in and the tools every run
-    /// offers; without it, runs offer no tools.
+    /// Repository the built-in tools work in and the built-in tools every
+    /// run offers; without it, runs offer only the client's tools.
     pub(crate) tools: Option<(Repository, ToolSet)>,
 }
 
@@ -134,10 +131,8 @@ fn event_line(session: String, event: RunEvent) -> String {
 
 /// State of one `serve` process.
 struct Server<Environment, Output> {
-    /// Approval handler of every session, which asks this server's client.
-    approvals: Approvals,
     environment: Environment,
-    /// Serialized events and approval requests of every run, written in
+    /// Serialized events and server requests of every run, written in
     /// arrival order.
     event_lines: mpsc::Receiver<String>,
     /// Sender cloned into each run.
@@ -151,6 +146,9 @@ struct Server<Environment, Output> {
     /// Store of every session opened with [`StoreChoice::Memory`].
     memory: MemoryStore,
     output: Output,
+    /// Approval handler and client tools of every session, which ask this
+    /// server's client.
+    requests: ClientRequests,
     runs: HashMap<RunId, RunTask>,
     sessions: HashMap<String, Session>,
     settings: Settings,
@@ -206,7 +204,7 @@ where
             }
         };
         if let Some(answer) = Answer::parse(&message) {
-            return self.decide(answer).await.map(ControlFlow::Continue);
+            return self.settle(answer).await.map(ControlFlow::Continue);
         }
         let envelope = match Envelope::parse(message) {
             Ok(envelope) => envelope,
@@ -239,30 +237,21 @@ where
     }
 
     /// Hands the client's `answer` to the run waiting for it. An answer
-    /// whose `result` is not a decision denies the call, so the run does
-    /// not wait out its timeout, and is reported with an error naming the
-    /// server request; the error has no `id`, since it answers no client
-    /// request.
-    async fn decide(&mut self, answer: Answer) -> io::Result<()> {
-        match answer.decision {
-            Ok(decision) => {
-                self.approvals.answer(&answer.id, decision);
+    /// whose `result` does not fit its request denies or rejects the call,
+    /// so the run does not wait for it, and is reported with an error
+    /// naming the server request; the error has no `id`, since it answers
+    /// no client request.
+    async fn settle(&mut self, answer: Answer) -> io::Result<()> {
+        let id = answer.id.clone();
+        let Err(reason) = self.requests.answer(answer) else {
+            return Ok(());
+        };
+        let error = ErrorObject::new(
+            INVALID_PARAMS,
+            format!("invalid answer to server request {id}: {reason}"),
+        );
 
-                Ok(())
-            }
-            Err(reason) => {
-                let denied = Decision::Deny {
-                    feedback: INVALID_ANSWER.to_string(),
-                };
-                self.approvals.answer(&answer.id, denied);
-                let error = ErrorObject::new(
-                    INVALID_PARAMS,
-                    format!("invalid answer to server request {}: {reason}", answer.id),
-                );
-
-                self.write(&ErrorResponse::new(None, error)).await
-            }
-        }
+        self.write(&ErrorResponse::new(None, error)).await
     }
 
     /// Answers request `id` with `reply`; a client notification, which has
@@ -329,7 +318,7 @@ where
             .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
         self.ensure_closed(&id)?;
         let output = params.output.into_mode().map_err(ServeError::config)?;
-        let harness = self.harness(&params.model, params.store)?;
+        let harness = self.harness(&params.model, params.store, params.tools)?;
         let mut builder = harness.session(id.clone(), output);
         if let Some(system_prompt) = params.system_prompt {
             builder = builder.system_prompt(system_prompt);
@@ -345,7 +334,7 @@ where
             Some(model) => model,
             None => Self::stored_model(&params.session, &params.store).await?,
         };
-        let harness = self.harness(&model, params.store)?;
+        let harness = self.harness(&model, params.store, params.tools)?;
         let session = harness.resume(&params.session).await?;
 
         Ok(self.open(params.session, session))
@@ -381,6 +370,9 @@ where
         if let Some(output) = params.output {
             request = request.output(output.into_mode().map_err(ServeError::config)?);
         }
+        if let Some(tools) = params.tools {
+            request = request.tools(self.tool_set(tools)?);
+        }
         let (events, handle) = session.run(request).into_parts();
 
         Ok(PendingRun {
@@ -414,16 +406,22 @@ where
         Ok(MethodResult::Transcript(Transcript { turns }))
     }
 
-    /// Builds the harness of one session: `model` stored in `store`, with
-    /// the server's tools, or none, and every call that changes state
-    /// approved by the client.
-    fn harness(&mut self, model: &ModelChoice, store: StoreChoice) -> Result<Harness, ServeError> {
+    /// Builds the harness of one session: `model` stored in `store`,
+    /// offering the server's tools and the client's `tools`, with every
+    /// call that changes state approved by the client.
+    fn harness(
+        &mut self,
+        model: &ModelChoice,
+        store: StoreChoice,
+        tools: Vec<ClientTool>,
+    ) -> Result<Harness, ServeError> {
         let mut builder = Harness::builder()
             .model_reasoning_effort(self.settings.reasoning_effort)
-            .approval(Arc::new(self.approvals.clone()))
-            .approval_timeout(self.settings.approval_timeout);
-        if let Some((repository, tools)) = &self.settings.tools {
-            builder = builder.repository(repository.clone()).tools(tools.clone());
+            .approval(Arc::new(self.requests.clone()))
+            .approval_timeout(self.settings.approval_timeout)
+            .tools(self.tool_set(tools)?);
+        if let Some((repository, _)) = &self.settings.tools {
+            builder = builder.repository(repository.clone());
         }
         let builder = match store {
             StoreChoice::Memory => builder.store(Arc::new(self.memory.clone())),
@@ -431,6 +429,21 @@ where
         };
 
         Ok(self.select_model(builder, model)?.build()?)
+    }
+
+    /// Returns the server's tools followed by the client's `tools`, whose
+    /// calls ask the client to run them.
+    fn tool_set(&self, tools: Vec<ClientTool>) -> Result<ToolSet, ServeError> {
+        let mut builder = match &self.settings.tools {
+            Some((_, builtins)) => builtins.to_builder(),
+            None => ToolSet::builder(),
+        };
+        for tool in tools {
+            let definition = tool.into_definition().map_err(ServeError::config)?;
+            builder = builder.handler(Arc::new(self.requests.tool(definition)));
+        }
+
+        builder.build().map_err(ServeError::config)
     }
 
     /// Selects `model` from the environment's catalog, or else as a
@@ -517,14 +530,14 @@ where
         let cancel = handle.cancel_token();
         let sender = self.event_sender.clone();
         // The run is polled only once its task starts, so it cannot ask
-        // before its approvals are routed here.
-        let mut asks = self.approvals.open(id.clone());
-        let approvals = self.approvals.clone();
+        // before its requests are routed here.
+        let mut asks = self.requests.open(id.clone());
+        let requests = self.requests.clone();
         let run = id.clone();
         // The run's task holds `sender` until its stream ends, so `stop`
         // drains every event. Events are read first: the run emits its
-        // `approval_requested` event before it asks, so the event is
-        // always written before the request.
+        // `approval_requested` or `tool_call_requested` event before it
+        // asks, so the event is always written before the request.
         let forward = async move {
             loop {
                 let line = tokio::select! {
@@ -536,12 +549,12 @@ where
                         }
                     }
                     Some(ask) = asks.recv() => {
-                        line(&approvals.request(session.clone(), ask)).unwrap_or_default()
+                        line(&requests.request(session.clone(), ask)).unwrap_or_default()
                     }
                 };
                 let _ = sender.send(line).await;
             }
-            approvals.close(&run);
+            requests.close(&run);
         };
         let task = tokio::spawn(async move {
             let (_outcome, ()) = tokio::join!(handle.outcome(), forward);
