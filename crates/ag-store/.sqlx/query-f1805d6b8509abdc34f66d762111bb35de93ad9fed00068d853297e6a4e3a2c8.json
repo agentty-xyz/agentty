@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE task_worktree\nSET state = ?, updated_at = ?\nWHERE session_id = ? AND id = ? AND state = 'removing'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "f1805d6b8509abdc34f66d762111bb35de93ad9fed00068d853297e6a4e3a2c8"
+}

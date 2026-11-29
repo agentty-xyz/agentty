@@ -754,3 +754,444 @@ fn first_node_choice_selects_the_first_listed_row_even_after_a_child() {
     // Assert
     assert_eq!((first, without_graph, without_progress), (1, 0, 0));
 }
+
+#[tokio::test]
+async fn d_reports_in_chat_why_a_parked_owners_worktree_stays() {
+    // Arrange: `first` failed in its own worktree, which `second` starts
+    // from; the project is a throwaway repository.
+    let (mut app, directory) = new_test_app().await;
+    let (repository, worktree, graph) = seed_parked_owner(&mut app, directory.path()).await;
+    let db = app.services.db().clone();
+    let mut view = inspector(&app).await;
+    let offered = view.kept_worktree.clone();
+    let transcript = session_transcript(&app);
+
+    // Act: each discard returns at once; the chat hears how it ended.
+    let mut admitted = vec![app.apply_graph_view_action(&view, discard(true)).await];
+    app.services.wait_for_cleanup_tasks(None).await;
+    let needed = replay(&transcript);
+    withdraw_second(&db, &graph).await;
+    app.load_graph_view(&mut view).await.expect("reload");
+    branch_with_work(&repository, &worktree);
+    // A retry of `first` works in the worktree while it runs, and then
+    // leaves the owner parked on another execution than the one seen before.
+    let before_retry = db
+        .graphs()
+        .progress("graph")
+        .await
+        .expect("progress")
+        .expect("graph");
+    let retried = retry_first(&db, &graph).await;
+    admitted.push(
+        app.discard_api_task_worktree(discard_request(&worktree, "first", &graph))
+            .await
+            .map_err(|error| error.to_string()),
+    );
+    app.services.wait_for_cleanup_tasks(None).await;
+    let busy = replay(&transcript);
+    db.graph_dispatch()
+        .fail(&retried.record, "stopped again")
+        .await
+        .expect("failed");
+    let stale = crate::app::SessionManager::discard_check(
+        &app.services,
+        &before_retry,
+        &discard_request(&worktree, "first", &graph),
+    )
+    .await
+    .expect("still its owner");
+    crate::app::SessionManager::spawn_task_worktree_discard(
+        &app.services,
+        "sess".into(),
+        (discard_request(&worktree, "first", &graph), stale),
+        Some(std::sync::Arc::clone(&transcript)),
+    );
+    app.services.wait_for_cleanup_tasks(None).await;
+    let moved_on = replay(&transcript);
+
+    // Assert
+    assert_eq!(
+        offered,
+        Some(crate::presentation::execution_graph::KeptWorktree {
+            holds_commits: false,
+            holds_uncommitted: false,
+            id: worktree.clone(),
+            session_ended: false,
+        })
+    );
+    assert!(
+        admitted.iter().all(Result::is_ok),
+        "every discard was admitted"
+    );
+    assert!(
+        needed.contains("need it: second; withdraw them or cancel the graph first"),
+        "needed"
+    );
+    assert!(busy.contains("it is in use"), "busy");
+    assert!(moved_on.contains("node first ran again"), "moved on");
+}
+
+#[tokio::test]
+async fn d_discards_a_parked_owners_worktree_once_its_work_is_confirmed() {
+    // Arrange: nothing needs `first`'s worktree, whose branch holds work.
+    let (mut app, directory) = new_test_app().await;
+    let (repository, worktree, graph) = seed_parked_owner(&mut app, directory.path()).await;
+    let db = app.services.db().clone();
+    withdraw_second(&db, &graph).await;
+    branch_with_work(&repository, &worktree);
+    let view = inspector(&app).await;
+    let transcript = session_transcript(&app);
+
+    // Act
+    let mut admitted = Vec::new();
+    for confirmed in [false, true] {
+        admitted.push(app.apply_graph_view_action(&view, discard(confirmed)).await);
+        app.services.wait_for_cleanup_tasks(None).await;
+    }
+    let decided = replay(&transcript);
+    // Without the session's handles there is no chat to report to.
+    record_ready(&db, &worktree).await;
+    let sessions = std::mem::replace(
+        &mut app.sessions,
+        crate::test_support::session_manager_with_handles(
+            Vec::new(),
+            std::collections::HashMap::new(),
+        )
+        .into(),
+    );
+    admitted.push(app.apply_graph_view_action(&view, discard(true)).await);
+    app.services.wait_for_cleanup_tasks(None).await;
+    let removed_without_chat = db
+        .task_worktrees()
+        .load_task_worktree(&worktree)
+        .await
+        .expect("read")
+        .is_none();
+    app.sessions = sessions;
+    admitted.push(app.apply_graph_view_action(&view, discard(true)).await);
+    app.services.wait_for_cleanup_tasks(None).await;
+    let gone = replay(&transcript);
+    let foreign = app
+        .discard_api_task_worktree(discard_request(&worktree, "second", &graph))
+        .await;
+
+    // Assert
+    assert_eq!(
+        view.kept_worktree
+            .map(|kept| (kept.holds_commits, kept.holds_uncommitted)),
+        Some((true, false))
+    );
+    assert!(
+        admitted.iter().all(Result::is_ok),
+        "every discard was admitted"
+    );
+    assert!(
+        decided.contains("press d again and type discard"),
+        "unconfirmed"
+    );
+    assert!(
+        decided.contains("of node first (0 of 10 worktrees in use)"),
+        "discarded"
+    );
+    assert!(removed_without_chat, "discarded without a chat");
+    assert!(gone.contains("is already gone"), "gone");
+    assert!(
+        foreign
+            .expect_err("not its owner")
+            .to_string()
+            .contains("Graph changed"),
+        "not its owner"
+    );
+}
+
+fn discard(confirmed: bool) -> GraphViewAction {
+    GraphViewAction::DiscardWorktree { confirmed }
+}
+
+/// The inspector of `sess`, loaded.
+async fn inspector(app: &crate::app::App) -> crate::presentation::execution_graph::GraphView {
+    let mut view = crate::presentation::execution_graph::GraphView::new(
+        crate::presentation::app_mode::ConfirmationViewMode {
+            scroll_offset: None,
+            session_id: "sess".into(),
+        },
+    );
+    app.load_graph_view(&mut view).await.expect("load");
+
+    view
+}
+
+fn session_transcript(
+    app: &crate::app::App,
+) -> std::sync::Arc<std::sync::Mutex<crate::domain::session_message::SessionTranscript>> {
+    std::sync::Arc::clone(
+        &app.sessions
+            .session_handles_or_err("sess")
+            .expect("handles")
+            .transcript,
+    )
+}
+
+fn replay(
+    transcript: &std::sync::Mutex<crate::domain::session_message::SessionTranscript>,
+) -> String {
+    transcript
+        .lock()
+        .expect("transcript")
+        .replay_text()
+        .unwrap_or_default()
+}
+
+/// Seeds `sess` in a throwaway repository under `directory` with the graph
+/// `graph` whose standalone `first` failed in its ready worktree, which
+/// standalone `second` starts from. Returns the repository, that worktree,
+/// and the graph.
+async fn seed_parked_owner(
+    app: &mut crate::app::App,
+    directory: &std::path::Path,
+) -> (
+    std::path::PathBuf,
+    ag_session::TaskWorktreeId,
+    ag_session::ExecutionGraph,
+) {
+    let repository = directory.join("repository");
+    crate::test_support::setup_test_git_repo(&repository);
+    crate::app::execution_graph::tests::seed_session_in(
+        &mut app.sessions,
+        app.services.db(),
+        repository.to_str().expect("UTF-8 path"),
+    )
+    .await;
+    let worktree = ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "first");
+    let mut graph = crate::app::execution_graph::tests::graph();
+    for node in &mut graph.nodes {
+        node.env_id = ag_session::EnvId::TaskWorktree(ag_session::TaskWorktreeId::for_node(
+            &"sess".into(),
+            "graph",
+            &node.id,
+        ));
+        node.definition.read_only = false;
+        node.execution.workspace_access = ag_session::GraphWorkspaceAccess::ExclusiveWrite;
+        node.execution.post_processing = ag_session::GraphPostProcessing::SessionWorkflow;
+    }
+    graph.nodes[1].inputs.clear();
+    graph.nodes[1].dependencies[0].gate = ag_session::GraphCompletionGate::ExecutionSucceeded;
+    let db = app.services.db().clone();
+    db.graphs().save_graph(&graph, None).await.expect("graph");
+    let first = crate::app::execution_graph::tests::claimed_dispatch(
+        db.graph_dispatch()
+            .claim(
+                "graph",
+                graph.revision,
+                "first",
+                "first-run",
+                &ag_worker::GraphEnvLocation::Folder(directory.join("first")),
+            )
+            .await
+            .expect("claim"),
+    );
+    db.task_worktrees()
+        .fix_task_worktree_base(&worktree, "base-commit")
+        .await
+        .expect("base");
+    db.task_worktrees()
+        .mark_task_worktree_ready(&worktree)
+        .await
+        .expect("ready");
+    db.graph_dispatch()
+        .fail(&first.record, "stopped")
+        .await
+        .expect("failed");
+
+    (repository, worktree, graph)
+}
+
+/// Records `worktree` of node `first` again as ready at `base-commit`.
+async fn record_ready(
+    db: &crate::infra::db::AppRepositories,
+    worktree: &ag_session::TaskWorktreeId,
+) {
+    let records = db.task_worktrees();
+    records
+        .reserve_task_worktree(
+            worktree,
+            &crate::infra::db::TaskWorktreeOwner {
+                graph_id: "graph".into(),
+                node_id: "first".into(),
+            },
+            "main",
+        )
+        .await
+        .expect("kept again");
+    records
+        .fix_task_worktree_base(worktree, "base-commit")
+        .await
+        .expect("base");
+    records
+        .mark_task_worktree_ready(worktree)
+        .await
+        .expect("ready");
+}
+
+/// The inspector's confirmed request to discard `worktree` as node
+/// `node_id`'s of `graph`.
+fn discard_request(
+    worktree: &ag_session::TaskWorktreeId,
+    node_id: &str,
+    graph: &ag_session::ExecutionGraph,
+) -> crate::app::command_gateway::DiscardTaskWorktreeRequest {
+    crate::app::command_gateway::DiscardTaskWorktreeRequest {
+        confirmed: true,
+        graph: ag_session::GraphControlRequest {
+            graph_id: graph.id.clone(),
+            revision: graph.revision,
+        },
+        node_id: node_id.into(),
+        worktree: worktree.clone(),
+    }
+}
+
+/// Records a retry of `first`, the failed node of `graph`, and claims it.
+async fn retry_first(
+    db: &crate::infra::db::AppRepositories,
+    graph: &ag_session::ExecutionGraph,
+) -> ag_worker::GraphDispatch {
+    let progress = db
+        .graphs()
+        .progress(&graph.id)
+        .await
+        .expect("progress")
+        .expect("graph");
+    db.graphs()
+        .continue_node(&ag_session::ContinueGraphNodeRequest {
+            action_id: uuid::Uuid::new_v4().to_string(),
+            execution: progress.nodes[0].executions[0].clone(),
+            graph_id: graph.id.clone(),
+            kind: GraphNodeContinuation::Retry,
+            node_id: "first".into(),
+            revision: graph.revision,
+        })
+        .await
+        .expect("retry");
+
+    crate::app::execution_graph::tests::claimed_dispatch(
+        db.graph_dispatch()
+            .claim(
+                &graph.id,
+                graph.revision,
+                "first",
+                &uuid::Uuid::new_v4().to_string(),
+                &ag_worker::GraphEnvLocation::Folder("first".into()),
+            )
+            .await
+            .expect("claim"),
+    )
+}
+
+/// Withdraws `second`, the unstarted node of `graph`.
+async fn withdraw_second(
+    db: &crate::infra::db::AppRepositories,
+    graph: &ag_session::ExecutionGraph,
+) {
+    db.graphs()
+        .withdraw_node(&ag_session::WithdrawGraphNodeRequest {
+            action_id: "withdraw-second".into(),
+            actor: "user".into(),
+            graph: ag_session::GraphControlRequest {
+                graph_id: "graph".into(),
+                revision: graph.revision,
+            },
+            node_id: "second".into(),
+        })
+        .await
+        .expect("withdrawn");
+}
+
+/// Creates the branch of `worktree` at the head of `repository`, which is
+/// not the worktree's recorded base commit, so it holds work.
+fn branch_with_work(repository: &std::path::Path, worktree: &ag_session::TaskWorktreeId) {
+    let status = std::process::Command::new("git")
+        .args(["branch", &worktree.branch()])
+        .current_dir(repository)
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git exited with {status}");
+}
+
+#[tokio::test]
+async fn confirmed_cancels_record_the_running_standalone_owners_they_stop() {
+    // Arrange: `first`, a standalone owner, runs; a proposal-only view has
+    // no graph to cancel.
+    let (app, _directory) = new_test_app().await;
+    let mut view = crate::presentation::execution_graph::tests::parked_owner_view(false);
+    view.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    let mut node_cancel = view.clone();
+    node_cancel.selected_node = 1;
+    node_cancel.editor = Some(crate::presentation::execution_graph::GraphEditor {
+        input: crate::domain::input::InputState::default(),
+        kind: crate::presentation::execution_graph::GraphEditKind::CancelNode,
+        needs_reconciliation: false,
+    });
+    let mut empty = view.clone();
+    empty.graphs.clear();
+    let kept = view.kept_worktree.clone().expect("kept").id;
+    let execution = view.progress.as_ref().expect("progress").nodes[0].executions[0].clone();
+
+    // Act: a node cancel of another node, then a graph cancel.
+    app.confirm_worktree_cancels(&empty);
+    app.confirm_worktree_cancels(&node_cancel);
+    let after_other_node = app
+        .services
+        .task_worktree_ledger
+        .confirms_cancel(&kept, &execution);
+    app.confirm_worktree_cancels(&view);
+    let after_graph = app
+        .services
+        .task_worktree_ledger
+        .confirms_cancel(&kept, &execution);
+
+    // Assert
+    assert!(
+        !after_other_node,
+        "another node's cancel confirms nothing here"
+    );
+    assert!(after_graph, "the graph cancel confirms the running owner");
+}
+
+#[tokio::test]
+async fn d_discards_a_kept_worktree_of_a_canceled_session_that_unstarted_nodes_named() {
+    // Arrange: the session was canceled while `second`, which starts from
+    // `first`'s worktree, never started; the branch holds work.
+    let (mut app, directory) = new_test_app().await;
+    let (repository, worktree, _graph) = seed_parked_owner(&mut app, directory.path()).await;
+    let db = app.services.db().clone();
+    branch_with_work(&repository, &worktree);
+    db.sessions()
+        .update_session_status_with_timing_at(
+            "sess",
+            &crate::domain::session::Status::Canceled.to_string(),
+            0,
+        )
+        .await
+        .expect("canceled");
+    let view = inspector(&app).await;
+    let transcript = session_transcript(&app);
+
+    // Act
+    let offered = view.can_discard_worktree();
+    let admitted = app.apply_graph_view_action(&view, discard(true)).await;
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert!(offered, "d is offered");
+    assert!(admitted.is_ok(), "admitted");
+    assert!(replay(&transcript).contains("Discarded"), "discarded");
+    assert!(
+        db.task_worktrees()
+            .load_task_worktree(&worktree)
+            .await
+            .expect("read")
+            .is_none(),
+        "its place is free"
+    );
+}

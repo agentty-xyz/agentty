@@ -32,6 +32,7 @@ mod steering;
 pub(super) mod task;
 mod task_turn;
 pub(super) mod task_worktree;
+pub(super) mod task_worktree_removal;
 pub(super) mod timeline;
 pub(super) mod turn;
 pub(super) mod worker;

@@ -409,6 +409,77 @@ fn proposal_input_marks_standalone_nodes_without_naming_their_worktree() {
     assert!(!input.to_string().contains("secret"));
 }
 
+#[test]
+fn unstarted_nodes_need_the_worktree_they_work_in_or_start_from() {
+    // Arrange: `tests` works in `api`'s worktree and `ui` starts from its
+    // branch; only nodes of graphs that can still run count.
+    let mut tests = depends(standalone("tests", "api"), "api");
+    tests.parent_id = Some("api".into());
+    let graph = graph_of(vec![
+        standalone("api", "api"),
+        depends(standalone("ui", "ui"), "api"),
+        tests,
+    ]);
+    let progress = |status| crate::ExecutionGraphProgress {
+        graph_id: graph.id.clone(),
+        nodes: ["api", "ui", "tests"]
+            .into_iter()
+            .map(|node_id| crate::GraphNodeProgress {
+                blocked: Vec::new(),
+                executions: if node_id == "api" {
+                    vec![crate::GraphExecutionRef::UtilityRun {
+                        run_id: "run".into(),
+                    }]
+                } else {
+                    Vec::new()
+                },
+                last_error: None,
+                node_id: node_id.into(),
+                questions: Vec::new(),
+                results: Vec::new(),
+                status: if node_id == "api" {
+                    crate::GraphNodeStatus::Succeeded
+                } else {
+                    crate::GraphNodeStatus::Pending
+                },
+            })
+            .collect(),
+        revision: graph.revision,
+        session_id: "session".into(),
+        status,
+    };
+
+    // Act
+    let live =
+        graph.worktree_dependents(&progress(crate::ExecutionGraphStatus::Blocked), &id("api"));
+    let canceled = graph.worktree_dependents(
+        &progress(crate::ExecutionGraphStatus::Cancelled),
+        &id("api"),
+    );
+    let completed = graph.worktree_dependents(
+        &progress(crate::ExecutionGraphStatus::Completed),
+        &id("api"),
+    );
+    let own = graph.worktree_dependents(&progress(crate::ExecutionGraphStatus::Blocked), &id("ui"));
+    // A child that asked questions, or whose retry is pending, still needs
+    // the worktree it ran in.
+    let mut waiting = progress(crate::ExecutionGraphStatus::Blocked);
+    waiting.nodes[1].status = crate::GraphNodeStatus::Succeeded;
+    waiting.nodes[2].status = crate::GraphNodeStatus::AwaitingAnswers;
+    waiting.nodes[2].executions = waiting.nodes[0].executions.clone();
+    let answering = graph.worktree_dependents(&waiting, &id("api"));
+    waiting.nodes[2].status = crate::GraphNodeStatus::Pending;
+    let retrying = graph.worktree_dependents(&waiting, &id("api"));
+
+    // Assert
+    assert_eq!(live, ["ui", "tests"]);
+    assert_eq!(canceled, Vec::<String>::new());
+    assert_eq!(completed, Vec::<String>::new());
+    assert_eq!(own, ["ui"]);
+    assert_eq!(answering, ["tests"]);
+    assert_eq!(retrying, ["tests"]);
+}
+
 fn id(worktree_id: &str) -> TaskWorktreeId {
     TaskWorktreeId {
         session_id: "session".into(),

@@ -908,7 +908,7 @@ impl SessionManager {
     /// # Errors
     /// Returns an error if the session project cannot be resolved or no git
     /// repository root can be found for the project path.
-    async fn load_session_repo_root(
+    pub(super) async fn load_session_repo_root(
         services: &AppServices,
         session_id: &str,
     ) -> Result<PathBuf, SessionError> {
@@ -3561,6 +3561,11 @@ impl SessionManager {
         session: &Session,
     ) -> Result<(), SessionError> {
         let session_id = session.id.as_str();
+        // Only this cancel may use the terminal's confirmation; one that does
+        // not proceed leaves none behind for a later cancel.
+        let confirmed = services
+            .task_worktree_ledger
+            .take_session_cancel(session_id);
         let branch_name = session_branch(&session.id);
         let folder = session.folder.clone();
         let handles = self.session_handles_or_err(session_id)?;
@@ -3584,7 +3589,7 @@ impl SessionManager {
                 services,
                 folder,
                 branch_name,
-                has_worktree,
+                (has_worktree, confirmed),
                 session_id.to_string(),
             );
         }
@@ -3605,7 +3610,7 @@ impl SessionManager {
         services: &AppServices,
         folder: PathBuf,
         branch_name: String,
-        has_worktree: bool,
+        (has_worktree, confirmed): (bool, bool),
         session_id: String,
     ) {
         let fs_client = services.fs_client();
@@ -3631,20 +3636,18 @@ impl SessionManager {
                     warn!(%session_id, %error, "failed to load canceled task history ownership");
                 }
             }
-            let task_worktrees = match Self::load_task_worktrees(
+            // Only the terminal's confirmed cancel, whose prompt names them,
+            // deletes task worktrees without looking at what they hold.
+            let task_worktrees = Self::load_task_worktrees(
                 cleanup_services.db(),
                 cleanup_services.base_path(),
                 &session_id,
             )
             .await
-            {
-                Ok(worktrees) => worktrees,
-                Err(error) => {
-                    warn!(%session_id, %error, "failed to load canceled task worktrees");
-
-                    Vec::new()
-                }
-            };
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|_| confirmed)
+            .collect::<Vec<_>>();
             if has_worktree || !task_worktrees.is_empty() {
                 let _worktree_cleanup_turn = worktree_cleanup_lane.lock().await;
                 // Resolve the repository while the session worktree still
@@ -3684,6 +3687,9 @@ impl SessionManager {
                 }
             }
 
+            if !confirmed {
+                Self::keep_unconfirmed_task_worktrees(&cleanup_services, &session_id).await;
+            }
             Self::cleanup_session_harness_directory(
                 Arc::clone(&fs_client),
                 cleanup_services.agentty_root(),

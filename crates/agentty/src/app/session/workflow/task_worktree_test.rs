@@ -17,7 +17,7 @@ use crate::app::{AppServices, SessionManager};
 use crate::infra::db::{AppRepositories, Database, TaskWorktreeOwner, TaskWorktreeState};
 
 /// Session whose worktrees the fixtures create.
-const SESSION: &str = "a1b2c3d4-session";
+pub(in crate::app::session::workflow) const SESSION: &str = "a1b2c3d4-session";
 
 #[tokio::test]
 async fn creation_starts_from_the_recorded_base_branch_and_reports_the_use() {
@@ -244,18 +244,30 @@ async fn a_backend_that_cannot_be_set_up_fails_the_creation() {
 
 /// A throwaway repository on `main`, a session worktree of [`SESSION`]
 /// beside where task worktrees go, and services using real Git.
-struct Fixture {
-    _directory: tempfile::TempDir,
-    base: PathBuf,
+pub(in crate::app::session::workflow) struct Fixture {
+    pub(in crate::app::session::workflow) base: PathBuf,
     /// Pool of the services' database, for fault triggers.
-    pool: sqlx::SqlitePool,
-    repository: PathBuf,
-    services: AppServices,
-    session_folder: PathBuf,
+    pub(in crate::app::session::workflow) pool: sqlx::SqlitePool,
+    pub(in crate::app::session::workflow) repository: PathBuf,
+    pub(in crate::app::session::workflow) services: AppServices,
+    pub(in crate::app::session::workflow) session_folder: PathBuf,
+    _directory: tempfile::TempDir,
+    /// Events the services sent, read by [`Fixture::notices`].
+    events: std::sync::Mutex<mpsc::UnboundedReceiver<crate::app::AppEvent>>,
 }
 
 impl Fixture {
-    async fn new(factory: Option<Arc<dyn SessionRunFactory>>) -> Self {
+    pub(in crate::app::session::workflow) async fn new(
+        factory: Option<Arc<dyn SessionRunFactory>>,
+    ) -> Self {
+        Self::with_fs_client(factory, Arc::new(crate::infra::fs::RealFsClient)).await
+    }
+
+    /// A fixture whose services reach the filesystem through `fs_client`.
+    pub(in crate::app::session::workflow) async fn with_fs_client(
+        factory: Option<Arc<dyn SessionRunFactory>>,
+        fs_client: Arc<dyn crate::infra::fs::FsClient>,
+    ) -> Self {
         let directory = tempfile::tempdir().expect("fixture directory");
         let repository = directory.path().join("repository");
         crate::test_support::setup_test_git_repo(&repository);
@@ -285,7 +297,7 @@ impl Fixture {
             .insert_session(SESSION, "gpt-6.1-sol", "main", "Review", project)
             .await
             .expect("session");
-        let (event_tx, _event_rx) = mpsc::unbounded_channel();
+        let (event_tx, events) = mpsc::unbounded_channel();
         let services = AppServices::new_with_agent_clis(
             base.clone(),
             Arc::new(crate::infra::clock::RealClock),
@@ -300,7 +312,7 @@ impl Fixture {
                 available_agent_kinds: AgentKind::ALL.to_vec(),
                 build_host: crate::test_support::test_build_host(),
                 clipboard_image_client_override: None,
-                fs_client: Arc::new(crate::infra::fs::RealFsClient),
+                fs_client,
                 git_client: Arc::new(ag_git::RealGitClient),
                 run_client_override: None,
                 agent_profile_catalog_client_override: None,
@@ -312,6 +324,7 @@ impl Fixture {
 
         Self {
             _directory: directory,
+            events: std::sync::Mutex::new(events),
             base,
             pool,
             repository,
@@ -321,7 +334,11 @@ impl Fixture {
     }
 
     /// Records the worktree of node `node_id`, to start from `base_ref`.
-    async fn reserve(&self, node_id: &str, base_ref: &str) -> TaskWorktreeId {
+    pub(in crate::app::session::workflow) async fn reserve(
+        &self,
+        node_id: &str,
+        base_ref: &str,
+    ) -> TaskWorktreeId {
         let id = worktree(node_id);
         self.services
             .db()
@@ -340,7 +357,7 @@ impl Fixture {
         id
     }
 
-    async fn prepare(
+    pub(in crate::app::session::workflow) async fn prepare(
         &self,
         id: &TaskWorktreeId,
         node_id: &str,
@@ -354,7 +371,10 @@ impl Fixture {
         .await
     }
 
-    async fn row(&self, id: &TaskWorktreeId) -> crate::infra::db::TaskWorktreeRow {
+    pub(in crate::app::session::workflow) async fn row(
+        &self,
+        id: &TaskWorktreeId,
+    ) -> crate::infra::db::TaskWorktreeRow {
         self.services
             .db()
             .task_worktrees()
@@ -364,11 +384,23 @@ impl Fixture {
             .expect("record")
     }
 
-    fn folder(&self, id: &TaskWorktreeId) -> PathBuf {
+    pub(in crate::app::session::workflow) fn folder(&self, id: &TaskWorktreeId) -> PathBuf {
         SessionManager::task_worktree_folder(&self.base, id)
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    /// Drains the passing chat notices the services sent so far.
+    pub(in crate::app::session::workflow) fn notices(&self) -> Vec<String> {
+        let mut events = self.events.lock().expect("events");
+
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event {
+                crate::app::AppEvent::SessionWorkflowNoticeUpdated { notice, .. } => Some(notice),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(in crate::app::session::workflow) fn git(&self, args: &[&str]) -> String {
         git_in(&self.repository, args)
     }
 }
@@ -411,7 +443,7 @@ impl SessionRunFactory for FailingSetup {
     }
 }
 
-fn worktree(node_id: &str) -> TaskWorktreeId {
+pub(in crate::app::session::workflow) fn worktree(node_id: &str) -> TaskWorktreeId {
     TaskWorktreeId::for_node(&SESSION.into(), "graph", node_id)
 }
 
@@ -425,7 +457,7 @@ fn node(id: &str) -> GraphNode {
 /// Runs `git` with `args` in `folder` and returns its trimmed output. A
 /// failure reports only the exit status, so no identifier in the arguments
 /// or in Git's output reaches the message.
-fn git_in(folder: &Path, args: &[&str]) -> String {
+pub(in crate::app::session::workflow) fn git_in(folder: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .args(args)
         .current_dir(folder)

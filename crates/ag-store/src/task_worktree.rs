@@ -3,11 +3,12 @@
 
 use std::sync::Arc;
 
-use ag_session::{TASK_WORKTREE_LIMIT, TaskWorktreeId};
+use ag_session::{EnvId, GraphExecutionRef, TASK_WORKTREE_LIMIT, TaskWorktreeId};
 use async_trait::async_trait;
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::connection::begin_write;
+use crate::execution_graph::SqliteGraphRepository;
 use crate::{DbError, TimestampSource};
 
 /// How far the host got in creating or removing a task worktree.
@@ -70,6 +71,40 @@ pub enum TaskWorktreeReservation {
     NameTaken(Box<TaskWorktreeRow>),
 }
 
+/// Outcome of retiring a task worktree before its host removes it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TaskWorktreeRetirement {
+    /// The record is now [`TaskWorktreeState::Removing`]; this is the record
+    /// as it was before, so the host can reinstate it.
+    Retired(Box<TaskWorktreeRow>),
+    /// A queued or running graph node execution works in the worktree, so
+    /// it stays.
+    Busy,
+    /// The owner is no longer parked on the execution the check names: it
+    /// was retried, continued, or replaced.
+    Changed,
+    /// The worktree has no record.
+    Missing,
+    /// These unstarted nodes of the session's current graph revisions still
+    /// need the worktree, so it stays.
+    Needed(Vec<String>),
+}
+
+/// What must still hold, beyond no execution working in the worktree, for a
+/// worktree to retire.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TaskWorktreeRetirementCheck {
+    /// Nothing more: the worktree goes whatever its graph does next.
+    Unconditional,
+    /// The owner is still parked on `execution`, its latest execution or
+    /// none, and no unstarted node of a current graph revision of the
+    /// session needs the worktree; an expansion may have added one.
+    OwnerParked {
+        /// The owner's latest execution when the host decided.
+        execution: Option<GraphExecutionRef>,
+    },
+}
+
 /// Persistence boundary for task worktree Envs.
 ///
 /// Records only track progress; hosts create and remove the directories and
@@ -124,6 +159,36 @@ pub trait TaskWorktreeRepository: Send + Sync {
     /// deletes its directory and branch, also when retrying a removal.
     /// Returns `false` when no record exists.
     async fn begin_task_worktree_removal(&self, id: &TaskWorktreeId) -> Result<bool, DbError>;
+
+    /// Moves a worktree to [`TaskWorktreeState::Removing`] unless a queued or
+    /// running graph node execution works in it or `check` fails, in the
+    /// writer transaction graph claims and expansions take: a claim either
+    /// precedes the retirement, which then sees its execution, or follows
+    /// it and finds the worktree being removed, and an expansion's new
+    /// nodes are either counted or blocked. Retiring a worktree being
+    /// removed again succeeds.
+    ///
+    /// # Errors
+    /// Fails when the records or graphs cannot be read or written.
+    async fn retire_task_worktree(
+        &self,
+        id: &TaskWorktreeId,
+        check: &TaskWorktreeRetirementCheck,
+    ) -> Result<TaskWorktreeRetirement, DbError>;
+
+    /// Returns a retired worktree to the state `row` records, when the host
+    /// found it holds work it may not discard. Returns `false` when the
+    /// record is gone or no longer being removed.
+    ///
+    /// # Errors
+    /// Fails when the record cannot be written.
+    async fn reinstate_task_worktree(&self, row: &TaskWorktreeRow) -> Result<bool, DbError>;
+
+    /// Lists the sessions that keep task worktrees, in identifier order.
+    ///
+    /// # Errors
+    /// Fails when the records cannot be read.
+    async fn list_task_worktree_sessions(&self) -> Result<Vec<String>, DbError>;
 
     /// Deletes a record after its directory and branch are gone; a missing
     /// record is a no-op.
@@ -409,6 +474,87 @@ WHERE session_id = ? AND id = ?
         .await?;
 
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn retire_task_worktree(
+        &self,
+        id: &TaskWorktreeId,
+        check: &TaskWorktreeRetirementCheck,
+    ) -> Result<TaskWorktreeRetirement, DbError> {
+        let mut transaction = begin_write(&self.pool, "retire_task_worktree").await?;
+        let Some(row) = Self::load_in(&mut transaction, id).await? else {
+            return Ok(TaskWorktreeRetirement::Missing);
+        };
+        let env = EnvId::TaskWorktree(id.clone());
+        let active =
+            SqliteGraphRepository::active_work(&mut transaction, id.session_id.as_str()).await?;
+        if active.iter().any(|work| work.uses_task_worktree(&env)) {
+            return Ok(TaskWorktreeRetirement::Busy);
+        }
+        if let TaskWorktreeRetirementCheck::OwnerParked { execution } = check
+            && let Some(refusal) = SqliteGraphRepository::retirement_refusal(
+                &mut transaction,
+                &row,
+                execution.as_ref(),
+            )
+            .await?
+        {
+            return Ok(refusal);
+        }
+        let session_id = id.session_id.as_str();
+        let updated_at = self.timestamp_source.now_timestamp_seconds();
+        sqlx::query!(
+            r"
+UPDATE task_worktree
+SET state = 'removing', updated_at = ?
+WHERE session_id = ? AND id = ?
+",
+            updated_at,
+            session_id,
+            id.worktree_id
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+
+        Ok(TaskWorktreeRetirement::Retired(Box::new(row)))
+    }
+
+    async fn reinstate_task_worktree(&self, row: &TaskWorktreeRow) -> Result<bool, DbError> {
+        let session_id = row.id.session_id.as_str();
+        let state = match row.state {
+            TaskWorktreeState::Creating => "creating",
+            TaskWorktreeState::Ready => "ready",
+            TaskWorktreeState::Removing => "removing",
+        };
+        let updated_at = self.timestamp_source.now_timestamp_seconds();
+        let result = sqlx::query!(
+            r"
+UPDATE task_worktree
+SET state = ?, updated_at = ?
+WHERE session_id = ? AND id = ? AND state = 'removing'
+",
+            state,
+            updated_at,
+            session_id,
+            row.id.worktree_id
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn list_task_worktree_sessions(&self) -> Result<Vec<String>, DbError> {
+        Ok(sqlx::query_scalar!(
+            r#"
+SELECT DISTINCT session_id AS "session_id!: String"
+FROM task_worktree
+ORDER BY session_id
+"#
+        )
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     async fn delete_task_worktree(&self, id: &TaskWorktreeId) -> Result<(), DbError> {

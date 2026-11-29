@@ -241,6 +241,16 @@ impl App {
         Ok(true)
     }
 
+    /// Records the caller's acceptance of desired outcome `task_id`.
+    async fn complete_api_task(&self, task_id: &str) -> Result<(), SessionError> {
+        self.services
+            .db()
+            .tasks()
+            .complete_task(task_id)
+            .await
+            .map_err(|error| SessionError::Operation(error.to_string()))
+    }
+
     /// Applies application inputs without owning transport acknowledgement.
     async fn execute_session_mutation(
         &mut self,
@@ -258,6 +268,9 @@ impl App {
             }
             SessionMutation::CancelExecutionGraphNode { request } => {
                 self.cancel_api_execution_graph_node(*request).await
+            }
+            SessionMutation::DiscardTaskWorktree { request } => {
+                self.discard_api_task_worktree(*request).await
             }
             SessionMutation::ResumeExecutionGraph { request } => {
                 self.resume_api_execution_graph(request).await
@@ -323,13 +336,7 @@ impl App {
                 request,
                 session_id,
             } => self.submit_api_task(&session_id, request).await,
-            SessionMutation::CompleteTask { task_id } => self
-                .services
-                .db()
-                .tasks()
-                .complete_task(&task_id)
-                .await
-                .map_err(|error| SessionError::Operation(error.to_string())),
+            SessionMutation::CompleteTask { task_id } => self.complete_api_task(&task_id).await,
             SessionMutation::AnswerQuestions {
                 request,
                 session_id,

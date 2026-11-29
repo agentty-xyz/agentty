@@ -189,6 +189,22 @@ pub(crate) fn graph_view() -> GraphView {
     view
 }
 
+/// [`graph_view`] whose `first` node, which succeeded, owns a standalone
+/// worktree the session keeps, whose branch holds commits as given.
+pub(crate) fn parked_owner_view(holds_commits: bool) -> GraphView {
+    let mut view = graph_view();
+    let worktree = ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "first");
+    view.graphs[0].nodes[0].env_id = EnvId::TaskWorktree(worktree.clone());
+    view.kept_worktree = Some(super::KeptWorktree {
+        holds_commits,
+        holds_uncommitted: false,
+        id: worktree,
+        session_ended: false,
+    });
+
+    view
+}
+
 /// [`graph_view`] whose `second` node waits for acceptance of `first`'s
 /// validated `response` output while a live driver dispatches.
 pub(crate) fn acceptance_gated_view() -> GraphView {
@@ -1007,4 +1023,57 @@ fn outputs_of_an_older_paused_graph_need_a_resume_before_a_reply_reaches_them() 
     assert!(outputs_take_replies(&[], 0, &progress));
     assert_eq!(view.waiting_count(), 0);
     assert_eq!(view.outputs_needing_resume(), 1);
+}
+
+#[test]
+fn only_a_parked_standalone_owner_discards_the_worktree_it_keeps() {
+    // Arrange
+    let parked = parked_owner_view(false);
+    let mut unkept = parked.clone();
+    unkept.kept_worktree = None;
+    let mut other = parked.clone();
+    other.kept_worktree.as_mut().expect("kept").id.worktree_id = "other".into();
+    let mut running = parked.clone();
+    running.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    let mut child = parked.clone();
+    child.graphs[0].nodes[0].parent_id = Some("second".into());
+    let mut shared = parked.clone();
+    shared.selected_node = 1;
+    let mut editing = parked.clone();
+    editing.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind: GraphEditKind::DiscardWorktree,
+        needs_reconciliation: true,
+    });
+
+    // Act
+    let discards =
+        [&parked, &unkept, &other, &running, &child, &shared].map(GraphView::can_discard_worktree);
+    let owners = [&parked, &child, &shared].map(|view| view.action_target().owns_worktree());
+    let reconciles = [
+        editing.can_reconcile_editor(&parked),
+        editing.can_reconcile_editor(&unkept),
+    ];
+
+    // Assert
+    assert_eq!(discards, [true, false, false, false, false, false]);
+    assert_eq!(owners, [true, false, false]);
+    assert_eq!(reconciles, [true, false]);
+}
+
+#[test]
+fn an_ended_session_discards_what_its_owners_keep_whatever_they_were_doing() {
+    // Arrange: `first` waits for answers in a session that has ended.
+    let mut ended = parked_owner_view(false);
+    ended.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::AwaitingAnswers;
+    let running = ended.clone();
+    ended.kept_worktree.as_mut().expect("kept").session_ended = true;
+    let mut child = ended.clone();
+    child.graphs[0].nodes[0].parent_id = Some("second".into());
+
+    // Act
+    let discards = [&ended, &running, &child].map(GraphView::can_discard_worktree);
+
+    // Assert
+    assert_eq!(discards, [true, false, false]);
 }

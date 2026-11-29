@@ -99,7 +99,20 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
         },
         KeyCode::Enter => return handle_enter_key(app).await,
         KeyCode::Char('c') if app.tabs.current() == Tab::Sessions => {
-            if let Some(mode) = app.selected_session().and_then(cancel_confirmation_mode) {
+            let mode = match app.selected_session() {
+                Some(session) => {
+                    let task_worktrees = app
+                        .services
+                        .db()
+                        .task_worktrees()
+                        .list_task_worktrees(session.id.as_str())
+                        .await
+                        .map_or(0, |rows| rows.len());
+                    cancel_confirmation_mode(session, task_worktrees)
+                }
+                None => None,
+            };
+            if let Some(mode) = mode {
                 app.mode = mode;
             }
         }
@@ -140,16 +153,27 @@ fn settings_input_for_key(key: KeyEvent) -> Option<SettingsInput> {
 }
 
 /// Projects a cancelable session into its confirmation without starting a
-/// workflow.
-fn cancel_confirmation_mode(session: &Session) -> Option<AppMode> {
+/// workflow; it says what canceling deletes of the `task_worktrees`
+/// standalone worktrees the session keeps.
+fn cancel_confirmation_mode(session: &Session, task_worktrees: usize) -> Option<AppMode> {
     if !session.allows_cancel_action() {
         return None;
     }
     let session_title = inline_text(session.display_title());
+    let worktrees = match task_worktrees {
+        0 => String::new(),
+        1 => " This also deletes its standalone worktree and its branch, with the changes and \
+              commits there that exist nowhere else."
+            .to_string(),
+        count => format!(
+            " This also deletes its {count} standalone worktrees and their branches, with the \
+             changes and commits there that exist nowhere else."
+        ),
+    };
 
     Some(AppMode::Confirmation {
         confirmation_intent: ConfirmationIntent::CancelSession,
-        confirmation_message: format!("Cancel session \"{session_title}\"?"),
+        confirmation_message: format!("Cancel session \"{session_title}\"?{worktrees}"),
         confirmation_title: "Confirm Cancel".to_string(),
         restore_view: None,
         session_id: Some(session.id.clone()),

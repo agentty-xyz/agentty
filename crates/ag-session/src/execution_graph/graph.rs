@@ -159,6 +159,50 @@ impl ExecutionGraph {
         self.validate_worktree_children(&nodes, &bases)
     }
 
+    /// Returns the nodes of this graph, whose live state is `progress`,
+    /// that are still to run and need task worktree `worktree`: those that
+    /// will work in it, and top-level nodes of other worktrees that will
+    /// start from its branch. A node is still to run while it is pending,
+    /// including one with a retry recorded, or waits for answers. Nodes of a
+    /// canceled or completed graph never run again, so they need nothing.
+    pub fn worktree_dependents(
+        &self,
+        progress: &super::ExecutionGraphProgress,
+        worktree: &TaskWorktreeId,
+    ) -> Vec<String> {
+        if matches!(
+            progress.status,
+            super::ExecutionGraphStatus::Cancelled | super::ExecutionGraphStatus::Completed
+        ) {
+            return Vec::new();
+        }
+        let env = EnvId::TaskWorktree(worktree.clone());
+        let base = Ok(TaskWorktreeBase::TaskWorktree(worktree.clone()));
+
+        self.nodes
+            .iter()
+            .filter(|node| {
+                let unstarted = progress.nodes.iter().any(|state| {
+                    state.node_id == node.id
+                        && matches!(
+                            state.status,
+                            super::GraphNodeStatus::Pending
+                                | super::GraphNodeStatus::AwaitingAnswers
+                        )
+                });
+                let starts_from_it = || match &node.env_id {
+                    EnvId::TaskWorktree(own) if node.parent_id.is_none() => {
+                        self.task_worktree_base(own) == base
+                    }
+                    _ => false,
+                };
+
+                unstarted && (node.env_id == env || starts_from_it())
+            })
+            .map(|node| node.id.clone())
+            .collect()
+    }
+
     /// Returns the branch the task worktree `worktree` starts from: the
     /// branch of the work its top-level node depends on directly.
     ///

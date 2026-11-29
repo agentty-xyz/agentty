@@ -14,18 +14,19 @@ use super::sync::{
     WorktreeFileContent,
 };
 use super::{
-    abort_rebase, branch_tracking_statuses, check_pre_commit_hook_ready, commit_all,
-    commit_all_preserving_single_commit, commit_messages_since, create_worktree,
-    current_upstream_reference, delete_branch, detect_git_info, diff, diff_changed_files,
-    diff_stats, fetch_remote, find_git_repo_root, get_ahead_behind, get_ref_ahead_behind,
-    has_commits_since, has_merge_conflicts, has_unmerged_paths, head_commit_message, head_hash,
-    head_short_hash, in_progress_operation, is_rebase_in_progress, is_worktree_clean,
-    list_conflicted_files, list_local_commit_titles, list_staged_conflict_marker_files,
-    list_upstream_commit_titles, main_checkout_working_tree, main_repo_root, prune_worktrees,
-    pull_rebase, push_current_branch, push_current_branch_to_new_remote_branch,
-    push_current_branch_to_remote_branch, rebase, rebase_continue, rebase_start, ref_hash,
-    remote_branch_exists, remove_worktree, repo_url, run_pre_commit_hook, squash_merge,
-    squash_merge_diff, stage_all, sync, tracked_worktree_status, worktree_status,
+    abort_rebase, branch_checked_out_elsewhere, branch_tracking_statuses,
+    check_pre_commit_hook_ready, commit_all, commit_all_preserving_single_commit,
+    commit_messages_since, create_worktree, current_upstream_reference, delete_branch,
+    delete_branch_at, detect_git_info, diff, diff_changed_files, diff_stats, fetch_remote,
+    find_git_repo_root, get_ahead_behind, get_ref_ahead_behind, has_commits_since,
+    has_merge_conflicts, has_unmerged_paths, head_commit_message, head_hash, head_short_hash,
+    in_progress_operation, is_rebase_in_progress, is_worktree_clean, list_conflicted_files,
+    list_local_commit_titles, list_staged_conflict_marker_files, list_upstream_commit_titles,
+    main_checkout_working_tree, main_repo_root, prune_worktrees, pull_rebase, push_current_branch,
+    push_current_branch_to_new_remote_branch, push_current_branch_to_remote_branch, rebase,
+    rebase_continue, rebase_start, ref_hash, remote_branch_exists, remove_worktree, repo_url,
+    run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync, tracked_worktree_status,
+    unlock_worktree, worktree_lock, worktree_status,
 };
 
 /// Boxed async result used by [`GitClient`] trait methods.
@@ -97,6 +98,42 @@ pub trait GitClient: Send + Sync {
     /// Returns an error when `repo_path` is not a repository or git cannot
     /// prune its worktree records.
     fn prune_worktrees(&self, repo_path: PathBuf) -> GitFuture<Result<(), GitError>>;
+
+    /// Reads how the record of the linked worktree at `worktree_path` is
+    /// locked: not at all, by an interrupted `git worktree add`, or by
+    /// someone for a reason.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot list the worktrees.
+    fn worktree_lock(
+        &self,
+        repo_path: PathBuf,
+        worktree_path: PathBuf,
+    ) -> GitFuture<Result<crate::WorktreeLock, GitError>>;
+
+    /// Whether branch `branch_name` is checked out by a worktree other than
+    /// the one at `worktree_path`, such as one someone moved.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot list the worktrees.
+    fn branch_checked_out_elsewhere(
+        &self,
+        repo_path: PathBuf,
+        branch_name: String,
+        worktree_path: PathBuf,
+    ) -> GitFuture<Result<bool, GitError>>;
+
+    /// Lifts the lock on the record of the linked worktree at
+    /// `worktree_path`, which the caller knows is Agentty's own, so pruning
+    /// can drop that record.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot unlock it.
+    fn unlock_worktree(
+        &self,
+        repo_path: PathBuf,
+        worktree_path: PathBuf,
+    ) -> GitFuture<Result<(), GitError>>;
 
     /// Returns the staged squash-merge preview diff from `source_branch` into
     /// `target_branch` within `repo_path`.
@@ -279,6 +316,19 @@ pub trait GitClient: Send + Sync {
         &self,
         repo_path: PathBuf,
         branch_name: String,
+    ) -> GitFuture<Result<(), GitError>>;
+
+    /// Deletes `branch_name` in `repo_path` only while it still points at
+    /// `commit`, so a commit made since the caller read it survives.
+    ///
+    /// # Errors
+    /// Returns an error when the branch moved, is gone, or Git rejects the
+    /// deletion.
+    fn delete_branch_at(
+        &self,
+        repo_path: PathBuf,
+        branch_name: String,
+        commit: String,
     ) -> GitFuture<Result<(), GitError>>;
 
     /// Returns a cumulative patch including committed, staged, unstaged, and
@@ -606,6 +656,33 @@ impl GitClient for RealGitClient {
         Box::pin(async move { prune_worktrees(repo_path).await })
     }
 
+    fn worktree_lock(
+        &self,
+        repo_path: PathBuf,
+        worktree_path: PathBuf,
+    ) -> GitFuture<Result<crate::WorktreeLock, GitError>> {
+        Box::pin(async move { worktree_lock(repo_path, worktree_path).await })
+    }
+
+    fn branch_checked_out_elsewhere(
+        &self,
+        repo_path: PathBuf,
+        branch_name: String,
+        worktree_path: PathBuf,
+    ) -> GitFuture<Result<bool, GitError>> {
+        Box::pin(async move {
+            branch_checked_out_elsewhere(repo_path, branch_name, worktree_path).await
+        })
+    }
+
+    fn unlock_worktree(
+        &self,
+        repo_path: PathBuf,
+        worktree_path: PathBuf,
+    ) -> GitFuture<Result<(), GitError>> {
+        Box::pin(async move { unlock_worktree(repo_path, worktree_path).await })
+    }
+
     fn squash_merge_diff(
         &self,
         repo_path: PathBuf,
@@ -747,6 +824,15 @@ impl GitClient for RealGitClient {
         branch_name: String,
     ) -> GitFuture<Result<(), GitError>> {
         Box::pin(async move { delete_branch(repo_path, branch_name).await })
+    }
+
+    fn delete_branch_at(
+        &self,
+        repo_path: PathBuf,
+        branch_name: String,
+        commit: String,
+    ) -> GitFuture<Result<(), GitError>> {
+        Box::pin(async move { delete_branch_at(repo_path, branch_name, commit).await })
     }
 
     fn diff(&self, repo_path: PathBuf, base_branch: String) -> GitFuture<Result<String, GitError>> {

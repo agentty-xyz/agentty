@@ -156,7 +156,9 @@ impl SessionManager {
     }
 
     /// Discards what an interrupted creation of `resources` left in
-    /// `repo_root`: its directory, Git record, and branch. A branch that
+    /// `repo_root`: its directory, or a link in its place without following
+    /// it, its Git record, including the lock an interrupted `git worktree
+    /// add` keeps on it, and its branch, at the head it read. A branch that
     /// does not point at `base_commit`, the recorded one, holds other work,
     /// so it refuses before touching anything, and a checkout holding other
     /// work keeps its files as well as its branch.
@@ -187,13 +189,26 @@ impl SessionManager {
                  the node",
             ));
         }
-        if fs_client.is_dir(resources.folder.clone()) {
+        if fs_client.is_symlink(resources.folder.clone()) {
+            fs_client.remove_file(resources.folder.clone()).await?;
+        } else if fs_client.is_dir(resources.folder.clone()) {
             fs_client.remove_dir_all(resources.folder.clone()).await?;
         }
-        git_client.prune_worktrees(repo_root.to_path_buf()).await?;
-        if leftover_branch.is_some() {
+        // Only a worktree still being created reaches here, so a lock on its
+        // record is the one an interrupted `git worktree add` kept.
+        if git_client
+            .worktree_lock(repo_root.to_path_buf(), resources.folder.clone())
+            .await?
+            != git::WorktreeLock::Unlocked
+        {
             git_client
-                .delete_branch(repo_root.to_path_buf(), resources.branch.clone())
+                .unlock_worktree(repo_root.to_path_buf(), resources.folder.clone())
+                .await?;
+        }
+        git_client.prune_worktrees(repo_root.to_path_buf()).await?;
+        if let Some(head) = leftover_branch {
+            git_client
+                .delete_branch_at(repo_root.to_path_buf(), resources.branch.clone(), head)
                 .await?;
         }
 
@@ -292,7 +307,7 @@ impl SessionManager {
                 .ok(),
         };
 
-        if let Err(FsError::Io(error)) = fs_client.remove_dir_all(worktree.folder).await
+        if let Err(FsError::Io(error)) = fs_client.remove_dir_all(worktree.folder.clone()).await
             && error.kind() != std::io::ErrorKind::NotFound
         {
             cleanup_errors.push(format!("failed to remove worktree directory: {error}"));
@@ -303,6 +318,24 @@ impl SessionManager {
 
             return cleanup_errors;
         };
+        // A lock on the worktree's record is left to whoever placed it, so
+        // its record and branch stay until they lift it.
+        match git_client
+            .worktree_lock(repo_root.clone(), worktree.folder.clone())
+            .await
+        {
+            Ok(git::WorktreeLock::Unlocked) => {}
+            Ok(git::WorktreeLock::Locked(_)) => {
+                cleanup_errors.push("Git keeps the worktree record locked".to_string());
+
+                return cleanup_errors;
+            }
+            Err(error) => {
+                cleanup_errors.push(format!("failed to read the worktree record: {error}"));
+
+                return cleanup_errors;
+            }
+        }
         if let Err(error) = git_client.prune_worktrees(repo_root.clone()).await {
             cleanup_errors.push(format!("failed to prune worktree record: {error}"));
         }
@@ -329,4 +362,4 @@ fn task_worktree_error(resources: &TaskWorktreeResources, detail: &str) -> Sessi
 
 #[cfg(test)]
 #[path = "task_worktree_test.rs"]
-mod tests;
+pub(super) mod tests;

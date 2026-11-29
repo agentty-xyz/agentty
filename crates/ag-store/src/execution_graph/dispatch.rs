@@ -24,6 +24,31 @@ use crate::DbError;
 use crate::connection::begin_write;
 use crate::task::SqliteTaskRepository;
 
+/// One queued or running piece of a session's work, by where it runs.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum ActiveWork {
+    /// Session work that is not a graph node, which runs in the session
+    /// worktree.
+    Session,
+    /// A graph node execution in this Env with this access.
+    Node(EnvId, GraphWorkspaceAccess),
+    /// A graph node execution whose node no current graph revision
+    /// declares, which conflicts with everything.
+    Unknown,
+}
+
+impl ActiveWork {
+    /// Whether this work may use `env`, a task worktree, which only graph
+    /// nodes work in.
+    pub(crate) fn uses_task_worktree(&self, env: &EnvId) -> bool {
+        match self {
+            Self::Session => false,
+            Self::Node(holder, _) => holder == env,
+            Self::Unknown => true,
+        }
+    }
+}
+
 #[async_trait]
 impl GraphDispatchRepository for SqliteGraphRepository {
     async fn graph(&self, id: &str, revision: NonZeroU64) -> Result<ExecutionGraph, OneShotError> {
@@ -489,7 +514,24 @@ impl SqliteGraphRepository {
         node: &GraphNode,
     ) -> Result<bool, DbError> {
         let session_env = EnvId::SessionWorktree(graph.session_id.clone());
-        let active: Vec<Option<String>> = sqlx::query_scalar(
+        let active = Self::active_work(connection, graph.session_id.as_str()).await?;
+
+        Ok(active.iter().any(|work| match work {
+            ActiveWork::Session => Self::env_conflict(node, &session_env, None),
+            ActiveWork::Node(env, access) => Self::env_conflict(node, env, Some(*access)),
+            ActiveWork::Unknown => true,
+        }))
+    }
+
+    /// Lists the queued and running work of `session_id`: session work that
+    /// is not a graph node, and graph node executions with their node's Env
+    /// and access. Graph node activity markers stand for executions listed
+    /// already.
+    pub(crate) async fn active_work(
+        connection: &mut SqliteConnection,
+        session_id: &str,
+    ) -> Result<Vec<ActiveWork>, DbError> {
+        let references: Vec<Option<String>> = sqlx::query_scalar(
             "SELECT e.reference FROM session_operation o LEFT JOIN task_attempt a ON \
              a.session_operation_id = o.id LEFT JOIN execution_graph_execution e ON \
              e.task_attempt_id = a.id WHERE o.session_id = ? AND o.kind != ? AND o.status IN \
@@ -497,16 +539,15 @@ impl SqliteGraphRepository {
              execution_graph_execution e ON e.agent_run_id = r.id WHERE r.session_id = ? AND \
              r.status IN ('queued', 'running')",
         )
-        .bind(graph.session_id.as_str())
+        .bind(session_id)
         .bind(super::GRAPH_NODE_ACTIVITY_OPERATION_KIND)
-        .bind(graph.session_id.as_str())
+        .bind(session_id)
         .fetch_all(&mut *connection)
         .await?;
-        for reference in active {
+        let mut active = Vec::with_capacity(references.len());
+        for reference in references {
             let Some(reference) = reference else {
-                if Self::env_conflict(node, &session_env, None) {
-                    return Ok(true);
-                }
+                active.push(ActiveWork::Session);
 
                 continue;
             };
@@ -518,22 +559,18 @@ impl SqliteGraphRepository {
             let other = Self::current(connection, &record.graph_id, record.graph_revision).await?;
             // Expansions keep every node, so the active one is always found;
             // an unknown holder fails closed.
-            let holder = other
-                .nodes
-                .iter()
-                .find(|candidate| candidate.id == record.node_id);
-            if holder.is_none_or(|holder| {
-                Self::env_conflict(
-                    node,
-                    &holder.env_id,
-                    Some(holder.execution.workspace_access),
-                )
-            }) {
-                return Ok(true);
-            }
+            active.push(
+                other
+                    .nodes
+                    .iter()
+                    .find(|candidate| candidate.id == record.node_id)
+                    .map_or(ActiveWork::Unknown, |holder| {
+                        ActiveWork::Node(holder.env_id.clone(), holder.execution.workspace_access)
+                    }),
+            );
         }
 
-        Ok(false)
+        Ok(active)
     }
 
     /// Whether `node` conflicts with active work in `env`: a graph node with

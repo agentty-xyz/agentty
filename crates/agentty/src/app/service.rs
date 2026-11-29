@@ -47,6 +47,8 @@ pub struct AppServices {
     pub(super) graph_wake: tokio::sync::watch::Sender<u64>,
     /// Graph outputs whose chat reply is waiting for its background decision.
     pub(super) output_reply_decisions: super::graph_reply_decision::ReplyDecisions,
+    /// Confirmed cancels and reported outcomes of task worktree removal.
+    pub(crate) task_worktree_ledger: crate::app::session::TaskWorktreeLedger,
     pub(super) proposal_generations:
         Arc<Mutex<HashMap<String, super::graph_proposal::ProposalGeneration>>>,
     /// Proposals whose chat reply is waiting for its background decision.
@@ -139,6 +141,7 @@ impl AppServices {
             graph_budget_writers: crate::app::graph_budget::GraphBudgetWriters::default(),
             graph_drivers: Arc::default(),
             output_reply_decisions: Arc::default(),
+            task_worktree_ledger: crate::app::session::TaskWorktreeLedger::default(),
             proposal_generations: Arc::default(),
             proposal_reply_decisions: Arc::default(),
             agentty_root,

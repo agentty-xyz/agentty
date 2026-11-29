@@ -8,8 +8,11 @@ weight = 4
 sessions and reply to them while Agentty runs. A paired device can list sessions, read
 transcripts, send messages, answer questions, and cancel a session. Canceling a session
 stops its agent and deletes its worktree and branch, so changes that are not merged or
-published are lost; the device asks before it cancels. While an execution graph waits
-for you, a message replies to it as a terminal reply would; see
+published are lost; the device asks before it cancels. Its
+[standalone worktrees](@/docs/usage/workflow.md#generated-graph-proposals) go only when
+they hold nothing: those with uncommitted changes or commits stay, and the chat says how
+many, for you to discard with `d` in the session's graph view in the terminal. While an
+execution graph waits for you, a message replies to it as a terminal reply would; see
 [Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals). A
 paired device can also stop a running turn, sync a session branch with its base branch,
 change a session's settings, create sessions, merge a session into its base branch,
@@ -335,7 +338,8 @@ projects and the sessions their lists show, it can:
   the terminal's composer could, choosing among the agents and models `/model` offers,
   including the most expensive model and fast mode; reasoning and style apply at once,
   while a model or speed change waits for the running turn as it does in the terminal;
-- cancel a session, which deletes its worktree and branch;
+- cancel a session, which deletes its worktree and branch, and its standalone worktrees
+  that hold nothing;
 - merge a session, which lands its changes on the base branch;
 - create a session in any of these projects, not only the one the terminal has open,
   which adds a worktree and branch in that project's checkout;

@@ -9,9 +9,10 @@ use tempfile::tempdir;
 use super::support::{git_command_output, run_git_command, setup_test_git_repo};
 use crate::error::GitError;
 use crate::sync::{
-    DiffOutputFormat, DiffStats, classify_diff_repository_error, delete_branch, diff,
-    diff_changed_files, diff_output_after_index_resolution, diff_repository_probe_is_unavailable,
-    diff_stats, last_leading_applied_commit, resolve_diff_index_path, resolve_diff_target,
+    DiffOutputFormat, DiffStats, classify_diff_repository_error, delete_branch, delete_branch_at,
+    diff, diff_changed_files, diff_output_after_index_resolution,
+    diff_repository_probe_is_unavailable, diff_stats, last_leading_applied_commit,
+    resolve_diff_index_path, resolve_diff_target,
 };
 
 /// Counts patch body lines with the `+++`/`---` header heuristic of
@@ -50,6 +51,42 @@ async fn delete_branch_removes_branch_from_isolated_repository() {
         &["show-ref", "--verify", "--quiet", "refs/heads/review/topic"],
     );
     assert!(!branch_lookup.status.success());
+}
+
+#[tokio::test]
+async fn a_branch_is_deleted_only_while_it_points_at_the_commit_read() {
+    // Arrange: the branch was read at the initial commit, then gained one.
+    let temp_dir = tempdir().expect("failed to create temp dir");
+    setup_test_git_repo(temp_dir.path());
+    run_git_command(temp_dir.path(), &["branch", "review/topic"]);
+    let read = git_command_output(temp_dir.path(), &["rev-parse", "review/topic"]);
+    let read = String::from_utf8_lossy(&read.stdout).trim().to_string();
+    run_git_command(temp_dir.path(), &["checkout", "-q", "review/topic"]);
+    fs::write(temp_dir.path().join("later.txt"), "later\n").expect("later change");
+    run_git_command(temp_dir.path(), &["add", "later.txt"]);
+    run_git_command(temp_dir.path(), &["commit", "-q", "-m", "Later work"]);
+    run_git_command(temp_dir.path(), &["checkout", "-q", "-"]);
+    let moved = git_command_output(temp_dir.path(), &["rev-parse", "review/topic"]);
+    let moved = String::from_utf8_lossy(&moved.stdout).trim().to_string();
+    let root = temp_dir.path().to_path_buf();
+
+    // Act
+    let stale = delete_branch_at(root.clone(), "review/topic".to_string(), read).await;
+    let kept = git_command_output(
+        temp_dir.path(),
+        &["show-ref", "--verify", "--quiet", "refs/heads/review/topic"],
+    );
+    let current = delete_branch_at(root, "review/topic".to_string(), moved).await;
+
+    // Assert
+    assert!(stale.is_err());
+    assert!(kept.status.success());
+    assert!(current.is_ok());
+    let gone = git_command_output(
+        temp_dir.path(),
+        &["show-ref", "--verify", "--quiet", "refs/heads/review/topic"],
+    );
+    assert!(!gone.status.success());
 }
 
 #[tokio::test]

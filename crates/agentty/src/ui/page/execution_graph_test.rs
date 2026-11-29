@@ -14,7 +14,7 @@ use ratatui::style::Modifier;
 
 use super::{actions, control_rows, details, header_title, node_list, render, render_details};
 use crate::domain::input::InputState;
-use crate::presentation::execution_graph::tests::graph_view;
+use crate::presentation::execution_graph::tests::{graph_view, parked_owner_view};
 use crate::presentation::execution_graph::{GraphEditKind, GraphEditor, GraphViewOutput};
 use crate::presentation::graph_chat::gate_label;
 use crate::ui::markdown::MarkdownRenderCache;
@@ -659,4 +659,53 @@ fn inspector_header_names_the_graph_label_and_what_waits_for_a_reply() {
         "Graph 1/2: research · graph | revision 1 | Paused | 1 awaiting approval after a resume"
     );
     assert_eq!(empty, "Execution graphs: none saved for this session");
+}
+
+#[test]
+fn standalone_owners_say_what_canceling_and_discarding_drop() {
+    // Arrange
+    let mut discarding = parked_owner_view(true);
+    discarding.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind: GraphEditKind::DiscardWorktree,
+        needs_reconciliation: false,
+    });
+    let mut canceling = parked_owner_view(false);
+    canceling.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    canceling.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind: GraphEditKind::CancelNode,
+        needs_reconciliation: false,
+    });
+    let mut graph_canceling = canceling.clone();
+    graph_canceling.editor.as_mut().expect("editor").kind = GraphEditKind::Cancel;
+    let mut shared = graph_view();
+    shared.editor = graph_canceling.editor.clone();
+    let markdown = MarkdownRenderCache::default();
+    let render_text = |view| {
+        let mut terminal = Terminal::new(TestBackend::new(200, 40)).expect("terminal");
+        terminal
+            .draw(|frame| render(frame, frame.area(), view, &markdown))
+            .expect("render");
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect::<String>()
+    };
+
+    // Act
+    let discard = render_text(&discarding);
+    let cancel = render_text(&canceling);
+    let graph_cancel = render_text(&graph_canceling);
+    let shared_cancel = render_text(&shared);
+
+    // Assert
+    assert!(actions(&parked_owner_view(false)).contains(&"d discard worktree"));
+    assert!(discard.contains("Type discard, then Enter to delete the worktree of node first"));
+    assert!(cancel.contains("Its worktree goes with the changes it has not committed"));
+    assert!(graph_cancel.contains("The worktrees of its running standalone nodes go"));
+    assert!(!shared_cancel.contains("standalone"));
 }

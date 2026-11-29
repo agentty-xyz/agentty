@@ -4,19 +4,22 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ag_session::{
-    CancelGraphNodeRequest, ContinueGraphNodeRequest, ExecutionGraph, ExecutionGraphProgress,
-    ExtendGraphBudgetRequest, GraphControlRequest, GraphNode, GraphNodeContinuation,
-    GraphProposalState, ResumeExecutionGraphRequest, WithdrawGraphNodeRequest,
+    CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
+    ExecutionGraphProgress, ExtendGraphBudgetRequest, GraphControlRequest, GraphNode,
+    GraphNodeContinuation, GraphNodeStatus, GraphProposalState, ResumeExecutionGraphRequest,
+    WithdrawGraphNodeRequest,
 };
 use uuid::Uuid;
 
-use super::App;
-use super::command_gateway::{CommandDelivery, CommandInitiator, SessionCommand, SessionMutation};
+use super::command_gateway::{
+    CommandDelivery, CommandInitiator, DiscardTaskWorktreeRequest, SessionCommand, SessionMutation,
+};
+use super::{App, SessionManager};
 use crate::domain::session::SessionId;
-use crate::infra::db::AppRepositories;
+use crate::infra::db::{AppRepositories, TaskWorktreeState};
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
 use crate::presentation::execution_graph::{
-    GraphActionTarget, GraphEditKind, GraphView, GraphViewOutput,
+    GraphActionTarget, GraphEditKind, GraphView, GraphViewOutput, KeptWorktree,
 };
 use crate::presentation::graph_names::GraphNames;
 
@@ -62,8 +65,40 @@ impl App {
         view.proposal = snapshot.proposal;
         view.progress = snapshot.progress;
         view.outputs = snapshot.outputs;
+        view.kept_worktree = self.selected_kept_worktree(view).await;
 
         Ok(())
+    }
+
+    /// The worktree the selected node of `view` owns, kept ready or with a
+    /// removal that keeps failing, with what it holds that exists nowhere
+    /// else. Unreadable records show none.
+    async fn selected_kept_worktree(&self, view: &GraphView) -> Option<KeptWorktree> {
+        let node = view.graph()?.nodes.get(view.selected_node)?;
+        let EnvId::TaskWorktree(id) = &node.env_id else {
+            return None;
+        };
+        let row = self
+            .services
+            .db()
+            .task_worktrees()
+            .load_task_worktree(id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|row| node.parent_id.is_none() && row.state != TaskWorktreeState::Creating)?;
+        let work = SessionManager::task_worktree_work(&self.services, &row).await;
+
+        Some(KeptWorktree {
+            holds_commits: work.commits,
+            holds_uncommitted: work.uncommitted,
+            id: id.clone(),
+            session_ended: SessionManager::session_has_ended(
+                &self.services,
+                id.session_id.as_str(),
+            )
+            .await,
+        })
     }
 
     /// Refreshes the open notes panel or graph inspector of one of
@@ -230,7 +265,14 @@ impl App {
         {
             return Err(GRAPH_CHANGED.into());
         }
+        let confirmed_cancel = matches!(
+            action,
+            GraphViewAction::Cancel | GraphViewAction::CancelNode
+        );
         let request = action.mutation(view.action_target())?;
+        if confirmed_cancel {
+            self.confirm_worktree_cancels(view);
+        }
         self.admit_session_command(SessionCommand::new(
             CommandInitiator::SessionView,
             CommandDelivery::Admission {
@@ -240,6 +282,34 @@ impl App {
         ))
         .await
         .map_err(|error| error.to_string())
+    }
+
+    /// Records that the user confirmed, through a prompt that said so,
+    /// canceling the running standalone owners of `view` that the cancel
+    /// stops: the selected one for a node cancel, every one for a graph
+    /// cancel. Their worktrees may then go with their uncommitted changes.
+    fn confirm_worktree_cancels(&self, view: &GraphView) {
+        let (Some(graph), Some(progress)) = (view.graph(), view.progress.as_ref()) else {
+            return;
+        };
+        let editing_node = view
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.kind == GraphEditKind::CancelNode);
+        for (index, (node, state)) in graph.nodes.iter().zip(&progress.nodes).enumerate() {
+            if let (EnvId::TaskWorktree(worktree), None, Some(execution)) =
+                (&node.env_id, &node.parent_id, state.executions.last())
+                && (!editing_node || index == view.selected_node)
+                && matches!(
+                    state.status,
+                    GraphNodeStatus::Queued | GraphNodeStatus::Running
+                )
+            {
+                self.services
+                    .task_worktree_ledger
+                    .confirm_cancel(worktree.clone(), execution.clone());
+            }
+        }
     }
 
     pub(crate) fn graph_editor_action(view: &GraphView) -> Result<GraphViewAction, String> {
@@ -254,6 +324,12 @@ impl App {
                 "Type cancel to confirm stopping node {}",
                 view.node().map_or_default(|node| node.node_id.as_str())
             )),
+            GraphEditKind::DiscardWorktree if text == "discard" => {
+                Ok(GraphViewAction::DiscardWorktree { confirmed: true })
+            }
+            GraphEditKind::DiscardWorktree => {
+                Err("Type discard to confirm deleting the worktree with the work it holds".into())
+            }
             GraphEditKind::ExtendBudget => text
                 .parse::<usize>()
                 .map_err(|_| GraphViewAction::budget_range_error())
@@ -280,6 +356,12 @@ pub(crate) enum GraphViewAction {
     /// confirmation.
     CancelNode,
     Continue(GraphNodeContinuation),
+    /// Discards the worktree of the selected parked standalone node.
+    DiscardWorktree {
+        /// Whether the user confirmed deleting the commits on its branch.
+        /// Whether the user typed `discard` for what it holds.
+        confirmed: bool,
+    },
     /// Adds this many provider calls to the exhausted budget.
     ExtendBudget(usize),
     Resume,
@@ -354,6 +436,18 @@ impl GraphViewAction {
                         execution: execution.clone(),
                         graph: control,
                         node_id: node.node_id.clone(),
+                    }),
+                }
+            }
+            Self::DiscardWorktree { confirmed }
+                if let Some(worktree) = target.discardable_worktree() =>
+            {
+                SessionMutation::DiscardTaskWorktree {
+                    request: Box::new(DiscardTaskWorktreeRequest {
+                        confirmed,
+                        graph: control,
+                        node_id: graph.nodes[target.node].id.clone(),
+                        worktree: worktree.clone(),
                     }),
                 }
             }

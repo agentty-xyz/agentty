@@ -245,3 +245,27 @@ fn depends(mut node: GraphNode, on: &str) -> GraphNode {
 
     node
 }
+
+#[test]
+fn only_work_in_a_task_worktree_or_of_an_unknown_node_uses_it() {
+    // Arrange
+    let env = EnvId::TaskWorktree(worktree("api"));
+    let work = [
+        crate::execution_graph::dispatch::ActiveWork::Session,
+        crate::execution_graph::dispatch::ActiveWork::Node(
+            env.clone(),
+            GraphWorkspaceAccess::ExclusiveWrite,
+        ),
+        crate::execution_graph::dispatch::ActiveWork::Node(
+            EnvId::TaskWorktree(worktree("ui")),
+            GraphWorkspaceAccess::ExclusiveWrite,
+        ),
+        crate::execution_graph::dispatch::ActiveWork::Unknown,
+    ];
+
+    // Act
+    let uses = work.map(|work| work.uses_task_worktree(&env));
+
+    // Assert
+    assert_eq!(uses, [false, true, false, true]);
+}

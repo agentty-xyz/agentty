@@ -161,6 +161,20 @@ pub(crate) enum GraphProposalCommand {
     },
 }
 
+/// The terminal inspector's request to discard the worktree of a parked
+/// standalone node.
+pub(crate) struct DiscardTaskWorktreeRequest {
+    /// Whether the user typed `discard` for the commits or uncommitted
+    /// changes it holds.
+    pub(crate) confirmed: bool,
+    /// Graph and revision the inspector showed.
+    pub(crate) graph: ag_session::GraphControlRequest,
+    /// The node that owns the worktree.
+    pub(crate) node_id: String,
+    /// The worktree to discard.
+    pub(crate) worktree: ag_session::TaskWorktreeId,
+}
+
 /// Application inputs for workflows that return an admission result.
 pub(crate) enum SessionMutation {
     GraphProposal {
@@ -176,6 +190,11 @@ pub(crate) enum SessionMutation {
     /// Cancels one running node while the rest of its graph keeps running.
     CancelExecutionGraphNode {
         request: Box<ag_session::CancelGraphNodeRequest>,
+    },
+    /// Discards the worktree of a parked standalone node, which only the
+    /// terminal inspector asks for.
+    DiscardTaskWorktree {
+        request: Box<DiscardTaskWorktreeRequest>,
     },
     ResumeExecutionGraph {
         request: ag_session::ResumeExecutionGraphRequest,
@@ -292,6 +311,7 @@ impl SessionMutation {
             Self::CancelExecutionGraph { .. } => ("cancel_execution_graph", None),
             Self::WithdrawExecutionGraphNode { .. } => ("withdraw_execution_graph_node", None),
             Self::CancelExecutionGraphNode { .. } => ("cancel_execution_graph_node", None),
+            Self::DiscardTaskWorktree { .. } => ("discard_task_worktree", None),
             Self::ResumeExecutionGraph { .. } => ("resume_execution_graph", None),
             Self::ExtendExecutionGraphBudget { .. } => ("extend_execution_graph_budget", None),
             Self::ContinueExecutionGraphNode { .. } => ("continue_execution_graph_node", None),
@@ -355,6 +375,7 @@ impl SessionMutation {
             | Self::CancelExecutionGraph { .. }
             | Self::WithdrawExecutionGraphNode { .. }
             | Self::CancelExecutionGraphNode { .. }
+            | Self::DiscardTaskWorktree { .. }
             | Self::ResumeExecutionGraph { .. }
             | Self::ExtendExecutionGraphBudget { .. }
             | Self::ContinueExecutionGraphNode { .. }
@@ -380,6 +401,7 @@ impl SessionMutation {
                 | Self::CancelExecutionGraph { .. }
                 | Self::WithdrawExecutionGraphNode { .. }
                 | Self::CancelExecutionGraphNode { .. }
+                | Self::DiscardTaskWorktree { .. }
                 | Self::ResumeExecutionGraph { .. }
                 | Self::ExtendExecutionGraphBudget { .. }
                 | Self::ContinueExecutionGraphNode { .. }

@@ -269,12 +269,12 @@ async fn canceled_session_cleans_task_histories_and_reports_unreadable_ownership
         }
         let (services, removed) = cleanup_services(&repositories);
 
-        // Act
+        // Act: the terminal's confirmed cancel deletes them.
         SessionManager::spawn_canceled_session_cleanup(
             &services,
             session.folder,
             "branch".to_string(),
-            false,
+            (false, true),
             session.id.to_string(),
         );
         services.wait_for_cleanup_tasks(None).await;
@@ -380,12 +380,16 @@ async fn canceled_session_removes_task_worktrees_from_the_session_repository() {
         reserve_task_worktree(&repositories).await;
         let cleanup = GitCleanup::new(&repositories, None);
 
-        // Act
+        // Act: the terminal's confirmed cancel deletes them.
+        cleanup
+            .services
+            .task_worktree_ledger
+            .confirm_session_cancel(session.id.as_str());
         SessionManager::spawn_canceled_session_cleanup(
             &cleanup.services,
             session.folder,
             "wt/session-".to_string(),
-            has_worktree,
+            (has_worktree, true),
             session.id.to_string(),
         );
         cleanup.services.wait_for_cleanup_tasks(None).await;
@@ -436,12 +440,16 @@ async fn canceled_session_keeps_task_worktree_records_it_could_not_remove() {
         let cleanup = GitCleanup::new(&repositories, failed_folder);
         enable_tracing_log_fallback();
 
-        // Act
+        // Act: the terminal's confirmed cancel deletes them.
+        cleanup
+            .services
+            .task_worktree_ledger
+            .confirm_session_cancel(session.id.as_str());
         SessionManager::spawn_canceled_session_cleanup(
             &cleanup.services,
             session.folder,
             "wt/session-".to_string(),
-            false,
+            (false, true),
             session.id.to_string(),
         );
         cleanup.services.wait_for_cleanup_tasks(None).await;
@@ -475,6 +483,8 @@ async fn canceled_session_finishes_task_worktree_removal_when_resources_are_gone
         "prune fails",
         "project repository",
         "repository unknown",
+        "worktree locked",
+        "lock unreadable",
     ] {
         // Arrange: the directory is already gone and the branch deletion
         // fails; only a branch that still resolves, a Git worktree record
@@ -499,6 +509,15 @@ async fn canceled_session_finishes_task_worktree_removal_when_resources_are_gone
                 }
 
                 Ok(PathBuf::from("/repo"))
+            })
+        });
+        git.expect_worktree_lock().returning(move |_, _| {
+            Box::pin(async move {
+                match case {
+                    "worktree locked" => Ok(ag_git::WorktreeLock::Locked("kept".to_string())),
+                    "lock unreadable" => Err(GitError::OutputParse("no listing".to_string())),
+                    _ => Ok(ag_git::WorktreeLock::Unlocked),
+                }
             })
         });
         git.expect_prune_worktrees().returning(move |_| {
@@ -531,12 +550,12 @@ async fn canceled_session_finishes_task_worktree_removal_when_resources_are_gone
         );
         enable_tracing_log_fallback();
 
-        // Act
+        // Act: the terminal's confirmed cancel deletes them.
         SessionManager::spawn_canceled_session_cleanup(
             &services,
             session.folder,
             "wt/session-".to_string(),
-            false,
+            (false, true),
             session.id.to_string(),
         );
         services.wait_for_cleanup_tasks(None).await;
@@ -645,6 +664,8 @@ impl GitCleanup {
             recorded_roots.lock().expect("resolved roots").push(path);
             Box::pin(async { Ok(PathBuf::from("/repo")) })
         });
+        git.expect_worktree_lock()
+            .returning(|_, _| Box::pin(async { Ok(ag_git::WorktreeLock::Unlocked) }));
         git.expect_prune_worktrees()
             .returning(|_| Box::pin(async { Ok(()) }));
         let recorded_branches = Arc::clone(&deleted_branches);

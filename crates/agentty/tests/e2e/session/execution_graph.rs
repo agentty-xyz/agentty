@@ -1664,24 +1664,42 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"Bu
 }
 
 /// Seeds the restored graph `worktree-limit` of one standalone writer in a
-/// session that already keeps as many task worktrees as it may.
+/// session that already keeps as many task worktrees as it may: each
+/// belongs to a node of the earlier graph `earlier`, which a restart fails,
+/// and holds a commit, so none of them may go.
 async fn seed_full_worktree_session(env: &BuilderEnv) -> E2eResult {
     let database = seed_claude_worktree_session(env).await?;
-    for index in 0..ag_session::TASK_WORKTREE_LIMIT {
+    let node_ids = (0..ag_session::TASK_WORKTREE_LIMIT)
+        .map(|index| format!("node-{index}"))
+        .collect::<Vec<_>>();
+    let earlier = standalone_graph(
+        "earlier",
+        &node_ids.iter().map(String::as_str).collect::<Vec<_>>(),
+    )?;
+    launch_restored_calls(&database, &earlier).await?;
+    let main = super::fixture::run_git_stdout(&env.workdir, &["rev-parse", "main"])?;
+    git_quietly(
+        &env.workdir,
+        &["commit", "--allow-empty", "-q", "-m", "Kept work"],
+    )?;
+    let work = super::fixture::run_git_stdout(&env.workdir, &["rev-parse", "HEAD"])?;
+    git_quietly(&env.workdir, &["reset", "-q", "--hard", &main])?;
+    for (index, node_id) in node_ids.iter().enumerate() {
         database
-            .task_worktrees()
-            .reserve_task_worktree(
-                &TaskWorktreeId {
-                    session_id: SESSION.into(),
-                    worktree_id: format!("{index}-kept"),
-                },
-                &agentty::db::TaskWorktreeOwner {
-                    graph_id: "earlier".into(),
-                    node_id: format!("node-{index}"),
-                },
-                "main",
+            .graph_dispatch()
+            .claim(
+                &earlier.id,
+                earlier.revision,
+                node_id,
+                &uuid::Uuid::from_u128(index as u128 + 1).to_string(),
+                &GraphEnvLocation::Folder(env.workdir.clone()),
             )
             .await?;
+        let worktree = TaskWorktreeId::for_node(&SESSION.into(), "earlier", node_id);
+        let worktrees = database.task_worktrees();
+        worktrees.fix_task_worktree_base(&worktree, &main).await?;
+        worktrees.mark_task_worktree_ready(&worktree).await?;
+        git_quietly(&env.workdir, &["branch", &worktree.branch(), &work])?;
     }
     let graph = standalone_graph("worktree-limit", &["api"])?;
 
@@ -1815,6 +1833,8 @@ async fn graph_worktree_limit_wait() -> E2eResult {
                     .wait_for_text("Graph controls", 5000)
                     .compose(&common::open_selected_session_view())
                     .press_key("w")
+                    .wait_for_text("Graph 1/2: earlier", 5000)
+                    .press_key("]")
                     .wait_for_text("worktree-limit", 5000)
                     .wait_for_text("resume required", 5000)
                     .press_key("s")
@@ -1833,6 +1853,217 @@ async fn graph_worktree_limit_wait() -> E2eResult {
                     let full = Region::full(waiting.cols(), waiting.rows());
                     for expected in ["Worktrees 10/10", "api: Pending", "Blocked"] {
                         assertion::assert_text_in_region(&waiting, expected, &full);
+                    }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Runs `git` with `args` in `directory`. A failure reports only the exit
+/// status, so no name in the arguments or in Git's output reaches it.
+fn git_quietly(directory: &std::path::Path, args: &[&str]) -> E2eResult {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(directory)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err(format!("git exited with {status}").into());
+    }
+
+    Ok(())
+}
+
+/// Installs a provider stub whose turns for the nodes in `writers` write a
+/// file in their worktree, so the node commits it, and whose other turns,
+/// commit messages included, change nothing.
+fn install_writer_stub(env: &BuilderEnv, writers: &str) -> E2eResult {
+    install_claude_stub(
+        env,
+        &format!(
+            r#"#!/bin/sh
+if [ "$1" = "update" ]; then exit 0; fi
+if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
+IFS= read -r prompt
+printf '%s\n' '{{"type":"system","subtype":"init"}}'
+case "$prompt" in
+  {writers}) printf 'built\n' > built.txt ;;
+esac
+printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"Built.\"}}","usage":{{"input_tokens":5,"output_tokens":9}}}}'
+"#
+        ),
+    )
+}
+
+/// Seeds the graph `restart-creation`, whose standalone writer `api` was
+/// claimed before a crash cut `git worktree add` short: its record is still
+/// being created, its folder and branch exist, and Git's record of the
+/// worktree stays locked as `initializing`.
+async fn seed_interrupted_creation(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let graph = standalone_graph("restart-creation", &["api"])?;
+    launch_restored_calls(&database, &graph).await?;
+    database
+        .graph_dispatch()
+        .claim(
+            &graph.id,
+            graph.revision,
+            "api",
+            &uuid::Uuid::from_u128(1).to_string(),
+            &GraphEnvLocation::Folder(env.workdir.clone()),
+        )
+        .await?;
+    let worktree = TaskWorktreeId::for_node(&SESSION.into(), "restart-creation", "api");
+    let main = super::fixture::run_git_stdout(&env.workdir, &["rev-parse", "main"])?;
+    database
+        .task_worktrees()
+        .fix_task_worktree_base(&worktree, &main)
+        .await?;
+    let folder = env.agentty_root.join("wt").join(worktree.directory_name());
+    git_quietly(
+        &env.workdir,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            &worktree.branch(),
+            folder.to_str().ok_or("UTF-8 worktree path")?,
+            "main",
+        ],
+    )?;
+    std::fs::write(folder.join("partial.txt"), "cut off")?;
+    std::fs::write(
+        env.workdir
+            .join(".git/worktrees")
+            .join(worktree.directory_name())
+            .join("locked"),
+        "initializing",
+    )?;
+
+    install_writer_stub(env, "*'Build api'*")
+}
+
+/// A restart discards a worktree whose creation a crash cut short, so the
+/// session's place is free again, and a retry creates it afresh.
+#[tokio::test]
+async fn graph_worktree_restart_mid_creation() -> E2eResult {
+    // Arrange
+    FeatureTest::new("graph_worktree_restart_mid_creation")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_interrupted_creation(env)))
+        .run(
+            |scenario| {
+                // Act: startup recovery fails the cut-off attempt and its
+                // sweep discards what the creation left.
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("restart-creation", 5000)
+                    .wait_for_text("api: Failed", 10000)
+                    .press_key("r")
+                    .wait_for_text("Worktrees 0/10", 10000)
+                    .capture_labeled("recovered", "The interrupted creation is gone")
+                    .press_key("t")
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .press_key("q")
+                    .wait_for_text("for node api from main (1 of 10 worktrees in use)", 20000)
+                    .wait_for_text("[Commit] committed node", 30000)
+                    .capture_labeled("recreated", "A retry creates the worktree afresh")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let recovered = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(recovered.cols(), recovered.rows());
+                    for expected in ["Worktrees 0/10", "api: Failed", "t retry node"] {
+                        assertion::assert_text_in_region(&recovered, expected, &full);
+                    }
+                    let recreated = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(recreated.cols(), recreated.rows());
+                    assertion::assert_text_in_region(
+                        &recreated,
+                        "[Worktree] Created wt/graph-ui-",
+                        &full,
+                    );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds the restored graph `discard-worktrees` of two standalone writers:
+/// `api` commits a file, and `ui` changes nothing.
+async fn seed_discardable_writers(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let graph = standalone_graph("discard-worktrees", &["api", "ui"])?;
+    launch_restored_calls(&database, &graph).await?;
+
+    install_writer_stub(env, "*'Build api'*")
+}
+
+/// A succeeded writer whose worktree holds nothing frees its place by
+/// itself; discarding one whose branch holds commits asks for typed
+/// confirmation, and frees its place once confirmed.
+#[tokio::test]
+async fn discard_graph_worktree_confirms() -> E2eResult {
+    // Arrange
+    FeatureTest::new("discard_graph_worktree_confirms")
+        .with_git()
+        .with_terminal_size(160, 36)
+        .setup(|env| Box::pin(seed_discardable_writers(env)))
+        .run(
+            |scenario| {
+                // Act: run both writers, then discard the one with work.
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .press_key("q")
+                    .wait_for_text("[Commit] committed node", 30000)
+                    .press_key("w")
+                    .wait_for_text("api: Succeeded", 30000)
+                    .wait_for_text("ui: Succeeded", 30000)
+                    .press_key("r")
+                    .wait_for_text("Worktrees 1/10", 10000)
+                    .wait_for_text("d discard worktree", 5000)
+                    .press_key("d")
+                    .wait_for_text("Type discard", 5000)
+                    .capture_labeled("asked", "Commits on the branch ask first")
+                    .write_text("discard")
+                    .press_key("Enter")
+                    .wait_for_text("Worktrees 0/10", 10000)
+                    .capture_labeled("discarded", "The confirmed discard frees its place")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let asked = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(asked.cols(), asked.rows());
+                    assertion::assert_text_in_region(
+                        &asked,
+                        "delete the worktree of node api, its branch wt/graph-ui-",
+                        &full,
+                    );
+                    let discarded = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(discarded.cols(), discarded.rows());
+                    for expected in [
+                        "Worktrees 0/10",
+                        "Discarding the worktree of node api; the chat says how it ends.",
+                    ] {
+                        assertion::assert_text_in_region(&discarded, expected, &full);
                     }
                 })
             },

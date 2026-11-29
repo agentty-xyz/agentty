@@ -1,9 +1,12 @@
-//! Startup sweep that removes leftover worktrees of archived sessions.
+//! Startup sweep that removes leftover worktrees of archived sessions and
+//! the task worktrees sessions no longer need.
 //!
 //! Archiving a session removes its worktree in a background task. A task cut
 //! off by shutdown, a crash, or a failure leaves the directory behind, so
 //! startup reconciles the worktree base against the archived session rows
-//! captured before the app handles any event.
+//! captured before the app handles any event. It also reconciles the task
+//! worktrees of every session that keeps one, which discards creations a
+//! crash cut short and finishes, or puts back, removals one cut off.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -30,6 +33,9 @@ pub(crate) struct ArchivedWorktreeSweep {
     /// Worktree folder names that a non-archived session mapped to at
     /// capture time.
     claimed_folder_names: HashSet<String>,
+    /// Sessions that keep task worktrees, whose worktrees the sweep
+    /// reconciles; an archived one keeps only those that hold work.
+    task_worktree_sessions: Vec<String>,
 }
 
 /// One archived session captured for the sweep.
@@ -65,17 +71,26 @@ impl ArchivedWorktreeSweep {
             }
         }
 
+        // An unreadable list sweeps no task worktree; the next startup
+        // tries again.
+        let task_worktree_sessions = db
+            .task_worktrees()
+            .list_task_worktree_sessions()
+            .await
+            .unwrap_or_default();
+
         Self {
             candidates,
             claimed_folder_names,
+            task_worktree_sessions,
         }
     }
 
     /// Runs the sweep in a tracked background task, so it neither delays
     /// startup nor outlives the shared shutdown grace period. Starts no task
-    /// when no archived session was captured.
+    /// when no archived session and no task worktree was captured.
     pub(crate) fn spawn(self, services: &AppServices) {
-        if self.candidates.is_empty() {
+        if self.candidates.is_empty() && self.task_worktree_sessions.is_empty() {
             return;
         }
         let sweep_services = services.clone();
@@ -99,6 +114,13 @@ impl ArchivedWorktreeSweep {
             for cleanup_error in cleanup_errors {
                 warn!(session_id = %candidate.id, "archived worktree sweep: {cleanup_error}");
             }
+        }
+        for session_id in &self.task_worktree_sessions {
+            let ended = matches!(
+                services.db().sessions().load_session(session_id).await,
+                Ok(Some(row)) if is_archived(&row)
+            );
+            SessionManager::reconcile_task_worktrees(services, session_id, ended).await;
         }
     }
 

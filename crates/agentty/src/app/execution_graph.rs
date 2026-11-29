@@ -20,6 +20,7 @@ use ag_worker::{
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
+use crate::app::command_gateway::DiscardTaskWorktreeRequest;
 use crate::app::graph_activity::GraphActivity;
 use crate::app::graph_budget::GraphBudgetLedger;
 use crate::app::review_graph::ReviewGraphHost;
@@ -640,11 +641,41 @@ impl App {
         if let Some(operation_id) = flagged {
             self.sessions.cancel_agent_task_attempt(&operation_id);
         }
-        // Cancelling keeps the node's Env, including a task worktree of its
-        // own, which stays until its session ends. Discarding that worktree
-        // after cancellation asks the user first when it holds commits; that
-        // check belongs here.
+        // Once the canceled node settles, its driver's pass reconciles the
+        // session's worktrees: a canceled owner's worktree goes with its
+        // uncommitted changes, as the confirmation says, unless it holds
+        // commits or unstarted nodes still need it.
         self.services.wake_graphs();
+
+        Ok(())
+    }
+
+    /// Discards the worktree of a parked standalone node, as the terminal
+    /// inspector's `d` asks: its directory, its branch, and, only when the
+    /// user confirmed it, the commits on that branch. Refused while unstarted
+    /// nodes still need the worktree; the chat reports the removal.
+    /// Starts discarding the worktree of a parked standalone node, as the
+    /// terminal inspector's `d` asks, once its graph still shows the node
+    /// owning it; the session's chat reports the outcome.
+    pub(super) async fn discard_api_task_worktree(
+        &mut self,
+        request: DiscardTaskWorktreeRequest,
+    ) -> Result<(), ag_session::SessionError> {
+        let progress = self
+            .graph_node_control_progress(&request.graph.graph_id)
+            .await?;
+        let check = SessionManager::discard_check(&self.services, &progress, &request)
+            .await
+            .map_err(|error| ag_session::SessionError::Operation(error.to_string()))?;
+        let transcript = self
+            .reply_session_handles(&progress.session_id)
+            .map(|(_, transcript)| transcript);
+        SessionManager::spawn_task_worktree_discard(
+            &self.services,
+            progress.session_id.clone(),
+            (request, check),
+            transcript,
+        );
 
         Ok(())
     }
@@ -1111,6 +1142,8 @@ impl AppServices {
             // The stopped driver no longer holds the session's automatic
             // review; the update lets the reducer start a deferred one.
             drop(activity);
+            // A canceled graph leaves its nodes' worktrees behind.
+            services.reconcile_graph_worktrees(&graph);
             SessionTaskService::emit_session_updated(
                 &services.event_sender(),
                 &services.session_update_versions(),
@@ -1172,6 +1205,7 @@ impl AppServices {
             session.leases.finish(self).await;
             match result {
                 Ok(receipts) if !receipts.is_empty() => {
+                    self.reconcile_graph_worktrees(graph);
                     self.announce_outputs_awaiting_acceptance(
                         graph,
                         &receipts,
@@ -1190,31 +1224,9 @@ impl AppServices {
                 Ok(_) => {}
                 Err(error) => {
                     tracing::warn!(graph_id = graph.id, %error, "Graph dispatch failed");
-                    // Keep the driver subscribed for explicit retry intent.
-                    // Existing receipts still prevent automatic node replay.
-                    let has_execution = self
-                        .db()
-                        .graphs()
-                        .progress(&graph.id)
-                        .await
-                        .ok()
-                        .flatten()
-                        .is_some_and(|progress| {
-                            progress
-                                .nodes
-                                .iter()
-                                .any(|node| !node.executions.is_empty())
-                        });
-                    if !has_execution {
+                    if !self.keeps_driving_after_failed_pass(graph).await {
                         return false;
                     }
-                    // A failed graph no longer holds the session's automatic
-                    // review; the update lets the reducer start a deferred one.
-                    SessionTaskService::emit_session_updated(
-                        &self.event_sender(),
-                        &self.session_update_versions(),
-                        &graph.session_id,
-                    );
                 }
             }
             // Dispatch can be idle at an acceptance or clarification gate;
@@ -1244,6 +1256,58 @@ impl AppServices {
                 () = executor.environment_released() => {},
             }
         }
+    }
+
+    /// Settles a dispatch pass that failed: reconciles the session's task
+    /// worktrees, which a failed creation leaves, and returns whether the
+    /// driver keeps waiting, which it does once any node executed.
+    async fn keeps_driving_after_failed_pass(&self, graph: &ExecutionGraph) -> bool {
+        self.reconcile_graph_worktrees(graph);
+        // Keep the driver subscribed for explicit retry intent. Existing
+        // receipts still prevent automatic node replay.
+        let has_execution = self
+            .db()
+            .graphs()
+            .progress(&graph.id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|progress| {
+                progress
+                    .nodes
+                    .iter()
+                    .any(|node| !node.executions.is_empty())
+            });
+        if has_execution {
+            // A failed graph no longer holds the session's automatic
+            // review; the update lets the reducer start a deferred one.
+            SessionTaskService::emit_session_updated(
+                &self.event_sender(),
+                &self.session_update_versions(),
+                &graph.session_id,
+            );
+        }
+
+        has_execution
+    }
+
+    /// Reconciles the task worktrees of `graph`'s session in a tracked
+    /// background task once nodes of `graph` settled or it stopped, so a
+    /// canceled, withdrawn, or failed owner, or a failed creation, frees
+    /// its place. Graphs without task worktrees need none.
+    fn reconcile_graph_worktrees(&self, graph: &ExecutionGraph) {
+        if !graph
+            .nodes
+            .iter()
+            .any(|node| matches!(node.env_id, EnvId::TaskWorktree(_)))
+        {
+            return;
+        }
+        let services = self.clone();
+        let session_id = graph.session_id.to_string();
+        self.track_cleanup_task(spawn::spawn_detached(async move {
+            SessionManager::reconcile_task_worktrees(&services, &session_id, false).await;
+        }));
     }
 
     /// Runs one dispatch `pass` and refreshes the views of `session_id`

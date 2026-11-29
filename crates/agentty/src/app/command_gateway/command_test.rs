@@ -61,6 +61,7 @@ fn remote_control_is_served_exactly_the_mutations_the_owner_approved() {
         // Withdrawing and cancelling a node are terminal-only steps.
         (withdraw_execution_graph_node(), RemoteScope::NotServed),
         (cancel_execution_graph_node(), RemoteScope::NotServed),
+        (discard_task_worktree(), RemoteScope::NotServed),
         (resume_execution_graph(), RemoteScope::NotServed),
         (extend_execution_graph_budget(), RemoteScope::NotServed),
         (continue_execution_graph_node(), RemoteScope::NotServed),
@@ -101,7 +102,7 @@ fn remote_control_is_served_exactly_the_mutations_the_owner_approved() {
 }
 
 /// Number of [`SessionMutation`] shapes [`variant_number`] tells apart.
-const MUTATION_VARIANTS: usize = 27;
+const MUTATION_VARIANTS: usize = 28;
 
 /// Numbers each mutation shape. A new variant fails to compile here until
 /// it is numbered; keep [`MUTATION_VARIANTS`] one past the highest number,
@@ -140,6 +141,7 @@ fn variant_number(mutation: &SessionMutation) -> usize {
         SessionMutation::SyncProject { .. } => 24,
         SessionMutation::WithdrawExecutionGraphNode { .. } => 25,
         SessionMutation::CancelExecutionGraphNode { .. } => 26,
+        SessionMutation::DiscardTaskWorktree { .. } => 27,
     }
 }
 
@@ -426,6 +428,17 @@ fn cancel_execution_graph_node() -> SessionMutation {
             execution: run_request().dispatch.record.execution,
             graph: graph_control(),
             node_id: "first".into(),
+        }),
+    }
+}
+
+fn discard_task_worktree() -> SessionMutation {
+    SessionMutation::DiscardTaskWorktree {
+        request: Box::new(super::DiscardTaskWorktreeRequest {
+            confirmed: false,
+            graph: graph_control(),
+            node_id: "first".into(),
+            worktree: ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "first"),
         }),
     }
 }
