@@ -6,24 +6,17 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::support::{
-    Client, FLOOD_PINGS, PIPE_BYTES, Relay, TestResult, hangs_up_within, next_data, next_stream_id,
-    ping_payload, read_to_the_end, send_pings, settle,
+    Client, FLOOD_PINGS, PIPE_BYTES, PROMPT, Relay, TICK, TestResult, connect_path,
+    hangs_up_within, next_data, next_stream_id, ping_payload, read_to_the_end, send_pings, settle,
 };
 use crate::RelayLimits;
 use crate::server::{
-    ACCEPT_PATH_PREFIX, CONNECT_PATH_PREFIX, CONTROL_FRAME_BYTES, CONTROL_MESSAGE_BYTES,
-    STREAM_MESSAGE_BYTES, write_buffer_bytes,
+    ACCEPT_PATH_PREFIX, CONTROL_FRAME_BYTES, CONTROL_MESSAGE_BYTES, STREAM_MESSAGE_BYTES,
+    write_buffer_bytes,
 };
 
 /// Address a proxy names for the device in tests that count it apart.
 const DEVICE: &str = "198.51.100.1";
-/// Longest wait, on the paused clock, for a hang-up the relay has already
-/// made or makes without waiting: far below the deadlines these tests
-/// leave running, which a relay still waiting would reach first.
-const PROMPT: Duration = Duration::from_secs(1);
-/// One step of the timer, so a sleep ends after a deadline set in the same
-/// instant.
-const TICK: Duration = Duration::from_millis(1);
 
 #[tokio::test]
 async fn what_waits_for_a_client_that_does_not_read_stays_within_its_write_buffer() -> TestResult {
@@ -116,7 +109,7 @@ async fn a_close_whose_frame_does_not_fit_holds_its_closing_slot_until_the_deadl
     let mut device = full_device_whose_stream_ended(&relay).await?;
 
     // Act
-    let mut while_closing = relay.unanswered_refusal(DEVICE).await?;
+    let mut while_closing = relay.unanswered_refusal(Some(DEVICE)).await?;
     let while_closing_hung_up = hangs_up_within(&mut while_closing, PROMPT).await;
     tokio::time::sleep(limits.close_timeout + TICK).await;
     let device_read = timeout(PROMPT, read_to_the_end(&mut device)).await?;
@@ -191,14 +184,6 @@ async fn full_device_whose_stream_ended(relay: &Relay) -> TestResult<Client> {
     };
 
     Ok(device)
-}
-
-/// Path a device opens a stream toward `instance_key` on.
-fn connect_path(instance_key: &StaticKeypair) -> String {
-    format!(
-        "{CONNECT_PATH_PREFIX}{}",
-        instance_key.public().fingerprint()
-    )
 }
 
 /// Reads `client` until the pong to the last ping [`send_pings`] sent and

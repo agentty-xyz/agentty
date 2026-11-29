@@ -10,7 +10,7 @@ use ag_relay::{
     RelayHandle, RelayLimits, STREAM_MESSAGE_PREFIX,
 };
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -25,19 +25,10 @@ pub(crate) type TestResult<Value = ()> = Result<Value, Box<dyn Error>>;
 
 /// Longest wait for an expected message before a test fails.
 const MESSAGE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Header a relay started with [`start_behind_proxy`] reads client
-/// addresses from.
-pub(crate) const CLIENT_ADDRESS_HEADER: &str = "x-real-ip";
 
 /// Starts a relay on a free loopback port.
 pub(crate) async fn start(limits: RelayLimits) -> TestResult<RelayHandle> {
     start_with_header(limits, None).await
-}
-
-/// Starts a relay that reads client addresses from
-/// [`CLIENT_ADDRESS_HEADER`], as one behind a proxy does.
-pub(crate) async fn start_behind_proxy(limits: RelayLimits) -> TestResult<RelayHandle> {
-    start_with_header(limits, Some(CLIENT_ADDRESS_HEADER)).await
 }
 
 /// Starts a relay that reads client addresses from `header`.
@@ -138,27 +129,6 @@ pub(crate) async fn connect_device(
     let path = format!("{CONNECT_PATH_PREFIX}{}", instance.public().fingerprint());
 
     open(relay, &path).await
-}
-
-/// Opens a device stream toward `instance` from `client`, the address a
-/// relay started with [`start_behind_proxy`] counts it under.
-pub(crate) async fn connect_device_from(
-    relay: &RelayHandle,
-    instance: &StaticKeypair,
-    client: &str,
-) -> TestResult<Client> {
-    let url = format!(
-        "ws://{}{CONNECT_PATH_PREFIX}{}",
-        relay.local_addr(),
-        instance.public().fingerprint()
-    );
-    let mut request = url.into_client_request()?;
-    request
-        .headers_mut()
-        .insert(CLIENT_ADDRESS_HEADER, HeaderValue::from_str(client)?);
-    let (device, _) = connect_async(request).await?;
-
-    Ok(device)
 }
 
 /// Reads the next stream notice on `control` and answers the stream.
@@ -267,23 +237,14 @@ pub(crate) async fn refused_status(relay: &RelayHandle, path: &str) -> TestResul
     }
 }
 
-/// Upgrades a plain TCP connection to `path` on the relay, from `client`
-/// when given, the address a relay started with
-/// [`CLIENT_ADDRESS_HEADER`] counts it under. The test then writes and
-/// reads raw bytes, so nothing answers a close frame unless the test sends
-/// the answer itself.
-pub(crate) async fn raw_upgrade(
-    relay: &RelayHandle,
-    path: &str,
-    client: Option<&str>,
-) -> TestResult<TcpStream> {
+/// Upgrades a plain TCP connection to `path` on the relay. The test then
+/// writes and reads raw bytes, so nothing answers a close frame.
+pub(crate) async fn raw_upgrade(relay: &RelayHandle, path: &str) -> TestResult<TcpStream> {
     let mut connection = TcpStream::connect(relay.local_addr()).await?;
-    let client_header =
-        client.map_or_default(|address| format!("{CLIENT_ADDRESS_HEADER}: {address}\r\n"));
     let request = format!(
         "GET {path} HTTP/1.1\r\nHost: relay\r\nConnection: Upgrade\r\nUpgrade: \
          websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: \
-         dGhlIHNhbXBsZSBub25jZQ==\r\n{client_header}\r\n"
+         dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
     );
     connection.write_all(request.as_bytes()).await?;
     let mut head = Vec::new();
@@ -295,55 +256,4 @@ pub(crate) async fn raw_upgrade(
     }
 
     Ok(connection)
-}
-
-/// Starts a registration from `client` that fails its handshake at once,
-/// as a text message does, and returns the raw connection once the relay's
-/// close frame has arrived, unanswered.
-pub(crate) async fn unanswered_refusal(
-    relay: &RelayHandle,
-    client: Option<&str>,
-) -> TestResult<TcpStream> {
-    let mut connection = raw_upgrade(relay, REGISTER_PATH, client).await?;
-    // A masked text frame holding one byte.
-    connection
-        .write_all(&[0x81, 0x81, 0, 0, 0, 0, b'x'])
-        .await?;
-    raw_close_frame(&mut connection).await?;
-
-    Ok(connection)
-}
-
-/// Reads raw frames from the relay until its close frame, skipping the
-/// others, and returns the close frame's payload unanswered.
-pub(crate) async fn raw_close_frame(connection: &mut TcpStream) -> TestResult<Vec<u8>> {
-    loop {
-        let mut header = [0; 2];
-        tokio::time::timeout(MESSAGE_TIMEOUT, connection.read_exact(&mut header)).await??;
-        let length = match header[1] & 0x7f {
-            126 => usize::from(connection.read_u16().await?),
-            127 => usize::try_from(connection.read_u64().await?)?,
-            length => usize::from(length),
-        };
-        let mut payload = vec![0; length];
-        connection.read_exact(&mut payload).await?;
-        if header[0] == 0x88 {
-            return Ok(payload);
-        }
-    }
-}
-
-/// Sends the client's answer to a close frame on a raw connection.
-pub(crate) async fn answer_close(connection: &mut TcpStream) -> TestResult {
-    // A masked close frame without a payload.
-    connection.write_all(&[0x88, 0x80, 0, 0, 0, 0]).await?;
-
-    Ok(())
-}
-
-/// Waits until the relay hangs up `connection`, reading and dropping what
-/// arrives before; a reset counts as hanging up.
-pub(crate) async fn hung_up(connection: &mut (impl AsyncRead + Unpin)) {
-    let mut buffer = [0; 512];
-    while let Ok(1..) = connection.read(&mut buffer).await {}
 }
