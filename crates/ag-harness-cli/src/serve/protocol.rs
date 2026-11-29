@@ -28,6 +28,12 @@ use serde_json::{Map, Value};
 /// printed by `serve --print-schema`.
 pub(crate) const PROTOCOL_SCHEMA: &str = include_str!("../../schema/serve_protocol.json");
 
+/// Version of the protocol, which `initialize` reports. Raise it with every
+/// change a client written for the previous version could misread; the
+/// `initialize` request and its `protocol_version` field never change, so
+/// every client can read the version.
+pub(crate) const PROTOCOL_VERSION: u32 = 1;
+
 /// JSON-RPC code of a line that is not valid JSON.
 pub(crate) const PARSE_ERROR: i64 = -32_700;
 /// JSON-RPC code of a message that is not a valid request.
@@ -39,6 +45,8 @@ pub(crate) const INVALID_PARAMS: i64 = -32_602;
 /// JSON-RPC code of a harness or session failure, classified by
 /// [`ErrorData`].
 pub(crate) const SERVER_ERROR: i64 = -32_000;
+/// JSON-RPC code of a request sent before `initialize`.
+pub(crate) const NOT_INITIALIZED: i64 = -32_002;
 
 /// The JSON-RPC version marker, always `"2.0"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -139,6 +147,11 @@ impl Envelope {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
 pub(crate) enum Call {
+    /// Reports the protocol version and the server's features. Every other
+    /// method except `shutdown` fails until the client sent it; a client
+    /// checks `protocol_version` before relying on any other method.
+    #[serde(rename = "initialize")]
+    Initialize(InitializeParams),
     /// Creates a durable session and opens it on this server.
     #[serde(rename = "session/create")]
     SessionCreate(SessionCreateParams),
@@ -167,7 +180,8 @@ pub(crate) enum Call {
 
 impl Call {
     /// Every method name the server answers.
-    pub(crate) const METHODS: [&str; 7] = [
+    pub(crate) const METHODS: [&str; 8] = [
+        "initialize",
         "session/create",
         "session/resume",
         "run/start",
@@ -202,6 +216,11 @@ impl Call {
         })
     }
 }
+
+/// Parameters of `initialize`: none. Unknown parameters are ignored, so a
+/// client written for any protocol version can send the request.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct InitializeParams {}
 
 /// Parameters of `session/create`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -415,6 +434,8 @@ impl From<LimitsChoice> for RunLimits {
 #[derive(Debug, JsonSchema, Serialize)]
 #[serde(untagged)]
 pub(crate) enum MethodResult {
+    /// `initialize`.
+    Initialized(Initialized),
     /// `session/create` and `session/resume`.
     SessionOpened(SessionOpened),
     /// `run/start`.
@@ -425,6 +446,30 @@ pub(crate) enum MethodResult {
     Usage(SessionUsage),
     /// `run/cancel` and `shutdown`.
     Empty(Empty),
+}
+
+/// Result of `initialize`: the protocol this server speaks and what it
+/// offers.
+#[derive(Debug, JsonSchema, Serialize)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct Initialized {
+    /// Optional capabilities of this server.
+    pub(crate) features: Features,
+    /// Version of the protocol; a client that was not written for it
+    /// should stop instead of guessing at message shapes.
+    pub(crate) protocol_version: u32,
+    /// Version of the `ag-harness` executable, for diagnostics only.
+    pub(crate) server_version: String,
+}
+
+/// Optional capabilities of a server, which depend on how it was started.
+#[derive(Debug, JsonSchema, Serialize)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct Features {
+    /// Names of the tools every run offers, in order: none without
+    /// `--read-dir`, `read` with it, and `write` with `--allow-write`,
+    /// whose calls each send an `approval/decide` request.
+    pub(crate) tools: Vec<String>,
 }
 
 /// Result of `session/create` and `session/resume`: the opened session.
@@ -540,7 +585,8 @@ impl ErrorResponse {
 pub(crate) struct ErrorObject {
     /// JSON-RPC error code: `-32700` for unreadable JSON, `-32600` for an
     /// invalid request, `-32601` for an unknown method, `-32602` for
-    /// invalid parameters, and `-32000` for a harness failure.
+    /// invalid parameters, `-32002` for a request sent before `initialize`,
+    /// and `-32000` for a harness failure.
     pub(crate) code: i64,
     /// Classification of a `-32000` harness failure.
     #[serde(skip_serializing_if = "Option::is_none")]

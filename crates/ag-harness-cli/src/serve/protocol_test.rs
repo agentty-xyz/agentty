@@ -16,13 +16,15 @@ use serde_json::{Value, json};
 
 use super::{
     Answer, ApprovalDecision, Call, Empty, Envelope, ErrorData, ErrorObject, ErrorResponse,
-    GenerationChoice, INVALID_PARAMS, INVALID_REQUEST, JsonRpcVersion, LimitsChoice,
-    METHOD_NOT_FOUND, MethodResult, ModelChoice, Notification, OutputChoice, PROTOCOL_SCHEMA,
-    RequestId, Response, SERVER_ERROR, ServerRequest, SessionOpened, StoreChoice, line,
+    Features, GenerationChoice, INVALID_PARAMS, INVALID_REQUEST, Initialized, JsonRpcVersion,
+    LimitsChoice, METHOD_NOT_FOUND, MethodResult, ModelChoice, NOT_INITIALIZED, Notification,
+    OutputChoice, PROTOCOL_SCHEMA, PROTOCOL_VERSION, RequestId, Response, SERVER_ERROR,
+    ServerRequest, SessionOpened, StoreChoice, line,
 };
 
 /// Result definition of each method, in [`Call::METHODS`] order.
-const METHOD_RESULTS: [(&str, &str); 7] = [
+const METHOD_RESULTS: [(&str, &str); 8] = [
+    ("initialize", "Initialized"),
     ("session/create", "SessionOpened"),
     ("session/resume", "SessionOpened"),
     ("run/start", "RunStarted"),
@@ -242,6 +244,7 @@ fn envelope_rejects_invalid_requests_with_their_readable_identifier() {
 fn every_listed_method_decodes_and_unknown_methods_and_params_are_rejected() {
     // Arrange
     let params = [
+        json!({"client": "a later version"}),
         json!({"model": {"role": "smart"}, "output": {"type": "text"}}),
         json!({"model": {"id": "openai/gpt-6-luna"}, "session": "s"}),
         json!({"session": "s", "input": "hi"}),
@@ -265,8 +268,9 @@ fn every_listed_method_decodes_and_unknown_methods_and_params_are_rejected() {
 
     // Assert
     assert!(decoded.iter().all(Result::is_ok), "{decoded:?}");
+    assert!(matches!(decoded[0], Ok(Call::Initialize(_))));
     assert!(matches!(
-        decoded[4],
+        decoded[5],
         Ok(Call::SessionTranscript(ref params)) if params.range == TurnRange::All
     ));
     assert_eq!(
@@ -384,6 +388,20 @@ fn server_messages_encode_as_schema_valid_lines() -> Result<(), serde_json::Erro
     };
     let messages = [
         line(&Response::new(
+            RequestId(json!(0)),
+            MethodResult::Initialized(Initialized {
+                features: Features {
+                    tools: vec!["read".to_string()],
+                },
+                protocol_version: PROTOCOL_VERSION,
+                server_version: "1.0.0".to_string(),
+            }),
+        ))?,
+        line(&ErrorResponse::new(
+            Some(RequestId(json!(9))),
+            ErrorObject::new(NOT_INITIALIZED, "not initialized".to_string()),
+        ))?,
+        line(&Response::new(
             RequestId(json!(1)),
             MethodResult::SessionOpened(SessionOpened {
                 session: "s".to_string(),
@@ -412,11 +430,16 @@ fn server_messages_encode_as_schema_valid_lines() -> Result<(), serde_json::Erro
     for message in &decoded {
         assert!(validator.is_valid(message), "invalid message: {message}");
     }
-    assert_eq!(decoded[1]["result"], json!({}));
-    assert_eq!(decoded[3]["id"], Value::Null);
-    assert_eq!(decoded[4]["method"], json!("run/event"));
     assert_eq!(
-        decoded[4]["params"]["event"]["kind"]["type"],
+        decoded[0]["result"],
+        json!({"features": {"tools": ["read"]}, "protocol_version": 1, "server_version": "1.0.0"})
+    );
+    assert_eq!(decoded[1]["error"]["code"], json!(NOT_INITIALIZED));
+    assert_eq!(decoded[3]["result"], json!({}));
+    assert_eq!(decoded[5]["id"], Value::Null);
+    assert_eq!(decoded[6]["method"], json!("run/event"));
+    assert_eq!(
+        decoded[6]["params"]["event"]["kind"]["type"],
         json!("completed")
     );
 
@@ -474,6 +497,7 @@ fn schema_accepts_requests_and_rejects_unknown_methods() {
         }),
         json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown"}),
         json!({"jsonrpc": "2.0", "method": "run/cancel", "params": {"run": "r"}}),
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize"}),
     ];
     let rejected = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "run/pause", "params": {}}),
@@ -491,7 +515,7 @@ fn schema_accepts_requests_and_rejects_unknown_methods() {
         .collect();
 
     // Assert
-    assert_eq!(accepted, [true, true, true]);
+    assert_eq!(accepted, [true, true, true, true]);
     assert_eq!(rejected, [false, false]);
 }
 

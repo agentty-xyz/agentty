@@ -104,19 +104,25 @@ lists no models and no turn reports a cost.
 
 `serve` lets non-Rust programs drive sessions over standard input and output with
 JSON-RPC 2.0, one JSON message per line. The protocol is **unstable**: methods and
-message shapes may change in any release.
+message shapes may change in any release, and every incompatible change raises the
+protocol version that `initialize` reports.
 
 ```sh
 cargo run --locked -p ag-harness-cli -- serve
 ```
 
 ```json
+{"jsonrpc":"2.0","id":0,"method":"initialize"}
 {"jsonrpc":"2.0","id":1,"method":"session/create","params":{"model":{"role":"smart"},"output":{"type":"json","schema":{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}}}}
 {"jsonrpc":"2.0","id":2,"method":"run/start","params":{"session":"<id from 1>","input":"Hello"}}
 ```
 
-- Methods: `session/create`, `session/resume`, `run/start`, `run/cancel`,
+- Methods: `initialize`, `session/create`, `session/resume`, `run/start`, `run/cancel`,
   `session/transcript`, `session/usage`, and `shutdown`.
+- Send `initialize` first. It answers with `protocol_version`, `server_version`, and
+  `features.tools`, the tools runs offer; check `protocol_version` and stop if the
+  client was not written for it. Until then every other request except `shutdown` fails
+  with error `-32002`.
 - Models are selected by catalog role (`{"role": "smart"}`), catalog ID, or
   `{"id": "provider/model"}`, with credentials from the environment as for `run`.
   Sessions live in the server's memory unless `store` names a SQLite file;

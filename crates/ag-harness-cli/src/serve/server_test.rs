@@ -15,7 +15,8 @@ use ag_harness::provider::{GPT_6_LUNA, MUSE_SPARK_1_3, ModelProvider};
 use ag_harness::{Repository, ToolSet};
 use serde_json::{Value, json};
 use tokio::io::{
-    AsyncBufReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader, DuplexStream, Lines,
+    AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader,
+    DuplexStream, Lines,
 };
 use tokio::task::{JoinHandle, LocalSet};
 use wiremock::matchers::{body_string_contains, method, path};
@@ -23,12 +24,17 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{INVALID_ANSWER, Settings, event_line, serve};
 use crate::serve::protocol::{
-    INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, SERVER_ERROR,
+    INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NOT_INITIALIZED, PARSE_ERROR,
+    PROTOCOL_VERSION, SERVER_ERROR,
 };
 
 /// Longest wait for a message the server should write, so a regression
 /// fails with its assertion instead of hanging on a delayed provider.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// An `initialize` notification line, which initializes the server without
+/// an answer.
+const INITIALIZE: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"initialize\"}\n";
 
 type Environment = Box<dyn FnMut(&str) -> Result<String, env::VarError> + Send>;
 
@@ -134,10 +140,20 @@ fn settings(tools: Option<(Repository, ToolSet, Duration)>) -> Settings {
     }
 }
 
-/// Serves `input` to the end and returns every written message.
+/// Serves `input` after an `initialize` notification, which is not
+/// answered, and returns every written message.
 async fn exchange(input: &str, environment: Environment) -> (Vec<Value>, io::Result<()>) {
+    exchange_uninitialized(&format!("{INITIALIZE}{input}"), environment, settings(None)).await
+}
+
+/// Serves `input` as is to the end and returns every written message.
+async fn exchange_uninitialized(
+    input: &str,
+    environment: Environment,
+    settings: Settings,
+) -> (Vec<Value>, io::Result<()>) {
     let mut output = Vec::new();
-    let served = serve(input.as_bytes(), &mut output, environment, settings(None)).await;
+    let served = serve(input.as_bytes(), &mut output, environment, settings).await;
     let messages = String::from_utf8(output)
         .expect("output should be UTF-8")
         .lines()
@@ -171,11 +187,13 @@ impl Client {
         Self::start_with(environment, settings(None))
     }
 
+    /// Starts a server whose input begins with an `initialize`
+    /// notification.
     fn start_with(environment: Environment, settings: Settings) -> Self {
         let (input, server_input) = tokio::io::duplex(1 << 16);
         let (server_output, output) = tokio::io::duplex(1 << 20);
         let server = tokio::task::spawn_local(serve(
-            BufReader::new(server_input),
+            BufReader::new(INITIALIZE.as_bytes().chain(server_input)),
             server_output,
             environment,
             settings,
@@ -321,6 +339,76 @@ async fn malformed_lines_are_answered_without_stopping_the_server() {
     assert_eq!(messages[3]["id"], json!(2));
     assert_eq!(error_kind(&messages[4]), &json!("not_found"));
     assert_eq!(messages[4]["error"]["data"]["retryable"], json!(false));
+}
+
+#[tokio::test]
+async fn initialize_reports_the_protocol_and_unlocks_every_method() {
+    // Arrange
+    let repository = tempfile::tempdir().expect("temporary repository should exist");
+    let tools = (
+        crate::repository_or_default(repository.path().to_path_buf(), None)
+            .expect("repository should open"),
+        ToolSet::empty().with_read().with_write(),
+        READ_TIMEOUT,
+    );
+    let input = lines(&[
+        request(1, "run/cancel", json!({"run": "r"})),
+        request(2, "initialize", json!({})),
+        request(3, "initialize", json!({"client": "a later version"})),
+        request(4, "run/cancel", json!({"run": "r"})),
+    ]);
+
+    // Act
+    let (messages, served) = exchange_uninitialized(
+        &input,
+        environment("http://127.0.0.1:9", &[]),
+        settings(Some(tools)),
+    )
+    .await;
+    let (stopped, stopped_served) = exchange_uninitialized(
+        &lines(&[request(1, "shutdown", json!({}))]),
+        environment("http://127.0.0.1:9", &[]),
+        settings(None),
+    )
+    .await;
+
+    // Assert
+    assert!(served.is_ok() && stopped_served.is_ok());
+    assert_eq!(messages[0]["id"], json!(1));
+    assert_eq!(messages[0]["error"]["code"], json!(NOT_INITIALIZED));
+    assert_eq!(
+        messages[0]["error"]["message"],
+        json!("the server is not initialized; send `initialize` first")
+    );
+    assert_eq!(
+        messages[1]["result"],
+        json!({
+            "features": {"tools": ["read", "write"]},
+            "protocol_version": PROTOCOL_VERSION,
+            "server_version": env!("CARGO_PKG_VERSION")
+        })
+    );
+    assert_eq!(messages[2]["result"], messages[1]["result"]);
+    assert_eq!(error_kind(&messages[3]), &json!("not_found"));
+    assert_eq!(stopped, [json!({"jsonrpc": "2.0", "id": 1, "result": {}})]);
+}
+
+#[tokio::test]
+async fn initialize_reports_no_tools_without_a_repository() {
+    // Arrange
+    let input = lines(&[request(1, "initialize", json!({}))]);
+
+    // Act
+    let (messages, served) = exchange_uninitialized(
+        &input,
+        environment("http://127.0.0.1:9", &[]),
+        settings(None),
+    )
+    .await;
+
+    // Assert
+    assert!(served.is_ok());
+    assert_eq!(messages[0]["result"]["features"], json!({"tools": []}));
 }
 
 #[tokio::test]
@@ -975,7 +1063,7 @@ async fn a_failed_event_write_still_stops_every_run() {
     // Arrange
     let provider = waiting_provider(answer("unused")).await;
     let output = json!({"type": "json", "schema": message_schema()});
-    let input = lines(&[
+    let requests = lines(&[
         request(
             1,
             "session/create",
@@ -983,6 +1071,7 @@ async fn a_failed_event_write_still_stops_every_run() {
         ),
         request(2, "run/start", json!({"session": "s", "input": "Wait"})),
     ]);
+    let input = format!("{INITIALIZE}{requests}");
 
     // Act
     let served = tokio::time::timeout(
