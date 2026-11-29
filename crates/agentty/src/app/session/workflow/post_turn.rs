@@ -866,6 +866,7 @@ async fn check_orchestrator_directives(
         Some(OrchestratorTurnRecord {
             batch_id,
             directives: recorded.directives,
+            events: scope.events.clone(),
             reported: scope.reported.clone(),
         }),
         pending_batch,

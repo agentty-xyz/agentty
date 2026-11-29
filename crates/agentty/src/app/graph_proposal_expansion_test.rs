@@ -800,7 +800,7 @@ fn provider() -> MockAppServerClient {
 }
 
 /// The generation answer [`provider`] gives for `prompt`.
-fn proposal_answer(prompt: &TurnPrompt) -> String {
+pub(super) fn proposal_answer(prompt: &TurnPrompt) -> String {
     let mut proposal = graph_proposal();
     proposal.nodes[0].agent_id = "planner".into();
     if prompt.contains("each a possible expansion target (JSON data): []") {
@@ -867,7 +867,12 @@ async fn progress(app: &App, graph_id: &str) -> ag_session::ExecutionGraphProgre
 }
 
 /// Waits for `node_id` of `graph_id` to reach `status`.
-async fn wait_for_node(app: &App, graph_id: &str, node_id: &str, status: GraphNodeStatus) {
+pub(super) async fn wait_for_node(
+    app: &App,
+    graph_id: &str,
+    node_id: &str,
+    status: GraphNodeStatus,
+) {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let reached = progress(app, graph_id)

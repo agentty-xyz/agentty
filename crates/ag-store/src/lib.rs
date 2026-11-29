@@ -64,7 +64,8 @@ pub use session_document::SessionDocumentRepository;
 #[cfg(any(test, feature = "test-utils"))]
 pub use session_orchestration::MockSessionOrchestrationRepository;
 pub use session_orchestration::{
-    NewOrchestratorDirective, OrchestratorDirectiveKey, OrchestratorDirectiveRecord,
+    NewOrchestrationEvent, NewOrchestratorDirective, OrchestrationEventKind,
+    OrchestrationEventRecord, OrchestratorDirectiveKey, OrchestratorDirectiveRecord,
     OrchestratorDirectiveState, OrchestratorTurnRecord, PoolAllotment, PoolGrant,
     ReportedOrchestratorDirective, SessionOrchestration, SessionOrchestrationRepository,
 };

@@ -36,9 +36,10 @@ pub use model::{
 pub use orchestrator::{
     GraphDirective, GraphDirectiveItem, GraphDirectiveKind, GraphDirectiveNode,
     InvalidGraphDirective, InvalidGraphDirectiveReason, OrchestratorBrief, OrchestratorBriefAgent,
-    OrchestratorBriefCount, OrchestratorBriefGraph, OrchestratorBriefLimits, OrchestratorBriefNode,
-    OrchestratorBriefNote, OrchestratorBriefOutcome, OrchestratorBriefOutcomeState,
-    OrchestratorBriefWaitingItem, OrchestratorBriefWaitingKind,
+    OrchestratorBriefCount, OrchestratorBriefEvent, OrchestratorBriefEventKind,
+    OrchestratorBriefGraph, OrchestratorBriefLimits, OrchestratorBriefNode, OrchestratorBriefNote,
+    OrchestratorBriefOutcome, OrchestratorBriefOutcomeState, OrchestratorBriefWaitingItem,
+    OrchestratorBriefWaitingKind,
 };
 pub use parse::{
     format_protocol_parse_debug_details, parse_agent_response_strict,

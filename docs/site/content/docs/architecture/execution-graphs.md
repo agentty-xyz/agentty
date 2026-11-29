@@ -584,6 +584,32 @@ message reaches the orchestrator unless `n` moved it to a waiting item; the sess
 keeps answering items first, and no orchestrator mutation is served to remote devices. A
 brief that cannot be read lets the turn run without one.
 
+In an orchestrated session, the host reconciles `session_orchestration_event` with the
+stored state of each graph a proposal launched: when its driver starts, after every pass
+whether the pass succeeded or failed, as nodes settle beside a running pass, and after a
+withdrawal, which may complete a graph no live driver runs. It records one event per
+node whose latest execution succeeded, failed, or asked, and one when the graph
+completes at a revision, unique by session, kind, graph, node, and execution or
+revision, so a repeat records nothing; a canceled or withdrawn node records none. An
+execution whose settlement its graph's executor has not stored yet, sampled just before
+the read, waits for a later reconcile rather than reading as failed. Only executions
+created since the session began to orchestrate, its `enabled_at`, count, so nothing that
+ran before is announced; a graph whose every execution is older records no completion. A
+reconcile reads the node results and graph name only for settlements not recorded yet,
+and writes nothing when none is new. Each event carries its `[Graph]` notice, naming the
+node and graph in code spans with a failure's cleaned error on one line; one transaction
+marks the event announced, only if it was not, and appends the notice to the transcript,
+so each notice is written exactly once, even by reconciles in two processes, and a
+notice that fails to be written stays for the next reconcile. A question and an output
+awaiting approval have their own notice instead. The excerpt, the node's answer, error,
+or questions, keeps its lines, is stripped of hidden characters and redacted like node
+errors, and is cut to 1024 bytes as escaped. The next user chat turn's brief lists up to
+16 unclaimed events, oldest first, each excerpt an equal share of 4 KiB, halved for the
+brief's size but never below a short start; the turn claims exactly the events it lists
+when it persists, in `claimed_batch_id`, and a turn that fails first leaves them for the
+next one. A row of a kind this version does not know is skipped and stays unclaimed.
+Nothing starts a turn on an event yet.
+
 ## Focused Review Graph
 
 Each focused-review generation launches its own static graph. Optional history

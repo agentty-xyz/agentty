@@ -5,10 +5,10 @@ use serde_json::json;
 
 use super::{
     GraphDirectiveItem, GraphDirectiveKind, InvalidGraphDirective, InvalidGraphDirectiveReason,
-    OrchestratorBrief, OrchestratorBriefAgent, OrchestratorBriefCount, OrchestratorBriefGraph,
-    OrchestratorBriefLimits, OrchestratorBriefNode, OrchestratorBriefNote,
-    OrchestratorBriefOutcome, OrchestratorBriefOutcomeState, OrchestratorBriefWaitingItem,
-    OrchestratorBriefWaitingKind,
+    OrchestratorBrief, OrchestratorBriefAgent, OrchestratorBriefCount, OrchestratorBriefEvent,
+    OrchestratorBriefEventKind, OrchestratorBriefGraph, OrchestratorBriefLimits,
+    OrchestratorBriefNode, OrchestratorBriefNote, OrchestratorBriefOutcome,
+    OrchestratorBriefOutcomeState, OrchestratorBriefWaitingItem, OrchestratorBriefWaitingKind,
 };
 
 /// A node `id` of every detail, with an error of `error_chars` characters.
@@ -410,5 +410,110 @@ fn every_field_is_cut_to_its_own_bound_and_descriptions_go_before_graphs() {
             .all(|agent| agent.description.is_empty())
     );
     assert_eq!(bounded.graphs.len(), 3);
+    assert!(bounded.encoded_len() <= OrchestratorBrief::MAX_BYTES);
+}
+
+/// A succeeded event of node `node` whose excerpt is `excerpt`.
+fn event(node: &str, excerpt: &str) -> OrchestratorBriefEvent {
+    OrchestratorBriefEvent {
+        excerpt: excerpt.into(),
+        graph: "graph-1".into(),
+        kind: OrchestratorBriefEventKind::NodeSucceeded,
+        node: Some(node.into()),
+    }
+}
+
+#[test]
+fn events_and_their_excerpts_are_cut_to_their_bounds_and_counted() {
+    // Arrange
+    // An odd prefix puts each cut inside a two-byte character.
+    let long = format!(
+        "a{}",
+        "é".repeat(OrchestratorBrief::EVENT_EXCERPT_MAX_BYTES)
+    );
+    let mut long_graph = event("n", &long);
+    long_graph.graph = "g".repeat(OrchestratorBrief::IDENTIFIER_MAX_CHARS + 10);
+    let few = OrchestratorBrief {
+        events: vec![event("one", &long), long_graph],
+        limits: limits(),
+        ..OrchestratorBrief::default()
+    };
+    let many = OrchestratorBrief {
+        events: (0..20)
+            .map(|index| event(&format!("n{index}"), &long))
+            .collect(),
+        limits: limits(),
+        ..OrchestratorBrief::default()
+    };
+    let quiet = OrchestratorBrief {
+        limits: limits(),
+        ..OrchestratorBrief::default()
+    };
+
+    // Act
+    let few = few.bounded();
+    let many = many.bounded();
+    let quiet = serde_json::to_value(quiet.bounded()).expect("json");
+
+    // Assert
+    // A few events take up to their own bound each.
+    assert_eq!(
+        few.events
+            .iter()
+            .map(|event| event.excerpt.len())
+            .collect::<Vec<_>>(),
+        [1023, 1023]
+    );
+    assert_eq!(
+        few.events[1].graph.chars().count(),
+        OrchestratorBrief::IDENTIFIER_MAX_CHARS
+    );
+    // Many share the total equally, so every one keeps a start.
+    assert_eq!(many.events.len(), OrchestratorBrief::MAX_EVENTS);
+    assert_eq!(many.omitted_events, Some(4));
+    assert!(many.events.iter().all(|event| event.excerpt.len() == 255));
+    assert!(many.events.iter().all(|event| {
+        event
+            .excerpt
+            .chars()
+            .skip(1)
+            .all(|character| character == 'é')
+    }));
+    // A brief without events renders as it did before events existed.
+    assert!(quiet.get("events").is_none());
+    assert!(quiet.get("omitted_events").is_none());
+}
+
+#[test]
+fn a_brief_over_its_size_halves_excerpts_before_dropping_anything_and_keeps_each_start() {
+    // Arrange
+    // Each `<` takes six bytes once escaped.
+    let escaped_heavy = "<".repeat(1000);
+    let brief = OrchestratorBrief {
+        events: (0..16)
+            .map(|index| event(&format!("n{index}"), &escaped_heavy))
+            .collect(),
+        graphs: (1..=8).map(|ordinal| graph(ordinal, 16, false)).collect(),
+        limits: limits(),
+        notes: vec![
+            OrchestratorBriefNote {
+                author: "user".into(),
+                text: "x".repeat(500),
+            };
+            2
+        ],
+        ..OrchestratorBrief::default()
+    };
+
+    // Act
+    let bounded = brief.bounded();
+
+    // Assert
+    assert_eq!(bounded.events.len(), 16);
+    for event in &bounded.events {
+        let escaped = crate::escaped_json_string(&event.excerpt).len() - 2;
+        assert_ne!(event.excerpt, "");
+        assert!(escaped <= 64);
+    }
     assert!(bounded.encoded_len() <= OrchestratorBrief::MAX_BYTES);
 }

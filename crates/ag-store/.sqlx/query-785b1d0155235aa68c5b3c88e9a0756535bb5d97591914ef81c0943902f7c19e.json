@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT EXISTS (\n    SELECT 1\n    FROM session_orchestration o\n    WHERE o.session_id = ? AND o.is_enabled = 1 AND NOT EXISTS (\n        SELECT 1\n        FROM session_orchestration_event recorded\n        WHERE recorded.session_id = o.session_id\n            AND recorded.kind = ?\n            AND recorded.graph_id = ?\n            AND recorded.node_id = ?\n            AND recorded.execution = ?\n    ) AND EXISTS (\n        SELECT 1\n        FROM execution_graph_execution e\n        WHERE e.execution_graph_id = ?\n            AND (? = '' OR e.node_id = ?)\n            AND e.created_at >= o.enabled_at\n            AND (? = '' OR e.id = (\n                SELECT MAX(latest.id)\n                FROM execution_graph_execution latest\n                WHERE latest.execution_graph_id = e.execution_graph_id\n                    AND latest.node_id = e.node_id\n            ))\n    )\n) AS \"is_new!: bool\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "is_new!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "785b1d0155235aa68c5b3c88e9a0756535bb5d97591914ef81c0943902f7c19e"
+}

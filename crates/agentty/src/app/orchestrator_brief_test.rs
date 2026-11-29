@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use ag_protocol::{
-    GraphDirective, GraphDirectiveKind, GraphDirectiveNode, OrchestratorBriefCount,
-    OrchestratorBriefNode, OrchestratorBriefWaitingItem, OrchestratorBriefWaitingKind,
+    GraphDirective, GraphDirectiveKind, GraphDirectiveNode, OrchestratorBrief,
+    OrchestratorBriefCount, OrchestratorBriefNode, OrchestratorBriefWaitingItem,
+    OrchestratorBriefWaitingKind,
 };
 use ag_session::{
     AgentDefinitionSource, AgentDefinitionSummary, EnvId, ExecutionGraphStatus, GraphBlockedReason,
@@ -136,6 +137,8 @@ fn sources() -> BriefSources {
 
     BriefSources {
         confirmations: Vec::new(),
+        events: Vec::new(),
+        omitted_events: 0,
         outcomes: Vec::new(),
         reported: Vec::new(),
         agents: vec![AgentDefinitionSummary {
@@ -750,4 +753,32 @@ fn an_expansion_may_read_a_listed_node_only_when_it_has_one_output() {
     assert!(graph.nodes["first"].is_top_level);
     assert!(graph.nodes["second"].output.is_some());
     assert!(!graph.nodes["second"].is_top_level);
+}
+
+#[test]
+fn a_turn_claims_exactly_the_events_its_bounded_brief_lists() {
+    // Arrange
+    let mut sources = sources();
+    sources.events = (0..20)
+        .map(|id| {
+            (
+                id,
+                ag_protocol::OrchestratorBriefEvent {
+                    excerpt: "Built.".into(),
+                    graph: "graph-1".into(),
+                    kind: ag_protocol::OrchestratorBriefEventKind::NodeSucceeded,
+                    node: Some(format!("n{id}")),
+                },
+            )
+        })
+        .collect();
+    sources.omitted_events = 3;
+
+    // Act
+    let OrchestratorTurn { brief, scope } = sources.into_turn();
+
+    // Assert
+    assert_eq!(brief.events.len(), OrchestratorBrief::MAX_EVENTS);
+    assert_eq!(scope.events, (0..16).collect::<Vec<i64>>());
+    assert_eq!(brief.omitted_events, Some(7));
 }

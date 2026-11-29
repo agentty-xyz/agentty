@@ -591,6 +591,17 @@ impl AppServices {
         reports
     }
 
+    /// The executions of `graph_id` whose settlement is not stored yet, by
+    /// its retained executor, live or not: a paused driver's settlements
+    /// still finish.
+    pub(super) fn settling_executions(&self, graph_id: &str) -> Vec<GraphExecutionRef> {
+        self.graph_drivers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(graph_id)
+            .map_or_else(Vec::new, |driver| driver.executor.unsettled_executions())
+    }
+
     /// Reports what the live driver of `graph_id` adds to its persisted
     /// progress, or nothing when no live driver runs it.
     fn live_graph_driver_report(&self, graph_id: &str) -> Option<GraphDriverReport> {
@@ -754,7 +765,9 @@ impl App {
     /// Records the withdrawal of a node that never started, with its
     /// unstarted dependents, then wakes the graph's driver, which completes
     /// the graph once nothing else is left to run. The revision does not
-    /// change, so a retained driver keeps its graph.
+    /// change, so a retained driver keeps its graph. The session's
+    /// settlement events are reconciled here too, so a graph without a live
+    /// driver that the withdrawal completed records it.
     ///
     /// An output whose only waiting dependents went with the withdrawal no
     /// longer awaits approval, so the chat says a reply now reaches the
@@ -780,25 +793,28 @@ impl App {
             .await?
             .map_or_default(|progress| Self::awaited_producers(&progress));
         let released = awaited.difference(&still_awaited).collect::<Vec<_>>();
-        if let Some((_, transcript)) = self
-            .reply_session_handles(&progress.session_id)
-            .filter(|_| !released.is_empty())
-        {
-            let graph_name = self
-                .services
-                .graph_name(&progress.session_id, graph_id)
-                .await;
-            for node_id in released {
-                SessionTaskService::append_workflow_notice(
-                    &transcript,
-                    self.services.db(),
-                    &self.services.event_sender(),
-                    &self.services.session_update_versions(),
-                    &progress.session_id,
-                    &withdrawn_approval_notice(&graph_name, node_id),
-                )
-                .await;
+        if let Some((_, transcript)) = self.reply_session_handles(&progress.session_id) {
+            if !released.is_empty() {
+                let graph_name = self
+                    .services
+                    .graph_name(&progress.session_id, graph_id)
+                    .await;
+                for node_id in released {
+                    SessionTaskService::append_workflow_notice(
+                        &transcript,
+                        self.services.db(),
+                        &self.services.event_sender(),
+                        &self.services.session_update_versions(),
+                        &progress.session_id,
+                        &withdrawn_approval_notice(&graph_name, node_id),
+                    )
+                    .await;
+                }
             }
+            // A graph whose driver is not live completes here.
+            self.services
+                .record_orchestration_events(&progress.session_id, graph_id, &transcript)
+                .await;
         }
 
         Ok(())
@@ -1316,6 +1332,10 @@ impl AppServices {
             GraphDriverActivity::new(running, Box::new(move || queue.leave_writer_queue()));
         let services = self.clone();
         self.track_cleanup_task(spawn::spawn_detached(async move {
+            // What settled before the app last quit, mid-pass or not.
+            services
+                .record_orchestration_events(&graph.session_id, &graph.id, &session.transcript)
+                .await;
             drive_until_settled(
                 || {
                     services.drive_graph(&graph, &cancellation, &executor, &session, || {
@@ -1515,6 +1535,9 @@ impl AppServices {
             &session.transcript,
         )
         .await;
+        // Whether the pass succeeded or failed, from what it stored.
+        self.record_orchestration_events(&graph.session_id, &graph.id, &session.transcript)
+            .await;
         match result {
             Ok(()) if !receipts.is_empty() => {
                 self.reconcile_graph_worktrees(graph);
@@ -1704,6 +1727,13 @@ impl AppServices {
                                 .announce_outputs_awaiting_acceptance(
                                     &graph,
                                     (&settled, &unsettled),
+                                    &transcript,
+                                )
+                                .await;
+                            services
+                                .record_orchestration_events(
+                                    &graph.session_id,
+                                    &graph.id,
                                     &transcript,
                                 )
                                 .await;
@@ -1911,7 +1941,7 @@ impl AppServices {
 /// Reports nodes whose latest execution is still `unsettled` as running
 /// instead of failed, and recomputes a graph status that only those nodes made
 /// failed.
-fn project_unsettled_nodes_running(
+pub(super) fn project_unsettled_nodes_running(
     progress: &mut ExecutionGraphProgress,
     unsettled: &[GraphExecutionRef],
 ) {

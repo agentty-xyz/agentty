@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT COUNT(*) AS \"count!: i64\"\nFROM session_orchestration_event\nWHERE session_id = ? AND claimed_batch_id IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3033938c3f15ad2b743b3ffb468d92e19f87b65ac1725c3aea49e541d22f28b0"
+}
