@@ -1,17 +1,18 @@
 //! Status line shown above the composer while a turn runs, such as
-//! `⠹ Deep-diving 12s  ·  step 4  ·  turn 1m 5s`.
+//! `⠹ Deep-diving  ·  Running a command 12s  ·  step 4  ·  turn 1m 5s`.
 //!
-//! The line names what the turn does now and for how long, the step count,
-//! and the whole turn's time, which reads the same source as the composer's
-//! `Timer`. A call the timeline already shows as a running row, or a turn
-//! with nothing current to report, reads as a word from [`STATUS_WORDS`]
-//! picked by the step count instead of repeating that row; reasoning titles
-//! and progress text, which have no row, are named as they are.
+//! The line leads with a word from [`STATUS_WORDS`] that changes every
+//! [`WORD_ROTATION_SECONDS`] of the turn, so it holds steady while the
+//! turn switches between reasoning and calls. A muted detail names what the
+//! turn does now and for how long, without the target its timeline row
+//! already shows; then come the step count and the whole turn's time, which
+//! reads the same source as the composer's `Timer`.
 //!
 //! A caller may pass a telemetry line for the slot on its right; as the
-//! pane narrows, the slot, the turn time, the step count, and the action
-//! timer give way in that order before the action is truncated. Key hints
-//! stay in the footer, which knows what each key does in the current mode.
+//! pane narrows, the slot, the turn time, the step count, and the detail's
+//! timer give way in that order before the detail is truncated and then
+//! dropped. Key hints stay in the footer, which knows what each key does in
+//! the current mode.
 
 use ag_tui_text::text_util;
 use ratatui::style::Style;
@@ -22,27 +23,25 @@ use crate::domain::turn_timeline::CurrentAction;
 use crate::ui::component::turn_timeline;
 use crate::ui::style;
 
-/// Words the line cycles through by step count; `None` names the running
-/// call's kind, such as `Running a command`, or reads `Working` before the
-/// turn reports anything.
-const STATUS_WORDS: [Option<&str>; 12] = [
-    Some(DEFAULT_ACTION),
-    Some("Belly-sliding"),
-    None,
-    Some("Deep-diving"),
-    Some("Tinkering"),
-    Some("Ice-holing"),
-    Some("Pondering"),
-    Some("Chasing omul"),
-    Some("Crafting"),
-    Some("Shell-cracking"),
-    Some("Untangling"),
-    Some("Herding agents"),
+/// Words the line leads with, in turn order, one per
+/// [`WORD_ROTATION_SECONDS`].
+const STATUS_WORDS: [&str; 11] = [
+    "Working",
+    "Belly-sliding",
+    "Deep-diving",
+    "Tinkering",
+    "Ice-holing",
+    "Pondering",
+    "Chasing omul",
+    "Crafting",
+    "Shell-cracking",
+    "Untangling",
+    "Herding agents",
 ];
-/// Action shown before the turn reports what it does.
-const DEFAULT_ACTION: &str = "Working";
-/// Narrowest truncated action.
-const MIN_ACTION_WIDTH: usize = 12;
+/// Seconds of turn time each status word holds.
+const WORD_ROTATION_SECONDS: i64 = 30;
+/// Narrowest truncated detail; a narrower one is dropped.
+const MIN_DETAIL_WIDTH: usize = 12;
 /// Separator between the line's segments.
 const SEPARATOR: &str = "  ·  ";
 /// Columns the rest of the line keeps before the telemetry slot.
@@ -61,7 +60,8 @@ pub(crate) struct TurnStatusInput<'a> {
     pub(crate) spinner_frame: usize,
     /// Steps the turn took so far.
     pub(crate) step_count: usize,
-    /// Seconds the turn has run, as the composer `Timer` counts them.
+    /// Seconds the turn has run, as the composer `Timer` counts them, which
+    /// also pick the status word.
     pub(crate) turn_seconds: i64,
 }
 
@@ -91,13 +91,15 @@ pub(crate) fn turn_status_line(
 
 /// The status line's segments, before they are fitted to a width.
 struct StatusSegments {
-    /// The current action without its target, or a status word.
-    action: String,
+    /// The current action without its target.
+    detail: Option<String>,
     spinner: &'static str,
     step: Option<String>,
     telemetry: Option<Line<'static>>,
+    /// How long the current action has run.
     timer: Option<String>,
     turn: Option<String>,
+    word: &'static str,
 }
 
 impl StatusSegments {
@@ -109,16 +111,10 @@ impl StatusSegments {
 
             text_util::format_duration_compact(elapsed_seconds)
         });
-        let action = match input.current {
-            Some(current) if !current.has_row => current.label.clone(),
-            current => STATUS_WORDS[input.step_count % STATUS_WORDS.len()]
-                .or_else(|| current.map(|current| current.label.as_str()))
-                .unwrap_or(DEFAULT_ACTION)
-                .to_string(),
-        };
+        let rotation = usize::try_from(input.turn_seconds / WORD_ROTATION_SECONDS).unwrap_or(0);
 
         Self {
-            action,
+            detail: input.current.map(|current| current.label.clone()),
             spinner: turn_timeline::spinner_glyph(input.spinner_frame),
             step: (input.step_count > 0).then(|| format!("step {}", input.step_count)),
             telemetry: telemetry.filter(|line| {
@@ -129,11 +125,12 @@ impl StatusSegments {
                 "turn {}",
                 text_util::format_duration_compact(input.turn_seconds)
             )),
+            word: STATUS_WORDS[rotation % STATUS_WORDS.len()],
         }
     }
 
     /// Drops segments in priority order until the line fits `width`, then
-    /// truncates the action.
+    /// truncates the detail, or drops it when too little of it would fit.
     fn into_line(mut self, width: usize) -> Line<'static> {
         while self.width() > width {
             if self.telemetry.take().is_some()
@@ -146,19 +143,27 @@ impl StatusSegments {
             break;
         }
         let overflow = self.width().saturating_sub(width);
-        let action_width = self
-            .action
-            .width()
-            .saturating_sub(overflow)
-            .max(MIN_ACTION_WIDTH);
-        let action = text_util::truncate_with_ellipsis(&self.action, action_width);
+        if overflow > 0 {
+            self.detail = self.detail.take().and_then(|detail| {
+                let detail_width = detail.width().checked_sub(overflow)?;
+
+                (detail_width >= MIN_DETAIL_WIDTH)
+                    .then(|| text_util::truncate_with_ellipsis(&detail, detail_width))
+            });
+        }
         let warning = Style::default().fg(style::palette::warning());
         let muted = Style::default().fg(style::palette::text_muted());
 
-        let mut line = Line::from(vec![Span::styled(format!("{} ", self.spinner), warning)]);
-        line.spans.push(Span::styled(action, warning));
+        let mut line = Line::from(vec![
+            Span::styled(format!("{} ", self.spinner), warning),
+            Span::styled(self.word, warning),
+        ]);
+        if let Some(detail) = self.detail.take() {
+            line.spans
+                .push(Span::styled(format!("{SEPARATOR}{detail}"), muted));
+        }
         if let Some(timer) = self.timer.take() {
-            line.spans.push(Span::styled(format!(" {timer}"), warning));
+            line.spans.push(Span::styled(format!(" {timer}"), muted));
         }
         for segment in [self.step.take(), self.turn.take()].into_iter().flatten() {
             line.spans
@@ -178,7 +183,11 @@ impl StatusSegments {
     /// Returns the line's width with its current segments.
     fn width(&self) -> usize {
         let left = 2
-            + self.action.width()
+            + self.word.width()
+            + self
+                .detail
+                .as_ref()
+                .map_or(0, |detail| SEPARATOR.width() + detail.width())
             + self.timer.as_ref().map_or(0, |timer| timer.width() + 1)
             + [&self.step, &self.turn]
                 .into_iter()

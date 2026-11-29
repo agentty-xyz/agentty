@@ -2380,7 +2380,7 @@ fn assert_live_timeline_report(frame: &testty::frame::TerminalFrame, report: &Pr
     assert_eq!(
         status_row,
         Some(
-            "⠋ Waiting for muse-spark-1.3 0s  ·  step 3  ·  turn 0s                             \
+            "⠋ Working  ·  Waiting for muse-spark-1.3 0s  ·  step 3  ·  turn 0s                 \
              ↑20 ↓4 · ctx ▱▱▱▱▱ 0% · <$0.01 turn"
         )
     );
