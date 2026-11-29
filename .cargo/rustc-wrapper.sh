@@ -116,15 +116,43 @@ register() {
 # server has to report its base directories, and the root has to fit in that
 # list. This process has to be able to write the local cache: a sandboxed
 # session cannot, and a server it started would serve every checkout from
-# inside that sandbox. Restarts that did not help are not repeated for five
-# minutes.
+# inside that sandbox. The server a restart starts has to leave base
+# directories out of Rust results. Restarts that did not help are not repeated
+# for five minutes.
 registrable() {
     local report="$1" cache location='"cache_location":"Local disk: \"'
     [[ "$report" == *'"basedirs":['* && "$report" == *"$location"* ]] || return 1
-    [[ -d "$root" && "$root" == /* && "$root" != *[\"\\:]* ]] || return 1
+    [[ -d "$root" && "$root" == /* && "$root" != *[]\"\\:]* ]] || return 1
     cache=${report#*"$location"}
     [[ -w "${cache%%\\\"*}" ]] || return 1
+    shares_rust_results || return 1
     ! restart_failed_recently
+}
+
+# Whether a restart starts sccache 0.20 or newer. Versions from 0.14 report base
+# directories but key Rust compilations on absolute paths, so registering with
+# them only restarts the server. The server a restart starts is the one on
+# `PATH`, which can be newer than the running one right after an upgrade.
+shares_rust_results() {
+    local version major minor
+    version="$(sccache --version 2>/dev/null)" || return 1
+    version=${version#sccache }
+    major=${version%%.*}
+    minor=${version#*.}
+    minor=${minor%%.*}
+    [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+    ((major > 0 || minor >= 20))
+}
+
+# Names the files of the workspace crate being compiled. sccache 0.20 reuses
+# what an earlier compile with the same environment found the crate reads, as
+# long as those files are unchanged, and a new file that only a macro reads,
+# such as a migration that `sqlx::migrate!` embeds, does not change them. This
+# value is in that environment but not in the cache key, so a new file makes
+# sccache look again without keeping checkouts from sharing results.
+crate_files() {
+    [[ -n "${CARGO_MANIFEST_DIR:-}" && "$CARGO_MANIFEST_DIR/" == "$root/"* ]] || return 0
+    (cd "$CARGO_MANIFEST_DIR" 2>/dev/null && find . -type f 2>/dev/null | LC_ALL=C sort | cksum)
 }
 
 # Succeeds when the cache can take this compiler call. A checkout that cannot
@@ -142,7 +170,8 @@ cache_available() {
 if relocatable "$@" && cache_available; then
     # Cache workspace crates too, keep each checkout's own result for a crate that
     # embeds its manifest path, and compile locally when the server restarts.
-    SCCACHE_ALLOW_INCREMENTAL=cache \
+    AGENTTY_CRATE_FILES="$(crate_files)" \
+        SCCACHE_ALLOW_INCREMENTAL=cache \
         SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH \
         SCCACHE_IGNORE_SERVER_IO_ERROR=1 \
         sccache "$@"

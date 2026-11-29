@@ -123,10 +123,16 @@ binaries. Three parts make a result reusable from another checkout root:
   pinned nightly.
 - **Cached workspace crates:** Cargo still compiles workspace crates incrementally, and
   the wrapper lets `sccache` store the results. After a cache hit, the first edit of
-  that crate compiles it once without incremental state.
+  that crate compiles it once without incremental state. While its server runs,
+  `sccache` reuses the list of files it found a crate reads, and a new file that only a
+  macro reads, such as a migration for `sqlx::migrate!`, does not appear on it. The
+  wrapper therefore passes a digest of the crate's file names, so that adding or
+  removing a file makes `sccache` list the crate again.
 
 An older `sccache` keeps working, but it stores no workspace crates and shares no result
-that depends on the checkout path. Two limits remain with a current one:
+that depends on the checkout path. The wrapper registers checkouts only with 0.20 or
+newer, because earlier servers report base directories without applying them to Rust.
+Two limits remain with a current one:
 
 - A worktree inside another checkout, such as one under `.claude/worktrees/`, also loads
   that checkout's `.cargo/config.toml`, and Cargo joins both `rustflags` lists. Its
