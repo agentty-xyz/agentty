@@ -1,13 +1,17 @@
 //! Post-turn result application for session workers.
 
 use std::collections::{HashSet, VecDeque};
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{AgentError, TurnResult, TurnUsage};
 use ag_forge as forge;
 use ag_git::{CommitHookRunner, GitClient};
-use ag_protocol::{AgentResponse, ReviewCommentOutcome, ReviewCommentResolution};
+use ag_protocol::{
+    AgentResponse, GraphDirectiveItem, ReviewCommentOutcome, ReviewCommentResolution,
+};
 use ag_telemetry::{FutureExt as _, Outcome, Span};
 use ag_worker::RunClient;
 use serde_json;
@@ -27,6 +31,7 @@ use super::{SessionTaskService, StatusTransition, published_branch};
 use crate::app::AppEvent;
 use crate::app::assist::AssistContext;
 use crate::app::graph_activity::GraphActivityRegistry;
+use crate::app::orchestrator_brief::{OrchestratorScope, refusal_notice};
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, TurnAppliedState};
 use crate::domain::agent::{AgentKind, AgentSelection};
@@ -486,6 +491,11 @@ async fn apply_successful_turn_result(
         .await;
     }
     activity.clear_live(&context.app_event_tx, &context.session_id);
+    if let Some(scope) = &turn_metadata.orchestrator
+        && !assistant_message.graph_directives.is_empty()
+    {
+        append_refused_directives_notice(context, scope, &assistant_message.graph_directives).await;
+    }
     // Review-comment replies cite the commit the withheld effects never make.
     let review_comment_resolutions =
         if assistant_message.questions.is_empty() && branch_effects == BranchEffects::Run {
@@ -824,6 +834,30 @@ fn validate_review_comment_outcomes(
         is_complete,
         outcomes: accepted_outcomes,
     }
+}
+
+/// Tells the user why the host applied none of an orchestrator turn's
+/// graph directives, in the bounded notice [`refusal_notice`] writes, so
+/// none is silently ignored. While the host applies no directive kind,
+/// every directive is refused this way. The work is boxed, so it adds
+/// nothing to the state of every turn's future.
+fn append_refused_directives_notice<'a>(
+    context: &'a PostTurnContext,
+    scope: &'a OrchestratorScope,
+    directives: &'a [GraphDirectiveItem],
+) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+    Box::pin(async move {
+        let message = TranscriptNotice::GraphRefused.format(refusal_notice(scope, directives));
+        SessionTaskService::append_workflow_notice(
+            &context.transcript,
+            &context.db,
+            &context.app_event_tx,
+            &context.session_update_versions,
+            &context.session_id,
+            &message,
+        )
+        .await;
+    })
 }
 
 /// Reports an incomplete structured response without applying a partial set of

@@ -2633,7 +2633,7 @@ impl App {
             if self.role_review_suppression.contains_key(session_id) {
                 continue;
             }
-            if self.graph_holds_automatic_review(session_id).await {
+            if self.services.graph_holds_automatic_review(session_id).await {
                 self.defer_auto_review_session(session_id).await;
 
                 continue;
@@ -2675,7 +2675,7 @@ impl App {
         let mut loaded_session_ids = HashSet::new();
         for session_id in &self.deferred_auto_review_session_ids {
             if self.sessions.is_in_active_page(session_id)
-                && !self.graph_holds_automatic_review(session_id).await
+                && !self.services.graph_holds_automatic_review(session_id).await
             {
                 loaded_session_ids.insert(session_id.clone());
             }

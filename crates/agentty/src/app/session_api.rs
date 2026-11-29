@@ -707,7 +707,7 @@ impl App {
                 graph_id,
                 response_tx,
             } => {
-                let _ = response_tx.send(self.execution_graph_progress(&graph_id).await);
+                let _ = response_tx.send(self.services.execution_graph_progress(&graph_id).await);
             }
             LocalQuery::GetGraphProposal { id, response_tx } => {
                 let result = self

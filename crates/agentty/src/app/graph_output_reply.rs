@@ -39,6 +39,7 @@ use crate::app::command_gateway::{
 use crate::app::graph_output_decision::GraphOutputReplyDecision;
 use crate::app::graph_reply::GraphReplyOutcome;
 use crate::app::graph_reply_decision::ReplyDecision;
+use crate::app::graph_snapshot::SessionGraphSnapshot;
 use crate::app::session::SessionTaskService;
 use crate::app::{App, AppServices, SessionRuntimeHandle, spawn};
 use crate::domain::session::SessionId;
@@ -148,8 +149,10 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
             .contains_key(result_id)
     }
+}
 
-    /// Lists every awaited output of `graphs`, a session's graphs in
+impl AppServices {
+    /// Lists every awaited output of `snapshot`, a session's graphs in
     /// creation order, with when its version was validated, in Unix seconds
     /// (zero when unknown), in graph and producer declaration order.
     /// Cancelled graphs are skipped.
@@ -157,24 +160,21 @@ impl App {
     /// A paused graph counts only while [`outputs_take_replies`] says so:
     /// an older paused graph the user moved on from never captures a
     /// message, because the reply would resume it.
-    pub(crate) async fn awaiting_outputs_of(
+    pub(crate) async fn awaiting_outputs_in(
         &self,
-        graphs: &[ExecutionGraph],
+        snapshot: &SessionGraphSnapshot,
     ) -> Result<Vec<(AwaitingOutput, i64)>, String> {
-        let repository = self.services.db().graphs();
+        let repository = self.db().graphs();
+        let graphs = snapshot.definitions();
         let mut outputs = Vec::new();
-        for (position, graph) in graphs.iter().enumerate() {
-            let Some(progress) = self
-                .execution_graph_progress(&graph.id)
-                .await
-                .map_err(|error| error.to_string())?
-            else {
+        for (position, (graph, progress)) in snapshot.graphs.iter().enumerate() {
+            let Some(progress) = progress else {
                 continue;
             };
-            if !outputs_take_replies(graphs, position, &progress) {
+            if !outputs_take_replies(&graphs, position, progress) {
                 continue;
             }
-            for (producer, result) in outputs_awaiting_acceptance(&progress) {
+            for (producer, result) in outputs_awaiting_acceptance(progress) {
                 let (Some(node), Some(execution)) = (
                     graph.nodes.iter().find(|node| node.id == producer.node_id),
                     producer.executions.last(),
@@ -191,7 +191,7 @@ impl App {
                     .map_or_default(|validation| validation.recorded_at);
                 let output = AwaitingOutput::new(
                     graph,
-                    &progress,
+                    progress,
                     node,
                     execution.clone(),
                     result.clone(),
@@ -203,7 +203,9 @@ impl App {
 
         Ok(outputs)
     }
+}
 
+impl App {
     /// Reads the output a recorded reply answered, with the execution its
     /// revision guidance was bound to. A failed or empty read leaves the reply
     /// unsettled for the next recovery.
@@ -213,7 +215,8 @@ impl App {
             .load_graph(&reply.reference.graph_id, None)
             .await
             .ok()??;
-        let progress = self.execution_graph_progress(&graph.id).await.ok()??;
+        let projected = self.services.execution_graph_progress(&graph.id).await;
+        let progress = projected.ok()??;
         let node = graph
             .nodes
             .iter()

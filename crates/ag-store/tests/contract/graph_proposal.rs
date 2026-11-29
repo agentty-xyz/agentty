@@ -126,6 +126,69 @@ async fn approve_new_graph(
 }
 
 #[tokio::test]
+async fn the_first_approved_proposal_switches_orchestration_on_once() -> Result<(), Box<dyn Error>>
+{
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    let canceled = graph_proposal_state("canceled", "session");
+    database.graph_proposals().create(&canceled).await?;
+    database
+        .graph_proposals()
+        .finish("canceled", 1, &resolved(&canceled)?)
+        .await?;
+    database.graph_proposals().cancel("canceled", 1).await?;
+    let orchestration = database.session_orchestration();
+
+    // Act
+    let before = orchestration.load_session_orchestration("session").await?;
+    let first = approve_new_graph(&database, "first", "research").await?;
+    let switched_on = orchestration.load_session_orchestration("session").await?;
+    approve_new_graph(&database, "second", "build").await?;
+    let after_second = orchestration.load_session_orchestration("session").await?;
+    let remaining = database.graphs().budget_remaining(&first.id).await?;
+    let (budget, calls) = remaining
+        .iter()
+        .next()
+        .map(|(budget, calls)| (budget.clone(), *calls))
+        .ok_or("calls budget")?;
+    database
+        .graphs()
+        .record_budget_spending(&first.id, &budget, 5)
+        .await?;
+    let spent = database.graphs().budget_remaining(&first.id).await?;
+    let unlaunched = database.graphs().budget_remaining("unknown").await?;
+    database.sessions().delete_session("session").await?;
+    let after_deletion = orchestration.load_session_orchestration("session").await?;
+
+    // Assert
+    assert_eq!(before, None);
+    let switched_on = switched_on.ok_or("orchestration row")?;
+    assert!(switched_on.is_enabled);
+    assert_eq!(
+        (
+            switched_on.provider_call_pool_limit,
+            switched_on.provider_call_allotted_count,
+            switched_on.automatic_turn_count,
+            switched_on.is_automatic_turn_cap_announced,
+        ),
+        (
+            ag_store::SessionOrchestration::DEFAULT_PROVIDER_CALL_POOL,
+            0,
+            0,
+            false
+        )
+    );
+    assert_eq!(after_second, Some(switched_on));
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(spent.get(&budget).copied(), Some(calls - 5));
+    assert!(unlaunched.is_empty());
+    assert_eq!(after_deletion, None);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn new_graph_approval_stores_its_cleaned_label_beside_the_snapshot()
 -> Result<(), Box<dyn Error>> {
     // Arrange

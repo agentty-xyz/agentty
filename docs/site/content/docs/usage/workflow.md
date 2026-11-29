@@ -839,6 +839,16 @@ whose questions it shows, then an output of the graph its summary shows. When on
 items wait, the message is refused and names the item to answer in the terminal, or
 whose output to accept from the graph view.
 
+Once you approve a session's first graph proposal, the session's chat knows its graphs:
+each message you write, when nothing waits for a reply, reaches the session's model with
+a status of the session's graphs, so it can say what runs and why a node waits, such as
+`Waiting for a worktree (10 of 10 in use)`. Prompts Agentty writes for you, such as
+`/apply` or an automatic fix, carry no status. The model cannot act on the graphs yet: a
+turn that asks the host to is told `[Graph Refused]` in the chat, with each reason and
+how often it applied. The inspector header then shows the session's provider-call pool,
+such as `Calls 0/200`: the calls the chat has allotted to graphs it starts or extends,
+not the calls graphs spend from budgets you approved.
+
 ### Several Graphs in a Session
 
 A session can hold several graphs, such as one or more research rounds and then an

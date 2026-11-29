@@ -29,7 +29,7 @@ pub use ag_runtime::dispatch_sandbox_helper;
 pub use graph::{
     GraphAdmission, GraphAdmissionGate, GraphDispatch, GraphDispatchRepository, GraphEnvLocation,
     GraphEnvResolver, GraphExecutionRecord, GraphExecutor, GraphInputValue, GraphNodeRunner,
-    GraphResources, GraphRunRequest, GraphUtilityRunner,
+    GraphResources, GraphRunRequest, GraphUtilityRunner, GraphWriterUse,
 };
 pub use lifecycle::{Clock, HeartbeatClock, execute, recover};
 #[cfg(any(test, feature = "test-utils"))]

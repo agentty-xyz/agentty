@@ -22,6 +22,7 @@ use ag_worker::{GraphAdmission, GraphEnvLocation, RunState};
 
 use crate::app::App;
 use crate::app::execution_graph::tests::seed_session;
+use crate::app::orchestrator_brief::OrchestratorBriefSource as _;
 use crate::test_support::{new_test_app, new_test_app_with_clients, test_app_clients};
 
 #[tokio::test]
@@ -211,7 +212,7 @@ fn withdrawal_provider() -> MockAppServerClient {
 /// node runs from the credit the graph has left.
 async fn assert_paused_graph_resumes_for_added_nodes(app: &mut App, graph: &ExecutionGraph) {
     app.services.stop_graph_drivers(None);
-    assert!(!app.has_live_graph_driver(&graph.id));
+    assert!(!app.services.has_live_graph_driver(&graph.id));
     let service = app.session_service();
     let input = GenerateGraphProposalRequest {
         id: "expand-paused".into(),
@@ -283,6 +284,132 @@ async fn an_invalid_target_choice_becomes_a_question_instead_of_a_guess() {
 }
 
 #[tokio::test]
+async fn approving_the_first_proposal_gives_the_sessions_chat_turns_a_brief_of_its_graphs() {
+    // Arrange
+    let clients = test_app_clients().with_app_server_client_override(Arc::new(provider()));
+    let (mut app, directory, pool) =
+        crate::test_support::new_test_app_with_clients_and_pool(clients).await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let service = app.session_service();
+    let session = crate::domain::session::SessionId::from("sess");
+    let before = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await;
+    app.drive_session_request(
+        service.generate_graph_proposal(graph_proposal_state("base", "sess").input),
+    )
+    .await
+    .expect("generate base");
+    proposal(&app, "base").await;
+    app.drive_session_request(service.approve_graph_proposal("base", 1))
+        .await
+        .expect("approve base");
+    wait_for_status(&app, "proposal:base:1", ExecutionGraphStatus::Completed).await;
+    let pending = GenerateGraphProposalRequest::from_text(
+        "pending".into(),
+        "sess".into(),
+        "Summarize the findings".into(),
+    );
+    app.drive_session_request(service.generate_graph_proposal(pending))
+        .await
+        .expect("generate pending");
+    proposal(&app, "pending").await;
+
+    // Act
+    let turn = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await
+        .expect("orchestrated session");
+    let header = inspector_call_pool_use(&app).await;
+    sqlx::query("DROP TABLE session_document_entry")
+        .execute(&pool)
+        .await
+        .expect("drop notes");
+    let without_notes = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await;
+    let unreadable = brief_with_unreadable_graphs(&mut app, directory.path()).await;
+
+    // Assert
+    assert!(before.is_none());
+    let brief = &turn.brief;
+    assert_eq!(brief.graphs.len(), 1);
+    let graph = &brief.graphs[0];
+    assert_eq!(
+        (
+            graph.handle.as_str(),
+            graph.name.as_str(),
+            graph.status.as_str()
+        ),
+        ("graph-1", "research", "completed")
+    );
+    assert!(graph.nodes.iter().all(|node| node.status == "succeeded"));
+    assert_eq!(
+        turn.scope
+            .graph("graph-1")
+            .map(|graph| graph.graph_id.as_str()),
+        Some("proposal:base:1")
+    );
+    assert_eq!(brief.limits.calls_allotted_by_chat.limit, 200);
+    assert_eq!(brief.limits.worktrees.limit, 10);
+    assert_eq!(
+        brief
+            .waiting
+            .iter()
+            .map(|item| item.kind)
+            .collect::<Vec<_>>(),
+        [ag_protocol::OrchestratorBriefWaitingKind::Proposal]
+    );
+    assert_eq!(header, " | Calls 0/200");
+    assert!(without_notes.is_none());
+    assert!(unreadable.is_none());
+    app.services.stop_graph_drivers(None);
+    app.services.wait_for_cleanup_tasks(None).await;
+}
+
+/// The graphs a new graph request of `sess` may extend, with how many more
+/// exist.
+async fn candidates(app: &App) -> (Vec<ag_session::GraphProposalCandidate>, usize) {
+    app.services
+        .proposal_candidates("sess")
+        .await
+        .expect("candidates")
+}
+
+/// The call pool use the inspector header of `sess` shows.
+async fn inspector_call_pool_use(app: &App) -> String {
+    let mut view = crate::presentation::execution_graph::GraphView::new(
+        crate::presentation::app_mode::ConfirmationViewMode {
+            session_id: "sess".into(),
+            scroll_offset: None,
+        },
+    );
+    app.load_graph_view(&mut view).await.expect("inspector");
+
+    view.call_pool_use()
+}
+
+/// The brief of `sess` once its graphs can no longer be read.
+async fn brief_with_unreadable_graphs(
+    app: &mut App,
+    folder: &std::path::Path,
+) -> Option<crate::app::orchestrator_brief::OrchestratorTurn> {
+    let mut offline = ag_store::MockGraphRepository::new();
+    offline.expect_list_graphs().returning(|_| {
+        Err(ag_store::DbError::InvalidData {
+            entity: "graph",
+            reason: "offline".into(),
+        })
+    });
+    app.services.set_graph_repository(Arc::new(offline));
+
+    app.services.orchestrator_turn(&"sess".into(), folder).await
+}
+
+#[tokio::test]
 async fn proposal_candidates_are_the_launched_graphs_that_are_not_canceled() {
     // Arrange
     let (mut app, _directory) = new_test_app().await;
@@ -303,10 +430,10 @@ async fn proposal_candidates_are_the_launched_graphs_that_are_not_canceled() {
     }
 
     // Act
-    let no_proposal = app.proposal_candidates("sess").await;
+    let no_proposal = app.services.proposal_candidates("sess").await;
     app.services
         .set_graph_proposal_repository(Arc::new(approved_proposals(&["missing"], &[])));
-    let missing = app.proposal_candidates("sess").await;
+    let missing = app.services.proposal_candidates("sess").await;
     let mut cancelled = graph_proposal_state("expand", "sess");
     cancelled.version.is_cancelled = true;
     app.services
@@ -314,7 +441,7 @@ async fn proposal_candidates_are_the_launched_graphs_that_are_not_canceled() {
             &[&graph.id, &doomed.id],
             &[cancelled],
         )));
-    let paused = app.proposal_candidates("sess").await;
+    let paused = app.services.proposal_candidates("sess").await;
     complete(&app, &graph).await;
     app.services
         .db()
@@ -325,7 +452,7 @@ async fn proposal_candidates_are_the_launched_graphs_that_are_not_canceled() {
         })
         .await
         .expect("cancel");
-    let settled = app.proposal_candidates("sess").await;
+    let settled = app.services.proposal_candidates("sess").await;
 
     // Assert
     assert_eq!(no_proposal, Ok((Vec::new(), 0)));
@@ -399,7 +526,7 @@ async fn generation_sees_at_most_eight_graphs_that_can_run_first_and_never_pre_l
         .set_graph_proposal_repository(Arc::new(approved_proposals(&launched, &[])));
 
     // Act
-    let (shown, omitted) = app.proposal_candidates("sess").await.expect("candidates");
+    let (shown, omitted) = candidates(&app).await;
 
     // Assert: the eight running graphs fill the list, in creation order;
     // both completed graphs and the pre-ledger one are left out.
@@ -423,7 +550,7 @@ async fn generation_sees_at_most_eight_graphs_that_can_run_first_and_never_pre_l
     let nine = ids[..9].iter().map(String::as_str).collect::<Vec<_>>();
     app.services
         .set_graph_proposal_repository(Arc::new(approved_proposals(&nine, &[])));
-    let (shown, omitted) = app.proposal_candidates("sess").await.expect("candidates");
+    let (shown, omitted) = candidates(&app).await;
     assert_eq!(
         shown.first().map(|candidate| candidate.graph.id.as_str()),
         Some("g02")
@@ -452,7 +579,7 @@ async fn generation_sees_at_most_eight_graphs_that_can_run_first_and_never_pre_l
         .collect::<Vec<_>>();
     app.services
         .set_graph_proposal_repository(Arc::new(approved_proposals(&twelve, &[])));
-    let (shown, omitted) = app.proposal_candidates("sess").await.expect("candidates");
+    let (shown, omitted) = candidates(&app).await;
     assert_eq!(
         shown
             .iter()
@@ -474,6 +601,7 @@ async fn a_failed_spending_record_read_fails_the_candidate_capture() {
     repository
         .expect_list_graphs()
         .returning(|_| Ok(vec![single_node_graph()]));
+    repository.expect_progress().returning(|_| Ok(None));
     repository.expect_budget_limits().returning(|_| {
         Err(ag_store::DbError::InvalidData {
             entity: "budget",
@@ -485,7 +613,7 @@ async fn a_failed_spending_record_read_fails_the_candidate_capture() {
         .set_graph_proposal_repository(Arc::new(approved_proposals(&["single"], &[])));
 
     // Act
-    let candidates = app.proposal_candidates("sess").await;
+    let candidates = app.services.proposal_candidates("sess").await;
 
     // Assert
     assert!(
@@ -557,7 +685,11 @@ async fn graphs_keep_one_name_everywhere_after_an_earlier_graph_is_canceled() {
         )
         .await
         .expect("snapshot");
-    let (candidates, _) = app.proposal_candidates("sess").await.expect("candidates");
+    let (candidates, _) = app
+        .services
+        .proposal_candidates("sess")
+        .await
+        .expect("candidates");
     let mut state = graph_proposal_state("next", "sess");
     state.candidates = candidates;
     let mut proposal = graph_proposal();
@@ -815,6 +947,7 @@ async fn complete(app: &App, graph: &ExecutionGraph) {
         .await
         .expect("finish");
     let status = app
+        .services
         .execution_graph_progress(&graph.id)
         .await
         .expect("progress")

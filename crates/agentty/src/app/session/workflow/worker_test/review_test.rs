@@ -24,17 +24,19 @@ use super::super::{
 };
 use super::support::{
     apply_worker_turn_result, assert_later_push_skips_review_operations,
-    auto_commit_git_client_with_push_failure, auto_commit_run_client, dirty_auto_commit_git_client,
-    empty_transcript, expect_safe_auto_push_state, fixed_review_turn_result, github_forge_remote,
-    idle_session_run, insert_in_progress_session_with_review_request,
-    insert_in_progress_test_session, linked_github_review_request,
-    push_descendant_that_reverted_fix, queue_test_context, queued_message, resume_command,
-    review_resolution_client, review_resolution_git_client, successful_turn_result,
+    auto_commit_git_client_with_push_failure, auto_commit_run_client, default_turn_metadata,
+    dirty_auto_commit_git_client, empty_transcript, expect_safe_auto_push_state,
+    fixed_review_turn_result, github_forge_remote, idle_session_run,
+    insert_in_progress_session_with_review_request, insert_in_progress_test_session,
+    linked_github_review_request, push_descendant_that_reverted_fix, queue_test_context,
+    queued_message, resume_command, review_resolution_client, review_resolution_git_client,
+    successful_turn_result,
 };
 use crate::app::AppEvent;
 use crate::app::branch_publish::BranchPublishTaskSession;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
+use crate::app::orchestrator_brief::tests::NoOrchestratorBriefs;
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
@@ -196,6 +198,7 @@ async fn test_apply_turn_result_starts_background_push_for_published_branch() {
             app_event_tx,
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),
+            orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
             harness_models: HarnessModels::default(),
             branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
             cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -222,9 +225,8 @@ async fn test_apply_turn_result_starts_background_push_for_published_branch() {
         // Act
         let turn_metadata = TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
-            generated_turn: None,
-            review_comment_thread_ids: Vec::new(),
             session_agent,
+            ..default_turn_metadata()
         };
         let status = apply_worker_turn_result(&context, turn_metadata, turn_result)
             .await
@@ -293,6 +295,7 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
             app_event_tx,
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),
+            orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
             harness_models: HarnessModels::default(),
             branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
             cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -329,7 +332,7 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
                 published_upstream_ref: Some("origin/wt/session-id".to_string()),
                 generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
                 review_comment_thread_ids: vec!["thread-42".to_string()],
-                session_agent,
+                ..default_turn_metadata()
             },
             Ok(fixed_review_turn_result()),
         )
@@ -417,6 +420,8 @@ async fn apply_review_result_with_queued_follow_up(
         TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
             generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
+            is_user_message: false,
+            orchestrator: None,
             review_comment_thread_ids: vec!["thread-42".to_string()],
             session_agent: context.session_agent,
         },
@@ -445,6 +450,8 @@ async fn apply_review_result_with_queued_follow_up(
     let mut metadata = TurnMetadata {
         published_upstream_ref: None,
         generated_turn: None,
+        is_user_message: false,
+        orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: context.session_agent,
     };
@@ -481,6 +488,7 @@ async fn test_apply_turn_result_rejects_incomplete_review_comment_outcome_batch(
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -529,6 +537,8 @@ async fn test_apply_turn_result_rejects_incomplete_review_comment_outcome_batch(
         TurnMetadata {
             published_upstream_ref: None,
             generated_turn: Some(GeneratedTurnLabels::review_comments(2)),
+            is_user_message: false,
+            orchestrator: None,
             review_comment_thread_ids: vec!["thread-1".to_string(), "thread-2".to_string()],
             session_agent,
         },
@@ -568,6 +578,7 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -598,7 +609,7 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
             generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
             review_comment_thread_ids: vec!["thread-42".to_string()],
-            session_agent,
+            ..default_turn_metadata()
         },
         Ok(turn_result),
     )
@@ -881,6 +892,7 @@ async fn test_commit_failure_discards_review_operations_before_later_push() {
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -913,6 +925,8 @@ async fn test_commit_failure_discards_review_operations_before_later_push() {
         TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
             generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
+            is_user_message: false,
+            orchestrator: None,
             review_comment_thread_ids: vec!["thread-42".to_string()],
             session_agent,
         },
@@ -975,6 +989,7 @@ async fn test_commit_binding_failure_retains_review_operation_for_fresh_retry() 
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1006,6 +1021,8 @@ async fn test_commit_binding_failure_retains_review_operation_for_fresh_retry() 
         TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
             generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
+            is_user_message: false,
+            orchestrator: None,
             review_comment_thread_ids: vec!["thread-42".to_string()],
             session_agent,
         },
@@ -1227,6 +1244,8 @@ async fn review_targets_survive_clarification_and_restore_the_follow_up_allowlis
     let mut metadata = TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
         generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
+        is_user_message: false,
+        orchestrator: None,
         review_comment_thread_ids: vec!["thread-42".to_string()],
         session_agent: context.session_agent,
     };
@@ -1244,6 +1263,8 @@ async fn review_targets_survive_clarification_and_restore_the_follow_up_allowlis
     let mut follow_up = TurnMetadata {
         published_upstream_ref: None,
         generated_turn: None,
+        is_user_message: false,
+        orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: context.session_agent,
     };
@@ -1282,6 +1303,8 @@ async fn review_continuation_merges_targets_without_duplicates_and_rejects_missi
     let mut metadata = TurnMetadata {
         published_upstream_ref: None,
         generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
+        is_user_message: false,
+        orchestrator: None,
         review_comment_thread_ids: vec!["thread-42".to_string()],
         session_agent: context.session_agent,
     };
@@ -1380,6 +1403,8 @@ async fn posted_reply_survives_revalidation_commit_failure_and_successful_retry(
     let metadata = || TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
         generated_turn: Some(GeneratedTurnLabels::review_comments(targets.len())),
+        is_user_message: false,
+        orchestrator: None,
         review_comment_thread_ids: targets.clone(),
         session_agent,
     };
@@ -1642,6 +1667,8 @@ async fn assert_stopped_review_call_retains_operation(block_reply: bool) {
     let metadata = TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
         generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
+        is_user_message: false,
+        orchestrator: None,
         review_comment_thread_ids: vec!["thread-42".to_string()],
         session_agent: context.session_agent,
     };

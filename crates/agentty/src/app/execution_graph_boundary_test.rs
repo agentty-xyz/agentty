@@ -316,7 +316,10 @@ async fn graph_lifecycle_storage_errors_do_not_signal_or_admit_work() {
 
     // Act
     let results = [
-        app.execution_graph_progress("graph").await.map(|_| ()),
+        app.services
+            .execution_graph_progress("graph")
+            .await
+            .map(|_| ()),
         app.cancel_api_execution_graph(control.clone()).await,
         app.resume_api_execution_graph(ResumeExecutionGraphRequest {
             graph: control.clone(),
@@ -356,6 +359,7 @@ async fn graph_lifecycle_direct_progress_exposes_budget_exhaustion_and_cancellat
 
     // Act
     let progress = app
+        .services
         .execution_graph_progress("graph")
         .await
         .expect("progress")
@@ -459,6 +463,7 @@ async fn graph_lifecycle_progress_preserves_dispatchable_and_queued_work() {
 
         // Act
         let progress = app
+            .services
             .execution_graph_progress("graph")
             .await
             .expect("progress")
@@ -470,6 +475,7 @@ async fn graph_lifecycle_progress_preserves_dispatchable_and_queued_work() {
         .await
         .expect("cancel with or without a driver");
         let cancelled = app
+            .services
             .execution_graph_progress("graph")
             .await
             .expect("cancelled progress")

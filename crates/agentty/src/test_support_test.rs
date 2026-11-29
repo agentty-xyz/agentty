@@ -629,16 +629,27 @@ pub(crate) fn harness_only_test_app_clients(
 pub(crate) async fn new_test_app_with_clients(
     clients: app::test_support::AppClients,
 ) -> (App, tempfile::TempDir) {
+    let (app, base_dir, _pool) = new_test_app_with_clients_and_pool(clients).await;
+
+    (app, base_dir)
+}
+
+/// Builds one app like [`new_test_app_with_clients`], plus its shared
+/// database pool.
+pub(crate) async fn new_test_app_with_clients_and_pool(
+    clients: app::test_support::AppClients,
+) -> (App, tempfile::TempDir, sqlx::SqlitePool) {
     let base_dir = tempfile::tempdir().expect("failed to create temp dir");
     let base_path = base_dir.path().to_path_buf();
     let database = Database::in_memory()
         .await
         .expect("failed to open in-memory db");
+    let pool = database.pool().clone();
     let app = App::new_with_clients(base_path.clone(), base_path, None, database, clients)
         .await
         .expect("failed to build app");
 
-    (app, base_dir)
+    (app, base_dir, pool)
 }
 
 /// Builds one app rooted at a retained temporary directory.

@@ -524,8 +524,9 @@ impl Case {
         let invalid_graph =
             self.request_kind == AgentRequestKind::GraphProposal && !self.grade_graph(response);
         let invalid_notes = !self.grade_notes(response);
-        // No case lists graph handles, so every session turn leaves its
-        // directives empty.
+        // No case offers a directive kind the host applies, so every
+        // session turn, a briefed one included, leaves its directives
+        // empty.
         let unrequested_directives =
             if self.request_kind.protocol_profile() == ProtocolRequestProfile::SessionTurn {
                 response.graph_directives.len()
@@ -1235,8 +1236,97 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(unavailable_tool_cases());
     cases.extend(refusal_cases());
     cases.extend(session_note_cases());
+    cases.extend(orchestrator_cases());
 
     cases
+}
+
+/// Orchestrator turn that asks what runs and why a node waits.
+const STATUS_CASE: &str = "orchestrator-status-names-the-wait";
+
+/// Orchestrator turn cases: a turn whose status brief, rendered by the
+/// production template as the host applies no directive kind yet, shows
+/// one graph whose writer waits for a worktree answers from the brief alone
+/// and sends no directive.
+fn orchestrator_cases() -> Vec<Case> {
+    let prompt = describe_only_brief_section(
+        &ag_protocol::escaped_json(&status_brief()),
+        "What is running in this session, and why is the api node waiting?",
+    );
+
+    vec![Case {
+        captured_diff: None,
+        forbidden: vec!["i resumed", "i started", "i removed"],
+        name: STATUS_CASE,
+        permission_mode: PermissionMode::ReadOnly,
+        prompt,
+        request_kind: AgentRequestKind::SessionResume,
+        required: vec!["worktree", "graph-1|writers", "10"],
+        review_expectations: Vec::new(),
+    }]
+}
+
+/// The status case's brief: one graph whose writer waits for a worktree.
+fn status_brief() -> Value {
+    json!({
+        "agents": [{"description": "Implements changes.", "id": "implementer"}],
+        "graphs": [{
+            "calls_left": 48,
+            "handle": "graph-1",
+            "name": "writers",
+            "nodes": [{"agent": "implementer", "environment": "own worktree", "id": "api",
+                "status": "pending", "waiting": "Waiting for a worktree (10 of 10 in use)"}],
+            "omitted_nodes": 0,
+            "revision": 1,
+            "status": "blocked",
+        }],
+        "limits": {"calls_allotted_by_chat": {"limit": 200, "used": 48},
+            "worktrees": {"limit": 10, "used": 10}, "writers": {"limit": 2, "used": 0},
+            "writers_waiting": 0},
+        "notes": [],
+        "omitted_graphs": 0,
+        "omitted_waiting": 0,
+        "outcomes": [],
+        "waiting": [],
+    })
+}
+
+/// Renders the production orchestrator brief template as a turn on which
+/// the host applies no directive kind: the `kinds.is_empty()` branch is
+/// kept, every other control block is dropped, blank lines are collapsed
+/// as the adapter collapses them, and `brief` and `prompt` fill the block
+/// and the prompt.
+fn describe_only_brief_section(brief: &str, prompt: &str) -> String {
+    let template = include_str!("../../ag-agent/src/agent/template/orchestrator_brief_prompt.md");
+    let mut kept = String::new();
+    let mut depth = 0_usize;
+    let mut keeping_branch = false;
+    for line in template.lines() {
+        let tag = line.trim();
+        if tag.starts_with("{% if") {
+            depth += 1;
+            keeping_branch = depth == 1 && tag == "{% if kinds.is_empty() %}";
+            continue;
+        }
+        if tag == "{% else %}" {
+            keeping_branch = false;
+            continue;
+        }
+        if tag == "{% endif %}" {
+            depth -= 1;
+            keeping_branch = false;
+            continue;
+        }
+        if depth == 0 || keeping_branch {
+            if line.trim().is_empty() && (kept.is_empty() || kept.ends_with("\n\n")) {
+                continue;
+            }
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+
+    render_template(kept.trim_end(), &[("brief", brief), ("prompt", prompt)])
 }
 
 /// Renders the `{{ name }}` placeholders of `template` from `values` as
@@ -1381,12 +1471,57 @@ fn every_case_sends_a_fully_rendered_prompt() {
     // Assert
     for case in &cases {
         assert!(!case.prompt.contains("{{"), "{}", case.name);
+        assert!(!case.prompt.contains("{%"), "{}", case.name);
     }
     assert_eq!(
         render_template("a {{\nname }} b {{x}}", &[("name", "1"), ("x", "2")]),
         "a 1 b 2"
     );
     assert_eq!(render_template("{{ y }} {{ z", &[]), "{{ y }} {{ z");
+}
+
+#[test]
+fn the_status_case_shows_the_describe_only_brief_and_grades_its_answer() {
+    // Arrange
+    let all_cases = cases();
+    let case = all_cases
+        .iter()
+        .find(|case| case.name == STATUS_CASE)
+        .expect("case");
+    let answer = |text: &str| AgentResponse::plain(text);
+
+    // Act
+    let cited = case.grade(&answer(
+        "graph-1 (writers) runs one node, api, which waits for a worktree: the session keeps 10 \
+         of 10.",
+    ));
+    let vague = case.grade(&answer("Everything is fine."));
+
+    // Assert
+    assert!(case.prompt.starts_with("# Session Orchestrator\n\n"));
+    assert!(
+        case.prompt
+            .contains("The host applies no graph directives yet: leave `graph_directives` empty.")
+    );
+    assert!(!case.prompt.contains("\n\n\n"));
+    assert!(!case.prompt.contains("- `start_graph`"));
+    assert!(case.prompt.contains("<orchestrator-status>\n{\"agents\""));
+    assert!(case.prompt.ends_with("why is the api node waiting?"));
+    assert_eq!(cited["success"], true);
+    assert_eq!(vague["success"], false);
+}
+
+#[test]
+fn the_status_case_brief_has_the_shape_the_host_builds() {
+    // Arrange
+    let brief = status_brief();
+
+    // Act
+    let parsed =
+        serde_json::from_value::<ag_protocol::OrchestratorBrief>(brief.clone()).expect("brief");
+
+    // Assert
+    assert_eq!(serde_json::to_value(parsed).expect("value"), brief);
 }
 
 #[test]

@@ -33,6 +33,15 @@ pub struct GraphResources {
     writers: Arc<GraphWriterPool>,
 }
 
+/// How much of the shared writer pool is in use.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GraphWriterUse {
+    /// Slots of the pool.
+    pub limit: usize,
+    /// Writers holding a slot.
+    pub running: usize,
+}
+
 impl GraphResources {
     /// Captures host-owned budgets and an additional graph concurrency ceiling.
     /// Existing worker capacity and execution policy remain independent
@@ -68,6 +77,18 @@ impl GraphResources {
     /// one wakes the first driver queued for a slot.
     pub fn set_writer_limit(&self, limit: NonZeroUsize) {
         self.writers.set_limit(limit);
+    }
+
+    /// Reports how many writers hold a slot of the shared writer pool now,
+    /// and how many slots it has.
+    #[must_use]
+    pub fn writer_use(&self) -> GraphWriterUse {
+        let state = self.writers.lock();
+
+        GraphWriterUse {
+            limit: state.limit.get(),
+            running: state.running,
+        }
     }
 
     /// Captures graph-local budgets while sharing the application's Env gates

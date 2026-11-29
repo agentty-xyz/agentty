@@ -19,11 +19,13 @@
 
 use std::cmp::Reverse;
 
+use ag_protocol::{OrchestratorBriefWaitingItem, OrchestratorBriefWaitingKind};
 use ag_session::{GraphProposalState, SessionError};
 
-use crate::app::App;
 use crate::app::graph_node_reply::AwaitingNode;
 use crate::app::graph_output_reply::AwaitingOutput;
+use crate::app::graph_snapshot::SessionGraphSnapshot;
+use crate::app::{App, AppServices};
 use crate::domain::session::SessionId;
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::turn_prompt::TurnPrompt;
@@ -93,6 +95,54 @@ impl PendingGraphReply {
             title: self.title.clone(),
         }
     }
+
+    /// The item as an orchestrator brief shows it, with the identity of its
+    /// graph for the brief to name by handle; the item's own `graph` is
+    /// left for the brief to fill. A question shows its text, while an
+    /// output shows only its name, since its body is long and the
+    /// inspector shows it.
+    pub(crate) fn brief_item(&self) -> (Option<String>, OrchestratorBriefWaitingItem) {
+        match &self.kind {
+            PendingGraphReplyKind::Output(output) => (
+                Some(output.reference.graph_id.clone()),
+                OrchestratorBriefWaitingItem {
+                    graph: None,
+                    kind: OrchestratorBriefWaitingKind::Output,
+                    node: Some(output.node.id.clone()),
+                    text: format!(
+                        "Output `{}` waits for acceptance.",
+                        output.reference.output_name
+                    ),
+                },
+            ),
+            PendingGraphReplyKind::Proposal(state) => (
+                None,
+                OrchestratorBriefWaitingItem {
+                    graph: None,
+                    kind: OrchestratorBriefWaitingKind::Proposal,
+                    node: None,
+                    text: format!(
+                        "Graph proposal v{} waits for the user's approval.",
+                        state.version.number
+                    ),
+                },
+            ),
+            PendingGraphReplyKind::Question(node) => (
+                Some(node.graph.id.clone()),
+                OrchestratorBriefWaitingItem {
+                    graph: None,
+                    kind: OrchestratorBriefWaitingKind::Question,
+                    node: Some(node.node_id.clone()),
+                    text: node
+                        .questions
+                        .iter()
+                        .map(|question| question.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                },
+            ),
+        }
+    }
 }
 
 /// What a waiting item a chat reply acts on is.
@@ -119,7 +169,7 @@ impl App {
         prompt: &TurnPrompt,
         binding: GraphReplyBinding,
     ) -> Option<GraphReplyOutcome> {
-        let mut replies = match self.pending_graph_replies(session_id).await {
+        let mut replies = match self.services.pending_graph_replies(session_id).await {
             Ok(replies) => replies,
             Err(error) => {
                 return Some(
@@ -194,13 +244,16 @@ impl App {
 
         Some(outcome)
     }
+}
 
+impl AppServices {
     /// Lists what waits for a chat reply in `session_id`, in the order the
     /// items arose: its latest proposal while it is pending, node questions
     /// of every graph that is not canceled, and the outputs awaiting
-    /// acceptance [`App::awaiting_outputs_of`] lists. An item whose
+    /// acceptance [`AppServices::awaiting_outputs_in`] lists. An item whose
     /// earlier reply is still being decided stays listed, and a new reply to
-    /// it is rejected until the decision ends.
+    /// it is rejected until the decision ends. The session's orchestrator
+    /// brief shows the same items.
     ///
     /// # Errors
     /// Returns a displayable error when a proposal or graph lookup fails.
@@ -209,16 +262,45 @@ impl App {
         session_id: &SessionId,
     ) -> Result<Vec<PendingGraphReply>, String> {
         let proposal = self.pending_graph_proposal(session_id).await?;
-        let repository = self.services.db().graphs();
-        let graphs = repository
-            .list_graphs(session_id)
+        let snapshot = self
+            .session_graph_snapshot(session_id)
             .await
             .map_err(|error| error.to_string())?;
-        let names = self.services.graph_names(session_id, &graphs).await?;
+
+        self.graph_replies_of(session_id, proposal, &snapshot).await
+    }
+
+    /// Lists what waits for a chat reply in `session_id`, as
+    /// [`Self::pending_graph_replies`] does, from `snapshot`.
+    ///
+    /// # Errors
+    /// Returns a displayable error when a proposal or graph lookup fails.
+    pub(crate) async fn pending_graph_replies_in(
+        &self,
+        session_id: &SessionId,
+        snapshot: &SessionGraphSnapshot,
+    ) -> Result<Vec<PendingGraphReply>, String> {
+        let proposal = self.pending_graph_proposal(session_id).await?;
+
+        self.graph_replies_of(session_id, proposal, snapshot).await
+    }
+
+    /// Orders the pending `proposal` and what waits in `snapshot`.
+    ///
+    /// # Errors
+    /// Returns a displayable error when a graph lookup fails.
+    async fn graph_replies_of(
+        &self,
+        session_id: &SessionId,
+        proposal: Option<GraphProposalState>,
+        snapshot: &SessionGraphSnapshot,
+    ) -> Result<Vec<PendingGraphReply>, String> {
+        let repository = self.db().graphs();
+        let graphs = snapshot.definitions();
+        let names = self.graph_names(session_id, &graphs).await?;
         let mut replies = Vec::new();
         if let Some(state) = proposal {
             let arose_at = self
-                .services
                 .db()
                 .graph_proposals()
                 .created_at(&state.input.id)
@@ -232,7 +314,7 @@ impl App {
                 title: PROPOSAL_REPLY_TITLE.to_string(),
             });
         }
-        for node in self.awaiting_nodes_of(&graphs).await? {
+        for node in self.awaiting_nodes_in(snapshot) {
             let arose_at = repository
                 .task_question_message(&node.execution)
                 .await
@@ -245,7 +327,7 @@ impl App {
                 kind: PendingGraphReplyKind::Question(Box::new(node)),
             });
         }
-        for (output, arose_at) in self.awaiting_outputs_of(&graphs).await? {
+        for (output, arose_at) in self.awaiting_outputs_in(snapshot).await? {
             let graph_id = output.reference.graph_id.clone();
             replies.push(PendingGraphReply {
                 arose_at,
@@ -258,7 +340,9 @@ impl App {
 
         Ok(replies)
     }
+}
 
+impl App {
     /// Returns the item the next chat reply in `session_id` answers: the one
     /// the user moved to with `n` while it still waits, or else the one that
     /// arose first.
@@ -269,7 +353,7 @@ impl App {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<PendingGraphReply>, String> {
-        let mut replies = self.pending_graph_replies(session_id).await?;
+        let mut replies = self.services.pending_graph_replies(session_id).await?;
         if replies.is_empty() {
             return Ok(None);
         }
@@ -288,7 +372,7 @@ impl App {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<PendingGraphReply>, String> {
-        let mut replies = self.pending_graph_replies(session_id).await?;
+        let mut replies = self.services.pending_graph_replies(session_id).await?;
         if replies.is_empty() {
             return Ok(None);
         }

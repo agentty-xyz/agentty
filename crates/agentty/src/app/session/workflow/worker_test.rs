@@ -9,6 +9,9 @@ mod composition;
 #[path = "worker_test/lifecycle_test.rs"]
 mod lifecycle;
 
+#[path = "worker_test/orchestrator_test.rs"]
+mod orchestrator;
+
 #[path = "worker_test/persistence_test.rs"]
 mod persistence;
 

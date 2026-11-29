@@ -235,7 +235,7 @@ impl App {
             }
             MessagePlan::Start => self.start_session(session_id, prompt).await?,
             MessagePlan::Queue => self.enqueue_message(session_id, prompt)?,
-            MessagePlan::Resume => return Ok(self.reply(session_id, prompt).await),
+            MessagePlan::Resume => return Ok(self.reply_to_user_message(session_id, prompt).await),
         }
 
         Ok(true)

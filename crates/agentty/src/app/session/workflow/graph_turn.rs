@@ -446,8 +446,10 @@ async fn apply_effects(
     post_turn::apply_successful_turn_effects(
         &post,
         TurnMetadata {
+            is_user_message: false,
             published_upstream_ref,
             generated_turn: None,
+            orchestrator: None,
             review_comment_thread_ids: Vec::new(),
             session_agent: dispatch.node.agent,
         },

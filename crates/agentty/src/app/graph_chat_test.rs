@@ -170,6 +170,8 @@ async fn graph_sidebar_reads_launched_graphs_and_reports_repository_failures() {
     );
 
     // Arrange
+    app.services
+        .set_graph_repository(Arc::new(listed_graph(|| Ok(None))));
     let mut proposals = MockGraphProposalRepository::new();
     proposals.expect_latest().times(1).returning(|_| {
         Err(DbError::InvalidData {
@@ -212,7 +214,7 @@ fn fails_after(
 #[tokio::test]
 async fn graph_sidebar_reports_its_own_failed_reads_after_the_reply_lookup() {
     // Arrange: the reply lookup reads the latest proposal, the graph list,
-    // the labels, and the graph's progress twice before the sidebar reads
+    // the labels, and the graph's progress once before the sidebar reads
     // them again, so each read fails only once the lookup has passed it.
     let mut proposal = test_support::graph_proposal_state("proposal", "session");
     proposal.version.approval = Some(GraphProposalApproval {
@@ -265,7 +267,7 @@ async fn graph_sidebar_reports_its_own_failed_reads_after_the_reply_lookup() {
 
             Ok(BTreeMap::new())
         });
-        let fails = fails_after(failing, "progress", 2);
+        let fails = fails_after(failing, "progress", 1);
         graphs.expect_progress().returning(move |_| {
             if fails() {
                 return Err(offline());

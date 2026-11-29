@@ -10,7 +10,7 @@ use super::{
     depend, executor, executor_with, graph, is_woken, jobs, node_ids, run_pass, run_ready, writer,
     writer_wait,
 };
-use crate::graph::GraphResources;
+use crate::graph::{GraphResources, GraphWriterUse};
 
 #[tokio::test]
 async fn a_third_writer_waits_for_a_slot_from_another_session_and_runs_once_one_frees() {
@@ -32,6 +32,13 @@ async fn a_third_writer_waits_for_a_slot_from_another_session_and_runs_once_one_
 
     // Assert
     assert_eq!([first_a.as_str(), first_b.as_str()], ["first-a", "first-b"]);
+    assert_eq!(
+        resources.writer_use(),
+        GraphWriterUse {
+            limit: 2,
+            running: 2
+        }
+    );
     assert_eq!(first_a_jobs, Some(jobs(4)), "9 cores across 2 writers");
     assert_eq!(node_ids(&waiting), Vec::<&str>::new());
     assert_eq!(

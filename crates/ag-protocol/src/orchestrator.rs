@@ -243,19 +243,184 @@ pub struct OrchestratorBrief {
     /// fenced object.
     #[serde(skip)]
     pub directive_kinds: Vec<GraphDirectiveKind>,
-    /// The session's graphs the turn may act on, newest first.
+    /// The session's graphs the turn may act on, in creation order.
     pub graphs: Vec<OrchestratorBriefGraph>,
+    /// Whether a graph changed while the host read it, so the brief's parts
+    /// may disagree about it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_partial: bool,
     /// Resources the session's graphs share and how much of each is used.
     pub limits: OrchestratorBriefLimits,
-    /// Newest entries of the session's shared document.
+    /// Newest entries of the session's shared document, oldest first.
     pub notes: Vec<OrchestratorBriefNote>,
     /// Graphs left out of `graphs` to keep the brief bounded.
     pub omitted_graphs: u32,
+    /// Waiting items left out of `waiting` to keep the brief bounded.
+    pub omitted_waiting: u32,
     /// What the host did with each directive of the previous orchestrator
     /// turn.
     pub outcomes: Vec<OrchestratorBriefOutcome>,
-    /// Questions, outputs, and confirmations that wait for a reply.
+    /// Questions, outputs, proposals, and confirmations that wait for a
+    /// reply, in the order they arose.
     pub waiting: Vec<OrchestratorBriefWaitingItem>,
+}
+
+impl OrchestratorBrief {
+    /// Longest agent description, in characters.
+    pub const AGENT_DESCRIPTION_MAX_CHARS: usize = 200;
+    /// Longest agent, node, or author identifier and note author, in
+    /// characters.
+    pub const IDENTIFIER_MAX_CHARS: usize = 64;
+    /// Most agents the catalog lists.
+    pub const MAX_AGENTS: usize = 16;
+    /// Most bytes the brief takes as the escaped JSON object its prompt
+    /// block holds, unless what it never drops is longer.
+    pub const MAX_BYTES: usize = 12 * 1024;
+    /// Most graphs the brief lists.
+    pub const MAX_GRAPHS: usize = 8;
+    /// Most nodes a graph lists.
+    pub const MAX_NODES_PER_GRAPH: usize = 16;
+    /// Most outcomes the brief lists.
+    pub const MAX_OUTCOMES: usize = 8;
+    /// Most waiting items the brief lists.
+    pub const MAX_WAITING: usize = 8;
+    /// Longest node error, in characters.
+    pub const NODE_ERROR_MAX_CHARS: usize = 200;
+    /// Longest account of why a node waits, in characters.
+    pub const NODE_WAITING_MAX_CHARS: usize = 300;
+    /// Most bytes of note text the brief carries.
+    pub const NOTES_MAX_BYTES: usize = 3 * 1024;
+    /// Longest waiting item text, in characters.
+    pub const WAITING_TEXT_MAX_CHARS: usize = 500;
+    /// Shortest waiting item text the size bound cuts it to, in characters.
+    const WAITING_TEXT_MIN_CHARS: usize = 64;
+
+    /// Returns the brief within its bounds.
+    ///
+    /// Each field is cut to its own bound first: identifiers, note authors,
+    /// node errors and waits, and agent descriptions. Each list is then cut
+    /// to its bound, counting what it leaves out where the brief has a
+    /// field for it: the oldest graphs and notes go first, waiting items
+    /// past the bound are counted, and texts are shortened. A settled graph
+    /// lists only its nodes' identifiers and statuses. When the escaped
+    /// object is still longer than [`Self::MAX_BYTES`], the brief drops, in
+    /// order, its notes, oldest first; agent descriptions; the nodes of
+    /// settled graphs; and its oldest graphs; then it shortens waiting
+    /// texts. Limits, waiting items, and outcomes are never dropped.
+    #[must_use]
+    pub fn bounded(mut self) -> Self {
+        self.agents.truncate(Self::MAX_AGENTS);
+        for agent in &mut self.agents {
+            agent.id = first_chars(&agent.id, Self::IDENTIFIER_MAX_CHARS);
+            agent.description = first_chars(&agent.description, Self::AGENT_DESCRIPTION_MAX_CHARS);
+        }
+        for note in &mut self.notes {
+            note.author = first_chars(&note.author, Self::IDENTIFIER_MAX_CHARS);
+        }
+        let excess = self.graphs.len().saturating_sub(Self::MAX_GRAPHS);
+        self.graphs.drain(..excess);
+        self.omitted_graphs += count(excess);
+        for graph in &mut self.graphs {
+            let excess = graph.nodes.len().saturating_sub(Self::MAX_NODES_PER_GRAPH);
+            graph.nodes.truncate(Self::MAX_NODES_PER_GRAPH);
+            graph.omitted_nodes += count(excess);
+            for node in &mut graph.nodes {
+                if graph.is_settled {
+                    *node = OrchestratorBriefNode {
+                        id: std::mem::take(&mut node.id),
+                        status: std::mem::take(&mut node.status),
+                        ..OrchestratorBriefNode::default()
+                    };
+                }
+                node.id = first_chars(&node.id, Self::IDENTIFIER_MAX_CHARS);
+                node.agent = node
+                    .agent
+                    .as_deref()
+                    .map(|agent| first_chars(agent, Self::IDENTIFIER_MAX_CHARS));
+                node.parent = node
+                    .parent
+                    .as_deref()
+                    .map(|parent| first_chars(parent, Self::IDENTIFIER_MAX_CHARS));
+                node.error = node
+                    .error
+                    .as_deref()
+                    .map(|error| first_chars(error, Self::NODE_ERROR_MAX_CHARS));
+                node.waiting = node
+                    .waiting
+                    .as_deref()
+                    .map(|waiting| first_chars(waiting, Self::NODE_WAITING_MAX_CHARS));
+            }
+        }
+        let excess = self.waiting.len().saturating_sub(Self::MAX_WAITING);
+        self.waiting.truncate(Self::MAX_WAITING);
+        self.omitted_waiting += count(excess);
+        self.shorten_waiting(Self::WAITING_TEXT_MAX_CHARS);
+        self.outcomes.truncate(Self::MAX_OUTCOMES);
+        while self.notes.iter().map(|note| note.text.len()).sum::<usize>() > Self::NOTES_MAX_BYTES {
+            self.notes.remove(0);
+        }
+
+        self.fit()
+    }
+
+    /// Length of the brief as the escaped JSON object its prompt block
+    /// holds, before hidden characters are removed.
+    #[must_use]
+    pub fn encoded_len(&self) -> usize {
+        serde_json::to_value(self).map_or(0, |value| crate::escaped_json(&value).len())
+    }
+
+    /// Drops and shortens parts, as [`Self::bounded`] orders them, until
+    /// the brief fits [`Self::MAX_BYTES`] or only what it never drops is
+    /// left.
+    fn fit(mut self) -> Self {
+        while self.encoded_len() > Self::MAX_BYTES && !self.notes.is_empty() {
+            self.notes.remove(0);
+        }
+        if self.encoded_len() > Self::MAX_BYTES {
+            for agent in &mut self.agents {
+                agent.description.clear();
+            }
+        }
+        for index in 0..self.graphs.len() {
+            if self.encoded_len() <= Self::MAX_BYTES {
+                break;
+            }
+            let graph = &mut self.graphs[index];
+            if graph.is_settled {
+                graph.omitted_nodes += count(graph.nodes.len());
+                graph.nodes.clear();
+            }
+        }
+        while self.encoded_len() > Self::MAX_BYTES && !self.graphs.is_empty() {
+            self.graphs.remove(0);
+            self.omitted_graphs += 1;
+        }
+        let mut waiting_chars = Self::WAITING_TEXT_MAX_CHARS;
+        while self.encoded_len() > Self::MAX_BYTES && waiting_chars > Self::WAITING_TEXT_MIN_CHARS {
+            waiting_chars /= 2;
+            self.shorten_waiting(waiting_chars);
+        }
+
+        self
+    }
+
+    /// Cuts every waiting item's text to `max_chars` characters.
+    fn shorten_waiting(&mut self, max_chars: usize) {
+        for item in &mut self.waiting {
+            item.text = first_chars(&item.text, max_chars);
+        }
+    }
+}
+
+/// Returns at most the first `max_chars` characters of `text`.
+fn first_chars(text: &str, max_chars: usize) -> String {
+    text.chars().take(max_chars).collect()
+}
+
+/// Returns `value` as a count field, saturating.
+fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 /// One agent of the catalog a new node may run.
@@ -274,6 +439,11 @@ pub struct OrchestratorBriefGraph {
     pub calls_left: u64,
     /// Handle a directive names in `graph`, such as `graph-2`.
     pub handle: String,
+    /// Whether every node of the graph settled, so its nodes show only
+    /// their identifiers and statuses. Host policy, left out of the fenced
+    /// object.
+    #[serde(skip)]
+    pub is_settled: bool,
     /// Name the user sees for the graph.
     pub name: String,
     /// The graph's nodes, as many as the brief has room for.
@@ -286,30 +456,39 @@ pub struct OrchestratorBriefGraph {
     pub status: String,
 }
 
-/// One node of a graph, as the host projects it.
+/// One node of a graph, as the host projects it. Absent details are left
+/// out of the fenced object.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OrchestratorBriefNode {
     /// Agent the node runs.
-    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// Where the node works, as the host words it.
-    pub environment: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
     /// Why the node's last execution failed, if it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Identifier a directive names in `node`.
     pub id: String,
     /// Identifier of the top-level node this node is a step of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     /// The node's status, as the host words it.
     pub status: String,
     /// What the node waits for, as the host words it, if it waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
 }
 
 /// Resources the session's graphs share.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OrchestratorBriefLimits {
-    /// Provider calls the session's orchestrator has allotted, of its pool.
-    pub calls: OrchestratorBriefCount,
+    /// Provider calls the session's chat has allotted to graphs it started
+    /// or extended, of its pool. Calls that graphs spend from budgets the
+    /// user approved are not counted, so none used does not mean that
+    /// nothing ran.
+    pub calls_allotted_by_chat: OrchestratorBriefCount,
     /// Worktrees the session holds, of the most it may hold.
     pub worktrees: OrchestratorBriefCount,
     /// Writing nodes running, of the most that may run at once.
@@ -366,16 +545,17 @@ pub enum OrchestratorBriefOutcomeState {
     Refused,
 }
 
-/// One question, output, or confirmation that waits for a reply.
+/// One question, output, proposal, or confirmation that waits for a reply.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OrchestratorBriefWaitingItem {
-    /// Handle of the graph the item belongs to.
-    pub graph: String,
+    /// Handle of the graph the item belongs to; none for a proposal.
+    pub graph: Option<String>,
     /// What kind of reply the item waits for.
     pub kind: OrchestratorBriefWaitingKind,
-    /// Identifier of the node the item belongs to.
-    pub node: String,
-    /// The question, the output's summary, or the action to confirm.
+    /// Identifier of the node the item belongs to; none for a proposal.
+    pub node: Option<String>,
+    /// The question, the output's summary, the proposal's request, or the
+    /// action to confirm.
     pub text: String,
 }
 
@@ -387,6 +567,8 @@ pub enum OrchestratorBriefWaitingKind {
     Confirmation,
     /// A node's output that waits for acceptance.
     Output,
+    /// A graph proposal that waits for the user's approval.
+    Proposal,
     /// A node's question that waits for an answer.
     Question,
 }

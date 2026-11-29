@@ -269,7 +269,7 @@ impl App {
 
         ReportedState {
             deciding_proposal_replies: self.deciding_graph_proposal_replies(),
-            graph_drivers: self.live_graph_driver_reports(),
+            graph_drivers: self.services.live_graph_driver_reports(),
             host: self.api_host_inputs(),
             pages,
             projects: self.api_projects(),

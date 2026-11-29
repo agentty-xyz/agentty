@@ -52,6 +52,8 @@ impl App {
             .await?;
         view.task_worktrees =
             Self::task_worktree_use(self.services.db(), &view.restore.session_id).await;
+        view.orchestrator_calls =
+            Self::orchestrator_call_use(self.services.db(), &view.restore.session_id).await;
         view.selects_first_node = false;
         view.selected_output = view
             .selected_output
@@ -121,6 +123,24 @@ impl App {
         }
     }
 
+    /// Returns the provider calls the orchestrator of `session_id` allotted
+    /// and its pool, or `None` when the session does not orchestrate its
+    /// graphs or its state cannot be read, since the count is informational.
+    async fn orchestrator_call_use(db: &AppRepositories, session_id: &str) -> Option<(u64, u64)> {
+        db.session_orchestration()
+            .load_session_orchestration(session_id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|orchestration| orchestration.is_enabled)
+            .map(|orchestration| {
+                (
+                    orchestration.provider_call_allotted_count,
+                    orchestration.provider_call_pool_limit,
+                )
+            })
+    }
+
     /// Counts the task worktrees `session_id` keeps. The count is
     /// informational, so an unreadable one shows none rather than failing
     /// the inspector.
@@ -181,6 +201,7 @@ impl App {
             .filter(|_| !is_proposal_selected)
         {
             Some(graph) => self
+                .services
                 .execution_graph_progress(&graph.id)
                 .await
                 .map_err(|error| error.to_string())?,
@@ -251,6 +272,7 @@ impl App {
     ) -> Result<(), String> {
         let graph = view.graph().ok_or("No graph selected")?;
         let current = self
+            .services
             .execution_graph_progress(&graph.id)
             .await
             .map_err(|error| error.to_string())?

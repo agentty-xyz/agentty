@@ -39,6 +39,9 @@ pub struct GraphView {
     pub(crate) notice: String,
     /// Vertical offset in the editor's wrapped diagnostic.
     pub(crate) notice_scroll: u16,
+    /// Provider calls the session's orchestrator allotted, and its pool,
+    /// when the session orchestrates its graphs.
+    pub(crate) orchestrator_calls: Option<(u64, u64)>,
     /// Exact results and display text derived once per snapshot load.
     pub(crate) outputs: Vec<GraphViewOutput>,
     /// Latest authoritative projection for the selected graph.
@@ -73,6 +76,7 @@ impl GraphView {
             names: GraphNames::default(),
             notice: String::new(),
             notice_scroll: 0,
+            orchestrator_calls: None,
             outputs: Vec::new(),
             progress: None,
             proposal: None,
@@ -100,6 +104,15 @@ impl GraphView {
         }
 
         format!(" | Worktrees {}/{TASK_WORKTREE_LIMIT}", self.task_worktrees)
+    }
+
+    /// The header's use of the orchestrator's provider-call pool, such as
+    /// ` | Calls 48/200`, once the session orchestrates its graphs.
+    pub(crate) fn call_pool_use(&self) -> String {
+        self.orchestrator_calls
+            .map_or_else(String::new, |(used, limit)| {
+                format!(" | Calls {used}/{limit}")
+            })
     }
 
     /// How every view names the selected graph, as [`GraphNames`] does.

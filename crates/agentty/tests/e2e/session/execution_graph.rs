@@ -1669,6 +1669,16 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"Bu
 /// and holds a commit, so none of them may go.
 async fn seed_full_worktree_session(env: &BuilderEnv) -> E2eResult {
     let database = seed_claude_worktree_session(env).await?;
+    keep_full_worktrees(env, &database).await?;
+    let graph = standalone_graph("worktree-limit", &["api"])?;
+
+    launch_restored_calls(&database, &graph).await
+}
+
+/// Fills the session's task worktrees with the kept work of the earlier
+/// graph `earlier`, which a restart fails: each worktree is ready and holds
+/// a commit, so none of them may go.
+async fn keep_full_worktrees(env: &BuilderEnv, database: &Database) -> E2eResult {
     let node_ids = (0..ag_session::TASK_WORKTREE_LIMIT)
         .map(|index| format!("node-{index}"))
         .collect::<Vec<_>>();
@@ -1676,7 +1686,7 @@ async fn seed_full_worktree_session(env: &BuilderEnv) -> E2eResult {
         "earlier",
         &node_ids.iter().map(String::as_str).collect::<Vec<_>>(),
     )?;
-    launch_restored_calls(&database, &earlier).await?;
+    launch_restored_calls(database, &earlier).await?;
     let main = super::fixture::run_git_stdout(&env.workdir, &["rev-parse", "main"])?;
     git_quietly(
         &env.workdir,
@@ -1701,9 +1711,8 @@ async fn seed_full_worktree_session(env: &BuilderEnv) -> E2eResult {
         worktrees.mark_task_worktree_ready(&worktree).await?;
         git_quietly(&env.workdir, &["branch", &worktree.branch(), &work])?;
     }
-    let graph = standalone_graph("worktree-limit", &["api"])?;
 
-    launch_restored_calls(&database, &graph).await
+    Ok(())
 }
 
 /// One-revision graph `graph_id` of independent top-level writers, each in
@@ -2065,6 +2074,115 @@ async fn discard_graph_worktree_confirms() -> E2eResult {
                     ] {
                         assertion::assert_text_in_region(&discarded, expected, &full);
                     }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds a session that keeps as many task worktrees as it may and whose
+/// first graph proposal, one standalone writer `api`, the user approved, so
+/// the session orchestrates its graphs. Its chat turns answer from the
+/// status brief: the graph handle and the node's waiting reason it lists.
+async fn seed_orchestrated_worktree_session(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    keep_full_worktrees(env, &database).await?;
+    let mut state = model_fixture::graph_proposal_state("writers", SESSION);
+    state.agent = AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeHaiku55);
+    database.graph_proposals().create(&state).await?;
+    let mut proposal = model_fixture::graph_proposal();
+    let node = &mut proposal.nodes[0];
+    node.id = "api".into();
+    node.objective = "Build api".into();
+    node.environment = Some(ag_protocol::GraphProposalEnvironment::Standalone);
+    node.execution = ag_protocol::GraphProposalExecution {
+        context: ag_protocol::GraphProposalContext::TaskConversation,
+        post_processing: ag_protocol::GraphProposalPostProcessing::SessionWorkflow,
+        response_profile: ProtocolRequestProfile::SessionTurn,
+        workspace_access: ag_protocol::GraphProposalWorkspaceAccess::ExclusiveWrite,
+    };
+    node.outputs[0].schema = ProtocolRequestProfile::SessionTurn;
+    proposal.target = Some(ag_protocol::GraphProposalTarget::new_graph("writers"));
+    let launch = state.launch(&state.choice(&proposal)?, &proposal)?;
+    let outcome = ag_session::GraphProposalVersionOutcome::Generated {
+        launch: Some(Box::new(launch)),
+        response: ag_protocol::GraphProposalResponse {
+            outcome: ag_protocol::GraphProposalOutcome::Proposal { proposal },
+        },
+    };
+    database
+        .graph_proposals()
+        .finish("writers", 1, &outcome)
+        .await?;
+    database.graph_proposals().approve("writers", 1).await?;
+    let script = r#"#!/bin/sh
+if [ "$1" = "update" ]; then exit 0; fi
+if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
+IFS= read -r prompt
+printf '%s\n' '{"type":"system","subtype":"init"}'
+case "$prompt" in
+  *'orchestrator-status'*)
+    handle=$(printf '%s' "$prompt" | grep -o 'graph-1' | head -n 1)
+    reason=$(printf '%s' "$prompt" | grep -o 'Waiting for a worktree ([0-9]* of [0-9]* in use)' | head -n 1)
+    printf '{"type":"result","subtype":"success","result":"{\\"answer\\":\\"Status: %s api %s\\"}","usage":{"input_tokens":5,"output_tokens":9}}\n' "$handle" "$reason" ;;
+  *) printf '%s\n' '{"type":"result","subtype":"success","result":"{\"answer\":\"Done.\"}","usage":{"input_tokens":5,"output_tokens":9}}' ;;
+esac
+"#;
+
+    install_claude_stub(env, script)
+}
+
+/// In a session that orchestrates its graphs, the inspector shows the
+/// orchestrator's call pool, and a chat turn about a waiting writer answers
+/// from the status brief: it names the graph by its handle and the node's
+/// waiting reason, the worktree limit.
+#[tokio::test]
+async fn orchestrated_chat_answers_why_a_node_waits() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_answers_why_a_node_waits")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_worktree_session(env)))
+        .run(
+            |scenario| {
+                // Act: resume the graph so its writer meets the worktree
+                // limit, then ask about it in chat.
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .step(common::wait_for_frame_text(
+                        &["Waiting for a worktree (10 of 10 in use)"],
+                        &["resume required"],
+                    ))
+                    .capture_labeled("inspector", "The inspector shows the call pool")
+                    .press_key("q")
+                    .press_key("Enter")
+                    .write_text("What is running and why does api wait?")
+                    .press_key("Enter")
+                    .wait_for_text("Status: graph-1 api Waiting for a worktree", 30000)
+                    .capture_labeled("answer", "The answer names the graph and the wait")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let inspector = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(inspector.cols(), inspector.rows());
+                    for expected in ["Worktrees 10/10", "Calls 0/200"] {
+                        assertion::assert_text_in_region(&inspector, expected, &full);
+                    }
+                    let answer = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(answer.cols(), answer.rows());
+                    assertion::assert_text_in_region(
+                        &answer,
+                        "Status: graph-1 api Waiting for a worktree (10 of 10 in use)",
+                        &full,
+                    );
                 })
             },
         )

@@ -83,6 +83,11 @@ impl AppRepositories {
         self.repositories.session_document.as_ref()
     }
 
+    /// Returns which sessions orchestrate their graphs, with their pools.
+    pub fn session_orchestration(&self) -> &dyn crate::SessionOrchestrationRepository {
+        self.repositories.session_orchestration.as_ref()
+    }
+
     /// Returns the settings repository.
     pub fn settings(&self) -> &dyn setting::SettingRepository {
         self.repositories.setting.as_ref()
@@ -152,6 +157,11 @@ impl AppRepositories {
                         Arc::clone(&timestamp_source),
                     ),
                 ),
+                session_orchestration: Arc::new(
+                    crate::session_orchestration::SqliteSessionOrchestrationRepository::new(
+                        pool.clone(),
+                    ),
+                ),
                 setting: Arc::new(setting::SqliteSettingRepository::new(pool.clone())),
                 task: Arc::new(crate::task::SqliteTaskRepository::new(
                     pool.clone(),
@@ -183,6 +193,7 @@ struct RepositorySet {
     sandbox_escape: Arc<dyn crate::SandboxEscapeRepository>,
     session: Arc<dyn session::SessionRepository>,
     session_document: Arc<dyn crate::SessionDocumentRepository>,
+    session_orchestration: Arc<dyn crate::SessionOrchestrationRepository>,
     setting: Arc<dyn setting::SettingRepository>,
     task: Arc<dyn crate::task::TaskRepository>,
     task_worktree: Arc<dyn crate::TaskWorktreeRepository>,

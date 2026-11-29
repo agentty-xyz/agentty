@@ -37,6 +37,7 @@ use crate::app::AppEvent;
 use crate::app::branch_publish::BranchPublishTaskSession;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::{GRAPH_ACTIVITY_OPERATION_KIND, GraphActivityRegistry};
+use crate::app::orchestrator_brief::tests::NoOrchestratorBriefs;
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
@@ -83,6 +84,7 @@ async fn test_should_skip_worker_command_without_cancel_request() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -162,6 +164,7 @@ async fn test_should_skip_worker_command_when_cancel_is_requested() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -255,6 +258,7 @@ async fn test_should_skip_worker_command_allows_new_operation_after_cancel() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -369,6 +373,7 @@ async fn test_apply_turn_result_reports_background_push_failures() {
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -399,6 +404,8 @@ async fn test_apply_turn_result_reports_background_push_failures() {
     let turn_metadata = TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
         generated_turn: None,
+        is_user_message: false,
+        orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent,
     };
@@ -532,6 +539,7 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -628,6 +636,7 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::clone(&cancel_token),
@@ -775,6 +784,7 @@ async fn test_run_channel_turn_proceeds_after_previous_cancellation() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(stale_token)),
@@ -881,6 +891,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_is_clean_after_t
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -976,6 +987,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_stays_dirty() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1077,6 +1089,7 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1180,6 +1193,7 @@ async fn test_run_turn_with_cancellation_honours_pre_turn_cancel() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
+        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1286,6 +1300,7 @@ async fn test_run_turn_with_cancellation_returns_stopped_after_drain_timeout() {
             app_event_tx: mpsc::unbounded_channel().0,
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),
+            orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
             harness_models: HarnessModels::default(),
             branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
             cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
