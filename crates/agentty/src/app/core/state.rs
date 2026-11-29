@@ -1022,21 +1022,44 @@ impl App {
         Ok(())
     }
 
-    /// Submits a follow-up prompt for an existing session.
+    /// Submits a follow-up prompt the host composed, such as `/apply` or an
+    /// automatic fix, for an existing session.
     ///
     /// Starting a new turn clears cached and persisted focused-review output
     /// for that session so review text does not persist past prompt
     /// submission. Returns `true` when the reply command was enqueued on the
     /// session worker.
     pub async fn reply(&mut self, session_id: &str, prompt: impl Into<TurnPrompt>) -> bool {
-        let prompt = prompt.into();
+        self.reply_with_author(session_id, prompt.into(), ReplyTurn::Host)
+            .await
+    }
+
+    /// Submits a follow-up chat message the user wrote, as [`Self::reply`]
+    /// does; only its turn may read an orchestrated session's status brief.
+    pub(crate) async fn reply_to_user_message(
+        &mut self,
+        session_id: &str,
+        prompt: impl Into<TurnPrompt>,
+    ) -> bool {
+        self.reply_with_author(session_id, prompt.into(), ReplyTurn::User)
+            .await
+    }
+
+    /// Queues `prompt` behind workspace preparation, or else submits it as
+    /// a `turn` reply.
+    async fn reply_with_author(
+        &mut self,
+        session_id: &str,
+        prompt: TurnPrompt,
+        turn: ReplyTurn,
+    ) -> bool {
         match self.queue_preparation_prompt(session_id, &prompt).await {
             Ok(true) => return true,
             Ok(false) => {}
             Err(_) => return false,
         }
 
-        self.reply_turn(session_id, prompt, None).await
+        self.reply_turn(session_id, prompt, turn).await
     }
 
     /// Submits an Agentty-generated follow-up prompt for an existing session.
@@ -1052,17 +1075,12 @@ impl App {
         prompt: TurnPrompt,
         labels: GeneratedTurnLabels,
     ) -> bool {
-        self.reply_turn(session_id, prompt, Some(labels)).await
+        self.reply_turn(session_id, prompt, ReplyTurn::Generated(labels))
+            .await
     }
 
-    /// Clears focused-review state and enqueues one follow-up turn, hiding
-    /// the prompt behind generated-turn `labels` when they are given.
-    async fn reply_turn(
-        &mut self,
-        session_id: &str,
-        prompt: TurnPrompt,
-        labels: Option<GeneratedTurnLabels>,
-    ) -> bool {
+    /// Clears focused-review state and enqueues one follow-up `turn`.
+    async fn reply_turn(&mut self, session_id: &str, prompt: TurnPrompt, turn: ReplyTurn) -> bool {
         if self
             .sessions
             .session_or_err(session_id)
@@ -1079,14 +1097,22 @@ impl App {
             .update_session_focused_review(session_id, None, None, None)
             .await;
 
-        let enqueued = if let Some(labels) = labels {
-            self.sessions
-                .reply_with_generated_prompt(&self.services, session_id, prompt, labels)
-                .await
-        } else {
-            self.sessions
-                .reply(&self.services, session_id, prompt)
-                .await
+        let enqueued = match turn {
+            ReplyTurn::Generated(labels) => {
+                self.sessions
+                    .reply_with_generated_prompt(&self.services, session_id, prompt, labels)
+                    .await
+            }
+            ReplyTurn::Host => {
+                self.sessions
+                    .reply(&self.services, session_id, prompt)
+                    .await
+            }
+            ReplyTurn::User => {
+                self.sessions
+                    .reply_to_user_message(&self.services, session_id, prompt)
+                    .await
+            }
         };
         if enqueued {
             self.clear_review_output_for_new_turn(session_id);
@@ -2857,6 +2883,16 @@ impl App {
 #[cfg(test)]
 #[path = "state_test.rs"]
 pub(super) mod tests;
+
+/// Who wrote a follow-up prompt, which decides how its turn runs.
+enum ReplyTurn {
+    /// The host, whose prompt stays hidden behind these labels.
+    Generated(GeneratedTurnLabels),
+    /// The host, whose prompt is shown, such as `/apply`.
+    Host,
+    /// The user, in a chat message.
+    User,
+}
 
 #[cfg(test)]
 #[path = "state_fork_test.rs"]

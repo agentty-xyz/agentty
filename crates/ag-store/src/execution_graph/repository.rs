@@ -143,6 +143,11 @@ pub trait GraphRepository: Send + Sync {
     /// extensions; empty when the graph has no ledger.
     async fn budget_limits(&self, graph_id: &str) -> Result<BTreeMap<String, usize>, DbError>;
 
+    /// Loads the provider calls each budget has left, extensions included,
+    /// as the store recorded its spending; empty when the graph has no
+    /// ledger. A live driver may hold spending not recorded yet.
+    async fn budget_remaining(&self, graph_id: &str) -> Result<BTreeMap<String, usize>, DbError>;
+
     /// Records one explicit, revision-checked extension of a launched budget
     /// and adds its calls to the credit a relaunch resumes from. Returns
     /// `false` for an identical redelivery of the same action. Rejects
@@ -517,6 +522,10 @@ impl GraphRepository for SqliteGraphRepository {
 
     async fn budget_limits(&self, graph_id: &str) -> Result<BTreeMap<String, usize>, DbError> {
         self.budget_limits_for(graph_id).await
+    }
+
+    async fn budget_remaining(&self, graph_id: &str) -> Result<BTreeMap<String, usize>, DbError> {
+        self.budget_remaining_for(graph_id).await
     }
 
     async fn extend_budget(

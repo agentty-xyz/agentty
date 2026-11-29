@@ -83,6 +83,7 @@ const USER_PROMPT_CONTINUATION_PREFIX: &str = "   ";
 struct BuildSessionCommandInput {
     generated_turn: Option<GeneratedTurnLabels>,
     is_first_message: bool,
+    is_user_message: bool,
     operation_id: Option<String>,
     prompt: TurnPrompt,
     published_upstream_ref: Option<String>,
@@ -142,6 +143,9 @@ struct ReplyOptions {
     defer_prompt_until_enqueued: bool,
     eligibility: ReplyEligibility,
     generated_turn: Option<GeneratedTurnLabels>,
+    /// Whether the prompt is a message the user wrote, as opposed to one
+    /// the host composed, such as `/apply` or an automatic fix.
+    is_user_message: bool,
     joins_worker_queue: bool,
     operation_id: Option<String>,
     prompt_recording: PromptRecording,
@@ -150,17 +154,43 @@ struct ReplyOptions {
 }
 
 impl ReplyOptions {
-    /// Builds the normal reply behavior with optional review-thread targets.
+    /// Builds the normal reply behavior with optional review-thread targets
+    /// for a prompt the host composed, such as `/apply` or automatic
+    /// follow-up on review comments.
     fn standard(review_comment_thread_ids: Vec<String>) -> Self {
         Self {
             defer_prompt_until_enqueued: false,
             eligibility: ReplyEligibility::Standard,
             generated_turn: None,
+            is_user_message: false,
             operation_id: None,
             prompt_recording: PromptRecording::Host,
             joins_worker_queue: false,
             review_comment_thread_ids,
             task: None,
+        }
+    }
+
+    /// Builds the normal reply behavior for a chat message the user wrote.
+    fn user_message() -> Self {
+        Self {
+            is_user_message: true,
+            ..Self::standard(Vec::new())
+        }
+    }
+
+    /// Builds the reply behavior of a task's durable message, which the
+    /// host composed for the task even when it is shown.
+    fn task(request: ag_session::SubmitTaskRequest) -> Self {
+        let durable = Self::durable(
+            request.operation_id(),
+            request.visibility == ag_session::DurableMessageVisibility::Visible,
+        );
+
+        Self {
+            is_user_message: false,
+            task: Some(request),
+            ..durable
         }
     }
 
@@ -171,6 +201,8 @@ impl ReplyOptions {
             defer_prompt_until_enqueued: true,
             eligibility: ReplyEligibility::QuestionAnswer,
             generated_turn: None,
+            // The user wrote the answers, from the terminal or a device.
+            is_user_message: true,
             operation_id: None,
             prompt_recording: PromptRecording::Host,
             joins_worker_queue,
@@ -180,11 +212,14 @@ impl ReplyOptions {
     }
 
     /// Builds idempotent durable-turn behavior for one durable operation.
+    /// A shown message is one the user wrote, such as a device's message;
+    /// a hidden one is the host's.
     fn durable(operation_id: String, persist_prompt: bool) -> Self {
         Self {
             defer_prompt_until_enqueued: true,
             eligibility: ReplyEligibility::Standard,
             generated_turn: None,
+            is_user_message: persist_prompt,
             operation_id: Some(operation_id),
             prompt_recording: if persist_prompt {
                 PromptRecording::Host
@@ -204,6 +239,7 @@ impl ReplyOptions {
             defer_prompt_until_enqueued: true,
             eligibility: ReplyEligibility::Standard,
             generated_turn: Some(labels),
+            is_user_message: false,
             operation_id: None,
             prompt_recording: PromptRecording::None,
             joins_worker_queue,
@@ -1317,8 +1353,12 @@ impl SessionManager {
             request_kind: AgentRequestKind::SessionStart,
             replay_transcript: None,
             prompt: prompt.clone(),
+            // A session's first message never reads a brief: orchestration
+            // switches on only once a started session approves a graph.
             turn_metadata: TurnMetadata {
                 generated_turn: None,
+                is_user_message: false,
+                orchestrator: None,
                 published_upstream_ref: None,
                 review_comment_thread_ids: Vec::new(),
                 session_agent,
@@ -1432,7 +1472,9 @@ impl SessionManager {
         .await;
     }
 
-    /// Submits a follow-up prompt to an existing session.
+    /// Submits a follow-up prompt the host composed, such as `/apply` or an
+    /// automatic fix, to an existing session; a message the user wrote goes
+    /// through [`Self::reply_to_user_message`].
     ///
     /// Returns `true` when the reply command was enqueued on the session
     /// worker, letting callers gate optimistic status advances on a real
@@ -1443,7 +1485,42 @@ impl SessionManager {
         session_id: &str,
         prompt: impl Into<TurnPrompt>,
     ) -> bool {
-        let prompt = prompt.into();
+        self.reply_with_options(
+            services,
+            session_id,
+            prompt.into(),
+            ReplyOptions::standard(Vec::new()),
+        )
+        .await
+    }
+
+    /// Submits a follow-up chat message the user wrote, the only reply
+    /// whose turn may read an orchestrated session's status brief; see
+    /// [`Self::reply`] for the rest.
+    pub(crate) async fn reply_to_user_message(
+        &mut self,
+        services: &AppServices,
+        session_id: &str,
+        prompt: impl Into<TurnPrompt>,
+    ) -> bool {
+        self.reply_with_options(
+            services,
+            session_id,
+            prompt.into(),
+            ReplyOptions::user_message(),
+        )
+        .await
+    }
+
+    /// Submits `prompt` with `options` unless the session is missing or
+    /// read-only.
+    async fn reply_with_options(
+        &mut self,
+        services: &AppServices,
+        session_id: &str,
+        prompt: TurnPrompt,
+        options: ReplyOptions,
+    ) -> bool {
         let Ok(session) = self.session_or_err(session_id) else {
             return false;
         };
@@ -1452,14 +1529,8 @@ impl SessionManager {
         }
         let session_agent = session.agent;
 
-        self.reply_impl(
-            services,
-            session_id,
-            prompt,
-            session_agent,
-            ReplyOptions::standard(Vec::new()),
-        )
-        .await
+        self.reply_impl(services, session_id, prompt, session_agent, options)
+            .await
     }
 
     /// Queues one Agentty-generated follow-up prompt whose text stays out of
@@ -1571,14 +1642,15 @@ impl SessionManager {
         };
         let session_agent = session.agent;
         let prompt = TurnPrompt::from_agent_data(request.message.clone());
-        let mut options = ReplyOptions::durable(
-            request.operation_id(),
-            request.visibility == ag_session::DurableMessageVisibility::Visible,
-        );
-        options.task = Some(request);
 
-        self.reply_impl_with_outcome(services, session_id, prompt, session_agent, options)
-            .await
+        self.reply_impl_with_outcome(
+            services,
+            session_id,
+            prompt,
+            session_agent,
+            ReplyOptions::task(request),
+        )
+        .await
     }
 
     /// Submits a follow-up prompt with an allowlist of forge review threads
@@ -2255,6 +2327,7 @@ impl SessionManager {
             defer_prompt_until_enqueued,
             eligibility,
             generated_turn,
+            is_user_message,
             operation_id,
             prompt_recording,
             joins_worker_queue,
@@ -2312,6 +2385,7 @@ impl SessionManager {
         let command = Self::build_session_command(BuildSessionCommandInput {
             generated_turn,
             is_first_message,
+            is_user_message,
             operation_id,
             prompt: prompt.clone(),
             published_upstream_ref,
@@ -2675,6 +2749,7 @@ impl SessionManager {
         let BuildSessionCommandInput {
             generated_turn,
             is_first_message,
+            is_user_message,
             operation_id,
             prompt,
             published_upstream_ref,
@@ -2696,6 +2771,8 @@ impl SessionManager {
             prompt,
             turn_metadata: TurnMetadata {
                 generated_turn,
+                is_user_message,
+                orchestrator: None,
                 published_upstream_ref,
                 review_comment_thread_ids,
                 session_agent,

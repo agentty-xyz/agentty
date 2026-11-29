@@ -448,3 +448,62 @@ fn title_context_keeps_near_limit_ascii_when_one_quote_requires_escaping() {
         )
     );
 }
+
+/// Whether a reply admitted with `options` runs as a user chat turn, built
+/// the way reply admission builds its command.
+fn runs_as_user_chat_turn(options: super::super::ReplyOptions) -> bool {
+    let command = SessionManager::build_session_command(super::super::BuildSessionCommandInput {
+        generated_turn: options.generated_turn,
+        is_first_message: false,
+        is_user_message: options.is_user_message,
+        operation_id: options.operation_id,
+        prompt: TurnPrompt::from_text("Continue".to_string()),
+        published_upstream_ref: None,
+        replay_transcript: None,
+        review_comment_thread_ids: options.review_comment_thread_ids,
+        session_agent: crate::domain::agent::AgentSelection::new(
+            crate::domain::agent::AgentKind::Antigravity,
+            crate::domain::agent::AgentModel::Gemini38Flash,
+        ),
+    });
+
+    matches!(
+        command,
+        super::super::super::worker::SessionCommand::Run { turn_metadata, .. }
+            if turn_metadata.is_user_chat_turn()
+    )
+}
+
+#[test]
+fn only_turns_answering_the_users_own_message_are_user_chat_turns() {
+    // Arrange
+    let task = ag_session::SubmitTaskRequest {
+        attempt_id: "attempt".to_string(),
+        message: "Shown task intent".to_string(),
+        objective: "Finish the task".to_string(),
+        task_id: "task".to_string(),
+        visibility: ag_session::DurableMessageVisibility::Visible,
+    };
+    let labels = crate::domain::transient_message::GeneratedTurnLabels::review_comments(1);
+    let user = [
+        super::super::ReplyOptions::user_message(),
+        super::super::ReplyOptions::question_answer(false),
+        super::super::ReplyOptions::durable("shown".to_string(), true),
+    ];
+    // `/apply` and automatic review addressing reply with standard options.
+    let host = [
+        super::super::ReplyOptions::standard(Vec::new()),
+        super::super::ReplyOptions::durable("hidden".to_string(), false),
+        super::super::ReplyOptions::task(task),
+        super::super::ReplyOptions::generated(labels, false),
+        super::super::ReplyOptions::review_comments(vec!["thread".to_string()], false),
+    ];
+
+    // Act
+    let user_turns = user.map(runs_as_user_chat_turn);
+    let host_turns = host.map(runs_as_user_chat_turn);
+
+    // Assert
+    assert_eq!(user_turns, [true; 3]);
+    assert_eq!(host_turns, [false; 5]);
+}

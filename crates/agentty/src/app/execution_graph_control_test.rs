@@ -45,7 +45,7 @@ async fn withdrawing_a_waiting_node_lets_the_live_driver_complete_the_graph() {
         "first",
     ))
     .await;
-    assert!(app.has_live_graph_driver("graph"));
+    assert!(app.services.has_live_graph_driver("graph"));
 
     // Act
     app.drive_session_request(
@@ -372,7 +372,8 @@ async fn held_readers_app(
 
 /// Reads the live progress of the fixture's `graph`.
 async fn progress(app: &App) -> ExecutionGraphProgress {
-    app.execution_graph_progress("graph")
+    app.services
+        .execution_graph_progress("graph")
         .await
         .expect("progress")
         .expect("graph")

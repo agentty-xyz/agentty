@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use ag_contracts::{AgentRequestKind, OneShotRequest, PermissionMode, ProviderCallBudget};
 use ag_protocol::{GraphProposalOutcome, GraphProposalResponse, TurnPrompt};
 use ag_session::{
-    AgentDefinition, AgentSelection, ExecutionGraph, ExecutionGraphStatus,
+    AgentDefinition, AgentSelection, ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus,
     GenerateGraphProposalRequest, GraphNodeStatus, GraphProposalAction, GraphProposalCandidate,
     GraphProposalChoice, GraphProposalLimits, GraphProposalState, GraphProposalVersion,
     GraphProposalVersionOutcome, SessionError, StartExecutionGraphRequest,
@@ -16,6 +16,7 @@ use askama::Template;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::command_gateway::GraphProposalCommand;
+use crate::app::graph_snapshot::SessionGraphSnapshot;
 use crate::app::service::AppServices;
 use crate::app::session::SessionTaskService;
 use crate::app::{App, spawn};
@@ -159,7 +160,8 @@ impl App {
         // Whichever frontend asks, the request names no target: generation
         // sees every graph that can take more work and chooses a new graph
         // or one of them.
-        let (candidates, omitted_candidates) = self.proposal_candidates(&input.session_id).await?;
+        let (candidates, omitted_candidates) =
+            self.services.proposal_candidates(&input.session_id).await?;
         let (agent, folder, transcript) =
             self.generation_session(&input.session_id, !candidates.is_empty())?;
         let state = GraphProposalState {
@@ -353,7 +355,9 @@ impl App {
             Arc::clone(&handles.transcript),
         ))
     }
+}
 
+impl AppServices {
     /// Returns the graphs of `session_id` a new graph request may extend,
     /// with how many more could have been shown.
     ///
@@ -365,49 +369,63 @@ impl App {
     /// with its label, ordinal, and live status: the newest graphs that can
     /// still run first, then the newest completed ones, by creation order
     /// since completion time is not recorded. They are listed in creation
-    /// order.
-    async fn proposal_candidates(
+    /// order. The session's orchestrator brief shows the same graphs.
+    pub(super) async fn proposal_candidates(
         &self,
         session_id: &str,
     ) -> Result<(Vec<GraphProposalCandidate>, usize), SessionError> {
+        let snapshot = self.session_graph_snapshot(session_id).await?;
+        let (shown, omitted) = self.proposal_candidates_in(session_id, &snapshot).await?;
+
+        Ok((
+            shown.into_iter().map(|(candidate, _)| candidate).collect(),
+            omitted,
+        ))
+    }
+
+    /// Returns the graphs [`Self::proposal_candidates`] selects from
+    /// `snapshot`, each with the progress its live status was read from.
+    pub(super) async fn proposal_candidates_in(
+        &self,
+        session_id: &str,
+        snapshot: &SessionGraphSnapshot,
+    ) -> Result<(Vec<(GraphProposalCandidate, ExecutionGraphProgress)>, usize), SessionError> {
         let launched = self
-            .services
             .launched_graph_ids(session_id)
             .await
             .map_err(SessionError::Operation)?;
-        let repository = self.services.db().graphs();
-        let labels = repository
+        let labels = self
+            .db()
+            .graphs()
             .graph_labels(session_id)
             .await
             .map_err(proposal_error)?;
-        let graphs = repository
-            .list_graphs(session_id)
-            .await
-            .map_err(proposal_error)?;
-        let names = GraphNames::new(&graphs, &launched, &labels);
+        let names = GraphNames::new(&snapshot.definitions(), &launched, &labels);
         let mut eligible = Vec::new();
-        for graph in graphs {
-            if !launched.contains(&graph.id) || self.predates_spending_ledger(&graph).await? {
+        for (graph, progress) in &snapshot.graphs {
+            if !launched.contains(&graph.id) || self.predates_spending_ledger(graph).await? {
                 continue;
             }
-            let Some(progress) = self
-                .execution_graph_progress(&graph.id)
-                .await?
+            let Some(progress) = progress
+                .as_ref()
                 .filter(|progress| progress.status != ExecutionGraphStatus::Cancelled)
             else {
                 continue;
             };
-            eligible.push(GraphProposalCandidate {
-                label: labels.get(&graph.id).cloned(),
-                ordinal: names.ordinal(&graph.id),
-                shares_label: names.shares_label(&graph.id),
-                status: progress.status,
-                graph,
-            });
+            eligible.push((
+                GraphProposalCandidate {
+                    label: labels.get(&graph.id).cloned(),
+                    ordinal: names.ordinal(&graph.id),
+                    shares_label: names.shares_label(&graph.id),
+                    status: progress.status,
+                    graph: graph.clone(),
+                },
+                progress.clone(),
+            ));
         }
         let (runnable, completed): (Vec<_>, Vec<_>) = eligible
             .into_iter()
-            .partition(|candidate| candidate.status != ExecutionGraphStatus::Completed);
+            .partition(|(candidate, _)| candidate.status != ExecutionGraphStatus::Completed);
         let mut shown = runnable
             .into_iter()
             .rev()
@@ -415,11 +433,13 @@ impl App {
             .collect::<Vec<_>>();
         let omitted = shown.len().saturating_sub(MAX_PROPOSAL_CANDIDATES);
         shown.truncate(MAX_PROPOSAL_CANDIDATES);
-        shown.sort_by_key(|candidate| candidate.ordinal);
+        shown.sort_by_key(|(candidate, _)| candidate.ordinal);
 
         Ok((shown, omitted))
     }
+}
 
+impl App {
     /// Graph requests must carry non-empty text within host limits; pasted
     /// images travel with the request.
     fn require_supported_graph_request(

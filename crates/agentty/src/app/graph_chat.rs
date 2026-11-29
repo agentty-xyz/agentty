@@ -34,6 +34,7 @@ impl App {
     /// launched with its name, label, and progress.
     async fn load_graph_chat(&self, session_id: &SessionId) -> Result<GraphChatRead, String> {
         let replies = self
+            .services
             .pending_graph_replies(session_id)
             .await?
             .iter()
@@ -69,6 +70,7 @@ impl App {
                 continue;
             }
             let progress = self
+                .services
                 .execution_graph_progress(&graph.id)
                 .await
                 .map_err(|error| error.to_string())?;

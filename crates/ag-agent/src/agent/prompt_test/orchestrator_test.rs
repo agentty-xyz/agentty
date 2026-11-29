@@ -33,13 +33,15 @@ fn brief(text: &str, kinds: &[GraphDirectiveKind]) -> OrchestratorBrief {
             id: text.into(),
         }],
         directive_kinds: kinds.to_vec(),
+        is_partial: false,
         graphs: vec![OrchestratorBriefGraph {
             calls_left: 40,
             handle: text.into(),
+            is_settled: false,
             name: text.into(),
             nodes: vec![OrchestratorBriefNode {
-                agent: text.into(),
-                environment: text.into(),
+                agent: Some(text.into()),
+                environment: Some(text.into()),
                 error: Some(text.into()),
                 id: text.into(),
                 parent: Some(text.into()),
@@ -51,7 +53,7 @@ fn brief(text: &str, kinds: &[GraphDirectiveKind]) -> OrchestratorBrief {
             status: text.into(),
         }],
         limits: OrchestratorBriefLimits {
-            calls: OrchestratorBriefCount {
+            calls_allotted_by_chat: OrchestratorBriefCount {
                 limit: 200,
                 used: 48,
             },
@@ -64,6 +66,7 @@ fn brief(text: &str, kinds: &[GraphDirectiveKind]) -> OrchestratorBrief {
             text: text.into(),
         }],
         omitted_graphs: 0,
+        omitted_waiting: 0,
         outcomes: vec![OrchestratorBriefOutcome {
             detail: text.into(),
             graph: Some(text.into()),
@@ -72,9 +75,9 @@ fn brief(text: &str, kinds: &[GraphDirectiveKind]) -> OrchestratorBrief {
             state: OrchestratorBriefOutcomeState::Refused,
         }],
         waiting: vec![OrchestratorBriefWaitingItem {
-            graph: text.into(),
+            graph: Some(text.into()),
             kind: OrchestratorBriefWaitingKind::Question,
-            node: text.into(),
+            node: Some(text.into()),
             text: text.into(),
         }],
     }

@@ -125,7 +125,7 @@ fn header_title(view: &GraphView) -> String {
     }
 
     format!(
-        "Graph {}/{}: {name}{} | revision {} | {}{}{counts}",
+        "Graph {}/{}: {name}{} | revision {} | {}{}{}{counts}",
         view.selected_graph + 1,
         view.graphs.len(),
         graph.id,
@@ -135,6 +135,7 @@ fn header_title(view: &GraphView) -> String {
             |progress| format!("{:?}", progress.status)
         ),
         view.worktree_use(),
+        view.call_pool_use(),
     )
 }
 

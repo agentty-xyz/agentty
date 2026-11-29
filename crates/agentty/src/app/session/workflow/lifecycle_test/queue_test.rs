@@ -183,6 +183,7 @@ async fn test_enqueue_reply_command_reports_worker_failure_in_transcript() {
     let command = SessionManager::build_session_command(BuildSessionCommandInput {
         generated_turn: None,
         is_first_message: false,
+        is_user_message: true,
         operation_id: None,
         prompt: prompt.clone(),
         published_upstream_ref: None,

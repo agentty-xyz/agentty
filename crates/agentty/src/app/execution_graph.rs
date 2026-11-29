@@ -396,12 +396,11 @@ impl Drop for GraphDriverRegistration {
     }
 }
 
-impl App {
+impl AppServices {
     /// Whether a live driver dispatches the graph's admitted continuations;
     /// otherwise they wait for an explicit resume.
     pub(super) fn has_live_graph_driver(&self, graph_id: &str) -> bool {
-        self.services
-            .graph_drivers
+        self.graph_drivers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(graph_id)
@@ -412,7 +411,6 @@ impl App {
     /// [`Self::execution_graph_progress`] projects it, ordered by graph.
     pub(super) fn live_graph_driver_reports(&self) -> Vec<GraphDriverReport> {
         let drivers = self
-            .services
             .graph_drivers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -428,8 +426,7 @@ impl App {
     /// Reports what the live driver of `graph_id` adds to its persisted
     /// progress, or nothing when no live driver runs it.
     fn live_graph_driver_report(&self, graph_id: &str) -> Option<GraphDriverReport> {
-        self.services
-            .graph_drivers
+        self.graph_drivers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(graph_id)
@@ -446,7 +443,7 @@ impl App {
     /// cancels it. Neither holds a review, so work the user continues outside
     /// them is still reviewed.
     pub(super) async fn graph_holds_automatic_review(&self, session_id: &str) -> bool {
-        for graph_id in self.services.live_session_work_graphs(session_id) {
+        for graph_id in self.live_session_work_graphs(session_id) {
             let can_finish = self
                 .execution_graph_progress(&graph_id)
                 .await
@@ -481,7 +478,6 @@ impl App {
             .live_graph_driver_report(graph_id)
             .map(|report| report.unsettled_executions);
         let Some(mut progress) = self
-            .services
             .db()
             .graphs()
             .progress(graph_id)
@@ -545,6 +541,24 @@ impl App {
         Ok(Some(progress))
     }
 
+    /// Whether `graph` ran before provider-call spending was recorded, as
+    /// [`ran_before_spending_ledger`] decides from its stored limits.
+    pub(super) async fn predates_spending_ledger(
+        &self,
+        graph: &ExecutionGraph,
+    ) -> Result<bool, ag_session::SessionError> {
+        let limits = self
+            .db()
+            .graphs()
+            .budget_limits(&graph.id)
+            .await
+            .map_err(|error| ag_session::SessionError::Operation(error.to_string()))?;
+
+        Ok(ran_before_spending_ledger(graph, &limits))
+    }
+}
+
+impl App {
     pub(super) async fn cancel_api_execution_graph(
         &mut self,
         request: GraphControlRequest,
@@ -593,6 +607,7 @@ impl App {
             .map_err(|error| ag_session::SessionError::Operation(error.to_string()))?;
         self.services.wake_graphs();
         let still_awaited = self
+            .services
             .execution_graph_progress(graph_id)
             .await?
             .map_or_default(|progress| Self::awaited_producers(&progress));
@@ -695,7 +710,7 @@ impl App {
             .load_graph(graph_id, None)
             .await
             .map_err(|error| invalid(error.to_string()))?;
-        let progress = self.execution_graph_progress(graph_id).await?;
+        let progress = self.services.execution_graph_progress(graph_id).await?;
 
         match (graph, progress) {
             (Some(graph), _) if is_focused_review_graph(&graph) => Err(invalid(
@@ -749,23 +764,6 @@ impl App {
             provider_call_limits,
         })
         .await
-    }
-
-    /// Whether `graph` ran before provider-call spending was recorded, as
-    /// [`ran_before_spending_ledger`] decides from its stored limits.
-    pub(super) async fn predates_spending_ledger(
-        &self,
-        graph: &ExecutionGraph,
-    ) -> Result<bool, ag_session::SessionError> {
-        let limits = self
-            .services
-            .db()
-            .graphs()
-            .budget_limits(&graph.id)
-            .await
-            .map_err(|error| ag_session::SessionError::Operation(error.to_string()))?;
-
-        Ok(ran_before_spending_ledger(graph, &limits))
     }
 
     /// Records an explicit budget extension, then adds its calls to a

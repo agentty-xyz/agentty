@@ -51,7 +51,7 @@ const DECISION_PENDING: &str =
 const DECISION_CANCELED: &str =
     "Graph proposal: the reply decision was canceled. Reply again to act on the proposal.";
 
-impl App {
+impl AppServices {
     /// Returns the session's latest proposal while chat replies still act on
     /// it, or `None` when none is pending. An earlier proposal that a newer
     /// one replaced takes no replies.
@@ -62,15 +62,16 @@ impl App {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<GraphProposalState>, String> {
-        self.services
-            .db()
+        self.db()
             .graph_proposals()
             .latest(session_id)
             .await
             .map(|state| state.filter(is_pending))
             .map_err(|error| format!("Graph proposal: {error}"))
     }
+}
 
+impl App {
     /// Returns whether an earlier reply to the proposal is still being
     /// decided.
     pub(crate) fn is_deciding_graph_proposal_reply(&self, proposal_id: &str) -> bool {
@@ -108,7 +109,7 @@ impl App {
         version: u32,
         prompt: &TurnPrompt,
     ) -> GraphAnswerOutcome {
-        let state = match self.pending_graph_proposal(session_id).await {
+        let state = match self.services.pending_graph_proposal(session_id).await {
             Ok(state) => state.filter(|state| {
                 state.input.id == proposal_id
                     && state.version.number == version

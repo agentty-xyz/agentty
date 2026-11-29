@@ -15,6 +15,7 @@ mod sandbox_escape;
 mod session;
 mod session_document;
 mod session_message;
+mod session_orchestration;
 mod session_preparation;
 mod session_snapshot;
 mod setting;
@@ -60,6 +61,7 @@ pub use session::{
     SessionMessageRow, SessionRepository, SessionReviewAuditRow, SessionRow, SessionTurnMetadata,
 };
 pub use session_document::SessionDocumentRepository;
+pub use session_orchestration::{SessionOrchestration, SessionOrchestrationRepository};
 pub use session_preparation::{
     SessionPreparationRepository, SessionPreparationRow, SessionPreparationState,
 };

@@ -123,6 +123,7 @@ async fn reply(app: &mut App, binding: GraphReplyBinding) -> Option<GraphReplyOu
 /// Loads what waits in `sess` into the composer's cache, as a refresh does.
 async fn show_replies(app: &mut App) {
     let replies = app
+        .services
         .pending_graph_replies(&SessionId::from("sess"))
         .await
         .expect("replies")
@@ -204,6 +205,7 @@ async fn waiting_items_of_every_graph_are_listed_in_the_order_they_arose() {
 
     // Act
     let replies = app
+        .services
         .pending_graph_replies(&SessionId::from("sess"))
         .await
         .expect("replies");
@@ -349,7 +351,10 @@ async fn failed_label_and_proposal_time_reads_are_reported() {
     let (mut app, _directory) = app_with(repository).await;
 
     // Act
-    let labels = app.pending_graph_replies(&SessionId::from("sess")).await;
+    let labels = app
+        .services
+        .pending_graph_replies(&SessionId::from("sess"))
+        .await;
     let mut proposals = MockGraphProposalRepository::new();
     proposals
         .expect_latest()
@@ -446,6 +451,80 @@ async fn remote_replies_never_reach_outputs_of_graphs_the_snapshot_does_not_summ
     );
 }
 
+#[tokio::test]
+async fn an_orchestrator_brief_shows_each_waiting_item_without_its_output_body() {
+    // Arrange
+    let (questions, _counts, _build) = two_questions();
+    let (question_app, _question_directory) = app_with(questions).await;
+    let (mut mixed_app, _mixed_directory) = crate::app::graph_proposal_reply::tests::pending_app(
+        crate::app::graph_proposal_reply::tests::clarification_state(),
+        "cancel",
+    )
+    .await;
+    mixed_app.services.set_graph_repository(Arc::new(
+        crate::app::graph_node_reply::tests::with_graph_defaults(awaiting_output_repository()),
+    ));
+
+    // Act
+    let mut items = Vec::new();
+    for app in [&question_app, &mixed_app] {
+        let replies = app
+            .services
+            .pending_graph_replies(&SessionId::from("sess"))
+            .await
+            .expect("replies");
+        items.extend(replies.iter().map(super::PendingGraphReply::brief_item));
+    }
+
+    // Assert
+    let shown = items
+        .iter()
+        .map(|(graph_id, item)| {
+            (
+                graph_id.as_deref(),
+                item.kind,
+                item.node.as_deref(),
+                item.text.as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shown,
+        [
+            (
+                Some("research"),
+                ag_protocol::OrchestratorBriefWaitingKind::Question,
+                Some("first"),
+                "Which update?"
+            ),
+            (
+                Some("build"),
+                ag_protocol::OrchestratorBriefWaitingKind::Question,
+                Some("first"),
+                "Which update?"
+            ),
+            (
+                Some("graph"),
+                ag_protocol::OrchestratorBriefWaitingKind::Output,
+                Some("first"),
+                "Output `response` waits for acceptance."
+            ),
+            (
+                None,
+                ag_protocol::OrchestratorBriefWaitingKind::Proposal,
+                None,
+                "Graph proposal v1 waits for the user's approval."
+            ),
+        ]
+    );
+    assert!(items.iter().all(|(_, item)| item.graph.is_none()));
+    assert!(
+        !items
+            .iter()
+            .any(|(_, item)| item.text.contains("Plan body"))
+    );
+}
+
 /// A repository whose only graph, `graph`, has an output awaiting
 /// acceptance, validated at second 5, and that never records an output
 /// reply.
@@ -523,7 +602,7 @@ async fn an_output_awaiting_acceptance_opens_no_question_panel() {
 }
 
 #[tokio::test]
-async fn a_failed_progress_read_fails_the_awaited_output_lookup() {
+async fn a_failed_progress_read_fails_the_graph_snapshot() {
     // Arrange
     let graph = acceptance_gated_view().graphs[0].clone();
     let mut repository = MockGraphRepository::new();
@@ -536,10 +615,10 @@ async fn a_failed_progress_read_fails_the_awaited_output_lookup() {
     let (app, _directory) = app_with(repository).await;
 
     // Act
-    let outputs = app.awaiting_outputs_of(&[graph]).await;
+    let snapshot = app.services.graph_snapshot_of(vec![graph]).await;
 
     // Assert
-    assert!(outputs.is_err_and(|error| error.contains("offline")));
+    assert!(snapshot.is_err_and(|error| error.to_string().contains("offline")));
 }
 
 #[tokio::test]

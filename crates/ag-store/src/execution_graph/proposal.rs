@@ -504,6 +504,15 @@ impl GraphProposalRepository for SqliteGraphRepository {
         .bind(version)
         .execute(&mut *transaction)
         .await?;
+        // The session's first approved proposal switches orchestration on;
+        // later approvals find the row and change nothing.
+        sqlx::query(
+            "INSERT OR IGNORE INTO session_orchestration (session_id, enabled_at) VALUES (?, ?)",
+        )
+        .bind(state.input.session_id.as_str())
+        .bind(now)
+        .execute(&mut *transaction)
+        .await?;
         transaction.commit().await?;
 
         Ok(true)

@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT\n    automatic_turn_count AS \"automatic_turn_count!: i64\",\n    enabled_at AS \"enabled_at!: i64\",\n    is_automatic_turn_cap_announced AS \"is_automatic_turn_cap_announced!: bool\",\n    is_enabled AS \"is_enabled!: bool\",\n    provider_call_allotted_count AS \"provider_call_allotted_count!: i64\",\n    provider_call_pool_limit AS \"provider_call_pool_limit!: i64\"\nFROM session_orchestration\nWHERE session_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "automatic_turn_count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration",
+            "name": "automatic_turn_count"
+          }
+        }
+      },
+      {
+        "name": "enabled_at!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration",
+            "name": "enabled_at"
+          }
+        }
+      },
+      {
+        "name": "is_automatic_turn_cap_announced!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration",
+            "name": "is_automatic_turn_cap_announced"
+          }
+        }
+      },
+      {
+        "name": "is_enabled!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration",
+            "name": "is_enabled"
+          }
+        }
+      },
+      {
+        "name": "provider_call_allotted_count!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration",
+            "name": "provider_call_allotted_count"
+          }
+        }
+      },
+      {
+        "name": "provider_call_pool_limit!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration",
+            "name": "provider_call_pool_limit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a176548de67ad85b73c25f80f32ba29cfeb60bacccea4ce12b5bcf67eb7037b4"
+}

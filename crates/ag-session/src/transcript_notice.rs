@@ -40,6 +40,9 @@ pub enum TranscriptNotice {
     ForkError,
     /// Follow-up task execution failure.
     FollowUpTaskError,
+    /// Graph directives of an orchestrator turn that the host did not
+    /// apply.
+    GraphRefused,
     /// Merge workflow progress.
     Merge,
     /// Merge workflow failure.
@@ -100,6 +103,7 @@ impl TranscriptNotice {
             Self::Error => "[Error]",
             Self::ForkError => "[Fork Error]",
             Self::FollowUpTaskError => "[Follow-Up Task Error]",
+            Self::GraphRefused => "[Graph Refused]",
             Self::Merge => "[Merge]",
             Self::MergeError => "[Merge Error]",
             Self::MainCheckoutWarning => "[Main Checkout Warning]",

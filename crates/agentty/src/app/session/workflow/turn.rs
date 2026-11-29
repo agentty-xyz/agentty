@@ -1,7 +1,9 @@
 //! Channel turn execution for session workers.
 
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
@@ -236,7 +238,7 @@ pub(super) async fn run_channel_turn(
         &workspace.env,
         Announcement::Notices,
     );
-    let prepared = prepare_turn_request(
+    let mut prepared = prepare_turn_request(
         context,
         &turn_metadata,
         request_kind,
@@ -245,6 +247,7 @@ pub(super) async fn run_channel_turn(
         &workspace.env,
     )
     .await;
+    attach_orchestrator_brief(context, &mut turn_metadata, &mut prepared.request).await;
     let (event_tx, relayed_rx) = mpsc::unbounded_channel::<TurnEvent>();
     let (relay_tx, event_rx) = mpsc::unbounded_channel::<TurnEvent>();
     let (live_usage, consume_events) =
@@ -489,6 +492,32 @@ async fn prepare_turn_request(
             }
         })
         .await
+}
+
+/// Gives a user chat turn of a session that orchestrates its graphs the
+/// session's status brief, built now so it shows the graphs as they are
+/// when the turn starts, and keeps the scope of what the brief lists for
+/// the turn's directives. Generated turns, review-thread turns, and turns
+/// of other sessions run without one. The work is boxed, so the brief's
+/// reads add nothing to the state of every turn's future.
+fn attach_orchestrator_brief<'a>(
+    context: &'a SessionWorkerContext,
+    turn_metadata: &'a mut TurnMetadata,
+    request: &'a mut TurnRequest,
+) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+    Box::pin(async move {
+        if !turn_metadata.is_user_chat_turn() {
+            return;
+        }
+        if let Some(turn) = context
+            .orchestrator_briefs
+            .orchestrator_turn(&context.session_id, &request.folder)
+            .await
+        {
+            request.orchestrator_brief = Some(Box::new(turn.brief));
+            turn_metadata.orchestrator = Some(Box::new(turn.scope));
+        }
+    })
 }
 
 /// Returns whether the model of a turn of `request_kind` by `agent_kind`

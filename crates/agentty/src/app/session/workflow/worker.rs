@@ -37,6 +37,7 @@ use crate::app::branch_publish::{
 };
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::{GRAPH_ACTIVITY_OPERATION_KIND, GraphActivityRegistry};
+use crate::app::orchestrator_brief::{OrchestratorBriefSource, OrchestratorScope};
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
 use crate::app::{AppEvent, AppServices, SessionManager, spawn};
@@ -85,6 +86,16 @@ pub(super) struct TurnMetadata {
     /// host never rendered it as a user prompt, and reports the turn's
     /// progress through [`AppEvent::SessionGeneratedTurnUpdated`].
     pub(super) generated_turn: Option<GeneratedTurnLabels>,
+    /// Whether the prompt is a chat message the user wrote: a new message,
+    /// a queued one when it drains, answers to questions, or a shown
+    /// message from a device. Only message admission sets it; every prompt
+    /// the host composes, such as `/apply`, an automatic fix, a hidden
+    /// durable message, or a task's message, leaves it off.
+    pub(super) is_user_message: bool,
+    /// What the turn's graph directives may name, set at turn start when a
+    /// user chat turn of an orchestrated session carries a status brief;
+    /// `None` for every other turn, whose directives the host ignores.
+    pub(super) orchestrator: Option<Box<OrchestratorScope>>,
     /// Published-upstream reference captured when the turn was queued,
     /// consumed after turn completion by the auto-push workflow.
     pub(super) published_upstream_ref: Option<String>,
@@ -93,6 +104,15 @@ pub(super) struct TurnMetadata {
     /// Agent provider and model selected for the session when the turn was
     /// queued.
     pub(super) session_agent: AgentSelection,
+}
+
+impl TurnMetadata {
+    /// Whether the turn answers a chat message the user wrote, as message
+    /// admission marked it. Only these turns of an orchestrated session
+    /// read its status brief.
+    pub(super) fn is_user_chat_turn(&self) -> bool {
+        self.is_user_message
+    }
 }
 
 /// Single command variant serialized per session worker.
@@ -644,6 +664,9 @@ pub(super) struct SessionWorkerContext {
     /// Harness models a Fast default naming one needs ready before title
     /// and auto-commit utility prompts use it.
     pub(super) harness_models: HarnessModels,
+    /// Builds the status brief of a user chat turn when the session
+    /// orchestrates its graphs.
+    pub(super) orchestrator_briefs: Arc<dyn OrchestratorBriefSource>,
     /// In-memory queue of prompts staged while the session is `InProgress`.
     ///
     /// Shared with [`SessionHandles::queued_messages`]. The worker drains
@@ -686,6 +709,7 @@ impl SessionWorkerContext {
             git_client: services.git_client(),
             graph_activity: services.graph_activity.clone(),
             harness_models: services.harness_models(),
+            orchestrator_briefs: Arc::new(services.clone()),
             queued_messages: Arc::clone(&runtime.queued_messages),
             review_request_client: Arc::clone(&runtime.review_request_client),
             session_update_versions: Arc::clone(&runtime.session_update_versions),
@@ -2099,9 +2123,13 @@ impl SessionWorkerService {
             request_kind: AgentRequestKind::SessionResume,
             replay_transcript: None,
             prompt,
+            // Only message admission fills the chat queue, with messages
+            // the user wrote.
             turn_metadata: TurnMetadata {
                 published_upstream_ref,
                 generated_turn: None,
+                is_user_message: true,
+                orchestrator: None,
                 review_comment_thread_ids: Vec::new(),
                 session_agent: context.session_agent,
             },

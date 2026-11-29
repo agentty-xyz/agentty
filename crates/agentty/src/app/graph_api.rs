@@ -54,7 +54,11 @@ impl App {
             }
         };
         let progress = match &proposal.version.approval {
-            Some(approval) => self.execution_graph_progress(&approval.graph_id).await,
+            Some(approval) => {
+                self.services
+                    .execution_graph_progress(&approval.graph_id)
+                    .await
+            }
             None => Ok(None),
         };
 

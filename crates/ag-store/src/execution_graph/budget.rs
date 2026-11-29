@@ -117,6 +117,21 @@ impl SqliteGraphRepository {
             .collect())
     }
 
+    /// Calls each budget has left, extensions included, keyed by budget
+    /// identity.
+    pub(super) async fn budget_remaining_for(
+        &self,
+        graph_id: &str,
+    ) -> Result<BTreeMap<String, usize>, DbError> {
+        let mut connection = self.pool.acquire().await?;
+
+        Ok(Self::budgets(&mut connection, graph_id)
+            .await?
+            .into_iter()
+            .map(|(id, state)| (id, state.remaining()))
+            .collect())
+    }
+
     /// Records one explicit extension and raises the budget's limit in one
     /// transaction. Returns `false` for an identical redelivery, which adds
     /// nothing.

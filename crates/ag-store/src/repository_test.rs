@@ -196,6 +196,7 @@ async fn repository_parts_support_focused_adapter_injection() {
             sandbox_escape: Arc::clone(&baseline.repositories.sandbox_escape),
             session: Arc::clone(&baseline.repositories.session),
             session_document: Arc::clone(&baseline.repositories.session_document),
+            session_orchestration: Arc::clone(&baseline.repositories.session_orchestration),
             setting: Arc::clone(&baseline.repositories.setting),
             task: Arc::clone(&baseline.repositories.task),
             task_worktree: Arc::clone(&baseline.repositories.task_worktree),

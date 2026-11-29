@@ -13,14 +13,15 @@ pub use ag_store::{
     OperationRepository, PersistedSessionCreation, PlatformTaskClaim, PlatformTaskName,
     PlatformTaskRow, PlatformTaskState, ProjectListRow, ProjectRepository, ProjectRow,
     ReviewRepository, SessionAgentModelRow, SessionDetailRow, SessionFocusedReviewRow,
-    SessionListRow, SessionMessageRow, SessionOperationRow, SessionPreparationRepository,
-    SessionPreparationRow, SessionPreparationState, SessionRepository, SessionReviewAuditRow,
-    SessionReviewCommentResolutionRow, SessionReviewRequestRow, SessionReviewWatchRow, SessionRow,
-    SessionTurnMetadata, SessionUsageContextRow, SessionUsageRow, SettingRepository,
-    StoredGraphEvidence, StoredGraphResult, TaskAgentContextRow, TaskAgentHistoryRow,
-    TaskAgentTurnMetadata, TaskAgentTurnRow, TaskRepository, TaskWorktreeOwner,
-    TaskWorktreeRetirement, TaskWorktreeRetirementCheck, TaskWorktreeRow, TaskWorktreeState,
-    TimestampSource, UsageRepository,
+    SessionListRow, SessionMessageRow, SessionOperationRow, SessionOrchestration,
+    SessionPreparationRepository, SessionPreparationRow, SessionPreparationState,
+    SessionRepository, SessionReviewAuditRow, SessionReviewCommentResolutionRow,
+    SessionReviewRequestRow, SessionReviewWatchRow, SessionRow, SessionTurnMetadata,
+    SessionUsageContextRow, SessionUsageRow, SettingRepository, StoredGraphEvidence,
+    StoredGraphResult, TaskAgentContextRow, TaskAgentHistoryRow, TaskAgentTurnMetadata,
+    TaskAgentTurnRow, TaskRepository, TaskWorktreeOwner, TaskWorktreeRetirement,
+    TaskWorktreeRetirementCheck, TaskWorktreeRow, TaskWorktreeState, TimestampSource,
+    UsageRepository,
 };
 
 use crate::infra::clock;

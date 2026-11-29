@@ -97,6 +97,20 @@ fn the_header_shows_worktree_use_once_a_worktree_is_kept_or_named() {
     );
 }
 
+#[test]
+fn the_header_shows_call_pool_use_once_the_session_orchestrates() {
+    // Arrange
+    let plain = graph_view();
+    let mut orchestrated = graph_view();
+    orchestrated.orchestrator_calls = Some((48, 200));
+
+    // Act
+    let uses = [&plain, &orchestrated].map(GraphView::call_pool_use);
+
+    // Assert
+    assert_eq!(uses, ["", " | Calls 48/200"].map(String::from));
+}
+
 pub(crate) fn graph_view() -> GraphView {
     let mut view = GraphView::new(ConfirmationViewMode {
         session_id: "sess".into(),

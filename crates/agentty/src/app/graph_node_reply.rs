@@ -17,13 +17,14 @@ use ag_session::{
 };
 use uuid::Uuid;
 
-use crate::app::App;
 use crate::app::command_gateway::{
     CommandDelivery, CommandInitiator, SessionCommand, SessionMutation,
 };
 use crate::app::graph_question::GraphAnswerOutcome;
 use crate::app::graph_reply::GraphReplyOutcome;
+use crate::app::graph_snapshot::SessionGraphSnapshot;
 use crate::app::session::SessionTaskService;
+use crate::app::{App, AppServices};
 use crate::domain::session::SessionId;
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::turn_prompt::TurnPrompt;
@@ -148,71 +149,66 @@ impl App {
         &self,
         session_id: &SessionId,
     ) -> Result<Vec<AwaitingNode>, String> {
-        let graphs = self
+        let snapshot = self
             .services
-            .db()
-            .graphs()
-            .list_graphs(session_id)
+            .session_graph_snapshot(session_id)
             .await
             .map_err(|error| error.to_string())?;
 
-        self.awaiting_nodes_of(&graphs).await
+        Ok(self.services.awaiting_nodes_in(&snapshot))
     }
+}
 
-    /// Lists every node of `graphs`, in their order and declaration order,
-    /// whose latest task-conversation execution waits for a chat answer.
-    /// Canceled graphs wait for nothing.
-    pub(crate) async fn awaiting_nodes_of(
-        &self,
-        graphs: &[ExecutionGraph],
-    ) -> Result<Vec<AwaitingNode>, String> {
+impl AppServices {
+    /// Lists every node of `snapshot`'s graphs, in their order and
+    /// declaration order, whose latest task-conversation execution waits
+    /// for a chat answer. Canceled graphs wait for nothing.
+    pub(crate) fn awaiting_nodes_in(&self, snapshot: &SessionGraphSnapshot) -> Vec<AwaitingNode> {
+        let asks_in_chat = |node: &GraphNode| {
+            matches!(
+                node.execution.context,
+                GraphContext::TaskConversation { .. }
+            )
+        };
         let mut candidates = Vec::new();
-        for graph in graphs {
-            let asks_in_chat = |node: &GraphNode| {
-                matches!(
-                    node.execution.context,
-                    GraphContext::TaskConversation { .. }
-                )
-            };
-            if !graph.nodes.iter().any(asks_in_chat) {
-                continue;
-            }
-            let Some(progress) = self
-                .execution_graph_progress(&graph.id)
-                .await
-                .map_err(|error| error.to_string())?
+        for (graph, progress) in &snapshot.graphs {
+            let Some(progress) = progress
+                .as_ref()
+                .filter(|progress| progress.status != ExecutionGraphStatus::Cancelled)
             else {
                 continue;
             };
-            if progress.status == ExecutionGraphStatus::Cancelled {
-                continue;
-            }
             let is_paused = !self.has_live_graph_driver(&graph.id);
-            let awaiting: Vec<_> = graph
-                .nodes
-                .iter()
-                .zip(progress.nodes)
-                .filter(|(definition, state)| {
-                    asks_in_chat(definition) && state.status == GraphNodeStatus::AwaitingAnswers
-                })
-                .filter_map(|(_, mut state)| {
-                    Some((state.executions.pop()?, state.node_id, state.questions))
-                })
-                .collect();
-            candidates.extend(awaiting.into_iter().map(|(execution, node_id, questions)| {
-                AwaitingNode {
-                    execution,
-                    graph: graph.clone(),
-                    is_paused,
-                    node_id,
-                    questions,
-                }
-            }));
+            // Matched by identity, so a node the definition and the
+            // projection disagree on is left out rather than misread.
+            candidates.extend(
+                progress
+                    .nodes
+                    .iter()
+                    .filter(|state| {
+                        state.status == GraphNodeStatus::AwaitingAnswers
+                            && graph
+                                .nodes
+                                .iter()
+                                .any(|node| node.id == state.node_id && asks_in_chat(node))
+                    })
+                    .filter_map(|state| {
+                        Some(AwaitingNode {
+                            execution: state.executions.last()?.clone(),
+                            graph: graph.clone(),
+                            is_paused,
+                            node_id: state.node_id.clone(),
+                            questions: state.questions.clone(),
+                        })
+                    }),
+            );
         }
 
-        Ok(candidates)
+        candidates
     }
+}
 
+impl App {
     /// Reports a rejected answer in the session transcript and returns it.
     async fn reject_graph_node_reply(
         &self,

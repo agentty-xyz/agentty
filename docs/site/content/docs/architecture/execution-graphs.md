@@ -421,6 +421,38 @@ warning instead of failing the node. A crash between the saved response and the
 publication loses that turn's notes. Fresh utility nodes neither read the document nor
 add to it. `SessionService::get_session_document` reads it for hosts.
 
+## Orchestrated Sessions
+
+The approval of a session's first graph proposal inserts its `session_orchestration` row
+in the same transaction, with a provider-call pool of 200; later approvals, and canceled
+proposals, change nothing, and sessions without a row keep plain chat turns. Whether a
+session orchestrates is decided from that row alone, never from a brief having been
+built, so a failed read cannot turn an orchestrated session's turn back into a writing
+one once those turns are read-only. Each turn that answers a chat message the user wrote
+carries an `OrchestratorBrief` that the worker builds through `AppServices` when the
+turn starts; only message admission marks such a turn: a new or queued message, answers
+to questions, or a shown message from a device. Prompts the host composes, such as
+`/apply`, automatic fixes, hidden durable messages, task messages, review-thread turns,
+and graph nodes, carry none. The brief reads only this session's state, projecting each
+graph's progress once so its parts agree, and says it is partial when a graph changed in
+between: the graphs a new graph request may extend, with their handles, names,
+revisions, statuses, and calls left; each node's agent, status, parent, environment,
+error, and the waits the inspector shows; the items waiting for a reply; the session
+document's newest entries; the agent catalog; and the pool, worktree, and writer use.
+Its `limits.calls_allotted_by_chat` counts the calls the chat allotted to graphs it
+started or extended, not calls graphs spend from budgets the user approved, as the
+inspector's `Calls n/200` does. Each identifier, note author, error, wait, and agent
+description has its own bound, a node error loses home-directory paths and
+credential-like words, and a worktree conflict is worded without internal graph
+identities. The brief is bounded to 8 graphs of 16 nodes, 8 waiting items, 3 KiB of
+notes, and 12 KiB in all, dropping notes, then agent descriptions, then the nodes of
+settled graphs, then the oldest graphs; limits and waiting items stay. The turn's
+`OrchestratorScope` keeps exactly the handles and identifiers the bounded brief lists.
+The host applies no directive kind yet, so the brief says so; the host reads at most 8
+of a turn's directives and refuses them all with one `[Graph Refused]` notice of one
+line per kind and reason with its count, plus one counting the entries past that bound.
+A brief that cannot be read lets the turn run without one.
+
 ## Focused Review Graph
 
 Each focused-review generation launches its own static graph. Optional history

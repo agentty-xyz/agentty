@@ -335,6 +335,7 @@ async fn inspector_budget_extension_records_calls_for_the_spent_budget() {
             .set_graph_repository(Arc::new(with_graph_defaults(repository)));
         // The inspected snapshot is the projection the app shows.
         view.progress = app
+            .services
             .execution_graph_progress("graph")
             .await
             .expect("projection");
@@ -427,6 +428,7 @@ async fn inspector_withdraws_unstarted_nodes_and_cancels_running_ones() {
         app.services.set_graph_repository(Arc::new(repository));
         // The inspected snapshot is the projection the app shows.
         view.progress = app
+            .services
             .execution_graph_progress("graph")
             .await
             .expect("projection");

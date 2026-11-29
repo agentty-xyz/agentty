@@ -346,13 +346,15 @@ async fn only_live_graphs_doing_session_work_hold_automatic_review() {
         &host_graph,
         Arc::new(host_executor),
     );
-    let holds_with_only_a_host_graph = app.graph_holds_automatic_review("sess").await;
+    let holds_with_only_a_host_graph = app.services.graph_holds_automatic_review("sess").await;
 
     // Act
     let finish = spawn_working_graph(&app).await;
     let holds_while_working = [
-        app.graph_holds_automatic_review("sess").await,
-        app.graph_holds_automatic_review("other-session").await,
+        app.services.graph_holds_automatic_review("sess").await,
+        app.services
+            .graph_holds_automatic_review("other-session")
+            .await,
     ];
     finish();
     let services = app.services.clone();
@@ -363,7 +365,7 @@ async fn only_live_graphs_doing_session_work_hold_automatic_review() {
     })
     .await
     .expect("finished graph stops its driver");
-    let holds_after_finishing = app.graph_holds_automatic_review("sess").await;
+    let holds_after_finishing = app.services.graph_holds_automatic_review("sess").await;
 
     // Assert
     assert!(!holds_with_only_a_host_graph);
@@ -560,6 +562,7 @@ async fn a_writer_waiting_for_its_busy_workspace_reports_that_instead_of_a_write
 
     // Act
     let progress = app
+        .services
         .execution_graph_progress("writers")
         .await
         .expect("progress")
@@ -892,6 +895,7 @@ fn writer_graph(id: &str, session_id: &str, nodes: &[&str]) -> ExecutionGraph {
 /// Whether node `node_id` of graph `graph_id` waits for a writer slot.
 async fn waits_for_a_writer(app: &App, graph_id: &str, node_id: &str) -> bool {
     let progress = app
+        .services
         .execution_graph_progress(graph_id)
         .await
         .expect("progress")
@@ -1088,6 +1092,7 @@ async fn settling_node_projects_running_until_its_response_is_stored() {
 
     // Act
     let settling = app
+        .services
         .execution_graph_progress("working")
         .await
         .expect("progress")
@@ -1102,6 +1107,7 @@ async fn settling_node_projects_running_until_its_response_is_stored() {
     .await
     .expect("finished graph stops its driver");
     let settled = app
+        .services
         .execution_graph_progress("working")
         .await
         .expect("progress")
