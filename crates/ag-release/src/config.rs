@@ -32,7 +32,7 @@ const RELEASE_KEYS: [&str; 8] = [
 ];
 
 /// Keys accepted in `[workspace.metadata.release.apps.<app>]`.
-const APP_KEYS: [&str; 2] = ["homebrew-description", "npm-scope"];
+const APP_KEYS: [&str; 3] = ["homebrew-description", "installers", "npm-scope"];
 
 /// Validated release configuration of one workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,11 +70,12 @@ impl ReleaseConfig {
             .ok_or_else(|| format!("missing `[{TABLE}]` in the workspace `Cargo.toml`"))?;
         let table = ConfigTable::new(release, TABLE.to_string())?;
         table.reject_unknown(&RELEASE_KEYS)?;
-        let installers = Self::parse_installers(&table)?;
+        let installers = Installer::parse_list(&table)?;
+        let homebrew_tap = Self::parse_homebrew_tap(&table, &installers)?;
 
         Ok(Self {
-            apps: Self::parse_apps(&table)?,
-            homebrew_tap: Self::parse_homebrew_tap(&table, &installers)?,
+            apps: Self::parse_apps(&table, &installers)?,
+            homebrew_tap,
             include: table.relative_paths("include")?,
             installers,
             min_glibc: table
@@ -132,7 +133,10 @@ impl ReleaseConfig {
         Ok(())
     }
 
-    fn parse_apps(table: &ConfigTable<'_>) -> Result<BTreeMap<String, AppConfig>, String> {
+    fn parse_apps(
+        table: &ConfigTable<'_>,
+        installers: &BTreeSet<Installer>,
+    ) -> Result<BTreeMap<String, AppConfig>, String> {
         let apps = table.nonempty_table("apps", "app")?;
 
         apps.entries
@@ -140,24 +144,10 @@ impl ReleaseConfig {
             .map(|(name, value)| {
                 let app = ConfigTable::new(value, apps.key(name))?;
 
-                Ok((name.clone(), AppConfig::parse(&app)?))
-            })
-            .collect()
-    }
-
-    fn parse_installers(table: &ConfigTable<'_>) -> Result<BTreeSet<Installer>, String> {
-        table
-            .optional_strings("installers")?
-            .into_iter()
-            .map(|name| {
-                Installer::from_name(name).ok_or_else(|| {
-                    format!(
-                        "`{}` entry `{name}` is not a supported installer; supported installers: \
-                         {}",
-                        table.key("installers"),
-                        Installer::ALL.map(Installer::name).join(", ")
-                    )
-                })
+                Ok((
+                    name.clone(),
+                    AppConfig::parse(&app, installers, &table.key("installers"))?,
+                ))
             })
             .collect()
     }
@@ -234,22 +224,47 @@ impl ReleaseConfig {
 pub(crate) struct AppConfig {
     /// Homebrew formula `desc` in place of the package description.
     pub(crate) homebrew_description: Option<String>,
+    /// Installers the app publishes: its own `installers` list, else every
+    /// release-wide installer.
+    pub(crate) installers: BTreeSet<Installer>,
     /// npm scope, such as `@example`, for the app's npm package name.
     pub(crate) npm_scope: Option<String>,
 }
 
 impl AppConfig {
-    fn parse(table: &ConfigTable<'_>) -> Result<Self, String> {
+    /// Validates one app table; `release_installers` are the release-wide
+    /// installers configured at `release_installers_key`, which an app's own
+    /// `installers` list may only narrow.
+    fn parse(
+        table: &ConfigTable<'_>,
+        release_installers: &BTreeSet<Installer>,
+        release_installers_key: &str,
+    ) -> Result<Self, String> {
         table.reject_unknown(&APP_KEYS)?;
         let npm_scope = table
             .optional_string("npm-scope")?
             .map(|scope| Self::parse_npm_scope(scope, &table.key("npm-scope")))
             .transpose()?;
+        let installers = if table.entries.contains_key("installers") {
+            let installers = Installer::parse_list(table)?;
+            if let Some(installer) = installers.difference(release_installers).next() {
+                return Err(format!(
+                    "`{}` lists `{}`, but `{release_installers_key}` does not",
+                    table.key("installers"),
+                    installer.name()
+                ));
+            }
+
+            installers
+        } else {
+            release_installers.clone()
+        };
 
         Ok(Self {
             homebrew_description: table
                 .optional_string("homebrew-description")?
                 .map(ToString::to_string),
+            installers,
             npm_scope,
         })
     }
@@ -301,6 +316,25 @@ impl Installer {
             Self::Npm => "npm",
             Self::Binstall => "binstall",
         }
+    }
+
+    /// Returns the installers that `table`'s `installers` list names, empty
+    /// when the key is absent.
+    fn parse_list(table: &ConfigTable<'_>) -> Result<BTreeSet<Self>, String> {
+        table
+            .optional_strings("installers")?
+            .into_iter()
+            .map(|name| {
+                Self::from_name(name).ok_or_else(|| {
+                    format!(
+                        "`{}` entry `{name}` is not a supported installer; supported installers: \
+                         {}",
+                        table.key("installers"),
+                        Self::ALL.map(Self::name).join(", ")
+                    )
+                })
+            })
+            .collect()
     }
 
     fn from_name(name: &str) -> Option<Self> {

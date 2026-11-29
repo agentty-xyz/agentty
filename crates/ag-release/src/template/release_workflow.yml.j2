@@ -161,9 +161,10 @@ jobs:
 [%- if smoke.shell || smoke.npm %]
 
       # Installs every app from the local artifacts into an isolated home
-      # directory, then runs each installed binary.
-[%- if smoke.npm %] The npm packages under
-      # test are the tarballs just assembled, so no lockfile applies.
+      # directory through each installer it publishes, then runs each
+      # installed binary.
+[%- if smoke.npm %] The npm packages under test are the tarballs just
+      # assembled, so no lockfile applies.
 [%- endif %]
       - name: Install through
 [%- if smoke.shell %] the shell installer[% endif %]
@@ -175,37 +176,39 @@ jobs:
           export HOME="$RUNNER_TEMP/home"
           mkdir -p "$HOME"
           unset GITHUB_PATH XDG_CONFIG_HOME ZDOTDIR
-          jq --raw-output '.apps[] | [.name, .shell_installer, .npm_tarball, (.binaries | join(" "))] | @tsv' \
+          # `-` stands for an installer the app does not publish: `read`
+          # merges adjacent tabs, so a field must never be empty.
+          jq --raw-output '.apps[] | [.name, (.shell_installer // "-"), (.npm_tarball // "-"), (.binaries | join(" "))] | @tsv' \
             "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/apps.tsv"
           while IFS=$'\t' read -r app installer tarball binaries; do
             variable="$(printf '%s' "$app" | tr 'a-z-' 'A-Z_')"
-[%- if smoke.shell %]
-            sh_prefix="$RUNNER_TEMP/sh/$app"
-[%- endif %]
-[%- if smoke.npm %]
-            npm_prefix="$RUNNER_TEMP/npm/$app"
-[%- endif %]
             export "${variable}_DOWNLOAD_URL=file://$artifacts"
+            prefixes=()
 [%- if smoke.shell %]
-            env "${variable}_INSTALL_DIR=$sh_prefix" sh "$artifacts/$installer"
-            test -f "$HOME/.config/$app/$app-receipt.json"
-[%- endif %]
-[%- if smoke.npm %]
-            npm install --global --prefix "$npm_prefix" "$artifacts/$tarball"
-            # The dry run validates the package first and then fails when the
-            # version is already published, as it usually is on a pull request.
-            if ! npm publish --dry-run --access public "$artifacts/$tarball" 2> "$RUNNER_TEMP/publish.log"; then
-              cat "$RUNNER_TEMP/publish.log" >&2
-              grep -q 'cannot publish over the previously published versions' "$RUNNER_TEMP/publish.log"
+            if [ "$installer" != - ]; then
+              sh_prefix="$RUNNER_TEMP/sh/$app"
+              env "${variable}_INSTALL_DIR=$sh_prefix" sh "$artifacts/$installer"
+              test -f "$HOME/.config/$app/$app-receipt.json"
+              prefixes+=("$sh_prefix")
             fi
 [%- endif %]
-            for binary in $binaries; do
-[%- if smoke.shell %]
-              "$sh_prefix/bin/$binary" --version
-[%- endif %]
 [%- if smoke.npm %]
-              "$npm_prefix/bin/$binary" --version
+            if [ "$tarball" != - ]; then
+              npm_prefix="$RUNNER_TEMP/npm/$app"
+              npm install --global --prefix "$npm_prefix" "$artifacts/$tarball"
+              # The dry run validates the package first and then fails when the
+              # version is already published, as it usually is on a pull request.
+              if ! npm publish --dry-run --access public "$artifacts/$tarball" 2> "$RUNNER_TEMP/publish.log"; then
+                cat "$RUNNER_TEMP/publish.log" >&2
+                grep -q 'cannot publish over the previously published versions' "$RUNNER_TEMP/publish.log"
+              fi
+              prefixes+=("$npm_prefix")
+            fi
 [%- endif %]
+            for prefix in "${prefixes[@]}"; do
+              for binary in $binaries; do
+                "$prefix/bin/$binary" --version
+              done
             done
           done < "$RUNNER_TEMP/apps.tsv"
 [%- endif %]
@@ -233,7 +236,7 @@ jobs:
           "$brew" tap-new --no-git "$tap" > /dev/null
           formulas="$("$brew" --repository "$tap")/Formula"
           download_url="$(jq --raw-output .repository.url "$plan")/releases/download/$TAG"
-          jq --raw-output '.apps[] | [.name, .homebrew_formula, (.binaries | join(" "))] | @tsv' \
+          jq --raw-output '.apps[] | select(.homebrew_formula) | [.name, .homebrew_formula, (.binaries | join(" "))] | @tsv' \
             "$plan" > "$RUNNER_TEMP/formulas.tsv"
           while IFS=$'\t' read -r app formula binaries; do
             sed "s|\"$download_url/|\"file://$artifacts/|" "$artifacts/$formula" > "$formulas/$formula"
@@ -391,7 +394,7 @@ jobs:
 
       - name: Install in the container
         run: |
-          jq --raw-output '.apps[] | [.name, .shell_installer, .binaries[0]] | @tsv' <<< "$PLAN" \
+          jq --raw-output '.apps[] | select(.shell_installer) | [.name, .shell_installer, .binaries[0]] | @tsv' <<< "$PLAN" \
             > "$RUNNER_TEMP/apps.tsv"
           while IFS=$'\t' read -r app installer binary; do
             variable="$(printf '%s' "$app" | tr 'a-z-' 'A-Z_')_DOWNLOAD_URL"

@@ -1,11 +1,13 @@
 //! Workspace metadata loading unit tests.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 use semver::Version;
 use serde_json::{Value, json};
 
+use crate::config::Installer;
 use crate::process::{MockProcessRunner, ProcessCommand};
 use crate::repository::GitHubRepository;
 use crate::workspace::test_support::{DEMO_ROOT, demo_metadata, metadata_bytes};
@@ -58,6 +60,7 @@ fn load_runs_one_cargo_metadata_call_and_resolves_apps() {
         binaries: binaries.iter().map(ToString::to_string).collect(),
         description: Some("Demo package".to_string()),
         homebrew_description: None,
+        installers: BTreeSet::from([Installer::Shell, Installer::Npm]),
         license: Some("Apache-2.0".to_string()),
         name: name.to_string(),
         npm_scope: npm_scope.map(ToString::to_string),
@@ -202,8 +205,14 @@ fn binstall_installer_requires_metadata_naming_the_release_archives() {
                     version }/{ name }-{ target }.tar.gz\"\nbin-dir = \"{ name }-{ target }/{ bin \
                     }{ binary-ext }\"\npkg-fmt = \"tgz\"";
 
+    let mut opted_out = demo_metadata();
+    opted_out["metadata"]["release"]["installers"] = json!(["binstall"]);
+    opted_out["metadata"]["release"]["apps"]["demo-tool"]["installers"] = json!([]);
+    opted_out["packages"][1]["metadata"] = prefixed.clone();
+
     // Act
     let accepted = Workspace::from_metadata(&metadata(&prefixed, &unprefixed));
+    let accepted_without_binstall = Workspace::from_metadata(&metadata_bytes(&opted_out));
     let rejected = [
         Value::Null,
         json!({"other": {}}),
@@ -214,6 +223,10 @@ fn binstall_installer_requires_metadata_naming_the_release_archives() {
 
     // Assert
     assert!(accepted.is_ok(), "{accepted:?}");
+    assert!(
+        accepted_without_binstall.is_ok(),
+        "{accepted_without_binstall:?}"
+    );
     for workspace in rejected {
         assert_eq!(workspace, Err(expected.to_string()));
     }

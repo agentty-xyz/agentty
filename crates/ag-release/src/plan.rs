@@ -62,7 +62,7 @@ impl ReleasePlan {
             apps: workspace
                 .apps
                 .iter()
-                .map(|app| AppPlan::new(app, &targets, &config.installers))
+                .map(|app| AppPlan::new(app, &targets))
                 .collect(),
             artifacts: ReleaseArtifacts::new(),
             homebrew_tap: config.homebrew_tap.clone(),
@@ -106,6 +106,8 @@ pub(crate) struct AppPlan {
     pub(crate) homebrew_description: Option<String>,
     /// Homebrew formula file when the Homebrew installer is enabled.
     pub(crate) homebrew_formula: Option<String>,
+    /// Installers this app publishes, a subset of the release-wide ones.
+    pub(crate) installers: BTreeSet<Installer>,
     pub(crate) license: Option<String>,
     pub(crate) name: String,
     /// npm package name when the npm installer is enabled.
@@ -117,8 +119,9 @@ pub(crate) struct AppPlan {
 }
 
 impl AppPlan {
-    fn new(app: &App, targets: &[Target], installers: &BTreeSet<Installer>) -> Self {
+    fn new(app: &App, targets: &[Target]) -> Self {
         let name = app.name.as_str();
+        let installers = &app.installers;
         let npm = installers.contains(&Installer::Npm);
         let homebrew = installers.contains(&Installer::Homebrew);
 
@@ -138,6 +141,7 @@ impl AppPlan {
                 })
                 .flatten(),
             homebrew_formula: homebrew.then(|| artifact::homebrew_formula(name)),
+            installers: installers.clone(),
             license: app.license.clone(),
             name: name.to_string(),
             npm_package: npm.then(|| artifact::npm_package(name, app.npm_scope.as_deref())),

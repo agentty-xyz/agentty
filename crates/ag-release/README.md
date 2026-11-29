@@ -45,6 +45,7 @@ x86_64-unknown-linux-musl = "ubuntu-22.04"
 [workspace.metadata.release.apps.my-tool]
 npm-scope = "@my-org"                      # optional npm scope
 homebrew-description = "Tool that does it"  # optional Homebrew `desc`
+installers = ["shell", "homebrew"]          # optional subset of `installers`
 ```
 
 | Key                    | Required        | Default             | Value                                                                  |
@@ -58,6 +59,7 @@ homebrew-description = "Tool that does it"  # optional Homebrew `desc`
 | `apps`                 | yes             |                     | At least one workspace package with a `bin` target                     |
 | `npm-scope`            | no              | none                | Per app: `@` and a lowercase npm scope name                            |
 | `homebrew-description` | no              | package description | Per app: the Homebrew formula's `desc`                                 |
+| `installers` (per app) | no              | every `installers`  | Per app: unique entries from the release-wide `installers`             |
 
 Supported targets are `aarch64-apple-darwin`, `x86_64-apple-darwin`,
 `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-musl`,
@@ -71,6 +73,10 @@ The `homebrew` installer requires `homebrew-tap`, which is the `<owner>/<name>` 
 `homebrew-tap` without the installer is an error. The `binstall` installer requires each
 app's `Cargo.toml` to point `cargo binstall` at the release archives, and `plan` fails
 with the table to add otherwise (see [cargo-binstall](#cargo-binstall)).
+
+An app's own `installers` list narrows the release-wide one for that app, for example to
+leave out `npm` and `binstall` for an app that is not on npm or crates.io. Its archives
+ship either way; listing an installer the release-wide list omits is an error.
 
 Each app takes an `include` path from its package directory, the one holding its
 `Cargo.toml`, when the file exists there, else from the workspace root; either way the
@@ -176,9 +182,10 @@ status.
 | `apps[]`                | Per app, in name order; see below                                                     |
 
 Each `apps[]` entry has `name`, `binaries`, `description`, `license`, `authors`,
-`archives[]` (`target`, `name`, `checksum`, `directory`), and `shell_installer`,
-`homebrew_formula`, `homebrew_description`, `npm_package`, and `npm_tarball`, which are
-`null` unless that installer is enabled (`homebrew_description` also when neither
+`installers` (the app's resolved installer list), `archives[]` (`target`, `name`,
+`checksum`, `directory`), and `shell_installer`, `homebrew_formula`,
+`homebrew_description`, `npm_package`, and `npm_tarball`, which are `null` unless the
+app's `installers` include that installer (`homebrew_description` also when neither
 `homebrew-description` nor a package description is set).
 
 ### `build --target <triple> [--out-dir <dir>] [--profile <name>]`
@@ -197,15 +204,15 @@ profile, for example `dev` for faster test builds.
 Checks that `<dir>` holds every archive the plan names, each with a `.sha256` file that
 matches it, and fails with a list of every missing or mismatched file otherwise. With
 `--target`, the plan, and so the archives, installers, and manifest, covers only the
-named configured targets, so one machine can test what it built. Then writes each app's
-`<app>-installer.sh` when the `shell` installer is configured (see
-[Shell Installer](#shell-installer)), its `<app>.rb` when the `homebrew` installer is
-configured (see [Homebrew Formula](#homebrew-formula)), its `<app>-npm-package.tar.gz`
-when the `npm` installer is configured (see [npm Package](#npm-package)),
-`source.tar.gz` and its `.sha256`, `sha256.sum`, and `release-manifest.json` into
-`<dir>` and prints their paths. The source archive is `git archive HEAD` of the
-workspace root below a `<repository name>-<version>/` directory, so run `assemble` on a
-checkout of the tagged commit. Other files in `<dir>` are ignored.
+named configured targets, so one machine can test what it built. Then writes, as each
+app's `installers` include them, its `<app>-installer.sh` for `shell` (see
+[Shell Installer](#shell-installer)), its `<app>.rb` for `homebrew` (see
+[Homebrew Formula](#homebrew-formula)), and its `<app>-npm-package.tar.gz` for `npm`
+(see [npm Package](#npm-package)), then `source.tar.gz` and its `.sha256`, `sha256.sum`,
+and `release-manifest.json` into `<dir>` and prints their paths. The source archive is
+`git archive HEAD` of the workspace root below a `<repository name>-<version>/`
+directory, so run `assemble` on a checkout of the tagged commit. Other files in `<dir>`
+are ignored.
 
 `sha256.sum` lists every archive, installer, formula, npm package, and the source
 archive, sorted by file name. `release-manifest.json` holds the release plan for the tag
@@ -236,9 +243,9 @@ surrounding blank lines.
 
 - Title: `<tag> - <date>`, or `<tag>` when the entry has no date or there is no entry.
 - Body: `## Release Notes` and the entry, omitted when the entry is missing or empty;
-  then for each app `# <app> <version>` with the configured installers' install
-  commands, a table of the archives with their platforms and checksum files, and how to
-  verify the release's GitHub artifact attestations with `gh attestation verify`.
+  then for each app `# <app> <version>` with its installers' install commands, a table
+  of the archives with their platforms and checksum files, and how to verify the
+  release's GitHub artifact attestations with `gh attestation verify`.
 
 A missing `CHANGELOG.md` counts as having no entry. The release workflow is expected to
 attest the published files (for example with `actions/attest-build-provenance`), as the
@@ -472,7 +479,7 @@ archive URLs pointed at the local artifacts, and runs each installed binary.
 ## cargo-binstall
 
 The `binstall` installer adds `cargo binstall <app>@<version>` to the release notes and
-checks that each app's `Cargo.toml` points
+checks that the `Cargo.toml` of each app whose `installers` include it points
 [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall) at the release
 archives, so it installs them instead of building from crates.io:
 

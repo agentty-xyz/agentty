@@ -53,6 +53,7 @@ fn plan_serializes_the_documented_contract() {
             "description": "Demo package",
             "homebrew_description": "Demo package",
             "homebrew_formula": format!("{name}.rb"),
+            "installers": ["shell", "homebrew", "npm"],
             "license": "Apache-2.0",
             "name": name,
             "npm_package": npm_package,
@@ -122,6 +123,37 @@ fn plan_without_tag_or_installers_omits_installer_artifacts() {
         assert_eq!(app["npm_tarball"], Value::Null);
         assert_eq!(app["shell_installer"], Value::Null);
     }
+}
+
+#[test]
+fn plan_omits_installer_artifacts_an_app_opts_out_of() {
+    // Arrange
+    let mut metadata = demo_metadata();
+    metadata["metadata"]["release"]["installers"] = json!(["shell", "homebrew", "npm"]);
+    metadata["metadata"]["release"]["homebrew-tap"] = json!("demo-org/tap");
+    metadata["metadata"]["release"]["apps"]["demo-tool"]["installers"] = json!(["shell"]);
+
+    // Act
+    let plan = plan_json(&metadata, None);
+
+    // Assert
+    let (demo_app, demo_tool) = (&plan["apps"][0], &plan["apps"][1]);
+    assert_eq!(plan["installers"], json!(["shell", "homebrew", "npm"]));
+    assert_eq!(demo_app["installers"], json!(["shell", "homebrew", "npm"]));
+    assert_eq!(demo_app["homebrew_formula"], json!("demo-app.rb"));
+    assert_eq!(
+        demo_app["npm_tarball"],
+        json!("demo-app-npm-package.tar.gz")
+    );
+    assert_eq!(demo_tool["installers"], json!(["shell"]));
+    assert_eq!(
+        demo_tool["shell_installer"],
+        json!("demo-tool-installer.sh")
+    );
+    assert_eq!(demo_tool["homebrew_description"], Value::Null);
+    assert_eq!(demo_tool["homebrew_formula"], Value::Null);
+    assert_eq!(demo_tool["npm_package"], Value::Null);
+    assert_eq!(demo_tool["npm_tarball"], Value::Null);
 }
 
 #[test]
