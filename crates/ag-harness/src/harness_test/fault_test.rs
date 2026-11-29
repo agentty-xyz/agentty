@@ -21,7 +21,8 @@ use crate::recovery::{ExecutionIdentity, HostTurnStatus};
 use crate::repository::Repository;
 use crate::store::MemoryStore;
 use crate::{
-    ComparisonBase, LimitKind, RunLimits, RunRequest, SessionError, ToolSet, TurnError, TurnOptions,
+    ComparisonBase, ErrorKind, LimitKind, RunLimits, RunRequest, SessionError, ToolSet, TurnError,
+    TurnOptions,
 };
 
 /// Returns a model reporting `metadata` that accepts every input.
@@ -172,7 +173,7 @@ async fn wall_time_limit_during_a_tool_call_interrupts_the_host_turn() {
     assert_eq!(
         record.status,
         HostTurnStatus::Interrupted {
-            error_type: "run_limit_wall_time".to_string()
+            kind: Some(ErrorKind::BudgetExhausted(LimitKind::WallTime))
         }
     );
     assert_eq!(

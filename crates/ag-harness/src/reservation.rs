@@ -30,7 +30,7 @@ use crate::recovery::{HostRequest, HostTurnAcquisition, HostTurnRecord};
 use crate::session::{LoadedSession, NewSession, StoreIdentity, TurnOwner};
 use crate::store::{SessionStore, StoreBackend, WriteRecord};
 use crate::usage::TurnUsage;
-use crate::{SessionError, TurnError, TurnOptions, TurnOutcome};
+use crate::{ErrorKind, SessionError, TurnError, TurnOptions, TurnOutcome};
 
 pub(crate) const TURN_LEASE_SECONDS: i64 = 300;
 pub(crate) const TURN_LEASE_RENEWAL_INTERVAL_SECONDS: u64 = 100;
@@ -340,7 +340,7 @@ impl TurnGuard {
         if self.renewal_task.is_some() {
             return Ok(());
         }
-        self.owner.interruption_error_type = "cancelled";
+        self.owner.interruption = Some(ErrorKind::Cancelled);
         let owner = self.owner.clone();
         let interval = Duration::from_secs(TURN_LEASE_RENEWAL_INTERVAL_SECONDS);
         let mut confirmed_at = Instant::now();
@@ -451,14 +451,14 @@ impl TurnGuard {
     /// Settles a turn that failed with `error` and returns the failure to
     /// report. An `interrupted` turn stopped while a tool call ran, so its
     /// effects are unknown: like a cancelled turn, it is recorded as
-    /// interrupted, naming its error type, when this armed guard drops.
+    /// interrupted, naming its error kind, when this armed guard drops.
     pub(crate) async fn settle_failure(
         &mut self,
         error: TurnError,
         interrupted: bool,
     ) -> SessionError {
         if interrupted {
-            self.owner.interruption_error_type = error.error_type().as_str();
+            self.owner.interruption = Some(error.kind());
 
             return error.into();
         }
@@ -505,7 +505,7 @@ impl TurnGuard {
     }
 
     pub(crate) fn mark_interrupted(&mut self) {
-        self.owner.interruption_error_type = "interrupted";
+        self.owner.interruption = None;
     }
 
     fn confirmed_deadline(&self) -> Instant {

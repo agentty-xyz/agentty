@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bash::CommandExit;
 use crate::catalog::Pricing;
+use crate::error::ErrorKind;
 use crate::limit::LimitKind;
 use crate::model::{CompletionMetadata, ModelErrorType, ModelMetadata};
 use crate::run::Usage;
@@ -84,8 +85,10 @@ pub enum LifecycleEventKind {
     TurnFailed {
         /// Elapsed turn time.
         duration: Duration,
-        /// Stable failure classification.
+        /// Stable, low-cardinality telemetry label of the failure.
         error_type: TurnErrorType,
+        /// Failure classification, as [`crate::RunError::kind`] reports it.
+        kind: ErrorKind,
         /// What the turn did before failing, or `None` when it failed
         /// before its first model request was prepared or was cancelled.
         report: Option<Box<TurnReport>>,
@@ -361,10 +364,11 @@ impl fmt::Display for ModelResponseType {
 
 /// Stable, low-cardinality reason that a harness turn failed.
 ///
-/// This is the telemetry label of a failed turn. Embedder retry and recovery
-/// policy should use [`crate::ErrorKind`] through [`crate::RunError`], its
-/// intended successor, which also separates provider, store, and
-/// configuration failures.
+/// This is only the telemetry label of a failed turn, recorded as
+/// `error.type`. Embedder retry and recovery policy use [`crate::ErrorKind`],
+/// which [`crate::TurnError::kind`], [`crate::RunError`], and
+/// [`LifecycleEventKind::TurnFailed`] report and sessions store; it also
+/// separates provider, store, and configuration failures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum TurnErrorType {
@@ -928,11 +932,12 @@ impl TurnLifecycle {
         self.report = report;
     }
 
-    pub(crate) fn failed(mut self, error_type: TurnErrorType) {
+    pub(crate) fn failed(mut self, error_type: TurnErrorType, kind: ErrorKind) {
         self.active = false;
         self.emitter.emit(LifecycleEventKind::TurnFailed {
             duration: self.started_at.elapsed(),
             error_type,
+            kind,
             report: self.report.take(),
             turn_id: self.turn_id,
         });
@@ -945,6 +950,7 @@ impl Drop for TurnLifecycle {
             self.emitter.emit(LifecycleEventKind::TurnFailed {
                 duration: self.started_at.elapsed(),
                 error_type: TurnErrorType::Cancelled,
+                kind: ErrorKind::Cancelled,
                 report: self.report.take(),
                 turn_id: self.turn_id,
             });

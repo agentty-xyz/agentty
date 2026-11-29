@@ -1183,7 +1183,7 @@ async fn stdin_chat_emits_failure_before_retry_and_exits_unsuccessfully() {
                 {"content": READ_ONLY_SYSTEM_PROMPT, "role": "system"},
                 {"content": "first question", "role": "user"},
                 {
-                    "content": "[harness] The turn above failed (Model(Provider)) before \
+                    "content": "[harness] The turn above failed (overloaded) before \
                                 completing and shows only what it recorded.",
                     "role": "user"
                 },

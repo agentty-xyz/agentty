@@ -261,7 +261,13 @@ async fn model_request_limit_stops_before_the_next_model_request() -> Result<(),
     let tool_calls = assert_stopped_at(LimitKind::ModelRequests, 1, &events, &outcome)?;
     assert_eq!(model.requests().len(), 1);
     assert_eq!(tool_calls, 1, "the response's call ran before the stop");
-    let replay = next_run_replay(&session, &model, "batch", "RunLimit(ModelRequests)").await?;
+    let replay = next_run_replay(
+        &session,
+        &model,
+        "batch",
+        "budget_exhausted: model_requests",
+    )
+    .await?;
     assert_ends_with_answered_call(&replay, &read_call(0, 0)?);
 
     Ok(())
@@ -310,7 +316,7 @@ async fn tool_call_limit_stops_before_a_batch_that_would_exceed_it() -> Result<(
         )),
         "the refused response's assistant text is still streamed"
     );
-    let replay = next_run_replay(&session, &model, "batch", "RunLimit(ToolCalls)").await?;
+    let replay = next_run_replay(&session, &model, "batch", "budget_exhausted: tool_calls").await?;
     assert_eq!(
         replay[replay.len().saturating_sub(3)..],
         [
@@ -343,7 +349,7 @@ async fn token_limit_stops_once_completed_requests_reach_it() -> Result<(), Box<
         "the request that crossed the limit overshoots it"
     );
     assert_eq!(model.requests().len(), 2);
-    let replay = next_run_replay(&session, &model, "batch", "RunLimit(Tokens)").await?;
+    let replay = next_run_replay(&session, &model, "batch", "budget_exhausted: tokens").await?;
     assert_ends_with_answered_call(&replay, &read_call(1, 0)?);
 
     Ok(())
@@ -373,7 +379,13 @@ async fn wall_time_limit_stops_a_run_awaiting_its_model() -> Result<(), Box<dyn 
         "the second request was dropped in flight"
     );
     let follow_up_started = Instant::now();
-    let replay = next_run_replay(&session, &model, "slow batch", "RunLimit(WallTime)").await?;
+    let replay = next_run_replay(
+        &session,
+        &model,
+        "slow batch",
+        "budget_exhausted: wall_time",
+    )
+    .await?;
     assert!(
         follow_up_started.elapsed() > Duration::from_secs(15),
         "the follow-up outlasts the stopped run's limit"

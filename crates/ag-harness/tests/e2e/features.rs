@@ -1994,7 +1994,7 @@ async fn image_host_request(provider: Provider) -> Result<String, DynError> {
         .recover("req-1")
         .await?
         .ok_or("req-1 not recorded")?;
-    if !matches!(recovered.status, HostTurnStatus::Completed(ref outcome) if outcome == &first) {
+    if !matches!(recovered.status, HostTurnStatus::Completed(ref outcome) if **outcome == first) {
         return Err(format!("recovered status mismatch: {:?}", recovered.status).into());
     }
 

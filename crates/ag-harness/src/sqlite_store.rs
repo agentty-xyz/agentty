@@ -35,7 +35,7 @@ use crate::transcript::{TurnRange, TurnRecord, TurnStatus};
 use crate::turn_options_snapshot::StoredTurnOptions;
 use crate::usage::{StoredTurnUsage, TurnUsage};
 use crate::write_journal::{WriteRecord, WriteStatus, content_hash};
-use crate::{OutputSchema, TurnError, TurnOutcome};
+use crate::{ErrorKind, OutputSchema, TurnError, TurnOutcome};
 
 /// How long a harness database connection waits for another connection's lock
 /// before failing with `database is locked`, and how long a caller waits for a
@@ -1289,7 +1289,7 @@ WHERE id = ?
     }
 
     async fn fail_turn(&self, owner: &TurnOwner, error: &TurnError) -> Result<(), SessionError> {
-        let error_type = format!("{:?}", error.error_type());
+        let error_type = error.kind().stored_name();
         let mut transaction = ag_sqlite::begin_write(&self.pool)
             .await
             .session_context("fail persistent session turn")?;
@@ -1792,15 +1792,11 @@ async fn load_request_from(
     let request = deserialize_payload(row.host_request.as_deref().unwrap_or(""))?;
     let status = match row.status.as_str() {
         "pending" | "running" => HostTurnStatus::InProgress,
-        "completed" => HostTurnStatus::Completed(decode_terminal_outcome(
+        "completed" => HostTurnStatus::Completed(Box::new(decode_terminal_outcome(
             row.terminal_outcome.as_deref().unwrap_or(""),
-        )?),
-        "failed" => HostTurnStatus::Failed {
-            error_type: row.error_type.unwrap_or_default(),
-        },
-        "interrupted" => HostTurnStatus::Interrupted {
-            error_type: row.error_type.unwrap_or_default(),
-        },
+        )?)),
+        "failed" => HostTurnStatus::failed(row.error_type.as_deref()),
+        "interrupted" => HostTurnStatus::interrupted(row.error_type.as_deref()),
         _ => {
             return Err(SessionError::InvalidData {
                 reason: "invalid host turn status".into(),
@@ -2246,8 +2242,11 @@ ORDER BY message.turn_position, message.message_position
             }
             _ => {
                 let stop = (row.status != "completed").then(|| TurnStop {
-                    error_type: row.error_type.clone().unwrap_or_default(),
                     failed: row.status == "failed",
+                    kind: row
+                        .error_type
+                        .as_deref()
+                        .and_then(ErrorKind::from_stored_name),
                     ..TurnStop::default()
                 });
                 let model = row
@@ -2874,7 +2873,7 @@ WHERE session_id = ?
   AND status IN ('pending', 'running')
 ",
     )
-    .bind(owner.interruption_error_type)
+    .bind(owner.interruption_error_type())
     .bind(now)
     .bind(&owner.session_id)
     .bind(owner.turn_position)

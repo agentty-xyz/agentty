@@ -617,10 +617,7 @@ async fn database_recovers_expired_active_turns_as_interrupted() {
                 HistoryTurn {
                     messages: vec![ModelMessage::User("abandoned".to_string())],
                     model: Some(unselected_model()),
-                    stop: Some(TurnStop {
-                        error_type: "interrupted".to_string(),
-                        ..TurnStop::default()
-                    }),
+                    stop: Some(TurnStop::default()),
                 }
             ),
         ]

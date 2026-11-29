@@ -6,29 +6,45 @@
 //! detailed errors the harness returns, display like them, and expose their
 //! source chain; the converted error itself stays reachable through
 //! `get_ref` and `into_inner`, mirroring [`std::io::Error`].
+//!
+//! Each detailed error owns its classification through a `kind` method,
+//! such as [`TurnError::kind`] and [`SessionError::kind`]; the conversions
+//! here only delegate to it.
 
 use std::error::Error;
 use std::fmt;
 use std::time::Duration;
 
 use schemars::JsonSchema;
+use serde::de::value::{Error as ValueError, StrDeserializer};
 use serde::{Deserialize, Serialize};
 
-use crate::bash::BashError;
+use crate::catalog::CatalogError;
 use crate::harness::HarnessBuildError;
 use crate::limit::LimitKind;
-use crate::model::{ModelError, ModelErrorType, ModelRegistryError};
+use crate::model::{ModelError, ModelMetadataError, ModelRegistryError};
+#[cfg(feature = "providers-openai")]
+use crate::provider::ChatGptSignInError;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+use crate::provider::ProviderSpecError;
 use crate::session::SessionError;
-use crate::turn::TurnError;
-use crate::{OutputSchemaError, RepositoryError, TurnInputError};
+use crate::tool::ToolSetError;
+use crate::turn::{SettlementError, SettlementPhase, TurnError};
+use crate::{ComparisonBaseError, OutputSchemaError, RepositoryError, TurnInputError};
 
 /// Stable reason that a run or harness operation failed, for embedder retry
 /// and recovery policy.
 ///
-/// Every harness failure maps to exactly one kind. New kinds may be added as
-/// the harness gains failure modes. [`crate::lifecycle::TurnErrorType`]
-/// remains the low-cardinality telemetry label of a failed turn; `ErrorKind`
-/// is the embedder-facing classification and its intended successor.
+/// Every harness failure maps to exactly one kind, and the detailed errors
+/// report it through their own `kind` method. New kinds may be added as the
+/// harness gains failure modes. [`crate::lifecycle::TurnErrorType`] is only
+/// the low-cardinality telemetry label of a failed turn; `ErrorKind` is the
+/// classification that sessions store, transcripts and recovery records
+/// report, and the wire carries.
 ///
 /// It serializes as its [`Self::as_str`] name, so a wire `kind` is always a
 /// string; [`crate::event::RunFailure`] carries the limit of
@@ -62,6 +78,10 @@ pub enum ErrorKind {
     InvalidOutput,
     /// The network failed or the provider timed out the request.
     Transport,
+    /// The provider rejected the request itself as malformed, unsupported,
+    /// or too large (HTTP `400`, `404`, `409`, `413`, or `422`); sending the
+    /// same request again fails the same way.
+    InvalidRequest,
     /// A model request failed for a reason without a finer classification,
     /// such as another provider rejection or a failure a custom
     /// [`crate::Model`] reports through [`ModelError::request`].
@@ -106,6 +126,7 @@ impl ErrorKind {
             Self::ContextOverflow => "context_overflow",
             Self::InvalidOutput => "invalid_output",
             Self::Transport => "transport",
+            Self::InvalidRequest => "invalid_request",
             Self::Other => "other",
             Self::ToolFailed => "tool_failed",
             Self::Repetition => "repetition",
@@ -126,6 +147,36 @@ impl ErrorKind {
             self,
             Self::RateLimited | Self::Overloaded | Self::Transport | Self::Busy
         )
+    }
+
+    /// Returns the name a session store records for this kind: its
+    /// [`Self::as_str`] name, followed by `:` and the limit for
+    /// [`Self::BudgetExhausted`], such as `budget_exhausted:tokens`.
+    pub(crate) fn stored_name(self) -> String {
+        match self {
+            Self::BudgetExhausted(limit) => format!("{}:{limit}", self.as_str()),
+            kind => kind.as_str().to_string(),
+        }
+    }
+
+    /// Returns the kind a session store recorded as `name` by
+    /// [`Self::stored_name`], or `None` for a name no kind records, such as
+    /// the `interrupted` marker of an expired lease or a kind a newer
+    /// harness added.
+    pub(crate) fn from_stored_name(name: &str) -> Option<Self> {
+        let (name, limit) = match name.split_once(':') {
+            Some((name, limit)) => (name, Some(limit)),
+            None => (name, None),
+        };
+        let name = ErrorKindName::deserialize(StrDeserializer::<ValueError>::new(name)).ok()?;
+        let limit = match limit {
+            Some(limit) => {
+                Some(LimitKind::deserialize(StrDeserializer::<ValueError>::new(limit)).ok()?)
+            }
+            None => None,
+        };
+
+        name.with_limit(limit).ok()
     }
 }
 
@@ -176,6 +227,10 @@ pub(crate) enum ErrorKindName {
     InvalidOutput,
     /// The network failed or the provider timed out the request.
     Transport,
+    /// The provider rejected the request itself as malformed, unsupported,
+    /// or too large (HTTP `400`, `404`, `409`, `413`, or `422`); sending the
+    /// same request again fails the same way.
+    InvalidRequest,
     /// A model request failed for a reason without a finer classification,
     /// such as another provider rejection or a failure a custom
     /// [`crate::Model`] reports through [`ModelError::request`].
@@ -229,6 +284,7 @@ impl ErrorKindName {
             (Self::ContextOverflow, None) => ErrorKind::ContextOverflow,
             (Self::InvalidOutput, None) => ErrorKind::InvalidOutput,
             (Self::Transport, None) => ErrorKind::Transport,
+            (Self::InvalidRequest, None) => ErrorKind::InvalidRequest,
             (Self::Other, None) => ErrorKind::Other,
             (Self::ToolFailed, None) => ErrorKind::ToolFailed,
             (Self::Repetition, None) => ErrorKind::Repetition,
@@ -257,6 +313,7 @@ impl From<ErrorKind> for ErrorKindName {
             ErrorKind::ContextOverflow => Self::ContextOverflow,
             ErrorKind::InvalidOutput => Self::InvalidOutput,
             ErrorKind::Transport => Self::Transport,
+            ErrorKind::InvalidRequest => Self::InvalidRequest,
             ErrorKind::Other => Self::Other,
             ErrorKind::ToolFailed => Self::ToolFailed,
             ErrorKind::Repetition => Self::Repetition,
@@ -380,6 +437,19 @@ impl From<ModelError> for RunError {
     }
 }
 
+/// Classifies a failed settlement by its phase: persistence as
+/// [`ErrorKind::Store`], writes and commands as [`ErrorKind::ToolFailed`].
+impl From<SettlementError> for RunError {
+    fn from(error: SettlementError) -> Self {
+        let kind = match error.phase() {
+            SettlementPhase::Persistence => ErrorKind::Store,
+            SettlementPhase::Writes | SettlementPhase::Commands => ErrorKind::ToolFailed,
+        };
+
+        Self::with_kind(kind, error)
+    }
+}
+
 /// Classified failure of a build, configuration, or session operation
 /// outside a run.
 ///
@@ -445,6 +515,60 @@ impl From<HarnessBuildError> for HarnessError {
     }
 }
 
+impl From<ToolSetError> for HarnessError {
+    fn from(error: ToolSetError) -> Self {
+        Self::config(error)
+    }
+}
+
+impl From<ComparisonBaseError> for HarnessError {
+    fn from(error: ComparisonBaseError) -> Self {
+        Self::config(error)
+    }
+}
+
+impl From<CatalogError> for HarnessError {
+    fn from(error: CatalogError) -> Self {
+        Self::config(error)
+    }
+}
+
+impl From<ModelMetadataError> for HarnessError {
+    fn from(error: ModelMetadataError) -> Self {
+        Self::config(error)
+    }
+}
+
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+impl From<ProviderSpecError> for HarnessError {
+    fn from(error: ProviderSpecError) -> Self {
+        Self::config(error)
+    }
+}
+
+/// Classifies a rejected or unstorable sign-in as [`ErrorKind::Auth`], one
+/// the user did not finish in time as a retryable
+/// [`ErrorKind::Transport`], and an unknown credential location or a
+/// failed callback listener as [`ErrorKind::Config`].
+#[cfg(feature = "providers-openai")]
+impl From<ChatGptSignInError> for HarnessError {
+    fn from(error: ChatGptSignInError) -> Self {
+        let kind = match error {
+            ChatGptSignInError::Auth(_) => ErrorKind::Auth,
+            ChatGptSignInError::TimedOut => ErrorKind::Transport,
+            ChatGptSignInError::AuthFile(_) | ChatGptSignInError::Callback(_) => ErrorKind::Config,
+        };
+
+        Self {
+            classified: Classified::new(Classification::kind(kind), Box::new(error)),
+        }
+    }
+}
+
 /// Classification stored with the converted error it was derived from.
 #[derive(Debug)]
 struct Classified {
@@ -473,108 +597,28 @@ struct Classification {
 }
 
 impl Classification {
+    /// Classifies `error` by [`TurnError::kind`], keeping the provider
+    /// retry delay of a failed model request.
     fn turn(error: &TurnError) -> Self {
-        let kind = match error {
-            TurnError::Model(error) => return Self::model(error),
-            TurnError::Cancelled => ErrorKind::Cancelled,
-            TurnError::Bash(BashError::InvalidPolicy | BashError::Unavailable)
-            | TurnError::RepositoryRequired
-            | TurnError::ComparisonRepositoryMismatch => ErrorKind::Config,
-            TurnError::CommandFailed { .. }
-            | TurnError::Bash(_)
-            | TurnError::Read(_)
-            | TurnError::Write(_)
-            | TurnError::ToolFailed { .. } => ErrorKind::ToolFailed,
-            TurnError::CommandJournal { .. }
-            | TurnError::MessageJournal { .. }
-            | TurnError::UsageJournal { .. } => ErrorKind::Store,
-            TurnError::ContextBudgetExceeded { .. } => ErrorKind::ContextOverflow,
-            TurnError::RepeatedToolCalls { .. } => ErrorKind::Repetition,
-            TurnError::ApprovalTimeout { .. } => ErrorKind::ApprovalTimeout,
-            TurnError::SandboxUnavailable(_) => ErrorKind::SandboxUnavailable,
-            TurnError::LimitReached { limit } | TurnError::BudgetRefused { limit } => {
-                ErrorKind::BudgetExhausted(*limit)
-            }
-        };
-
-        Self::kind(kind)
+        match error {
+            TurnError::Model(error) => Self::model(error),
+            error => Self::kind(error.kind()),
+        }
     }
 
+    /// Classifies `error` by [`SessionError::kind`], keeping the provider
+    /// retry delay of a turn's failed model request.
     fn session(error: &SessionError) -> Self {
-        let kind = match error {
-            SessionError::Turn(turn) => return Self::turn(turn),
-            #[cfg(feature = "sqlite")]
-            SessionError::Store { source, .. }
-                if source
-                    .downcast_ref::<sqlx::Error>()
-                    .is_some_and(is_store_contention) =>
-            {
-                ErrorKind::Busy
-            }
-            SessionError::Busy { .. } | SessionError::HostTurnInProgress(_) => ErrorKind::Busy,
-            SessionError::StaleModel { .. }
-            | SessionError::CheckpointStale { .. }
-            | SessionError::HostTurnConflict
-            | SessionError::HostTurnStopped(_)
-            | SessionError::AlreadyExists { .. }
-            | SessionError::OwnershipLost { .. } => ErrorKind::Conflict,
-            SessionError::NotFound { .. } | SessionError::TurnNotFound { .. } => {
-                ErrorKind::NotFound
-            }
-            SessionError::ImageInputExceedsHistory { .. } => ErrorKind::ContextOverflow,
-            SessionError::TurnPersistence { .. }
-            | SessionError::Checkpoint(_)
-            | SessionError::Store { .. }
-            | SessionError::Io(_)
-            | SessionError::InvalidData { .. }
-            | SessionError::Schema(_) => ErrorKind::Store,
-            SessionError::UnsupportedModelHistory { .. }
-            | SessionError::Registry(_)
-            | SessionError::ModelSelection(_)
-            | SessionError::RegistrationMismatch { .. }
-            | SessionError::ExecutionIdentityRequired
-            | SessionError::ModelMismatch { .. }
-            | SessionError::StorageRequired => ErrorKind::Config,
-        };
-
-        Self::kind(kind)
+        match error {
+            SessionError::Turn(turn) => Self::turn(turn),
+            error => Self::kind(error.kind()),
+        }
     }
 
     fn model(error: &ModelError) -> Self {
-        let kind = match error.error_type() {
-            ModelErrorType::Provider => Self::provider_kind(error),
-            ModelErrorType::ContextOverflow => ErrorKind::ContextOverflow,
-            ModelErrorType::Transport => ErrorKind::Transport,
-            ModelErrorType::InvalidProviderResponse
-            | ModelErrorType::InvalidResponse
-            | ModelErrorType::ResponseTooLarge
-            | ModelErrorType::InvalidOutput
-            | ModelErrorType::InvalidToolCall => ErrorKind::InvalidOutput,
-            ModelErrorType::UnsupportedOutput | ModelErrorType::UnsupportedInput => {
-                ErrorKind::Config
-            }
-            ModelErrorType::Request => ErrorKind::Other,
-        };
-
         Self {
-            kind,
+            kind: error.kind(),
             retry_after: error.retry_after(),
-        }
-    }
-
-    /// Classifies an unsuccessful provider response by its quota signal and
-    /// HTTP status.
-    fn provider_kind(error: &ModelError) -> ErrorKind {
-        if error.is_quota_exceeded() {
-            return ErrorKind::QuotaExceeded;
-        }
-
-        match error.http_status() {
-            Some(401 | 403) => ErrorKind::Auth,
-            Some(408) => ErrorKind::Transport,
-            Some(429) => ErrorKind::RateLimited,
-            Some(500 | 502 | 503 | 504 | 529) => ErrorKind::Overloaded,
-            _ => ErrorKind::Other,
         }
     }
 
@@ -590,7 +634,7 @@ impl Classification {
 /// temporarily saturated or locked: a pool timeout, or `SQLite`'s
 /// `SQLITE_BUSY` or `SQLITE_LOCKED` primary result code.
 #[cfg(feature = "sqlite")]
-fn is_store_contention(error: &sqlx::Error) -> bool {
+pub(crate) fn is_store_contention(error: &sqlx::Error) -> bool {
     const SQLITE_BUSY: i32 = 5;
     const SQLITE_LOCKED: i32 = 6;
 

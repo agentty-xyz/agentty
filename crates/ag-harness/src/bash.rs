@@ -27,6 +27,7 @@ pub use crate::command_journal::{
     CommandCleanupScope, CommandExit, CommandIntent, CommandOutcome, CommandRecord,
     CommandTermination,
 };
+use crate::error::ErrorKind;
 pub use crate::execution::{
     BashExecutor, BashProcess, Enforcement, ExecutionAccess, ExecutionCommand, ExecutionError,
     ExecutionPolicy, MainExit, OutputStream, ProcessEvent, UnsandboxedExecutor,
@@ -1238,6 +1239,17 @@ pub enum BashError {
     /// Cleanup remains unconfirmed and requires owner-scoped reconciliation.
     #[error("sandboxed Bash cleanup remains unresolved")]
     Cleanup,
+}
+
+impl BashError {
+    /// Returns the failure's classification: [`ErrorKind::Config`] for a
+    /// policy the host cannot satisfy, otherwise [`ErrorKind::ToolFailed`].
+    pub fn kind(self) -> ErrorKind {
+        match self {
+            Self::InvalidPolicy | Self::Unavailable => ErrorKind::Config,
+            Self::InvalidArguments | Self::Execution | Self::Cleanup => ErrorKind::ToolFailed,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -172,19 +172,8 @@ impl Record {
         if let Some((owner, deadline)) = self.owner.clone()
             && deadline <= Instant::now()
         {
-            self.set_status(
-                &owner,
-                HostTurnStatus::Interrupted {
-                    error_type: "interrupted".into(),
-                },
-            );
-            self.finish(
-                &owner,
-                Some(TurnStop {
-                    error_type: "interrupted".into(),
-                    ..TurnStop::default()
-                }),
-            );
+            self.set_status(&owner, HostTurnStatus::Interrupted { kind: None });
+            self.finish(&owner, Some(TurnStop::default()));
         }
     }
 
@@ -217,7 +206,7 @@ impl ExternalStore {
         session.validate(owner)?;
         session.pending.extend_from_slice(messages);
         if let Some(outcome) = outcome {
-            session.set_status(owner, HostTurnStatus::Completed(outcome.clone()));
+            session.set_status(owner, HostTurnStatus::Completed(Box::new(outcome.clone())));
         }
         session.finish(owner, None);
         session.loaded.projection = projection;
@@ -488,18 +477,13 @@ impl StoreBackend for ExternalStore {
         let mut sessions = self.sessions.lock().expect("sessions");
         let session = sessions.get_mut(owner.session_id()).expect("session");
         session.validate(owner)?;
-        let error_type = format!("{:?}", error.error_type());
-        session.set_status(
-            owner,
-            HostTurnStatus::Failed {
-                error_type: error_type.clone(),
-            },
-        );
+        let kind = error.kind();
+        session.set_status(owner, HostTurnStatus::Failed { kind });
         session.finish(
             owner,
             Some(TurnStop {
-                error_type,
                 failed: true,
+                kind: Some(kind),
                 ..TurnStop::default()
             }),
         );
@@ -515,16 +499,12 @@ impl StoreBackend for ExternalStore {
                 .as_ref()
                 .is_some_and(|(active, _)| active == owner)
         {
-            session.set_status(
-                owner,
-                HostTurnStatus::Interrupted {
-                    error_type: owner.interruption_error_type().into(),
-                },
-            );
+            let kind = owner.interruption;
+            session.set_status(owner, HostTurnStatus::Interrupted { kind });
             session.finish(
                 owner,
                 Some(TurnStop {
-                    error_type: owner.interruption_error_type().into(),
+                    kind,
                     ..TurnStop::default()
                 }),
             );

@@ -12,6 +12,7 @@ use crate::context::{self, HistoryLimit, HistoryProjection, HistoryTurn, TurnSto
 use crate::model::{ModelMessage, ModelMetadata};
 use crate::recovery::{HostRequest, HostTurnRecord, HostTurnStatus};
 use crate::reservation::TURN_LEASE_SECONDS;
+use crate::session::INTERRUPTED;
 use crate::store::{
     Admission, AdmissionState, CompactionBackoff, CompactionSource, LoadedSession, ModelSwitch,
     NewSession, Reservation, ReservedTurn, StoreBackend, StoreIdentity, StoredTurn,
@@ -20,7 +21,7 @@ use crate::store::{
 use crate::transcript::{TurnRange, TurnStatus};
 use crate::usage::TurnUsage;
 use crate::write_journal::content_hash;
-use crate::{SessionError, TurnError, TurnOutcome};
+use crate::{ErrorKind, SessionError, TurnError, TurnOutcome};
 
 /// In-memory session history and write journals, with no restart durability.
 ///
@@ -525,7 +526,7 @@ impl StoreBackend for MemoryStore {
         let session = state.owned_session(owner)?;
         let turn = session.live_turn(owner)?;
         turn.status = Status::Failed;
-        turn.error_type = Some(format!("{:?}", error.error_type()));
+        turn.error_type = Some(error.kind().stored_name());
         turn.finished_at = Some(SystemTime::now());
 
         Ok(())
@@ -540,7 +541,7 @@ impl StoreBackend for MemoryStore {
             && turn.status == Status::Running
         {
             turn.status = Status::Interrupted;
-            turn.error_type = Some(owner.interruption_error_type().to_string());
+            turn.error_type = Some(owner.interruption_error_type());
             turn.finished_at = Some(SystemTime::now());
         }
 
@@ -670,13 +671,9 @@ impl Record {
         let request = turn.request.clone()?;
         let status = match turn.status {
             Status::Running => HostTurnStatus::InProgress,
-            Status::Completed => HostTurnStatus::Completed(turn.outcome.clone()?),
-            Status::Failed => HostTurnStatus::Failed {
-                error_type: turn.error_type.clone().unwrap_or_default(),
-            },
-            Status::Interrupted => HostTurnStatus::Interrupted {
-                error_type: turn.error_type.clone().unwrap_or_default(),
-            },
+            Status::Completed => HostTurnStatus::Completed(Box::new(turn.outcome.clone()?)),
+            Status::Failed => HostTurnStatus::failed(turn.error_type.as_deref()),
+            Status::Interrupted => HostTurnStatus::interrupted(turn.error_type.as_deref()),
         };
         let turn_position = turn.owner.turn_position();
 
@@ -776,7 +773,7 @@ impl Record {
             && turn.deadline <= Instant::now()
         {
             turn.status = Status::Interrupted;
-            turn.error_type = Some("interrupted".to_string());
+            turn.error_type = Some(INTERRUPTED.to_string());
             turn.finished_at = Some(SystemTime::now());
         }
     }
@@ -857,8 +854,11 @@ impl Record {
         let position = turn.owner.turn_position();
 
         Some(TurnStop {
-            error_type: turn.error_type.clone().unwrap_or_default(),
             failed: turn.status == Status::Failed,
+            kind: turn
+                .error_type
+                .as_deref()
+                .and_then(ErrorKind::from_stored_name),
             unfinished_commands: self
                 .commands
                 .iter()

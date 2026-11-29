@@ -133,7 +133,7 @@ pub(super) async fn active_turn_owner(
 
     TurnOwner {
         database: database.identity.clone(),
-        interruption_error_type: "interrupted",
+        interruption: None,
         session_id: session_id.to_string(),
         token,
         turn_position,

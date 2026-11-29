@@ -95,9 +95,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ag_harness::bash::{
-    BashConfig, BashExecutor, BashProcess, CommandCleanupScope, CommandOutcome, CommandTermination,
-    Enforcement, ExecutionAccess, ExecutionCommand, ExecutionError, ExecutionPolicy, MainExit,
-    OutputStream, ProcessEvent, UnsandboxedExecutor,
+    BashConfig, BashError, BashExecutor, BashProcess, CommandCleanupScope, CommandOutcome,
+    CommandTermination, Enforcement, ExecutionAccess, ExecutionCommand, ExecutionError,
+    ExecutionPolicy, MainExit, OutputStream, ProcessEvent, UnsandboxedExecutor,
 };
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 use ag_harness::catalog::CatalogError;
@@ -2408,6 +2408,41 @@ async fn session_and_turn_failures_classify_through_the_crate_root() -> Result<(
     ));
 
     Ok(())
+}
+
+#[test]
+fn detailed_errors_report_their_kind_and_convert_through_the_crate_root() {
+    // Arrange
+    let turn = TurnError::Model(ModelError::provider(
+        422,
+        None,
+        io::Error::other("unsupported parameter"),
+    ));
+    let definition =
+        ToolDefinition::new("clock", "Read the clock.", json!({"type": "object"})).expect("tool");
+    let duplicate_tool = ToolSet::builder()
+        .handler(Arc::new(Clock(definition.clone())))
+        .handler(Arc::new(Clock(definition)))
+        .build();
+
+    // Act
+    let session = SessionError::from(turn);
+    let duplicate_tool = duplicate_tool.map(|_| ()).map_err(HarnessError::from);
+    let blank_metadata = ModelMetadata::new(" ", "model").map_err(HarnessError::from);
+
+    // Assert
+    assert_eq!(session.kind(), ErrorKind::InvalidRequest);
+    assert!(!session.kind().is_retryable());
+    assert_eq!(RunError::from(session).kind(), ErrorKind::InvalidRequest);
+    assert_eq!(BashError::Unavailable.kind(), ErrorKind::Config);
+    assert_eq!(
+        duplicate_tool.map_err(|error| error.kind()),
+        Err(ErrorKind::Config)
+    );
+    assert_eq!(
+        blank_metadata.map(|_| ()).map_err(|error| error.kind()),
+        Err(ErrorKind::Config)
+    );
 }
 
 /// Compiles only while open provider specifications stay cloneable and

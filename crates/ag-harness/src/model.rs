@@ -36,11 +36,6 @@ pub use crate::context::{
     ContextBudget, ContextBudgetError, ContextEstimator, ContextPolicy, ContextSummaryPolicy,
     HeuristicContextEstimator,
 };
-#[cfg(any(
-    feature = "providers-anthropic",
-    feature = "providers-compat",
-    feature = "providers-openai"
-))]
 use crate::error::ErrorKind;
 #[cfg(any(
     feature = "providers-anthropic",
@@ -1697,6 +1692,37 @@ impl ModelError {
         }
     }
 
+    /// Returns the failure's classification.
+    ///
+    /// An unsuccessful provider response reads as
+    /// [`ErrorKind::QuotaExceeded`] when the provider reported a spent
+    /// quota, otherwise by its HTTP status: `401` and `403` as
+    /// [`ErrorKind::Auth`], `400`, `404`, `409`, `413`, and `422` as
+    /// [`ErrorKind::InvalidRequest`], `408` as [`ErrorKind::Transport`],
+    /// `429` as [`ErrorKind::RateLimited`], `500`, `502`, `503`, `504`, and
+    /// `529` as [`ErrorKind::Overloaded`], and any other as
+    /// [`ErrorKind::Other`]. Unusable output reads as
+    /// [`ErrorKind::InvalidOutput`], an unsupported output mode or input as
+    /// [`ErrorKind::Config`], and a failure without a finer classification,
+    /// including one reported through [`Self::request`], as
+    /// [`ErrorKind::Other`].
+    pub fn kind(&self) -> ErrorKind {
+        match self.error_type() {
+            ModelErrorType::Provider => self.provider_kind(),
+            ModelErrorType::ContextOverflow => ErrorKind::ContextOverflow,
+            ModelErrorType::Transport => ErrorKind::Transport,
+            ModelErrorType::InvalidProviderResponse
+            | ModelErrorType::InvalidResponse
+            | ModelErrorType::ResponseTooLarge
+            | ModelErrorType::InvalidOutput
+            | ModelErrorType::InvalidToolCall => ErrorKind::InvalidOutput,
+            ModelErrorType::UnsupportedOutput | ModelErrorType::UnsupportedInput => {
+                ErrorKind::Config
+            }
+            ModelErrorType::Request => ErrorKind::Other,
+        }
+    }
+
     /// Returns the provider HTTP status associated with this failure, when
     /// available.
     pub fn http_status(&self) -> Option<u16> {
@@ -1727,6 +1753,23 @@ impl ModelError {
             source,
             status,
         }))
+    }
+
+    /// Classifies an unsuccessful provider response by its quota signal and
+    /// HTTP status.
+    fn provider_kind(&self) -> ErrorKind {
+        if self.is_quota_exceeded() {
+            return ErrorKind::QuotaExceeded;
+        }
+
+        match self.http_status() {
+            Some(401 | 403) => ErrorKind::Auth,
+            Some(400 | 404 | 409 | 413 | 422) => ErrorKind::InvalidRequest,
+            Some(408) => ErrorKind::Transport,
+            Some(429) => ErrorKind::RateLimited,
+            Some(500 | 502 | 503 | 504 | 529) => ErrorKind::Overloaded,
+            _ => ErrorKind::Other,
+        }
     }
 
     fn provider_status(&self) -> Option<&ProviderStatus> {

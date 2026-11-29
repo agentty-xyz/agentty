@@ -16,9 +16,7 @@ use thiserror::Error;
 
 use crate::bash::{BashConfig, CommandRecord};
 use crate::budget::BudgetLedger;
-use crate::cancellation::{
-    ControlledTurn, SettlementError, SettlementPhase, TurnControl, TurnRecord,
-};
+use crate::cancellation::{ControlledTurn, SettlementError, TurnControl, TurnRecord};
 use crate::catalog::Pricing;
 use crate::comparison::ComparisonBase;
 use crate::error::{ErrorKind, RunError};
@@ -497,14 +495,9 @@ impl Unsettled {
 
     /// Classifies `error` by its settlement phase.
     fn new(control: TurnControl, error: SettlementError) -> Self {
-        let kind = match error.phase() {
-            SettlementPhase::Persistence => ErrorKind::Store,
-            SettlementPhase::Writes | SettlementPhase::Commands => ErrorKind::ToolFailed,
-        };
-
         Self {
             control,
-            error: RunError::with_kind(kind, error),
+            error: error.into(),
         }
     }
 }

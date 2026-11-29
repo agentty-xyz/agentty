@@ -12,6 +12,7 @@ use super::{
     AGENT_TOOL_CALLS_UNIT, DURATION_BOUNDARIES_SECONDS, DURATION_UNIT, LifecycleMetrics,
     TOOL_DURATION_DESCRIPTION, TOOL_DURATION_METRIC,
 };
+use crate::error::ErrorKind;
 use crate::lifecycle::{
     ContextSummaryErrorType, ContextSummaryTrigger, LifecycleEmitter, ModelResponseType,
     ToolErrorType, ToolUnavailableReason, TurnErrorType,
@@ -89,7 +90,7 @@ fn record_lifecycle_fixtures(lifecycle: &LifecycleEmitter) {
         )
         .expect("observer should request a denied tool")
         .denied(ToolUnavailableReason::Denied);
-    denied_turn.failed(TurnErrorType::RepeatedToolCalls);
+    denied_turn.failed(TurnErrorType::RepeatedToolCalls, ErrorKind::Repetition);
 
     let failed_turn = lifecycle
         .start_turn()
@@ -104,7 +105,7 @@ fn record_lifecycle_fixtures(lifecycle: &LifecycleEmitter) {
         .expect("observer should request a tool");
     failed_tool.started();
     failed_tool.failed(ToolErrorType::Execution);
-    failed_turn.failed(TurnErrorType::Tool);
+    failed_turn.failed(TurnErrorType::Tool, ErrorKind::ToolFailed);
 
     let cancelled_turn = lifecycle
         .start_turn()
@@ -140,7 +141,7 @@ fn record_lifecycle_fixtures(lifecycle: &LifecycleEmitter) {
         .failed(ToolErrorType::Execution);
     // A repetition nudge records no metric of its own.
     lifecycle.repeated_tool_calls("read", 3, false, Some(budget_turn_id));
-    budget_turn.failed(TurnErrorType::ContextBudget);
+    budget_turn.failed(TurnErrorType::ContextBudget, ErrorKind::ContextOverflow);
 }
 
 fn assert_request_duration(metrics: &[&Metric]) {

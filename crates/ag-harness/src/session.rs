@@ -17,7 +17,12 @@ use crate::context::{HistoryProjection, HistoryTurn};
 use crate::recovery::ExecutionIdentity;
 use crate::request_option::OutputMode;
 use crate::turn_options_snapshot::StoredTurnOptionsError;
-use crate::{OutputSchemaError, TurnError};
+use crate::{ErrorKind, OutputSchemaError, TurnError};
+
+/// Error type a store records for a turn interrupted without a
+/// classification, such as one whose lease expired; no [`ErrorKind`] uses
+/// this name.
+pub(crate) const INTERRUPTED: &str = "interrupted";
 
 /// Configuration stored when creating a persistent chat session.
 #[derive(Clone, Debug)]
@@ -291,6 +296,48 @@ pub enum SessionError {
     },
 }
 
+impl SessionError {
+    /// Returns the failure's classification: the [`TurnError::kind`] of a
+    /// failed turn, [`ErrorKind::Busy`] for a session or store that is
+    /// temporarily occupied, [`ErrorKind::Store`] for persistence failures,
+    /// and the conflict, lookup, or configuration kind otherwise.
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Self::Turn(turn) => turn.kind(),
+            #[cfg(feature = "sqlite")]
+            Self::Store { source, .. }
+                if source
+                    .downcast_ref::<sqlx::Error>()
+                    .is_some_and(crate::error::is_store_contention) =>
+            {
+                ErrorKind::Busy
+            }
+            Self::Busy { .. } | Self::HostTurnInProgress(_) => ErrorKind::Busy,
+            Self::StaleModel { .. }
+            | Self::CheckpointStale { .. }
+            | Self::HostTurnConflict
+            | Self::HostTurnStopped(_)
+            | Self::AlreadyExists { .. }
+            | Self::OwnershipLost { .. } => ErrorKind::Conflict,
+            Self::NotFound { .. } | Self::TurnNotFound { .. } => ErrorKind::NotFound,
+            Self::ImageInputExceedsHistory { .. } => ErrorKind::ContextOverflow,
+            Self::TurnPersistence { .. }
+            | Self::Checkpoint(_)
+            | Self::Store { .. }
+            | Self::Io(_)
+            | Self::InvalidData { .. }
+            | Self::Schema(_) => ErrorKind::Store,
+            Self::UnsupportedModelHistory { .. }
+            | Self::Registry(_)
+            | Self::ModelSelection(_)
+            | Self::RegistrationMismatch { .. }
+            | Self::ExecutionIdentityRequired
+            | Self::ModelMismatch { .. }
+            | Self::StorageRequired => ErrorKind::Config,
+        }
+    }
+}
+
 /// Why [`crate::Session::compact_with`] could not select its model,
 /// reported inside [`SessionError::ModelSelection`].
 #[derive(Debug, Error)]
@@ -382,7 +429,9 @@ impl LoadedSession {
 #[derive(Clone, Debug)]
 pub(crate) struct TurnOwner {
     pub(crate) database: StoreIdentity,
-    pub(crate) interruption_error_type: &'static str,
+    /// Classification recorded if the reservation is interrupted, or `None`
+    /// to record only the `interrupted` marker.
+    pub(crate) interruption: Option<ErrorKind>,
     pub(crate) session_id: String,
     pub(crate) token: Vec<u8>,
     pub(crate) turn_position: i64,
@@ -402,7 +451,7 @@ impl TurnOwner {
             session_id,
             turn_position,
             token,
-            interruption_error_type: "interrupted",
+            interruption: None,
         }
     }
 
@@ -426,9 +475,11 @@ impl TurnOwner {
         &self.token
     }
 
-    /// Content-free diagnostic for an interrupted reservation.
-    pub(crate) fn interruption_error_type(&self) -> &'static str {
-        self.interruption_error_type
+    /// Content-free diagnostic recorded for an interrupted reservation: the
+    /// stored name of its classification, or `interrupted` without one.
+    pub(crate) fn interruption_error_type(&self) -> String {
+        self.interruption
+            .map_or_else(|| INTERRUPTED.to_string(), ErrorKind::stored_name)
     }
 
     pub(crate) fn lost(&self) -> SessionError {

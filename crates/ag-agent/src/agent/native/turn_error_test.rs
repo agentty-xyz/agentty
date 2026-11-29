@@ -14,6 +14,8 @@ fn provider_failures_note_retryability_and_the_requested_wait() {
     // Arrange
     let cases = [
         (401, Some(Duration::from_secs(5)), None),
+        (400, Some(Duration::from_secs(5)), None),
+        (422, None, None),
         (503, None, Some("(overloaded); retrying later may succeed.")),
         (
             429,

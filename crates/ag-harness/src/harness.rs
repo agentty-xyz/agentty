@@ -875,11 +875,14 @@ impl Session {
             match &result {
                 Ok(_) => turn.completed(),
                 Err(
-                    SessionError::Turn(error) | SessionError::TurnPersistence { turn: error, .. },
+                    error @ (SessionError::Turn(turn_error)
+                    | SessionError::TurnPersistence {
+                        turn: turn_error, ..
+                    }),
                 ) => {
-                    turn.failed(error.error_type());
+                    turn.failed(turn_error.error_type(), error.kind());
                 }
-                Err(_) => turn.failed(TurnErrorType::Session),
+                Err(error) => turn.failed(TurnErrorType::Session, error.kind()),
             }
         }
 
@@ -2300,7 +2303,7 @@ impl Harness {
             Err(EngineFailure { error, report, .. }) => {
                 if let Some(mut turn) = turn {
                     turn.set_failure_report(report);
-                    turn.failed(error.error_type());
+                    turn.failed(error.error_type(), error.kind());
                 }
 
                 Err(error)

@@ -18,6 +18,7 @@ use crate::bash::{BashConfig, BashError, CommandExit};
 pub use crate::cancellation::{ControlledTurn, SettlementError, SettlementPhase, TurnControl};
 use crate::catalog::ModelId;
 use crate::comparison::ComparisonBase;
+use crate::error::ErrorKind;
 pub use crate::harness::{OneShotTurn, SessionTurn};
 use crate::lifecycle::{ModelResponseType, ToolUnavailableReason, TurnErrorType};
 use crate::limit::{LimitKind, RunLimits};
@@ -1293,7 +1294,43 @@ pub enum TurnError {
 }
 
 impl TurnError {
-    /// Returns the stable lifecycle classification for this failure.
+    /// Returns the failure's classification, which sessions store and
+    /// transcripts and recovery records report.
+    ///
+    /// A failed model request reads as its [`ModelError::kind`], a failing
+    /// tool as [`ErrorKind::ToolFailed`] or, for a `bash` policy the host
+    /// cannot satisfy, as [`ErrorKind::Config`], and a failure to persist
+    /// the turn's commands, messages, or usage as [`ErrorKind::Store`].
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Self::Model(error) => error.kind(),
+            Self::Bash(error) => error.kind(),
+            Self::Cancelled => ErrorKind::Cancelled,
+            Self::RepositoryRequired | Self::ComparisonRepositoryMismatch => ErrorKind::Config,
+            Self::CommandFailed { .. }
+            | Self::Read(_)
+            | Self::Write(_)
+            | Self::ToolFailed { .. } => ErrorKind::ToolFailed,
+            Self::CommandJournal { .. }
+            | Self::MessageJournal { .. }
+            | Self::UsageJournal { .. } => ErrorKind::Store,
+            Self::ContextBudgetExceeded { .. } => ErrorKind::ContextOverflow,
+            Self::RepeatedToolCalls { .. } => ErrorKind::Repetition,
+            Self::ApprovalTimeout { .. } => ErrorKind::ApprovalTimeout,
+            Self::SandboxUnavailable(_) => ErrorKind::SandboxUnavailable,
+            Self::LimitReached { limit } | Self::BudgetRefused { limit } => {
+                ErrorKind::BudgetExhausted(*limit)
+            }
+        }
+    }
+
+    /// Returns the stable telemetry label for this failure.
+    ///
+    /// The label groups failures by where they arose and agrees with
+    /// [`Self::kind`], only coarser: every `bash` failure, including a policy
+    /// [`Self::kind`] reports as [`ErrorKind::Config`], is labeled
+    /// [`TurnErrorType::Tool`] because the tool failed to run, and every
+    /// persistence failure is labeled [`TurnErrorType::Session`].
     pub fn error_type(&self) -> TurnErrorType {
         match self {
             Self::Cancelled => TurnErrorType::Cancelled,
@@ -1301,7 +1338,6 @@ impl TurnError {
             Self::Read(_)
             | Self::Write(_)
             | Self::Bash(_)
-            | Self::CommandJournal { .. }
             | Self::CommandFailed { .. }
             | Self::ToolFailed { .. } => TurnErrorType::Tool,
             Self::SandboxUnavailable(_) => TurnErrorType::SandboxUnavailable,
@@ -1312,7 +1348,9 @@ impl TurnError {
             Self::RepeatedToolCalls { .. } => TurnErrorType::RepeatedToolCalls,
             Self::LimitReached { limit } => TurnErrorType::RunLimit(*limit),
             Self::BudgetRefused { limit } => TurnErrorType::BudgetLedger(*limit),
-            Self::MessageJournal { .. } | Self::UsageJournal { .. } => TurnErrorType::Session,
+            Self::CommandJournal { .. }
+            | Self::MessageJournal { .. }
+            | Self::UsageJournal { .. } => TurnErrorType::Session,
         }
     }
 

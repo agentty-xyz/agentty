@@ -51,6 +51,8 @@ pub ag_harness::bash::BashError::Execution
 pub ag_harness::bash::BashError::InvalidArguments
 pub ag_harness::bash::BashError::InvalidPolicy
 pub ag_harness::bash::BashError::Unavailable
+impl ag_harness::bash::BashError
+pub fn ag_harness::bash::BashError::kind(self) -> ag_harness::ErrorKind
 impl core::clone::Clone for ag_harness::bash::BashError
 pub fn ag_harness::bash::BashError::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::bash::BashError
@@ -471,6 +473,8 @@ pub ag_harness::catalog::CatalogError::UnassignedRole
 pub ag_harness::catalog::CatalogError::UnassignedRole::role: ag_harness::Role
 pub ag_harness::catalog::CatalogError::UnknownModel
 pub ag_harness::catalog::CatalogError::UnknownModel::id: ag_harness::catalog::ModelId
+impl core::convert::From<ag_harness::catalog::CatalogError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::catalog::CatalogError) -> Self
 impl core::error::Error for ag_harness::catalog::CatalogError
 pub fn ag_harness::catalog::CatalogError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for ag_harness::catalog::CatalogError
@@ -1232,6 +1236,7 @@ pub ag_harness::lifecycle::LifecycleEventKind::TurnCompleted::turn_id: ag_harnes
 #[non_exhaustive] pub ag_harness::lifecycle::LifecycleEventKind::TurnFailed
 pub ag_harness::lifecycle::LifecycleEventKind::TurnFailed::duration: core::time::Duration
 pub ag_harness::lifecycle::LifecycleEventKind::TurnFailed::error_type: ag_harness::lifecycle::TurnErrorType
+pub ag_harness::lifecycle::LifecycleEventKind::TurnFailed::kind: ag_harness::ErrorKind
 pub ag_harness::lifecycle::LifecycleEventKind::TurnFailed::report: core::option::Option<alloc::boxed::Box<ag_harness::turn::TurnReport>>
 pub ag_harness::lifecycle::LifecycleEventKind::TurnFailed::turn_id: ag_harness::lifecycle::LifecycleId
 #[non_exhaustive] pub ag_harness::lifecycle::LifecycleEventKind::TurnStarted
@@ -1464,6 +1469,7 @@ pub fn ag_harness::model::ModelError::error_type(&self) -> ag_harness::model::Mo
 pub fn ag_harness::model::ModelError::http_status(&self) -> core::option::Option<u16>
 pub fn ag_harness::model::ModelError::is_context_overflow(&self) -> bool
 pub fn ag_harness::model::ModelError::is_quota_exceeded(&self) -> bool
+pub fn ag_harness::model::ModelError::kind(&self) -> ag_harness::ErrorKind
 pub fn ag_harness::model::ModelError::provider(u16, core::option::Option<core::time::Duration>, impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::quota_exceeded(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::request(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
@@ -1534,6 +1540,8 @@ pub fn ag_harness::model::ModelMetadataError::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::model::ModelMetadataError
 impl core::cmp::PartialEq for ag_harness::model::ModelMetadataError
 pub fn ag_harness::model::ModelMetadataError::eq(&self, &Self) -> bool
+impl core::convert::From<ag_harness::model::ModelMetadataError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::model::ModelMetadataError) -> Self
 impl core::convert::From<ag_harness::model::ModelMetadataError> for ag_harness::provider::ModelConfigurationError
 pub fn ag_harness::provider::ModelConfigurationError::from(ag_harness::model::ModelMetadataError) -> Self
 impl core::convert::From<ag_harness::model::ModelMetadataError> for ag_harness::provider::ProviderSpecError
@@ -1854,6 +1862,8 @@ pub ag_harness::provider::ChatGptSignInError::Callback(core::io::error::Error)
 pub ag_harness::provider::ChatGptSignInError::TimedOut
 impl core::convert::From<ag_harness::provider::AuthFileUnavailable> for ag_harness::provider::ChatGptSignInError
 pub fn ag_harness::provider::ChatGptSignInError::from(ag_harness::provider::AuthFileUnavailable) -> Self
+impl core::convert::From<ag_harness::provider::ChatGptSignInError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::provider::ChatGptSignInError) -> Self
 impl core::convert::From<ag_router::chatgpt::error::ChatGptAuthError> for ag_harness::provider::ChatGptSignInError
 pub fn ag_harness::provider::ChatGptSignInError::from(ag_router::chatgpt::error::ChatGptAuthError) -> Self
 impl core::error::Error for ag_harness::provider::ChatGptSignInError
@@ -2006,6 +2016,8 @@ pub ag_harness::provider::ProviderSpecError::Metadata(ag_harness::model::ModelMe
 pub ag_harness::provider::ProviderSpecError::MissingModel
 impl core::convert::From<ag_harness::model::ModelMetadataError> for ag_harness::provider::ProviderSpecError
 pub fn ag_harness::provider::ProviderSpecError::from(ag_harness::model::ModelMetadataError) -> Self
+impl core::convert::From<ag_harness::provider::ProviderSpecError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::provider::ProviderSpecError) -> Self
 impl core::error::Error for ag_harness::provider::ProviderSpecError
 pub fn ag_harness::provider::ProviderSpecError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for ag_harness::provider::ProviderSpecError
@@ -2264,12 +2276,12 @@ pub fn ag_harness::provider::chatgpt_auth_file_in(impl core::ops::function::FnMu
 pub fn ag_harness::provider::chatgpt_is_signed_in(&std::path::Path) -> bool
 pub mod ag_harness::recovery
 #[non_exhaustive] pub enum ag_harness::recovery::HostTurnStatus
-pub ag_harness::recovery::HostTurnStatus::Completed(ag_harness::turn::TurnOutcome)
+pub ag_harness::recovery::HostTurnStatus::Completed(alloc::boxed::Box<ag_harness::turn::TurnOutcome>)
 pub ag_harness::recovery::HostTurnStatus::Failed
-pub ag_harness::recovery::HostTurnStatus::Failed::error_type: alloc::string::String
+pub ag_harness::recovery::HostTurnStatus::Failed::kind: ag_harness::ErrorKind
 pub ag_harness::recovery::HostTurnStatus::InProgress
 pub ag_harness::recovery::HostTurnStatus::Interrupted
-pub ag_harness::recovery::HostTurnStatus::Interrupted::error_type: alloc::string::String
+pub ag_harness::recovery::HostTurnStatus::Interrupted::kind: core::option::Option<ag_harness::ErrorKind>
 impl core::clone::Clone for ag_harness::recovery::HostTurnStatus
 pub fn ag_harness::recovery::HostTurnStatus::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::recovery::HostTurnStatus
@@ -2680,6 +2692,8 @@ pub fn ag_harness::tool::ToolSetError::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::tool::ToolSetError
 impl core::cmp::PartialEq for ag_harness::tool::ToolSetError
 pub fn ag_harness::tool::ToolSetError::eq(&self, &Self) -> bool
+impl core::convert::From<ag_harness::tool::ToolSetError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::tool::ToolSetError) -> Self
 impl core::error::Error for ag_harness::tool::ToolSetError
 impl core::fmt::Debug for ag_harness::tool::ToolSetError
 pub fn ag_harness::tool::ToolSetError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -3233,6 +3247,7 @@ pub ag_harness::turn::TurnError::UsageJournal::source: alloc::boxed::Box<ag_harn
 pub ag_harness::turn::TurnError::Write(ag_harness::tool::WriteError)
 impl ag_harness::turn::TurnError
 pub fn ag_harness::turn::TurnError::error_type(&self) -> ag_harness::lifecycle::TurnErrorType
+pub fn ag_harness::turn::TurnError::kind(&self) -> ag_harness::ErrorKind
 impl core::convert::From<ag_harness::bash::BashError> for ag_harness::turn::TurnError
 pub fn ag_harness::turn::TurnError::from(ag_harness::bash::BashError) -> Self
 impl core::convert::From<ag_harness::model::ModelError> for ag_harness::turn::TurnError
@@ -3357,6 +3372,8 @@ impl ag_harness::turn::SettlementError
 pub fn ag_harness::turn::SettlementError::phase(&self) -> ag_harness::turn::SettlementPhase
 impl core::clone::Clone for ag_harness::turn::SettlementError
 pub fn ag_harness::turn::SettlementError::clone(&self) -> Self
+impl core::convert::From<ag_harness::turn::SettlementError> for ag_harness::RunError
+pub fn ag_harness::RunError::from(ag_harness::turn::SettlementError) -> Self
 impl core::error::Error for ag_harness::turn::SettlementError
 impl core::fmt::Debug for ag_harness::turn::SettlementError
 pub fn ag_harness::turn::SettlementError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -3442,6 +3459,8 @@ pub ag_harness::ComparisonBaseError::InvalidRevision
 pub ag_harness::ComparisonBaseError::NotCommit
 pub ag_harness::ComparisonBaseError::Rejected
 pub ag_harness::ComparisonBaseError::Rejected::detail: alloc::string::String
+impl core::convert::From<ag_harness::ComparisonBaseError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::ComparisonBaseError) -> Self
 impl core::convert::From<core::io::error::Error> for ag_harness::ComparisonBaseError
 pub fn ag_harness::ComparisonBaseError::from(core::io::error::Error) -> Self
 impl core::error::Error for ag_harness::ComparisonBaseError
@@ -3474,6 +3493,7 @@ pub ag_harness::ErrorKind::Config
 pub ag_harness::ErrorKind::Conflict
 pub ag_harness::ErrorKind::ContextOverflow
 pub ag_harness::ErrorKind::InvalidOutput
+pub ag_harness::ErrorKind::InvalidRequest
 pub ag_harness::ErrorKind::NotFound
 pub ag_harness::ErrorKind::Other
 pub ag_harness::ErrorKind::Overloaded
@@ -3624,6 +3644,7 @@ pub fn ag_harness::model::ModelError::error_type(&self) -> ag_harness::model::Mo
 pub fn ag_harness::model::ModelError::http_status(&self) -> core::option::Option<u16>
 pub fn ag_harness::model::ModelError::is_context_overflow(&self) -> bool
 pub fn ag_harness::model::ModelError::is_quota_exceeded(&self) -> bool
+pub fn ag_harness::model::ModelError::kind(&self) -> ag_harness::ErrorKind
 pub fn ag_harness::model::ModelError::provider(u16, core::option::Option<core::time::Duration>, impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::quota_exceeded(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::request(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
@@ -3832,6 +3853,8 @@ pub ag_harness::SessionError::TurnPersistence::persistence: alloc::boxed::Box<ag
 pub ag_harness::SessionError::TurnPersistence::turn: ag_harness::turn::TurnError
 pub ag_harness::SessionError::UnsupportedModelHistory
 pub ag_harness::SessionError::UnsupportedModelHistory::reason: &'static str
+impl ag_harness::SessionError
+pub fn ag_harness::SessionError::kind(&self) -> ag_harness::ErrorKind
 impl core::convert::From<ag_harness::SessionError> for ag_harness::HarnessError
 pub fn ag_harness::HarnessError::from(ag_harness::SessionError) -> Self
 impl core::convert::From<ag_harness::SessionError> for ag_harness::RunError
@@ -3888,6 +3911,7 @@ pub ag_harness::TurnError::UsageJournal::source: alloc::boxed::Box<ag_harness::S
 pub ag_harness::TurnError::Write(ag_harness::tool::WriteError)
 impl ag_harness::turn::TurnError
 pub fn ag_harness::turn::TurnError::error_type(&self) -> ag_harness::lifecycle::TurnErrorType
+pub fn ag_harness::turn::TurnError::kind(&self) -> ag_harness::ErrorKind
 impl core::convert::From<ag_harness::bash::BashError> for ag_harness::turn::TurnError
 pub fn ag_harness::turn::TurnError::from(ag_harness::bash::BashError) -> Self
 impl core::convert::From<ag_harness::model::ModelError> for ag_harness::turn::TurnError
@@ -4159,6 +4183,8 @@ pub fn ag_harness::HarnessError::into_inner(self) -> alloc::boxed::Box<(dyn core
 pub fn ag_harness::HarnessError::is_retryable(&self) -> bool
 pub fn ag_harness::HarnessError::kind(&self) -> ag_harness::ErrorKind
 pub fn ag_harness::HarnessError::retry_after(&self) -> core::option::Option<core::time::Duration>
+impl core::convert::From<ag_harness::ComparisonBaseError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::ComparisonBaseError) -> Self
 impl core::convert::From<ag_harness::HarnessBuildError> for ag_harness::HarnessError
 pub fn ag_harness::HarnessError::from(ag_harness::HarnessBuildError) -> Self
 impl core::convert::From<ag_harness::RepositoryError> for ag_harness::HarnessError
@@ -4167,8 +4193,18 @@ impl core::convert::From<ag_harness::SessionError> for ag_harness::HarnessError
 pub fn ag_harness::HarnessError::from(ag_harness::SessionError) -> Self
 impl core::convert::From<ag_harness::TurnInputError> for ag_harness::HarnessError
 pub fn ag_harness::HarnessError::from(ag_harness::TurnInputError) -> Self
+impl core::convert::From<ag_harness::catalog::CatalogError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::catalog::CatalogError) -> Self
+impl core::convert::From<ag_harness::model::ModelMetadataError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::model::ModelMetadataError) -> Self
 impl core::convert::From<ag_harness::model::ModelRegistryError> for ag_harness::HarnessError
 pub fn ag_harness::HarnessError::from(ag_harness::model::ModelRegistryError) -> Self
+impl core::convert::From<ag_harness::provider::ChatGptSignInError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::provider::ChatGptSignInError) -> Self
+impl core::convert::From<ag_harness::provider::ProviderSpecError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::provider::ProviderSpecError) -> Self
+impl core::convert::From<ag_harness::tool::ToolSetError> for ag_harness::HarnessError
+pub fn ag_harness::HarnessError::from(ag_harness::tool::ToolSetError) -> Self
 impl core::convert::From<ag_router::schema::OutputSchemaError> for ag_harness::HarnessError
 pub fn ag_harness::HarnessError::from(ag_router::schema::OutputSchemaError) -> Self
 impl core::error::Error for ag_harness::HarnessError
@@ -4279,6 +4315,8 @@ impl core::convert::From<ag_harness::SessionError> for ag_harness::RunError
 pub fn ag_harness::RunError::from(ag_harness::SessionError) -> Self
 impl core::convert::From<ag_harness::model::ModelError> for ag_harness::RunError
 pub fn ag_harness::RunError::from(ag_harness::model::ModelError) -> Self
+impl core::convert::From<ag_harness::turn::SettlementError> for ag_harness::RunError
+pub fn ag_harness::RunError::from(ag_harness::turn::SettlementError) -> Self
 impl core::convert::From<ag_harness::turn::TurnError> for ag_harness::RunError
 pub fn ag_harness::RunError::from(ag_harness::turn::TurnError) -> Self
 impl core::error::Error for ag_harness::RunError

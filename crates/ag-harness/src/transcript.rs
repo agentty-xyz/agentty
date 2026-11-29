@@ -18,9 +18,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{ErrorKind, ErrorKindName, ErrorKindWireError};
 use crate::event::{Item, RunEvent, ToolCallItem, ToolCallStatus, TurnIndex};
 use crate::input::InputBlock;
-use crate::lifecycle::TurnErrorType;
 use crate::limit::LimitKind;
-use crate::model::{ModelErrorType, ModelMessage};
+use crate::model::ModelMessage;
 use crate::run::{RunOutput, Usage};
 use crate::store::StoredTurn;
 use crate::tool::ToolCall;
@@ -217,16 +216,10 @@ impl TurnRecord {
         record
     }
 
-    /// Returns the kind of the classification a store recorded, or `None`
-    /// for one naming no failure, such as an expired lease's `interrupted`.
-    ///
-    /// Failed turns record the `Debug` form of their [`TurnErrorType`] and
-    /// turns interrupted mid-tool its telemetry name, so both are accepted.
+    /// Returns the failure a store recorded, or `None` for a record naming
+    /// no kind, such as an expired lease's `interrupted`.
     fn stored_error(stored: &str) -> Option<TurnFailure> {
-        TurnErrorKind::ALL
-            .into_iter()
-            .find(|error| format!("{:?}", error.0) == stored || error.0.as_str() == stored)
-            .map(|error| TurnFailure { kind: error.kind() })
+        ErrorKind::from_stored_name(stored).map(|kind| TurnFailure { kind })
     }
 
     /// Adds one persisted message of the turn.
@@ -316,11 +309,8 @@ impl TurnRecord {
 #[serde(into = "TurnFailureFields", try_from = "TurnFailureFields")]
 #[non_exhaustive]
 pub struct TurnFailure {
-    /// Failure classification; [`ErrorKind::Cancelled`] for a cancelled
-    /// turn. Sessions store a coarser classification than a live run
-    /// reports, so a provider rejection reads as [`ErrorKind::Other`]
-    /// rather than as its finer kind, and every failing tool as
-    /// [`ErrorKind::ToolFailed`].
+    /// Failure classification, as the live run reported it;
+    /// [`ErrorKind::Cancelled`] for a cancelled turn.
     pub kind: ErrorKind,
 }
 
@@ -351,81 +341,6 @@ impl From<&InputBlock> for TranscriptInput {
                 media_type: image.media_type().as_str().to_string(),
             },
             InputBlock::Text(text) => Self::Text { text: text.clone() },
-        }
-    }
-}
-
-/// A stored failure classification and the [`ErrorKind`] it reads as.
-#[derive(Clone, Copy)]
-struct TurnErrorKind(TurnErrorType);
-
-impl TurnErrorKind {
-    /// Every classification a store may record for a stopped turn.
-    const ALL: [Self; 29] = [
-        Self(TurnErrorType::Cancelled),
-        Self(TurnErrorType::Tool),
-        Self(TurnErrorType::ContextBudget),
-        Self(TurnErrorType::RepeatedToolCalls),
-        Self(TurnErrorType::RepositoryRequired),
-        Self(TurnErrorType::ComparisonRepositoryMismatch),
-        Self(TurnErrorType::Session),
-        Self(TurnErrorType::RunLimit(LimitKind::ModelRequests)),
-        Self(TurnErrorType::RunLimit(LimitKind::ToolCalls)),
-        Self(TurnErrorType::RunLimit(LimitKind::Tokens)),
-        Self(TurnErrorType::RunLimit(LimitKind::WallTime)),
-        Self(TurnErrorType::Model(ModelErrorType::Request)),
-        Self(TurnErrorType::Model(ModelErrorType::Transport)),
-        Self(TurnErrorType::Model(ModelErrorType::Provider)),
-        Self(TurnErrorType::Model(ModelErrorType::ContextOverflow)),
-        Self(TurnErrorType::Model(
-            ModelErrorType::InvalidProviderResponse,
-        )),
-        Self(TurnErrorType::Model(ModelErrorType::InvalidResponse)),
-        Self(TurnErrorType::Model(ModelErrorType::UnsupportedOutput)),
-        Self(TurnErrorType::Model(ModelErrorType::UnsupportedInput)),
-        Self(TurnErrorType::Model(ModelErrorType::ResponseTooLarge)),
-        Self(TurnErrorType::Model(ModelErrorType::InvalidOutput)),
-        Self(TurnErrorType::Model(ModelErrorType::InvalidToolCall)),
-        Self(TurnErrorType::BudgetLedger(LimitKind::Cost)),
-        Self(TurnErrorType::BudgetLedger(LimitKind::Tokens)),
-        Self(TurnErrorType::BudgetLedger(LimitKind::ModelRequests)),
-        Self(TurnErrorType::BudgetLedger(LimitKind::ToolCalls)),
-        Self(TurnErrorType::BudgetLedger(LimitKind::WallTime)),
-        Self(TurnErrorType::ApprovalTimeout),
-        Self(TurnErrorType::SandboxUnavailable),
-    ];
-
-    /// Returns the kind a live run reports for this classification, as far
-    /// as the classification tells it.
-    fn kind(self) -> ErrorKind {
-        match self.0 {
-            TurnErrorType::Cancelled => ErrorKind::Cancelled,
-            TurnErrorType::Tool => ErrorKind::ToolFailed,
-            TurnErrorType::ApprovalTimeout => ErrorKind::ApprovalTimeout,
-            TurnErrorType::ContextBudget
-            | TurnErrorType::Model(ModelErrorType::ContextOverflow) => ErrorKind::ContextOverflow,
-            TurnErrorType::RepeatedToolCalls => ErrorKind::Repetition,
-            TurnErrorType::RepositoryRequired
-            | TurnErrorType::ComparisonRepositoryMismatch
-            | TurnErrorType::Model(
-                ModelErrorType::UnsupportedOutput | ModelErrorType::UnsupportedInput,
-            ) => ErrorKind::Config,
-            TurnErrorType::Session => ErrorKind::Store,
-            TurnErrorType::SandboxUnavailable => ErrorKind::SandboxUnavailable,
-            TurnErrorType::RunLimit(limit) | TurnErrorType::BudgetLedger(limit) => {
-                ErrorKind::BudgetExhausted(limit)
-            }
-            TurnErrorType::Model(ModelErrorType::Transport) => ErrorKind::Transport,
-            TurnErrorType::Model(ModelErrorType::Request | ModelErrorType::Provider) => {
-                ErrorKind::Other
-            }
-            TurnErrorType::Model(
-                ModelErrorType::InvalidProviderResponse
-                | ModelErrorType::InvalidResponse
-                | ModelErrorType::ResponseTooLarge
-                | ModelErrorType::InvalidOutput
-                | ModelErrorType::InvalidToolCall,
-            ) => ErrorKind::InvalidOutput,
         }
     }
 }

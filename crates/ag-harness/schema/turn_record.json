@@ -201,6 +201,11 @@
           "const": "transport"
         },
         {
+          "description": "The provider rejected the request itself as malformed, unsupported,\nor too large (HTTP `400`, `404`, `409`, `413`, or `422`); sending the\nsame request again fails the same way.",
+          "type": "string",
+          "const": "invalid_request"
+        },
+        {
           "description": "A model request failed for a reason without a finer classification,\nsuch as another provider rejection or a failure a custom\n[`crate::Model`] reports through [`ModelError::request`].",
           "type": "string",
           "const": "other"

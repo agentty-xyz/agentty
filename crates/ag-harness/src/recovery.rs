@@ -10,7 +10,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::store::{AcquiredTurn, WriteRecord};
-use crate::{SessionError, TurnOutcome};
+use crate::{ErrorKind, SessionError, TurnOutcome};
 
 /// Host assertion identifying all model and injected execution configuration.
 /// Change the revision whenever behavior, endpoints, credentials' scope, or
@@ -134,7 +134,7 @@ impl HostTurnRecord {
 
     pub(crate) fn into_outcome(self) -> Result<TurnOutcome, SessionError> {
         match self.status {
-            HostTurnStatus::Completed(outcome) => Ok(outcome),
+            HostTurnStatus::Completed(outcome) => Ok(*outcome),
             HostTurnStatus::InProgress => Err(SessionError::HostTurnInProgress(Box::new(self))),
             HostTurnStatus::Failed { .. } | HostTurnStatus::Interrupted { .. } => {
                 Err(SessionError::HostTurnStopped(Box::new(self)))
@@ -151,17 +151,41 @@ pub enum HostTurnStatus {
     InProgress,
     /// Entire original result, including sanitized activity, committed
     /// atomically.
-    Completed(TurnOutcome),
+    Completed(Box<TurnOutcome>),
     /// Failed execution, retained for inspection without automatic retry.
     Failed {
-        /// Content-free failure classification.
-        error_type: String,
+        /// Failure classification, as the run reported it; a classification
+        /// this harness version does not know, such as a kind a newer
+        /// version recorded, reads as [`ErrorKind::Other`].
+        kind: ErrorKind,
     },
     /// Interrupted execution with potentially unknown external effects.
     Interrupted {
-        /// Content-free interruption classification.
-        error_type: String,
+        /// Why the turn stopped, such as [`ErrorKind::Cancelled`] or the
+        /// kind of the failure that interrupted a running tool call; `None`
+        /// when its owner stopped renewing it or its classification is
+        /// unknown to this harness version.
+        kind: Option<ErrorKind>,
     },
+}
+
+impl HostTurnStatus {
+    /// Returns the status of a failed turn whose store recorded `stored`.
+    pub(crate) fn failed(stored: Option<&str>) -> Self {
+        Self::Failed {
+            kind: stored
+                .and_then(ErrorKind::from_stored_name)
+                .unwrap_or(ErrorKind::Other),
+        }
+    }
+
+    /// Returns the status of an interrupted turn whose store recorded
+    /// `stored`.
+    pub(crate) fn interrupted(stored: Option<&str>) -> Self {
+        Self::Interrupted {
+            kind: stored.and_then(ErrorKind::from_stored_name),
+        }
+    }
 }
 
 pub(crate) fn validate_identifier(id: &str) -> Result<(), SessionError> {
