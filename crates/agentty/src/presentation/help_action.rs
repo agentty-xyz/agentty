@@ -424,11 +424,6 @@ pub(crate) fn view_actions(state: ViewHelpState) -> Vec<HelpAction> {
         "u",
         "Show token usage and estimated cost",
     ));
-    actions.push(HelpAction::new(
-        "trajectory",
-        "T",
-        "Inspect the ag-harness trajectory",
-    ));
 
     append_view_prompt_actions(
         &mut actions,
@@ -501,6 +496,13 @@ pub(crate) fn view_actions(state: ViewHelpState) -> Vec<HelpAction> {
 
     append_view_continue_action(&mut actions, action_set);
     actions.extend(VIEW_OUTPUT_SCROLL_ACTIONS);
+    // The less common trajectory page follows every session action and the
+    // scroll keys, so it never pushes them down the list.
+    actions.push(HelpAction::new(
+        "trajectory",
+        "T",
+        "Inspect the ag-harness trajectory",
+    ));
     actions.push(HelpAction::new("help", "?", "Help"));
 
     actions
@@ -537,7 +539,7 @@ fn can_append_review_comments(
 }
 
 /// Adds the review-request watch toggle after the publish action, before the
-/// trailing scroll and help actions.
+/// trailing scroll, trajectory, and help actions.
 fn append_review_watch_action(
     actions: &mut Vec<HelpAction>,
     review_watch_toggle: Option<ReviewWatchToggle>,
@@ -553,7 +555,7 @@ fn append_review_watch_action(
         }
         None => return,
     };
-    let trailing_action_count = VIEW_OUTPUT_SCROLL_ACTIONS.len() + 1;
+    let trailing_action_count = VIEW_OUTPUT_SCROLL_ACTIONS.len() + 2;
     let insertion_index = actions.len().saturating_sub(trailing_action_count);
     actions.insert(insertion_index, action);
 }

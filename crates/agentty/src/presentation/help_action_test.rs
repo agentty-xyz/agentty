@@ -1021,7 +1021,14 @@ fn review_watch_action_follows_toggle_before_trailing_help_actions() {
         "Watch review request and resolve checks, comments, and conflicts"
     );
     assert_eq!(start_actions[start_index - 1].key, "r");
-    assert_eq!(start_actions.last().map(|action| action.key), Some("?"));
+    assert_eq!(start_actions[start_index + 1].key, "j/k");
+    let trailing: Vec<_> = start_actions
+        .iter()
+        .rev()
+        .take(2)
+        .map(|action| action.key)
+        .collect();
+    assert_eq!(trailing, ["?", "T"]);
     assert!(
         stop_actions
             .iter()

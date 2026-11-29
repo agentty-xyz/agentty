@@ -126,7 +126,6 @@ The full set in **Review**, subject to session and forge availability:
 | `w`                 | Inspect saved execution graphs                      |
 | `N`                 | Show the session's shared notes                     |
 | `u`                 | Show token usage and estimated cost                 |
-| `T`                 | Inspect the `ag-harness` trajectory                 |
 | `f`                 | Show, generate, or regenerate focused review        |
 | `F`                 | Fork session with copied transcript history         |
 | `W`                 | Watch an open review request, or stop watching      |
@@ -135,6 +134,7 @@ The full set in **Review**, subject to session and forge availability:
 | `j` / `k`           | Scroll output                                       |
 | `g` / `G`           | Scroll to top / bottom                              |
 | `Ctrl+d` / `Ctrl+u` | Half page down / up                                 |
+| `T`                 | Inspect the `ag-harness` trajectory                 |
 | `?`                 | Help                                                |
 
 State-specific differences:
