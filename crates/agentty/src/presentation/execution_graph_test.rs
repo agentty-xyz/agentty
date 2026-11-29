@@ -16,8 +16,9 @@ use ag_session::{
 
 use super::{
     GraphEditKind, GraphEditor, GraphView, GraphViewOutput, WithdrawalPreview,
-    blocked_reason_label, outputs_awaiting_acceptance, outputs_needing_resume,
-    outputs_take_replies, takes_revision_guidance, waiting_replies, withdrawal_notice,
+    blocked_reason_label, code_node_name, outputs_awaiting_acceptance, outputs_needing_resume,
+    outputs_take_replies, plain_node_name, takes_revision_guidance, waiting_replies,
+    withdrawal_notice,
 };
 use crate::domain::input::InputState;
 use crate::presentation::app_mode::ConfirmationViewMode;
@@ -925,8 +926,16 @@ fn withdrawals_name_who_withdrew_each_node_and_what_went_with_it() {
         ),
         (Some(&alone), "Withdrew first; it will not run."),
     ] {
-        assert_eq!(withdrawal_notice(graph, progress, "first"), notice);
+        assert_eq!(
+            withdrawal_notice(graph, progress, "first", plain_node_name),
+            notice
+        );
     }
+    assert_eq!(
+        withdrawal_notice(graph, view.progress.as_ref(), "first", code_node_name),
+        "Withdrew `first`; its children `child-a`, `child-b`; the nodes that could no longer run: \
+         `second`."
+    );
 }
 
 #[test]

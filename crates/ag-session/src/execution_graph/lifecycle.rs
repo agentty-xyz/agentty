@@ -166,6 +166,14 @@ pub enum GraphNodeContinuation {
         /// User-authored guidance.
         message: String,
     },
+    /// An answer the session's orchestrator wrote for the node from the
+    /// user's chat message, which the node reads as the orchestrator's,
+    /// never as the user's. Like a reply, it continues a settled task
+    /// conversation.
+    OrchestratorReply {
+        /// The orchestrator's answer.
+        message: String,
+    },
 }
 
 /// One answer to the exact question produced by the source execution.

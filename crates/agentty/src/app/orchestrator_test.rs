@@ -8,7 +8,9 @@ use ag_protocol::{
     GraphDirective, GraphDirectiveItem, GraphDirectiveKind, OrchestratorBriefOutcomeState,
     OrchestratorBriefWaitingKind,
 };
-use ag_session::{ExecutionGraphStatus, GraphExecutionRef, GraphNodeStatus, GraphResultRef};
+use ag_session::{
+    ExecutionGraphStatus, GraphExecutionRef, GraphNodeContinuation, GraphNodeStatus, GraphResultRef,
+};
 use ag_store::MockGraphRepository;
 use serde_json::json;
 use tempfile::TempDir;
@@ -21,7 +23,8 @@ use crate::app::App;
 use crate::app::execution_graph::tests::seed_session;
 use crate::app::graph_node_reply::tests::with_graph_defaults;
 use crate::app::orchestrator_brief::{
-    APPLIED_DIRECTIVE_KINDS, DirectiveRefusal, OrchestratorScope, ScopedGraph, ScopedNode,
+    APPLIED_DIRECTIVE_KINDS, DirectiveRefusal, ForwardableMessage, OrchestratorScope, ScopedGraph,
+    ScopedNode, SteeredPrompts,
 };
 use crate::domain::session::SessionId;
 use crate::infra::db::{
@@ -102,8 +105,13 @@ fn scope() -> OrchestratorScope {
             ),
         ]
         .into(),
+        forwardable: Some(ForwardableMessage {
+            steered_at_start: 0,
+            steered: SteeredPrompts::default(),
+            text: "Use the cache.".into(),
+        }),
+        is_user_turn: true,
         kinds: APPLIED_DIRECTIVE_KINDS.to_vec(),
-        user_message: Some("Use the cache.".into()),
         ..OrchestratorScope::default()
     }
 }
@@ -178,8 +186,7 @@ fn every_kind_resolves_to_the_exact_target_the_brief_showed() {
                 execution: execution("asking"),
                 graph_id: "graph".into(),
                 is_forwarded: false,
-                message: "Answer from the session's orchestrator, not the user:\n\nUse the cache."
-                    .into(),
+                message: "Use the cache.".into(),
                 node_id: "asking".into(),
                 revision,
             }),
@@ -209,11 +216,66 @@ fn every_kind_resolves_to_the_exact_target_the_brief_showed() {
 }
 
 #[test]
+fn only_the_users_own_unsteered_message_is_forwarded() {
+    // Arrange
+    let plain = scope();
+    let mut question_answer = scope();
+    // A turn answering questions is the user's, but its prompt quotes the
+    // questions the model wrote, so nothing of it is forwardable.
+    question_answer.forwardable = None;
+    let steered = scope();
+    let steering = steered
+        .forwardable
+        .as_ref()
+        .map(|message| message.steered.clone())
+        .expect("forwardable");
+    let forward = directive(
+        GraphDirectiveKind::AnswerNode,
+        "graph-1",
+        Some("asking"),
+        None,
+        None,
+    );
+    let accept = directive(
+        GraphDirectiveKind::AcceptOutput,
+        "graph-1",
+        Some("producer"),
+        None,
+        None,
+    );
+
+    // Act
+    let forwarded = plain.resolve(&forward);
+    let before_steering = steered.resolve(&forward);
+    steering.record();
+    let after_steering = steered.resolve(&forward);
+    let answered_questions = question_answer.resolve(&forward);
+    let accepted_after_questions = question_answer.resolve(&accept);
+
+    // Assert
+    assert!(matches!(
+        forwarded,
+        Ok(DirectiveAction::AnswerNode { is_forwarded: true, ref message, .. })
+            if message == "Use the cache."
+    ));
+    assert_eq!(before_steering, forwarded);
+    assert_eq!(after_steering, Err(DirectiveRefusal::NotForwardable));
+    assert_eq!(answered_questions, Err(DirectiveRefusal::NotForwardable));
+    assert!(accepted_after_questions.is_ok());
+    assert!(
+        DirectiveRefusal::NotForwardable
+            .reason()
+            .contains("write the answer in `text`")
+    );
+}
+
+#[test]
 fn targets_that_do_not_allow_the_action_are_refused() {
     // Arrange
     let scope = scope();
     let mut automatic = scope.clone();
-    automatic.user_message = None;
+    automatic.is_user_turn = false;
+    automatic.forwardable = None;
     let mut all_kinds = scope.clone();
     all_kinds.kinds.extend([
         GraphDirectiveKind::StartGraph,
@@ -275,7 +337,7 @@ fn targets_that_do_not_allow_the_action_are_refused() {
             DirectiveRefusal::NoQuestion,
             DirectiveRefusal::InvalidAnswer,
             DirectiveRefusal::InvalidAnswer,
-            DirectiveRefusal::UserTurnOnly,
+            DirectiveRefusal::NotForwardable,
             DirectiveRefusal::UserTurnOnly,
             DirectiveRefusal::NoOutput,
             DirectiveRefusal::SeveralOutputs,
@@ -553,13 +615,13 @@ async fn withdrawals_apply_once_and_stale_or_unreadable_directives_are_refused()
     .await;
 
     // Act
-    app.apply_orchestrator_directives(&session).await;
-    app.apply_orchestrator_directives(&session).await;
+    app.apply_orchestrator_directives(&session, "one").await;
+    app.apply_orchestrator_directives(&session, "one").await;
 
     // Assert
     let applied = details(&app, OrchestratorDirectiveState::Applied).await;
     assert_eq!(applied.len(), 1);
-    assert!(applied[0].starts_with("Withdrew second"));
+    assert!(applied[0].starts_with("Withdrew `second`"));
     assert!(applied[0].ends_with("The chat asked for this in `second` of `graph-1`."));
     assert_eq!(
         details(&app, OrchestratorDirectiveState::Refused).await,
@@ -569,7 +631,7 @@ async fn withdrawals_apply_once_and_stale_or_unreadable_directives_are_refused()
         ]
     );
     let transcript = transcript(&app);
-    assert_eq!(transcript.matches("[Graph] Withdrew second").count(), 1);
+    assert_eq!(transcript.matches("[Graph] Withdrew `second`").count(), 1);
     assert!(transcript.contains(
         "[Graph Refused] `resume_graph` on `second` of `graph-1`: the graph is no longer paused"
     ));
@@ -608,8 +670,10 @@ async fn leftover_pending_directives_are_refused_and_never_applied() {
     .await;
 
     // Act
-    App::refuse_leftover_orchestrator_directives(app.services.db()).await;
-    app.apply_orchestrator_directives(&SessionId::from("sess"))
+    App::refuse_leftover_orchestrator_directives(app.services.db())
+        .await
+        .expect("refused");
+    app.apply_orchestrator_directives(&SessionId::from("sess"), "one")
         .await;
 
     // Assert
@@ -618,6 +682,48 @@ async fn leftover_pending_directives_are_refused_and_never_applied() {
         [RESTART_REFUSAL]
     );
     assert!(!transcript(&app).contains("[Graph"));
+}
+
+#[tokio::test]
+async fn a_later_batch_applies_only_its_own_directives() {
+    // Arrange
+    let (mut app, _directory) = orchestrated_app(None).await;
+    let resume = || {
+        Some(DirectiveAction::ResumeGraph {
+            graph_id: "graph".into(),
+            revision: NonZeroU64::MIN,
+        })
+    };
+    // An earlier batch whose application never ran, such as after a failed
+    // read, stays pending while a later turn records its own.
+    record_pending(&app, "earlier", "second", vec![resume()]).await;
+    record_pending(&app, "later", "second", vec![resume()]).await;
+
+    // Act
+    app.apply_orchestrator_directives(&SessionId::from("sess"), "later")
+        .await;
+
+    // Assert
+    let pending = app
+        .services
+        .db()
+        .session_orchestration()
+        .orchestrator_directives("sess", OrchestratorDirectiveState::Pending)
+        .await
+        .expect("pending");
+    assert_eq!(
+        pending
+            .iter()
+            .map(|record| record.key.batch_id.as_str())
+            .collect::<Vec<_>>(),
+        ["earlier"]
+    );
+    assert_eq!(
+        details(&app, OrchestratorDirectiveState::Refused)
+            .await
+            .len(),
+        1
+    );
 }
 
 /// A cancel of `first` of `graph`, as the turn saw it running.
@@ -639,20 +745,39 @@ fn key(batch: &str, position: u32) -> OrchestratorDirectiveKey {
     }
 }
 
-#[tokio::test]
-async fn a_cancel_asks_first_and_is_declined_confirmed_or_refused_once() {
-    // Arrange
-    let view = graph_view();
-    let graph = view.graphs[0].clone();
-    let progress = view.progress.expect("progress");
+/// `graph_view`'s progress with `first` running `execution("running")`.
+pub(crate) fn running_progress() -> ag_session::ExecutionGraphProgress {
+    let mut progress = graph_view().progress.expect("progress");
+    progress.nodes[0].status = GraphNodeStatus::Running;
+    progress.nodes[0].executions = vec![execution("running")];
+
+    progress
+}
+
+/// Records `actions` as batch `batch` of `sess` and applies it.
+async fn apply_batch(app: &mut App, batch: &str, actions: Vec<Option<DirectiveAction>>) {
+    record_pending(app, batch, "first", actions).await;
+    app.apply_orchestrator_directives(&SessionId::from("sess"), batch)
+        .await;
+}
+
+/// A repository showing `graph_view`'s graph with `first` running, whose
+/// first node cancel succeeds and later ones fail, with the progress it
+/// shows, which a test may change.
+fn cancelling_repository() -> (
+    MockGraphRepository,
+    Arc<std::sync::Mutex<ag_session::ExecutionGraphProgress>>,
+) {
+    let graph = graph_view().graphs[0].clone();
+    let progress = Arc::new(std::sync::Mutex::new(running_progress()));
     let mut repository = MockGraphRepository::new();
-    let loaded = graph.clone();
     repository
         .expect_load_graph()
-        .returning(move |_, _| Ok(Some(loaded.clone())));
+        .returning(move |_, _| Ok(Some(graph.clone())));
+    let shown = Arc::clone(&progress);
     repository
         .expect_progress()
-        .returning(move |_| Ok(Some(progress.clone())));
+        .returning(move |_| Ok(Some(shown.lock().expect("progress").clone())));
     let mut cancels = 0;
     repository.expect_cancel_node().returning(move |_| {
         cancels += 1;
@@ -665,31 +790,39 @@ async fn a_cancel_asks_first_and_is_declined_confirmed_or_refused_once() {
             })
         }
     });
+
+    (repository, progress)
+}
+
+#[tokio::test]
+async fn a_cancel_asks_once_per_execution_and_is_declined_confirmed_or_refused_once() {
+    // Arrange
+    let graph = graph_view().graphs[0].clone();
+    let (repository, _) = cancelling_repository();
     let (mut app, _directory) = orchestrated_app(Some(repository)).await;
     let session = SessionId::from("sess");
-    record_pending(
-        &app,
+
+    // Act
+    apply_batch(
+        &mut app,
         "one",
-        "first",
         vec![
             Some(cancel_of(&graph, true)),
-            Some(cancel_of(&graph, false)),
             Some(cancel_of(&graph, false)),
         ],
     )
     .await;
-
-    // Act
-    app.apply_orchestrator_directives(&session).await;
     let asked = app.pending_orchestrator_confirmation(&session).await;
     app.decide_orchestrator_cancel(&session, &key("one", 0), false)
         .await;
+    apply_batch(&mut app, "two", vec![Some(cancel_of(&graph, false))]).await;
     let next = app.pending_orchestrator_confirmation(&session).await;
-    app.decide_orchestrator_cancel(&session, &key("one", 1), true)
+    app.decide_orchestrator_cancel(&session, &key("two", 0), true)
         .await;
-    app.decide_orchestrator_cancel(&session, &key("one", 1), true)
+    app.decide_orchestrator_cancel(&session, &key("two", 0), true)
         .await;
-    app.decide_orchestrator_cancel(&session, &key("one", 2), true)
+    apply_batch(&mut app, "three", vec![Some(cancel_of(&graph, false))]).await;
+    app.decide_orchestrator_cancel(&session, &key("three", 0), true)
         .await;
 
     // Assert
@@ -704,7 +837,7 @@ async fn a_cancel_asks_first_and_is_declined_confirmed_or_refused_once() {
         crate::presentation::execution_graph::OWNED_WORKTREE_CANCEL_DROPS
     )));
     let (next_key, next_question) = next.expect("next");
-    assert_eq!(next_key, key("one", 1));
+    assert_eq!(next_key, key("two", 0));
     assert!(!next_question.contains("worktree"));
     assert_eq!(
         details(&app, OrchestratorDirectiveState::Declined).await,
@@ -714,17 +847,15 @@ async fn a_cancel_asks_first_and_is_declined_confirmed_or_refused_once() {
         details(&app, OrchestratorDirectiveState::Confirmed).await,
         ["Canceled `first` of `graph-1`, as you confirmed."]
     );
+    let mut refused = details(&app, OrchestratorDirectiveState::Refused).await;
+    refused.sort();
     assert_eq!(
-        details(&app, OrchestratorDirectiveState::Refused).await,
+        refused,
         [
             "`cancel_node` on `first` of `graph-1`: Invalid graph: the execution is no longer \
-             running"
+             running",
+            "the user is already asked to confirm this cancel",
         ]
-    );
-    assert!(
-        app.pending_orchestrator_confirmation(&session)
-            .await
-            .is_none()
     );
     let transcript = transcript(&app);
     assert_eq!(
@@ -737,13 +868,68 @@ async fn a_cancel_asks_first_and_is_declined_confirmed_or_refused_once() {
 }
 
 #[tokio::test]
+async fn a_cancel_whose_execution_ended_is_closed_as_moot_and_never_asked() {
+    // Arrange
+    let graph = graph_view().graphs[0].clone();
+    let (repository, progress) = cancelling_repository();
+    let (mut app, _directory) = orchestrated_app(Some(repository)).await;
+    let session = SessionId::from("sess");
+    let settle =
+        |status: GraphNodeStatus| progress.lock().expect("progress").nodes[0].status = status;
+
+    // Act
+    apply_batch(&mut app, "one", vec![Some(cancel_of(&graph, false))]).await;
+    settle(GraphNodeStatus::Cancelled);
+    let asked_after_it_ended = app.pending_orchestrator_confirmation(&session).await;
+    apply_batch(&mut app, "two", vec![Some(cancel_of(&graph, false))]).await;
+    settle(GraphNodeStatus::Running);
+    apply_batch(&mut app, "three", vec![Some(cancel_of(&graph, false))]).await;
+    settle(GraphNodeStatus::Succeeded);
+    app.decide_orchestrator_cancel(&session, &key("three", 0), false)
+        .await;
+
+    // Assert
+    assert!(asked_after_it_ended.is_none());
+    assert_eq!(
+        details(&app, OrchestratorDirectiveState::Declined).await,
+        Vec::<String>::new()
+    );
+    let moot = "Closed the chat's request to cancel `first` of `graph-1`: it stopped running \
+                before you answered, so there is nothing to cancel.";
+    let mut refused = details(&app, OrchestratorDirectiveState::Refused).await;
+    refused.sort();
+    assert_eq!(refused, [moot, moot, "the node is no longer running"]);
+    assert!(
+        app.pending_orchestrator_confirmation(&session)
+            .await
+            .is_none()
+    );
+    let transcript = transcript(&app);
+    assert_eq!(
+        transcript
+            .matches("[Graph] Closed the chat's request")
+            .count(),
+        2
+    );
+    assert!(!transcript.contains("Kept"));
+}
+
+#[tokio::test]
 async fn answers_apply_only_while_their_execution_waits() {
     // Arrange
     let (mut waiting, asking) =
         crate::app::graph_question::tests::awaiting_node_repository(usize::MAX);
-    waiting.expect_continue_node().returning(|_| Ok(true));
+    let continued = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sent = Arc::clone(&continued);
+    waiting.expect_continue_node().returning(move |request| {
+        sent.lock().expect("continued").push(request.kind.clone());
+
+        Ok(true)
+    });
     let (mut app, _directory) = orchestrated_app(Some(waiting)).await;
     let (gone, _) = crate::app::graph_question::tests::awaiting_node_repository(0);
+    let long = "Read the docs first. ".repeat(20);
+    let shown = long.trim_end().chars().take(200).collect::<String>();
     let (mut stale_app, _stale_directory) = orchestrated_app(Some(gone)).await;
     let session = SessionId::from("sess");
     let answer = |is_forwarded, message: &str| DirectiveAction::AnswerNode {
@@ -759,11 +945,9 @@ async fn answers_apply_only_while_their_execution_waits() {
         "one",
         "first",
         vec![
-            Some(answer(
-                false,
-                "Answer from the session's orchestrator, not the user:\n\nUse `docs`.",
-            )),
+            Some(answer(false, "Use `docs`.")),
             Some(answer(true, "Docs, please.")),
+            Some(answer(false, long.trim_end())),
         ],
     )
     .await;
@@ -776,15 +960,38 @@ async fn answers_apply_only_while_their_execution_waits() {
     .await;
 
     // Act
-    app.apply_orchestrator_directives(&session).await;
-    stale_app.apply_orchestrator_directives(&session).await;
+    app.apply_orchestrator_directives(&session, "one").await;
+    stale_app
+        .apply_orchestrator_directives(&session, "one")
+        .await;
 
     // Assert
     assert_eq!(
         details(&app, OrchestratorDirectiveState::Applied).await,
         [
-            "Answered `first` of `graph-1` for the chat: Use 'docs'.",
-            "Forwarded your message to `first` of `graph-1` as its answer."
+            "Answered `first` of `graph-1` for the chat: Use 'docs'.".to_string(),
+            "Forwarded your message to `first` of `graph-1` as its answer.".to_string(),
+            format!(
+                "Answered `first` of `graph-1` for the chat: {shown}… (shortened here; the node's \
+                 conversation in the graph view has all of it)"
+            ),
+        ]
+    );
+    // A written answer reaches the node as the orchestrator's, and only a
+    // forwarded message as the user's own reply.
+    assert_eq!(
+        *continued.lock().expect("continued"),
+        [
+            GraphNodeContinuation::OrchestratorReply {
+                message: "Use `docs`.".into(),
+            },
+            GraphNodeContinuation::Reply {
+                attachments: Vec::new(),
+                message: "Docs, please.".into(),
+            },
+            GraphNodeContinuation::OrchestratorReply {
+                message: long.trim_end().into(),
+            },
         ]
     );
     assert_eq!(
@@ -840,8 +1047,10 @@ async fn acceptances_apply_only_while_their_output_waits() {
     record_pending(&stale_app, "one", "first", vec![Some(accept)]).await;
 
     // Act
-    app.apply_orchestrator_directives(&session).await;
-    stale_app.apply_orchestrator_directives(&session).await;
+    app.apply_orchestrator_directives(&session, "one").await;
+    stale_app
+        .apply_orchestrator_directives(&session, "one")
+        .await;
 
     // Assert
     assert_eq!(
@@ -891,7 +1100,7 @@ async fn budget_extensions_spend_the_pool_and_resumes_restart_the_paused_graph()
     .await;
 
     // Act
-    app.apply_orchestrator_directives(&session).await;
+    app.apply_orchestrator_directives(&session, "one").await;
     let settled = app
         .extend_graph_budget_from_pool(
             &session,
@@ -1099,16 +1308,8 @@ async fn only_a_confirmed_chat_cancel_lets_that_executions_worktree_go() {
         node_id: "first".into(),
         revision: NonZeroU64::MIN,
     };
-    record_pending(
-        &app,
-        "one",
-        "first",
-        vec![Some(cancel("running")), Some(cancel("running"))],
-    )
-    .await;
-    record_pending(&stale_app, "one", "first", vec![Some(cancel("earlier"))]).await;
-    app.apply_orchestrator_directives(&session).await;
-    stale_app.apply_orchestrator_directives(&session).await;
+    apply_batch(&mut app, "one", vec![Some(cancel("running"))]).await;
+    apply_batch(&mut stale_app, "one", vec![Some(cancel("earlier"))]).await;
     let ledger = app.services.task_worktree_ledger.clone();
     let running = execution("running");
 
@@ -1117,7 +1318,8 @@ async fn only_a_confirmed_chat_cancel_lets_that_executions_worktree_go() {
     app.decide_orchestrator_cancel(&session, &key("one", 0), false)
         .await;
     let declined = ledger.confirms_cancel(&worktree, &running);
-    app.decide_orchestrator_cancel(&session, &key("one", 1), true)
+    apply_batch(&mut app, "two", vec![Some(cancel("running"))]).await;
+    app.decide_orchestrator_cancel(&session, &key("two", 0), true)
         .await;
     let confirmed = ledger.confirms_cancel(&worktree, &running);
     stale_app
@@ -1166,7 +1368,7 @@ async fn failed_orchestration_reads_and_writes_change_nothing() {
     let (mut failing_app, _failing_directory) = orchestrated_app(None).await;
     let mut failing = ag_store::MockSessionOrchestrationRepository::new();
     failing
-        .expect_refuse_pending_orchestrator_directives()
+        .expect_refuse_unsettled_orchestrator_directives()
         .returning(|_| Err(unavailable()));
     failing
         .expect_orchestrator_directives()
@@ -1192,15 +1394,19 @@ async fn failed_orchestration_reads_and_writes_change_nothing() {
     let session = SessionId::from("sess");
 
     // Act
-    App::refuse_leftover_orchestrator_directives(failing_app.services.db()).await;
-    failing_app.apply_orchestrator_directives(&session).await;
+    let refusal = App::refuse_leftover_orchestrator_directives(failing_app.services.db()).await;
+    failing_app
+        .apply_orchestrator_directives(&session, "batch")
+        .await;
     let failing_question = failing_app
         .pending_orchestrator_confirmation(&session)
         .await;
     failing_app
         .decide_orchestrator_cancel(&session, &key("batch", 0), true)
         .await;
-    settling_app.apply_orchestrator_directives(&session).await;
+    settling_app
+        .apply_orchestrator_directives(&session, "batch")
+        .await;
     let not_a_cancel = settling_app
         .pending_orchestrator_confirmation(&session)
         .await;
@@ -1209,6 +1415,7 @@ async fn failed_orchestration_reads_and_writes_change_nothing() {
         .await;
 
     // Assert
+    assert!(refusal.is_err());
     assert!(failing_question.is_none());
     assert!(!transcript(&failing_app).contains("[Graph"));
     assert!(not_a_cancel.is_none());
@@ -1346,7 +1553,7 @@ async fn directives_whose_target_cannot_be_read_or_changed_are_refused() {
     for (repository, action) in cases {
         let (mut app, _directory) = orchestrated_app(Some(repository)).await;
         record_pending(&app, "one", "first", vec![Some(action)]).await;
-        app.apply_orchestrator_directives(&SessionId::from("sess"))
+        app.apply_orchestrator_directives(&SessionId::from("sess"), "one")
             .await;
         refusals.push(
             details(&app, OrchestratorDirectiveState::Refused)
@@ -1362,7 +1569,8 @@ async fn directives_whose_target_cannot_be_read_or_changed_are_refused() {
 #[tokio::test]
 async fn the_recorded_directives_event_applies_them_and_the_next_brief_reports_them() {
     // Arrange
-    let (mut app, directory) = orchestrated_app(None).await;
+    let (repository, _) = owner_repository();
+    let (mut app, directory) = orchestrated_app(Some(repository)).await;
     let session = SessionId::from("sess");
     let cancel = DirectiveAction::CancelNode {
         execution: execution("running"),
@@ -1372,12 +1580,15 @@ async fn the_recorded_directives_event_applies_them_and_the_next_brief_reports_t
         revision: NonZeroU64::MIN,
     };
     record_pending(&app, "one", "first", vec![None, Some(cancel)]).await;
-    let _ =
-        app.services
-            .event_sender()
-            .send(crate::app::AppEvent::OrchestratorDirectivesRecorded {
+    let _ = app
+        .services
+        .event_sender()
+        .send(crate::app::AppEvent::OrchestratorDirectivesRecorded(
+            crate::app::DirectiveBatch {
+                batch_id: "one".into(),
                 session_id: session.clone(),
-            });
+            },
+        ));
 
     // Act
     app.process_pending_app_events().await;

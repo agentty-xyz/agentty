@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::SessionTaskService;
 use crate::app::AppEvent;
+use crate::app::orchestrator_brief::SteeredPrompts;
 use crate::app::service::SessionUpdateVersionMap;
 use crate::domain::session::{QueuedMessage, SessionId};
 use crate::domain::session_message::SessionTranscript;
@@ -118,6 +119,7 @@ impl QueuedMessageSteering {
                 return;
             }
 
+            self.delivery.deliveries.steered.record();
             self.record_delivered(steered).await;
         }
     }
@@ -222,9 +224,19 @@ pub(super) struct SteeringDeliveries {
     in_flight: watch::Sender<usize>,
     /// Serializes deliveries so prompts reach the turn in submission order.
     order: tokio::sync::Mutex<()>,
+    /// Counts the prompts delivered into running turns.
+    steered: SteeredPrompts,
 }
 
 impl SteeringDeliveries {
+    /// Creates deliveries that count each steered prompt in `steered`.
+    pub(super) fn counting(steered: SteeredPrompts) -> Self {
+        Self {
+            steered,
+            ..Self::default()
+        }
+    }
+
     /// Counts one delivery as in flight until the returned guard drops.
     ///
     /// Callers begin the delivery first and only then check that the worker

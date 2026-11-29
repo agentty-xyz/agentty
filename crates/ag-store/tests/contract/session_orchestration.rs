@@ -7,7 +7,7 @@ use ag_contracts::TurnUsage;
 use ag_session::{ExtendGraphBudgetRequest, GraphControlRequest};
 use ag_store::{
     Database, NewOrchestratorDirective, OrchestratorDirectiveKey, OrchestratorDirectiveState,
-    OrchestratorTurnRecord, PoolGrant, SessionTurnMetadata,
+    OrchestratorTurnRecord, PoolGrant, ReportedOrchestratorDirective, SessionTurnMetadata,
 };
 
 use super::graph_proposal::{approve_new_graph, seed};
@@ -17,6 +17,18 @@ fn key(batch: &str, position: u32) -> OrchestratorDirectiveKey {
     OrchestratorDirectiveKey {
         batch_id: batch.to_string(),
         position,
+    }
+}
+
+/// The directive at `position` of batch `batch`, reported in `state`.
+fn reported(
+    batch: &str,
+    position: u32,
+    state: OrchestratorDirectiveState,
+) -> ReportedOrchestratorDirective {
+    ReportedOrchestratorDirective {
+        key: key(batch, position),
+        state,
     }
 }
 
@@ -35,7 +47,7 @@ fn turn(record: OrchestratorTurnRecord) -> SessionTurnMetadata {
 }
 
 /// A batch `batch` of one pending and one refused directive.
-fn batch(batch: &str, reported: Vec<OrchestratorDirectiveKey>) -> OrchestratorTurnRecord {
+fn batch(batch: &str, reported: Vec<ReportedOrchestratorDirective>) -> OrchestratorTurnRecord {
     OrchestratorTurnRecord {
         batch_id: batch.to_string(),
         directives: vec![
@@ -91,7 +103,10 @@ async fn directives_are_recorded_with_their_turn_settle_once_and_are_reported_on
             &turn(OrchestratorTurnRecord {
                 batch_id: "two".to_string(),
                 directives: Vec::new(),
-                reported: vec![key("one", 0), key("one", 1)],
+                reported: vec![
+                    reported("one", 0, OrchestratorDirectiveState::Applied),
+                    reported("one", 1, OrchestratorDirectiveState::Refused),
+                ],
             }),
         )
         .await?;
@@ -104,6 +119,17 @@ async fn directives_are_recorded_with_their_turn_settle_once_and_are_reported_on
             applied,
             OrchestratorDirectiveState::Declined,
             "Kept running.",
+        )
+        .await?;
+    database
+        .sessions()
+        .persist_session_turn_metadata(
+            "session",
+            &turn(OrchestratorTurnRecord {
+                batch_id: "three".to_string(),
+                directives: Vec::new(),
+                reported: vec![reported("one", 0, applied)],
+            }),
         )
         .await?;
     let reported_again = orchestration
@@ -143,16 +169,30 @@ async fn pending_directives_a_restart_left_are_refused_and_never_applied_late()
         .persist_session_turn_metadata("session", &turn(batch("one", Vec::new())))
         .await?;
     let orchestration = database.session_orchestration();
+    let mut awaiting = batch("two", Vec::new());
+    awaiting.directives.truncate(1);
+    database
+        .sessions()
+        .persist_session_turn_metadata("session", &turn(awaiting))
+        .await?;
+    orchestration
+        .settle_orchestrator_directive(
+            &key("two", 0),
+            OrchestratorDirectiveState::Pending,
+            OrchestratorDirectiveState::AwaitingConfirmation,
+            "asks",
+        )
+        .await?;
 
     // Act
     let refused = orchestration
-        .refuse_pending_orchestrator_directives("the application restarted")
+        .refuse_unsettled_orchestrator_directives("the application restarted")
         .await?;
     let pending = orchestration
         .orchestrator_directives("session", OrchestratorDirectiveState::Pending)
         .await?;
     let refused_again = orchestration
-        .refuse_pending_orchestrator_directives("again")
+        .refuse_unsettled_orchestrator_directives("again")
         .await?;
     let late = orchestration
         .settle_orchestrator_directive(
@@ -167,11 +207,11 @@ async fn pending_directives_a_restart_left_are_refused_and_never_applied_late()
         .await?;
 
     // Assert
-    assert_eq!(refused, 1);
+    assert_eq!(refused, 2);
     assert_eq!(refused_again, 0);
     assert_eq!(pending, []);
     assert!(!late);
-    assert_eq!(refusals.len(), 2);
+    assert_eq!(refusals.len(), 3);
     assert_eq!(refusals[0].detail, "the application restarted");
 
     Ok(())

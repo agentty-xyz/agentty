@@ -6,7 +6,9 @@ use ag_store::MockGraphRepository;
 
 use super::super::handle_confirmation_decision;
 use crate::app::orchestrator::DirectiveAction;
-use crate::app::orchestrator::tests::{details, execution, orchestrated_app, record_pending};
+use crate::app::orchestrator::tests::{
+    details, execution, orchestrated_app, record_pending, running_progress,
+};
 use crate::domain::session::SessionId;
 use crate::infra::db::OrchestratorDirectiveState;
 use crate::presentation::app_mode::{AppMode, ConfirmationIntent};
@@ -18,7 +20,7 @@ use crate::runtime::mode::confirmation::ConfirmationDecision;
 fn cancelling_repository() -> MockGraphRepository {
     let view = crate::presentation::execution_graph::tests::graph_view();
     let graph = view.graphs[0].clone();
-    let progress = view.progress.expect("progress");
+    let progress = running_progress();
     let mut repository = MockGraphRepository::new();
     repository
         .expect_list_graphs()
@@ -57,14 +59,8 @@ async fn the_session_view_asks_about_each_orchestrator_cancel_and_applies_the_an
         node_id: "first".into(),
         revision: NonZeroU64::MIN,
     };
-    record_pending(
-        &app,
-        "one",
-        "first",
-        vec![Some(cancel.clone()), Some(cancel)],
-    )
-    .await;
-    app.apply_orchestrator_directives(&session).await;
+    record_pending(&app, "one", "first", vec![Some(cancel.clone())]).await;
+    app.apply_orchestrator_directives(&session, "one").await;
     let view = || AppMode::View {
         session_id: session.clone(),
         scroll_offset: None,
@@ -93,6 +89,9 @@ async fn the_session_view_asks_about_each_orchestrator_cancel_and_applies_the_an
         .await
         .expect("decline");
     let restored = is_view(&app.mode);
+    // The chat asks again in a later turn, once the first was answered.
+    record_pending(&app, "two", "first", vec![Some(cancel)]).await;
+    app.apply_orchestrator_directives(&session, "two").await;
     app.refresh_graph_chat_if_needed().await;
     let asked_second = asks_to_cancel(&app.mode);
     let confirmed = handle_confirmation_decision(&mut app, ConfirmationDecision::Confirm)

@@ -27,7 +27,6 @@ use super::{
 use crate::app::AppEvent;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
-use crate::app::orchestrator_brief::tests::NoOrchestratorBriefs;
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::domain::agent::{
@@ -64,6 +63,7 @@ async fn resumed_upgrade_clears_legacy_instructions_until_successful_persistence
         published_upstream_ref: None,
         generated_turn: None,
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: context.session_agent,
@@ -149,6 +149,7 @@ async fn prepared_turn_preserves_default_settings() {
         published_upstream_ref: None,
         generated_turn: None,
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: context.session_agent,
@@ -203,6 +204,7 @@ async fn harness_session_turns_take_the_commands_approved_to_leave_the_sandbox()
         published_upstream_ref: None,
         generated_turn: None,
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: context.session_agent,
@@ -243,6 +245,7 @@ async fn harness_session_turns_still_ask_when_approvals_cannot_be_read() {
         published_upstream_ref: None,
         generated_turn: None,
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: context.session_agent,
@@ -276,6 +279,7 @@ async fn prepared_turn_resolves_current_settings_but_keeps_the_queued_model() {
         published_upstream_ref: None,
         generated_turn: None,
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: context.session_agent,
@@ -338,6 +342,7 @@ async fn prepared_turn_falls_back_to_default_settings_when_storage_fails() {
         published_upstream_ref: None,
         generated_turn: None,
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: context.session_agent,
@@ -696,7 +701,7 @@ fn turn_test_context(db: AppRepositories) -> SessionWorkerContext {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),

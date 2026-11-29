@@ -210,6 +210,7 @@ async fn apply_implementation_effects(
         &post,
         TurnMetadata {
             is_user_message: false,
+            forwards_prompt: false,
             published_upstream_ref: upstream,
             generated_turn: None,
             orchestrator: None,

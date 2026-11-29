@@ -88,6 +88,7 @@ async fn test_cancel_after_preparation_marker_skips_start_and_fork_reply() {
                 published_upstream_ref: None,
                 generated_turn: None,
                 is_user_message: false,
+                forwards_prompt: false,
                 orchestrator: None,
                 review_comment_thread_ids: Vec::new(),
                 session_agent: context.session_agent,

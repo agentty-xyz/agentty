@@ -16,6 +16,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ag_protocol::{
     GraphDirective, GraphDirectiveItem, GraphDirectiveKind, OrchestratorBrief,
@@ -37,7 +39,7 @@ use crate::app::graph_reply::PendingGraphReply;
 use crate::app::orchestrator::{brief_outcome, confirmation_item};
 use crate::domain::session::SessionId;
 use crate::infra::db::{
-    DbError, OrchestratorDirectiveKey, OrchestratorDirectiveState, SessionOrchestration,
+    DbError, OrchestratorDirectiveState, ReportedOrchestratorDirective, SessionOrchestration,
 };
 use crate::presentation::execution_graph::blocked_reason_labels;
 
@@ -87,12 +89,82 @@ pub(crate) struct OrchestratorScope {
     pub(crate) graphs: BTreeMap<String, ScopedGraph>,
     /// Directive kinds the host applies on the turn.
     pub(crate) kinds: Vec<GraphDirectiveKind>,
-    /// Directives whose latest state the brief reported.
-    pub(crate) reported: Vec<OrchestratorDirectiveKey>,
-    /// The message the user wrote for the turn, which only a user's turn
-    /// has; it is what a forwarding answer sends.
-    pub(crate) user_message: Option<String>,
+    /// Whether the turn answers a message the user wrote, which accepting
+    /// an output needs.
+    pub(crate) is_user_turn: bool,
+    /// The message a forwarding answer may send: only a message the user
+    /// wrote, verbatim, and only while no later message was steered into
+    /// the turn.
+    pub(crate) forwardable: Option<ForwardableMessage>,
+    /// Directives the brief reported, with the state it reported.
+    pub(crate) reported: Vec<ReportedOrchestratorDirective>,
 }
+
+/// The message of a user's turn a forwarding answer may send, until a
+/// later message is steered into the turn.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ForwardableMessage {
+    /// The steering count when the turn started.
+    pub(crate) steered_at_start: u64,
+    /// The session's steering count.
+    pub(crate) steered: SteeredPrompts,
+    /// The message, as the user wrote it.
+    pub(crate) text: String,
+}
+
+impl ForwardableMessage {
+    /// The message, unless a later one was steered into the turn since it
+    /// started, so it no longer is what the user last said.
+    pub(crate) fn unsteered(&self) -> Option<&str> {
+        (self.steered.count() == self.steered_at_start).then_some(self.text.as_str())
+    }
+}
+
+/// What a session worker's user chat turns need when the session
+/// orchestrates its graphs.
+#[derive(Clone)]
+pub(crate) struct TurnOrchestration {
+    /// Builds the status brief of a user chat turn.
+    pub(crate) briefs: Arc<dyn OrchestratorBriefSource>,
+    /// Counts the prompts steered into the session's running turns, so a
+    /// turn can tell that a later message reached it.
+    pub(crate) steered: SteeredPrompts,
+}
+
+impl TurnOrchestration {
+    /// Orchestration whose briefs come from `briefs`, with nothing steered
+    /// yet.
+    pub(crate) fn new(briefs: Arc<dyn OrchestratorBriefSource>) -> Self {
+        Self {
+            briefs,
+            steered: SteeredPrompts::default(),
+        }
+    }
+}
+
+/// How many prompts were steered into a session's running turns.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SteeredPrompts(Arc<AtomicU64>);
+
+impl SteeredPrompts {
+    /// Prompts steered so far.
+    pub(crate) fn count(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// Counts one more steered prompt.
+    pub(crate) fn record(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl PartialEq for SteeredPrompts {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SteeredPrompts {}
 
 /// One graph a brief listed, under its handle.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -179,6 +251,9 @@ pub(crate) enum DirectiveRefusal {
     UnknownNode,
     /// A `start_graph` directive names an existing graph.
     UnexpectedGraph,
+    /// A forwarding answer has no message of the user's to forward: the
+    /// turn answers questions, or a later message was steered into it.
+    NotForwardable,
     /// Only a turn answering the user's own message may do this.
     UserTurnOnly,
 }
@@ -204,6 +279,10 @@ impl DirectiveRefusal {
             Self::UnknownGraph => "it names a graph the status did not list",
             Self::UnknownNode => "it names a node the status did not list",
             Self::UnexpectedGraph => "a new graph names no existing graph",
+            Self::NotForwardable => {
+                "only a message the user wrote in this turn, unchanged, can be forwarded; write \
+                 the answer in `text` instead"
+            }
             Self::UserTurnOnly => "only a turn answering your own message may do this",
         }
     }
@@ -279,7 +358,7 @@ impl OrchestratorScope {
         brief: &OrchestratorBrief,
         mut graphs: BTreeMap<String, ScopedGraph>,
         targets: &[Option<WaitTarget>],
-        reported: Vec<OrchestratorDirectiveKey>,
+        reported: Vec<ReportedOrchestratorDirective>,
     ) -> Self {
         let mut scoped = BTreeMap::new();
         // Every listed graph has its scope, since both come from the same
@@ -308,9 +387,10 @@ impl OrchestratorScope {
         Self {
             agent_ids: brief.agents.iter().map(|agent| agent.id.clone()).collect(),
             graphs: scoped,
+            forwardable: None,
+            is_user_turn: false,
             kinds: brief.directive_kinds.clone(),
             reported,
-            user_message: None,
         }
     }
 }
@@ -333,8 +413,8 @@ pub(crate) struct BriefSources {
     pub(crate) orchestration: SessionOrchestration,
     /// Where the directives no brief reported yet stand, oldest first.
     pub(crate) outcomes: Vec<OrchestratorBriefOutcome>,
-    /// The directives those outcomes report.
-    pub(crate) reported: Vec<OrchestratorDirectiveKey>,
+    /// The directives those outcomes report, with their states.
+    pub(crate) reported: Vec<ReportedOrchestratorDirective>,
     /// What waits for a reply, in the order it arose.
     pub(crate) waiting: Vec<BriefWaiting>,
     /// Task worktrees the session keeps.
@@ -564,7 +644,13 @@ impl AppServices {
             confirmations: awaiting.iter().map(confirmation_item).collect(),
             entries,
             outcomes: unreported[shown..].iter().map(brief_outcome).collect(),
-            reported: unreported.into_iter().map(|record| record.key).collect(),
+            reported: unreported
+                .into_iter()
+                .map(|record| ReportedOrchestratorDirective {
+                    key: record.key,
+                    state: record.state,
+                })
+                .collect(),
             graphs,
             is_partial: snapshot.is_partial(),
             omitted_graphs,

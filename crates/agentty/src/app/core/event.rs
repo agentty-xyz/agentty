@@ -66,6 +66,16 @@ pub(crate) enum AppRuntimeEvent {
     Session(Box<SessionRuntimeCommand>),
 }
 
+/// One batch of graph directives an orchestrator turn of a session
+/// recorded.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct DirectiveBatch {
+    /// The batch the turn recorded.
+    pub(crate) batch_id: String,
+    /// The session whose turn recorded it.
+    pub(crate) session_id: SessionId,
+}
+
 /// Internal app events emitted by background workers and workflows.
 ///
 /// Producers should emit events only; state mutation is centralized in
@@ -339,9 +349,9 @@ pub(crate) enum AppEvent {
         attempt_id: String,
         session_id: SessionId,
     },
-    /// Indicates that an orchestrator turn of one session recorded graph
+    /// Indicates that an orchestrator turn recorded a batch of graph
     /// directives the app still has to apply.
-    OrchestratorDirectivesRecorded { session_id: SessionId },
+    OrchestratorDirectivesRecorded(DirectiveBatch),
     /// Indicates a transient workflow notice changed for one session.
     SessionWorkflowNoticeUpdated {
         notice: String,
@@ -474,8 +484,9 @@ pub(super) struct AppEventBatch {
     /// Retains every Implementer success, including duplicates, so ownership
     /// matching decides which completion may start review.
     pub(super) implementer_attempt_successes: Vec<(SessionId, String)>,
-    /// Sessions whose orchestrator turns recorded directives to apply.
-    pub(super) orchestrator_directive_sessions: HashSet<SessionId>,
+    /// Directive batches orchestrator turns recorded for the app to apply,
+    /// in the order they were recorded.
+    pub(super) orchestrator_directive_batches: Vec<DirectiveBatch>,
     pub(super) latest_available_version_update: Option<LatestAvailableVersionUpdate>,
     /// Latest remote-control connections with their server generation.
     pub(super) remote_control_status: Option<(u64, ag_remote::RemoteServerStatus)>,
@@ -599,7 +610,7 @@ impl AppEventBatch {
             || self.update_status.is_some()
             || !self.applied_turns.is_empty()
             || !self.implementer_attempt_successes.is_empty()
-            || !self.orchestrator_directive_sessions.is_empty()
+            || !self.orchestrator_directive_batches.is_empty()
             || !self.at_mention_description_updates.is_empty()
             || !self.at_mention_entries_updates.is_empty()
             || !self.branch_publish_action_updates.is_empty()
@@ -668,8 +679,8 @@ impl AppEventBatch {
                 attempt_id,
                 session_id,
             } => self.collect_implementer_attempt_succeeded(session_id, attempt_id),
-            AppEvent::OrchestratorDirectivesRecorded { session_id } => {
-                self.orchestrator_directive_sessions.insert(session_id);
+            AppEvent::OrchestratorDirectivesRecorded(batch) => {
+                self.orchestrator_directive_batches.push(batch);
             }
             AppEvent::SessionGeneratedTurnUpdated { session_id, update } => {
                 self.session_ids.insert(session_id.clone());
@@ -836,7 +847,7 @@ impl AppEventBatch {
             | AppEvent::ReviewWatchRerunFinished { .. }
             | AppEvent::ReviewRequestMergeCompleted { .. }) => self.collect_workflow_event(event),
             AppEvent::ImplementerAttemptSucceeded { .. }
-            | AppEvent::OrchestratorDirectivesRecorded { .. }
+            | AppEvent::OrchestratorDirectivesRecorded(_)
             | AppEvent::ProjectDiscoveryCompleted { .. }
             | AppEvent::ReviewProgressUpdated { .. }
             | AppEvent::SessionCreationCompleted { .. }
@@ -1380,8 +1391,8 @@ impl App {
             self.apply_agent_response_received(&session_id, &turn_applied_state)
                 .await;
         }
-        for session_id in std::mem::take(&mut event_batch.orchestrator_directive_sessions) {
-            Box::pin(self.apply_orchestrator_directives(&session_id)).await;
+        for batch in std::mem::take(&mut event_batch.orchestrator_directive_batches) {
+            Box::pin(self.apply_orchestrator_directives(&batch.session_id, &batch.batch_id)).await;
         }
     }
 

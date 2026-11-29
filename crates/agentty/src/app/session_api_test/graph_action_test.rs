@@ -269,7 +269,8 @@ async fn each_offered_action_admits_the_mutation_the_terminal_inspector_admits()
                                 GraphNodeContinuation::Reply { message, .. } => {
                                     name == "reply" && message == "Shorter, please"
                                 }
-                                GraphNodeContinuation::Answer { .. } => false,
+                                GraphNodeContinuation::Answer { .. }
+                                | GraphNodeContinuation::OrchestratorReply { .. } => false,
                             }
                     })
                     .return_once(|_| Ok(true));

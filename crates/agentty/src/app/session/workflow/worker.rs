@@ -37,7 +37,7 @@ use crate::app::branch_publish::{
 };
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::{GRAPH_ACTIVITY_OPERATION_KIND, GraphActivityRegistry};
-use crate::app::orchestrator_brief::{OrchestratorBriefSource, OrchestratorScope};
+use crate::app::orchestrator_brief::{OrchestratorScope, TurnOrchestration};
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
 use crate::app::{AppEvent, AppServices, SessionManager, spawn};
@@ -92,6 +92,10 @@ pub(super) struct TurnMetadata {
     /// the host composes, such as `/apply`, an automatic fix, a hidden
     /// durable message, or a task's message, leaves it off.
     pub(super) is_user_message: bool,
+    /// Whether the prompt is that message verbatim, which a forwarding
+    /// answer may send to a graph node: a new or queued message, or a shown
+    /// message from a device, but not answers to questions.
+    pub(super) forwards_prompt: bool,
     /// What the turn's graph directives may name, set at turn start when a
     /// user chat turn of an orchestrated session carries a status brief;
     /// `None` for every other turn, whose directives the host ignores.
@@ -664,9 +668,9 @@ pub(super) struct SessionWorkerContext {
     /// Harness models a Fast default naming one needs ready before title
     /// and auto-commit utility prompts use it.
     pub(super) harness_models: HarnessModels,
-    /// Builds the status brief of a user chat turn when the session
-    /// orchestrates its graphs.
-    pub(super) orchestrator_briefs: Arc<dyn OrchestratorBriefSource>,
+    /// What a user chat turn needs when the session orchestrates its
+    /// graphs.
+    pub(super) orchestration: TurnOrchestration,
     /// In-memory queue of prompts staged while the session is `InProgress`.
     ///
     /// Shared with [`SessionHandles::queued_messages`]. The worker drains
@@ -709,7 +713,7 @@ impl SessionWorkerContext {
             git_client: services.git_client(),
             graph_activity: services.graph_activity.clone(),
             harness_models: services.harness_models(),
-            orchestrator_briefs: Arc::new(services.clone()),
+            orchestration: TurnOrchestration::new(Arc::new(services.clone())),
             queued_messages: Arc::clone(&runtime.queued_messages),
             review_request_client: Arc::clone(&runtime.review_request_client),
             session_update_versions: Arc::clone(&runtime.session_update_versions),
@@ -1585,16 +1589,18 @@ impl SessionWorkerService {
         }
 
         let session_run = services.session_run(&runtime.session_id, runtime.session_agent.kind());
-        let steering_deliveries = Arc::<SteeringDeliveries>::default();
+        let context = SessionWorkerContext::from_runtime(services, runtime, session_run.clone());
+        let steering_deliveries = Arc::new(SteeringDeliveries::counting(
+            context.orchestration.steered.clone(),
+        ));
         self.session_runs.insert(
             runtime.session_id.clone(),
             LiveSessionRun {
-                session_run: session_run.clone(),
+                session_run,
                 steering_deliveries: Arc::clone(&steering_deliveries),
             },
         );
 
-        let context = SessionWorkerContext::from_runtime(services, runtime, session_run);
         let worker = SessionWorkerHandle::spawn(
             SessionWorkerHost {
                 graph_resources: Arc::clone(&services.graph_resources),
@@ -2127,6 +2133,7 @@ impl SessionWorkerService {
             // the user wrote.
             turn_metadata: TurnMetadata {
                 published_upstream_ref,
+                forwards_prompt: true,
                 generated_turn: None,
                 is_user_message: true,
                 orchestrator: None,

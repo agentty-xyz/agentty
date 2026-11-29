@@ -313,7 +313,8 @@ impl SqliteGraphRepository {
                     serde_json::json!(answers)
                 )
             }
-            GraphNodeContinuation::Reply { message, .. } => {
+            GraphNodeContinuation::Reply { message, .. }
+            | GraphNodeContinuation::OrchestratorReply { message } => {
                 if message.trim().is_empty()
                     || !matches!(
                         node.execution.context,
@@ -336,10 +337,14 @@ impl SqliteGraphRepository {
                     ));
                 }
 
-                format!(
-                    "Explicit user reply (JSON data):\n{}",
-                    serde_json::json!({ "message": message })
-                )
+                // The frame says who wrote the guidance, so a node never takes
+                // the orchestrator's answer for the user's.
+                let frame = if matches!(kind, GraphNodeContinuation::Reply { .. }) {
+                    "Explicit user reply (JSON data)"
+                } else {
+                    "Answer from the session's orchestrator, not the user (JSON data)"
+                };
+                format!("{frame}:\n{}", serde_json::json!({ "message": message }))
             }
         };
         Ok(prompt)

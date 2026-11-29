@@ -181,9 +181,9 @@ async fn test_enqueue_reply_command_reports_worker_failure_in_transcript() {
     );
     let prompt = TurnPrompt::from_text("Continue".to_string());
     let command = SessionManager::build_session_command(BuildSessionCommandInput {
+        author: super::super::PromptAuthor::User,
         generated_turn: None,
         is_first_message: false,
-        is_user_message: true,
         operation_id: None,
         prompt: prompt.clone(),
         published_upstream_ref: None,

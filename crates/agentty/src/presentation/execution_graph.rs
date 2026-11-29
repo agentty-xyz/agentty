@@ -765,11 +765,12 @@ pub(crate) fn unmeasured_note(unmeasured: usize) -> String {
 
 /// Tells the user which nodes withdrawing `node_id` took out of `graph`, as
 /// `progress` reports them: the node itself, then its children, then every
-/// other node that went with it.
+/// other node that went with it, each named by `name`.
 pub(crate) fn withdrawal_notice(
     graph: Option<&ExecutionGraph>,
     progress: Option<&ExecutionGraphProgress>,
     node_id: &str,
+    name: fn(&str) -> String,
 ) -> String {
     let (children, others): (Vec<_>, Vec<_>) = progress
         .into_iter()
@@ -784,7 +785,7 @@ pub(crate) fn withdrawal_notice(
                     )
                 })
         })
-        .map(|node| node.node_id.clone())
+        .map(|node| node.node_id.as_str())
         .partition(|id| {
             graph.is_some_and(|graph| {
                 graph
@@ -793,14 +794,26 @@ pub(crate) fn withdrawal_notice(
                     .any(|node| node.id == *id && node.parent_id.as_deref() == Some(node_id))
             })
         });
+    let node = name(node_id);
     if children.is_empty() && others.is_empty() {
-        return format!("Withdrew {node_id}; it will not run.");
+        return format!("Withdrew {node}; it will not run.");
     }
+    let names = |ids: Vec<&str>| ids.into_iter().map(name).collect::<Vec<_>>();
 
     format!(
         "{}.",
-        withdrawal_summary("Withdrew", node_id, &children, &others)
+        withdrawal_summary("Withdrew", &node, &names(children), &names(others))
     )
+}
+
+/// Names `node_id` as it is, for a status line.
+pub(crate) fn plain_node_name(node_id: &str) -> String {
+    node_id.to_string()
+}
+
+/// Names `node_id` in a code span, for a transcript notice.
+pub(crate) fn code_node_name(node_id: &str) -> String {
+    format!("`{}`", node_id.replace('`', "'"))
 }
 
 /// `verb` and `node_id`, then the `children` and the `others` a withdrawal

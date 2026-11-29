@@ -16,7 +16,7 @@ use async_trait::async_trait;
 
 use super::{
     BriefGraph, BriefSources, BriefWaiting, DirectiveRefusal, OrchestratorBriefSource,
-    OrchestratorTurn, WaitTarget,
+    OrchestratorTurn, TurnOrchestration, WaitTarget,
 };
 use crate::domain::session::SessionId;
 use crate::infra::db::SessionOrchestration;
@@ -29,6 +29,13 @@ pub(crate) struct NoOrchestratorBriefs;
 impl OrchestratorBriefSource for NoOrchestratorBriefs {
     async fn orchestrator_turn(&self, _: &SessionId, _: &Path) -> Option<OrchestratorTurn> {
         None
+    }
+}
+
+impl TurnOrchestration {
+    /// Orchestration of a session that does not orchestrate its graphs.
+    pub(crate) fn unorchestrated() -> Self {
+        Self::new(std::sync::Arc::new(NoOrchestratorBriefs))
     }
 }
 
@@ -654,9 +661,12 @@ fn a_brief_carries_outcomes_and_confirmations_and_its_scope_the_waiting_targets(
         node: None,
         state: ag_protocol::OrchestratorBriefOutcomeState::Applied,
     }];
-    let reported = crate::infra::db::OrchestratorDirectiveKey {
-        batch_id: "batch".into(),
-        position: 0,
+    let reported = crate::infra::db::ReportedOrchestratorDirective {
+        key: crate::infra::db::OrchestratorDirectiveKey {
+            batch_id: "batch".into(),
+            position: 0,
+        },
+        state: crate::infra::db::OrchestratorDirectiveState::Applied,
     };
     sources.reported = vec![reported.clone()];
     sources.graphs[1].budget_ids = Vec::new();

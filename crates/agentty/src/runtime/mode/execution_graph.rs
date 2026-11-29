@@ -10,7 +10,7 @@ use crate::app::graph_view::GraphViewAction;
 use crate::domain::input::InputState;
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::execution_graph::{
-    GraphEditKind, GraphEditor, GraphView, withdrawal_notice,
+    GraphEditKind, GraphEditor, GraphView, plain_node_name, withdrawal_notice,
 };
 use crate::presentation::session_document::SessionDocumentRestore;
 use crate::runtime::EventResult;
@@ -144,9 +144,12 @@ impl AdmittedAction {
             }
             Self::Other => "Action admitted. Refresh to inspect progress.".into(),
             Self::ReclaimSpace => "Freeing the listed directories; the chat says what went.".into(),
-            Self::Withdraw(node_id) => {
-                withdrawal_notice(view.graph(), view.progress.as_ref(), node_id)
-            }
+            Self::Withdraw(node_id) => withdrawal_notice(
+                view.graph(),
+                view.progress.as_ref(),
+                node_id,
+                plain_node_name,
+            ),
         }
     }
 }

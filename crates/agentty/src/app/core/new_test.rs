@@ -457,6 +457,61 @@ async fn test_new_with_clients_retries_recovery_after_operation_update_failure()
     assert!(retried_startup.is_ok());
 }
 
+#[tokio::test]
+/// Verifies a failed refusal of a previous run's orchestrator directives
+/// fails startup like the other recoveries, so none is applied late.
+async fn test_new_with_clients_fails_when_leftover_directives_cannot_be_refused() {
+    // Arrange
+    let base_dir = tempdir().expect("failed to create temp dir");
+    let base_path = base_dir.path().to_path_buf();
+    let (database, pool) = AppRepositories::in_memory_with_pool()
+        .await
+        .expect("db should open");
+    let project_id = database
+        .projects()
+        .upsert_project(&base_path.to_string_lossy(), None)
+        .await
+        .expect("failed to upsert project");
+    database
+        .sessions()
+        .insert_session("sess1", "gemini-3.8-flash", "main", "Review", project_id)
+        .await
+        .expect("failed to insert session");
+    sqlx::query(
+        "INSERT INTO session_orchestration_directive (batch_id, position, session_id, directive, \
+         state, created_at) VALUES ('batch', 0, 'sess1', '{}', 'pending', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("failed to insert directive");
+    sqlx::query(
+        "CREATE TRIGGER fail_directive_refusal BEFORE UPDATE OF state ON \
+         session_orchestration_directive BEGIN SELECT RAISE(FAIL, 'refusal failed'); END",
+    )
+    .execute(&pool)
+    .await
+    .expect("failed to create refusal trigger");
+
+    // Act
+    let failed_startup = App::new_with_clients(
+        base_path.clone(),
+        base_path,
+        None,
+        database,
+        crate::test_support::test_app_clients(),
+    )
+    .await;
+
+    // Assert
+    let error = failed_startup.err().expect("startup should fail");
+    assert!(matches!(error, AppError::Workflow(_)));
+    assert!(
+        error
+            .to_string()
+            .contains("Startup recovery did not complete")
+    );
+}
+
 impl App {
     /// Builds app state from persisted data with explicit external clients.
     ///

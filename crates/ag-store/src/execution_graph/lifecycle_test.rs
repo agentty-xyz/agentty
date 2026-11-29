@@ -568,6 +568,42 @@ async fn graph_lifecycle_reply_revises_settled_output_with_its_attachments() {
 }
 
 #[tokio::test]
+async fn an_orchestrator_reply_reaches_the_node_framed_as_the_orchestrators() {
+    // Arrange
+    let database = database(true).await;
+    let repository = database.graphs();
+    let source = claim(&database, "first").await;
+    settle(&database, &source, r#"{"answer":"Plan"}"#).await;
+
+    // Act
+    let is_authorized = repository
+        .continue_node(&action(
+            &source,
+            GraphNodeContinuation::OrchestratorReply {
+                message: "Use the session cache".into(),
+            },
+        ))
+        .await
+        .expect("reply");
+    let revision = claim(&database, "first").await;
+    let history = repository
+        .execution_history(&revision.record.execution)
+        .await
+        .expect("history")
+        .expect("replay");
+
+    // Assert
+    assert!(is_authorized);
+    let prompt = history.continuation_prompt.expect("current reply");
+    assert!(
+        prompt.starts_with("Answer from the session's orchestrator, not the user (JSON data):")
+    );
+    assert!(prompt.contains("Use the session cache"));
+    assert!(!prompt.contains("Explicit user reply"));
+    assert_eq!(history.attachments, []);
+}
+
+#[tokio::test]
 async fn graph_lifecycle_replies_reject_blank_running_and_accepted_work() {
     // Arrange
     let database = database(true).await;

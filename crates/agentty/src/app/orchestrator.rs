@@ -9,7 +9,8 @@
 //! checking that its target is still the one the turn saw, writes a notice,
 //! and records where it stands for the next turn's brief. A cancel is never
 //! applied from a directive: it waits for the user's confirmation in the
-//! terminal. Directives left pending by a restart are refused at startup.
+//! terminal. Directives a restart left pending or unanswered are refused at
+//! startup.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU64;
@@ -30,23 +31,22 @@ use crate::app::command_gateway::{
     CommandDelivery, CommandInitiator, SessionCommand, SessionMutation,
 };
 use crate::app::orchestrator_brief::{
-    DirectiveRefusal, OrchestratorScope, ScopedGraph, ScopedNode, turn_directives,
+    DirectiveRefusal, ForwardableMessage, OrchestratorScope, ScopedGraph, ScopedNode,
+    turn_directives,
 };
 use crate::domain::session::SessionId;
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::infra::db::{
-    AppRepositories, NewOrchestratorDirective, OrchestratorDirectiveKey,
+    AppRepositories, DbError, NewOrchestratorDirective, OrchestratorDirectiveKey,
     OrchestratorDirectiveRecord, OrchestratorDirectiveState, PoolGrant,
 };
 use crate::presentation::app_mode::AppMode;
-use crate::presentation::execution_graph::{OWNED_WORKTREE_CANCEL_DROPS, withdrawal_notice};
+use crate::presentation::execution_graph::{
+    OWNED_WORKTREE_CANCEL_DROPS, code_node_name, withdrawal_notice,
+};
 
 /// Who the host records as acting on a directive's behalf.
 pub(crate) const ORCHESTRATOR_ACTOR: &str = "orchestrator";
-
-/// How a node reads an answer the session's model wrote, so it never takes
-/// it for the user's.
-const ORCHESTRATOR_ANSWER_LEAD: &str = "Answer from the session's orchestrator, not the user:";
 
 /// Why a directive a restart left pending is refused.
 pub(crate) const RESTART_REFUSAL: &str =
@@ -256,7 +256,7 @@ impl OrchestratorScope {
                     revision,
                 })
             }
-            GraphDirectiveKind::AcceptOutput if self.user_message.is_none() => {
+            GraphDirectiveKind::AcceptOutput if !self.is_user_turn => {
                 Err(DirectiveRefusal::UserTurnOnly)
             }
             GraphDirectiveKind::AcceptOutput => match node.outputs.as_slice() {
@@ -276,19 +276,23 @@ impl OrchestratorScope {
     /// as the orchestrator's.
     fn answer_of(&self, directive: &GraphDirective) -> Result<(String, bool), DirectiveRefusal> {
         let Some(text) = &directive.text else {
+            // Only the user's own words are forwarded, so a turn answering
+            // questions, or one a later message was steered into, has
+            // nothing to forward.
             let message = self
-                .user_message
-                .clone()
-                .ok_or(DirectiveRefusal::UserTurnOnly)?;
+                .forwardable
+                .as_ref()
+                .and_then(ForwardableMessage::unsteered)
+                .ok_or(DirectiveRefusal::NotForwardable)?;
 
-            return Ok((message, true));
+            return Ok((message.to_string(), true));
         };
         let answer = cleaned_text(text);
         if answer.is_empty() || answer.len() > GraphDirective::TEXT_MAX_BYTES {
             return Err(DirectiveRefusal::InvalidAnswer);
         }
 
-        Ok((format!("{ORCHESTRATOR_ANSWER_LEAD}\n\n{answer}"), false))
+        Ok((answer, false))
     }
 
     /// Resolves an `extend_budget` directive on `graph`.
@@ -538,20 +542,31 @@ impl Applied {
 
 impl App {
     /// Refuses every directive a previous run of the application left
-    /// pending, so none is applied late.
-    pub(crate) async fn refuse_leftover_orchestrator_directives(repositories: &AppRepositories) {
-        if let Err(error) = repositories
+    /// pending or waiting for a confirmation, so none is applied or asked
+    /// late.
+    ///
+    /// # Errors
+    /// Returns an error when the refusal cannot be recorded, which fails
+    /// startup like the other recoveries.
+    pub(crate) async fn refuse_leftover_orchestrator_directives(
+        repositories: &AppRepositories,
+    ) -> Result<(), DbError> {
+        repositories
             .session_orchestration()
-            .refuse_pending_orchestrator_directives(RESTART_REFUSAL)
+            .refuse_unsettled_orchestrator_directives(RESTART_REFUSAL)
             .await
-        {
-            tracing::warn!(%error, "leftover orchestrator directives could not be refused");
-        }
+            .map(|_| ())
     }
 
-    /// Applies each pending directive of `session_id` in the order its turn
-    /// sent them, writing a notice for each and recording where it stands.
-    pub(crate) async fn apply_orchestrator_directives(&mut self, session_id: &SessionId) {
+    /// Applies each pending directive of the batch `batch_id` of
+    /// `session_id` in the order its turn sent them, writing a notice for
+    /// each and recording where it stands. A pending directive of any other
+    /// batch stays as it is, so none is applied after a later message.
+    pub(crate) async fn apply_orchestrator_directives(
+        &mut self,
+        session_id: &SessionId,
+        batch_id: &str,
+    ) {
         let pending = match self
             .services
             .db()
@@ -566,8 +581,11 @@ impl App {
                 return;
             }
         };
-        for record in pending {
-            Box::pin(self.apply_orchestrator_directive(session_id, &record)).await;
+        for record in pending
+            .iter()
+            .filter(|record| record.key.batch_id == batch_id)
+        {
+            Box::pin(self.apply_orchestrator_directive(session_id, record)).await;
         }
         self.graph_chat.invalidate();
     }
@@ -639,14 +657,15 @@ impl App {
                 self.apply_withdrawal(action_id, control, node_id, &target)
                     .await
             }
-            DirectiveAction::CancelNode { .. } => Applied {
-                detail: format!(
-                    "The chat asks to cancel {target}, which is running. Confirm or decline it in \
-                     the terminal."
-                ),
-                is_settled: false,
-                state: OrchestratorDirectiveState::AwaitingConfirmation,
-            },
+            DirectiveAction::CancelNode {
+                execution,
+                graph_id,
+                node_id,
+                ..
+            } => {
+                self.ask_cancel(session_id, graph_id, node_id, execution, &target)
+                    .await
+            }
             DirectiveAction::AnswerNode {
                 execution,
                 graph_id,
@@ -655,23 +674,37 @@ impl App {
                 node_id,
                 revision,
             } => {
-                let account = if *is_forwarded {
-                    format!("Forwarded your message to {target} as its answer.")
+                // A forwarded message reaches the node as the user's reply,
+                // and a written answer framed as the orchestrator's.
+                let (account, kind) = if *is_forwarded {
+                    (
+                        format!("Forwarded your message to {target} as its answer."),
+                        GraphNodeContinuation::Reply {
+                            attachments: Vec::new(),
+                            message: message.clone(),
+                        },
+                    )
                 } else {
-                    let answer = message
-                        .strip_prefix(ORCHESTRATOR_ANSWER_LEAD)
-                        .unwrap_or(message);
-
-                    format!("Answered {target} for the chat: {}", quoted(answer))
+                    let quote = quoted(message);
+                    // The notice quotes a bounded line; the node's own
+                    // conversation holds the whole answer.
+                    let shortened = if quote.ends_with('…') {
+                        " (shortened here; the node's conversation in the graph view has all of it)"
+                    } else {
+                        ""
+                    };
+                    (
+                        format!("Answered {target} for the chat: {quote}{shortened}"),
+                        GraphNodeContinuation::OrchestratorReply {
+                            message: message.clone(),
+                        },
+                    )
                 };
                 let request = ContinueGraphNodeRequest {
                     action_id,
                     execution: execution.clone(),
                     graph_id: graph_id.clone(),
-                    kind: GraphNodeContinuation::Reply {
-                        attachments: Vec::new(),
-                        message: message.clone(),
-                    },
+                    kind,
                     node_id: node_id.clone(),
                     revision: *revision,
                 };
@@ -711,6 +744,50 @@ impl App {
         }
     }
 
+    /// Asks the user to confirm canceling `execution` of `node_id`, unless
+    /// the user is already asked about it or it no longer runs, so one
+    /// execution never piles up confirmations.
+    async fn ask_cancel(
+        &self,
+        session_id: &SessionId,
+        graph_id: &str,
+        node_id: &str,
+        execution: &GraphExecutionRef,
+        target: &str,
+    ) -> Applied {
+        let awaiting = self
+            .services
+            .db()
+            .session_orchestration()
+            .orchestrator_directives(session_id, OrchestratorDirectiveState::AwaitingConfirmation)
+            .await;
+        let is_asked = match awaiting {
+            Ok(awaiting) => awaiting.iter().any(|record| {
+                matches!(
+                    stored_directive(record).action,
+                    Some(DirectiveAction::CancelNode { execution: ref asked, .. })
+                        if asked == execution
+                )
+            }),
+            Err(error) => return Applied::refused(error.to_string()),
+        };
+        if is_asked {
+            return Applied::refused("the user is already asked to confirm this cancel");
+        }
+        if !self.runs_execution(graph_id, node_id, execution).await {
+            return Applied::refused("the node is no longer running");
+        }
+
+        Applied {
+            detail: format!(
+                "The chat asks to cancel {target}, which is running. Confirm or decline it in the \
+                 terminal."
+            ),
+            is_settled: false,
+            state: OrchestratorDirectiveState::AwaitingConfirmation,
+        }
+    }
+
     /// Withdraws `node_id`, which never started, and its unstarted
     /// dependents, under `action_id`.
     async fn apply_withdrawal(
@@ -743,6 +820,7 @@ impl App {
             definition.ok().flatten().as_ref(),
             progress.ok().flatten().as_ref(),
             node_id,
+            code_node_name,
         );
 
         Applied::done(format!("{account} The chat asked for this in {target}."))
@@ -848,8 +926,11 @@ impl App {
     }
 
     /// Adds a directive's calls from the session's pool to a graph's
-    /// budget, in one store transaction that also records the directive
-    /// applied, then hands them to the graph's live driver.
+    /// budget. It does not go through the command gateway's budget
+    /// mutation, because the pool, the extension, and the directive's state
+    /// change in one store transaction, but it makes the same checks: a
+    /// completed graph takes no calls. A grant hands the calls to the
+    /// graph's live driver and tells paired devices to refetch.
     async fn extend_graph_budget_from_pool(
         &mut self,
         session_id: &SessionId,
@@ -857,6 +938,15 @@ impl App {
         target: &str,
         request: &ExtendGraphBudgetRequest,
     ) -> Applied {
+        match self
+            .services
+            .execution_graph_progress(&request.graph.graph_id)
+            .await
+        {
+            Ok(Some(progress)) if progress.status != ExecutionGraphStatus::Completed => {}
+            Ok(_) => return Applied::refused("the graph has completed and needs no more calls"),
+            Err(error) => return Applied::refused(error.to_string()),
+        }
         let detail = format!(
             "Added {} calls to {target} from the session's pool.",
             request.additional_calls
@@ -874,6 +964,7 @@ impl App {
                     &request.budget_id,
                     request.additional_calls,
                 );
+                self.publish_session_change();
 
                 Applied {
                     detail: format!("{detail} {left} calls are left in the pool."),
@@ -894,7 +985,8 @@ impl App {
     }
 
     /// The oldest cancel of `session_id` that waits for the user's
-    /// confirmation, with the question the terminal asks.
+    /// confirmation, with the question the terminal asks. A cancel whose
+    /// execution has since ended is closed as moot instead of being asked.
     pub(crate) async fn pending_orchestrator_confirmation(
         &self,
         session_id: &SessionId,
@@ -906,30 +998,105 @@ impl App {
             .orchestrator_directives(session_id, OrchestratorDirectiveState::AwaitingConfirmation)
             .await
             .ok()?;
-
-        awaiting.into_iter().find_map(|record| {
+        for record in awaiting {
             let stored = stored_directive(&record);
             let Some(DirectiveAction::CancelNode {
-                in_own_worktree, ..
+                execution,
+                graph_id,
+                in_own_worktree,
+                node_id,
+                ..
             }) = &stored.action
             else {
-                return None;
+                continue;
             };
+            if !self.runs_execution(graph_id, node_id, execution).await {
+                self.close_moot_cancel(session_id, &record.key, &stored)
+                    .await;
+
+                continue;
+            }
             let worktree = if *in_own_worktree {
                 format!(" {OWNED_WORKTREE_CANCEL_DROPS}.")
             } else {
                 String::new()
             };
 
-            Some((
+            return Some((
                 record.key,
                 format!(
                     "The session's chat asks to cancel {}, which is running. Canceling stops its \
                      turn, which then produces no result.{worktree}",
                     target_name(&stored)
                 ),
-            ))
-        })
+            ));
+        }
+
+        None
+    }
+
+    /// Whether `node_id` of `graph_id` still runs, or waits to run,
+    /// `execution` as its latest execution, so canceling it means something.
+    async fn runs_execution(
+        &self,
+        graph_id: &str,
+        node_id: &str,
+        execution: &GraphExecutionRef,
+    ) -> bool {
+        self.services
+            .execution_graph_progress(graph_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|progress| {
+                progress.nodes.iter().any(|node| {
+                    node.node_id == node_id
+                        && node.executions.last() == Some(execution)
+                        && matches!(
+                            node.status,
+                            GraphNodeStatus::Queued | GraphNodeStatus::Running
+                        )
+                })
+            })
+    }
+
+    /// Closes the cancel `key` of `session_id`, whose execution ended while
+    /// it waited for the user, so nothing is asked or reported as kept.
+    async fn close_moot_cancel(
+        &self,
+        session_id: &SessionId,
+        key: &OrchestratorDirectiveKey,
+        stored: &StoredDirective,
+    ) {
+        let detail = format!(
+            "Closed the chat's request to cancel {}: it stopped running before you answered, so \
+             there is nothing to cancel.",
+            target_name(stored)
+        );
+        match self
+            .services
+            .db()
+            .session_orchestration()
+            .settle_orchestrator_directive(
+                key,
+                OrchestratorDirectiveState::AwaitingConfirmation,
+                OrchestratorDirectiveState::Refused,
+                &detail,
+            )
+            .await
+        {
+            Ok(true) => {
+                self.append_output_for_session(
+                    session_id,
+                    &TranscriptNotice::Graph.format(&detail),
+                )
+                .await;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(%error, "a moot orchestrator cancel could not be closed");
+            }
+        }
     }
 
     /// Applies the user's answer to the open orchestrator cancel
@@ -972,6 +1139,19 @@ impl App {
             return;
         };
         let stored = stored_directive(&record);
+        if let Some(DirectiveAction::CancelNode {
+            execution,
+            graph_id,
+            node_id,
+            ..
+        }) = &stored.action
+            && !self.runs_execution(graph_id, node_id, execution).await
+        {
+            self.close_moot_cancel(session_id, key, &stored).await;
+            self.graph_chat.invalidate();
+
+            return;
+        }
         let target = target_name(&stored);
         let (state, detail) = match (&stored.action, is_confirmed) {
             (

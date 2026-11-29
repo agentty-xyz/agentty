@@ -116,8 +116,19 @@ pub struct OrchestratorTurnRecord {
     pub batch_id: String,
     /// The turn's directives, as the host read and checked them.
     pub directives: Vec<NewOrchestratorDirective>,
-    /// Directives whose state the turn's brief reported.
-    pub reported: Vec<OrchestratorDirectiveKey>,
+    /// Directives whose state the turn's brief reported, with that state.
+    pub reported: Vec<ReportedOrchestratorDirective>,
+}
+
+/// One directive a brief reported, with the state it reported. It counts as
+/// reported only while it still holds that state, so a change during the
+/// turn reaches the next brief.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReportedOrchestratorDirective {
+    /// The directive.
+    pub key: OrchestratorDirectiveKey,
+    /// The state the brief reported.
+    pub state: OrchestratorDirectiveState,
 }
 
 /// One recorded directive.
@@ -223,10 +234,10 @@ pub trait SessionOrchestrationRepository: Send + Sync {
         additional_calls: u64,
     ) -> Result<bool, DbError>;
 
-    /// Refuses, with `detail`, every directive still pending, such as the
-    /// ones a restart left behind, so none is applied late. Returns how
-    /// many it refused.
-    async fn refuse_pending_orchestrator_directives(&self, detail: &str) -> Result<u64, DbError>;
+    /// Refuses, with `detail`, every directive still pending or waiting
+    /// for a confirmation, such as the ones a restart left behind, so none
+    /// is applied or asked late. Returns how many it refused.
+    async fn refuse_unsettled_orchestrator_directives(&self, detail: &str) -> Result<u64, DbError>;
 }
 
 /// Records an orchestrator turn's directives and marks what its brief
@@ -259,17 +270,19 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         .execute(&mut *connection)
         .await?;
     }
-    for key in &record.reported {
-        let position = i64::from(key.position);
+    for reported in &record.reported {
+        let position = i64::from(reported.key.position);
+        let state = reported.state.as_str();
         sqlx::query!(
             r"
 UPDATE session_orchestration_directive
 SET is_reported = 1
-WHERE batch_id = ? AND position = ? AND session_id = ? AND state <> 'pending'
+WHERE batch_id = ? AND position = ? AND session_id = ? AND state = ?
 ",
-            key.batch_id,
+            reported.key.batch_id,
             position,
-            session_id
+            session_id,
+            state
         )
         .execute(&mut *connection)
         .await?;
@@ -624,14 +637,14 @@ WHERE session_id = ?
         Ok(true)
     }
 
-    async fn refuse_pending_orchestrator_directives(&self, detail: &str) -> Result<u64, DbError> {
+    async fn refuse_unsettled_orchestrator_directives(&self, detail: &str) -> Result<u64, DbError> {
         // A read first, so a start with nothing left behind writes nothing
         // that other processes watching the database would notice.
         let pending = sqlx::query_scalar!(
             r#"
 SELECT COUNT(*) AS "count!: i64"
 FROM session_orchestration_directive
-WHERE state = 'pending'
+WHERE state IN ('pending', 'awaiting_confirmation')
 "#
         )
         .fetch_one(&self.pool)
@@ -644,7 +657,7 @@ WHERE state = 'pending'
             r"
 UPDATE session_orchestration_directive
 SET state = 'refused', detail = ?, is_reported = 0, settled_at = ?
-WHERE state = 'pending'
+WHERE state IN ('pending', 'awaiting_confirmation')
 ",
             detail,
             now

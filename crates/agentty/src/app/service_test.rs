@@ -101,9 +101,10 @@ impl Drop for CleanupResource {
 #[test]
 fn app_event_label_names_recorded_orchestrator_directives() {
     // Arrange
-    let event = AppEvent::OrchestratorDirectivesRecorded {
+    let event = AppEvent::OrchestratorDirectivesRecorded(crate::app::DirectiveBatch {
+        batch_id: "batch".into(),
         session_id: "sess".into(),
-    };
+    });
 
     // Act
     let label = AppServices::app_event_label(&event);

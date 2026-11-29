@@ -447,6 +447,7 @@ async fn apply_effects(
         &post,
         TurnMetadata {
             is_user_message: false,
+            forwards_prompt: false,
             published_upstream_ref,
             generated_turn: None,
             orchestrator: None,

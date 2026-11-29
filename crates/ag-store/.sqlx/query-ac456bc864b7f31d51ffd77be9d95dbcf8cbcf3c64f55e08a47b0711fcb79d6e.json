@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT COUNT(*) AS \"count!: i64\"\nFROM session_orchestration_directive\nWHERE state = 'pending'\n",
+  "query": "\nSELECT COUNT(*) AS \"count!: i64\"\nFROM session_orchestration_directive\nWHERE state IN ('pending', 'awaiting_confirmation')\n",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "09b5e3c38abe4bfd15c6b9d051b2e8faa9a3cee957b144c1047b55a52afb0d44"
+  "hash": "ac456bc864b7f31d51ffd77be9d95dbcf8cbcf3c64f55e08a47b0711fcb79d6e"
 }

@@ -593,8 +593,11 @@ impl App {
                 .await
                 .map_err(Self::startup_recovery_error)?;
             // Before any turn can record new ones, so only a previous run's
-            // orchestrator directives are refused, never applied late.
-            Self::refuse_leftover_orchestrator_directives(&repositories).await;
+            // orchestrator directives are refused, never applied or asked
+            // late.
+            Self::refuse_leftover_orchestrator_directives(&repositories)
+                .await
+                .map_err(Self::startup_recovery_error)?;
             // A start the platform's Sync did not answer before the quit is
             // never repeated without the user.
             repositories

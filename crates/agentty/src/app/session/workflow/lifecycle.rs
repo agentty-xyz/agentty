@@ -81,9 +81,9 @@ const USER_PROMPT_CONTINUATION_PREFIX: &str = "   ";
 
 /// Input bag for constructing a queued session command.
 struct BuildSessionCommandInput {
+    author: PromptAuthor,
     generated_turn: Option<GeneratedTurnLabels>,
     is_first_message: bool,
-    is_user_message: bool,
     operation_id: Option<String>,
     prompt: TurnPrompt,
     published_upstream_ref: Option<String>,
@@ -138,14 +138,38 @@ enum PromptRecording {
     None,
 }
 
+/// Who wrote a reply's prompt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PromptAuthor {
+    /// The host composed it, such as `/apply` or an automatic fix.
+    Host,
+    /// The user wrote it, verbatim, so a forwarding answer may send it to a
+    /// graph node.
+    User,
+    /// The user wrote the answers, but the prompt also quotes the
+    /// questions the model wrote, so it is not forwarded.
+    UserAnswers,
+}
+
+impl PromptAuthor {
+    /// Whether the user wrote the prompt.
+    fn is_user(self) -> bool {
+        self != Self::Host
+    }
+
+    /// Whether the prompt is the user's message verbatim.
+    fn is_verbatim(self) -> bool {
+        self == Self::User
+    }
+}
+
 /// Reply-command behavior selected by the caller.
 struct ReplyOptions {
     defer_prompt_until_enqueued: bool,
     eligibility: ReplyEligibility,
     generated_turn: Option<GeneratedTurnLabels>,
-    /// Whether the prompt is a message the user wrote, as opposed to one
-    /// the host composed, such as `/apply` or an automatic fix.
-    is_user_message: bool,
+    /// Who wrote the prompt.
+    author: PromptAuthor,
     joins_worker_queue: bool,
     operation_id: Option<String>,
     prompt_recording: PromptRecording,
@@ -162,7 +186,7 @@ impl ReplyOptions {
             defer_prompt_until_enqueued: false,
             eligibility: ReplyEligibility::Standard,
             generated_turn: None,
-            is_user_message: false,
+            author: PromptAuthor::Host,
             operation_id: None,
             prompt_recording: PromptRecording::Host,
             joins_worker_queue: false,
@@ -174,7 +198,7 @@ impl ReplyOptions {
     /// Builds the normal reply behavior for a chat message the user wrote.
     fn user_message() -> Self {
         Self {
-            is_user_message: true,
+            author: PromptAuthor::User,
             ..Self::standard(Vec::new())
         }
     }
@@ -188,7 +212,7 @@ impl ReplyOptions {
         );
 
         Self {
-            is_user_message: false,
+            author: PromptAuthor::Host,
             task: Some(request),
             ..durable
         }
@@ -202,7 +226,7 @@ impl ReplyOptions {
             eligibility: ReplyEligibility::QuestionAnswer,
             generated_turn: None,
             // The user wrote the answers, from the terminal or a device.
-            is_user_message: true,
+            author: PromptAuthor::UserAnswers,
             operation_id: None,
             prompt_recording: PromptRecording::Host,
             joins_worker_queue,
@@ -219,7 +243,11 @@ impl ReplyOptions {
             defer_prompt_until_enqueued: true,
             eligibility: ReplyEligibility::Standard,
             generated_turn: None,
-            is_user_message: persist_prompt,
+            author: if persist_prompt {
+                PromptAuthor::User
+            } else {
+                PromptAuthor::Host
+            },
             operation_id: Some(operation_id),
             prompt_recording: if persist_prompt {
                 PromptRecording::Host
@@ -239,7 +267,7 @@ impl ReplyOptions {
             defer_prompt_until_enqueued: true,
             eligibility: ReplyEligibility::Standard,
             generated_turn: Some(labels),
-            is_user_message: false,
+            author: PromptAuthor::Host,
             operation_id: None,
             prompt_recording: PromptRecording::None,
             joins_worker_queue,
@@ -1356,6 +1384,7 @@ impl SessionManager {
             // A session's first message never reads a brief: orchestration
             // switches on only once a started session approves a graph.
             turn_metadata: TurnMetadata {
+                forwards_prompt: false,
                 generated_turn: None,
                 is_user_message: false,
                 orchestrator: None,
@@ -2326,10 +2355,10 @@ impl SessionManager {
         options: ReplyOptions,
     ) -> ReplyEnqueueOutcome {
         let ReplyOptions {
+            author,
             defer_prompt_until_enqueued,
             eligibility,
             generated_turn,
-            is_user_message,
             operation_id,
             prompt_recording,
             joins_worker_queue,
@@ -2385,9 +2414,9 @@ impl SessionManager {
         let idempotent = operation_id.is_some();
 
         let command = Self::build_session_command(BuildSessionCommandInput {
+            author,
             generated_turn,
             is_first_message,
-            is_user_message,
             operation_id,
             prompt: prompt.clone(),
             published_upstream_ref,
@@ -2749,9 +2778,9 @@ impl SessionManager {
     /// for subsequent replies.
     fn build_session_command(input: BuildSessionCommandInput) -> SessionCommand {
         let BuildSessionCommandInput {
+            author,
             generated_turn,
             is_first_message,
-            is_user_message,
             operation_id,
             prompt,
             published_upstream_ref,
@@ -2772,8 +2801,9 @@ impl SessionManager {
             replay_transcript,
             prompt,
             turn_metadata: TurnMetadata {
+                forwards_prompt: author.is_verbatim(),
                 generated_turn,
-                is_user_message,
+                is_user_message: author.is_user(),
                 orchestrator: None,
                 published_upstream_ref,
                 review_comment_thread_ids,

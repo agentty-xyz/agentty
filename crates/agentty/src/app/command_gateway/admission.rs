@@ -17,6 +17,10 @@ use crate::domain::turn_prompt::TurnPrompt;
 /// serve.
 const REMOTE_NOT_SERVED: &str = "Remote control does not serve this operation";
 
+/// Refusal of a request from the session's orchestrator that no graph
+/// directive applies through.
+const ORCHESTRATOR_NOT_ALLOWED: &str = "The session's orchestrator may not do this";
+
 impl App {
     /// Admits a typed mutation on the foreground owner. Response senders retain
     /// their existing lifetime: immediate admission, prepared creation, or
@@ -24,7 +28,9 @@ impl App {
     ///
     /// A paired device's mutation is refused first, in this same turn, when
     /// remote control does not serve it or it names a project or session
-    /// the host does not list; see [`Self::remote_refusal`]. Every caller
+    /// the host does not list; see [`Self::remote_refusal`]. The session's
+    /// orchestrator is refused anything but the mutations its directives
+    /// apply; see [`SessionMutation::is_orchestrator_mutation`]. Every caller
     /// but the terminal renews the lease of the page holding the session it
     /// names.
     pub(crate) async fn admit_session_command(
@@ -51,6 +57,17 @@ impl App {
             .await
         {
             return delivery.refuse(refusal);
+        }
+        // The orchestrator admits only the mutations its directives apply.
+        if initiator == CommandInitiator::Orchestrator
+            && !matches!(
+                &delivery,
+                CommandDelivery::Admission { request, .. } if request.is_orchestrator_mutation()
+            )
+        {
+            return delivery.refuse(SessionError::Operation(
+                ORCHESTRATOR_NOT_ALLOWED.to_string(),
+            ));
         }
         if let Some(session_id) = session_id.cloned() {
             self.renew_session_page_lease(initiator, &session_id);

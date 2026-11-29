@@ -26,11 +26,11 @@ use super::worker::{
     has_unfinished_branch_operation,
 };
 use super::{SessionTaskService, StatusTransition, published_branch};
-use crate::app::AppEvent;
 use crate::app::assist::AssistContext;
 use crate::app::graph_activity::GraphActivityRegistry;
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, TurnAppliedState};
+use crate::app::{AppEvent, DirectiveBatch};
 use crate::domain::agent::{AgentKind, AgentSelection};
 use crate::domain::session::{QueuedMessage, SessionFollowUpTask, SessionId, Status};
 use crate::domain::session_message::{SessionMessageKind, SessionTranscript};
@@ -494,7 +494,7 @@ async fn apply_successful_turn_result(
         .await;
     }
     activity.clear_live(&context.app_event_tx, &context.session_id);
-    let (orchestrator, has_pending_directives) =
+    let (orchestrator, pending_directive_batch) =
         check_orchestrator_directives(context, &turn_metadata, &assistant_message).await;
     // Review-comment replies cite the commit the withheld effects never make.
     let review_comment_resolutions =
@@ -544,12 +544,13 @@ async fn apply_successful_turn_result(
         session_id: context.session_id.clone(),
         turn_applied_state,
     });
-    if has_pending_directives {
+    if let Some(batch_id) = pending_directive_batch {
         let _ = context
             .app_event_tx
-            .send(AppEvent::OrchestratorDirectivesRecorded {
+            .send(AppEvent::OrchestratorDirectivesRecorded(DirectiveBatch {
+                batch_id,
                 session_id: context.session_id.clone(),
-            });
+            }));
     }
     if branch_effects == BranchEffects::Run {
         apply_successful_turn_effects(
@@ -845,28 +846,29 @@ fn validate_review_comment_outcomes(
 }
 
 /// Checks the graph directives of a turn that read a brief and returns
-/// what its persistence records, with whether any directive waits for the
-/// app to apply it, after telling the user which the host refused. Every
-/// other turn's directives are ignored unseen.
+/// what its persistence records, with the batch the app still has to apply
+/// when any directive of it is pending, after telling the user which the
+/// host refused. Every other turn's directives are ignored unseen.
 async fn check_orchestrator_directives(
     context: &PostTurnContext,
     turn_metadata: &TurnMetadata,
     assistant_message: &AgentResponse,
-) -> (Option<OrchestratorTurnRecord>, bool) {
+) -> (Option<OrchestratorTurnRecord>, Option<String>) {
     let Some(scope) = turn_metadata.orchestrator.as_deref() else {
-        return (None, false);
+        return (None, None);
     };
     let recorded = scope.record_directives(&assistant_message.graph_directives);
     append_refused_directives_notice(context, recorded.notice.as_deref()).await;
-    let has_pending = recorded.has_pending();
+    let batch_id = Uuid::new_v4().to_string();
+    let pending_batch = recorded.has_pending().then(|| batch_id.clone());
 
     (
         Some(OrchestratorTurnRecord {
-            batch_id: Uuid::new_v4().to_string(),
+            batch_id,
             directives: recorded.directives,
             reported: scope.reported.clone(),
         }),
-        has_pending,
+        pending_batch,
     )
 }
 

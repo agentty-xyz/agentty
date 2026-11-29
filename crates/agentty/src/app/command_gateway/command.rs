@@ -413,6 +413,46 @@ impl SessionMutation {
         }
     }
 
+    /// Whether the session's orchestrator may admit this mutation: exactly
+    /// the graph directives the host applies through the gateway, which are
+    /// withdrawing a node, answering one, accepting an output, and resuming
+    /// a graph. A cancel is admitted as the user's, once they confirm it,
+    /// and a budget extension from the session's pool is the store's own
+    /// transaction, so neither is listed. A new mutation is refused until it
+    /// is listed here.
+    pub(super) fn is_orchestrator_mutation(&self) -> bool {
+        match self {
+            Self::WithdrawExecutionGraphNode { .. }
+            | Self::ContinueExecutionGraphNode { .. }
+            | Self::AcceptExecutionGraphResult { .. }
+            | Self::ResumeExecutionGraph { .. } => true,
+            Self::GraphProposal { .. }
+            | Self::ActOnSessionGraph { .. }
+            | Self::SendMessage { .. }
+            | Self::Cancel { .. }
+            | Self::StopTurn { .. }
+            | Self::Rebase { .. }
+            | Self::UpdateSettings { .. }
+            | Self::Merge { .. }
+            | Self::SyncProject { .. }
+            | Self::AnswerQuestions { .. }
+            | Self::CancelExecutionGraph { .. }
+            | Self::CancelExecutionGraphNode { .. }
+            | Self::DiscardTaskWorktree { .. }
+            | Self::ExtendExecutionGraphBudget { .. }
+            | Self::ExtendSessionCallPool(_)
+            | Self::StartExecutionGraph { .. }
+            | Self::SubmitAgentTask { .. }
+            | Self::AcceptAgentPlan { .. }
+            | Self::Prompt { .. }
+            | Self::StartStaged { .. }
+            | Self::SubmitDurableMessage { .. }
+            | Self::CreateTask { .. }
+            | Self::SubmitTask { .. }
+            | Self::CompleteTask { .. } => false,
+        }
+    }
+
     /// Whether the mutation changes a stored graph proposal or execution
     /// graph, which no session event announces when it is written.
     pub(super) fn changes_graph(&self) -> bool {

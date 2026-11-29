@@ -72,7 +72,7 @@ pub(crate) mod trajectory;
 mod view;
 
 pub use core::{AGENTTY_HARNESS_DIR, AGENTTY_WT_DIR, App, UpdateStatus};
-pub(crate) use core::{AppEvent, AppRuntimeEvent};
+pub(crate) use core::{AppEvent, AppRuntimeEvent, DirectiveBatch};
 
 pub use error::AppError;
 pub use platform::platform_instance_name;

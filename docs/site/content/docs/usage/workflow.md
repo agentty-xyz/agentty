@@ -886,13 +886,15 @@ the composer title reads `Chat (2 waiting)` and your message still reaches the m
 press `n` to move it to a waiting item for a direct reply, and again to move back.
 
 From your message, the model can withdraw a node that never started, answer a node's
-waiting question (marked as its answer, or forwarding your own words), accept an output
-you asked it to accept, resume a paused graph, or add calls to a graph's budget from the
-session's pool. It cannot start or extend graphs yet. Each action shows a `[Graph]`
-notice, and anything the host refuses, such as a node that started since the model saw
-it, shows `[Graph Refused]` with the reason. A cancel of a running node never happens on
-the model's word: the terminal asks you to confirm it, and declining keeps the node
-running. The inspector header shows the session's pool, such as `Calls 20/200`: the
+waiting question (marked as its answer, or forwarding your own words, which it can do
+only with the message you just wrote, not with answers to its questions), accept an
+output you asked it to accept, resume a paused graph, or add calls to a graph's budget
+from the session's pool. It cannot start or extend graphs yet. Each action shows a
+`[Graph]` notice, and anything the host refuses, such as a node that started since the
+model saw it, shows `[Graph Refused]` with the reason. A cancel of a running node never
+happens on the model's word: the terminal asks you to confirm it once, and declining
+keeps the node running; if the node stops on its own first, the question is closed
+instead. The inspector header shows the session's pool, such as `Calls 20/200`: the
 calls the chat has allotted to graphs, not the calls graphs spend from budgets you
 approved. Press `b` in the graph view, with no spent budget selected, to raise it.
 

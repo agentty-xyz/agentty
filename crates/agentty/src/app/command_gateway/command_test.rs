@@ -16,7 +16,10 @@ use ag_session::{
 };
 use tokio::sync::oneshot;
 
-use super::{CommandDelivery, GraphProposalCommand, RemoteScope, SessionMutation};
+use super::{
+    CommandDelivery, CommandInitiator, GraphProposalCommand, RemoteScope, SessionCommand,
+    SessionMutation,
+};
 use crate::app::command_gateway::ReviewRequestCommand;
 use crate::app::execution_graph::tests::{graph, run_request};
 use crate::app::message_admission::MessageIntent;
@@ -100,6 +103,136 @@ fn remote_control_is_served_exactly_the_mutations_the_owner_approved() {
     for (_, kind, scope, expected) in classified {
         assert_eq!(scope, *expected, "{kind}");
     }
+}
+
+#[test]
+fn the_orchestrator_may_admit_exactly_the_mutations_its_directives_apply() {
+    // Arrange
+    let mutations = every_mutation();
+
+    // Act
+    let allowed = mutations
+        .iter()
+        .filter(|mutation| mutation.is_orchestrator_mutation())
+        .map(|mutation| mutation.target().0)
+        .collect::<BTreeSet<_>>();
+
+    // Assert
+    assert_eq!(
+        mutations
+            .iter()
+            .map(variant_number)
+            .collect::<BTreeSet<_>>(),
+        (0..MUTATION_VARIANTS).collect::<BTreeSet<_>>()
+    );
+    assert_eq!(
+        allowed,
+        BTreeSet::from([
+            "accept_execution_graph_result",
+            "continue_execution_graph_node",
+            "resume_execution_graph",
+            "withdraw_execution_graph_node",
+        ])
+    );
+}
+
+#[tokio::test]
+async fn the_gateway_refuses_the_orchestrator_every_other_mutation_and_delivery() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
+    let refused = every_mutation()
+        .into_iter()
+        .filter(|mutation| !mutation.is_orchestrator_mutation())
+        .map(|request| CommandDelivery::Admission {
+            request,
+            response_tx: None,
+        })
+        .chain([
+            create_delivery(None),
+            CommandDelivery::Review {
+                request: ReviewRequestCommand::new("sess".into(), None),
+                response_tx: None,
+            },
+        ])
+        .collect::<Vec<_>>();
+    let count = refused.len();
+
+    // Act
+    let mut results = Vec::new();
+    for delivery in refused {
+        results.push(
+            app.admit_session_command(SessionCommand::new(
+                CommandInitiator::Orchestrator,
+                delivery,
+            ))
+            .await,
+        );
+    }
+
+    // Assert
+    assert_eq!(count, MUTATION_VARIANTS - 4 + 2);
+    assert!(results.iter().all(|result| {
+        matches!(result, Err(SessionError::Operation(message)) if message.contains("orchestrator"))
+    }));
+}
+
+#[tokio::test]
+async fn a_paired_device_cannot_raise_a_sessions_call_pool() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
+    let command = SessionCommand::new(
+        CommandInitiator::Remote,
+        CommandDelivery::Admission {
+            request: extend_session_call_pool(),
+            response_tx: None,
+        },
+    );
+
+    // Act
+    let refused = app.admit_session_command(command).await;
+
+    // Assert
+    assert!(matches!(
+        refused,
+        Err(SessionError::Operation(message)) if message.contains("does not serve")
+    ));
+}
+
+/// One mutation of every shape [`variant_number`] tells apart.
+fn every_mutation() -> Vec<SessionMutation> {
+    vec![
+        generate_graph_proposal(),
+        act_on_session_graph(),
+        send_message(),
+        answer_questions(),
+        cancel(),
+        stop_turn(),
+        rebase(),
+        update_settings(),
+        merge(),
+        SessionMutation::SyncProject {
+            scope: ProjectScope::Active,
+        },
+        act_on_graph_proposal(),
+        cancel_execution_graph(),
+        withdraw_execution_graph_node(),
+        cancel_execution_graph_node(),
+        discard_task_worktree(),
+        resume_execution_graph(),
+        extend_execution_graph_budget(),
+        extend_session_call_pool(),
+        continue_execution_graph_node(),
+        start_execution_graph(),
+        accept_execution_graph_result(),
+        submit_agent_task(),
+        accept_agent_plan(),
+        prompt(),
+        start_staged(),
+        submit_durable_message(),
+        create_task(),
+        submit_task(),
+        complete_task(),
+    ]
 }
 
 /// Number of [`SessionMutation`] shapes [`variant_number`] tells apart.
