@@ -5,6 +5,7 @@ run events, the server's tool and approval requests, and shutdown.
 from __future__ import annotations
 
 import asyncio
+import json
 import stat
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from ag_harness import (
     RunFailed,
     ServerClosed,
     Tool,
+    UnsupportedProtocol,
     allow,
     allow_with,
     deny,
@@ -622,23 +624,7 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
     async def test_start_runs_the_serve_command_and_close_waits_for_its_exit(self) -> None:
         # Arrange
         with tempfile.TemporaryDirectory() as directory:
-            executable = Path(directory) / "ag-harness"
-            executable.write_text(
-                f"#!{sys.executable}\n"
-                + textwrap.dedent(
-                    """
-                    import json, os, sys
-                    assert sys.argv[1:] == ["serve", "--read-dir", "."], sys.argv
-                    assert os.environ["FAKE_SERVER"] == "1"
-                    for line in sys.stdin:
-                        request = json.loads(line)
-                        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {}}), flush=True)
-                        if request["method"] == "shutdown":
-                            break
-                    """
-                )
-            )
-            executable.chmod(executable.stat().st_mode | stat.S_IXUSR)
+            executable = fake_serve_executable(Path(directory), protocol_version=1)
 
             # Act
             async with await Client.start(
@@ -649,3 +635,79 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         # Assert
         self.assertIsNotNone(client._process)
         self.assertEqual(client._process.returncode, 0)
+        self.assertEqual(client.initialized, initialized(1))
+
+    async def test_start_shuts_the_server_down_when_initialize_fails(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as directory:
+            executable = fake_serve_executable(Path(directory), protocol_version=2)
+
+            # Act
+            with self.assertRaisesRegex(UnsupportedProtocol, "protocol version 2, this client speaks 1"):
+                await Client.start("--read-dir", ".", executable=executable, env={"FAKE_SERVER": "1"}, cwd=directory)
+
+
+class InitializeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_initialize_returns_and_keeps_the_servers_answer(self) -> None:
+        # Arrange
+        server = FakeServer()
+        client = server.client()
+
+        # Act
+        initializing = asyncio.create_task(client.initialize())
+        request = await server.answer("initialize", initialized(1))
+        answer = await asyncio.wait_for(initializing, TIMEOUT)
+
+        # Assert
+        self.assertEqual(request["params"], {})
+        self.assertEqual(answer, initialized(1))
+        self.assertEqual(client.initialized, initialized(1))
+        await server.shut_down(client)
+
+    async def test_initialize_rejects_another_protocol_version(self) -> None:
+        # Arrange
+        server = FakeServer()
+        client = server.client()
+
+        # Act
+        initializing = asyncio.create_task(client.initialize())
+        await server.answer("initialize", initialized(2))
+
+        # Assert
+        with self.assertRaises(UnsupportedProtocol) as raised:
+            await asyncio.wait_for(initializing, TIMEOUT)
+        self.assertEqual(raised.exception.initialized, initialized(2))
+        self.assertIsNone(client.initialized)
+        await server.shut_down(client)
+
+
+def initialized(protocol_version: int) -> dict[str, object]:
+    """Returns an `initialize` answer for `protocol_version`."""
+    return {"features": {"tools": ["read"]}, "protocol_version": protocol_version, "server_version": "0.0.0"}
+
+
+def fake_serve_executable(directory: Path, protocol_version: int) -> Path:
+    """Writes a fake `ag-harness` to `directory` that checks its `serve`
+    arguments, answers `initialize` with `protocol_version` and every other
+    request with an empty result, and exits after `shutdown`.
+    """
+    executable = directory / "ag-harness"
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        + textwrap.dedent(
+            f"""
+            import json, os, sys
+            assert sys.argv[1:] == ["serve", "--read-dir", "."], sys.argv
+            assert os.environ["FAKE_SERVER"] == "1"
+            for line in sys.stdin:
+                request = json.loads(line)
+                result = {json.dumps(initialized(protocol_version))} if request["method"] == "initialize" else {{}}
+                print(json.dumps({{"jsonrpc": "2.0", "id": request["id"], "result": result}}), flush=True)
+                if request["method"] == "shutdown":
+                    break
+            """
+        )
+    )
+    executable.chmod(executable.stat().st_mode | stat.S_IXUSR)
+
+    return executable

@@ -28,6 +28,9 @@ APPROVAL_METHOD = "approval/decide"
 TOOL_METHOD = "tool/call"
 """Method of the server request that asks the client to run one of its tools."""
 
+PROTOCOL_VERSION = 1
+"""Version of the ``serve`` protocol this client speaks, checked by :meth:`Client.initialize`."""
+
 type Approver = Callable[
     [protocol.ApprovalParams],
     protocol.ApprovalDecision | Awaitable[protocol.ApprovalDecision],
@@ -65,6 +68,17 @@ class RunFailed(Exception):
     def kind(self) -> protocol.ErrorKind:
         """The failure's classification, such as ``cancelled``."""
         return self.failure["kind"]
+
+
+class UnsupportedProtocol(Exception):
+    """The server speaks a protocol version this client was not written for."""
+
+    def __init__(self, initialized: protocol.Initialized) -> None:
+        super().__init__(
+            f"the server speaks protocol version {initialized['protocol_version']}, "
+            f"this client speaks {PROTOCOL_VERSION}"
+        )
+        self.initialized = initialized
 
 
 class ServerClosed(ConnectionError):
@@ -110,7 +124,9 @@ class Client:
     :meth:`resume_session`. The client answers the server's requests itself:
     ``tool/call`` with the session's :class:`~ag_harness.Tool`, and
     ``approval/decide`` with ``approve``, or by denying every call when it
-    is ``None``.
+    is ``None``. :meth:`start` performs the ``initialize`` handshake; a
+    client built directly on a connection calls :meth:`initialize` before
+    anything else.
     """
 
     def __init__(
@@ -125,6 +141,8 @@ class Client:
         socket's streams; :meth:`start` connects to a new server process.
         """
         self._approve = approve
+        self.initialized: protocol.Initialized | None = None
+        """The server's ``initialize`` answer, once :meth:`initialize` succeeded."""
         self._closed: ServerClosed | None = None
         self._events: dict[str, asyncio.Queue[protocol.RunEvent | ServerClosed]] = {}
         self._ids = itertools.count(1)
@@ -151,7 +169,9 @@ class Client:
         ``arguments`` are ``serve`` options such as ``--read-dir`` and
         ``--allow-write``. The server reads provider credentials from
         ``env``, or this process's environment when it is ``None``, and
-        writes its diagnostics to this process's standard error.
+        writes its diagnostics to this process's standard error. The
+        client performs the ``initialize`` handshake before it returns; when
+        that fails, the server is shut down and the error is raised.
         """
         process = await asyncio.create_subprocess_exec(
             os.fspath(executable),
@@ -165,7 +185,28 @@ class Client:
         )
         assert process.stdout is not None and process.stdin is not None
 
-        return cls(process.stdout, process.stdin, approve=approve, process=process)
+        client = cls(process.stdout, process.stdin, approve=approve, process=process)
+        try:
+            await client.initialize()
+        except BaseException:
+            await client.close()
+            raise
+
+        return client
+
+    async def initialize(self) -> protocol.Initialized:
+        """Performs the ``initialize`` handshake and returns the server's answer.
+
+        Raises :class:`UnsupportedProtocol` when the server speaks another
+        protocol version, since the message shapes may then differ.
+        """
+        params: protocol.InitializeParams = {}
+        initialized: protocol.Initialized = await self.request("initialize", params)
+        if initialized["protocol_version"] != PROTOCOL_VERSION:
+            raise UnsupportedProtocol(initialized)
+        self.initialized = initialized
+
+        return initialized
 
     async def __aenter__(self) -> Self:
         return self
