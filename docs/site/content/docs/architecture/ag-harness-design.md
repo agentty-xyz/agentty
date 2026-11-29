@@ -49,6 +49,8 @@ crates/
 ├── ag-router        # structured chat routing + provider transports
 ├── ag-harness       # library + standalone ag-harness-sandbox helper binary
 └── ag-harness-cli   # interactive terminal host and unstable stdio protocol server
+clients/
+└── python           # async Python client of that protocol, with client-run tools
 ```
 
 `ag-harness` gates its optional backends behind Cargo features that are all on by

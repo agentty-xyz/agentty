@@ -2,6 +2,7 @@
 /coverage.lcov
 /timing-action.lcov
 /design-gallery-check.lcov
+.coverage
 docs/site/public/
 
 # Claude Code session worktrees
