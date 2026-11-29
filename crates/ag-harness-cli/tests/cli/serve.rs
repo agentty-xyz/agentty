@@ -248,6 +248,7 @@ async fn serve_runs_sessions_and_stops_runs_over_stdio() -> TestResult<()> {
     let database = server.database();
 
     // Act
+    let initialized = server.call(0, "initialize", json!({})).await?;
     let memory = server
         .call(
             1,
@@ -309,6 +310,8 @@ async fn serve_runs_sessions_and_stops_runs_over_stdio() -> TestResult<()> {
     let (rest, exited) = server.finish().await?;
 
     // Assert
+    assert_eq!(initialized["result"]["protocol_version"], json!(1));
+    assert_eq!(initialized["result"]["features"], json!({"tools": []}));
     assert_eq!(memory["result"], json!({"session": "memory"}));
     assert_eq!(durable["result"], json!({"session": "durable"}));
     let answered_kind = &answered_completed["params"]["event"]["kind"];
@@ -404,6 +407,7 @@ async fn serve_asks_the_client_to_approve_writes() -> TestResult<()> {
     )?;
     let output = json!({"type": "json", "schema": message_schema()});
     let model = json!({"id": "openai-compatible/local"});
+    let initialized = server.call(0, "initialize", json!({})).await?;
     server
         .call(
             1,
@@ -432,6 +436,10 @@ async fn serve_asks_the_client_to_approve_writes() -> TestResult<()> {
     let (_, exited) = server.finish().await?;
 
     // Assert
+    assert_eq!(
+        initialized["result"]["features"],
+        json!({"tools": ["read", "write"]})
+    );
     assert_eq!(asked["params"]["session"], json!("approved"));
     assert_eq!(asked["params"]["request"]["tool"], json!("write"));
     assert_eq!(asked["params"]["request"]["effects"], json!("writes"));
@@ -460,6 +468,7 @@ fn serve_help_marks_the_protocol_unstable() -> TestResult<()> {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout)?;
     assert!(help.contains("UNSTABLE JSON-RPC 2.0"));
+    assert!(help.contains("initialize"));
     assert!(help.contains("session/create"));
     assert!(help.contains("--print-schema"));
 

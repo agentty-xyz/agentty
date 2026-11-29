@@ -28,10 +28,11 @@ use tokio::task::JoinHandle;
 
 use super::approval::Approvals;
 use super::protocol::{
-    Answer, Call, Empty, Envelope, ErrorData, ErrorObject, ErrorResponse, INVALID_PARAMS,
-    MethodResult, ModelChoice, Notification, PARSE_ERROR, RequestId, Response, RunStartParams,
-    RunStarted, SERVER_ERROR, SessionCreateParams, SessionOpened, SessionResumeParams,
-    SessionTranscriptParams, SessionUsage, StoreChoice, Transcript, line,
+    Answer, Call, Empty, Envelope, ErrorData, ErrorObject, ErrorResponse, Features, INVALID_PARAMS,
+    Initialized, MethodResult, ModelChoice, NOT_INITIALIZED, Notification, PARSE_ERROR,
+    PROTOCOL_VERSION, RequestId, Response, RunStartParams, RunStarted, SERVER_ERROR,
+    SessionCreateParams, SessionOpened, SessionResumeParams, SessionTranscriptParams, SessionUsage,
+    StoreChoice, Transcript, line,
 };
 use crate::{connect_model, login, select_cataloged, select_direct, stored_model_identity_parts};
 
@@ -72,6 +73,7 @@ where
         event_lines,
         event_sender,
         finished_runs: HashSet::new(),
+        initialized: false,
         memory: MemoryStore::new(),
         output,
         runs: HashMap::new(),
@@ -143,6 +145,9 @@ struct Server<Environment, Output> {
     /// Runs this server started that finished and left `runs`, so
     /// cancelling them still succeeds.
     finished_runs: HashSet<RunId>,
+    /// Whether the client sent `initialize`, which every other method
+    /// except `shutdown` requires.
+    initialized: bool,
     /// Store of every session opened with [`StoreChoice::Memory`].
     memory: MemoryStore,
     output: Output,
@@ -277,9 +282,13 @@ where
         }
     }
 
-    /// Executes one request.
+    /// Executes one request; before `initialize`, only `shutdown` runs.
     async fn dispatch(&mut self, call: Call) -> Result<Reply, ServeError> {
+        if !self.initialized && !matches!(call, Call::Initialize(_) | Call::Shutdown(_)) {
+            return Err(ServeError::NotInitialized);
+        }
         let result = match call {
+            Call::Initialize(_) => self.initialize(),
             Call::SessionCreate(params) => self.create(params).await?,
             Call::SessionResume(params) => self.resume(params).await?,
             Call::RunStart(params) => {
@@ -294,6 +303,24 @@ where
         };
 
         Ok(Reply::Result(result))
+    }
+
+    /// Marks the server initialized and reports its protocol version and
+    /// tools; a repeated `initialize` answers the same.
+    fn initialize(&mut self) -> MethodResult {
+        self.initialized = true;
+        let tools = self
+            .settings
+            .tools
+            .iter()
+            .flat_map(|(_, tools)| tools.names().map(str::to_string))
+            .collect();
+
+        MethodResult::Initialized(Initialized {
+            features: Features { tools },
+            protocol_version: PROTOCOL_VERSION,
+            server_version: env!("CARGO_PKG_VERSION").to_string(),
+        })
     }
 
     async fn create(&mut self, params: SessionCreateParams) -> Result<MethodResult, ServeError> {
@@ -588,6 +615,9 @@ enum ServeError {
     /// The session is already open on this server.
     #[error("session `{0}` is already open")]
     SessionOpen(String),
+    /// The client has not sent `initialize` yet.
+    #[error("the server is not initialized; send `initialize` first")]
+    NotInitialized,
     /// The model is neither cataloged nor a known provider's model.
     #[error("model `{0}` is not cataloged and does not name a known provider as `provider/model`")]
     UnknownModel(String),
@@ -604,9 +634,12 @@ impl ServeError {
         Self::Config(Box::new(error))
     }
 
-    /// Converts to a JSON-RPC error object classified by [`ErrorKind`].
+    /// Converts to a JSON-RPC error object: [`NOT_INITIALIZED`] for a
+    /// request before `initialize`, and otherwise a [`SERVER_ERROR`]
+    /// classified by [`ErrorKind`].
     fn into_object(self) -> ErrorObject {
         let (kind, retryable) = match &self {
+            Self::NotInitialized => return ErrorObject::new(NOT_INITIALIZED, self.to_string()),
             Self::Harness(error) => (error.kind(), error.is_retryable()),
             Self::Config(_) | Self::UnknownModel(_) => (ErrorKind::Config, false),
             Self::SessionOpen(_) => (ErrorKind::Conflict, false),

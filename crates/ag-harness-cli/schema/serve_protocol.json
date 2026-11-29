@@ -23,6 +23,9 @@
     }
   ],
   "x-method-results": {
+    "initialize": {
+      "$ref": "#/$defs/Initialized"
+    },
     "session/create": {
       "$ref": "#/$defs/SessionOpened"
     },
@@ -53,6 +56,22 @@
   "$defs": {
     "Call": {
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "initialize"
+            },
+            "params": {
+              "$ref": "#/$defs/InitializeParams"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "description": "Reports the protocol version and the server's features. Every other\nmethod except `shutdown` fails until the client sent it; a client\nchecks `protocol_version` before relying on any other method."
+        },
         {
           "type": "object",
           "properties": {
@@ -173,6 +192,10 @@
         }
       ],
       "description": "A request's method with its decoded parameters.\n\nOn the wire, a request object carries `method` and `params` beside\n`jsonrpc` and `id`."
+    },
+    "InitializeParams": {
+      "type": "object",
+      "description": "Parameters of `initialize`: none. Unknown parameters are ignored, so a\nclient written for any protocol version can send the request."
     },
     "SessionCreateParams": {
       "type": "object",
@@ -626,6 +649,10 @@
     "MethodResult": {
       "anyOf": [
         {
+          "$ref": "#/$defs/Initialized",
+          "description": "`initialize`."
+        },
+        {
           "$ref": "#/$defs/SessionOpened",
           "description": "`session/create` and `session/resume`."
         },
@@ -647,6 +674,49 @@
         }
       ],
       "description": "Result of a successful request: one closed object per method, so no\nresult shape validates as another."
+    },
+    "Initialized": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "features": {
+          "$ref": "#/$defs/Features",
+          "description": "Optional capabilities of this server."
+        },
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Version of the protocol; a client that was not written for it\nshould stop instead of guessing at message shapes."
+        },
+        "server_version": {
+          "type": "string",
+          "description": "Version of the `ag-harness` executable, for diagnostics only."
+        }
+      },
+      "required": [
+        "features",
+        "protocol_version",
+        "server_version"
+      ],
+      "description": "Result of `initialize`: the protocol this server speaks and what it\noffers."
+    },
+    "Features": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names of the tools every run offers, in order: none without\n`--read-dir`, `read` with it, and `write` with `--allow-write`,\nwhose calls each send an `approval/decide` request."
+        }
+      },
+      "required": [
+        "tools"
+      ],
+      "description": "Optional capabilities of a server, which depend on how it was started."
     },
     "SessionOpened": {
       "type": "object",
@@ -1504,7 +1574,7 @@
         "code": {
           "type": "integer",
           "format": "int64",
-          "description": "JSON-RPC error code: `-32700` for unreadable JSON, `-32600` for an\ninvalid request, `-32601` for an unknown method, `-32602` for\ninvalid parameters, and `-32000` for a harness failure."
+          "description": "JSON-RPC error code: `-32700` for unreadable JSON, `-32600` for an\ninvalid request, `-32601` for an unknown method, `-32602` for\ninvalid parameters, `-32002` for a request sent before `initialize`,\nand `-32000` for a harness failure."
         },
         "data": {
           "anyOf": [

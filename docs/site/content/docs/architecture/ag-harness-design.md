@@ -492,6 +492,11 @@ OpenTelemetry context, so harness spans nest under the host's span.
 standard input and output, one JSON message per line. The protocol is unstable: its
 methods and wire types may change in any release.
 
+- `initialize` is the handshake: it reports the protocol version, which every
+  incompatible change raises, the server version, and the tools runs offer. Every other
+  method except `shutdown` fails with `-32002` until a client sends it, so an outdated
+  client fails loudly instead of misreading messages. The request and its
+  `protocol_version` field never change, and unknown parameters are ignored.
 - The Rust API stays the source of truth. Requests map to `Harness::session`,
   `Harness::resume`, `Session::run`, `CancelToken::cancel`, `Session::transcript`, and
   `Session::usage`; models come from the environment's `ModelCatalog` by role or ID, or
