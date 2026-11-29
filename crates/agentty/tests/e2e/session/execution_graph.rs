@@ -2559,6 +2559,8 @@ async fn orchestrated_chat_starts_an_implementation_graph_from_the_notes() -> E2
                     .capture_labeled("started", "The chat started an implementation graph")
                     .press_key("w")
                     .wait_for_text("Calls 48/200", 5000)
+                    // The inspector opens on the user's own latest graph.
+                    .press_key("]")
                     .wait_for_text("build:", 5000)
                     .capture_labeled("inspector", "The new graph's task cites the note")
             },

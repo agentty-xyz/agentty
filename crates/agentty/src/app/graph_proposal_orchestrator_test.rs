@@ -458,7 +458,7 @@ async fn a_structural_directive_that_lacks_what_it_needs_starts_nothing() {
 }
 
 #[tokio::test]
-async fn a_redelivered_publication_applies_nothing_twice() {
+async fn a_redelivered_publication_reports_where_it_stands_and_applies_nothing_twice() {
     // Arrange
     let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
     break_app(&mut app, &pool, Missing::PublishSettled).await;
@@ -474,7 +474,9 @@ async fn a_redelivered_publication_applies_nothing_twice() {
         1,
         "the store already settled it, so the host records nothing more"
     );
-    assert!(transcript(&app).contains("[Graph] Started graph"));
+    let transcript = transcript(&app);
+    assert!(transcript.contains("Another delivery already settled this directive."));
+    assert!(!transcript.contains("Started graph"));
     assert!(
         app.services
             .db()
@@ -488,24 +490,163 @@ async fn a_redelivered_publication_applies_nothing_twice() {
 }
 
 #[tokio::test]
-async fn a_published_graph_the_session_cannot_run_yet_says_it_did_not_start() {
+async fn a_session_that_cannot_run_graphs_spends_nothing_on_one() {
     // Arrange
     let (mut app, _directory, _pool) = Box::pin(orchestrating()).await;
     *app.sessions.session_handles()["sess"]
         .status
         .lock()
-        .expect("status") = crate::domain::session::Status::Merging;
+        .expect("status") = crate::domain::session::Status::Question;
 
     // Act
     apply(&mut app, "one", vec![start(&["a"])]).await;
+    apply(&mut app, "two", vec![expand("proposal:base:1", &["b"], 1)]).await;
 
     // Assert
+    let reason = "the session cannot run graphs while it is question";
     assert_eq!(
-        details(&app, OrchestratorDirectiveState::Applied)
-            .await
-            .len(),
-        1
+        details(&app, OrchestratorDirectiveState::Refused).await,
+        [reason, reason]
     );
+    assert_eq!(allotted(&app).await, 0);
+    assert_eq!(progress(&app, "proposal:base:1").await.revision.get(), 1);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_published_graph_whose_launch_fails_records_that_it_did_not_start() {
+    // Arrange
+    let (mut app, _directory, _pool) = Box::pin(orchestrating()).await;
+    let mut repository = proposals(
+        false,
+        Some(Ok(crate::infra::db::PoolGrant::Granted { left: 152 })),
+    );
+    repository.expect_get().returning(|_, _| Ok(None));
+    app.services
+        .set_graph_proposal_repository(Arc::new(repository));
+    record_pending(&app, "one", "first", vec![Some(start(&["a"]))]).await;
+
+    // Act
+    app.apply_orchestrator_directives(&SessionId::from("sess"), "one")
+        .await;
+
+    // Assert
     assert!(transcript(&app).contains("It did not start:"));
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_users_pending_proposal_keeps_its_place_beside_the_chats_directives() {
+    // Arrange
+    let (mut app, _directory, _pool) = Box::pin(orchestrating()).await;
+    let service = app.session_service();
+    let request = ag_session::GenerateGraphProposalRequest::from_text(
+        "users".into(),
+        "sess".into(),
+        "Summarize the findings".into(),
+    );
+    app.drive_session_request(service.generate_graph_proposal(request))
+        .await
+        .expect("generate");
+    proposal(&app, "users").await;
+
+    // Act
+    apply(&mut app, "one", vec![start(&["a"])]).await;
+    let pending = app
+        .services
+        .pending_graph_proposal(&SessionId::from("sess"))
+        .await
+        .expect("read");
+
+    // Assert
+    let refused = details(&app, OrchestratorDirectiveState::Refused).await;
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].contains("a proposal of the user's awaits their approval"));
+    assert_eq!(
+        pending.map(|state| state.input.id),
+        Some("users".to_string())
+    );
+    assert_eq!(allotted(&app).await, 0);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_graph_published_before_a_crash_stays_idle_and_the_next_brief_reports_it() {
+    // Arrange
+    let (app, directory, _pool) = Box::pin(orchestrating()).await;
+    let session = SessionId::from("sess");
+    record_pending(&app, "one", "first", vec![Some(start(&["a"]))]).await;
+    let DirectiveAction::StartGraph { proposal, request } = start(&["a"]) else {
+        return;
+    };
+    let (state, launch) = ag_session::DirectivePublication {
+        agent: app
+            .sessions
+            .session_for_id(&session)
+            .expect("session")
+            .agent,
+        candidate: None,
+        definitions: app
+            .enabled_agent_definitions(std::path::Path::new("workspace"))
+            .await
+            .expect("catalog"),
+        id: "orchestrator:one:0".into(),
+        proposal: *proposal,
+        provider_calls: 48,
+        request,
+        session_id: session.clone(),
+    }
+    .state()
+    .expect("resolves");
+    let allotment = crate::infra::db::PoolAllotment {
+        calls: 48,
+        detail: "Started graph 2 \"impl\".".into(),
+        directive: crate::infra::db::OrchestratorDirectiveKey {
+            batch_id: "one".into(),
+            position: 0,
+        },
+    };
+
+    // Act: the publication commits, and the process ends before the launch.
+    app.services
+        .db()
+        .graph_proposals()
+        .publish(&state, &allotment)
+        .await
+        .expect("publish");
+    app.services.wake_graphs();
+    let turn = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await
+        .expect("orchestrated");
+
+    // Assert
+    let published = progress(&app, &launch.graph.id).await;
+    assert!(
+        published
+            .nodes
+            .iter()
+            .all(|node| node.executions.is_empty())
+    );
+    assert!(
+        !app.services
+            .graph_drivers
+            .lock()
+            .expect("drivers")
+            .contains_key(&launch.graph.id)
+    );
+    assert!(
+        turn.brief
+            .outcomes
+            .iter()
+            .any(|outcome| outcome.detail == "Started graph 2 \"impl\".")
+    );
+    assert!(
+        turn.brief
+            .graphs
+            .iter()
+            .any(|graph| graph.handle == "graph-2")
+    );
     stop(&app).await;
 }

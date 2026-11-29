@@ -22,9 +22,9 @@ pub use model::{
     GraphOutputReplyRecord, GraphProposalReplyRecord, GraphQuestionMessage, StoredGraphEvidence,
     StoredGraphResult, WithdrawnGraphNodes,
 };
-pub use proposal::GraphProposalRepository;
 #[cfg(any(test, feature = "test-utils"))]
 pub use proposal::MockGraphProposalRepository;
+pub use proposal::{GraphProposalRepository, ORCHESTRATOR_PROPOSAL_PREFIX};
 pub use repository::GraphRepository;
 #[cfg(any(test, feature = "test-utils"))]
 pub use repository::MockGraphRepository;

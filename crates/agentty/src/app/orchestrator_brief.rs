@@ -43,8 +43,7 @@ use crate::infra::db::{
 };
 use crate::presentation::execution_graph::blocked_reason_labels;
 
-/// Directive kinds the host applies: every kind but starting and
-/// extending graphs, which it refuses.
+/// Directive kinds the host applies: every kind.
 pub(crate) const APPLIED_DIRECTIVE_KINDS: &[GraphDirectiveKind] = &[
     GraphDirectiveKind::StartGraph,
     GraphDirectiveKind::ExpandGraph,
@@ -270,6 +269,8 @@ pub(crate) enum DirectiveRefusal {
     TooManyStructural,
     /// The response already expands this graph.
     SecondExpansion,
+    /// The user's message is longer than a graph request may be.
+    RequestTooLong,
 }
 
 impl DirectiveRefusal {
@@ -303,6 +304,7 @@ impl DirectiveRefusal {
                 "at most 2 `start_graph` or `expand_graph` directives fit in one response"
             }
             Self::SecondExpansion => "one `expand_graph` per graph fits in one response",
+            Self::RequestTooLong => "the message is longer than a graph's request may be",
         }
     }
 }

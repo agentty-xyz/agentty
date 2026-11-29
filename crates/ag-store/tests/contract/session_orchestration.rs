@@ -521,10 +521,17 @@ async fn a_publication_that_cannot_complete_changes_nothing() -> Result<(), Box<
 
     // Act
     let short = proposals
-        .publish(&publication("one", 0, None, 40)?, &allotment("one", 0, 201))
+        .publish(
+            &publication("one", 0, None, 201)?,
+            &allotment("one", 0, 201),
+        )
         .await?;
     let mismatch = proposals
         .publish(&mismatched, &allotment("one", 1, 41))
+        .await;
+    // The pool allots exactly the new graph's budget.
+    let unbound = proposals
+        .publish(&publication("one", 1, None, 40)?, &allotment("one", 1, 201))
         .await;
     let invalid = proposals.publish(&approved, &allotment("one", 2, 40)).await;
     let elsewhere = proposals
@@ -534,6 +541,7 @@ async fn a_publication_that_cannot_complete_changes_nothing() -> Result<(), Box<
     // Assert
     assert_eq!(short, PoolGrant::Short { left: 200 });
     assert!(mismatch.is_err());
+    assert!(unbound.is_err());
     assert!(invalid.is_err());
     assert_eq!(elsewhere, PoolGrant::Settled);
     for position in 0..2 {
@@ -614,6 +622,53 @@ async fn a_published_expansion_needs_the_exact_shown_revision_of_a_graph_not_can
     assert_eq!(
         expanded.nodes.last().map(|node| node.id.as_str()),
         Some("step-one-0")
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_publication_waits_for_the_users_own_pending_proposal_and_never_hides_it()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    database
+        .sessions()
+        .persist_session_turn_metadata("session", &turn(pending("one", 2)))
+        .await?;
+    let proposals = database.graph_proposals();
+    let users = ag_session::test_support::graph_proposal_state("users", "session");
+    proposals.create(&users).await?;
+
+    // Act
+    let waiting = proposals
+        .publish(&publication("one", 0, None, 40)?, &allotment("one", 0, 40))
+        .await;
+    proposals.cancel("users", 1).await?;
+    let published = proposals
+        .publish(&publication("one", 1, None, 40)?, &allotment("one", 1, 40))
+        .await?;
+    let latest = proposals.latest("session").await?.ok_or("latest")?;
+
+    // Assert
+    assert!(waiting.err().is_some_and(|error| {
+        error
+            .to_string()
+            .contains("a proposal of the user's awaits")
+    }));
+    assert_eq!(published, PoolGrant::Granted { left: 160 });
+    // The orchestrator's approved proposal never becomes the latest one the
+    // user's surfaces read.
+    assert_eq!(latest.input.id, "users");
+    assert_eq!(
+        database
+            .session_orchestration()
+            .orchestrator_directives("session", OrchestratorDirectiveState::Applied)
+            .await?
+            .len(),
+        1
     );
 
     Ok(())

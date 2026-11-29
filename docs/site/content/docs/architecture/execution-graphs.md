@@ -512,20 +512,27 @@ apply each pending directive through the command gateway as
 `CommandInitiator::Orchestrator`, under an action identity derived from its batch and
 position, after checking its target is still the one the turn saw; it writes a `[Graph]`
 or `[Graph Refused]` notice and records the outcome, which the next brief reports. The
-gateway admits only withdrawing, answering, accepting, and resuming from that initiator.
-A structural directive is a proposal the host writes and approves in one step:
-`ag_session::directive_proposal` converts its nodes, each a task conversation answering
-with a session turn whose `task` is its objective and whose shared request is the user's
-message, checking identifiers, agents, tasks, labels, and that dependencies and parents
-name the directive's own nodes or ones the brief listed for the expanded graph;
+gateway admits only withdrawing, answering, accepting, and resuming from that initiator;
+that allowlist covers gateway mutations, and the store transactions of a pool extension
+and of a structural directive, which each change several things at once, are the choke
+point for the rest. A structural directive is a proposal the host writes and approves in
+one step: `ag_session::directive_proposal` converts its nodes, each a task conversation
+answering with a session turn whose `task` is its objective and whose shared request is
+the user's message while nothing was steered in after it, and a neutral host sentence
+otherwise, checking identifiers, agents, tasks, labels, and that dependencies and
+parents name the directive's own nodes or ones the brief listed for the expanded graph;
 `DirectivePublication` resolves it with the same choice and launch as a generated
 proposal, so `ExecutionGraph::validate` checks it. After node directives, the reducer
-refuses it when the session's graphs would hold more than 32 nodes still to run, or a
-new graph would get less than a call per node from the pool, up to the 48 a proposal's
-budget gets; `GraphProposalRepository::publish` then runs the checks of `create`, the
-body of `approve`, the allotment, and the directive's settlement in one write
-transaction, keeping an expansion's shown revision, and the graph launches as an
-approved proposal does. Until node pull requests land,
+refuses it when the session's graphs would hold more than 32 nodes still to run, a new
+graph would get less than a call per node from the pool, up to the 48 a proposal's
+budget gets, or the session is in a state a `/graph` approval refuses;
+`GraphProposalRepository::publish` then runs the checks of `create`, the body of
+`approve`, the allotment, and the directive's settlement in one write transaction,
+keeping an expansion's shown revision, allotting exactly the new graph's budget, and
+refusing while the user's own proposal is generating or awaits approval, and the graph
+launches as an approved proposal does. Its proposal identity starts with
+`orchestrator:`, and `GraphProposalRepository::latest` leaves such proposals out, so
+every surface of the pending proposal reads the user's. Until node pull requests land,
 `ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE` keeps every writer in the session
 worktree. The reducer applies only the batch the event names, so a pending directive of
 an earlier turn never runs after a later message. A model-written answer reaches the

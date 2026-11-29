@@ -39,11 +39,12 @@ use crate::app::orchestrator_brief::{
     DirectiveRefusal, ForwardableMessage, OrchestratorScope, ScopedGraph, ScopedNode,
     turn_directives,
 };
-use crate::domain::session::SessionId;
+use crate::domain::session::{SessionId, Status};
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::infra::db::{
-    AppRepositories, DbError, NewOrchestratorDirective, OrchestratorDirectiveKey,
-    OrchestratorDirectiveRecord, OrchestratorDirectiveState, PoolAllotment, PoolGrant,
+    AppRepositories, DbError, NewOrchestratorDirective, ORCHESTRATOR_PROPOSAL_PREFIX,
+    OrchestratorDirectiveKey, OrchestratorDirectiveRecord, OrchestratorDirectiveState,
+    PoolAllotment, PoolGrant,
 };
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::execution_graph::{
@@ -52,8 +53,8 @@ use crate::presentation::execution_graph::{
 
 /// The request the nodes of a graph a turn without a message of the user's
 /// own starts read, such as one answering questions.
-const HOST_REQUEST: &str = "The user asked the session's orchestrator for this work in the \
-                            session's chat; each node's task says what to do.";
+const HOST_REQUEST: &str =
+    "This work comes from the session's chat; each node's task says what to do.";
 
 /// Who the host records as acting on a directive's behalf.
 pub(crate) const ORCHESTRATOR_ACTOR: &str = "orchestrator";
@@ -245,12 +246,18 @@ impl OrchestratorScope {
         directive: &GraphDirective,
         listed: Option<(&str, &ScopedGraph)>,
     ) -> Result<DirectiveAction, DirectiveRefusal> {
-        // The user's words, even once a later message was steered in; a
-        // turn answering questions has none of its own.
+        // The user's words, unless a later message was steered in, which
+        // may retract them; a turn answering questions has none of its own.
         let request = self
             .forwardable
             .as_ref()
-            .map_or_else(|| HOST_REQUEST.to_string(), |message| message.text.clone());
+            .and_then(ForwardableMessage::unsteered)
+            .unwrap_or(HOST_REQUEST)
+            .to_string();
+        // The bound a `/graph` request has.
+        if request.len() > GraphProposalLimits::default().bytes {
+            return Err(DirectiveRefusal::RequestTooLong);
+        }
         let Some((handle, graph)) = listed else {
             let target = DirectiveTarget::NewGraph {
                 label: directive.label.as_deref(),
@@ -608,7 +615,10 @@ fn node_count(count: usize) -> String {
 
 /// The identity of the proposal the directive `key` publishes.
 fn proposal_id(key: &OrchestratorDirectiveKey) -> String {
-    format!("orchestrator:{}:{}", key.batch_id, key.position)
+    format!(
+        "{ORCHESTRATOR_PROPOSAL_PREFIX}{}:{}",
+        key.batch_id, key.position
+    )
 }
 
 /// A structural directive's proposal, captured to publish, with the
@@ -992,6 +1002,9 @@ impl App {
         request: &str,
     ) -> Applied {
         let nodes = proposal.nodes.len();
+        if let Err(reason) = self.session_runs_graphs(session_id) {
+            return Applied::refused(reason);
+        }
         if let Err(reason) = self.unsettled_room(session_id, nodes).await {
             return Applied::refused(reason);
         }
@@ -1033,8 +1046,9 @@ impl App {
             .and_then(|target| target.label.clone())
             .unwrap_or_default();
         let detail = format!(
-            "Started graph {ordinal} \"{label}\": {}, {calls} calls ({} of {limit} left). It is \
+            "Started graph {ordinal} \"{}\": {}, {calls} calls ({} of {limit} left). It is \
              `graph-{ordinal}` at revision 1.",
+            quoted(&label),
             node_count(nodes),
             left - calls
         );
@@ -1059,6 +1073,9 @@ impl App {
             request,
             revision,
         } = target;
+        if let Err(reason) = self.session_runs_graphs(session_id) {
+            return Applied::refused(reason);
+        }
         if let Err(reason) = self.unsettled_room(session_id, proposal.nodes.len()).await {
             return Applied::refused(reason);
         }
@@ -1173,13 +1190,7 @@ impl App {
                     "the session's pool has {left} calls left; raise it from the graph view"
                 ));
             }
-            Ok(PoolGrant::Settled) => {
-                return Applied {
-                    detail,
-                    is_settled: true,
-                    state: OrchestratorDirectiveState::Applied,
-                };
-            }
+            Ok(PoolGrant::Settled) => return self.settled_directive(key, &state).await,
             Err(error) => return Applied::refused(error.to_string()),
         }
         self.publish_session_change();
@@ -1188,11 +1199,29 @@ impl App {
         } else {
             self.start_api_execution_graph(launch).await
         };
-        // The graph is published either way; the notice says it did not
-        // start, as the inspector would show.
+        // The graph is published either way; the record and the notice
+        // say it did not start, as the inspector shows.
         let detail = match launched {
             Ok(()) => detail,
-            Err(error) => format!("{detail} It did not start: {}", quoted(&error.to_string())),
+            Err(error) => {
+                let amended = format!("{detail} It did not start: {}", quoted(&error.to_string()));
+                if let Err(error) = self
+                    .services
+                    .db()
+                    .session_orchestration()
+                    .settle_orchestrator_directive(
+                        key,
+                        OrchestratorDirectiveState::Applied,
+                        OrchestratorDirectiveState::Applied,
+                        &amended,
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "a graph's failed launch could not be recorded");
+                }
+
+                amended
+            }
         };
 
         Applied {
@@ -1200,6 +1229,66 @@ impl App {
             is_settled: true,
             state: OrchestratorDirectiveState::Applied,
         }
+    }
+
+    /// What a directive another delivery already settled records, so the
+    /// notice says where it stands rather than that it just applied.
+    async fn settled_directive(
+        &self,
+        key: &OrchestratorDirectiveKey,
+        state: &GraphProposalState,
+    ) -> Applied {
+        let repository = self.services.db().session_orchestration();
+        for recorded in [
+            OrchestratorDirectiveState::Applied,
+            OrchestratorDirectiveState::Refused,
+        ] {
+            let found = repository
+                .orchestrator_directives(&state.input.session_id, recorded)
+                .await
+                .ok()
+                .and_then(|records| records.into_iter().find(|record| record.key == *key));
+            if let Some(record) = found {
+                return Applied {
+                    detail: record.detail,
+                    is_settled: true,
+                    state: record.state,
+                };
+            }
+        }
+
+        Applied {
+            detail: "Another delivery already settled this directive.".to_string(),
+            is_settled: true,
+            state: OrchestratorDirectiveState::Refused,
+        }
+    }
+
+    /// Whether the session can run graphs now, which a `/graph` approval
+    /// needs too, or the reason the model reads; checked before anything is
+    /// spent, so a graph that cannot run never takes calls from the pool.
+    fn session_runs_graphs(&mut self, session_id: &SessionId) -> Result<(), String> {
+        self.sessions.sync_session_from_handle(session_id);
+        let session = self
+            .sessions
+            .session_for_id(session_id)
+            .ok_or_else(|| "the session is not loaded".to_string())?;
+        if matches!(
+            session.status,
+            Status::Draft
+                | Status::Review
+                | Status::AgentReview
+                | Status::Watching
+                | Status::InProgress
+        ) && !session.is_draft_session()
+        {
+            return Ok(());
+        }
+
+        Err(format!(
+            "the session cannot run graphs while it is {}",
+            session.status.to_string().to_lowercase()
+        ))
     }
 
     /// Whether the session's graphs have room for `adding` more unsettled

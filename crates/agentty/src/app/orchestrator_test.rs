@@ -1832,6 +1832,16 @@ fn structural_directives_resolve_to_proposals_the_users_message_frames() {
     }
     let mut answering = scope.clone();
     answering.forwardable = None;
+    let mut steered = scope.clone();
+    if let Some(message) = &mut steered.forwardable {
+        // Its own count, so the other scopes stay unsteered.
+        message.steered = SteeredPrompts::default();
+        message.steered.record();
+    }
+    let mut oversized = scope.clone();
+    if let Some(message) = &mut oversized.forwardable {
+        message.text = "x".repeat(ag_session::GraphProposalLimits::default().bytes + 1);
+    }
     let mut reads = directive_node("summary");
     reads.depends_on = vec!["producer".into()];
     let start = structural(
@@ -1849,6 +1859,8 @@ fn structural_directives_resolve_to_proposals_the_users_message_frames() {
     let started = scope.resolve(&start);
     let expanded = scope.resolve(&expand);
     let from_answers = answering.resolve(&start);
+    let after_steering = steered.resolve(&start);
+    let too_long = oversized.resolve(&start);
 
     // Assert
     assert!(matches!(
@@ -1870,6 +1882,13 @@ fn structural_directives_resolve_to_proposals_the_users_message_frames() {
         from_answers,
         Ok(DirectiveAction::StartGraph { ref request, .. }) if request == super::HOST_REQUEST
     ));
+    // A later message may retract the first, so nodes never read it.
+    assert!(matches!(
+        after_steering,
+        Ok(DirectiveAction::StartGraph { ref request, .. }) if request == super::HOST_REQUEST
+    ));
+    assert_eq!(too_long, Err(DirectiveRefusal::RequestTooLong));
+    assert!(!super::HOST_REQUEST.contains("user"));
 }
 
 #[test]
@@ -1933,4 +1952,37 @@ fn a_response_starts_or_expands_at_most_two_graphs_and_each_graph_once() {
             .as_deref()
             .is_some_and(|notice| notice.contains("a directive with more than 8 nodes"))
     );
+}
+
+#[tokio::test]
+async fn a_settled_directive_reports_what_its_record_says() {
+    // Arrange
+    let (app, _directory) = orchestrated_app(None).await;
+    record_pending(&app, "one", "first", vec![None]).await;
+    app.services
+        .db()
+        .session_orchestration()
+        .settle_orchestrator_directive(
+            &key("one", 0),
+            OrchestratorDirectiveState::Pending,
+            OrchestratorDirectiveState::Applied,
+            "Started graph 2 earlier.",
+        )
+        .await
+        .expect("settle");
+    let state = ag_session::test_support::graph_proposal_state("orchestrator:one:0", "sess");
+
+    // Act
+    let recorded = app.settled_directive(&key("one", 0), &state).await;
+    let unknown = app.settled_directive(&key("two", 0), &state).await;
+
+    // Assert
+    assert_eq!(
+        (recorded.detail.as_str(), recorded.state),
+        (
+            "Started graph 2 earlier.",
+            OrchestratorDirectiveState::Applied
+        )
+    );
+    assert_eq!(unknown.state, OrchestratorDirectiveState::Refused);
 }

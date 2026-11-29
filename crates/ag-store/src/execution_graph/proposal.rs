@@ -15,6 +15,10 @@ use crate::session_orchestration::{
     OrchestratorDirectiveState, PoolAllotment, PoolGrant, SqliteSessionOrchestrationRepository,
 };
 
+/// How the identity of every proposal a session's orchestrator publishes
+/// starts.
+pub const ORCHESTRATOR_PROPOSAL_PREFIX: &str = "orchestrator:";
+
 /// Narrow persistence boundary; querying never generates or dispatches work.
 #[cfg_attr(any(test, feature = "test-utils"), mockall::automock)]
 #[async_trait]
@@ -35,8 +39,12 @@ pub trait GraphProposalRepository: Send + Sync {
     ) -> Result<Option<GraphProposalState>, DbError>;
     /// Lists current proposals for a session, including pending restored work.
     async fn list(&self, session_id: &str) -> Result<Vec<GraphProposalState>, DbError>;
-    /// Loads only the session's most recently created proposal, so frequent
-    /// status reads stay independent of proposal history length.
+    /// Loads only the session's most recently requested proposal, so
+    /// frequent status reads stay independent of proposal history length.
+    /// Proposals a session's orchestrator published, whose identities start
+    /// with [`ORCHESTRATOR_PROPOSAL_PREFIX`], are left out: they are
+    /// approved when written, so they never take a reply, and must never
+    /// hide the user's own proposal.
     async fn latest(&self, session_id: &str) -> Result<Option<GraphProposalState>, DbError>;
     /// Reserves a bounded explicit retry or complete clarification answer set.
     async fn reserve(
@@ -143,6 +151,27 @@ impl SqliteGraphRepository {
             Ok(state)
         })
         .transpose()
+    }
+
+    /// The session's most recently requested proposal, leaving out the
+    /// ones its orchestrator published.
+    async fn latest_requested(
+        connection: &mut SqliteConnection,
+        session_id: &str,
+    ) -> Result<Option<GraphProposalState>, DbError> {
+        let id: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM graph_proposal WHERE session_id = ? AND substr(id, 1, length(?)) <> ? \
+             ORDER BY rowid DESC LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(ORCHESTRATOR_PROPOSAL_PREFIX)
+        .bind(ORCHESTRATOR_PROPOSAL_PREFIX)
+        .fetch_optional(&mut *connection)
+        .await?;
+        match id {
+            Some(id) => Self::proposal_get(connection, &id, None).await,
+            None => Ok(None),
+        }
     }
 
     pub(super) async fn proposal_current(
@@ -382,16 +411,7 @@ impl GraphProposalRepository for SqliteGraphRepository {
 
     async fn latest(&self, session_id: &str) -> Result<Option<GraphProposalState>, DbError> {
         let mut transaction = begin_read(&self.pool, "load latest graph proposal").await?;
-        let id: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM graph_proposal WHERE session_id = ? ORDER BY rowid DESC LIMIT 1",
-        )
-        .bind(session_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let state = match id {
-            Some(id) => Self::proposal_get(&mut transaction, &id, None).await?,
-            None => None,
-        };
+        let state = Self::latest_requested(&mut transaction, session_id).await?;
         transaction.commit().await?;
 
         Ok(state)
@@ -580,6 +600,22 @@ impl GraphProposalRepository for SqliteGraphRepository {
         {
             return Err(Self::invalid("Invalid published proposal capture"));
         }
+        // A new graph's budget is exactly what the pool allots it, and an
+        // expansion spends only from its graph's budget.
+        let budget = match &state.version.outcome {
+            GraphProposalVersionOutcome::Generated {
+                launch: Some(launch),
+                ..
+            } => launch.provider_call_limits.values().sum::<usize>(),
+            _ => 0,
+        };
+        if u64::try_from(budget).ok() != Some(allotment.calls)
+            || !state.input.id.starts_with(ORCHESTRATOR_PROPOSAL_PREFIX)
+        {
+            return Err(Self::invalid(
+                "The allotment does not match the published graph's budget",
+            ));
+        }
         let now = self.timestamp_source.now_timestamp_seconds();
         let session_id = state.input.session_id.as_str();
         let mut transaction = begin_write(&self.pool, "publish graph proposal").await?;
@@ -592,6 +628,15 @@ impl GraphProposalRepository for SqliteGraphRepository {
         .await?
         {
             return Ok(PoolGrant::Settled);
+        }
+        // A proposal of the user's keeps its place until they decide it.
+        if Self::latest_requested(&mut transaction, session_id)
+            .await?
+            .is_some_and(|latest| latest.version.approval.is_none() && !latest.version.is_cancelled)
+        {
+            return Err(Self::invalid(
+                "a proposal of the user's awaits their approval",
+            ));
         }
         // It may only extend the exact stored revision it was shown.
         Self::proposal_check_candidates(&mut transaction, state).await?;
