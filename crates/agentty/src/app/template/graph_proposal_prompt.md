@@ -16,6 +16,18 @@ that runs after its parent depends on the parent. A parent does not wait for its
 children, and depending on a parent does not wait for them either, so a node that needs
 a child's work, such as a later summary of the whole deliverable, depends on that child.
 
+Every node works in the session's shared workspace, so leave `environment` null. Set
+`"environment": "standalone"` only on a top-level ExclusiveWrite node with
+SessionWorkflow post-processing, and only when the request asks for separate branches or
+separate pull requests: that node and its children then work in a worktree of their own,
+and their work stays on that worktree's branch; it does not reach the session's branch
+or any other node's workspace. A standalone node starts from the branch of the writers
+it depends on directly, so it may depend on standalone nodes or shared writers of one
+branch only; when it needs work from two branches, make one of them depend on the other.
+Only committed work reaches a branch, so every writer that a standalone node or its
+children depend on outside their own worktree uses SessionWorkflow post-processing.
+Readers and children never set `environment`.
+
 When an existing graph is supplied, the request asks for more work in that graph:
 propose only the new nodes to append, with node IDs the graph does not use yet. New
 nodes may depend on existing nodes, bind their outputs, and be children of existing

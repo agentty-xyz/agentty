@@ -104,7 +104,12 @@ async fn execute(
     .await?;
     let (result, diff_stats_current) = tokio::join!(
         client.submit(prepared, event_tx, cancellation.clone()),
-        turn::relay_turn_events(context, permission_mode, relayed_rx, relay_tx),
+        turn::relay_turn_events(
+            context,
+            permission_mode != PermissionMode::ReadOnly,
+            relayed_rx,
+            relay_tx
+        ),
     );
     if let Ok(result) = &result {
         ag_worker::record_turn_usage(&result.usage);

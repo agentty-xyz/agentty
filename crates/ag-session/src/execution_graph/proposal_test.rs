@@ -2,15 +2,15 @@
 //! authority.
 
 use ag_protocol::{
-    GraphProposalContext, GraphProposalDependency, GraphProposalGate, GraphProposalInput,
-    GraphProposalPostProcessing, GraphProposalWorkspaceAccess, ProtocolRequestProfile,
-    TurnPromptAttachment,
+    GraphProposalContext, GraphProposalDependency, GraphProposalEnvironment, GraphProposalGate,
+    GraphProposalInput, GraphProposalPostProcessing, GraphProposalWorkspaceAccess,
+    ProtocolRequestProfile, TurnPromptAttachment,
 };
 
 use crate::test_support::{graph_node, graph_proposal, graph_proposal_state};
 use crate::{
     EnvId, GraphContext, GraphNode, GraphProposalResolution, GraphProposalState, PermissionMode,
-    TaskWorktreeId,
+    TaskWorktreeBase, TaskWorktreeId,
 };
 
 #[test]
@@ -293,8 +293,8 @@ fn graph_proposal_resolution_binds_children_to_their_parent_env() {
 
 #[test]
 fn children_take_their_parent_env_from_the_base_or_the_proposal() {
-    // Arrange: the base parent works in a task worktree, which proposals
-    // cannot name, so only the binding can give the child that Env.
+    // Arrange: the base parent works in a task worktree, so only the binding
+    // can give the child that Env.
     let worktree = EnvId::TaskWorktree(TaskWorktreeId {
         session_id: "session".into(),
         worktree_id: "writer".into(),
@@ -322,6 +322,81 @@ fn children_take_their_parent_env_from_the_base_or_the_proposal() {
     assert_eq!(
         nodes.map(|node| node.env_id),
         [worktree, session.clone(), session.clone(), session]
+    );
+}
+
+#[test]
+fn standalone_top_level_nodes_get_derived_worktrees_their_children_share() {
+    // Arrange
+    let mut state = graph_proposal_state("preview", "session");
+    let mut proposal = graph_proposal();
+    configure_case("effects", &mut state, &mut proposal);
+    proposal.nodes[0].environment = Some(GraphProposalEnvironment::Standalone);
+    let mut child = proposal.nodes[0].clone();
+    child.id = "tests".into();
+    child.parent_id = Some("inspect".into());
+    let mut shared = proposal.nodes[0].clone();
+    shared.id = "notes".into();
+    shared.environment = Some(GraphProposalEnvironment::Shared);
+    proposal.nodes.extend([child, shared]);
+    let resolution = GraphProposalResolution {
+        agent: state.agent,
+        answers: &state.version.answers,
+        definitions: &state.definitions,
+        graph_id: "host-graph",
+        limits: &state.limits,
+        permission: state.permission,
+        request: &state.input.request,
+        revision_attachments: &state.version.attachments,
+        session_id: &state.input.session_id,
+    };
+    let mut follow_up = proposal.nodes[0].clone();
+    follow_up.id = "follow-up".into();
+    follow_up.dependencies.push(GraphProposalDependency {
+        gate: GraphProposalGate::ExecutionSucceeded {},
+        node_id: "inspect".into(),
+    });
+    let mut reader = graph_proposal();
+    reader.nodes[0].environment = Some(GraphProposalEnvironment::Standalone);
+
+    // Act
+    let graph = resolution.resolve(&proposal).expect("standalone graph");
+    let again = resolution.resolve(&proposal).expect("approval resolution");
+    let expanded = resolution
+        .resolve_expansion(
+            &graph,
+            &ag_protocol::GraphProposal {
+                nodes: vec![follow_up],
+            },
+        )
+        .expect("stacked expansion");
+    let reader = resolution.resolve(&reader);
+
+    // Assert
+    let worktree = TaskWorktreeId::for_node(&"session".into(), "host-graph", "inspect");
+    assert_eq!(graph, again);
+    assert_eq!(graph.nodes[0].env_id, EnvId::TaskWorktree(worktree.clone()));
+    assert_eq!(graph.nodes[1].env_id, graph.nodes[0].env_id);
+    assert_eq!(
+        graph.nodes[2].env_id,
+        EnvId::SessionWorktree("session".into())
+    );
+    let stacked = TaskWorktreeId::for_node(&"session".into(), "host-graph", "follow-up");
+    assert_eq!(
+        expanded.nodes[3].env_id,
+        EnvId::TaskWorktree(stacked.clone())
+    );
+    assert_eq!(
+        expanded.task_worktree_base(&stacked),
+        Ok(TaskWorktreeBase::TaskWorktree(worktree))
+    );
+    assert_eq!(
+        reader,
+        Err(
+            "standalone graph node `inspect` must have exclusive write access; a node that only \
+             reads works in the shared workspace"
+                .into()
+        )
     );
 }
 

@@ -4,10 +4,53 @@
 use std::path::PathBuf;
 
 use ag_git as git;
-use ag_session::EnvId;
+use ag_session::{EnvId, TaskWorktreeId};
 
-use super::validate_session_worktree;
+use super::{validate_session_worktree, validate_task_worktree};
 use crate::infra::fs;
+
+#[tokio::test]
+async fn task_worktrees_must_be_on_their_own_branch_apart_from_the_main_checkout() {
+    // Arrange
+    let worktree = TaskWorktreeId {
+        session_id: "session".into(),
+        worktree_id: "writer".into(),
+    };
+    let folder = PathBuf::from("/tmp/session-writer");
+    let validate = |branch: &'static str| {
+        let mut fs_client = fs::MockFsClient::new();
+        fs_client.expect_is_dir().return_const(true);
+        fs_client
+            .expect_canonicalize()
+            .returning(|path| Box::pin(async move { Ok(path) }));
+        let mut git_client = git::MockGitClient::new();
+        git_client
+            .expect_detect_git_info()
+            .returning(move |_| Box::pin(async move { Some(branch.to_string()) }));
+        git_client
+            .expect_main_checkout_working_tree()
+            .returning(|_| Box::pin(async { Ok(Some(PathBuf::from("/tmp/project"))) }));
+        let (worktree, folder) = (worktree.clone(), folder.clone());
+
+        async move { validate_task_worktree(&fs_client, &git_client, &folder, &worktree).await }
+    };
+
+    // Act
+    let valid = validate("wt/session-writer").await;
+    let session_branch = validate("wt/session").await;
+
+    // Assert
+    let valid = valid.expect("own branch");
+    assert_eq!(valid.id, EnvId::TaskWorktree(worktree.clone()));
+    assert_eq!(valid.branch, "wt/session-writer");
+    assert_eq!(valid.folder, folder);
+    assert_eq!(valid.main_checkout, Some(PathBuf::from("/tmp/project")));
+    assert_eq!(
+        session_branch.expect_err("session branch").to_string(),
+        "Session isolation violation: task worktree `/tmp/session-writer` is on branch \
+         `wt/session` instead of `wt/session-writer`"
+    );
+}
 
 /// Builds an `FsClient` mock that treats `session_folder` and `repo_root`
 /// as existing canonical paths.

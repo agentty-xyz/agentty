@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use ag_session::{TASK_WORKTREE_LIMIT, TaskWorktreeId};
 
-use crate::{Database, TaskWorktreeReservation, TaskWorktreeRow, TaskWorktreeState};
+use crate::{
+    Database, TaskWorktreeOwner, TaskWorktreeReservation, TaskWorktreeRow, TaskWorktreeState,
+};
 
 #[tokio::test]
 async fn reservations_stop_at_the_session_limit_without_affecting_other_sessions() {
@@ -15,7 +17,11 @@ async fn reservations_stop_at_the_session_limit_without_affecting_other_sessions
     let worktrees = database.task_worktrees();
     for index in 0..TASK_WORKTREE_LIMIT {
         let reservation = worktrees
-            .reserve_task_worktree(&worktree("session", &format!("writer-{index}")), "base")
+            .reserve_task_worktree(
+                &worktree("session", &format!("{index}-writer")),
+                &owner("writer"),
+                "main",
+            )
             .await
             .expect("reservation within the limit");
         assert_eq!(reservation, TaskWorktreeReservation::Reserved);
@@ -23,11 +29,11 @@ async fn reservations_stop_at_the_session_limit_without_affecting_other_sessions
 
     // Act
     let over_limit = worktrees
-        .reserve_task_worktree(&worktree("session", "extra"), "base")
+        .reserve_task_worktree(&worktree("session", "extra"), &owner("extra"), "main")
         .await
         .expect("limit outcome");
     let other_session = worktrees
-        .reserve_task_worktree(&worktree("other", "extra"), "base")
+        .reserve_task_worktree(&worktree("other", "extra"), &owner("extra"), "main")
         .await
         .expect("independent session");
 
@@ -45,7 +51,7 @@ async fn reservations_stop_at_the_session_limit_without_affecting_other_sessions
 }
 
 #[tokio::test]
-async fn reservations_record_the_base_commit_in_reservation_order() {
+async fn reservations_record_owner_and_base_in_reservation_order() {
     // Arrange
     let (database, clock) = database_with_sessions().await;
     let worktrees = database.task_worktrees();
@@ -53,13 +59,13 @@ async fn reservations_record_the_base_commit_in_reservation_order() {
     // Act
     clock.store(200, Ordering::SeqCst);
     worktrees
-        .reserve_task_worktree(&worktree("session", "later"), "commit-later")
+        .reserve_task_worktree(&worktree("session", "later"), &owner("later"), "main")
         .await
         .expect("later reservation");
     clock.store(100, Ordering::SeqCst);
     for id in ["b", "a"] {
         worktrees
-            .reserve_task_worktree(&worktree("other", id), &format!("commit-{id}"))
+            .reserve_task_worktree(&worktree("other", id), &owner(id), &format!("wt/{id}"))
             .await
             .expect("same-second reservation");
     }
@@ -72,8 +78,8 @@ async fn reservations_record_the_base_commit_in_reservation_order() {
     assert_eq!(
         listed,
         [
-            reserved_row("other", "a", "commit-a", 100),
-            reserved_row("other", "b", "commit-b", 100),
+            reserved_row("other", "a", "wt/a", 100),
+            reserved_row("other", "b", "wt/b", 100),
         ]
     );
     assert_eq!(
@@ -81,7 +87,7 @@ async fn reservations_record_the_base_commit_in_reservation_order() {
             .list_task_worktrees("session")
             .await
             .expect("session listing"),
-        [reserved_row("session", "later", "commit-later", 200)]
+        [reserved_row("session", "later", "main", 200)]
     );
 }
 
@@ -91,23 +97,30 @@ async fn reservations_reject_missing_sessions_duplicates_and_blank_values() {
     let (database, _clock) = database_with_sessions().await;
     let worktrees = database.task_worktrees();
     worktrees
-        .reserve_task_worktree(&worktree("session", "writer"), "base")
+        .reserve_task_worktree(&worktree("session", "writer"), &owner("writer"), "main")
         .await
         .expect("first reservation");
+    let blank_owner = TaskWorktreeOwner {
+        graph_id: "graph".into(),
+        node_id: " ".into(),
+    };
 
     // Act
     let results = [
         worktrees
-            .reserve_task_worktree(&worktree("missing", "writer"), "base")
+            .reserve_task_worktree(&worktree("missing", "writer"), &owner("writer"), "main")
             .await,
         worktrees
-            .reserve_task_worktree(&worktree("session", "writer"), "base")
+            .reserve_task_worktree(&worktree("session", "writer"), &owner("writer"), "main")
             .await,
         worktrees
-            .reserve_task_worktree(&worktree("session", " "), "base")
+            .reserve_task_worktree(&worktree("session", " "), &owner("writer"), "main")
             .await,
         worktrees
-            .reserve_task_worktree(&worktree("other", "writer"), " ")
+            .reserve_task_worktree(&worktree("other", "writer"), &owner("writer"), " ")
+            .await,
+        worktrees
+            .reserve_task_worktree(&worktree("other", "writer"), &blank_owner, "main")
             .await,
     ];
 
@@ -130,29 +143,43 @@ async fn reservations_reject_identifiers_that_derive_taken_names() {
     let (database, _clock) = database_with_sessions().await;
     let worktrees = database.task_worktrees();
     worktrees
-        .reserve_task_worktree(&worktree("session", "writer-alpha"), "base")
+        .reserve_task_worktree(
+            &worktree("session", "writer-alpha"),
+            &owner("alpha"),
+            "main",
+        )
         .await
         .expect("first reservation");
 
     // Act
     let shared_prefix = worktrees
-        .reserve_task_worktree(&worktree("session", "writer-also"), "base")
+        .reserve_task_worktree(&worktree("session", "writer-also"), &owner("also"), "main")
         .await
         .expect("name outcome");
     let other_session = worktrees
-        .reserve_task_worktree(&worktree("other", "writer-also"), "base")
+        .reserve_task_worktree(&worktree("other", "writer-also"), &owner("also"), "main")
         .await
         .expect("independent session");
 
     // Assert: both identifiers shorten to `writer-a`.
-    assert_eq!(shared_prefix, TaskWorktreeReservation::NameTaken);
+    let taken = reserved_row("session", "writer-alpha", "main", 100);
+    assert_eq!(
+        shared_prefix,
+        TaskWorktreeReservation::NameTaken(Box::new(TaskWorktreeRow {
+            owner: Some(owner("alpha")),
+            ..taken.clone()
+        }))
+    );
     assert_eq!(other_session, TaskWorktreeReservation::Reserved);
     assert_eq!(
         worktrees
             .list_task_worktrees("session")
             .await
             .expect("listing"),
-        [reserved_row("session", "writer-alpha", "base", 100)]
+        [TaskWorktreeRow {
+            owner: Some(owner("alpha")),
+            ..taken
+        }]
     );
 }
 
@@ -165,9 +192,13 @@ async fn removal_wins_over_a_later_ready_transition() {
     let removed = worktree("session", "removed");
     for id in [&ready, &removed] {
         worktrees
-            .reserve_task_worktree(id, "base")
+            .reserve_task_worktree(id, &owner(&id.worktree_id), "main")
             .await
             .expect("reservation");
+        worktrees
+            .fix_task_worktree_base(id, "base")
+            .await
+            .expect("base commit");
     }
 
     // Act
@@ -228,12 +259,12 @@ async fn deleting_records_and_sessions_frees_the_limit() {
     let worktrees = database.task_worktrees();
     for id in ["first", "second"] {
         worktrees
-            .reserve_task_worktree(&worktree("session", id), "base")
+            .reserve_task_worktree(&worktree("session", id), &owner(id), "main")
             .await
             .expect("session reservation");
     }
     worktrees
-        .reserve_task_worktree(&worktree("other", "first"), "base")
+        .reserve_task_worktree(&worktree("other", "first"), &owner("first"), "main")
         .await
         .expect("other reservation");
 
@@ -247,7 +278,7 @@ async fn deleting_records_and_sessions_frees_the_limit() {
         .await
         .expect("missing record deletion");
     let freed = worktrees
-        .reserve_task_worktree(&worktree("session", "third"), "base")
+        .reserve_task_worktree(&worktree("session", "third"), &owner("third"), "main")
         .await
         .expect("freed reservation");
     database
@@ -310,17 +341,27 @@ fn worktree(session_id: &str, worktree_id: &str) -> TaskWorktreeId {
     }
 }
 
-/// Builds the record of a freshly reserved worktree.
+fn owner(node_id: &str) -> TaskWorktreeOwner {
+    TaskWorktreeOwner {
+        graph_id: "graph".into(),
+        node_id: node_id.into(),
+    }
+}
+
+/// Builds the record of a freshly reserved worktree owned by the node named
+/// after it.
 fn reserved_row(
     session_id: &str,
     worktree_id: &str,
-    base_commit: &str,
+    base_ref: &str,
     created_at: i64,
 ) -> TaskWorktreeRow {
     TaskWorktreeRow {
-        base_commit: base_commit.to_string(),
+        base_commit: None,
+        base_ref: Some(base_ref.to_string()),
         created_at,
         id: worktree(session_id, worktree_id),
+        owner: Some(owner(worktree_id)),
         state: TaskWorktreeState::Creating,
         updated_at: created_at,
     }

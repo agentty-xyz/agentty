@@ -164,12 +164,14 @@ reads the [session document](#session-document); its responses, provider continu
 and usage persist before effects, and failed effects cannot publish a validated output
 or session notes. Ordinary chat history and pending questions remain separate.
 
-Writing task nodes run on the session's serial worker, so their effects stay ordered
-with chat turns, sync, and publication. Read-only task nodes run beside it, so
-independent readers overlap each other instead of queuing. Their shared Env lease still
-excludes writers and ordinary session work, which holds the Env exclusively. A reader
-leaves session status to its node's graph lease, so it neither waits for nor hides a
-pending chat question. Stopping the session cancels running readers too.
+Writing task nodes in the session worktree run on the session's serial worker, so their
+effects stay ordered with chat turns, sync, and publication; nodes in a
+[standalone worktree](#standalone-worktrees) touch none of that and run beside it.
+Read-only task nodes run beside it too, so independent readers overlap each other
+instead of queuing. Their shared Env lease still excludes writers and ordinary session
+work, which holds the Env exclusively. A reader leaves session status to its node's
+graph lease, so it neither waits for nor hides a pending chat question. Stopping the
+session cancels running readers too.
 
 `SessionService::start_execution_graph` saves and starts a static graph in a prepared
 session. Named provider-call limits are fixed at first launch and every charge and
@@ -223,9 +225,54 @@ dependency. The terminal and remote devices show it as text.
 `GraphBlockedReason::DiskSpace` names the bytes free and needed for a node whose own
 worktree would not fit, and `DiskSpaceFloor::admit` makes that decision from the
 `Free Disk Floor` setting, `FsClient::available_space`, and the largest sibling
-worktree. No resolver applies it yet: the only one locates every node in its session's
-existing worktree and creates none. A resolver that provisions a worktree per node is to
-call it in `locate` before offering a new one.
+worktree. No resolver applies it yet, although Agentty's resolver creates
+[standalone worktrees](#standalone-worktrees); it is to call it in `locate` before
+offering a new one.
+
+## Standalone Worktrees
+
+A top-level `ExclusiveWrite` node may work in a task worktree of its session, its
+[`EnvId::TaskWorktree`](@/docs/core-components/durable-components/env.md), instead of
+the session worktree; its children share it. A proposal asks for one with
+`"environment": "standalone"`, and resolution binds the worktree
+`TaskWorktreeId::for_node` derives from the graph and node identities, so resolving the
+proposal again at approval binds the same one. Validation requires one top-level node
+per worktree, a writer with `SessionWorkflow` post-processing, since only its commit
+puts its work on the worktree's branch, and IDs safe for Git and the filesystem.
+
+`ExecutionGraph::task_worktree_base` decides the branch a worktree starts from, from its
+top-level node's direct dependencies: a node in another task worktree brings that
+worktree's branch, so the worktrees stack; a writer in the session worktree brings the
+session branch; readers there bring nothing. A branch another such branch already starts
+from adds nothing, and with none left the worktree starts from the session's base
+branch. Two branches left is `GraphContractError::MultipleBases`, which asks to make one
+of the nodes depend on the other. A child may depend only on work its worktree's branch
+contains, and a top-level node never on its own children. Every writer such a dependency
+names outside the dependent's own worktree must use `SessionWorkflow` post-processing,
+or its edits would stay uncommitted where the worktree never sees them
+(`GraphContractError::UncommittedDependency`).
+
+A worktree's recorded `base_commit` is the tip of its base branch when it was created.
+That branch holds one evolving commit, which a continued owner or a child amends, so the
+base branch's tip can later differ from a dependent's recorded `base_commit`.
+
+The store reserves the worktree inside its top-level node's claim, after every other
+check and before the writer slot, as a `creating` record with that node as owner and the
+base branch. At the session's limit the node stays unclaimed and its progress reports
+`GraphBlockedReason::WorktreeLimit`, which makes the graph `Blocked`; children wait
+until the worktree is `ready` (`GraphBlockedReason::AwaitingParentWorktree`), and a
+retry of the owner reuses its record. A record that another node owns, or another
+worktree whose names it shares, leaves the node unclaimed with
+`GraphBlockedReason::WorktreeConflict`, whose message names both. Agentty's resolver
+locates the worktree beside the session worktree and creates it in `prepare`: under the
+worktree cleanup lane and a session status lease it refuses a branch of the worktree's
+name that does not point at the recorded base commit, touching neither it nor its
+checkout, discards what an interrupted creation left, fixes the base commit, adds the
+worktree, prepares the backend, checks its isolation, marks it ready, and tells the
+session chat. Nodes in a task worktree run beside the session worker, never change the
+session's status or diff, and commit there as one evolving commit against the base
+commit, with commit hooks in their own runtime's sandbox; their branch is never pushed.
+Removing a worktree before its session ends is not implemented yet.
 
 ## Controlled Expansion
 

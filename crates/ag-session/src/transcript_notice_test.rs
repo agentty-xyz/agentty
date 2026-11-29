@@ -54,6 +54,7 @@ fn test_transcript_notice_prefixes_match_canonical_labels() {
         ),
         (TranscriptNotice::StartError, "[Start Error]"),
         (TranscriptNotice::TurnMetadataError, "[Turn Metadata Error]"),
+        (TranscriptNotice::Worktree, "[Worktree]"),
     ];
 
     // Act

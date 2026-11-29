@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO task_worktree (session_id, id, graph_id, node_id, base_ref, state, created_at, updated_at)\nVALUES (?, ?, ?, ?, ?, 'creating', ?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "16c2f317d01549c57f7f4c4bbf53495b83dca59e87baed1305dc6660b3e3e2de"
+}

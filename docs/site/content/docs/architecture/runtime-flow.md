@@ -281,7 +281,8 @@ terminal and programmatic mutations; accepted workflows persist
 [messages](@/docs/core-components/durable-components/message.md) and operations before
 workers execute them. [Tasks](@/docs/core-components/durable-components/task.md) and
 execution graphs use the same gateway and serial session worker, except that read-only
-graph task conversations run beside it, ordered only by their Env lease.
+graph task conversations, and those in a task worktree of their own, run beside it,
+ordered only by their Env lease.
 
 ```mermaid
 flowchart TD

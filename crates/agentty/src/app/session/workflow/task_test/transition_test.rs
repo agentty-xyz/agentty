@@ -12,7 +12,7 @@ use ag_worker::MockRunClient;
 use tokio::sync::mpsc;
 
 use super::super::{
-    AUTO_COMMIT_ERROR_TRUNCATED_SECTION_MARKER, AutoCommitOutcome,
+    AUTO_COMMIT_ERROR_TRUNCATED_SECTION_MARKER, AutoCommitBase, AutoCommitOutcome,
     COMMIT_MESSAGE_MAX_PROVIDER_CALLS, CommitPromptEvidence,
     SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER, SessionCommitMode, SessionTaskService,
     append_agentty_coauthor_trailer, compact_commit_error_for_assist, cumulative_commit_message,
@@ -69,7 +69,7 @@ async fn test_handle_auto_commit_appends_commit_error_from_mock_git_client() {
     };
 
     // Act
-    let outcome = SessionTaskService::handle_auto_commit(context).await;
+    let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
     let output_text = transcript
@@ -127,7 +127,7 @@ async fn test_handle_auto_commit_returns_last_error_after_assist_attempts_are_ex
     };
 
     // Act
-    let outcome = SessionTaskService::handle_auto_commit(context).await;
+    let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
     let output_text = transcript
@@ -172,7 +172,7 @@ async fn test_handle_auto_commit_reports_missing_session_base_branch() {
     };
 
     // Act
-    let outcome = SessionTaskService::handle_auto_commit(context).await;
+    let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
     let output_text = transcript
@@ -246,7 +246,7 @@ async fn test_handle_auto_commit_stops_on_index_lock() {
     };
 
     // Act
-    let outcome = SessionTaskService::handle_auto_commit(context).await;
+    let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
     assert!(matches!(outcome, AutoCommitOutcome::Failed));
@@ -337,7 +337,7 @@ async fn test_handle_auto_commit_adds_follow_up_commit_to_published_branch() {
     };
 
     // Act
-    let outcome = SessionTaskService::handle_auto_commit(context).await;
+    let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
     assert!(matches!(
@@ -472,7 +472,7 @@ async fn assert_auto_commit_pre_commit_hook_outcome(is_hook_missing: bool) {
     };
 
     // Act
-    let outcome = SessionTaskService::handle_auto_commit(context).await;
+    let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
     assert!(matches!(outcome, AutoCommitOutcome::Committed(_)));
@@ -524,7 +524,7 @@ async fn test_handle_auto_commit_reports_when_no_changes_exist() {
     };
 
     // Act
-    let outcome = SessionTaskService::handle_auto_commit(context).await;
+    let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
     let output_text = transcript

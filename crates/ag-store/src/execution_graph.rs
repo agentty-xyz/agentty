@@ -15,6 +15,7 @@ mod repository;
 mod result;
 mod task_turn;
 mod withdrawal;
+mod worktree;
 
 pub use model::{
     GRAPH_NODE_ACTIVITY_OPERATION_KIND, GraphEvidence, GraphExecutionRecord, GraphNodeHistory,

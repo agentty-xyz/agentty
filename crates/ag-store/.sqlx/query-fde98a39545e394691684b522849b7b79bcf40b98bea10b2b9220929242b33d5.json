@@ -1,26 +1,26 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT id\nFROM task_worktree\nWHERE session_id = ?\n",
+  "query": "\nSELECT base_commit\nFROM task_worktree\nWHERE session_id = ? AND id = ? AND state = 'creating'\n",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "base_commit",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "task_worktree",
-            "name": "id"
+            "name": "base_commit"
           }
         }
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
-      false
+      true
     ]
   },
-  "hash": "a9a403b79a349c04a8050b1d34f6ff5af0cbc08a906d24cde85a1a5654382ac3"
+  "hash": "fde98a39545e394691684b522849b7b79bcf40b98bea10b2b9220929242b33d5"
 }

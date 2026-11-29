@@ -571,7 +571,11 @@ async fn reserve_task_worktree(repositories: &AppRepositories) {
                 session_id: "session-id".into(),
                 worktree_id: "writer-a1".to_string(),
             },
-            "base-commit",
+            &db::TaskWorktreeOwner {
+                graph_id: "graph".into(),
+                node_id: "writer".into(),
+            },
+            "main",
         )
         .await
         .expect("task worktree");

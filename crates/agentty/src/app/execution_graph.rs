@@ -24,7 +24,7 @@ use crate::app::graph_activity::GraphActivity;
 use crate::app::graph_budget::GraphBudgetLedger;
 use crate::app::review_graph::ReviewGraphHost;
 use crate::app::session::SessionTaskService;
-use crate::app::{App, AppServices, SessionRuntimeHandle, spawn};
+use crate::app::{App, AppServices, SessionManager, SessionRuntimeHandle, spawn};
 use crate::domain::session::{SessionId, Status};
 use crate::domain::session_message::SessionTranscript;
 use crate::infra::db::GraphEvidence;
@@ -64,17 +64,9 @@ pub(super) struct GraphDriverSession {
     pub(super) transcript: Arc<Mutex<SessionTranscript>>,
 }
 
-/// Locates every node in its session's worktree, the only Env a graph can
-/// name today. Session setup provisions that worktree and session cleanup
+/// Locates every node in its session's worktree, the only Env a focused
+/// review names. Session setup provisions that worktree and session cleanup
 /// removes it, so preparing a node changes nothing.
-///
-/// It creates no worktree, so it applies no disk space floor. A future
-/// resolver that creates a worktree per node is to decide in `locate`, before
-/// offering a new one, with `DiskSpaceFloor::admit` over
-/// `FsClient::available_space` of the worktree volume and the largest
-/// measured sibling; its refusal would leave the node unclaimed, and its
-/// `GraphBlockedReason::DiskSpace` would reach graph progress through
-/// [`GraphDriverReport`] as writer waits do.
 pub(super) struct SessionWorktreeEnvs {
     env: EnvId,
     folder: PathBuf,
@@ -112,6 +104,109 @@ impl GraphEnvResolver for SessionWorktreeEnvs {
         _dispatch: &GraphDispatch,
         _location: &GraphEnvLocation,
     ) -> Result<(), OneShotError> {
+        Ok(())
+    }
+}
+
+/// Places a session graph's nodes in the session worktree or in one of the
+/// session's task worktrees, a sibling directory on its own branch.
+///
+/// `locate` only derives the folder; the store reserves a task worktree
+/// inside the node's claim. `prepare` creates a reserved worktree, under a
+/// session status lease so the session shows busy while it is created,
+/// and says so in session chat.
+///
+/// It applies no disk space floor yet. A creation is to be refused in
+/// `locate`, before the claim, with `DiskSpaceFloor::admit` over
+/// `FsClient::available_space` of the worktree volume and the largest
+/// measured sibling; its refusal would leave the node unclaimed, and its
+/// `GraphBlockedReason::DiskSpace` would reach graph progress through
+/// [`GraphDriverReport`] as writer waits do.
+pub(super) struct SessionEnvs {
+    leases: GraphNodeLeases,
+    services: AppServices,
+    session: SessionWorktreeEnvs,
+    status: Arc<Mutex<Status>>,
+    transcript: Arc<Mutex<SessionTranscript>>,
+}
+
+impl SessionEnvs {
+    /// Locates the nodes of `session_id`, whose own worktree is `folder`.
+    /// Preparation holds the session's status through `leases` and reports
+    /// to its chat `transcript`.
+    pub(super) fn resolver(
+        services: AppServices,
+        (session_id, folder): (SessionId, PathBuf),
+        leases: GraphNodeLeases,
+        status: Arc<Mutex<Status>>,
+        transcript: Arc<Mutex<SessionTranscript>>,
+    ) -> Arc<dyn GraphEnvResolver> {
+        Arc::new(Self {
+            leases,
+            services,
+            session: SessionWorktreeEnvs {
+                env: EnvId::SessionWorktree(session_id),
+                folder,
+            },
+            status,
+            transcript,
+        })
+    }
+}
+
+#[async_trait]
+impl GraphEnvResolver for SessionEnvs {
+    async fn locate(
+        &self,
+        graph_id: &str,
+        node: &GraphNode,
+    ) -> Result<Option<GraphEnvLocation>, OneShotError> {
+        match &node.env_id {
+            EnvId::TaskWorktree(worktree)
+                if worktree.session_id == *self.session.env.session_id() =>
+            {
+                Ok(Some(GraphEnvLocation::Folder(
+                    SessionManager::task_worktree_folder(self.services.base_path(), worktree),
+                )))
+            }
+            _ => self.session.locate(graph_id, node).await,
+        }
+    }
+
+    async fn prepare(
+        &self,
+        dispatch: &GraphDispatch,
+        _location: &GraphEnvLocation,
+    ) -> Result<(), OneShotError> {
+        let EnvId::TaskWorktree(worktree) = &dispatch.node.env_id else {
+            return Ok(());
+        };
+        let session_id = self.session.env.session_id();
+        let activity = self
+            .services
+            .begin_graph_node_activity(session_id, Some(Arc::clone(&self.status)));
+        activity.record(&self.services).await;
+        self.leases.hold(activity);
+        let notice = SessionManager::prepare_task_worktree(
+            &self.services,
+            &self.session.folder,
+            worktree,
+            &dispatch.node,
+        )
+        .await
+        .map_err(|error| OneShotError::new(error.to_string()))?;
+        if let Some(notice) = notice {
+            SessionTaskService::append_workflow_notice(
+                &self.transcript,
+                self.services.db(),
+                &self.services.event_sender(),
+                &self.services.session_update_versions(),
+                session_id,
+                &notice,
+            )
+            .await;
+        }
+
         Ok(())
     }
 }
@@ -541,10 +636,10 @@ impl App {
         if let Some(operation_id) = flagged {
             self.sessions.cancel_agent_task_attempt(&operation_id);
         }
-        // Every node runs in the session worktree today, which cancelling
-        // keeps. Once a node runs in a worktree of its own, discarding that
-        // worktree after cancellation asks the user first when it holds
-        // commits; that check belongs here.
+        // Cancelling keeps the node's Env, including a task worktree of its
+        // own, which stays until its session ends. Discarding that worktree
+        // after cancellation asks the user first when it holds commits; that
+        // check belongs here.
         self.services.wake_graphs();
 
         Ok(())
@@ -761,8 +856,6 @@ impl App {
                 "Graph execution requires a prepared, active session".into(),
             ));
         }
-        let environments =
-            SessionWorktreeEnvs::resolver(session.id.clone(), session.folder.clone());
         let status = Arc::clone(&handles.status);
         let transcript = Arc::clone(&handles.transcript);
         let cancellation = CancellationToken::new();
@@ -795,33 +888,34 @@ impl App {
                 None
             }
         };
-        if let Some((cancellation, executor, leases, running)) = previous {
+        let leases = previous
+            .as_ref()
+            .map_or_else(GraphNodeLeases::default, |(_, _, leases, _)| leases.clone());
+        let environments = SessionEnvs::resolver(
+            self.services.clone(),
+            (session.id.clone(), session.folder.clone()),
+            leases.clone(),
+            Arc::clone(&status),
+            Arc::clone(&transcript),
+        );
+        let session = GraphDriverSession {
+            environments,
+            leases,
+            transcript,
+        };
+        if let Some((cancellation, executor, _, running)) = previous {
             self.services.spawn_graph_driver_task(
                 request.graph,
                 cancellation,
                 executor,
                 running,
-                GraphDriverSession {
-                    environments,
-                    leases,
-                    transcript,
-                },
+                session,
             );
 
             return Ok(());
         }
         self.services
-            .launch_graph_driver(
-                request,
-                cancellation,
-                runner,
-                status,
-                GraphDriverSession {
-                    environments,
-                    leases: GraphNodeLeases::default(),
-                    transcript,
-                },
-            )
+            .launch_graph_driver(request, cancellation, runner, status, session)
             .await
     }
 

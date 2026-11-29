@@ -425,9 +425,14 @@ async fn ordinary_commit_failures_do_not_emit_review_comment_warnings() {
     let session_agent = model_fixture::codex_selection();
 
     // Act
-    let result = run_auto_commit(&context, session_agent, false, &[])
-        .await
-        .expect("commit failure handling should remain recoverable");
+    let result = run_auto_commit(
+        &context,
+        (session_agent, super::super::task::AutoCommitBase::Session),
+        false,
+        &[],
+    )
+    .await
+    .expect("commit failure handling should remain recoverable");
     let transcript = context
         .transcript
         .lock()

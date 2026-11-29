@@ -262,10 +262,10 @@ pub(super) async fn run_channel_turn(
     )
     .await;
 
-    let permission_mode = prepared.request.permission_mode;
+    let edits = prepared.request.permission_mode != PermissionMode::ReadOnly;
     let (turn_result, _) = tokio::join!(
         run_turn_with_cancellation(context, turn_cancel_token, prepared.request, event_tx),
-        relay_turn_events(context, permission_mode, relayed_rx, relay_tx),
+        relay_turn_events(context, edits, relayed_rx, relay_tx),
     );
     SessionManager::cleanup_prompt_attachment_paths(
         context.fs_client.clone(),
@@ -999,16 +999,18 @@ pub(super) fn base_branch_scope(context: &SessionWorkerContext) -> BaseBranchSco
 /// Relays a turn's provider events to its consumer until the provider stops
 /// sending them.
 ///
-/// Sandbox notices go to the session transcript as they arrive. Unless the
-/// turn is read-only, finished tool calls also refresh the session's diff
-/// stats, and a refresh still pending when the events end runs before this
-/// returns, so post-turn effects start from current totals.
+/// Sandbox notices go to the session transcript as they arrive. When the
+/// turn `edits_session_worktree`, finished tool calls also refresh the
+/// session's diff stats, and a refresh still pending when the events end
+/// runs before this returns, so post-turn effects start from current
+/// totals. Read-only turns and turns in a task worktree change no session
+/// diff.
 ///
 /// Returns whether any refresh ran, which means the persisted totals already
 /// include every edit the turn reported.
 pub(super) async fn relay_turn_events(
     context: &SessionWorkerContext,
-    permission_mode: PermissionMode,
+    edits_session_worktree: bool,
     provider_events: mpsc::UnboundedReceiver<TurnEvent>,
     consumer: mpsc::UnboundedSender<TurnEvent>,
 ) -> bool {
@@ -1019,7 +1021,7 @@ pub(super) async fn relay_turn_events(
         session_update_versions: &context.session_update_versions,
         transcript: &context.transcript,
     };
-    if permission_mode == PermissionMode::ReadOnly {
+    if !edits_session_worktree {
         sandbox_notices.relay(provider_events, consumer).await;
 
         return false;

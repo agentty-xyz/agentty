@@ -109,9 +109,90 @@ pub enum GraphContractError {
     /// An execution environment is not owned by the graph's session.
     #[error("graph node environment belongs to a different session")]
     ForeignEnv,
-    /// A node references a task worktree, which graphs cannot dispatch yet.
-    #[error("graph nodes cannot run in task worktrees yet")]
-    UnsupportedEnv,
+    /// A node names a task worktree whose identifier could not safely name a
+    /// branch or directory. Proposal resolution derives safe identifiers, so
+    /// only a host that builds a graph itself can cause this.
+    #[error(
+        "graph node `{0}` names an invalid task worktree identifier; use 1 to 64 ASCII letters, \
+         digits, or `-`"
+    )]
+    InvalidWorktreeId(String),
+    /// Two top-level nodes start the same task worktree.
+    #[error(
+        "graph nodes `{first}` and `{second}` both work in one standalone worktree as top-level \
+         nodes; give each standalone node its own worktree, or make one a child of the other"
+    )]
+    SharedTaskWorktree {
+        /// First top-level node in the worktree.
+        first: String,
+        /// Second top-level node in the worktree.
+        second: String,
+    },
+    /// The top-level node of a task worktree does not write.
+    #[error(
+        "standalone graph node `{0}` must have exclusive write access; a node that only reads \
+         works in the shared workspace"
+    )]
+    ReadOnlyTaskWorktree(String),
+    /// The top-level node of a task worktree never commits, so its work
+    /// would stay uncommitted where no other node can use it.
+    #[error(
+        "standalone graph node `{0}` must use `session_workflow` post-processing, which commits \
+         its work on its worktree's branch; without it the work stays uncommitted where no other \
+         node can use it"
+    )]
+    UncommittedTaskWorktree(String),
+    /// A node in a task worktree depends on a writer in another checkout
+    /// that never commits, so its worktree would start without that work.
+    #[error(
+        "graph node `{node}` works in a standalone worktree and depends on writer `{dependency}`, \
+         which never commits its work, so the worktree would not contain it; give `{dependency}` \
+         `session_workflow` post-processing"
+    )]
+    UncommittedDependency {
+        /// Writer whose work is never committed.
+        dependency: String,
+        /// Node in the task worktree.
+        node: String,
+    },
+    /// A standalone node depends on one of its own children, which can only
+    /// start once the node's worktree exists.
+    #[error(
+        "standalone graph node `{node}` depends on its own child `{child}`, which runs in the \
+         worktree that `{node}` starts; make the child depend on `{node}` instead"
+    )]
+    WorktreeOwnerAwaitsChild {
+        /// Child the node depends on.
+        child: String,
+        /// Standalone node.
+        node: String,
+    },
+    /// A standalone node depends on work on more than one branch, so its
+    /// worktree has no single branch to start from.
+    #[error(
+        "standalone graph node `{node}` depends on work on separate branches, from {}; make one \
+         of them depend on the other",
+        .bases.iter().map(|base| format!("`{base}`")).collect::<Vec<_>>().join(" and ")
+    )]
+    MultipleBases {
+        /// Dependencies that each bring another branch, one per branch.
+        bases: Vec<String>,
+        /// Standalone node.
+        node: String,
+    },
+    /// A child of a standalone node depends on work its parent's branch does
+    /// not contain.
+    #[error(
+        "graph node `{node}` works in its standalone parent's worktree but depends on \
+         `{dependency}`, whose work is not on that worktree's branch; depend only on work the \
+         parent's branch contains, or make the parent depend on `{dependency}`"
+    )]
+    WorktreeChain {
+        /// Dependency outside the worktree's chain.
+        dependency: String,
+        /// Child in the worktree.
+        node: String,
+    },
     /// A runtime result does not match the declared input and producer.
     #[error("graph result does not match {0}")]
     ResultMismatch(&'static str),

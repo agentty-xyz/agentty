@@ -3,9 +3,9 @@
 use std::num::NonZeroU64;
 
 use ag_protocol::{
-    GraphProposal, GraphProposalContext, GraphProposalGate, GraphProposalNode,
-    GraphProposalPostProcessing, GraphProposalWorkspaceAccess, ProtocolRequestProfile, TurnPrompt,
-    TurnPromptAttachment,
+    GraphProposal, GraphProposalContext, GraphProposalEnvironment, GraphProposalGate,
+    GraphProposalNode, GraphProposalPostProcessing, GraphProposalWorkspaceAccess,
+    ProtocolRequestProfile, TurnPrompt, TurnPromptAttachment,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +13,7 @@ use super::{
     ExecutionGraph, GraphCompletionGate, GraphContext, GraphDependency, GraphExecutionProfile,
     GraphInputBinding, GraphNode, GraphOutput, GraphPostProcessing, GraphWorkspaceAccess,
 };
-use crate::{AgentDefinition, AgentSelection, EnvId, PermissionMode, SessionId};
+use crate::{AgentDefinition, AgentSelection, EnvId, PermissionMode, SessionId, TaskWorktreeId};
 
 /// Captured ceilings shared by generation, inspection, and approval.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -64,7 +64,8 @@ pub struct GraphProposalResolution<'a> {
     pub request: &'a TurnPrompt,
     /// Revision feedback images, appended after the request images.
     pub revision_attachments: &'a [TurnPromptAttachment],
-    /// Session whose shared Env is bound to every node.
+    /// Session whose shared Env, or one of whose task worktrees, is bound to
+    /// every node.
     pub session_id: &'a SessionId,
 }
 
@@ -73,9 +74,13 @@ impl GraphProposalResolution<'_> {
     ///
     /// # Errors
     /// Rejects size limits, unknown definitions, unsupported profiles,
-    /// permissions, and invalid graphs, including an invalid node hierarchy.
-    /// Request attachments, followed by revision attachments, are copied to
-    /// every node unchanged. A child works in its parent's Env.
+    /// permissions, and invalid graphs, including an invalid node hierarchy
+    /// or standalone nodes without one branch to start from. Request
+    /// attachments, followed by revision attachments, are copied to every
+    /// node unchanged. A child works in its parent's Env; a top-level
+    /// standalone node works in the task worktree
+    /// [`TaskWorktreeId::for_node`] derives from the graph and node
+    /// identities, so resolving the same proposal again binds the same one.
     pub fn resolve(&self, proposal: &GraphProposal) -> Result<ExecutionGraph, String> {
         let graph = ExecutionGraph {
             id: self.graph_id.into(),
@@ -153,6 +158,13 @@ impl GraphProposalResolution<'_> {
                 .iter()
                 .find(|definition| definition.id == node.agent_id)
                 .ok_or_else(|| format!("Unavailable agent definition: {}", node.agent_id))?;
+            // A transport that must emit every key may send a blank parent
+            // for a top-level node.
+            let parent_id = node
+                .parent_id
+                .clone()
+                .filter(|parent_id| !parent_id.trim().is_empty());
+            let env_id = self.env_id(node, parent_id.is_none());
             nodes.push(GraphNode {
                 agent: self.agent,
                 definition: definition.clone(),
@@ -178,7 +190,7 @@ impl GraphProposalResolution<'_> {
                         node_id: dependency.node_id.clone(),
                     })
                     .collect(),
-                env_id: EnvId::SessionWorktree(self.session_id.clone()),
+                env_id,
                 execution: self.profile(node, definition, first_task_index + index)?,
                 id: node.id.clone(),
                 inputs: node
@@ -199,18 +211,25 @@ impl GraphProposalResolution<'_> {
                         schema: output.schema,
                     })
                     .collect(),
-                // A transport that must emit every key may send a blank
-                // parent for a top-level node.
-                parent_id: node
-                    .parent_id
-                    .clone()
-                    .filter(|parent_id| !parent_id.trim().is_empty()),
+                parent_id,
                 request: request.clone(),
             });
         }
         Self::bind_child_envs(&mut nodes, base);
 
         Ok(nodes)
+    }
+
+    /// The Env proposed `node` asks for: its own task worktree for a
+    /// top-level standalone node, else the session worktree. A child gets
+    /// its parent's Env afterwards, whatever it asked for.
+    fn env_id(&self, node: &GraphProposalNode, is_top_level: bool) -> EnvId {
+        match node.environment {
+            Some(GraphProposalEnvironment::Standalone) if is_top_level => EnvId::TaskWorktree(
+                TaskWorktreeId::for_node(self.session_id, self.graph_id, &node.id),
+            ),
+            _ => EnvId::SessionWorktree(self.session_id.clone()),
+        }
     }
 
     fn profile(

@@ -21,7 +21,9 @@ use ag_session::{
 use ag_worker::SessionRunClient;
 use tokio::sync::{Notify, mpsc, watch};
 
-use super::{GraphDriverSession, GraphNodeLeases, SessionWorktreeEnvs, can_still_finish};
+use super::{
+    GraphDriverSession, GraphNodeLeases, SessionEnvs, SessionWorktreeEnvs, can_still_finish,
+};
 use crate::app::App;
 use crate::app::service::MockSessionRunFactory;
 use crate::app::service::test_support::accepting_session_commands;
@@ -116,6 +118,7 @@ async fn graph_handoffs_reject_stale_or_conflicting_claims_before_worker_deliver
     for scenario in [
         "utility",
         "env",
+        "task-worktree-env",
         "node",
         "receipt",
         "running",
@@ -135,6 +138,13 @@ async fn graph_handoffs_reject_stale_or_conflicting_claims_before_worker_deliver
             }
             "env" => {
                 request.location = ag_worker::GraphEnvLocation::Folder("other-workspace".into());
+            }
+            // A task worktree node runs only in its own worktree's folder,
+            // never in the session's.
+            "task-worktree-env" => {
+                request.dispatch.node.env_id = EnvId::TaskWorktree(
+                    ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "first"),
+                );
             }
             "node" => request.dispatch.node.objective.push_str("changed"),
             "receipt" => request.dispatch.record.node_id = "missing".into(),
@@ -900,6 +910,140 @@ async fn session_worktree_envs_locate_only_their_session_worktree_nodes() {
         ))
     );
     assert_eq!(prepared, Ok(()));
+}
+
+#[tokio::test]
+async fn session_envs_place_task_worktree_nodes_and_announce_each_creation() {
+    // Arrange
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let worktree = ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "first");
+    let folder = SessionManager::task_worktree_folder(app.services.base_path(), &worktree);
+    let (fs_client, git_client) = creating_task_worktree(&worktree);
+    app.services.set_fs_client(Arc::new(fs_client));
+    app.services.set_git_client(Arc::new(git_client));
+    app.services
+        .db()
+        .task_worktrees()
+        .reserve_task_worktree(
+            &worktree,
+            &crate::infra::db::TaskWorktreeOwner {
+                graph_id: "graph".into(),
+                node_id: "first".into(),
+            },
+            "main",
+        )
+        .await
+        .expect("reservation");
+    let leases = GraphNodeLeases::default();
+    let transcript = Arc::new(Mutex::new(SessionTranscript::ephemeral(Vec::new())));
+    let environments = SessionEnvs::resolver(
+        app.services.clone(),
+        (SessionId::from("sess"), PathBuf::from("workspace")),
+        leases.clone(),
+        Arc::new(Mutex::new(Status::Review)),
+        Arc::clone(&transcript),
+    );
+    let mut request = run_request();
+    request.dispatch.node.env_id = EnvId::TaskWorktree(worktree.clone());
+    let mut foreign = request.dispatch.node.clone();
+    foreign.env_id = EnvId::TaskWorktree(ag_session::TaskWorktreeId::for_node(
+        &"other".into(),
+        "graph",
+        "first",
+    ));
+    let mut unreserved = request.dispatch.clone();
+    unreserved.node.env_id = EnvId::TaskWorktree(ag_session::TaskWorktreeId::for_node(
+        &"sess".into(),
+        "graph",
+        "second",
+    ));
+    let location = ag_worker::GraphEnvLocation::Folder(folder.clone());
+
+    // Act
+    let placed = environments.locate("graph", &request.dispatch.node).await;
+    let refused = environments.locate("graph", &foreign).await;
+    let prepared = environments.prepare(&request.dispatch, &location).await;
+    let missing = environments.prepare(&unreserved, &location).await;
+    let session_node = environments
+        .prepare(&run_request().dispatch, &location)
+        .await;
+
+    // Assert
+    assert_eq!(placed, Ok(Some(location)));
+    assert!(refused.is_err());
+    assert_eq!(prepared, Ok(()));
+    assert_eq!(session_node, Ok(()));
+    let missing = missing.expect_err("no record").to_string();
+    assert!(missing.ends_with("has no record"), "{missing}");
+    let notice = transcript
+        .lock()
+        .expect("transcript")
+        .replay_text()
+        .expect("notice");
+    assert!(
+        notice.contains(&format!(
+            "[Worktree] Created {} for node first from main (1 of 10 worktrees in use)",
+            worktree.branch()
+        )),
+        "{notice}"
+    );
+    // Each preparation held the session's status until the pass settles.
+    assert_eq!(leases.0.lock().expect("leases").len(), 2);
+    assert_eq!(
+        app.services
+            .db()
+            .task_worktrees()
+            .load_task_worktree(&worktree)
+            .await
+            .expect("record")
+            .map(|row| row.state),
+        Some(crate::infra::db::TaskWorktreeState::Ready)
+    );
+}
+
+/// Filesystem and Git that create `worktree` from `main` at `base-commit`
+/// with nothing left over: its folder exists only once it was added.
+fn creating_task_worktree(worktree: &ag_session::TaskWorktreeId) -> (MockFsClient, MockGitClient) {
+    let created = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut fs_client = MockFsClient::new();
+    let is_created = Arc::clone(&created);
+    fs_client
+        .expect_is_dir()
+        .returning(move |_| is_created.load(std::sync::atomic::Ordering::SeqCst));
+    let mut git_client = MockGitClient::new();
+    git_client
+        .expect_main_repo_root()
+        .returning(|_| Box::pin(async { Ok(PathBuf::from("/repo")) }));
+    git_client
+        .expect_prune_worktrees()
+        .returning(|_| Box::pin(async { Ok(()) }));
+    git_client.expect_ref_hash().returning(|_, reference| {
+        Box::pin(async move {
+            if reference == "main" {
+                Ok("base-commit".to_string())
+            } else {
+                Err(ag_git::GitError::OutputParse("no such branch".into()))
+            }
+        })
+    });
+    git_client
+        .expect_create_worktree()
+        .withf(|_, _, _, start| start == "base-commit")
+        .returning(move |_, _, _, _| {
+            created.store(true, std::sync::atomic::Ordering::SeqCst);
+
+            Box::pin(async { Ok(()) })
+        });
+    let branch = worktree.branch();
+    git_client
+        .expect_detect_git_info()
+        .returning(move |_| Box::pin(std::future::ready(Some(branch.clone()))));
+    git_client
+        .expect_main_checkout_working_tree()
+        .returning(|_| Box::pin(async { Ok(None) }));
+
+    (fs_client, git_client)
 }
 
 async fn claimed_handoff_request(app: &mut App) -> ag_worker::GraphRunRequest {

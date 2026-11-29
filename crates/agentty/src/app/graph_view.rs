@@ -1,5 +1,6 @@
 //! Graph inspector reads and snapshot-bound mutations through shared admission.
 
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ag_session::{
@@ -11,6 +12,8 @@ use uuid::Uuid;
 
 use super::App;
 use super::command_gateway::{CommandDelivery, CommandInitiator, SessionCommand, SessionMutation};
+use crate::domain::session::SessionId;
+use crate::infra::db::AppRepositories;
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
 use crate::presentation::execution_graph::{
     GraphActionTarget, GraphEditKind, GraphView, GraphViewOutput,
@@ -43,6 +46,8 @@ impl App {
                 },
             )
             .await?;
+        view.task_worktrees =
+            Self::task_worktree_use(self.services.db(), &view.restore.session_id).await;
         view.selects_first_node = false;
         view.selected_output = view
             .selected_output
@@ -56,6 +61,36 @@ impl App {
         view.outputs = snapshot.outputs;
 
         Ok(())
+    }
+
+    /// Refreshes the open notes panel or graph inspector of one of
+    /// `session_ids` after their sessions changed.
+    pub(crate) async fn refresh_panels(&mut self, session_ids: &HashSet<SessionId>) {
+        self.refresh_notes_panel(session_ids).await;
+        self.refresh_graph_worktree_use(session_ids).await;
+    }
+
+    /// Updates the open inspector's worktree use when one of `session_ids`
+    /// is its session, as a worktree notice or removal reports it. The rest
+    /// of the snapshot stays as the user inspected it, since actions target
+    /// it.
+    pub(crate) async fn refresh_graph_worktree_use(&mut self, session_ids: &HashSet<SessionId>) {
+        if let AppMode::ExecutionGraph(view) = &mut self.mode
+            && session_ids.contains(view.restore.session_id.as_str())
+        {
+            view.task_worktrees =
+                Self::task_worktree_use(self.services.db(), &view.restore.session_id).await;
+        }
+    }
+
+    /// Counts the task worktrees `session_id` keeps. The count is
+    /// informational, so an unreadable one shows none rather than failing
+    /// the inspector.
+    async fn task_worktree_use(db: &AppRepositories, session_id: &str) -> usize {
+        db.task_worktrees()
+            .list_task_worktrees(session_id)
+            .await
+            .map_or(0, |rows| rows.len())
     }
 
     /// Reads a session's graphs, its latest proposal, and the selected

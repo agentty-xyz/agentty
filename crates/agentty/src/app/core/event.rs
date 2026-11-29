@@ -1427,7 +1427,7 @@ impl App {
         }
 
         self.sync_touched_sessions(&event_batch.session_ids);
-        self.refresh_notes_panel(&event_batch.session_ids).await;
+        self.refresh_panels(&event_batch.session_ids).await;
         // A session event may change only its stored transcript, which the
         // foreground fingerprint does not hold.
         if !event_batch.session_ids.is_empty() {

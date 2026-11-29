@@ -38,6 +38,7 @@ pub fn graph_proposal() -> ag_protocol::GraphProposal {
         nodes: vec![ag_protocol::GraphProposalNode {
             agent_id: "inspector".into(),
             dependencies: Vec::new(),
+            environment: None,
             execution: ag_protocol::GraphProposalExecution {
                 context: ag_protocol::GraphProposalContext::Fresh,
                 post_processing: ag_protocol::GraphProposalPostProcessing::None,

@@ -154,9 +154,12 @@ impl SqliteGraphRepository {
         if !cancel_before_dispatch && Self::env_busy(&mut transaction, &graph, node).await? {
             return Ok(GraphAdmission::Blocked);
         }
-        if gate.is_some_and(|gate| !gate.admit()) {
+        let worktree = Self::worktree_admission(&mut transaction, &graph, node).await?;
+        if !worktree.lets_claim_proceed() || gate.is_some_and(|gate| !gate.admit()) {
             return Ok(GraphAdmission::Blocked);
         }
+        let now = self.timestamp_source.now_timestamp_seconds();
+        Self::record_reservation(&mut transaction, &worktree, now).await?;
         let execution_id = continuation.as_deref().unwrap_or(execution_id);
         if let Some(continuation) = &continuation {
             sqlx::query("UPDATE execution_graph_continuation SET is_admitting = 1 WHERE id = ?")
@@ -164,7 +167,6 @@ impl SqliteGraphRepository {
                 .execute(&mut *transaction)
                 .await?;
         }
-        let now = self.timestamp_source.now_timestamp_seconds();
         let execution = Self::create_node_execution(
             &mut transaction,
             &graph,

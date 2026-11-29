@@ -1,9 +1,10 @@
-//! Session worktree isolation guards shared by lifecycle and worker flows.
+//! Session and task worktree isolation guards shared by lifecycle and worker
+//! flows.
 
 use std::path::{Path, PathBuf};
 
 use ag_git::{GitClient, GitError};
-use ag_session::{EnvId, ResolvedEnv};
+use ag_session::{EnvId, ResolvedEnv, TaskWorktreeId};
 
 use super::session_branch;
 use crate::app::session::SessionError;
@@ -28,26 +29,69 @@ pub(super) async fn validate_session_worktree(
     folder: &Path,
     session_id: &str,
 ) -> Result<ResolvedEnv, SessionError> {
+    validate_linked_worktree(
+        (fs_client, git_client),
+        folder,
+        EnvId::SessionWorktree(session_id.into()),
+        &session_branch(session_id),
+        "session worktree",
+    )
+    .await
+}
+
+/// Resolves a task worktree Env after validating its linked worktree, with
+/// the guards of [`validate_session_worktree`]: the folder exists, is on the
+/// worktree's own branch, and is not the main checkout. Being on that
+/// branch also keeps it apart from the session worktree, which is on the
+/// session branch.
+///
+/// # Errors
+/// Returns [`SessionError::Workflow`] when the folder is missing, is on
+/// another branch, or resolves to the main checkout.
+pub(super) async fn validate_task_worktree(
+    fs_client: &dyn FsClient,
+    git_client: &dyn GitClient,
+    folder: &Path,
+    worktree: &TaskWorktreeId,
+) -> Result<ResolvedEnv, SessionError> {
+    validate_linked_worktree(
+        (fs_client, git_client),
+        folder,
+        EnvId::TaskWorktree(worktree.clone()),
+        &worktree.branch(),
+        "task worktree",
+    )
+    .await
+}
+
+/// Validates the linked worktree `folder`, which `label` names in errors,
+/// as Env `id` on `expected_branch`.
+async fn validate_linked_worktree(
+    (fs_client, git_client): (&dyn FsClient, &dyn GitClient),
+    folder: &Path,
+    id: EnvId,
+    expected_branch: &str,
+    label: &str,
+) -> Result<ResolvedEnv, SessionError> {
     if !fs_client.is_dir(folder.to_path_buf()) {
         return Err(isolation_error(&format!(
-            "session worktree folder is missing: {}",
+            "{label} folder is missing: {}",
             folder.display()
         )));
     }
 
-    let expected_branch = session_branch(session_id);
     let detected_branch = git_client
         .detect_git_info(folder.to_path_buf())
         .await
         .ok_or_else(|| {
             isolation_error(&format!(
-                "failed to detect branch for session worktree `{}`",
+                "failed to detect branch for {label} `{}`",
                 folder.display()
             ))
         })?;
     if detected_branch != expected_branch {
         return Err(isolation_error(&format!(
-            "session worktree `{}` is on branch `{detected_branch}` instead of `{expected_branch}`",
+            "{label} `{}` is on branch `{detected_branch}` instead of `{expected_branch}`",
             folder.display()
         )));
     }
@@ -60,16 +104,16 @@ pub(super) async fn validate_session_worktree(
         return Ok(ResolvedEnv {
             branch: detected_branch,
             folder: folder.to_path_buf(),
-            id: EnvId::SessionWorktree(session_id.into()),
+            id,
             main_checkout: None,
         });
     };
     ensure_main_repo_root_exists(fs_client, &main_repo_root)?;
-    let session_folder = canonicalize_for_isolation(fs_client, folder).await?;
+    let canonical_folder = canonicalize_for_isolation(fs_client, folder).await?;
     let main_repo_root = canonicalize_for_isolation(fs_client, &main_repo_root).await?;
-    if session_folder == main_repo_root {
+    if canonical_folder == main_repo_root {
         return Err(isolation_error(&format!(
-            "session worktree `{}` resolves to the main repository checkout",
+            "{label} `{}` resolves to the main repository checkout",
             folder.display()
         )));
     }
@@ -77,7 +121,7 @@ pub(super) async fn validate_session_worktree(
     Ok(ResolvedEnv {
         branch: detected_branch,
         folder: folder.to_path_buf(),
-        id: EnvId::SessionWorktree(session_id.into()),
+        id,
         main_checkout: Some(main_repo_root),
     })
 }

@@ -4,10 +4,10 @@ use std::collections::BTreeSet;
 
 use ag_protocol::{ProtocolRequestProfile, parse_protocol_response_strict};
 use ag_session::{
-    ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphBlockedReason,
+    EnvId, ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphBlockedReason,
     GraphCompletionGate, GraphContext, GraphExecutionRef, GraphNode, GraphNodePlacement,
     GraphNodeProgress, GraphNodeStatus, GraphProposalState, GraphResult, GraphResultState,
-    GraphWorkspaceAccess,
+    GraphWorkspaceAccess, TASK_WORKTREE_LIMIT,
 };
 use ag_worker::GraphUtilityRunner;
 
@@ -50,6 +50,8 @@ pub struct GraphView {
     /// Whether the next load selects the node listed first rather than
     /// `selected_node`, as on opening the inspector or another graph.
     pub(crate) selects_first_node: bool,
+    /// Task worktrees the session keeps, in any state.
+    pub(crate) task_worktrees: usize,
 }
 
 impl GraphView {
@@ -69,7 +71,24 @@ impl GraphView {
             selected_node: 0,
             selected_output: 0,
             selects_first_node: true,
+            task_worktrees: 0,
         }
+    }
+
+    /// The header's worktree use, such as ` | Worktrees 2/10`, once the
+    /// session keeps a task worktree or the selected graph names one.
+    pub(crate) fn worktree_use(&self) -> String {
+        let names_worktree = self.graph().is_some_and(|graph| {
+            graph
+                .nodes
+                .iter()
+                .any(|node| matches!(node.env_id, EnvId::TaskWorktree(_)))
+        });
+        if self.task_worktrees == 0 && !names_worktree {
+            return String::new();
+        }
+
+        format!(" | Worktrees {}/{TASK_WORKTREE_LIMIT}", self.task_worktrees)
     }
 
     pub(crate) fn graph(&self) -> Option<&ExecutionGraph> {
@@ -546,6 +565,11 @@ fn blocked_reason_label(node_id: &str, reason: &GraphBlockedReason) -> String {
         GraphBlockedReason::WriterCapacity { limit, running } => {
             format!("Waiting for build capacity ({running} of {limit} writers running)")
         }
+        GraphBlockedReason::WorktreeLimit { limit, used } => {
+            format!("Waiting for a worktree ({used} of {limit} in use)")
+        }
+        GraphBlockedReason::AwaitingParentWorktree => "Waiting for its parent's worktree".into(),
+        GraphBlockedReason::WorktreeConflict(message) => message.clone(),
         GraphBlockedReason::DiskSpace { free, needed } => format!(
             "Waiting for disk space ({} free, {} needed)",
             format_gib(*free),

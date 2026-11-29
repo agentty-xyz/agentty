@@ -50,6 +50,26 @@ impl SandboxedCommitHookRunner {
         }
     }
 
+    /// Returns a runner of hooks in a task worktree of `session` inside the
+    /// sandbox of the graph node runtime `runtime_id` that worked there,
+    /// reporting that sandbox's state to the session transcript. Nodes in
+    /// separate worktrees commit at the same time, so each uses its own
+    /// sandbox instead of the session's, whose temporary directory each
+    /// preparation resets.
+    pub(super) fn runtime(
+        client: Arc<dyn SessionCommandClient>,
+        session: SessionHookTarget,
+        runtime_id: String,
+    ) -> Self {
+        Self {
+            client,
+            scope: HookScope::Runtime {
+                runtime_id,
+                session,
+            },
+        }
+    }
+
     /// Returns a runner of hooks in a project checkout inside a utility
     /// sandbox scoped to it, refusing where the native sandbox cannot run.
     pub(super) fn workspace(client: Arc<dyn SessionCommandClient>) -> Self {
@@ -64,12 +84,13 @@ impl CommitHookRunner for SandboxedCommitHookRunner {
     fn run_pre_commit(&self, repo_path: PathBuf) -> GitFuture<Result<HookOutput, GitError>> {
         let client = Arc::clone(&self.client);
         let session = self.scope.session().cloned();
+        let sandbox_id = self.scope.sandbox_id();
 
         Box::pin(async move {
             let request = SessionCommandRequest {
                 command: PRE_COMMIT_HOOK_COMMAND.to_string(),
                 folder: repo_path,
-                scope: command_scope(session.as_ref()).await,
+                scope: command_scope(session.as_ref(), sandbox_id).await,
             };
             let output = client
                 .run(request)
@@ -90,10 +111,10 @@ impl CommitHookRunner for SandboxedCommitHookRunner {
     }
 }
 
-/// Returns the command scope a hook run requests: the sandbox of
-/// `session`'s own commands, sharing the host's caches exactly when its
+/// Returns the command scope a hook run requests: the sandbox `sandbox_id`
+/// names among `session`'s, sharing the host's caches exactly when its
 /// turns do, or without a session a sandbox scoped to the checkout.
-async fn command_scope(session: Option<&SessionHookTarget>) -> CommandScope {
+async fn command_scope(session: Option<&SessionHookTarget>, sandbox_id: String) -> CommandScope {
     match session {
         Some(session) => CommandScope::Session {
             host_caches: SessionTaskService::load_host_cache_sharing(
@@ -101,7 +122,7 @@ async fn command_scope(session: Option<&SessionHookTarget>) -> CommandScope {
                 &session.session_id,
             )
             .await,
-            session_id: session.session_id.to_string(),
+            session_id: sandbox_id,
         },
         None => CommandScope::Workspace,
     }
@@ -144,6 +165,13 @@ impl SessionHookTarget {
 enum HookScope {
     /// The sandbox of a session's own commands.
     Session(SessionHookTarget),
+    /// The sandbox of one graph node runtime of a session.
+    Runtime {
+        /// Runtime whose sandbox the hook runs in.
+        runtime_id: String,
+        /// Session receiving the sandbox notices.
+        session: SessionHookTarget,
+    },
     /// A utility sandbox scoped to the checkout the hook runs in.
     Workspace,
 }
@@ -152,8 +180,18 @@ impl HookScope {
     /// Returns the session receiving sandbox notices, if any.
     fn session(&self) -> Option<&SessionHookTarget> {
         match self {
-            Self::Session(session) => Some(session),
+            Self::Session(session) | Self::Runtime { session, .. } => Some(session),
             Self::Workspace => None,
+        }
+    }
+
+    /// Names the sandbox a session-scoped hook run uses; a workspace scope
+    /// names none.
+    fn sandbox_id(&self) -> String {
+        match self {
+            Self::Session(session) => session.session_id.to_string(),
+            Self::Runtime { runtime_id, .. } => runtime_id.clone(),
+            Self::Workspace => String::new(),
         }
     }
 }

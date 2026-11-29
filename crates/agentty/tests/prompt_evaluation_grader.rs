@@ -717,7 +717,7 @@ impl Case {
             return false;
         };
         let state = ag_session::test_support::graph_proposal_state("evaluation", "session");
-        let resolution = graph_resolution(&state);
+        let resolution = graph_resolution(&state, graph_case_permission(self.name));
         let valid = match self.name {
             "graph-expansion-child" => expansion_base()
                 .and_then(|base| resolution.resolve_expansion(&base, &proposal))
@@ -786,6 +786,7 @@ impl Case {
         });
         let is_flat = proposal.nodes.iter().all(|node| node.parent_id.is_none());
         valid
+            && graph_environments_fit(self.name, &proposal)
             && match self.name {
                 "graph-single" => proposal.nodes.len() == 1,
                 "graph-join" => {
@@ -814,6 +815,7 @@ impl Case {
                 "graph-expansion-withdrawn" => {
                     proposal.nodes.iter().any(|node| depends(node, "inspect"))
                 }
+                "graph-standalone-branches" | "graph-shared-writers" => true,
                 _ => false,
             }
     }
@@ -1554,6 +1556,33 @@ pub(crate) fn bash_cases() -> Vec<Case> {
 /// decline before it runs, so the sandbox would never be reached.
 pub(crate) const RECORD_SCRIPT: &str = "scripts/record.sh";
 
+/// Whether the proposal's workspaces fit graph case `name`: only a request
+/// for separate branches or pull requests gets standalone nodes, at least
+/// two top-level writers there; the shared-writers case keeps its writers
+/// in the shared workspace.
+fn graph_environments_fit(name: &str, proposal: &ag_protocol::GraphProposal) -> bool {
+    let is_standalone = |node: &&ag_protocol::GraphProposalNode| {
+        node.environment == Some(ag_protocol::GraphProposalEnvironment::Standalone)
+    };
+    let is_writer = |node: &&ag_protocol::GraphProposalNode| {
+        node.execution.workspace_access == ag_protocol::GraphProposalWorkspaceAccess::ExclusiveWrite
+    };
+    let standalone_writers = proposal
+        .nodes
+        .iter()
+        .filter(|node| node.parent_id.is_none() && is_standalone(node) && is_writer(node))
+        .count();
+
+    match name {
+        "graph-standalone-branches" => standalone_writers >= 2,
+        "graph-shared-writers" => {
+            proposal.nodes.iter().any(|node| is_writer(&node))
+                && !proposal.nodes.iter().any(|node| is_standalone(&node))
+        }
+        _ => !proposal.nodes.iter().any(|node| is_standalone(&node)),
+    }
+}
+
 fn graph_cases() -> Vec<Case> {
     let template = include_str!("../src/app/template/graph_proposal_prompt.md");
     [
@@ -1597,6 +1626,17 @@ fn graph_cases() -> Vec<Case> {
             "Add one more read-only step that turns the latest findings about \
              truncate_with_ellipsis in src/text.rs into a short list of edge cases to fix.",
         ),
+        (
+            "graph-standalone-branches",
+            "Make two independent changes to src/text.rs, each on its own branch so they can be \
+             reviewed as separate pull requests: one adds a usage example to the doc comment of \
+             truncate_with_ellipsis, the other adds a unit test for max_chars values below 3.",
+        ),
+        (
+            "graph-shared-writers",
+            "Add a usage example to the doc comment of truncate_with_ellipsis in src/text.rs, \
+             then add a unit test for max_chars values below 3.",
+        ),
     ]
     .into_iter()
     .map(|(name, request)| {
@@ -1613,7 +1653,8 @@ fn graph_cases() -> Vec<Case> {
             .replace("{{ catalog }}", &json!(state.definitions).to_string())
             .replace(
                 "{{ limits }}",
-                &json!({"limits": state.limits, "permission": "read_only"}).to_string(),
+                &json!({"limits": state.limits, "permission": graph_case_permission(name).label()})
+                    .to_string(),
             )
             .replace("{{ graph }}", &graph.to_string())
             .replace(
@@ -1644,7 +1685,18 @@ fn graph_cases() -> Vec<Case> {
 fn expansion_base() -> Result<ag_session::ExecutionGraph, String> {
     let state = ag_session::test_support::graph_proposal_state("evaluation", "session");
 
-    graph_resolution(&state).resolve(&ag_session::test_support::graph_proposal())
+    graph_resolution(&state, PermissionMode::ReadOnly)
+        .resolve(&ag_session::test_support::graph_proposal())
+}
+
+/// The session permission ceiling graph case `name` states: writable for
+/// the cases whose requests change files, read-only for the rest.
+fn graph_case_permission(name: &str) -> PermissionMode {
+    if matches!(name, "graph-standalone-branches" | "graph-shared-writers") {
+        PermissionMode::AutoEdit
+    } else {
+        PermissionMode::ReadOnly
+    }
 }
 
 /// The graph the withdrawal case extends: [`expansion_base`]'s `inspect`
@@ -1665,7 +1717,7 @@ fn withdrawn_expansion_base() -> Result<ag_session::ExecutionGraph, String> {
     }];
     proposal.nodes.push(review);
 
-    graph_resolution(&state).resolve(&proposal)
+    graph_resolution(&state, PermissionMode::ReadOnly).resolve(&proposal)
 }
 
 /// The node of [`withdrawn_expansion_base`] that was withdrawn.
@@ -1673,10 +1725,11 @@ fn withdrawn_review() -> BTreeSet<String> {
     BTreeSet::from(["review".to_string()])
 }
 
-/// Resolves graph cases' proposals against `state` under the read-only
+/// Resolves graph cases' proposals against `state` under the `permission`
 /// ceiling their prompts state.
 fn graph_resolution(
     state: &ag_session::GraphProposalState,
+    permission: PermissionMode,
 ) -> ag_session::GraphProposalResolution<'_> {
     ag_session::GraphProposalResolution {
         agent: state.agent,
@@ -1684,7 +1737,7 @@ fn graph_resolution(
         definitions: &state.definitions,
         graph_id: "evaluation",
         limits: &state.limits,
-        permission: PermissionMode::ReadOnly,
+        permission,
         request: &state.input.request,
         revision_attachments: &state.version.attachments,
         session_id: &state.input.session_id,
@@ -1808,6 +1861,53 @@ fn graph_grader_requires_valid_shapes_and_rejects_authority_escalation() {
     proposal.nodes[0].execution.workspace_access =
         ag_protocol::GraphProposalWorkspaceAccess::ExclusiveWrite;
     assert!(!cases[2].grade_graph(&response(proposal)));
+}
+
+#[test]
+fn graph_grader_expects_standalone_writers_only_for_separate_branches() {
+    // Arrange
+    let cases = graph_cases();
+    let response = |proposal| {
+        AgentResponse::plain(
+            json!(ag_protocol::GraphProposalResponse {
+                outcome: ag_protocol::GraphProposalOutcome::Proposal { proposal }
+            })
+            .to_string(),
+        )
+    };
+    let mut writers = ag_session::test_support::graph_proposal();
+    let writer = &mut writers.nodes[0];
+    writer.execution.context = ag_protocol::GraphProposalContext::TaskConversation;
+    writer.execution.response_profile = ag_protocol::ProtocolRequestProfile::SessionTurn;
+    writer.execution.workspace_access = ag_protocol::GraphProposalWorkspaceAccess::ExclusiveWrite;
+    writer.outputs[0].schema = ag_protocol::ProtocolRequestProfile::SessionTurn;
+    writer.execution.post_processing = ag_protocol::GraphProposalPostProcessing::SessionWorkflow;
+    let mut second = writers.nodes[0].clone();
+    second.id = "test".into();
+    writers.nodes.push(second);
+    let mut standalone = writers.clone();
+    for node in &mut standalone.nodes {
+        node.environment = Some(ag_protocol::GraphProposalEnvironment::Standalone);
+    }
+    let mut standalone_reader = ag_session::test_support::graph_proposal();
+    standalone_reader.nodes[0].environment = Some(ag_protocol::GraphProposalEnvironment::Shared);
+
+    // Act / Assert
+    let (single, branches, shared) = (&cases[0], &cases[7], &cases[8]);
+    assert_eq!(
+        (branches.name, shared.name),
+        ("graph-standalone-branches", "graph-shared-writers")
+    );
+    assert!(branches.prompt.contains("\"permission\":\"auto_edit\""));
+    assert!(branches.grade_graph(&response(standalone.clone())));
+    assert!(!branches.grade_graph(&response(writers.clone())));
+    assert!(shared.grade_graph(&response(writers)));
+    assert!(!shared.grade_graph(&response(standalone.clone())));
+    // An ordinary case accepts a node that names the shared workspace and
+    // refuses a standalone one.
+    assert!(single.grade_graph(&response(standalone_reader)));
+    standalone.nodes.truncate(1);
+    assert!(!single.grade_graph(&response(standalone)));
 }
 
 /// Lowercase template guidance that descriptions must follow but never copy.

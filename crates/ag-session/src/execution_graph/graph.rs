@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use super::{
     GraphCompletionGate, GraphContext, GraphContractError, GraphExecutionRef, GraphNode,
     GraphPostProcessing, GraphResolvedInput, GraphResult, GraphResultState, GraphWithdrawalLink,
-    GraphWithdrawalStep,
+    GraphWithdrawalStep, GraphWorkspaceAccess,
 };
-use crate::{EnvId, SessionId};
+use crate::{EnvId, SessionId, TaskWorktreeBase, TaskWorktreeId};
 
 /// A revision of an arbitrary static execution graph owned by one session.
 ///
@@ -69,13 +69,45 @@ impl ExecutionGraph {
         }
         for node in &self.nodes {
             Self::validate_parent(node, &nodes)?;
-            if matches!(node.env_id, EnvId::TaskWorktree(_)) {
-                return Err(GraphContractError::UnsupportedEnv);
+            if let EnvId::TaskWorktree(worktree) = &node.env_id
+                && !worktree.is_valid()
+            {
+                return Err(GraphContractError::InvalidWorktreeId(node.id.clone()));
             }
             Self::validate_dependencies(node, &nodes)?;
         }
+        self.validate_acyclic()?;
+        let bases = self.task_worktree_bases(&nodes)?;
 
-        self.validate_acyclic()
+        self.validate_worktree_children(&nodes, &bases)
+    }
+
+    /// Returns the branch the task worktree `worktree` starts from: the
+    /// branch of the work its top-level node depends on directly.
+    ///
+    /// A dependency in another task worktree brings that worktree's branch,
+    /// so the worktrees stack; a writer in the session worktree brings the
+    /// session branch; a reader there brings nothing. A branch that another
+    /// such branch already starts from adds nothing, and without any the
+    /// worktree starts from the session's base branch.
+    ///
+    /// # Errors
+    /// Fails for a graph that does not validate, and for a worktree no node
+    /// of this graph works in.
+    pub fn task_worktree_base(
+        &self,
+        worktree: &TaskWorktreeId,
+    ) -> Result<TaskWorktreeBase, GraphContractError> {
+        self.validate()?;
+        let nodes = self
+            .nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node))
+            .collect::<HashMap<_, _>>();
+
+        self.task_worktree_bases(&nodes)?
+            .remove(worktree)
+            .ok_or(GraphContractError::ForeignEnv)
     }
 
     /// Returns the next revision: this one with `nodes` appended.
@@ -110,6 +142,9 @@ impl ExecutionGraph {
     /// outputs, and access, without captured instructions or host
     /// identities. Nodes in `withdrawn` stay listed, so a planner sees what
     /// was removed, and carry `"withdrawn": true`; no new node may use them.
+    /// Nodes in a task worktree carry `"environment": "standalone"`, without
+    /// naming the worktree, so a planner can keep a new node's dependencies
+    /// on one branch.
     pub fn proposal_input(&self, withdrawn: &BTreeSet<String>) -> serde_json::Value {
         self.nodes
             .iter()
@@ -126,6 +161,9 @@ impl ExecutionGraph {
                 });
                 if withdrawn.contains(&node.id) {
                     input["withdrawn"] = serde_json::Value::Bool(true);
+                }
+                if matches!(node.env_id, EnvId::TaskWorktree(_)) {
+                    input["environment"] = serde_json::json!("standalone");
                 }
 
                 input
@@ -458,6 +496,199 @@ impl ExecutionGraph {
             .map_err(|_| GraphContractError::Cycle)
     }
 
+    /// Requires each task worktree to have one top-level node, a writer that
+    /// owns it, and resolves the branch each worktree starts from, as
+    /// [`Self::task_worktree_base`] describes. Worktrees are resolved after
+    /// the worktrees they stack on, without recursion.
+    ///
+    /// Worktrees that wait for each other, such as two owners that each
+    /// depend on a child of the other, could never be created and are a
+    /// cycle.
+    fn task_worktree_bases(
+        &self,
+        nodes: &HashMap<&str, &GraphNode>,
+    ) -> Result<HashMap<TaskWorktreeId, TaskWorktreeBase>, GraphContractError> {
+        let mut owners = Vec::<(&TaskWorktreeId, &GraphNode)>::new();
+        for node in &self.nodes {
+            let EnvId::TaskWorktree(worktree) = &node.env_id else {
+                continue;
+            };
+            if node.parent_id.is_some() {
+                continue;
+            }
+            if node.execution.workspace_access != GraphWorkspaceAccess::ExclusiveWrite {
+                return Err(GraphContractError::ReadOnlyTaskWorktree(node.id.clone()));
+            }
+            // Only the commit makes the work reach the worktree's branch.
+            if node.execution.post_processing != GraphPostProcessing::SessionWorkflow {
+                return Err(GraphContractError::UncommittedTaskWorktree(node.id.clone()));
+            }
+            if let Some((_, first)) = owners.iter().find(|(owned, _)| *owned == worktree) {
+                return Err(GraphContractError::SharedTaskWorktree {
+                    first: first.id.clone(),
+                    second: node.id.clone(),
+                });
+            }
+            owners.push((worktree, node));
+        }
+        let mut topology = DiGraph::<(), ()>::new();
+        let indices = owners
+            .iter()
+            .map(|(worktree, _)| (*worktree, topology.add_node(())))
+            .collect::<HashMap<_, _>>();
+        let mut sources = Vec::with_capacity(owners.len());
+        for (worktree, owner) in &owners {
+            let mut found = Vec::<(TaskWorktreeBase, &str)>::new();
+            for dependency in &owner.dependencies {
+                let producer = nodes[dependency.node_id.as_str()];
+                let Some(branch) = Self::committed_branch_of(owner, producer, worktree)? else {
+                    continue;
+                };
+                if let TaskWorktreeBase::TaskWorktree(source) = &branch {
+                    if source == *worktree {
+                        return Err(GraphContractError::WorktreeOwnerAwaitsChild {
+                            child: producer.id.clone(),
+                            node: owner.id.clone(),
+                        });
+                    }
+                    // A child shares its parent's worktree, so the
+                    // producer's worktree always has a top-level owner.
+                    topology.add_edge(indices[source], indices[worktree], ());
+                }
+                if !found.iter().any(|(known, _)| *known == branch) {
+                    found.push((branch, producer.id.as_str()));
+                }
+            }
+            sources.push(found);
+        }
+        let order = algo::toposort(&topology, None).map_err(|_| GraphContractError::Cycle)?;
+        let mut bases = HashMap::new();
+        for index in order {
+            let (worktree, owner) = owners[index.index()];
+            let found = &sources[index.index()];
+            let chains = found
+                .iter()
+                .map(|(branch, _)| Self::worktree_chain(branch, &bases))
+                .collect::<Vec<_>>();
+            let kept = found
+                .iter()
+                .enumerate()
+                .filter(|(position, (branch, _))| {
+                    !chains
+                        .iter()
+                        .enumerate()
+                        .any(|(other, chain)| other != *position && chain.contains(branch))
+                })
+                .map(|(_, source)| source)
+                .collect::<Vec<_>>();
+            let base = match kept.as_slice() {
+                [] => TaskWorktreeBase::BaseBranch,
+                [(branch, _)] => branch.clone(),
+                _ => {
+                    return Err(GraphContractError::MultipleBases {
+                        bases: kept.iter().map(|(_, id)| (*id).to_string()).collect(),
+                        node: owner.id.clone(),
+                    });
+                }
+            };
+            bases.insert(worktree.clone(), base);
+        }
+
+        Ok(bases)
+    }
+
+    /// The branch whose history `node`'s work joins: its task worktree's
+    /// branch, or the session branch for a writer in the session worktree.
+    /// Readers in the session worktree leave no work on a branch.
+    fn branch_of(node: &GraphNode) -> Option<TaskWorktreeBase> {
+        match &node.env_id {
+            EnvId::TaskWorktree(worktree) => Some(TaskWorktreeBase::TaskWorktree(worktree.clone())),
+            EnvId::SessionWorktree(_) => (node.execution.workspace_access
+                == GraphWorkspaceAccess::ExclusiveWrite)
+                .then_some(TaskWorktreeBase::SessionBranch),
+        }
+    }
+
+    /// The branch whose history `producer`'s work joins, for `dependent` in
+    /// task worktree `worktree`.
+    ///
+    /// # Errors
+    /// Refuses a writer in another checkout whose work is never committed:
+    /// its edits would stay there, so `dependent` would start without them.
+    /// A writer in `dependent`'s own worktree shares its checkout.
+    fn committed_branch_of(
+        dependent: &GraphNode,
+        producer: &GraphNode,
+        worktree: &TaskWorktreeId,
+    ) -> Result<Option<TaskWorktreeBase>, GraphContractError> {
+        let branch = Self::branch_of(producer);
+        let shares_checkout = matches!(
+            &branch,
+            Some(TaskWorktreeBase::TaskWorktree(own)) if own == worktree
+        );
+        if branch.is_some()
+            && !shares_checkout
+            && producer.execution.workspace_access == GraphWorkspaceAccess::ExclusiveWrite
+            && producer.execution.post_processing != GraphPostProcessing::SessionWorkflow
+        {
+            return Err(GraphContractError::UncommittedDependency {
+                dependency: producer.id.clone(),
+                node: dependent.id.clone(),
+            });
+        }
+
+        Ok(branch)
+    }
+
+    /// `start` followed by every branch it starts from among the resolved
+    /// `bases`, nearest first.
+    fn worktree_chain(
+        start: &TaskWorktreeBase,
+        bases: &HashMap<TaskWorktreeId, TaskWorktreeBase>,
+    ) -> Vec<TaskWorktreeBase> {
+        let mut chain = vec![start.clone()];
+        while let Some(TaskWorktreeBase::TaskWorktree(worktree)) = chain.last()
+            && let Some(next) = bases.get(worktree)
+        {
+            chain.push(next.clone());
+        }
+
+        chain
+    }
+
+    /// Requires every dependency of a child in a task worktree to have left
+    /// its work on a branch the worktree's branch contains, so the child
+    /// sees the work it waited for.
+    fn validate_worktree_children(
+        &self,
+        nodes: &HashMap<&str, &GraphNode>,
+        bases: &HashMap<TaskWorktreeId, TaskWorktreeBase>,
+    ) -> Result<(), GraphContractError> {
+        for node in &self.nodes {
+            let EnvId::TaskWorktree(worktree) = &node.env_id else {
+                continue;
+            };
+            if node.parent_id.is_none() {
+                continue;
+            }
+            let chain =
+                Self::worktree_chain(&TaskWorktreeBase::TaskWorktree(worktree.clone()), bases);
+            for dependency in &node.dependencies {
+                let producer = nodes[dependency.node_id.as_str()];
+                if Self::committed_branch_of(node, producer, worktree)?
+                    .is_some_and(|branch| !chain.contains(&branch))
+                {
+                    return Err(GraphContractError::WorktreeChain {
+                        dependency: producer.id.clone(),
+                        node: node.id.clone(),
+                    });
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     /// Constructs a scoped uniqueness error without losing the conflicting ID.
     fn duplicate(kind: &'static str, id: &str) -> GraphContractError {
         GraphContractError::Duplicate {
@@ -470,3 +701,7 @@ impl ExecutionGraph {
 #[cfg(test)]
 #[path = "graph_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "graph_worktree_test.rs"]
+mod worktree_tests;

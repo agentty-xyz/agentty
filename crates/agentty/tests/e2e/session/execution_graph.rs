@@ -10,7 +10,7 @@ use ag_session::{
     AgentDefinition, AgentKind, AgentModel, AgentSelection, ContinueGraphNodeRequest, EnvId,
     ExecutionGraph, GraphCompletionGate, GraphContext, GraphDependency, GraphExecutionProfile,
     GraphExecutionRef, GraphNode, GraphNodeContinuation, GraphOutput, GraphPostProcessing,
-    GraphWorkspaceAccess, SettingName, test_support as model_fixture,
+    GraphWorkspaceAccess, SettingName, TaskWorktreeId, test_support as model_fixture,
 };
 use ag_worker::{GraphAdmission, GraphDispatch, GraphEnvLocation};
 use agentty::db::{Database, GraphOutputReplyRecord};
@@ -1629,6 +1629,211 @@ async fn restart_applies_a_chat_reply_recorded_before_it_was_decided() -> E2eRes
                     let asked = common::frame_from_capture(&report.captures[1]);
                     assertion::assert_not_visible(&asked, "resume required");
                     assertion::assert_not_visible(&asked, "s resume graph");
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds the restored graph `standalone-writers` of two independent
+/// standalone writers, `api` and `ui`, which wait for an explicit resume.
+/// Each node's provider stub turn writes a file in its worktree, waits for
+/// `gate`, then answers; the same answer serves as the commit message.
+async fn seed_standalone_writers_graph(env: &BuilderEnv, gate: &ReleaseGate) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let graph = standalone_graph("standalone-writers", &["api", "ui"])?;
+    launch_restored_calls(&database, &graph).await?;
+    let hold = gate.shell_wait();
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = "update" ]; then exit 0; fi
+if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
+IFS= read -r prompt
+printf '%s\n' '{{"type":"system","subtype":"init"}}'
+case "$prompt" in
+  *'Build api'*|*'Build ui'*) printf 'built\n' > built.txt ;;
+esac
+{hold}
+printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"Built.\"}}","usage":{{"input_tokens":5,"output_tokens":9}}}}'
+"#
+    );
+
+    install_claude_stub(env, &script)
+}
+
+/// Seeds the restored graph `worktree-limit` of one standalone writer in a
+/// session that already keeps as many task worktrees as it may.
+async fn seed_full_worktree_session(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    for index in 0..ag_session::TASK_WORKTREE_LIMIT {
+        database
+            .task_worktrees()
+            .reserve_task_worktree(
+                &TaskWorktreeId {
+                    session_id: SESSION.into(),
+                    worktree_id: format!("{index}-kept"),
+                },
+                &agentty::db::TaskWorktreeOwner {
+                    graph_id: "earlier".into(),
+                    node_id: format!("node-{index}"),
+                },
+                "main",
+            )
+            .await?;
+    }
+    let graph = standalone_graph("worktree-limit", &["api"])?;
+
+    launch_restored_calls(&database, &graph).await
+}
+
+/// One-revision graph `graph_id` of independent top-level writers, each in
+/// its own task worktree, whose host effects commit there.
+fn standalone_graph(graph_id: &str, node_ids: &[&str]) -> Result<ExecutionGraph, String> {
+    let definition =
+        AgentDefinition::bundled("implementer").ok_or("Bundled implementer missing")?;
+    let agent = AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeHaiku55);
+    let nodes = node_ids
+        .iter()
+        .map(|node_id| {
+            let mut node = reader_node(agent, &definition, node_id);
+            node.env_id =
+                EnvId::TaskWorktree(TaskWorktreeId::for_node(&SESSION.into(), graph_id, node_id));
+            node.execution.workspace_access = GraphWorkspaceAccess::ExclusiveWrite;
+            node.execution.post_processing = GraphPostProcessing::SessionWorkflow;
+            node.objective = format!("Build {node_id}");
+
+            node
+        })
+        .collect();
+    let graph = ExecutionGraph {
+        id: graph_id.into(),
+        nodes,
+        revision: NonZeroU64::MIN,
+        session_id: SESSION.into(),
+    };
+    graph.validate().map_err(|error| error.to_string())?;
+
+    Ok(graph)
+}
+
+/// Saves `graph` with a fresh `calls` budget, without a driver, as a
+/// restart leaves it.
+async fn launch_restored_calls(database: &Database, graph: &ExecutionGraph) -> E2eResult {
+    database
+        .graphs()
+        .launch_graph(graph, &BTreeMap::from([("calls".into(), 4)]))
+        .await?;
+
+    Ok(())
+}
+
+/// Two standalone writers of one graph each get a worktree of their own,
+/// which the chat announces with the session's worktree use, and run at the
+/// same time.
+#[tokio::test]
+async fn parallel_graph_worktree_writers() -> E2eResult {
+    // Arrange
+    let gate = ReleaseGate::new()?;
+    let seed_gate = gate.clone();
+    FeatureTest::new("parallel_graph_worktree_writers")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(move |env| {
+            Box::pin(async move { seed_standalone_writers_graph(env, &seed_gate).await })
+        })
+        .run(
+            move |scenario| {
+                // Act: resume the graph; the gate holds both writers.
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("standalone-writers", 5000)
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .press_key("q")
+                    .wait_for_text("for node api from main", 20000)
+                    .wait_for_text("for node ui from main", 20000)
+                    .capture_labeled("created", "Both worktrees were created")
+                    .wait_for_stable_frame(500, 5000)
+                    .press_key("w")
+                    .wait_for_text("Worktrees 2/10", 5000)
+                    .wait_for_text("api: Running", 10000)
+                    .wait_for_text("ui: Running", 10000)
+                    .capture_labeled("running", "Both writers run at the same time")
+                    .compose(&gate.release())
+                    // Each node commits its file on its own branch.
+                    .press_key("q")
+                    .wait_for_text("[Commit] committed node", 30000)
+                    .capture_labeled("committed", "A writer committed on its own branch")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let created = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(created.cols(), created.rows());
+                    // Either node's worktree may be created second.
+                    for expected in [
+                        "[Worktree] Created wt/graph-ui-",
+                        "from main (2 of 10 worktrees in use)",
+                    ] {
+                        assertion::assert_text_in_region(&created, expected, &full);
+                    }
+                    let running = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(running.cols(), running.rows());
+                    for expected in ["api: Running", "ui: Running", "Worktrees 2/10"] {
+                        assertion::assert_text_in_region(&running, expected, &full);
+                    }
+                    let committed = common::frame_from_capture(&report.captures[2]);
+                    let full = Region::full(committed.cols(), committed.rows());
+                    assertion::assert_text_in_region(&committed, "wt/graph-ui-", &full);
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// A standalone writer in a session that keeps ten worktrees waits, and
+/// the inspector says why and shows the session's worktree use.
+#[tokio::test]
+async fn graph_worktree_limit_wait() -> E2eResult {
+    // Arrange
+    FeatureTest::new("graph_worktree_limit_wait")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_full_worktree_session(env)))
+        .run(
+            |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("worktree-limit", 5000)
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    // The resume reloads the inspector with the store's
+                    // projection.
+                    .step(common::wait_for_frame_text(
+                        &["Waiting for a worktree (10 of 10 in use)"],
+                        &["resume required"],
+                    ))
+                    .capture_labeled("waiting", "The writer waits for a worktree")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let waiting = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(waiting.cols(), waiting.rows());
+                    for expected in ["Worktrees 10/10", "api: Pending", "Blocked"] {
+                        assertion::assert_text_in_region(&waiting, expected, &full);
+                    }
                 })
             },
         )

@@ -1,6 +1,6 @@
 //! Graph inspector read, action, and navigation unit tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use ag_session::{GraphNodeContinuation, GraphNodeStatus};
@@ -16,6 +16,47 @@ use crate::ui::style::ColorSupport;
 
 #[path = "graph_view_draft_test.rs"]
 mod draft;
+
+#[tokio::test]
+async fn the_open_inspector_follows_its_sessions_worktree_use() {
+    // Arrange
+    let (mut app, _directory) = new_test_app().await;
+    crate::app::execution_graph::tests::seed_session(&mut app.sessions, app.services.db()).await;
+    app.mode = AppMode::ExecutionGraph(Box::new(graph_view()));
+    app.services
+        .db()
+        .task_worktrees()
+        .reserve_task_worktree(
+            &ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "api"),
+            &crate::infra::db::TaskWorktreeOwner {
+                graph_id: "graph".into(),
+                node_id: "api".into(),
+            },
+            "main",
+        )
+        .await
+        .expect("reservation");
+    let worktree_use = |app: &crate::app::App| match &app.mode {
+        AppMode::ExecutionGraph(view) => Some(view.task_worktrees),
+        _ => None,
+    };
+
+    // Act
+    app.refresh_graph_worktree_use(&HashSet::from(["other".into()]))
+        .await;
+    let other_session = worktree_use(&app);
+    app.refresh_graph_worktree_use(&HashSet::from(["sess".into()]))
+        .await;
+    let own_session = worktree_use(&app);
+    app.mode = AppMode::List;
+    app.refresh_graph_worktree_use(&HashSet::from(["sess".into()]))
+        .await;
+
+    // Assert
+    assert_eq!(other_session, Some(0));
+    assert_eq!(own_session, Some(1));
+    assert!(matches!(app.mode, AppMode::List));
+}
 
 #[tokio::test]
 async fn proposal_inspector_admits_no_actions_for_the_displayed_proposal() {

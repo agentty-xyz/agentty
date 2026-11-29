@@ -481,17 +481,14 @@ async fn sandbox_notices_reach_the_transcript_as_they_arrive_and_other_events_pa
     // Act
     let mut forwarded = Vec::new();
     // Edit-capable and read-only turns relay sandbox notices the same way.
-    for (events, permission_mode) in turns
-        .into_iter()
-        .zip([PermissionMode::AutoEdit, PermissionMode::ReadOnly])
-    {
+    for (events, edits_session_worktree) in turns.into_iter().zip([true, false]) {
         let (event_tx, relayed_rx) = mpsc::unbounded_channel();
         let (relay_tx, mut event_rx) = mpsc::unbounded_channel();
         for event in events {
             event_tx.send(event).expect("queued event");
         }
         drop(event_tx);
-        relay_turn_events(&context, permission_mode, relayed_rx, relay_tx).await;
+        relay_turn_events(&context, edits_session_worktree, relayed_rx, relay_tx).await;
         while let Ok(event) = event_rx.try_recv() {
             forwarded.push(event);
         }
@@ -567,10 +564,8 @@ async fn fresh_turn_cancel_token_rejects_a_poisoned_token_slot() {
 }
 
 #[tokio::test]
-async fn only_edit_capable_turns_refresh_diff_stats_after_a_finished_edit() {
-    for (permission_mode, expected_added_lines) in
-        [(PermissionMode::ReadOnly, 0), (PermissionMode::AutoEdit, 9)]
-    {
+async fn only_turns_editing_the_session_worktree_refresh_diff_stats_after_a_finished_edit() {
+    for (edits_session_worktree, expected_added_lines) in [(false, 0), (true, 9)] {
         // Arrange
         let (mut context, project_id) = persisted_turn_test_context().await;
         let mut fs_client = crate::infra::fs::MockFsClient::new();
@@ -609,7 +604,8 @@ async fn only_edit_capable_turns_refresh_diff_stats_after_a_finished_edit() {
         drop(event_tx);
 
         // Act
-        let refreshed = relay_turn_events(&context, permission_mode, relayed_rx, relay_tx).await;
+        let refreshed =
+            relay_turn_events(&context, edits_session_worktree, relayed_rx, relay_tx).await;
         let sessions = context
             .db
             .sessions()

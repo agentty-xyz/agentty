@@ -2083,3 +2083,87 @@ type MigratedUsageRow = (
     Option<i64>,
     Option<i64>,
 );
+
+/// Migration 132 reaches databases that already applied the later 134 and
+/// 135. Opening one applies it, keeps the task worktree records written
+/// before it without an owner, and requires a commit of a ready worktree.
+#[tokio::test]
+async fn task_worktree_owner_migration_applies_after_later_numbers_and_keeps_records() {
+    // Arrange
+    let directory = tempfile::tempdir().expect("database directory");
+    let path = directory.path().join("agentty.sqlite");
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true),
+        )
+        .await
+        .expect("legacy pool");
+    let without_owner_migration = MIGRATOR
+        .iter()
+        .filter(|migration| migration.version != 132)
+        .cloned()
+        .collect::<Vec<_>>();
+    Migrator::with_migrations(without_owner_migration)
+        .run(&pool)
+        .await
+        .expect("later migrations first");
+    sqlx::raw_sql(
+        r"
+INSERT INTO project (id, path) VALUES (1, 'project');
+INSERT INTO session (id, model, base_branch, status, project_id)
+VALUES ('session-a', 'gpt-5.6-sol', 'main', 'Review', 1);
+INSERT INTO task_worktree (session_id, id, base_commit, state, created_at, updated_at)
+VALUES ('session-a', 'writer', 'commit', 'ready', 5, 6);
+",
+    )
+    .execute(&pool)
+    .await
+    .expect("legacy task worktree");
+    pool.close().await;
+
+    // Act
+    let database = Database::open(&path).await.expect("migrated database");
+    let versions = sqlx::query_scalar::<_, i64>(
+        "SELECT version FROM _sqlx_migrations WHERE version >= 132 ORDER BY installed_on, version",
+    )
+    .fetch_all(database.pool())
+    .await
+    .expect("applied migrations");
+    let rows = database
+        .task_worktrees()
+        .list_task_worktrees("session-a")
+        .await
+        .expect("kept records");
+    let ready_without_commit = sqlx::query(
+        "INSERT INTO task_worktree (session_id, id, state, created_at, updated_at) VALUES \
+         ('session-a', 'other', 'ready', 7, 7)",
+    )
+    .execute(database.pool())
+    .await;
+
+    // Assert
+    assert!(versions.contains(&132), "{versions:?}");
+    assert!(
+        versions.contains(&134) && versions.contains(&135),
+        "{versions:?}"
+    );
+    assert_eq!(
+        rows,
+        [crate::TaskWorktreeRow {
+            base_commit: Some("commit".into()),
+            base_ref: None,
+            created_at: 5,
+            id: ag_session::TaskWorktreeId {
+                session_id: "session-a".into(),
+                worktree_id: "writer".into(),
+            },
+            owner: None,
+            state: crate::TaskWorktreeState::Ready,
+            updated_at: 6,
+        }]
+    );
+    assert!(ready_without_commit.is_err());
+}
