@@ -247,8 +247,12 @@ pub(crate) fn archive_action(action: ArchiveAction) -> HelpAction {
 pub(crate) fn session_list_actions(
     can_cancel_selected_session: bool,
     can_open_selected_session: bool,
+    can_sync_sessions: bool,
 ) -> Vec<HelpAction> {
     let mut actions = list_base_actions();
+    if can_sync_sessions {
+        actions.push(HelpAction::new("sync all", "r", "Sync all sessions"));
+    }
     append_session_list_selection_actions(
         &mut actions,
         can_cancel_selected_session,

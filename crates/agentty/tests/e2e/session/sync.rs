@@ -462,6 +462,41 @@ async fn session_rebase_keeps_focused_review_after_completion() -> E2eResult {
     Ok(())
 }
 
+/// Verify `r` in the session list confirms and then syncs every syncable
+/// session of the active project.
+#[tokio::test]
+async fn session_list_syncs_all_sessions() -> E2eResult {
+    // Arrange, Act, Assert
+    FeatureTest::new("session_list_sync_all_sessions")
+        .with_git()
+        .setup(|env| {
+            Box::pin(async move { seed_rebase_transcript_session_with_delay(env, "true").await })
+        })
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .press_key("r")
+                    .wait_for_text("Confirm Sync", 3000)
+                    .wait_for_text("Sync 1 session", 3000)
+                    .press_key("y")
+                    .press_key("Enter")
+                    .wait_for_text("[Sync] Successfully synced", 20000)
+            },
+            |frame, _report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(frame, "[Sync] Successfully synced", &full);
+                    assertion::assert_not_visible(frame, "Confirm Sync");
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// Verify post-turn auto-push progress renders below every durable notice that
 /// preceded it — the earlier sync result and the completed turn's commit
 /// notice — preserving workflow chronology in session output.

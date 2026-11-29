@@ -309,7 +309,9 @@ Session sync (`r`) rebases onto the local base for unpublished sessions, or onto
 fetched remote base for published ones. The session agent resolves conflicts; Agentty
 stages the repairs, runs the installed pre-commit hook, and continues. After three
 failed hook repairs, the rebase aborts with `[Sync Error]` and nothing is pushed. A
-conflict clears the focused review.
+conflict clears the focused review. In the session list, `r` confirms and then syncs
+every running or review-ready session of the active project; running sessions sync after
+their turn, and each rejected sync reports `[Sync Error]` in its own session.
 
 `[Main Checkout Warning]` means tracked files in the main checkout changed during a turn
 and remain dirty. Inspect them before continuing.

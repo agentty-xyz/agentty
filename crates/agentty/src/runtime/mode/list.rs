@@ -27,8 +27,9 @@ use crate::runtime::{EventResult, key_handler};
 /// with `No` selected by default. Pressing `Enter` on the `Projects` tab
 /// selects the active project and then moves focus to `Tab::Sessions`.
 /// `c` opens a cancel confirmation overlay for running sessions, review
-/// sessions, sessions waiting on questions and unstarted draft sessions, and
-/// `Tab`
+/// sessions, sessions waiting on questions and unstarted draft sessions, `r`
+/// asks to sync every running or review-ready session of the active project,
+/// and `Tab`
 /// cycles tabs forward while `Shift+Tab` cycles backward. On the `Platform`
 /// tab, `Enter` runs the sign-in state's main action, and keys no other arm
 /// takes go to the tab's own handler.
@@ -116,6 +117,15 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
                 app.mode = mode;
             }
         }
+        KeyCode::Char('r')
+            if app.tabs.current() == Tab::Sessions && key.modifiers == KeyModifiers::NONE =>
+        {
+            if let Some(mode) =
+                sync_all_sessions_confirmation_mode(app.syncable_session_ids().len())
+            {
+                app.mode = mode;
+            }
+        }
         KeyCode::Char(character) if character.eq_ignore_ascii_case(&'s') => sync_list_context(app),
         KeyCode::Char('?') => {
             open_list_help_overlay(app);
@@ -177,6 +187,25 @@ fn cancel_confirmation_mode(session: &Session, task_worktrees: usize) -> Option<
         confirmation_title: "Confirm Cancel".to_string(),
         restore_view: None,
         session_id: Some(session.id.clone()),
+        selected_confirmation_index: DEFAULT_OPTION_INDEX,
+    })
+}
+
+/// Projects the confirmation for syncing `syncable_sessions` sessions, or
+/// `None` when no session admits sync.
+fn sync_all_sessions_confirmation_mode(syncable_sessions: usize) -> Option<AppMode> {
+    let confirmation_message = match syncable_sessions {
+        0 => return None,
+        1 => "Sync 1 session with its base branch?".to_string(),
+        count => format!("Sync {count} sessions with their base branches?"),
+    };
+
+    Some(AppMode::Confirmation {
+        confirmation_intent: ConfirmationIntent::SyncAllSessions,
+        confirmation_message,
+        confirmation_title: "Confirm Sync".to_string(),
+        restore_view: None,
+        session_id: None,
         selected_confirmation_index: DEFAULT_OPTION_INDEX,
     })
 }
@@ -322,7 +351,12 @@ fn list_keybindings(app: &App) -> Vec<HelpAction> {
             .selected_session_index()
             .and_then(|selected_index| app.sessions.session_at(selected_index))
             .is_some();
-    let mut actions = session_list_actions(can_cancel_selected_session, can_open_selected_session);
+    let can_sync_sessions = is_sessions_tab && !app.syncable_session_ids().is_empty();
+    let mut actions = session_list_actions(
+        can_cancel_selected_session,
+        can_open_selected_session,
+        can_sync_sessions,
+    );
     if let Some(action) = app.sessions.selected_archive_action() {
         actions.insert(0, archive_action(action));
     }

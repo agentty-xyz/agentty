@@ -455,6 +455,9 @@ pub enum ConfirmationIntent {
     },
     /// Confirms regenerating the focused review for the active view session.
     RegenerateReview,
+    /// Confirms syncing every active-project session that admits session
+    /// sync.
+    SyncAllSessions,
     /// Asks, before pushing, whether to watch the review request a publish
     /// creates. `No` still publishes; cancel publishes nothing.
     WatchPublishedReviewRequest,

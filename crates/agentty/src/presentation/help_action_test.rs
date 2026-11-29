@@ -193,7 +193,7 @@ fn test_platform_actions_follow_the_sign_in_state() {
 fn test_session_list_actions_include_new_session_shortcut() {
     // Arrange
     // Act
-    let actions = session_list_actions(false, false);
+    let actions = session_list_actions(false, false, false);
 
     // Assert
     assert!(actions.iter().any(|action| action.key == "a"));
@@ -203,7 +203,7 @@ fn test_session_list_actions_include_new_session_shortcut() {
 fn test_session_list_actions_include_switch_project_shortcut() {
     // Arrange
     // Act
-    let actions = session_list_actions(false, false);
+    let actions = session_list_actions(false, false, false);
 
     // Assert
     assert!(
@@ -217,7 +217,7 @@ fn test_session_list_actions_include_switch_project_shortcut() {
 fn test_session_list_actions_include_cancel_and_open_for_selected_session() {
     // Arrange
     // Act
-    let actions = session_list_actions(true, true);
+    let actions = session_list_actions(true, true, false);
 
     // Assert
     assert!(actions.iter().any(|action| action.key == "c"));
@@ -228,11 +228,26 @@ fn test_session_list_actions_include_cancel_and_open_for_selected_session() {
 fn test_session_list_actions_hide_enter_without_openable_session() {
     // Arrange
     // Act
-    let actions = session_list_actions(false, false);
+    let actions = session_list_actions(false, false, false);
 
     // Assert
     assert!(!actions.iter().any(|action| action.key == "Enter"));
     assert!(actions.iter().any(|action| action.key == "j/k"));
+}
+
+#[test]
+fn session_list_actions_offer_sync_all_only_with_syncable_sessions() {
+    // Arrange, Act
+    let without_syncable = session_list_actions(false, false, false);
+    let with_syncable = session_list_actions(false, false, true);
+
+    // Assert
+    assert!(!without_syncable.iter().any(|action| action.key == "r"));
+    assert!(
+        with_syncable
+            .iter()
+            .any(|action| action.key == "r" && action.popup_label == "Sync all sessions")
+    );
 }
 
 #[test]
@@ -969,7 +984,7 @@ fn test_diff_review_comment_help_requires_linked_comments_before_reply() {
 fn test_list_actions_list_reverse_tab_cycling() {
     // Arrange, Act
     let tab_actions = [
-        session_list_actions(false, false),
+        session_list_actions(false, false, false),
         project_list_actions(),
         settings_actions(),
     ];
