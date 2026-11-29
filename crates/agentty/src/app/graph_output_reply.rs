@@ -2,7 +2,9 @@
 //!
 //! While a pending node of a live or paused graph waits for a predecessor's
 //! output to be accepted, a chat message, from the composer or the session
-//! API, is a reply to that output. A paused graph is resumed first, so the
+//! API, can be a reply to that output, when [`crate::app::graph_reply`]
+//! routes it there in the order the waiting items arose. A paused graph is
+//! resumed first, so the
 //! reply never runs as an ordinary turn outside the graph. The reply is
 //! recorded once with its visible prompt, bound to the exact inspected output
 //! version and execution. A read-only utility run on the Run Worker decides
@@ -45,14 +47,18 @@ use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::GraphOutputReplyRecord;
 use crate::presentation::execution_graph::{
-    GraphViewOutput, is_focused_review_graph, outputs_awaiting_acceptance, takes_revision_guidance,
+    GraphViewOutput, outputs_awaiting_acceptance, outputs_take_replies, takes_revision_guidance,
 };
 
 /// Run purpose recorded for the reply decision.
 const DECISION_RUN_PURPOSE: &str = "graph output reply decision";
 
 /// Validated output a chat reply acts on, as inspected with that reply.
-struct AwaitingOutput {
+pub(crate) struct AwaitingOutput {
+    /// Producing node definition.
+    pub(crate) node: GraphNode,
+    /// Exact output version acceptance targets.
+    pub(crate) reference: GraphResultRef,
     /// Display text of the exact output version.
     body: String,
     /// Producer execution that revision guidance targets.
@@ -60,10 +66,6 @@ struct AwaitingOutput {
     /// No live driver dispatches the graph, so acting on the output needs a
     /// resume first.
     is_paused: bool,
-    /// Producing node definition.
-    node: GraphNode,
-    /// Exact output version acceptance targets.
-    reference: GraphResultRef,
     /// Whether the producer can still take revision guidance, with the same
     /// restrictions as the inspector's reply action.
     takes_revision_guidance: bool,
@@ -99,27 +101,6 @@ impl AwaitingOutput {
 }
 
 impl App {
-    /// Routes one chat message to the output a pending graph node waits to
-    /// see accepted.
-    ///
-    /// Returns `None` when no output awaits acceptance, so the caller
-    /// continues ordinary routing. A rejected reply is not recorded; an
-    /// accepted reply is decided in the background.
-    pub(crate) async fn submit_graph_output_reply(
-        &mut self,
-        session_id: &SessionId,
-        prompt: &TurnPrompt,
-    ) -> Option<GraphReplyOutcome> {
-        let output = match self.awaiting_graph_output(session_id).await {
-            Ok(output) => output?,
-            Err(error) => {
-                return Some(self.reject_graph_output_reply(session_id, &error).await);
-            }
-        };
-
-        Some(self.reply_to_graph_output(session_id, output, prompt).await)
-    }
-
     /// Decides or applies the unsettled output replies of the active page's
     /// sessions after a restart or a project switch, at most one per output.
     /// A decided reply reapplies its recorded decision instead of deciding
@@ -168,27 +149,21 @@ impl App {
             .contains_key(result_id)
     }
 
-    /// Finds the first awaited output, in declaration order, of the most
-    /// recently created graph that has one. Cancelled graphs are skipped.
+    /// Lists every awaited output of `graphs`, a session's graphs in
+    /// creation order, with when its version was validated, in Unix seconds
+    /// (zero when unknown), in graph and producer declaration order.
+    /// Cancelled graphs are skipped.
     ///
-    /// A paused graph counts only while it is the session's newest working
-    /// graph, the one the sidebar shows: its output still waits on the user.
-    /// An older paused graph the user moved on from never captures a message,
-    /// because the reply would resume it. Focused reviews are not working
-    /// graphs, so a review that ran since does not hide the paused graph.
-    async fn awaiting_graph_output(
+    /// A paused graph counts only while [`outputs_take_replies`] says so:
+    /// an older paused graph the user moved on from never captures a
+    /// message, because the reply would resume it.
+    pub(crate) async fn awaiting_outputs_of(
         &self,
-        session_id: &SessionId,
-    ) -> Result<Option<AwaitingOutput>, String> {
+        graphs: &[ExecutionGraph],
+    ) -> Result<Vec<(AwaitingOutput, i64)>, String> {
         let repository = self.services.db().graphs();
-        let graphs = repository
-            .list_graphs(session_id)
-            .await
-            .map_err(|error| error.to_string())?;
-        let mut is_newest_working_graph = true;
-        for graph in graphs.iter().rev() {
-            let may_resume = is_newest_working_graph;
-            is_newest_working_graph &= is_focused_review_graph(graph);
+        let mut outputs = Vec::new();
+        for (position, graph) in graphs.iter().enumerate() {
             let Some(progress) = self
                 .execution_graph_progress(&graph.id)
                 .await
@@ -196,39 +171,37 @@ impl App {
             else {
                 continue;
             };
-            if progress.status == ExecutionGraphStatus::Paused && !may_resume {
+            if !outputs_take_replies(graphs, position, &progress) {
                 continue;
             }
-            let awaiting = outputs_awaiting_acceptance(&progress).into_iter().find_map(
-                |(producer, result)| {
-                    let node = graph
-                        .nodes
-                        .iter()
-                        .find(|node| node.id == producer.node_id)?;
-
-                    Some((node, producer.executions.last()?, result))
-                },
-            );
-            let Some((node, execution, result)) = awaiting else {
-                continue;
-            };
-            let body = repository
-                .load_result(&result.reference.id)
-                .await
-                .map_err(|error| error.to_string())?
-                .map_or_default(|stored| stored.body);
-
-            return Ok(Some(AwaitingOutput::new(
-                graph,
-                &progress,
-                node,
-                execution.clone(),
-                result.clone(),
-                body,
-            )));
+            for (producer, result) in outputs_awaiting_acceptance(&progress) {
+                let (Some(node), Some(execution)) = (
+                    graph.nodes.iter().find(|node| node.id == producer.node_id),
+                    producer.executions.last(),
+                ) else {
+                    continue;
+                };
+                let stored = repository
+                    .load_result(&result.reference.id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let validated_at = stored
+                    .as_ref()
+                    .and_then(|stored| stored.validation.as_ref())
+                    .map_or_default(|validation| validation.recorded_at);
+                let output = AwaitingOutput::new(
+                    graph,
+                    &progress,
+                    node,
+                    execution.clone(),
+                    result.clone(),
+                    stored.map_or_default(|stored| stored.body),
+                );
+                outputs.push((output, validated_at));
+            }
         }
 
-        Ok(None)
+        Ok(outputs)
     }
 
     /// Reads the output a recorded reply answered, with the execution its
@@ -261,7 +234,7 @@ impl App {
     /// background. A reply with attachments to a producer that cannot take
     /// revision guidance is rejected before it is recorded, as is a reply to
     /// a paused graph that cannot be resumed.
-    async fn reply_to_graph_output(
+    pub(crate) async fn reply_to_graph_output(
         &mut self,
         session_id: &SessionId,
         mut output: AwaitingOutput,

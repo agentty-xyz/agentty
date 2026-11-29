@@ -7,6 +7,8 @@ use std::num::NonZeroU64;
 use petgraph::algo;
 use petgraph::graph::DiGraph;
 use serde::{Deserialize, Serialize};
+use unicode_general_category::{GeneralCategory, get_general_category};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     GraphCompletionGate, GraphContext, GraphContractError, GraphExecutionRef, GraphNode,
@@ -35,6 +37,81 @@ pub struct ExecutionGraph {
 }
 
 impl ExecutionGraph {
+    /// Most characters a graph's purpose label keeps, including the ellipsis
+    /// that marks a shortened one.
+    pub const MAX_LABEL_CHARS: usize = 48;
+    /// Most combining marks a label keeps on one base character.
+    pub const MAX_LABEL_MARKS: usize = 3;
+
+    /// Cleans an untrusted purpose label into the form a host stores beside
+    /// the graph, outside its snapshot.
+    ///
+    /// Every character that is a control, format, surrogate, private-use, or
+    /// unassigned character, every other default-ignorable code point,
+    /// including variation selectors and the Hangul fillers, is removed, and
+    /// whitespace runs become one space. Marks before the first base are
+    /// removed, and each grapheme cluster keeps at most
+    /// [`Self::MAX_LABEL_MARKS`] marks; marks that follow a base, such as
+    /// Burmese vowel signs, stay with it. A label longer than
+    /// [`Self::MAX_LABEL_CHARS`] is shortened with an ellipsis between
+    /// grapheme clusters. Returns `None` unless a letter or digit remains.
+    ///
+    /// Cleaning is idempotent, so a host that stores only labels this
+    /// returns never refuses one it cleaned.
+    #[must_use]
+    pub fn clean_label(raw: &str) -> Option<String> {
+        let visible = raw
+            .chars()
+            .map(|character| {
+                if character.is_whitespace() {
+                    ' '
+                } else {
+                    character
+                }
+            })
+            .filter(|character| !Self::is_hidden_label_character(*character))
+            .collect::<String>();
+        let words = Self::collapse_whitespace(&visible);
+        let based = words
+            .trim_start_matches(|character| character == ' ' || Self::is_label_mark(character));
+        let graphemes = based
+            .graphemes(true)
+            .map(Self::capped_grapheme)
+            .collect::<Vec<_>>();
+        let mut label = graphemes.concat();
+        if label.chars().count() > Self::MAX_LABEL_CHARS {
+            let mut kept = String::new();
+            for grapheme in &graphemes {
+                if kept.chars().count() + grapheme.chars().count() > Self::MAX_LABEL_CHARS - 1 {
+                    break;
+                }
+                kept.push_str(grapheme);
+            }
+            label = format!("{}…", kept.trim_end());
+        }
+
+        label.chars().any(char::is_alphanumeric).then_some(label)
+    }
+
+    /// `text` with whitespace runs as single spaces and none at either end.
+    fn collapse_whitespace(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// How the user knows a graph a proposal launched: its purpose `label`,
+    /// with its `ordinal` beside it when another such graph of the session
+    /// shares the label, or `graph N` without a label. The ordinal is the
+    /// graph's position among the session's proposal-launched graphs in
+    /// creation order, canceled ones included, from 1, so it never changes.
+    #[must_use]
+    pub fn display_name(label: Option<&str>, ordinal: usize, shares_label: bool) -> String {
+        match label {
+            Some(label) if shares_label => format!("{label} (graph {ordinal})"),
+            Some(label) => label.to_string(),
+            None => format!("graph {ordinal}"),
+        }
+    }
+
     /// Checks identities, execution profiles, local references, the two-level
     /// node hierarchy, and acyclicity.
     ///
@@ -695,6 +772,60 @@ impl ExecutionGraph {
             kind,
             id: id.to_string(),
         }
+    }
+
+    /// Whether a label drops `character`: a control, format, surrogate,
+    /// private-use, or unassigned character, or a default-ignorable code
+    /// point of another category. Those are the `Other_Default_Ignorable`
+    /// code points, among them the Hangul fillers, and the variation
+    /// selectors.
+    fn is_hidden_label_character(character: char) -> bool {
+        matches!(
+            get_general_category(character),
+            GeneralCategory::Control
+                | GeneralCategory::Format
+                | GeneralCategory::Surrogate
+                | GeneralCategory::PrivateUse
+                | GeneralCategory::Unassigned
+        ) || matches!(
+            character,
+            '\u{034F}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}'
+                | '\u{180B}'..='\u{180F}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FFA0}'
+                | '\u{E0000}'..='\u{E0FFF}'
+        )
+    }
+
+    /// Whether `character` is a combining mark: nonspacing, spacing, or
+    /// enclosing.
+    fn is_label_mark(character: char) -> bool {
+        matches!(
+            get_general_category(character),
+            GeneralCategory::NonspacingMark
+                | GeneralCategory::SpacingMark
+                | GeneralCategory::EnclosingMark
+        )
+    }
+
+    /// `grapheme` with at most [`Self::MAX_LABEL_MARKS`] combining marks.
+    fn capped_grapheme(grapheme: &str) -> String {
+        let mut marks = 0;
+
+        grapheme
+            .chars()
+            .filter(|character| {
+                if !Self::is_label_mark(*character) {
+                    return true;
+                }
+                marks += 1;
+
+                marks <= Self::MAX_LABEL_MARKS
+            })
+            .collect()
     }
 }
 

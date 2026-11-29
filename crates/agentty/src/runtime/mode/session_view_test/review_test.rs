@@ -1214,3 +1214,65 @@ async fn watch_key_offers_watching_then_stops_it() {
     assert_eq!(app.sessions.sessions()[0].status, Status::Review);
     assert!(matches!(app.mode, AppMode::View { .. }));
 }
+
+#[tokio::test]
+async fn n_moves_the_next_reply_to_the_following_waiting_graph_item() {
+    // Arrange
+    let (mut app, _base_dir, session_id) = new_test_app_with_session().await;
+    app.mode = AppMode::View {
+        session_id: session_id.clone().into(),
+        scroll_offset: None,
+    };
+    let item = |result_id: &str| crate::presentation::graph_chat::GraphReplyItem {
+        target: crate::presentation::graph_chat::GraphReplyTarget::Output {
+            result_id: result_id.into(),
+        },
+        title: result_id.into(),
+    };
+    let now = app.services.clock().now_instant();
+    let view_context = view_context(&mut app).expect("expected view context");
+    let pending_update = ViewPendingUpdate::from_context(&view_context);
+    let view_session_snapshot = reply_enabled_review_snapshot();
+    let press_n = async |app: &mut crate::app::App| {
+        handle_primary_view_key(
+            app,
+            KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+            &view_context,
+            &view_session_snapshot,
+            &pending_update,
+        )
+        .await
+    };
+    app.graph_chat.complete(
+        session_id.clone().into(),
+        0,
+        now,
+        Ok(crate::presentation::graph_chat::GraphChatRead {
+            replies: vec![item("first")],
+            snapshot: None,
+        }),
+    );
+    let alone = press_n(&mut app).await;
+    app.graph_chat.complete(
+        session_id.clone().into(),
+        0,
+        now,
+        Ok(crate::presentation::graph_chat::GraphChatRead {
+            replies: vec![item("first"), item("second")],
+            snapshot: None,
+        }),
+    );
+
+    // Act
+    let moved = press_n(&mut app).await;
+
+    // Assert
+    assert_eq!(alone, None);
+    assert_eq!(moved, Some(true));
+    assert_eq!(
+        app.graph_chat
+            .reply_title(&session_id)
+            .map(|title| title.item.title.clone()),
+        Some("second".to_string())
+    );
+}

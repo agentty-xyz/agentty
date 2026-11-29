@@ -70,7 +70,7 @@ const UNLISTED_PLACEMENTS: [&str; 3] = ["other project", "not loaded", "hidden p
 async fn remote_requests_for_an_unlisted_session_answer_as_missing_and_change_nothing() {
     for placement in UNLISTED_PLACEMENTS {
         // Arrange
-        let (mut app, _directory) = unlisted_session_app(placement).await;
+        let (mut app, _directory) = Box::pin(unlisted_session_app(placement)).await;
         // Any graph read would fail the test: the mock expects none.
         app.services
             .set_graph_repository(Arc::new(MockGraphRepository::new()));
@@ -116,7 +116,7 @@ async fn remote_requests_for_an_unlisted_session_answer_as_missing_and_change_no
 async fn only_the_scope_check_keeps_remote_requests_from_the_unlisted_session() {
     for placement in UNLISTED_PLACEMENTS {
         let operations = {
-            let (app, _directory) = unlisted_session_app(placement).await;
+            let (app, _directory) = Box::pin(unlisted_session_app(placement)).await;
 
             session_requests(&app.session_service(), app.active_project_id(), "hidden")
                 .into_iter()
@@ -126,7 +126,7 @@ async fn only_the_scope_check_keeps_remote_requests_from_the_unlisted_session() 
 
         for (index, operation) in operations.into_iter().enumerate() {
             // Arrange
-            let (mut app, _directory) = unlisted_session_app(placement).await;
+            let (mut app, _directory) = Box::pin(unlisted_session_app(placement)).await;
             let api = app.session_service();
             let (_, request) =
                 session_requests(&api, app.active_project_id(), "hidden").swap_remove(index);

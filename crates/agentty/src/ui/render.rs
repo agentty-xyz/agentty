@@ -18,7 +18,7 @@ use crate::domain::resource::SessionResources;
 use crate::domain::session::{DailyActivity, Session, SessionId};
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode, HelpContext};
 use crate::presentation::frame_time::FrameTime;
-use crate::presentation::graph_chat::GraphChatSnapshot;
+use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
 use crate::presentation::platform::PlatformTabView;
 use crate::ui::{RenderCacheStore, component, layout, router, style};
 
@@ -127,6 +127,8 @@ pub struct RenderContext<'a> {
     pub(crate) frame_time: FrameTime,
     /// Latest graph proposal and execution status for the visible chat.
     pub(crate) graph_chat: Option<&'a GraphChatSnapshot>,
+    /// The waiting graph item the visible chat's next reply answers.
+    pub(crate) graph_reply: Option<GraphReplyTitle<'a>>,
     /// Latest Agentty process-tree totals shown in the list tab header.
     pub(crate) process_resources: Option<SessionResources>,
     /// Latest explicit project-sync lifecycle state.

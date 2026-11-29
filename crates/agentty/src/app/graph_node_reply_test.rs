@@ -1,5 +1,6 @@
 //! Chat reply routing unit tests for graph nodes awaiting answers.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use ag_session::{
     ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphContext, GraphExecutionRef,
     GraphNodeContinuation, GraphNodeStatus,
 };
-use ag_store::{DbError, MockGraphRepository};
+use ag_store::{DbError, GraphQuestionMessage, MockGraphRepository};
 use tempfile::TempDir;
 
 use crate::app::App;
@@ -16,6 +17,7 @@ use crate::app::execution_graph::tests::seed_session;
 use crate::app::graph_reply::GraphReplyOutcome;
 use crate::domain::session::SessionId;
 use crate::presentation::execution_graph::tests::graph_view;
+use crate::presentation::graph_chat::GraphReplyBinding;
 use crate::test_support::new_test_app;
 
 #[tokio::test]
@@ -52,7 +54,7 @@ async fn chat_reply_answers_the_awaiting_node_of_a_paused_graph() {
 
     // Act
     let outcome = app
-        .submit_graph_node_reply(&SessionId::from("sess"), &prompt)
+        .submit_graph_reply(&SessionId::from("sess"), &prompt, GraphReplyBinding::Next)
         .await;
 
     // Assert
@@ -115,7 +117,7 @@ async fn remote_message_answers_the_awaiting_node_instead_of_starting_a_turn() {
 }
 
 #[tokio::test]
-async fn chat_reply_answers_the_question_asked_last_when_several_nodes_wait() {
+async fn chat_reply_answers_the_question_asked_first_when_several_nodes_wait() {
     // Arrange
     let view = graph_view();
     let graph = view.graphs[0].clone();
@@ -141,24 +143,27 @@ async fn chat_reply_answers_the_question_asked_last_when_several_nodes_wait() {
     let mut repository = MockGraphRepository::new();
     repository
         .expect_list_graphs()
-        .return_once(move |_| Ok(vec![graph, older]));
+        .returning(move |_| Ok(vec![graph.clone(), older.clone()]));
     repository
         .expect_progress()
         .returning(move |graph_id| match graph_id {
             "older" => Ok(Some(older_progress.clone())),
             _ => Ok(Some(progress.clone())),
         });
+    // `second` asked first, then `first`, then the older graph's node.
     repository
-        .expect_task_question_message_id()
+        .expect_task_question_message()
         .times(3)
         .returning(move |execution| {
-            Ok(if *execution == second_execution {
-                Some(3)
+            let created_at = if *execution == second_execution {
+                3
             } else if *execution == older_execution {
-                None
+                9
             } else {
-                Some(1)
-            })
+                5
+            };
+
+            Ok(Some(GraphQuestionMessage { created_at, id: 1 }))
         });
     repository
         .expect_continue_node()
@@ -173,9 +178,10 @@ async fn chat_reply_answers_the_question_asked_last_when_several_nodes_wait() {
 
     // Act
     let outcome = app
-        .submit_graph_node_reply(
+        .submit_graph_reply(
             &SessionId::from("sess"),
             &TurnPrompt::from_text("Docs only".into()),
+            GraphReplyBinding::Next,
         )
         .await;
 
@@ -201,7 +207,7 @@ async fn chat_reply_without_loaded_session_handles_is_admitted_without_chat_echo
     let mut repository = MockGraphRepository::new();
     repository
         .expect_list_graphs()
-        .return_once(move |_| Ok(vec![graph]));
+        .returning(move |_| Ok(vec![graph.clone()]));
     repository
         .expect_progress()
         .returning(move |_| Ok(Some(progress.clone())));
@@ -216,7 +222,11 @@ async fn chat_reply_without_loaded_session_handles_is_admitted_without_chat_echo
 
     // Act
     let outcome = app
-        .submit_graph_node_reply(&unloaded, &TurnPrompt::from_text("Docs only".into()))
+        .submit_graph_reply(
+            &unloaded,
+            &TurnPrompt::from_text("Docs only".into()),
+            GraphReplyBinding::Next,
+        )
         .await;
 
     // Assert
@@ -234,10 +244,11 @@ async fn sessions_without_an_answerable_node_keep_ordinary_routing() {
         awaiting_graph("cancelled", ExecutionGraphStatus::Cancelled);
     let (settled, mut settled_progress) = awaiting_graph("settled", ExecutionGraphStatus::Blocked);
     settled_progress.nodes[0].status = GraphNodeStatus::Succeeded;
+    let graphs = vec![fresh, missing, cancelled, settled];
     let mut repository = MockGraphRepository::new();
     repository
         .expect_list_graphs()
-        .return_once(move |_| Ok(vec![fresh, missing, cancelled, settled]));
+        .returning(move |_| Ok(graphs.clone()));
     repository
         .expect_progress()
         .returning(move |graph_id| match graph_id {
@@ -251,9 +262,10 @@ async fn sessions_without_an_answerable_node_keep_ordinary_routing() {
 
     // Act
     let outcome = app
-        .submit_graph_node_reply(
+        .submit_graph_reply(
             &SessionId::from("sess"),
             &TurnPrompt::from_text("An ordinary message".into()),
+            GraphReplyBinding::Next,
         )
         .await;
 
@@ -269,11 +281,11 @@ async fn failed_lookup_or_admission_keeps_the_draft_and_reports_why() {
         let (graph, progress) = awaiting_graph("graph", ExecutionGraphStatus::Running);
         let (other, _) = awaiting_graph("other", ExecutionGraphStatus::Running);
         let mut repository = MockGraphRepository::new();
-        repository.expect_list_graphs().return_once(move |_| {
+        repository.expect_list_graphs().returning(move |_| {
             if fault == "list" {
                 Err(unavailable())
             } else {
-                Ok(vec![graph, other])
+                Ok(vec![graph.clone(), other.clone()])
             }
         });
         repository.expect_progress().returning(move |_| {
@@ -284,7 +296,7 @@ async fn failed_lookup_or_admission_keeps_the_draft_and_reports_why() {
             }
         });
         repository
-            .expect_task_question_message_id()
+            .expect_task_question_message()
             .returning(move |_| {
                 if fault == "question" {
                     Err(unavailable())
@@ -299,9 +311,10 @@ async fn failed_lookup_or_admission_keeps_the_draft_and_reports_why() {
 
         // Act
         let outcome = app
-            .submit_graph_node_reply(
+            .submit_graph_reply(
                 &SessionId::from("sess"),
                 &TurnPrompt::from_text("Local only".into()),
+                GraphReplyBinding::Next,
             )
             .await;
 
@@ -314,8 +327,13 @@ async fn failed_lookup_or_admission_keeps_the_draft_and_reports_why() {
         assert_eq!(messages.len(), 1, "{fault}: {messages:?}");
         let (kind, content) = &messages[0];
         assert_ne!(kind, "user_prompt", "{fault}: {messages:?}");
+        let prefix = if fault == "admission" {
+            "Graph answer:"
+        } else {
+            "Graph reply:"
+        };
         assert!(
-            content.contains("Graph answer:") && content.contains("Read failed"),
+            content.contains(prefix) && content.contains("Read failed"),
             "{fault}: {messages:?}"
         );
     }
@@ -341,12 +359,29 @@ pub(in crate::app) fn awaiting_graph(
     (graph, progress)
 }
 
+/// An app whose graph reads come from `repository`, with
+/// [`with_graph_defaults`].
 pub(in crate::app) async fn app_with(repository: MockGraphRepository) -> (App, TempDir) {
     let (mut app, directory) = new_test_app().await;
     seed_session(&mut app.sessions, app.services.db()).await;
-    app.services.set_graph_repository(Arc::new(repository));
+    app.services
+        .set_graph_repository(Arc::new(with_graph_defaults(repository)));
 
     (app, directory)
+}
+
+/// `repository` that also answers the reads every graph lookup makes, after
+/// the expectations a test set: every graph is unlabeled, and no node
+/// question has a chat message.
+pub(crate) fn with_graph_defaults(mut repository: MockGraphRepository) -> MockGraphRepository {
+    repository
+        .expect_graph_labels()
+        .returning(|_| Ok(BTreeMap::new()));
+    repository
+        .expect_task_question_message()
+        .returning(|_| Ok(None));
+
+    repository
 }
 
 pub(crate) fn screenshot() -> TurnPromptAttachment {

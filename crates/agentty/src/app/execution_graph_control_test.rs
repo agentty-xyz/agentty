@@ -74,11 +74,13 @@ async fn withdrawing_a_waiting_node_lets_the_live_driver_complete_the_graph() {
         .load_session_messages("sess")
         .await
         .expect("messages");
-    assert!(messages.iter().any(|message| {
-        message
-            .content
-            .contains("`first` no longer awaits your approval")
-    }));
+    assert!(
+        messages.iter().any(|message| {
+            message.content.starts_with("`first` of `")
+                && message.content.contains("` no longer awaits your approval")
+        }),
+        "{messages:?}"
+    );
     app.services.wait_for_cleanup_tasks(None).await;
 }
 

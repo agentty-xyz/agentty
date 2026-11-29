@@ -1,11 +1,12 @@
 //! Compact execution graph rendering beside the regular chat composer.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use ag_protocol::GraphProposalOutcome;
 use ag_session::{
     ExecutionGraphProgress, ExecutionGraphStatus, GraphNode, GraphNodePlacement, GraphNodeProgress,
-    GraphNodeStatus, GraphProposalVersionOutcome,
+    GraphNodeStatus, GraphProposalVersionOutcome, SessionGraphProposalPhase,
 };
 use ag_tui_text::text_util::{
     inline_text, truncate_spans_with_ellipsis, truncate_with_ellipsis,
@@ -21,12 +22,14 @@ use unicode_width::UnicodeWidthStr;
 use crate::domain::agent::ReasoningLevel;
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::execution_graph::{
-    node_reasoning_level, outputs_awaiting_acceptance, takes_revision_guidance,
+    UNAVAILABLE_STATUS_LABEL, node_reasoning_level, outputs_awaiting_acceptance,
+    outputs_needing_resume, takes_revision_guidance, waiting_replies,
 };
 use crate::presentation::graph_chat::{
     AWAITING_APPROVAL_LABEL, CANCELLED_LABEL, CHILD_INDENT, ChildrenProgress, GENERATING_LABEL,
-    GraphChatSnapshot, NEEDS_INPUT_LABEL, NodeStatus, STARTING_LABEL, approval_request, edge_label,
-    generation_failed_label, graph_status_label, is_dependency_satisfied, launched_graph_nodes,
+    GraphChatGraph, GraphChatSnapshot, NEEDS_INPUT_LABEL, NodeStatus, STARTING_LABEL,
+    approval_request, edge_label, generation_failed_label, graph_status_label,
+    is_dependency_satisfied, launched_graph_nodes, proposal_standing, proposed_nodes_summary,
     withdrawn_count,
 };
 use crate::ui::help_format;
@@ -94,13 +97,19 @@ pub(crate) fn render(
     reasoning_level: ReasoningLevel,
     spinner_frame: usize,
 ) {
+    if let Some(snapshot) = snapshot.filter(|snapshot| snapshot.lists_graphs()) {
+        render_graph_list(frame, area, snapshot, reasoning_level, spinner_frame);
+
+        return;
+    }
     let block = panel_block(snapshot);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let width = usize::from(inner.width);
     let header = summary(snapshot, spinner_frame);
     let graph = snapshot.and_then(launched_nodes);
-    let awaited = graph.map_or_default(|(snapshot, _)| awaited_producers(snapshot));
+    let awaited =
+        graph.map_or_default(|(snapshot, _)| awaited_producers(snapshot.progress.as_ref()));
     let reserved_rows = if snapshot.is_some() { 2 } else { 0 };
     let room = usize::from(inner.height).saturating_sub(reserved_rows);
     let mut header_lines = wrap_summary(&header, width);
@@ -123,7 +132,7 @@ pub(crate) fn render(
         if let Some((snapshot, nodes)) = graph {
             lines.push(Line::default());
             lines.extend(graph_lines(
-                snapshot,
+                snapshot.progress.as_ref(),
                 nodes,
                 &awaited,
                 width,
@@ -149,7 +158,24 @@ pub(crate) fn render(
     }
     let [body, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(2)]).areas(inner);
     let (lines, overflow) = if let Some((snapshot, nodes)) = graph {
-        compact_lines(snapshot, nodes, &awaited, &header, body, spinner_frame)
+        let header = header
+            .iter()
+            .take(2.min(usize::from(body.height)))
+            .map(|(text, style)| {
+                Line::styled(
+                    truncate_with_ellipsis(text, usize::from(body.width)),
+                    *style,
+                )
+            })
+            .collect();
+        compact_lines(
+            snapshot.progress.as_ref(),
+            nodes,
+            &awaited,
+            header,
+            body,
+            spinner_frame,
+        )
     } else {
         (
             header_lines
@@ -166,6 +192,206 @@ pub(crate) fn render(
     );
 }
 
+/// Lists every graph a proposal launched, in creation order, followed by the
+/// latest proposal while it is pending. Each graph leads with its status
+/// glyph, name, and status, and says how many of its items wait for a
+/// reply; running and waiting graphs follow with their progress bar and
+/// node timeline, while completed and canceled ones stay one row. When space
+/// runs out, objectives shrink and are hidden as in the single-graph view,
+/// then each open graph keeps one prioritized row per node, and rows that
+/// still do not fit point to the inspector.
+fn render_graph_list(
+    frame: &mut Frame,
+    area: Rect,
+    snapshot: &GraphChatSnapshot,
+    reasoning_level: ReasoningLevel,
+    spinner_frame: usize,
+) {
+    let count = snapshot.graphs.len();
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(palette::border()))
+        .title("Execution graphs")
+        .title_top(
+            Line::styled(
+                format!("{count} {}", if count == 1 { "graph" } else { "graphs" }),
+                muted_style(),
+            )
+            .right_aligned(),
+        );
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let width = usize::from(inner.width);
+    let room = usize::from(inner.height).saturating_sub(1);
+    let mut header = Vec::new();
+    if let Some(error) = &snapshot.error {
+        header.push((
+            format!("Status unavailable (last snapshot): {error}"),
+            color_style(palette::warning()),
+        ));
+    }
+    let header = wrap_summary(&header, width);
+    let proposal = wrap_summary(&pending_proposal_rows(snapshot, spinner_frame), width);
+    let list = |detail: Option<ObjectiveDetail>| {
+        let mut lines = header.clone();
+        for (index, entry) in snapshot.graphs.iter().enumerate() {
+            if index > 0 {
+                lines.push(Line::default());
+            }
+            lines.extend(graph_entry_lines(
+                entry,
+                width,
+                detail,
+                reasoning_level,
+                spinner_frame,
+            ));
+        }
+        if !proposal.is_empty() {
+            lines.push(Line::default());
+            lines.extend(proposal.iter().cloned());
+        }
+
+        lines
+    };
+    let mut lines = [
+        ObjectiveDetail::Wrapped,
+        ObjectiveDetail::OneRow,
+        ObjectiveDetail::Hidden,
+    ]
+    .into_iter()
+    .map(|detail| list(Some(detail)))
+    .find(|lines| lines.len() <= room)
+    .unwrap_or_else(|| list(None));
+    if lines.len() > room {
+        lines.truncate(room.saturating_sub(1));
+        lines.push(Line::styled("More in the inspector", muted_style()));
+    }
+    let [body, hint] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner);
+    frame.render_widget(Paragraph::new(lines), body);
+    frame.render_widget(Paragraph::new(inspector_hint()), hint);
+}
+
+/// Rows of one listed graph at `index` in creation order: its status row,
+/// how many of its items wait for a reply, and, unless it settled, its
+/// progress bar and its nodes at `detail`, or one prioritized row per node
+/// for `None`.
+fn graph_entry_lines(
+    entry: &GraphChatGraph,
+    width: usize,
+    detail: Option<ObjectiveDetail>,
+    reasoning_level: ReasoningLevel,
+    spinner_frame: usize,
+) -> Vec<Line<'static>> {
+    let progress = entry.progress.as_ref();
+    let (glyph, label, color) = progress.map_or(
+        ("·", UNAVAILABLE_STATUS_LABEL, palette::text_muted()),
+        |progress| graph_status(progress.status, spinner_frame),
+    );
+    let name_room = width.saturating_sub(label.width() + glyph.width() + 1 + STATUS_GAP);
+    let name = truncate_with_ellipsis(&entry.name, name_room);
+    let padding = width
+        .saturating_sub(glyph.width() + 1 + name.width() + label.width())
+        .max(STATUS_GAP);
+    let mut lines = vec![fitted_line(
+        vec![
+            Span::styled(format!("{glyph} "), color_style(color)),
+            Span::styled(
+                name,
+                color_style(palette::text()).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" ".repeat(padding)),
+            Span::styled(label, color_style(color)),
+        ],
+        width,
+    )];
+    let (waiting, needs_resume) = progress.map_or((0, 0), |progress| {
+        (
+            waiting_replies(&entry.graph, progress, entry.outputs_reachable),
+            outputs_needing_resume(progress, entry.outputs_reachable),
+        )
+    });
+    for (count, text) in [
+        (waiting, "waiting for your reply"),
+        (needs_resume, "awaiting approval; resume the graph to reply"),
+    ] {
+        if count > 0 {
+            lines.push(fitted_line(
+                vec![
+                    Span::raw(DETAIL_INDENT),
+                    Span::styled(format!("{count} {text}"), color_style(palette::warning())),
+                ],
+                width,
+            ));
+        }
+    }
+    let Some(progress) = progress.filter(|_| !entry.is_settled()) else {
+        return lines;
+    };
+    let nodes = &entry.graph.nodes;
+    lines.extend(progress_bar(progress, nodes.len(), width, spinner_frame));
+    let awaited = awaited_producers(Some(progress));
+    if let Some(detail) = detail {
+        lines.extend(graph_lines(
+            Some(progress),
+            nodes,
+            &awaited,
+            width,
+            detail,
+            reasoning_level,
+            spinner_frame,
+        ));
+    } else {
+        let area = Rect::new(0, 0, u16::try_from(width).unwrap_or(u16::MAX), u16::MAX);
+        let (rows, _) = compact_lines(
+            Some(progress),
+            nodes,
+            &awaited,
+            Vec::new(),
+            area,
+            spinner_frame,
+        );
+        lines.extend(rows);
+    }
+
+    lines
+}
+
+/// Rows of the latest proposal while it is pending: its version with what
+/// it proposes, then where it stands, in the color of that standing.
+fn pending_proposal_rows(
+    snapshot: &GraphChatSnapshot,
+    spinner_frame: usize,
+) -> Vec<(String, Style)> {
+    let state = &snapshot.proposal;
+    let version = &state.version;
+    if version.is_cancelled || version.approval.is_some() {
+        return Vec::new();
+    }
+    let nodes = launched_graph_nodes(state);
+    let mut title = format!("Proposal v{}", version.number);
+    if !nodes.is_empty() {
+        let _ = write!(title, " · {}", proposed_nodes_summary(state, nodes));
+    }
+    let (phase, label) = proposal_standing(state);
+    let standing = match phase {
+        SessionGraphProposalPhase::Generating => (
+            format!("{} {label}", active_glyph(spinner_frame)),
+            muted_style(),
+        ),
+        SessionGraphProposalPhase::NeedsInput => (label, color_style(palette::question())),
+        SessionGraphProposalPhase::AwaitingApproval => (label, color_style(palette::warning())),
+        _ => (label, color_style(palette::danger())),
+    };
+
+    vec![
+        (
+            title,
+            color_style(palette::text()).add_modifier(Modifier::BOLD),
+        ),
+        standing,
+    ]
+}
+
 /// Bordered panel titled with the proposal version and, once a graph is
 /// resolved, a right-aligned count of finished nodes.
 fn panel_block(snapshot: Option<&GraphChatSnapshot>) -> Block<'static> {
@@ -175,9 +401,10 @@ fn panel_block(snapshot: Option<&GraphChatSnapshot>) -> Block<'static> {
     let Some(snapshot) = snapshot else {
         return block.title("Execution graph");
     };
-    let block = block.title(format!(
-        "Execution graph · v{}",
-        snapshot.proposal.version.number
+    let version = snapshot.proposal.version.number;
+    let block = block.title(snapshot.proposal_graph_label().map_or_else(
+        || format!("Execution graph · v{version}"),
+        |label| format!("Execution graph · {label} · v{version}"),
     ));
     let Some((_, nodes)) = launched_nodes(snapshot) else {
         return block;
@@ -358,10 +585,9 @@ fn launched_nodes(snapshot: &GraphChatSnapshot) -> Option<(&GraphChatSnapshot, &
 
 /// Producers whose output a dependent waits to see accepted, derived once per
 /// render and shared by status and priority lookups.
-fn awaited_producers(snapshot: &GraphChatSnapshot) -> BTreeSet<&str> {
-    snapshot
-        .progress
-        .iter()
+fn awaited_producers(progress: Option<&ExecutionGraphProgress>) -> BTreeSet<&str> {
+    progress
+        .into_iter()
         .flat_map(outputs_awaiting_acceptance)
         .map(|(producer, _)| producer.node_id.as_str())
         .collect()
@@ -400,7 +626,7 @@ enum ObjectiveDetail {
 /// objectives are hidden. Unconnected top-level roots are separated by a
 /// blank row.
 fn graph_lines(
-    snapshot: &GraphChatSnapshot,
+    progress: Option<&ExecutionGraphProgress>,
     nodes: &[GraphNode],
     awaited: &BTreeSet<&str>,
     width: usize,
@@ -414,9 +640,7 @@ fn graph_lines(
         .map(|node| {
             node.dependencies
                 .iter()
-                .map(|dependency| {
-                    is_dependency_satisfied(snapshot.progress.as_ref(), node, dependency)
-                })
+                .map(|dependency| is_dependency_satisfied(progress, node, dependency))
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
@@ -457,7 +681,7 @@ fn graph_lines(
         lines.extend(
             node_lines(
                 node,
-                node_status(snapshot, node, awaited),
+                node_status(progress, node, awaited),
                 width.saturating_sub(indent_width),
                 spinner_frame,
             )
@@ -473,7 +697,7 @@ fn graph_lines(
             .get(position + 1)
             .map(|next| (next.is_child, satisfied[next.index].as_slice()));
         let prefix = detail_prefix(placement.is_child, next);
-        if let Some(children) = ChildrenProgress::of(nodes, snapshot.progress.as_ref(), &node.id) {
+        if let Some(children) = ChildrenProgress::of(nodes, progress, &node.id) {
             lines.push(children_line(children, &prefix, width));
         }
         if objective_detail == ObjectiveDetail::Hidden {
@@ -661,24 +885,20 @@ fn node_lines(
 /// retains declaration order within each priority. Long node names are
 /// shortened so statuses stay visible.
 fn compact_lines(
-    snapshot: &GraphChatSnapshot,
+    progress: Option<&ExecutionGraphProgress>,
     nodes: &[GraphNode],
     awaited: &BTreeSet<&str>,
-    header: &[(String, Style)],
+    header: Vec<Line<'static>>,
     area: Rect,
     spinner_frame: usize,
 ) -> (Vec<Line<'static>>, String) {
     let width = usize::from(area.width);
-    let mut lines = header
-        .iter()
-        .take(2.min(usize::from(area.height)))
-        .map(|(text, style)| Line::styled(truncate_with_ellipsis(text, width), *style))
-        .collect::<Vec<_>>();
+    let mut lines = header;
     let capacity = usize::from(area.height).saturating_sub(lines.len());
     let priority = |placement: &GraphNodePlacement| {
         let node = &nodes[placement.index];
 
-        node_priority(awaited, node, node_progress(snapshot, node))
+        node_priority(awaited, node, node_progress(progress, node))
     };
     let mut groups: Vec<Vec<GraphNodePlacement>> = Vec::new();
     for placement in GraphNode::hierarchy_order(nodes) {
@@ -696,7 +916,7 @@ fn compact_lines(
         let node = &nodes[placement.index];
         let indent = level_indent(placement.is_child);
         let row_width = width.saturating_sub(indent.iter().map(Span::width).sum());
-        let status = node_status(snapshot, node, awaited);
+        let status = node_status(progress, node, awaited);
         let name_room = row_width.saturating_sub(status_label_width(status) + STATUS_GAP);
         let mut spans = indent;
         spans.extend(
@@ -721,20 +941,17 @@ fn compact_lines(
 }
 
 fn node_progress<'a>(
-    snapshot: &'a GraphChatSnapshot,
+    progress: Option<&'a ExecutionGraphProgress>,
     node: &GraphNode,
 ) -> Option<&'a GraphNodeProgress> {
-    snapshot
-        .progress
-        .as_ref()
-        .and_then(|progress| progress.nodes.iter().find(|state| state.node_id == node.id))
+    progress.and_then(|progress| progress.nodes.iter().find(|state| state.node_id == node.id))
 }
 
 /// Returns the sidebar status for `node`; nodes of an unapproved or unloaded
 /// graph are pending, and a node whose output a dependent waits to see
 /// accepted awaits approval.
 fn node_status(
-    snapshot: &GraphChatSnapshot,
+    progress: Option<&ExecutionGraphProgress>,
     node: &GraphNode,
     awaited: &BTreeSet<&str>,
 ) -> NodeStatus {
@@ -743,7 +960,7 @@ fn node_status(
     }
 
     NodeStatus::Live(
-        node_progress(snapshot, node).map_or(GraphNodeStatus::Pending, |state| state.status),
+        node_progress(progress, node).map_or(GraphNodeStatus::Pending, |state| state.status),
     )
 }
 

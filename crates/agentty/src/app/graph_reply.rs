@@ -1,15 +1,35 @@
 //! Routes one chat message to the graph work that waits for it.
 //!
+//! Several items can wait for a chat reply at once: the session's pending
+//! proposal, node questions, and outputs awaiting acceptance, across all of
+//! its graphs. They are answered one at a time in the order they arose: the
+//! composer names the item the next reply answers, and the session view's
+//! `n` key moves to another one. A reply is bound to exactly one item and is
+//! never applied to an item the user was not shown: when the item the
+//! composer named no longer waits, or an item arose that the composer did
+//! not name yet, the reply is rejected and its draft kept.
+//!
 //! Terminal composer messages and session API messages, including those from
-//! remote control, share this routing, so a reply reaches the same graph work
-//! whichever caller sent it. A message that no graph work waits for continues
-//! through ordinary message admission.
+//! remote control, share this routing. A session API message answers only an
+//! item the session snapshot exposes, chosen as replies were before a session
+//! held several graphs and never by the terminal's `n` choice; when only items
+//! the snapshot does not expose wait, it is rejected with their name. A
+//! message that no graph work waits for continues through ordinary message
+//! admission.
 
-use ag_session::SessionError;
+use std::cmp::Reverse;
+
+use ag_session::{GraphProposalState, SessionError};
 
 use crate::app::App;
+use crate::app::graph_node_reply::AwaitingNode;
+use crate::app::graph_output_reply::AwaitingOutput;
 use crate::domain::session::SessionId;
+use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::turn_prompt::TurnPrompt;
+use crate::presentation::graph_chat::{
+    GraphReplyBinding, GraphReplyItem, GraphReplyTarget, PROPOSAL_REPLY_TITLE, code_span,
+};
 
 /// Caller-neutral result of a chat message routed to waiting graph work.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -35,25 +55,310 @@ impl GraphReplyOutcome {
     }
 }
 
+/// One item waiting for a chat reply, with what routing needs to act on it.
+pub(crate) struct PendingGraphReply {
+    /// What the reply acts on.
+    pub(crate) kind: PendingGraphReplyKind,
+    /// How the composer names the item.
+    pub(crate) title: String,
+    /// When the item began waiting, in Unix seconds; unknown times sort
+    /// first.
+    arose_at: i64,
+    /// Tie-breakers for items that arose in the same second: the position of
+    /// the item's graph in creation order, then of its node in declaration
+    /// order. A proposal sorts after every graph.
+    order: (usize, usize),
+}
+
+impl PendingGraphReply {
+    /// The stable identity of the item while it waits.
+    pub(crate) fn target(&self) -> GraphReplyTarget {
+        match &self.kind {
+            PendingGraphReplyKind::Output(output) => GraphReplyTarget::Output {
+                result_id: output.reference.id.clone(),
+            },
+            PendingGraphReplyKind::Proposal(state) => GraphReplyTarget::Proposal {
+                proposal_id: state.input.id.clone(),
+            },
+            PendingGraphReplyKind::Question(node) => GraphReplyTarget::Question {
+                execution: node.execution.clone(),
+            },
+        }
+    }
+
+    /// The item as the composer and the sidebar name it.
+    pub(crate) fn item(&self) -> GraphReplyItem {
+        GraphReplyItem {
+            target: self.target(),
+            title: self.title.clone(),
+        }
+    }
+}
+
+/// What a waiting item a chat reply acts on is.
+pub(crate) enum PendingGraphReplyKind {
+    /// An output version a pending node waits to see accepted.
+    Output(Box<AwaitingOutput>),
+    /// The session's pending graph proposal.
+    Proposal(Box<GraphProposalState>),
+    /// A node execution waiting for answers to its questions.
+    Question(Box<AwaitingNode>),
+}
+
 impl App {
-    /// Routes one chat message to the session's waiting graph work.
+    /// Routes one chat message to the waiting item `binding` allows.
     ///
-    /// A pending graph proposal receives the message first, then the graph
-    /// node whose question was asked last, then a graph output awaiting
-    /// acceptance. Returns `None` when no graph work waits, so the caller
-    /// continues ordinary routing.
+    /// Returns `None` when no graph work waits, so the caller continues
+    /// ordinary routing. A message bound to an item that no longer waits,
+    /// or sent while an item waits that the composer did not name, is
+    /// rejected with a notice and leaves the draft for the user to send
+    /// again.
     pub(crate) async fn submit_graph_reply(
         &mut self,
         session_id: &SessionId,
         prompt: &TurnPrompt,
+        binding: GraphReplyBinding,
     ) -> Option<GraphReplyOutcome> {
-        if let Some(outcome) = self.submit_graph_proposal_reply(session_id, prompt).await {
-            return Some(outcome);
-        }
-        if let Some(outcome) = self.submit_graph_node_reply(session_id, prompt).await {
-            return Some(outcome);
-        }
+        let mut replies = match self.pending_graph_replies(session_id).await {
+            Ok(replies) => replies,
+            Err(error) => {
+                return Some(
+                    self.reject_graph_reply(session_id, &format!("Graph reply: {error}"))
+                        .await,
+                );
+            }
+        };
+        let position = match binding {
+            GraphReplyBinding::Api => {
+                let title = replies.first()?.title.clone();
+                let summarized = match self.summarized_graph_id(session_id).await {
+                    Ok(summarized) => summarized,
+                    Err(error) => {
+                        let message = format!("Graph reply: {error}");
 
-        self.submit_graph_output_reply(session_id, prompt).await
+                        return Some(self.reject_graph_reply(session_id, &message).await);
+                    }
+                };
+                let Some(position) = api_reply_position(&replies, summarized.as_deref()) else {
+                    let message = format!(
+                        "{} waits for a reply that this view does not show. Reply to it in the \
+                         terminal, or accept its output from the graph view.",
+                        code_span(&title)
+                    );
+
+                    return Some(self.reject_graph_reply(session_id, &message).await);
+                };
+
+                position
+            }
+            GraphReplyBinding::Next => {
+                if replies.is_empty() {
+                    return None;
+                }
+
+                self.chosen_reply(session_id, &replies)
+            }
+            GraphReplyBinding::Shown(None) => {
+                let first = replies.first()?;
+                let message = format!(
+                    "{} now waits for a reply. Check the composer title and send again.",
+                    code_span(&first.title)
+                );
+
+                return Some(self.reject_graph_reply(session_id, &message).await);
+            }
+            GraphReplyBinding::Shown(Some(shown)) => {
+                let Some(position) = replies.iter().position(|reply| reply.target() == shown)
+                else {
+                    return Some(self.reject_graph_reply(session_id, REPLY_TARGET_GONE).await);
+                };
+
+                position
+            }
+        };
+        let reply = replies.swap_remove(position);
+        let outcome = match reply.kind {
+            PendingGraphReplyKind::Output(output) => {
+                self.reply_to_graph_output(session_id, *output, prompt)
+                    .await
+            }
+            PendingGraphReplyKind::Proposal(state) => {
+                self.reply_to_graph_proposal(session_id, &state, prompt)
+                    .await
+            }
+            PendingGraphReplyKind::Question(node) => {
+                self.reply_to_graph_node(session_id, *node, prompt).await
+            }
+        };
+        self.graph_chat.invalidate();
+
+        Some(outcome)
+    }
+
+    /// Lists what waits for a chat reply in `session_id`, in the order the
+    /// items arose: its latest proposal while it is pending, node questions
+    /// of every graph that is not canceled, and the outputs awaiting
+    /// acceptance [`App::awaiting_outputs_of`] lists. An item whose
+    /// earlier reply is still being decided stays listed, and a new reply to
+    /// it is rejected until the decision ends.
+    ///
+    /// # Errors
+    /// Returns a displayable error when a proposal or graph lookup fails.
+    pub(crate) async fn pending_graph_replies(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Vec<PendingGraphReply>, String> {
+        let proposal = self.pending_graph_proposal(session_id).await?;
+        let repository = self.services.db().graphs();
+        let graphs = repository
+            .list_graphs(session_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let names = self.services.graph_names(session_id, &graphs).await?;
+        let mut replies = Vec::new();
+        if let Some(state) = proposal {
+            let arose_at = self
+                .services
+                .db()
+                .graph_proposals()
+                .created_at(&state.input.id)
+                .await
+                .map_err(|error| error.to_string())?
+                .unwrap_or_default();
+            replies.push(PendingGraphReply {
+                arose_at,
+                kind: PendingGraphReplyKind::Proposal(Box::new(state)),
+                order: (graphs.len(), 0),
+                title: PROPOSAL_REPLY_TITLE.to_string(),
+            });
+        }
+        for node in self.awaiting_nodes_of(&graphs).await? {
+            let arose_at = repository
+                .task_question_message(&node.execution)
+                .await
+                .map_err(|error| error.to_string())?
+                .map_or_default(|message| message.created_at);
+            replies.push(PendingGraphReply {
+                arose_at,
+                order: names.order(&node.graph.id, &node.node_id),
+                title: names.title(&node.graph.id, &node.node_id),
+                kind: PendingGraphReplyKind::Question(Box::new(node)),
+            });
+        }
+        for (output, arose_at) in self.awaiting_outputs_of(&graphs).await? {
+            let graph_id = output.reference.graph_id.clone();
+            replies.push(PendingGraphReply {
+                arose_at,
+                order: names.order(&graph_id, &output.node.id),
+                title: names.title(&graph_id, &output.node.id),
+                kind: PendingGraphReplyKind::Output(Box::new(output)),
+            });
+        }
+        replies.sort_by_key(|reply| (reply.arose_at, reply.order));
+
+        Ok(replies)
+    }
+
+    /// Returns the item the next chat reply in `session_id` answers: the one
+    /// the user moved to with `n` while it still waits, or else the one that
+    /// arose first.
+    ///
+    /// # Errors
+    /// Returns a displayable error when a proposal or graph lookup fails.
+    pub(crate) async fn next_graph_reply(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<PendingGraphReply>, String> {
+        let mut replies = self.pending_graph_replies(session_id).await?;
+        if replies.is_empty() {
+            return Ok(None);
+        }
+        let position = self.chosen_reply(session_id, &replies);
+
+        Ok(Some(replies.swap_remove(position)))
+    }
+
+    /// Returns the item a session API message in `session_id` answers, as
+    /// [`api_reply_position`] chooses it, or `None` when no item the session
+    /// snapshot exposes waits.
+    ///
+    /// # Errors
+    /// Returns a displayable error when a proposal or graph lookup fails.
+    pub(crate) async fn api_graph_reply(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<PendingGraphReply>, String> {
+        let mut replies = self.pending_graph_replies(session_id).await?;
+        if replies.is_empty() {
+            return Ok(None);
+        }
+        let summarized = self.summarized_graph_id(session_id).await?;
+
+        Ok(api_reply_position(&replies, summarized.as_deref())
+            .map(|position| replies.swap_remove(position)))
+    }
+
+    /// The graph the session snapshot's graph summary shows: the one the
+    /// proposal [`App::summarized_proposal`] selects launched or extended,
+    /// once it is approved.
+    async fn summarized_graph_id(&self, session_id: &SessionId) -> Result<Option<String>, String> {
+        Ok(self
+            .summarized_proposal(session_id)
+            .await?
+            .and_then(|state| state.version.approval)
+            .map(|approval| approval.graph_id))
+    }
+
+    /// Where the item the next reply in `session_id` answers sits in
+    /// `replies`: the one the user moved to with `n` while it still waits,
+    /// or else the first.
+    fn chosen_reply(&self, session_id: &SessionId, replies: &[PendingGraphReply]) -> usize {
+        self.graph_chat
+            .choice(session_id)
+            .and_then(|choice| replies.iter().position(|reply| reply.target() == *choice))
+            .unwrap_or_default()
+    }
+
+    /// Reports a rejected reply in the session transcript and returns it.
+    async fn reject_graph_reply(&self, session_id: &SessionId, message: &str) -> GraphReplyOutcome {
+        self.append_prompt_status_line(session_id, TranscriptNotice::ReplyError, message)
+            .await;
+
+        GraphReplyOutcome::Rejected(SessionError::Operation(message.to_string()))
     }
 }
+
+/// Where the item a session API message answers sits in `replies`, among
+/// the items the session snapshot exposes: the pending proposal it
+/// summarizes first, then the node question asked last, whose questions it
+/// reports, then the first output awaiting acceptance in the `summarized`
+/// graph. `None` when none of them waits.
+fn api_reply_position(replies: &[PendingGraphReply], summarized: Option<&str>) -> Option<usize> {
+    replies
+        .iter()
+        .enumerate()
+        .filter_map(|(index, reply)| {
+            let rank = match &reply.kind {
+                PendingGraphReplyKind::Proposal(_) => (2, 0),
+                PendingGraphReplyKind::Question(_) => (1, reply.arose_at),
+                PendingGraphReplyKind::Output(output)
+                    if Some(output.reference.graph_id.as_str()) == summarized =>
+                {
+                    (0, -reply.arose_at)
+                }
+                PendingGraphReplyKind::Output(_) => return None,
+            };
+
+            Some((rank, Reverse(index)))
+        })
+        .max()
+        .map(|(_, Reverse(index))| index)
+}
+
+/// Rejection of a reply whose item stopped waiting before it was sent.
+const REPLY_TARGET_GONE: &str = "The graph item the composer named no longer waits for a reply. \
+                                 Check the composer title and send again.";
+
+#[cfg(test)]
+#[path = "graph_reply_test.rs"]
+mod tests;

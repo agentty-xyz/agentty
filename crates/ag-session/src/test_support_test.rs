@@ -54,6 +54,7 @@ pub fn graph_proposal() -> ag_protocol::GraphProposal {
             }],
             parent_id: None,
         }],
+        target: None,
     }
 }
 
@@ -62,7 +63,7 @@ pub fn graph_proposal() -> ag_protocol::GraphProposal {
 pub fn graph_proposal_state(id: &str, session_id: &str) -> crate::GraphProposalState {
     crate::GraphProposalState {
         agent: codex_selection(),
-        base: None,
+        candidates: Vec::new(),
         definitions: vec![agent_definition("inspector")],
         input: crate::GenerateGraphProposalRequest {
             id: id.into(),
@@ -70,6 +71,7 @@ pub fn graph_proposal_state(id: &str, session_id: &str) -> crate::GraphProposalS
             session_id: session_id.into(),
         },
         limits: crate::GraphProposalLimits::default(),
+        omitted_candidates: 0,
         permission: crate::PermissionMode::AutoEdit,
         version: crate::GraphProposalVersion {
             answers: Vec::new(),
@@ -148,6 +150,7 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
             exhausted_budget: None,
             id: "graph".into(),
             is_focused_review: false,
+            label: None,
             node_id: Some("inspect".into()),
             nodes: vec![
                 crate::SessionGraphNode {
@@ -186,6 +189,7 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
         graphs: vec![crate::SessionGraphEntry {
             id: "graph".into(),
             is_focused_review: false,
+            label: None,
             revision,
         }],
         proposal: Some(crate::SessionGraphProposal {

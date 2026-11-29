@@ -36,10 +36,96 @@ pub enum GraphProposalOutcome {
 /// Complete logical graph, without runtime identities or acceptance evidence.
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = require_every_key)]
 pub struct GraphProposal {
     /// Nonempty nodes whose references are local to this proposal.
     #[schemars(length(min = 1))]
     pub nodes: Vec<GraphProposalNode>,
+    /// Where the nodes go: a new graph, or one supplied existing graph they
+    /// extend. The schema requires it; responses stored before targets
+    /// existed omit it.
+    #[schemars(
+        with = "GraphProposalTarget",
+        description = "Where the nodes go: `new_graph` with a short purpose label for a separate \
+                       deliverable or a new round of work, or `expansion` naming the `graph_id` \
+                       and `revision` of one supplied existing graph for more work toward that \
+                       graph's deliverable."
+    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<GraphProposalTarget>,
+}
+
+/// Where a proposal's nodes go, as one flat object whose keys are always
+/// present: `kind` says which of the others apply, and those that do not
+/// are null. The host checks the choice against the graphs it supplied and
+/// never guesses another one.
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = require_every_key)]
+pub struct GraphProposalTarget {
+    /// The supplied graph's `graph_id`, exactly as given, for an expansion;
+    /// null for a new graph.
+    pub graph_id: Option<String>,
+    /// Whether the nodes start a new graph or extend a supplied one.
+    pub kind: GraphProposalTargetKind,
+    /// Short purpose label shown beside a new graph, such as `research`;
+    /// null for an expansion.
+    pub label: Option<String>,
+    /// The supplied graph's `revision`, exactly as given, for an expansion;
+    /// null for a new graph.
+    pub revision: Option<u64>,
+}
+
+/// Lists every property of `schema` as required, keeping nullable ones
+/// nullable, so every transport demands a proposal's target and each key of
+/// it, even under policies that list only minimum protocol keys.
+fn require_every_key(schema: &mut schemars::Schema) {
+    let keys = schema
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .map_or_default(|properties| {
+            properties
+                .keys()
+                .cloned()
+                .map(serde_json::Value::String)
+                .collect::<Vec<_>>()
+        });
+    schema.insert("required".into(), serde_json::Value::Array(keys));
+}
+
+impl GraphProposalTarget {
+    /// A new graph with the purpose `label`.
+    #[must_use]
+    pub fn new_graph(label: impl Into<String>) -> Self {
+        Self {
+            graph_id: None,
+            kind: GraphProposalTargetKind::NewGraph,
+            label: Some(label.into()),
+            revision: None,
+        }
+    }
+
+    /// More nodes for the supplied graph `graph_id` at `revision`.
+    #[must_use]
+    pub fn expansion(graph_id: impl Into<String>, revision: u64) -> Self {
+        Self {
+            graph_id: Some(graph_id.into()),
+            kind: GraphProposalTargetKind::Expansion,
+            label: None,
+            revision: Some(revision),
+        }
+    }
+}
+
+/// Which kind of place a proposal's nodes go.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphProposalTargetKind {
+    /// Start a new graph for a separate deliverable or a new round of work.
+    NewGraph,
+    /// Append the nodes to one supplied existing graph, for more work toward
+    /// the same deliverable.
+    Expansion,
 }
 
 /// One proposed invocation of an available agent definition.

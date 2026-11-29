@@ -1,8 +1,10 @@
 //! Natural-language chat replies to a session's pending graph proposal.
 //!
-//! While the latest proposal is neither cancelled nor approved, every chat
-//! message, from the composer or the session API, is a reply to it. The reply
-//! is recorded once with its visible prompt, bound to the exact inspected
+//! While the latest proposal is neither cancelled nor approved, it waits for
+//! a chat reply beside the session's other waiting graph work, and
+//! [`crate::app::graph_reply`] routes a message from the composer or the
+//! session API to it in the order the waiting items arose. The reply is
+//! recorded once with its visible prompt, bound to the exact inspected
 //! version. A read-only utility run on the Run Worker decides whether it
 //! approves, cancels, or revises that version; the first decision is durable,
 //! and its action is admitted through the command gateway. Recovery after a
@@ -50,31 +52,9 @@ const DECISION_CANCELED: &str =
     "Graph proposal: the reply decision was canceled. Reply again to act on the proposal.";
 
 impl App {
-    /// Routes one chat message to the session's pending graph proposal.
-    ///
-    /// Returns `None` when the session has no pending proposal, so the caller
-    /// continues ordinary routing. A rejected reply is not recorded; an
-    /// accepted reply is decided in the background.
-    pub(crate) async fn submit_graph_proposal_reply(
-        &mut self,
-        session_id: &SessionId,
-        prompt: &TurnPrompt,
-    ) -> Option<GraphReplyOutcome> {
-        let state = match self.pending_graph_proposal(session_id).await {
-            Ok(state) => state?,
-            Err(error) => {
-                return Some(self.reject_graph_proposal_reply(session_id, &error).await);
-            }
-        };
-
-        Some(
-            self.reply_to_graph_proposal(session_id, &state, prompt)
-                .await,
-        )
-    }
-
     /// Returns the session's latest proposal while chat replies still act on
-    /// it, or `None` when none is pending.
+    /// it, or `None` when none is pending. An earlier proposal that a newer
+    /// one replaced takes no replies.
     ///
     /// # Errors
     /// Returns a displayable error when the proposal lookup fails.
@@ -200,7 +180,7 @@ impl App {
 
     /// Records one reply with its visible prompt and decides it in the
     /// background.
-    async fn reply_to_graph_proposal(
+    pub(crate) async fn reply_to_graph_proposal(
         &mut self,
         session_id: &SessionId,
         state: &GraphProposalState,

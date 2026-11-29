@@ -14,7 +14,7 @@ use crate::domain::theme::ColorTheme;
 use crate::infra::clock::{self, Clock};
 use crate::presentation::app_mode::{AppMode, HelpContext};
 use crate::presentation::frame_time::FrameTime;
-use crate::presentation::graph_chat::GraphChatSnapshot;
+use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
 use crate::presentation::platform::PlatformTabView;
 use crate::presentation::session_document::SessionDocumentRestore;
 use crate::presentation::setting::SettingsScreenSnapshot;
@@ -42,6 +42,8 @@ pub(crate) struct AppViewSnapshot<'a> {
     pub(crate) git_status: Option<(u32, u32)>,
     pub(crate) git_upstream_ref: Option<&'a str>,
     pub(crate) graph_chat: Option<&'a GraphChatSnapshot>,
+    /// The waiting graph item the visible session's next chat reply answers.
+    pub(crate) graph_reply: Option<GraphReplyTitle<'a>>,
     /// Whether the in-process harness can run new sessions, and on which
     /// model.
     pub(crate) harness_availability: HarnessAvailability,
@@ -141,6 +143,7 @@ impl App {
             settings_screen,
             stats_activity: sessions.stats_activity,
             graph_chat: visible_session_id.and_then(|id| self.graph_chat.snapshot(id)),
+            graph_reply: visible_session_id.and_then(|id| self.graph_chat.reply_title(id)),
             theme: self.settings.theme,
             update_status: self.update_status.as_ref(),
             working_dir: project.working_dir,

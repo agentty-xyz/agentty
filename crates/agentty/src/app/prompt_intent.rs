@@ -297,7 +297,9 @@ impl App {
             return PromptWorkflowOutcome::KeepPrompt;
         }
         if session_mode != PromptSessionMode::NewDraft {
-            match self.submit_graph_reply(&session_id, &prompt).await {
+            // The reply answers only the item the composer named, if any.
+            let binding = self.graph_chat.reply_binding(&session_id);
+            match self.submit_graph_reply(&session_id, &prompt, binding).await {
                 Some(GraphReplyOutcome::Accepted) => {
                     return PromptWorkflowOutcome::ShowSession { session_id };
                 }

@@ -1,6 +1,6 @@
 //! Graph inspector reads and snapshot-bound mutations through shared admission.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ag_session::{
@@ -18,6 +18,7 @@ use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
 use crate::presentation::execution_graph::{
     GraphActionTarget, GraphEditKind, GraphView, GraphViewOutput,
 };
+use crate::presentation::graph_names::GraphNames;
 
 impl App {
     pub(crate) async fn open_graph_view(&mut self, restore: ConfirmationViewMode) {
@@ -55,6 +56,8 @@ impl App {
         view.selected_graph = snapshot.selected_graph;
         view.selected_node = snapshot.selected_node;
         view.graphs = snapshot.graphs;
+        view.labels = snapshot.labels;
+        view.names = snapshot.names;
         view.is_proposal_selected = snapshot.is_proposal_selected;
         view.proposal = snapshot.proposal;
         view.progress = snapshot.progress;
@@ -126,6 +129,15 @@ impl App {
             .list_graphs(session_id)
             .await
             .map_err(|error| error.to_string())?;
+        let labels = graphs
+            .graph_labels(session_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let names = GraphNames::new(
+            &definitions,
+            &self.services.launched_graph_ids(session_id).await?,
+            &labels,
+        );
         let selected_graph = selected_id
             .and_then(|id| definitions.iter().position(|graph| graph.id == id))
             .unwrap_or(0);
@@ -164,6 +176,8 @@ impl App {
         Ok(GraphSnapshot {
             graphs: definitions,
             is_proposal_selected,
+            labels,
+            names,
             outputs,
             progress,
             proposal,
@@ -452,6 +466,10 @@ pub(crate) struct GraphSnapshot {
     pub(crate) graphs: Vec<ExecutionGraph>,
     /// Whether the unapproved latest proposal stays selected.
     pub(crate) is_proposal_selected: bool,
+    /// Purpose labels of the labeled graphs, by graph identity.
+    pub(crate) labels: BTreeMap<String, String>,
+    /// How every view names the session's graphs.
+    pub(crate) names: GraphNames,
     /// Outputs of the selected node with their stored bodies.
     pub(crate) outputs: Vec<GraphViewOutput>,
     /// Live progress of the selected graph, unless the proposal is selected.

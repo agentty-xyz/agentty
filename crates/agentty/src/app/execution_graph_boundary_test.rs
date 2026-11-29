@@ -272,7 +272,7 @@ async fn paused_graph_drivers_resume_or_cancel_without_dispatching_early() {
         if scenario != "already-canceled" {
             let paused = tokio::select! {
                 biased;
-                () = &mut driver => false,
+                _ = &mut driver => false,
                 () = future::ready(()) => true,
             };
             assert!(paused, "scripted readiness must reach the driver's wait");
@@ -283,8 +283,9 @@ async fn paused_graph_drivers_resume_or_cancel_without_dispatching_early() {
                 cancellation.cancel();
             }
         }
-        driver.await;
+        let settled = driver.await;
         app.services.wait_for_cleanup_tasks(None).await;
+        assert!(!settled, "{scenario}: the graph never settled");
 
         // Assert
         assert_eq!(

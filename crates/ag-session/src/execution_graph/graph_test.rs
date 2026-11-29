@@ -850,3 +850,236 @@ fn expanded_revisions_bind_results_produced_under_earlier_revisions() {
     // Assert
     assert_eq!(binding.expect("earlier result").result, result.reference);
 }
+
+#[test]
+fn purpose_labels_drop_hidden_characters_and_stay_short() {
+    // Arrange
+    let long = "x".repeat(ExecutionGraph::MAX_LABEL_CHARS + 5);
+    let cases = [
+        (
+            "  research   round\t2\n",
+            Some("research round 2".to_string()),
+        ),
+        (
+            "re\u{200B}search\u{202E}\u{2066} \u{0007}notes\u{FEFF}",
+            Some("research notes".to_string()),
+        ),
+        (" \u{200B}\u{2060}\t ", None),
+        ("", None),
+        (
+            long.as_str(),
+            Some(format!(
+                "{}…",
+                "x".repeat(ExecutionGraph::MAX_LABEL_CHARS - 1)
+            )),
+        ),
+        (
+            &format!("{} tail", "y".repeat(ExecutionGraph::MAX_LABEL_CHARS - 2)),
+            Some(format!(
+                "{}…",
+                "y".repeat(ExecutionGraph::MAX_LABEL_CHARS - 2)
+            )),
+        ),
+    ];
+
+    for (raw, expected) in cases {
+        // Act
+        let label = ExecutionGraph::clean_label(raw);
+
+        // Assert
+        assert_eq!(label, expected, "label of {raw:?}");
+        assert!(
+            label
+                .as_ref()
+                .is_none_or(|label| label.chars().count() <= ExecutionGraph::MAX_LABEL_CHARS)
+        );
+    }
+}
+
+#[test]
+fn clean_labels_drop_every_hidden_character_and_need_a_letter_or_digit() {
+    // Arrange: one character of each hidden kind, named by its first and
+    // last code point where it is a range.
+    let hidden = [
+        ("bell", '\u{0007}'),
+        ("escape", '\u{001B}'),
+        ("delete", '\u{007F}'),
+        ("C1 control", '\u{009B}'),
+        ("soft hyphen", '\u{00AD}'),
+        ("combining grapheme joiner", '\u{034F}'),
+        ("Arabic letter mark", '\u{061C}'),
+        ("Hangul choseong filler", '\u{115F}'),
+        ("Hangul jungseong filler", '\u{1160}'),
+        ("Khmer inherent aq", '\u{17B4}'),
+        ("Khmer inherent aa", '\u{17B5}'),
+        ("Mongolian selector one", '\u{180B}'),
+        ("Mongolian selector three", '\u{180D}'),
+        ("Mongolian vowel separator", '\u{180E}'),
+        ("Mongolian selector four", '\u{180F}'),
+        ("zero-width space", '\u{200B}'),
+        ("right-to-left mark", '\u{200F}'),
+        ("left-to-right embedding", '\u{202A}'),
+        ("right-to-left override", '\u{202E}'),
+        ("word joiner", '\u{2060}'),
+        ("invisible plus", '\u{2064}'),
+        ("unassigned", '\u{2065}'),
+        ("left-to-right isolate", '\u{2066}'),
+        ("nominal digit shapes", '\u{206F}'),
+        ("Hangul filler", '\u{3164}'),
+        ("private use", '\u{E000}'),
+        ("variation selector one", '\u{FE00}'),
+        ("variation selector sixteen", '\u{FE0F}'),
+        ("byte-order mark", '\u{FEFF}'),
+        ("halfwidth Hangul filler", '\u{FFA0}'),
+        ("interlinear annotation anchor", '\u{FFF9}'),
+        ("interlinear annotation terminator", '\u{FFFB}'),
+        ("shorthand format letter overlap", '\u{1BCA0}'),
+        ("shorthand format up step", '\u{1BCA3}'),
+        ("musical symbol begin beam", '\u{1D173}'),
+        ("musical symbol end phrase", '\u{1D17A}'),
+        ("plane-15 private use", '\u{F0000}'),
+        ("language tag", '\u{E0001}'),
+        ("tag space", '\u{E0020}'),
+        ("tag Latin capital A", '\u{E0041}'),
+        ("cancel tag", '\u{E007F}'),
+        ("supplementary variation selector", '\u{E0100}'),
+        ("last supplementary variation selector", '\u{E01EF}'),
+        ("unassigned tag-block code point", '\u{E0FFF}'),
+        ("unassigned", '\u{0378}'),
+    ];
+
+    for (kind, character) in hidden {
+        // Act
+        let inside = ExecutionGraph::clean_label(&format!("re{character}search"));
+        let alone = ExecutionGraph::clean_label(&character.to_string());
+
+        // Assert
+        assert_eq!(inside.as_deref(), Some("research"), "{kind}");
+        assert_eq!(alone, None, "{kind}");
+    }
+}
+
+#[test]
+fn clean_labels_keep_visible_text_with_bounded_marks_and_whole_graphemes() {
+    // Arrange
+    let accented = format!("e{}", "\u{0301}".repeat(10));
+    let flags = "\u{1F1FA}\u{1F1F8}".repeat(30);
+    let cases = [
+        // Whitespace of every kind becomes one space.
+        (
+            "deep\u{3000}\u{00A0}dive\u{2028}one",
+            Some("deep dive one".to_string()),
+        ),
+        ("研究 ラウンド", Some("研究 ラウンド".to_string())),
+        ("Ünïcode", Some("Ünïcode".to_string())),
+        // Without a letter or digit there is no label.
+        ("🔬🔭", None),
+        ("— · —", None),
+        ("🔬 2", Some("🔬 2".to_string())),
+        // Marks with no base are dropped, and a base keeps three.
+        ("\u{0301}\u{0301}x", Some("x".to_string())),
+        (
+            accented.as_str(),
+            Some("e\u{0301}\u{0301}\u{0301}".to_string()),
+        ),
+    ];
+
+    for (raw, expected) in cases {
+        // Act
+        let label = ExecutionGraph::clean_label(raw);
+
+        // Assert
+        assert_eq!(label, expected, "label of {raw:?}");
+    }
+    // A flag pair is never split, and the label stays within its limit.
+    let label = ExecutionGraph::clean_label(&format!("x{flags}")).expect("label");
+    assert!(label.chars().count() <= ExecutionGraph::MAX_LABEL_CHARS);
+    assert!(label.ends_with("\u{1F1F8}…"), "{label:?}");
+    // Cleaning is idempotent, so the store never refuses a cleaned label.
+    for raw in [
+        "x\u{0301}\u{0301}\u{0301}\u{0301}",
+        flags.as_str(),
+        "a\u{3164} b",
+    ] {
+        let once = ExecutionGraph::clean_label(&format!("a{raw}"));
+        assert_eq!(
+            once.as_deref().and_then(ExecutionGraph::clean_label),
+            once,
+            "{raw:?}"
+        );
+    }
+}
+
+#[test]
+fn clean_labels_are_idempotent_and_keep_marks_that_follow_a_base() {
+    // Arrange: every case of the label tables, the reviewer's two cases (a
+    // letter only past the limit, and marks that lead again once a space
+    // goes), and Burmese vowel signs, which are spacing marks.
+    let long_dashes = format!("{}x", "—".repeat(ExecutionGraph::MAX_LABEL_CHARS + 2));
+    let flags = format!("x{}", "\u{1F1FA}\u{1F1F8}".repeat(30));
+    let accented = format!("e{}", "\u{0301}".repeat(10));
+    let burmese = "\u{1000}\u{102B}\u{1038} \u{1019}\u{102C}";
+    let raws = [
+        "  research   round\t2\n",
+        "re\u{200B}search\u{202E}\u{2066} \u{0007}notes\u{FEFF}",
+        " \u{200B}\u{2060}\t ",
+        "",
+        "deep\u{3000}\u{00A0}dive\u{2028}one",
+        "研究 ラウンド",
+        "Ünïcode",
+        "🔬🔭",
+        "— · —",
+        "🔬 2",
+        "\u{0301}\u{0301}x",
+        "\u{0301} \u{0301}x",
+        " \u{1038}x",
+        "a \u{0301}b",
+        "a\u{3164} b",
+        accented.as_str(),
+        flags.as_str(),
+        long_dashes.as_str(),
+        burmese,
+    ];
+
+    for raw in raws {
+        // Act
+        let once = ExecutionGraph::clean_label(raw);
+        let twice = once.as_deref().and_then(ExecutionGraph::clean_label);
+
+        // Assert
+        assert_eq!(twice, once, "clean is idempotent for {raw:?}");
+        assert!(
+            once.as_deref().is_none_or(|label| {
+                label.chars().count() <= ExecutionGraph::MAX_LABEL_CHARS
+                    && label.chars().any(char::is_alphanumeric)
+                    && !label.starts_with(char::is_whitespace)
+            }),
+            "{raw:?} gave {once:?}"
+        );
+    }
+    // A letter past the limit is cut off, so nothing alphanumeric is left.
+    assert_eq!(ExecutionGraph::clean_label(&long_dashes), None);
+    // Marks that lead again once a space goes are dropped too.
+    assert_eq!(
+        ExecutionGraph::clean_label("\u{0301} \u{0301}x").as_deref(),
+        Some("x")
+    );
+    assert_eq!(
+        ExecutionGraph::clean_label(burmese).as_deref(),
+        Some(burmese)
+    );
+}
+
+#[test]
+fn display_names_show_the_ordinal_beside_a_shared_label_or_alone() {
+    // Act / Assert
+    assert_eq!(
+        ExecutionGraph::display_name(Some("research"), 2, false),
+        "research"
+    );
+    assert_eq!(
+        ExecutionGraph::display_name(Some("research"), 2, true),
+        "research (graph 2)"
+    );
+    assert_eq!(ExecutionGraph::display_name(None, 3, false), "graph 3");
+}

@@ -1,6 +1,6 @@
 //! Graph proposal generation, admission, titling, and approval unit tests.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{AgentRequestKind, OneShotError, OneShotSubmission, PermissionMode, TurnUsage};
@@ -60,7 +60,7 @@ async fn generation_uses_read_only_worker_contract_and_captured_inputs() {
         });
 
     // Act
-    let outcome = generate(&state, &BTreeSet::new(), "workspace".into(), &client).await;
+    let outcome = generate(&state, &BTreeMap::new(), "workspace".into(), &client).await;
 
     // Assert
     let launch = match outcome {
@@ -127,7 +127,7 @@ async fn graph_proposal_generation_rejects_worker_wire_and_resolution_failures()
         });
 
         // Act
-        let outcome = generate(&state, &BTreeSet::new(), "workspace".into(), &client).await;
+        let outcome = generate(&state, &BTreeMap::new(), "workspace".into(), &client).await;
 
         // Assert
         assert_eq!(
@@ -464,7 +464,12 @@ async fn created_proposal_refreshes_an_empty_graph_sidebar_without_a_session_upd
         .returning(|_| Err(OneShotError::new("offline")));
     app.services.set_run_client(Arc::new(client));
     let now = std::time::Instant::now();
-    app.graph_chat.complete("sess".into(), 0, now, Ok(None));
+    app.graph_chat.complete(
+        "sess".into(),
+        0,
+        now,
+        Ok(crate::presentation::graph_chat::GraphChatRead::default()),
+    );
     let request = ag_session::GenerateGraphProposalRequest {
         id: "api-preview".into(),
         request: ag_protocol::TurnPrompt::from_text("Inspect".into()),
@@ -1018,7 +1023,7 @@ fn preview_state(case: &str) -> GraphProposalState {
                 launch: (case == "proposal").then(|| {
                     Box::new(ag_session::StartExecutionGraphRequest {
                         graph,
-                        provider_call_limits: std::collections::BTreeMap::new(),
+                        provider_call_limits: BTreeMap::new(),
                     })
                 }),
                 response: GraphProposalResponse {
@@ -1141,7 +1146,7 @@ async fn generation_sends_request_and_revision_images_and_resolves_them_onto_eve
         });
 
     // Act
-    let outcome = generate(&state, &BTreeSet::new(), "workspace".into(), &client).await;
+    let outcome = generate(&state, &BTreeMap::new(), "workspace".into(), &client).await;
 
     // Assert
     let launch = match outcome {

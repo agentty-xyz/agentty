@@ -39,6 +39,7 @@ use crate::domain::session::{SessionId, Status};
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::infra::fs::MockFsClient;
 use crate::presentation::execution_graph::tests::{acceptance_gated_view, consumed_gated_view};
+use crate::presentation::graph_chat::GraphReplyBinding;
 use crate::test_support::{new_test_app_with_clients, test_app_clients};
 
 /// Identity of a reply an interrupted run left recorded.
@@ -118,9 +119,10 @@ async fn revise_reply_sends_guidance_to_the_producer() {
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(
+        .submit_graph_reply(
             &SessionId::from("sess"),
             &TurnPrompt::from_text("Also add tests".into()),
+            GraphReplyBinding::Next,
         )
         .await;
     apply_next_command(&mut app).await;
@@ -140,35 +142,67 @@ async fn revise_reply_sends_guidance_to_the_producer() {
 
 #[tokio::test]
 async fn api_message_replies_to_the_awaited_output_instead_of_starting_a_turn() {
-    // Arrange
-    let (graph, progress) = gated();
-    let mut repository = listing(graph, progress);
-    repository
-        .expect_continue_node()
-        .once()
-        .withf(|request| {
-            request.node_id == "first"
-                && request.kind
-                    == GraphNodeContinuation::Reply {
-                        attachments: Vec::new(),
-                        message: "Also add tests".into(),
-                    }
-        })
-        .returning(|_| Ok(true));
-    let (mut app, _directory, _driver) = decided_app(repository, "revise").await;
-    let _consumer = app.sessions.foreground_consumer();
-    let service = app.session_service();
+    // Arrange: a proposal launched the gated graph, so the session snapshot
+    // summarizes it and an API message may answer its output; a later
+    // proposal that was canceled leaves that graph summarized.
+    let mut launched = ag_session::test_support::graph_proposal_state("launched", "sess");
+    launched.version.approval = Some(ag_session::GraphProposalApproval {
+        graph_id: "graph".into(),
+        limits: launched.limits.clone(),
+        version: 1,
+    });
+    let mut canceled = ag_session::test_support::graph_proposal_state("later", "sess");
+    canceled.version.is_cancelled = true;
+    for later in [None, Some(canceled)] {
+        let (graph, progress) = gated();
+        let mut repository = listing(graph, progress);
+        repository
+            .expect_continue_node()
+            .once()
+            .withf(|request| {
+                request.node_id == "first"
+                    && request.kind
+                        == GraphNodeContinuation::Reply {
+                            attachments: Vec::new(),
+                            message: "Also add tests".into(),
+                        }
+            })
+            .returning(|_| Ok(true));
+        let (mut app, _directory, _driver) = decided_app(repository, "revise").await;
+        let listed = std::iter::once(launched.clone())
+            .chain(later.clone())
+            .collect::<Vec<_>>();
+        let latest = listed.last().cloned();
+        let mut proposals = ag_store::MockGraphProposalRepository::new();
+        proposals
+            .expect_latest()
+            .returning(move |_| Ok(latest.clone()));
+        proposals
+            .expect_list()
+            .returning(move |_| Ok(listed.clone()));
+        app.services
+            .set_graph_proposal_repository(Arc::new(proposals));
+        let _consumer = app.sessions.foreground_consumer();
+        let service = app.session_service();
 
-    // Act
-    let result = app
-        .drive_session_request(service.send_message(&SessionId::from("sess"), "Also add tests"))
-        .await;
-    apply_next_command(&mut app).await;
-    let notice = wait_for_message(&app, "Revision guidance").await;
+        // Act
+        let summary = app.api_graph_summary("sess").await;
+        let result = app
+            .drive_session_request(service.send_message(&SessionId::from("sess"), "Also add tests"))
+            .await;
+        apply_next_command(&mut app).await;
+        let notice = wait_for_message(&app, "Revision guidance").await;
 
-    // Assert
-    assert_eq!(result, Ok(()));
-    assert_eq!(notice, "Revision guidance sent to `first` · continuing");
+        // Assert: the summary shows the launched graph either way.
+        let summary = summary.expect("summary");
+        assert_eq!(
+            summary.phase,
+            ag_session::SessionGraphProposalPhase::Approved
+        );
+        assert_eq!(summary.awaiting_approval.len(), 1);
+        assert_eq!(result, Ok(()));
+        assert_eq!(notice, "Revision guidance sent to `first` · continuing");
+    }
 }
 
 #[tokio::test]
@@ -180,9 +214,10 @@ async fn revise_reply_reports_a_producer_that_cannot_take_guidance() {
     let _consumer = app.sessions.foreground_consumer();
 
     // Act
-    app.submit_graph_output_reply(
+    app.submit_graph_reply(
         &SessionId::from("sess"),
         &TurnPrompt::from_text("Different approach".into()),
+        GraphReplyBinding::Next,
     )
     .await;
     let notice = wait_for_message(&app, "Graph output:").await;
@@ -214,7 +249,7 @@ async fn reply_with_attachments_to_a_producer_that_cannot_take_guidance_keeps_th
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(&SessionId::from("sess"), &prompt)
+        .submit_graph_reply(&SessionId::from("sess"), &prompt, GraphReplyBinding::Next)
         .await;
 
     // Assert
@@ -257,7 +292,7 @@ async fn reply_with_attachments_to_an_output_a_started_dependent_consumed_keeps_
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(&SessionId::from("sess"), &prompt)
+        .submit_graph_reply(&SessionId::from("sess"), &prompt, GraphReplyBinding::Next)
         .await;
 
     // Assert
@@ -302,7 +337,7 @@ async fn reply_with_attachments_revises_without_deciding() {
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(&SessionId::from("sess"), &prompt)
+        .submit_graph_reply(&SessionId::from("sess"), &prompt, GraphReplyBinding::Next)
         .await;
     apply_next_command(&mut app).await;
     let notice = wait_for_message(&app, "Revision guidance").await;
@@ -329,9 +364,10 @@ async fn accept_reply_reports_a_stale_output_instead_of_retargeting_it() {
     let _consumer = app.sessions.foreground_consumer();
 
     // Act
-    app.submit_graph_output_reply(
+    app.submit_graph_reply(
         &SessionId::from("sess"),
         &TurnPrompt::from_text("Go ahead".into()),
+        GraphReplyBinding::Next,
     )
     .await;
     apply_next_command(&mut app).await;
@@ -364,9 +400,10 @@ async fn stopping_the_session_abandons_an_undecided_output_reply() {
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(
+        .submit_graph_reply(
             &SessionId::from("sess"),
             &TurnPrompt::from_text("Looks good".into()),
+            GraphReplyBinding::Next,
         )
         .await;
     wait_for_status(&status, Status::InProgress).await;
@@ -402,9 +439,10 @@ async fn reply_while_the_previous_one_is_decided_keeps_the_composer() {
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(
+        .submit_graph_reply(
             &SessionId::from("sess"),
             &TurnPrompt::from_text("Go ahead".into()),
+            GraphReplyBinding::Next,
         )
         .await;
 
@@ -428,9 +466,10 @@ async fn reply_for_an_unloaded_session_keeps_the_composer_without_deciding() {
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(
+        .submit_graph_reply(
             &SessionId::from("ghost"),
             &TurnPrompt::from_text("Go ahead".into()),
+            GraphReplyBinding::Next,
         )
         .await;
 
@@ -468,9 +507,10 @@ async fn graphs_without_an_awaited_output_leave_ordinary_routing() {
 
         // Act
         let outcome = app
-            .submit_graph_output_reply(
+            .submit_graph_reply(
                 &SessionId::from("sess"),
                 &TurnPrompt::from_text("Go ahead".into()),
+                GraphReplyBinding::Next,
             )
             .await;
 
@@ -522,9 +562,10 @@ async fn older_paused_graph_leaves_ordinary_routing_once_a_newer_graph_exists() 
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(
+        .submit_graph_reply(
             &SessionId::from("sess"),
             &TurnPrompt::from_text("Unrelated follow-up".into()),
+            GraphReplyBinding::Next,
         )
         .await;
 
@@ -550,9 +591,10 @@ async fn reply_to_a_paused_graph_that_cannot_resume_keeps_the_composer() {
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(
+        .submit_graph_reply(
             &SessionId::from("sess"),
             &TurnPrompt::from_text("Go ahead".into()),
+            GraphReplyBinding::Next,
         )
         .await;
 
@@ -604,9 +646,10 @@ async fn failed_reads_report_the_error_and_keep_the_composer() {
 
         // Act
         let outcome = app
-            .submit_graph_output_reply(
+            .submit_graph_reply(
                 &SessionId::from("sess"),
                 &TurnPrompt::from_text("Go ahead".into()),
+                GraphReplyBinding::Next,
             )
             .await;
 
@@ -618,7 +661,7 @@ async fn failed_reads_report_the_error_and_keep_the_composer() {
         let messages = messages(&app).await;
         assert_eq!(messages.len(), 1, "{fault}: {messages:?}");
         assert!(
-            messages[0].1.contains("Graph output:") && messages[0].1.contains("Read failed"),
+            messages[0].1.contains("Graph reply:") && messages[0].1.contains("Read failed"),
             "{fault}: {messages:?}"
         );
     }
@@ -658,9 +701,10 @@ async fn failed_reply_persistence_keeps_the_composer_or_reports_the_error() {
 
         // Act
         let outcome = app
-            .submit_graph_output_reply(
+            .submit_graph_reply(
                 &SessionId::from("sess"),
                 &TurnPrompt::from_text("Go ahead".into()),
+                GraphReplyBinding::Next,
             )
             .await;
         if failure == "settle" {
@@ -928,9 +972,10 @@ async fn shutdown_leaves_an_undecided_output_reply_for_restart_recovery() {
 
     // Act
     let outcome = app
-        .submit_graph_output_reply(
+        .submit_graph_reply(
             &SessionId::from("sess"),
             &TurnPrompt::from_text("Looks good".into()),
+            GraphReplyBinding::Next,
         )
         .await;
     app.services.cancel_graph_reply_decisions(None);

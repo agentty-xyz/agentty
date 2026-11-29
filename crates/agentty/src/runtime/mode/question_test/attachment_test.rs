@@ -130,6 +130,12 @@ async fn pasted_answer_images_reach_the_asking_graph_node() {
                 }
         })
         .returning(|_| Ok(true));
+    repository
+        .expect_graph_labels()
+        .returning(|_| Ok(std::collections::BTreeMap::new()));
+    repository
+        .expect_task_question_message()
+        .returning(|_| Ok(None));
     app.services.set_graph_repository(Arc::new(repository));
     app.reconcile_graph_question_mode().await;
     if let AppMode::Question { input, .. } = &mut app.mode {

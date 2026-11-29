@@ -302,7 +302,7 @@ async fn withdrawn_nodes_let_a_graph_complete_and_survive_reopening() -> Result<
     let mut appended = graph().nodes.remove(2);
     appended.id = "after-second".into();
     appended.execution.context = GraphContext::Fresh;
-    let expansion = reopened
+    let refused = reopened
         .graphs()
         .expand_graph(&ExpandExecutionGraphRequest {
             graph: control("graph"),
@@ -311,8 +311,29 @@ async fn withdrawn_nodes_let_a_graph_complete_and_survive_reopening() -> Result<
         })
         .await;
     reopened.graphs().cancel(&control("graph")).await?;
+    let after_cancel = reopened
+        .graphs()
+        .progress("graph")
+        .await?
+        .ok_or("graph")?
+        .status;
+    let mut follow_up = graph().nodes.remove(0);
+    follow_up.id = "after-first".into();
+    follow_up.dependencies = vec![GraphDependency {
+        gate: GraphCompletionGate::ExecutionSucceeded,
+        node_id: "first".into(),
+    }];
+    let expanded = reopened
+        .graphs()
+        .expand_graph(&ExpandExecutionGraphRequest {
+            graph: control("graph"),
+            id: "follow-up".into(),
+            nodes: vec![follow_up],
+        })
+        .await?;
 
-    // Assert: the completed graph ignores the late cancellation.
+    // Assert: the completed graph ignores the late cancellation, refuses
+    // nodes that wait for a withdrawn node, and reopens for any other.
     assert_eq!(progress.status, ExecutionGraphStatus::Completed);
     assert_eq!(
         progress
@@ -326,15 +347,23 @@ async fn withdrawn_nodes_let_a_graph_complete_and_survive_reopening() -> Result<
             GraphNodeStatus::Withdrawn
         ]
     );
-    assert_refused(expansion, "Completed graphs cannot be expanded");
+    assert_refused(refused, "withdrawn node `second`");
+    assert_eq!(after_cancel, ExecutionGraphStatus::Completed);
+    assert!(expanded);
+    let reopened_progress = reopened.graphs().progress("graph").await?.ok_or("graph")?;
+    assert_ne!(reopened_progress.status, ExecutionGraphStatus::Completed);
     assert_eq!(
-        reopened
-            .graphs()
-            .progress("graph")
-            .await?
-            .ok_or("graph")?
-            .status,
-        ExecutionGraphStatus::Completed
+        reopened_progress
+            .nodes
+            .iter()
+            .map(|node| (node.node_id.as_str(), node.status))
+            .collect::<Vec<_>>(),
+        [
+            ("first", GraphNodeStatus::Succeeded),
+            ("second", GraphNodeStatus::Withdrawn),
+            ("join", GraphNodeStatus::Withdrawn),
+            ("after-first", GraphNodeStatus::Pending),
+        ]
     );
     reopened.pool().close().await;
 

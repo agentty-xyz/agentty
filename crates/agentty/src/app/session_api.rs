@@ -46,6 +46,7 @@ use crate::domain::session::Session;
 use crate::domain::turn_prompt::{TurnPrompt, TurnPromptAttachment};
 use crate::infra::clipboard_image::persist_message_image;
 use crate::infra::db::{SessionMessageRow, SessionReviewRequestRow, SessionRow};
+use crate::presentation::graph_chat::GraphReplyBinding;
 
 /// Rejection of answers to a session that asks no questions now.
 const NO_QUESTIONS_TO_ANSWER: &str = "Session has no questions to answer";
@@ -1458,9 +1459,11 @@ impl App {
         plan: MessagePlan,
     ) -> Result<(), ApiSessionError> {
         // Like the terminal, a staged draft prompt is never a graph reply.
+        // The message answers only an item the session snapshot exposes.
         // Boxed because accepting a reply can admit nested gateway commands.
         if plan != MessagePlan::StageAndStart
-            && let Some(outcome) = Box::pin(self.submit_graph_reply(session_id, &prompt)).await
+            && let Some(outcome) =
+                Box::pin(self.submit_graph_reply(session_id, &prompt, GraphReplyBinding::Api)).await
         {
             return outcome.into_result();
         }

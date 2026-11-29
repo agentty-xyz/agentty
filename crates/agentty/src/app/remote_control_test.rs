@@ -1295,7 +1295,9 @@ async fn graph_actions_admitted_from_devices_advance_the_remote_revision() {
         .returning(move |_| Ok(progress.clone()));
     repository.expect_load_result().returning(|_| Ok(None));
     repository.expect_cancel().once().returning(|_| Ok(()));
-    app.services.set_graph_repository(Arc::new(repository));
+    app.services.set_graph_repository(Arc::new(
+        crate::app::graph_node_reply::tests::with_graph_defaults(repository),
+    ));
     let snapshot = app
         .api_session_graphs(ag_session::SessionGraphsRequest {
             graph_id: Some("graph".into()),

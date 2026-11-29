@@ -71,6 +71,15 @@ pub struct GraphNodeHistory {
     pub text: String,
 }
 
+/// The session message a graph node's task turn asked its questions in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GraphQuestionMessage {
+    /// When the message was written, in Unix seconds.
+    pub created_at: i64,
+    /// Message identity; a later message has a larger one.
+    pub id: i64,
+}
+
 /// One chat reply to an exact proposal version and its first decision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphProposalReplyRecord {

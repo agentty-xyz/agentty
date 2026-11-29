@@ -11,7 +11,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 
 use super::{
     GraphEvidence, GraphExecutionRecord, GraphNodeHistory, GraphOutputReplyRecord,
-    StoredGraphResult,
+    GraphQuestionMessage, StoredGraphResult,
 };
 use crate::connection::{begin_read, begin_write};
 use crate::{DbError, TimestampSource};
@@ -90,13 +90,19 @@ pub trait GraphRepository: Send + Sync {
         execution: &GraphExecutionRef,
     ) -> Result<Option<crate::TaskAgentTurnMetadata>, DbError>;
 
-    /// Returns the session message id of the chat question recorded with a
-    /// task turn; a later question has a larger id. `None` means the turn
-    /// asked nothing in chat or its question message no longer exists.
-    async fn task_question_message_id(
+    /// Returns the session message of the chat question recorded with a
+    /// task turn: its id, where a later question has a larger one, and when
+    /// it was written. `None` means the turn asked nothing in chat or its
+    /// question message no longer exists.
+    async fn task_question_message(
         &self,
         execution: &GraphExecutionRef,
-    ) -> Result<Option<i64>, DbError>;
+    ) -> Result<Option<GraphQuestionMessage>, DbError>;
+
+    /// Returns the purpose label of each labeled graph of `session_id`, by
+    /// graph identity. Unlabeled graphs, including every graph saved before
+    /// labels existed, are absent.
+    async fn graph_labels(&self, session_id: &str) -> Result<BTreeMap<String, String>, DbError>;
     /// Saves a complete validated snapshot atomically. Creation requires
     /// revision one and no expected revision; updates require the current
     /// revision and its immediate successor. Identical historical redelivery
@@ -113,9 +119,10 @@ pub trait GraphRepository: Send + Sync {
     /// inputs stay valid, and work addressed to earlier revisions continues
     /// under the new one. Appended nodes spend from the existing budgets and
     /// never add credit. Returns `false` for an identical redelivery; rejects
-    /// a stale revision, canceled or completed graphs, appended nodes that
-    /// depend on a withdrawn node, invalid expanded graphs, and an identity
-    /// reused for a different expansion.
+    /// a stale revision, canceled graphs, appended nodes that depend on a
+    /// withdrawn node, invalid expanded graphs, and an identity reused for a
+    /// different expansion. A completed graph takes the nodes and leaves
+    /// completion until they settle; nothing that ran changes.
     async fn expand_graph(
         &self,
         request: &ag_session::ExpandExecutionGraphRequest,
@@ -442,23 +449,37 @@ impl GraphRepository for SqliteGraphRepository {
         }))
     }
 
-    async fn task_question_message_id(
+    async fn task_question_message(
         &self,
         execution: &GraphExecutionRef,
-    ) -> Result<Option<i64>, DbError> {
+    ) -> Result<Option<GraphQuestionMessage>, DbError> {
         let mut connection = self.pool.acquire().await?;
         let Some((id, _)) = Self::execution(&mut connection, execution).await? else {
             return Ok(None);
         };
-        let message_id: Option<Option<i64>> = sqlx::query_scalar(
-            "SELECT session_message_id FROM execution_graph_task_turn WHERE \
-             execution_graph_execution_id = ?",
+        let message = sqlx::query_as!(
+            GraphQuestionMessage,
+            "SELECT m.id AS \"id!\", m.created_at AS \"created_at!\" FROM \
+             execution_graph_task_turn t JOIN session_message m ON m.id = t.session_message_id \
+             WHERE t.execution_graph_execution_id = ?",
+            id
         )
-        .bind(id)
         .fetch_optional(&mut *connection)
         .await?;
 
-        Ok(message_id.flatten())
+        Ok(message)
+    }
+
+    async fn graph_labels(&self, session_id: &str) -> Result<BTreeMap<String, String>, DbError> {
+        let rows = sqlx::query!(
+            "SELECT id, label AS \"label!\" FROM execution_graph WHERE session_id = ? AND label \
+             IS NOT NULL",
+            session_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows.into_iter().map(|row| (row.id, row.label)).collect())
     }
 
     async fn save_graph(
@@ -744,6 +765,31 @@ impl SqliteGraphRepository {
         Self::insert_snapshot(transaction, graph, now).await?;
 
         Ok(true)
+    }
+
+    /// Stores `label` beside graph `graph_id`, or clears it for `None`. The
+    /// label must already be in the form [`ExecutionGraph::clean_label`]
+    /// produces, so stored labels stay bounded and free of hidden
+    /// characters.
+    pub(super) async fn label_in(
+        connection: &mut SqliteConnection,
+        graph_id: &str,
+        label: Option<&str>,
+    ) -> Result<(), DbError> {
+        if label.is_some_and(|label| ExecutionGraph::clean_label(label).as_deref() != Some(label)) {
+            return Err(Self::invalid(
+                "Graph labels must be short and free of hidden characters",
+            ));
+        }
+        sqlx::query!(
+            "UPDATE execution_graph SET label = ? WHERE id = ?",
+            label,
+            graph_id
+        )
+        .execute(connection)
+        .await?;
+
+        Ok(())
     }
 
     /// Stores the immutable snapshot of one new revision.

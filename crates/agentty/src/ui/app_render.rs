@@ -72,6 +72,7 @@ pub(crate) fn render_app(
             sessions: snapshot.sessions,
             table_state: session_table_state,
             graph_chat: snapshot.graph_chat,
+            graph_reply: snapshot.graph_reply,
             working_dir: snapshot.working_dir,
         },
     );

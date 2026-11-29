@@ -25,7 +25,7 @@ use crate::domain::session::Session;
 use crate::presentation::execution_graph::{
     FOCUSED_REVIEW_NOTE, GraphActionTarget, PROPOSAL_REPLY_HINT, QUESTION_REPLY_HINT,
     UNAVAILABLE_STATUS_LABEL, blocked_reason_labels, is_focused_review_graph, node_reasoning_level,
-    outputs_awaiting_acceptance,
+    outputs_awaiting_acceptance, outputs_take_replies,
 };
 use crate::presentation::graph_chat::{
     NodeStatus, edge_label, gate_label, graph_status_label, graph_summary, is_dependency_satisfied,
@@ -36,21 +36,16 @@ use crate::presentation::graph_chat::{
 const FOREIGN_GRAPH: &str = "Graph does not belong to this session";
 
 impl App {
-    /// Summarizes the latest graph proposal of `session_id` and, once it is
-    /// approved, its graph's live progress, as the terminal's sidebar does.
+    /// Summarizes the proposal [`Self::summarized_proposal`] selects and,
+    /// once it is approved, its graph's live progress, as the terminal's
+    /// sidebar does.
     ///
     /// The summary only accompanies a session snapshot, so a failed read
     /// never fails the snapshot: an unreadable proposal leaves no summary,
     /// and unreadable progress leaves the proposal's summary with its status
     /// unavailable, as the sidebar keeps the chat and says so.
     pub(super) async fn api_graph_summary(&self, session_id: &str) -> Option<SessionGraphSummary> {
-        let proposal = match self
-            .services
-            .db()
-            .graph_proposals()
-            .latest(session_id)
-            .await
-        {
+        let proposal = match self.summarized_proposal(session_id).await {
             Ok(proposal) => proposal?,
             Err(error) => {
                 tracing::warn!(session_id, %error, "Graph proposal summary unavailable");
@@ -64,16 +59,84 @@ impl App {
         };
 
         Some(match progress {
-            Ok(progress) => graph_summary(&proposal, progress.as_ref()),
+            Ok(progress) => {
+                let outputs_reachable = match (&proposal.version.approval, &progress) {
+                    (Some(approval), Some(progress)) => {
+                        self.graph_outputs_take_replies(session_id, &approval.graph_id, progress)
+                            .await
+                    }
+                    _ => true,
+                };
+
+                graph_summary(&proposal, progress.as_ref(), outputs_reachable)
+            }
             Err(error) => {
                 tracing::warn!(session_id, %error, "Graph progress summary unavailable");
 
                 SessionGraphSummary {
                     label: UNAVAILABLE_STATUS_LABEL.to_string(),
-                    ..graph_summary(&proposal, None)
+                    ..graph_summary(&proposal, None, true)
                 }
             }
         })
+    }
+
+    /// Whether a chat reply can reach the outputs of `graph_id` awaiting
+    /// acceptance in `progress`, as `outputs_take_replies` decides among the
+    /// session's graphs. An unreadable graph list leaves them reachable, as
+    /// before several graphs existed.
+    async fn graph_outputs_take_replies(
+        &self,
+        session_id: &str,
+        graph_id: &str,
+        progress: &ag_session::ExecutionGraphProgress,
+    ) -> bool {
+        let graphs = match self.services.db().graphs().list_graphs(session_id).await {
+            Ok(graphs) => graphs,
+            Err(error) => {
+                tracing::warn!(session_id, %error, "Graph list unavailable for the summary");
+
+                return true;
+            }
+        };
+
+        graphs
+            .iter()
+            .position(|graph| graph.id == graph_id)
+            .is_none_or(|position| outputs_take_replies(&graphs, position, progress))
+    }
+
+    /// The proposal the session snapshot's graph summary shows, and whose
+    /// graph a session API reply may answer outputs of: the latest one while
+    /// it is pending or approved, and otherwise, once it was canceled, the
+    /// newest approved one, so a canceled later proposal never hides the
+    /// graph that still waits.
+    ///
+    /// # Errors
+    /// Returns a displayable error when a proposal read fails.
+    pub(crate) async fn summarized_proposal(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<GraphProposalState>, String> {
+        let proposals = self.services.db().graph_proposals();
+        let latest = proposals
+            .latest(session_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        if latest
+            .as_ref()
+            .is_none_or(|state| !state.version.is_cancelled || state.version.approval.is_some())
+        {
+            return Ok(latest);
+        }
+
+        Ok(proposals
+            .list(session_id)
+            .await
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .rev()
+            .find(|state| state.version.approval.is_some()))
     }
 
     /// Reads a session's graphs through the terminal inspector's snapshot
@@ -121,6 +184,7 @@ impl App {
                 .map(|graph| SessionGraphEntry {
                     id: graph.id.clone(),
                     is_focused_review: is_focused_review_graph(graph),
+                    label: snapshot.labels.get(&graph.id).cloned(),
                     revision: graph.revision,
                 })
                 .collect(),
@@ -345,6 +409,7 @@ fn api_graph(
         exhausted_budget,
         id: graph.id.clone(),
         is_focused_review,
+        label: snapshot.labels.get(&graph.id).cloned(),
         node_id: progress
             .and_then(|progress| progress.nodes.get(snapshot.selected_node))
             .map(|node| node.node_id.clone()),

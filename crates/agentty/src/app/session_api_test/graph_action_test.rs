@@ -14,6 +14,7 @@ use ag_store::MockGraphRepository;
 
 use super::{gated_graph, graph_repository, request_graphs, serve_proposal};
 use crate::app::App;
+use crate::app::graph_node_reply::tests::with_graph_defaults;
 use crate::presentation::app_mode::ConfirmationViewMode;
 use crate::presentation::execution_graph::GraphView;
 use crate::test_support::new_test_app;
@@ -58,7 +59,8 @@ fn serve(
     serve_proposal(app, None);
     let mut repository = graph_repository(vec![graph], move |_| Some(progress.clone()));
     expect(&mut repository);
-    app.services.set_graph_repository(Arc::new(repository));
+    app.services
+        .set_graph_repository(Arc::new(with_graph_defaults(repository)));
 }
 
 /// [`gated_graph`] changed as `variant` names: `first` failed, `second`

@@ -13,6 +13,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::unavailable;
 use crate::app::App;
+use crate::app::graph_node_reply::tests::with_graph_defaults;
 use crate::domain::input::InputState;
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::execution_graph::tests::graph_view;
@@ -75,7 +76,8 @@ async fn exercise_rejected_draft(fault: &'static str) {
                 Ok(true)
             }
         });
-    app.services.set_graph_repository(Arc::new(repository));
+    app.services
+        .set_graph_repository(Arc::new(with_graph_defaults(repository)));
     app.mode = AppMode::ExecutionGraph(Box::new(view));
 
     // Act / Assert: rejection retains the exact editor and original snapshot.
@@ -171,7 +173,8 @@ async fn failed_refresh_and_superseded_targets_leave_drafts_bound_and_blocked() 
                 .return_once(move |_| Ok(Some(current)));
             repository.expect_load_result().return_once(|_| Ok(None));
         }
-        app.services.set_graph_repository(Arc::new(repository));
+        app.services
+            .set_graph_repository(Arc::new(with_graph_defaults(repository)));
         app.mode = AppMode::ExecutionGraph(Box::new(view));
 
         // Act

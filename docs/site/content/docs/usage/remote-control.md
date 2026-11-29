@@ -143,13 +143,17 @@ together, and goes with your text to the agent as a terminal paste does. A `/gra
 request takes no images. A draft session starts with a `Draft session` preview of the
 messages staged for it; your next message starts the session with them. While the agent
 asks questions, the box gives way to the questions: pick an option or type an answer,
-then press `Send answers` once each has one. When the session's graph proposal or one of
-its graph nodes asks instead, as the terminal's question panel shows, the page shows
-those questions the same way and sends the answers to the graph work that asked; where
-the session takes chat, `Reply in chat` closes them until you open the session again or
-other graph work asks, and a chat message answers them too. A session that is merging or
-finished shows why you cannot chat. Unsent text stays in the box for each session until
-Agentty accepts it, even after a reload of the tab.
+then press `Send answers` once each has one. When the session's pending graph proposal
+or one of its graph nodes asks instead, the page shows those questions the same way: the
+proposal's first, otherwise the node that asked last, whatever the terminal moved its
+own reply to. It sends the answers to the graph work that asked; where the session takes
+chat, `Reply in chat` closes them until you open the session again or other graph work
+asks, and a chat message answers them too. A chat message answers only graph work the
+page shows, an output awaiting approval in the summarized graph included; when only
+other graph work waits, it is refused and names what to answer in the terminal, or whose
+output to accept from the graph view. A session that is merging or finished shows why
+you cannot chat. Unsent text stays in the box for each session until Agentty accepts it,
+even after a reload of the tab.
 
 Once a session is in review, its latest
 [focused review](@/docs/usage/workflow.md#focused-review) follows the transcript under a
@@ -193,14 +197,16 @@ also offers `/graph`, except while the session runs a turn or a sync, as in the
 terminal. It turns the box into a `Graph` request: describe the task and send it, and
 Agentty starts generating a
 [graph proposal](@/docs/usage/workflow.md#generated-graph-proposals), which the graph
-summary then shows. As in the terminal, a request for a session whose graph can still
-run [adds work to that graph](@/docs/usage/workflow.md#adding-work-to-a-running-graph).
-`Esc` or the `×` beside `Graph` returns to chat and keeps your text; a refused request
-says why and keeps both. An unsent task stays a `Graph` request when you switch sessions
-or the tab reloads. While the session or this Agentty cannot take a graph request, the
-marker says so and the box sends nothing until you return to chat. Nothing runs until
-you approve the proposal by replying in chat. Home's first message for a new session
-cannot start with `/graph`; open the session first.
+summary then shows. As in the terminal, generation starts a new graph or
+[adds work to one of the session's graphs](@/docs/usage/workflow.md#several-graphs-in-a-session);
+the graph summary shows the latest proposal and the graph it launched or extended, or,
+once that proposal was canceled, the newest approved proposal and its graph. `Esc` or
+the `×` beside `Graph` returns to chat and keeps your text; a refused request says why
+and keeps both. An unsent task stays a `Graph` request when you switch sessions or the
+tab reloads. While the session or this Agentty cannot take a graph request, the marker
+says so and the box sends nothing until you return to chat. Nothing runs until you
+approve the proposal by replying in chat. Home's first message for a new session cannot
+start with `/graph`; open the session first.
 
 When this Agentty lets devices list a session's files, typing `@` at the start of a word
 lists the files and directories in the session's worktree, best match first, as in the

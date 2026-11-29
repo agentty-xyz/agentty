@@ -23,7 +23,7 @@ use unicode_width::UnicodeWidthStr;
 use super::{areas, graph_status, render, status_glyph, status_label_width, summary};
 use crate::domain::agent::ReasoningLevel;
 use crate::presentation::app_mode::AppMode;
-use crate::presentation::graph_chat::{GraphChatSnapshot, NodeStatus};
+use crate::presentation::graph_chat::{GraphChatGraph, GraphChatSnapshot, NodeStatus};
 use crate::ui::style::palette;
 
 #[test]
@@ -50,6 +50,7 @@ fn sidebar_shows_proposal_lifecycle_and_stale_status() {
     // Arrange
     let mut snapshot = GraphChatSnapshot {
         error: None,
+        graphs: Vec::new(),
         progress: None,
         proposal: test_support::graph_proposal_state("proposal", "session"),
     };
@@ -1137,7 +1138,245 @@ fn graph_snapshot(node_count: usize) -> GraphChatSnapshot {
 
     GraphChatSnapshot {
         error: None,
+        graphs: Vec::new(),
         progress: Some(progress),
         proposal,
     }
+}
+
+/// Two launched graphs, a completed `research` graph and an unlabeled graph
+/// whose `inspect` output waits for acceptance, with a pending proposal for
+/// a third graph.
+fn listed_snapshot() -> GraphChatSnapshot {
+    let awaiting = awaiting_snapshot();
+    let nodes = crate::presentation::graph_chat::launched_graph_nodes(&awaiting.proposal).to_vec();
+    let graph = ag_session::ExecutionGraph {
+        id: "graph".into(),
+        nodes,
+        revision: NonZeroU64::MIN,
+        session_id: "session".into(),
+    };
+    let progress = awaiting.progress.expect("progress");
+    let mut completed = progress.clone();
+    completed.status = ExecutionGraphStatus::Completed;
+
+    GraphChatSnapshot {
+        error: Some("offline".into()),
+        graphs: vec![
+            GraphChatGraph {
+                graph: ag_session::ExecutionGraph {
+                    id: "research".into(),
+                    ..graph.clone()
+                },
+                label: Some("research".into()),
+                name: "research".into(),
+                outputs_reachable: true,
+                progress: Some(completed),
+            },
+            GraphChatGraph {
+                graph,
+                label: None,
+                name: "graph 2".into(),
+                outputs_reachable: true,
+                progress: Some(progress),
+            },
+            GraphChatGraph {
+                graph: ag_session::ExecutionGraph {
+                    id: "unread".into(),
+                    nodes: Vec::new(),
+                    revision: NonZeroU64::MIN,
+                    session_id: "session".into(),
+                },
+                label: Some("unread".into()),
+                name: "unread".into(),
+                outputs_reachable: true,
+                progress: None,
+            },
+        ],
+        progress: None,
+        proposal: test_support::graph_proposal_state("proposal", "session"),
+    }
+}
+
+#[test]
+fn several_graphs_list_with_labels_states_and_waiting_counts() {
+    // Arrange
+    let snapshot = listed_snapshot();
+
+    // Act
+    let rows = render_rows(Some(&snapshot), 60, 60);
+    let inner = inner_rows(Some(&snapshot), 60, 60);
+
+    // Assert
+    assert!(rows[0].contains("Execution graphs"), "{rows:?}");
+    assert!(rows[0].contains("3 graphs"), "{rows:?}");
+    assert_eq!(inner[0], "Status unavailable (last snapshot): offline");
+    assert_eq!(inner[1], spread("✓ research", "Completed", 58));
+    assert!(
+        inner.contains(&spread("● graph 2", "Blocked", 58)),
+        "{inner:?}"
+    );
+    assert!(
+        inner.iter().any(|row| row == "  1 waiting for your reply"),
+        "{inner:?}"
+    );
+    assert!(
+        inner.contains(&spread("· unread", "Unavailable", 58)),
+        "{inner:?}"
+    );
+    // The completed graph stays one row; the waiting graph lists its nodes.
+    assert_eq!(
+        inner.iter().filter(|row| row.contains("followup")).count(),
+        1,
+        "{inner:?}"
+    );
+    assert!(inner.iter().any(|row| row == "Proposal v1"), "{inner:?}");
+    assert!(
+        inner.iter().any(|row| row.contains("Generating preview")),
+        "{inner:?}"
+    );
+    assert!(inner.last().is_some_and(|row| row.contains("w: details")));
+}
+
+#[test]
+fn listed_outputs_no_reply_reaches_say_they_need_a_resume() {
+    // Arrange: graph 2 is an older paused graph, so its output waits for a
+    // resume before a reply can reach it.
+    let mut snapshot = listed_snapshot();
+    snapshot.graphs[1].outputs_reachable = false;
+
+    // Act
+    let inner = inner_rows(Some(&snapshot), 60, 60);
+
+    // Assert
+    assert!(
+        !inner
+            .iter()
+            .any(|row| row.contains("waiting for your reply")),
+        "{inner:?}"
+    );
+    assert!(
+        inner
+            .iter()
+            .any(|row| row == "  1 awaiting approval; resume the graph to reply"),
+        "{inner:?}"
+    );
+}
+
+#[test]
+fn listed_graphs_shrink_to_one_row_per_node_and_point_to_the_inspector() {
+    // Arrange
+    let mut snapshot = listed_snapshot();
+    snapshot.error = None;
+    let mut ready = snapshot.proposal.clone();
+    let graph = snapshot.graphs[1].graph.clone();
+    ready.version.outcome = GraphProposalVersionOutcome::Generated {
+        launch: Some(Box::new(StartExecutionGraphRequest {
+            graph,
+            provider_call_limits: BTreeMap::new(),
+        })),
+        response: GraphProposalResponse {
+            outcome: GraphProposalOutcome::Proposal {
+                proposal: test_support::graph_proposal(),
+            },
+        },
+    };
+    snapshot.proposal = ready;
+
+    // Act
+    let compact = inner_rows(Some(&snapshot), 40, 20);
+    let cramped = inner_rows(Some(&snapshot), 40, 9);
+
+    // Assert
+    assert!(
+        compact.iter().any(|row| row.starts_with("● inspect")),
+        "{compact:?}"
+    );
+    assert!(
+        !compact.iter().any(|row| row.contains("claude")),
+        "{compact:?}"
+    );
+    assert!(
+        compact
+            .iter()
+            .any(|row| row.contains("Proposal v1 · 4 nodes")),
+        "{compact:?}"
+    );
+    assert!(
+        compact.iter().any(|row| row.contains("Awaiting your")),
+        "{compact:?}"
+    );
+    assert!(
+        cramped.iter().any(|row| row == "More in the inspector"),
+        "{cramped:?}"
+    );
+}
+
+#[test]
+fn listed_graphs_show_a_proposal_only_while_it_is_pending_in_its_phase_color() {
+    // Arrange
+    let mut snapshot = listed_snapshot();
+    snapshot.error = None;
+    let mut approved = snapshot.clone();
+    approved.proposal.version.approval = Some(GraphProposalApproval {
+        graph_id: "research".into(),
+        limits: approved.proposal.limits.clone(),
+        version: 1,
+    });
+    let mut asking = snapshot.clone();
+    asking.proposal.version.outcome = GraphProposalVersionOutcome::Generated {
+        launch: None,
+        response: GraphProposalResponse {
+            outcome: GraphProposalOutcome::Clarification {
+                questions: vec![QuestionItem::new("Which graph?")],
+            },
+        },
+    };
+    let mut failed = snapshot;
+    failed.proposal.version.outcome = GraphProposalVersionOutcome::Failed("invalid".into());
+
+    // Act
+    let approved_rows = inner_rows(Some(&approved), 60, 60);
+    let asking_buffer = render_buffer(Some(&asking), 60, 60);
+    let failed_buffer = render_buffer(Some(&failed), 60, 60);
+
+    // Assert
+    assert!(
+        !approved_rows.iter().any(|row| row.starts_with("Proposal")),
+        "{approved_rows:?}"
+    );
+    for (buffer, color) in [
+        (&asking_buffer, palette::question()),
+        (&failed_buffer, palette::danger()),
+    ] {
+        // Inner row `i` is buffer row `i + 1`; the standing follows the
+        // proposal title.
+        let title = buffer_inner_rows(buffer)
+            .iter()
+            .position(|row| row.starts_with("Proposal v1"))
+            .expect("proposal rows");
+        let standing = u16::try_from(title + 2).expect("row");
+        assert_eq!(buffer[(1, standing)].fg, color);
+    }
+}
+
+#[test]
+fn a_single_graph_names_its_label_in_the_panel_title() {
+    // Arrange
+    let mut snapshot = listed_snapshot();
+    snapshot.graphs.truncate(1);
+    snapshot.proposal.version.approval = Some(GraphProposalApproval {
+        graph_id: "research".into(),
+        limits: snapshot.proposal.limits.clone(),
+        version: 1,
+    });
+
+    // Act
+    let rows = render_rows(Some(&snapshot), 60, 30);
+
+    // Assert
+    assert!(
+        rows[0].contains("Execution graph · research · v1"),
+        "{rows:?}"
+    );
 }

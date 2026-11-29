@@ -26,7 +26,9 @@ use crate::domain::transient_message::{
 use crate::domain::turn_timeline::TurnTimeline;
 use crate::presentation::app_mode::{AppMode, ChatFocus};
 use crate::presentation::frame_time::FrameTime;
-use crate::presentation::graph_chat::GraphChatSnapshot;
+use crate::presentation::graph_chat::{
+    GraphChatSnapshot, GraphReplyItem, GraphReplyTarget, GraphReplyTitle,
+};
 use crate::presentation::prompt::{
     PendingImagePaste, PromptAtMentionState, PromptAttachmentState, PromptGraphState,
     PromptHistoryState, PromptSlashState,
@@ -1453,6 +1455,7 @@ fn graph_chat_renders_beside_the_armed_and_regular_composer() {
     let session = session_fixture();
     let snapshot = GraphChatSnapshot {
         error: None,
+        graphs: Vec::new(),
         progress: None,
         proposal: model_fixture::graph_proposal_state("proposal", &session.id),
     };
@@ -1691,4 +1694,48 @@ fn rendered_prompt_mode_greeting_animated(
         .expect("failed to draw prompt mode");
 
     greeting_animated.get()
+}
+
+#[test]
+fn composer_title_names_the_graph_item_the_next_reply_answers() {
+    // Arrange
+    let session = session_fixture();
+    let item = GraphReplyItem {
+        target: GraphReplyTarget::Proposal {
+            proposal_id: "proposal".into(),
+        },
+        title: "research › inspect".into(),
+    };
+    let reply = GraphReplyTitle {
+        count: 2,
+        item: &item,
+        position: 0,
+    };
+    let view = AppMode::View {
+        session_id: session.id.clone(),
+        scroll_offset: None,
+    };
+    let mut armed = prompt_mode("");
+    if let AppMode::Prompt { slash_state, .. } = &mut armed {
+        slash_state.graph = PromptGraphState::Armed;
+    }
+    let reply_title = format!(
+        "Reply to research › inspect (1/2) · {}",
+        session_composer_title(&session)
+    );
+
+    for (mode, names_reply) in [(view, true), (prompt_mode(""), true), (armed, false)] {
+        let mut page = test_session_chat_page(&session, &mode).graph_reply(Some(reply));
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 30))
+            .expect("test terminal");
+
+        // Act
+        terminal
+            .draw(|frame| page.render(frame, frame.area()))
+            .expect("render composer");
+        let text = buffer_text(terminal.backend().buffer());
+
+        // Assert
+        assert_eq!(text.contains(&reply_title), names_reply, "{text}");
+    }
 }

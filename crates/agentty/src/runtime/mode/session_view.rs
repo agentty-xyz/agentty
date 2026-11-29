@@ -461,6 +461,10 @@ async fn handle_primary_view_key(
         KeyCode::Char(']') if app.has_multiple_follow_up_tasks(&view_context.session_id) => {
             app.select_next_follow_up_task(&view_context.session_id);
         }
+        // With several graph items waiting, the next reply answers the next.
+        KeyCode::Char('n')
+            if is_insertable_char_key(key)
+                && app.graph_chat.choose_next_reply(&view_context.session_id) => {}
         KeyCode::Enter if view_session_snapshot.can_open_prompt_composer() => {
             switch_view_to_prompt(
                 app,

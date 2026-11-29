@@ -2,6 +2,7 @@
 //! result-schema display, action authority, draft reconciliation, and node
 //! withdrawal wording.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use ag_protocol::{ProtocolRequestProfile, QuestionItem, TurnPrompt};
@@ -15,10 +16,12 @@ use ag_session::{
 
 use super::{
     GraphEditKind, GraphEditor, GraphView, GraphViewOutput, WithdrawalPreview,
-    blocked_reason_label, outputs_awaiting_acceptance, takes_revision_guidance, withdrawal_notice,
+    blocked_reason_label, outputs_awaiting_acceptance, outputs_needing_resume,
+    outputs_take_replies, takes_revision_guidance, waiting_replies, withdrawal_notice,
 };
 use crate::domain::input::InputState;
 use crate::presentation::app_mode::ConfirmationViewMode;
+use crate::presentation::graph_names::GraphNames;
 
 #[test]
 fn resource_waits_name_their_counts_for_the_user() {
@@ -879,14 +882,14 @@ fn withdrawals_ask_first_when_they_take_more_or_complete_the_graph() {
     assert_eq!(
         parent_preview.prompt(),
         "Withdraw second; its children third. Nothing else is left to run, so the graph then \
-         completes and can no longer gain nodes. Enter withdraws for good; Esc keeps them."
+         completes. Enter withdraws for good; Esc keeps them."
     );
     assert!(!lone_preview.needs_confirmation());
     assert!(last_preview.needs_confirmation() && last_preview.others.is_empty());
     assert_eq!(
         last_preview.prompt(),
-        "Withdraw second. Nothing else is left to run, so the graph then completes and can no \
-         longer gain nodes. Enter withdraws for good; Esc keeps them."
+        "Withdraw second. Nothing else is left to run, so the graph then completes. Enter \
+         withdraws for good; Esc keeps them."
     );
     // Taking more while other work stays pending asks without the warning.
     let taking_more = WithdrawalPreview {
@@ -936,4 +939,72 @@ fn withdrawal_drafts_reconcile_only_while_the_same_node_can_go() {
     // Act / Assert
     assert!(original.can_reconcile_editor(&original.clone()));
     assert!(!original.can_reconcile_editor(&started));
+}
+
+#[test]
+fn waiting_replies_count_awaited_outputs_and_chat_questions_of_live_graphs() {
+    // Arrange
+    let mut view = acceptance_gated_view();
+    let graph = view.graphs[0].clone();
+    let awaiting_output = view.progress.clone().expect("progress");
+    let mut questions = awaiting_output.clone();
+    questions.nodes[1].status = GraphNodeStatus::AwaitingAnswers;
+    let mut fresh = graph.clone();
+    fresh.nodes[1].execution.context = GraphContext::Fresh;
+    let mut cancelled = awaiting_output.clone();
+    cancelled.status = ExecutionGraphStatus::Cancelled;
+    view.names = GraphNames::new(
+        &view.graphs,
+        &BTreeSet::from(["graph".to_string()]),
+        &BTreeMap::from([("graph".into(), "research".into())]),
+    );
+
+    // Act / Assert
+    assert_eq!(waiting_replies(&graph, &awaiting_output, true), 1);
+    assert_eq!(waiting_replies(&graph, &awaiting_output, false), 0);
+    assert_eq!(waiting_replies(&graph, &questions, true), 2);
+    assert_eq!(waiting_replies(&fresh, &questions, true), 1);
+    assert_eq!(waiting_replies(&graph, &cancelled, true), 0);
+    assert_eq!(outputs_needing_resume(&awaiting_output, false), 1);
+    assert_eq!(outputs_needing_resume(&awaiting_output, true), 0);
+    assert_eq!(outputs_needing_resume(&cancelled, false), 0);
+    assert_eq!(view.name().as_deref(), Some("research"));
+    assert_eq!(view.waiting_count(), 1);
+    assert_eq!(view.outputs_needing_resume(), 0);
+    view.is_proposal_selected = true;
+    view.proposal = Some(ag_session::test_support::graph_proposal_state(
+        "preview", "sess",
+    ));
+    assert_eq!(view.name(), None);
+    assert_eq!(view.waiting_count(), 0);
+    assert_eq!(view.outputs_needing_resume(), 0);
+}
+
+#[test]
+fn outputs_of_an_older_paused_graph_need_a_resume_before_a_reply_reaches_them() {
+    // Arrange: the selected graph waits for acceptance of an output and is
+    // paused, while a newer working graph and a newer focused review exist.
+    let mut view = acceptance_gated_view();
+    view.progress.as_mut().expect("progress").status = ExecutionGraphStatus::Paused;
+    let mut newer = view.graphs[0].clone();
+    newer.id = "newer".into();
+    let mut review = view.graphs[0].clone();
+    review.id = "review".into();
+    review.nodes[0].execution.response_profile = ProtocolRequestProfile::FocusedReview;
+    review.nodes[0].execution.workspace_access = GraphWorkspaceAccess::BackgroundRead;
+    let progress = view.progress.clone().expect("progress");
+    let mut running = progress.clone();
+    running.status = ExecutionGraphStatus::Running;
+
+    // Act / Assert: the newest working graph's output still takes replies,
+    // and a focused review is never a working graph.
+    view.graphs.push(review.clone());
+    assert!(outputs_take_replies(&view.graphs, 0, &progress));
+    assert_eq!(view.waiting_count(), 1);
+    view.graphs.insert(1, newer);
+    assert!(!outputs_take_replies(&view.graphs, 0, &progress));
+    assert!(outputs_take_replies(&view.graphs, 0, &running));
+    assert!(outputs_take_replies(&[], 0, &progress));
+    assert_eq!(view.waiting_count(), 0);
+    assert_eq!(view.outputs_needing_resume(), 1);
 }

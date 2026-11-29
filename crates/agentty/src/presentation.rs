@@ -12,6 +12,8 @@ pub mod execution_graph;
 pub(crate) mod frame_time;
 /// Latest proposal and execution snapshot for the graph chat sidebar.
 pub(crate) mod graph_chat;
+/// One name and ordinal per graph wherever a session's graphs are shown.
+pub(crate) mod graph_names;
 /// Context-sensitive help actions and keybinding projections.
 pub mod help_action;
 /// Platform sign-in and account projection.

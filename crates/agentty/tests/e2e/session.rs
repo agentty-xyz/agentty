@@ -19,6 +19,7 @@ mod review_comment;
 mod review_request;
 mod sandbox_escape;
 mod setting;
+mod several_graphs;
 mod sync;
 mod telemetry;
 mod trajectory;

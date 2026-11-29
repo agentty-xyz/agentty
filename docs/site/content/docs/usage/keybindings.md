@@ -125,6 +125,7 @@ The full set in **Review**, subject to session and forge availability:
 | `d`                 | Show diff in any state, including live edits        |
 | `w`                 | Inspect saved execution graphs                      |
 | `N`                 | Show the session's shared notes                     |
+| `n`                 | Reply to the next waiting graph item instead        |
 | `u`                 | Show token usage and estimated cost                 |
 | `f`                 | Show, generate, or regenerate focused review        |
 | `F`                 | Fork session with copied transcript history         |
@@ -154,6 +155,10 @@ State-specific differences:
   starts separate work; after a restart that interrupted the check, `s` asks again. See
   [Sync](@/docs/usage/platform.md#usage-platform-sync).
 - **Question**: Answer through the question panel; `r` is hidden.
+- **Several graph items waiting for a reply**: `n` moves the reply the composer title
+  names to the next waiting item, wrapping around; see
+  [Several Graphs](@/docs/usage/workflow.md#several-graphs-in-a-session). After a Sync
+  conflict, `n` starts separate work instead.
 - **Linked review request**: `c` opens comments. `m` merges the pull request instead of
   adding the session to the local merge queue, only while it shows `[ready]` or
   `[ready (bypass)]`; see

@@ -94,6 +94,7 @@ fn render_session_with_usage(session: Session, usage: UsageSources<'_>) -> Strin
                     usage,
                     frame_time: FrameTime::new(0, 0, 0),
                     graph_chat: None,
+                    graph_reply: None,
                 },
             );
         })
@@ -413,6 +414,7 @@ fn render_list_backed_mode_with_live_usage(
                     usage: no_usage(),
                     frame_time: FrameTime::new(90, 90_000, -28_800),
                     graph_chat: None,
+                    graph_reply: None,
                 },
             );
             render_mode_overlay(
@@ -434,6 +436,7 @@ fn render_list_backed_mode_with_live_usage(
                     usage: no_usage(),
                     frame_time: FrameTime::new(90, 90_000, -28_800),
                     graph_chat: None,
+                    graph_reply: None,
                 },
             );
             handled = true;
@@ -901,6 +904,7 @@ fn render_help_mode_restores_markdown_diff_preview_background() {
                 usage: no_usage(),
                 frame_time: FrameTime::new(0, 0, 0),
                 graph_chat: None,
+                graph_reply: None,
             };
             render_surface(
                 frame,
@@ -1236,6 +1240,7 @@ fn render_session_surface_renders_view_session_content() {
     let session_id = "session-1234";
     let graph_chat = GraphChatSnapshot {
         error: None,
+        graphs: Vec::new(),
         progress: None,
         proposal: ag_session::test_support::graph_proposal_state("proposal", session_id),
     };
@@ -1282,6 +1287,7 @@ fn render_session_surface_renders_view_session_content() {
                     usage: no_usage(),
                     frame_time: FrameTime::new(0, 0, 0),
                     graph_chat: Some(&graph_chat),
+                    graph_reply: None,
                 },
             );
         })
@@ -1337,6 +1343,7 @@ fn render_session_surface_keeps_background_when_session_is_missing() {
                     usage: no_usage(),
                     frame_time: FrameTime::new(0, 0, 0),
                     graph_chat: None,
+                    graph_reply: None,
                 },
             );
         })
@@ -1397,6 +1404,7 @@ fn render_diff_surface_renders_page_for_matching_session() {
                     usage: no_usage(),
                     frame_time: FrameTime::new(0, 0, 0),
                     graph_chat: None,
+                    graph_reply: None,
                 },
             );
         })
@@ -1453,6 +1461,7 @@ fn render_diff_surface_preserves_frame_for_missing_session() {
                     usage: no_usage(),
                     frame_time: FrameTime::new(0, 0, 0),
                     graph_chat: None,
+                    graph_reply: None,
                 },
             );
         })
@@ -1514,6 +1523,7 @@ fn render_diff_surface_renders_linked_comments_for_matching_session() {
                     usage: no_usage(),
                     frame_time: FrameTime::new(0, 0, 0),
                     graph_chat: None,
+                    graph_reply: None,
                 },
             );
         })

@@ -264,13 +264,14 @@ async fn invalid_or_conflicting_expansions_record_nothing() {
 }
 
 #[tokio::test]
-async fn canceled_and_completed_graphs_cannot_be_expanded() {
+async fn completed_graphs_reopen_for_appended_nodes_and_canceled_graphs_refuse() {
     // Arrange
     let mut single = graph();
     single.nodes.truncate(1);
     let completed = database(&single).await;
     let first = dispatched(claim(&completed, NonZeroU64::MIN, "first", "first-run").await);
     finish(&completed, &first, r#"{"answer":"done"}"#).await;
+    let settled = progress(&completed).await;
     let canceled = database(&graph()).await;
     canceled
         .graphs()
@@ -284,25 +285,25 @@ async fn canceled_and_completed_graphs_cannot_be_expanded() {
 
     // Act
     let after_completion = completed.graphs().expand_graph(&request).await;
+    let reopened = progress(&completed).await;
+    let revision = NonZeroU64::new(2).expect("second revision");
+    let third = dispatched(claim(&completed, revision, "third", "third-run").await);
+    finish(&completed, &third, r#"{"answer":"more"}"#).await;
+    let completed_again = progress(&completed).await;
     let after_cancellation = canceled.graphs().expand_graph(&request).await;
 
     // Assert
-    assert_eq!(
-        completed
-            .graphs()
-            .progress("graph")
-            .await
-            .expect("progress")
-            .expect("graph")
-            .status,
-        ExecutionGraphStatus::Completed
-    );
-    assert!(
-        after_completion
-            .expect_err("completed")
-            .to_string()
-            .contains("Completed graphs cannot be expanded")
-    );
+    assert_eq!(settled.status, ExecutionGraphStatus::Completed);
+    assert!(after_completion.expect("completed graphs take more nodes"));
+    assert_eq!(reopened.status, ExecutionGraphStatus::Running);
+    // Nothing that ran changes: the first node keeps its execution and
+    // output, and only the appended node is pending.
+    assert_eq!(reopened.nodes[0], settled.nodes[0]);
+    assert_eq!(reopened.nodes[1].status, GraphNodeStatus::Pending);
+    assert_eq!(reopened.nodes[1].executions, Vec::new());
+    assert_eq!(third.record.graph_revision, revision);
+    assert_eq!(completed_again.status, ExecutionGraphStatus::Completed);
+    assert_eq!(completed_again.nodes[0], settled.nodes[0]);
     assert!(
         after_cancellation
             .expect_err("canceled")
@@ -461,6 +462,16 @@ async fn database(graph: &ExecutionGraph) -> Database {
         .expect("graph");
 
     database
+}
+
+/// Reads the persisted progress of the suite's graph.
+async fn progress(database: &Database) -> ag_session::ExecutionGraphProgress {
+    database
+        .graphs()
+        .progress("graph")
+        .await
+        .expect("progress")
+        .expect("graph")
 }
 
 async fn claim(

@@ -1,6 +1,6 @@
 //! Snapshot-bound state for the generic graph inspector.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ag_protocol::{ProtocolRequestProfile, parse_protocol_response_strict};
 use ag_session::{
@@ -13,6 +13,7 @@ use ag_worker::GraphUtilityRunner;
 
 use super::app_mode::ConfirmationViewMode;
 use super::graph_chat::gate_label;
+use super::graph_names::GraphNames;
 use crate::domain::agent::ReasoningLevel;
 use crate::domain::graph_resource::format_gib;
 use crate::domain::input::InputState;
@@ -27,6 +28,10 @@ pub struct GraphView {
     pub(crate) graphs: Vec<ExecutionGraph>,
     /// Selects the proposal instead of a launched execution graph.
     pub(crate) is_proposal_selected: bool,
+    /// Purpose labels of the labeled graphs, by graph identity.
+    pub(crate) labels: BTreeMap<String, String>,
+    /// How every view names the session's graphs.
+    pub(crate) names: GraphNames,
     /// Most recent action or refresh diagnostic.
     pub(crate) notice: String,
     /// Vertical offset in the editor's wrapped diagnostic.
@@ -60,6 +65,8 @@ impl GraphView {
             editor: None,
             graphs: Vec::new(),
             is_proposal_selected: true,
+            labels: BTreeMap::new(),
+            names: GraphNames::default(),
             notice: String::new(),
             notice_scroll: 0,
             outputs: Vec::new(),
@@ -89,6 +96,38 @@ impl GraphView {
         }
 
         format!(" | Worktrees {}/{TASK_WORKTREE_LIMIT}", self.task_worktrees)
+    }
+
+    /// How every view names the selected graph, as [`GraphNames`] does.
+    pub(crate) fn name(&self) -> Option<String> {
+        self.graph().map(|graph| self.names.name(&graph.id))
+    }
+
+    /// How many items of the selected graph a chat reply can reach now:
+    /// nodes waiting for answers, and outputs a dependent waits to see
+    /// accepted unless [`outputs_take_replies`] says the graph must be
+    /// resumed first.
+    pub(crate) fn waiting_count(&self) -> usize {
+        self.graph()
+            .zip(self.progress.as_ref())
+            .map_or(0, |(graph, progress)| {
+                let reachable = outputs_take_replies(&self.graphs, self.selected_graph, progress);
+
+                waiting_replies(graph, progress, reachable)
+            })
+    }
+
+    /// Outputs of the selected graph awaiting acceptance that no chat reply
+    /// can reach until the graph is resumed.
+    pub(crate) fn outputs_needing_resume(&self) -> usize {
+        self.graph()
+            .zip(self.progress.as_ref())
+            .map_or(0, |(_, progress)| {
+                outputs_needing_resume(
+                    progress,
+                    outputs_take_replies(&self.graphs, self.selected_graph, progress),
+                )
+            })
     }
 
     pub(crate) fn graph(&self) -> Option<&ExecutionGraph> {
@@ -663,10 +702,7 @@ impl WithdrawalPreview {
             withdrawal_summary("Withdraw", &self.node_id, &self.children, &self.others)
         );
         if self.completes {
-            prompt.push_str(
-                " Nothing else is left to run, so the graph then completes and can no longer gain \
-                 nodes.",
-            );
+            prompt.push_str(" Nothing else is left to run, so the graph then completes.");
         }
         prompt.push_str(" Enter withdraws for good; Esc keeps them.");
 
@@ -729,6 +765,69 @@ pub(crate) fn outputs_awaiting_acceptance(
                 .map(move |result| (producer, result))
         })
         .collect()
+}
+
+/// Whether a chat reply can reach the outputs awaiting acceptance of the
+/// graph at `position` among the session's `graphs`, in creation order,
+/// whose progress is `progress`. It can, except in a paused graph other than
+/// the newest working one, which must be resumed first, so a reply never
+/// resumes an older graph the user did not mean. Focused reviews are not
+/// working graphs.
+pub(crate) fn outputs_take_replies(
+    graphs: &[ExecutionGraph],
+    position: usize,
+    progress: &ExecutionGraphProgress,
+) -> bool {
+    progress.status != ExecutionGraphStatus::Paused
+        || graphs
+            .iter()
+            .rposition(|graph| !is_focused_review_graph(graph))
+            .is_none_or(|newest| newest == position)
+}
+
+/// Outputs of `progress` awaiting acceptance that no reply can reach until
+/// the graph is resumed: all of them unless `outputs_reachable`.
+pub(crate) fn outputs_needing_resume(
+    progress: &ExecutionGraphProgress,
+    outputs_reachable: bool,
+) -> usize {
+    if outputs_reachable || progress.status == ExecutionGraphStatus::Cancelled {
+        return 0;
+    }
+
+    outputs_awaiting_acceptance(progress).len()
+}
+
+/// Counts what in `graph` a chat reply can reach now: task-conversation
+/// nodes waiting for answers, and outputs a dependent waits to see accepted
+/// when `outputs_reachable`. A canceled graph waits for nothing.
+pub(crate) fn waiting_replies(
+    graph: &ExecutionGraph,
+    progress: &ExecutionGraphProgress,
+    outputs_reachable: bool,
+) -> usize {
+    if progress.status == ExecutionGraphStatus::Cancelled {
+        return 0;
+    }
+    let outputs = if outputs_reachable {
+        outputs_awaiting_acceptance(progress).len()
+    } else {
+        0
+    };
+    let questions = graph
+        .nodes
+        .iter()
+        .zip(&progress.nodes)
+        .filter(|(node, state)| {
+            state.status == GraphNodeStatus::AwaitingAnswers
+                && matches!(
+                    node.execution.context,
+                    GraphContext::TaskConversation { .. }
+                )
+        })
+        .count();
+
+    outputs + questions
 }
 
 /// Whether reply guidance can still revise a node's output: the node runs in
