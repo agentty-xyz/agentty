@@ -31,17 +31,18 @@ server_report() {
     sccache --show-stats --stats-format=json 2>/dev/null
 }
 
-# Whether the server report in $1 lists this checkout as a base directory.
+# Whether the given server report lists this checkout as a base directory.
 registered() {
-    [[ "$1" == *'"basedirs":['*"\"$root/\""* ]]
+    local report="$1"
+    [[ "$report" == *'"basedirs":['*"\"$root/\""* ]]
 }
 
 # Restarts the server with this checkout added to the base directories in the
-# report in $1 that still exist.
+# given report that still exist.
 restart_server() {
-    local directories="$root" directory listed
+    local report="$1" directories="$root" directory listed
     local list_start='"basedirs":[' quote='"' separator='","'
-    listed=${1##*"$list_start"}
+    listed=${report##*"$list_start"}
     listed=${listed%%]*}
     listed=${listed#"$quote"}
     listed=${listed%"$quote"}
@@ -111,17 +112,17 @@ register() {
     registered "$report"
 }
 
-# Whether this call may restart the server that sent the report in $1. The
+# Whether this call may restart the server that sent the given report. The
 # server has to report its base directories, and the root has to fit in that
 # list. This process has to be able to write the local cache: a sandboxed
 # session cannot, and a server it started would serve every checkout from
 # inside that sandbox. Restarts that did not help are not repeated for five
 # minutes.
 registrable() {
-    local cache location='"cache_location":"Local disk: \"'
-    [[ "$1" == *'"basedirs":['* && "$1" == *"$location"* ]] || return 1
+    local report="$1" cache location='"cache_location":"Local disk: \"'
+    [[ "$report" == *'"basedirs":['* && "$report" == *"$location"* ]] || return 1
     [[ -d "$root" && "$root" == /* && "$root" != *[\"\\:]* ]] || return 1
-    cache=${1#*"$location"}
+    cache=${report#*"$location"}
     [[ -w "${cache%%\\\"*}" ]] || return 1
     ! restart_failed_recently
 }
