@@ -139,6 +139,22 @@ impl SqliteGraphRepository {
         &self,
         request: &ExtendGraphBudgetRequest,
     ) -> Result<bool, DbError> {
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let mut transaction = begin_write(&self.pool, "extend graph budget").await?;
+        let is_recorded = Self::record_budget_extension_in(&mut transaction, request, now).await?;
+        transaction.commit().await?;
+
+        Ok(is_recorded)
+    }
+
+    /// Records one explicit extension and raises the budget's limit inside
+    /// the caller's write transaction, as [`Self::record_budget_extension`]
+    /// does. Returns `false` for an identical redelivery.
+    pub(crate) async fn record_budget_extension_in(
+        connection: &mut SqliteConnection,
+        request: &ExtendGraphBudgetRequest,
+        now: i64,
+    ) -> Result<bool, DbError> {
         if !(1..=ExtendGraphBudgetRequest::MAX_ADDITIONAL_CALLS).contains(&request.additional_calls)
         {
             return Err(Self::invalid(format!(
@@ -149,13 +165,12 @@ impl SqliteGraphRepository {
         // Bounded by `MAX_ADDITIONAL_CALLS`, so it fits.
         let calls = i64::try_from(request.additional_calls).unwrap_or(i64::MAX);
         let graph_id = &request.graph.graph_id;
-        let mut transaction = begin_write(&self.pool, "extend graph budget").await?;
         let recorded: Option<(String, String, i64)> = sqlx::query_as(
             "SELECT execution_graph_id, budget_id, additional_provider_call_count FROM \
              execution_graph_budget_extension WHERE id = ?",
         )
         .bind(&request.action_id)
-        .fetch_optional(&mut *transaction)
+        .fetch_optional(&mut *connection)
         .await?;
         if let Some(recorded) = recorded {
             if recorded != (graph_id.clone(), request.budget_id.clone(), calls) {
@@ -166,8 +181,8 @@ impl SqliteGraphRepository {
 
             return Ok(false);
         }
-        Self::current(&mut transaction, graph_id, request.graph.revision).await?;
-        if Self::cancelled(&mut transaction, graph_id).await? {
+        Self::current(&mut *connection, graph_id, request.graph.revision).await?;
+        if Self::cancelled(&mut *connection, graph_id).await? {
             return Err(Self::invalid("Canceled graphs cannot gain provider calls"));
         }
         let updated = sqlx::query(
@@ -178,7 +193,7 @@ impl SqliteGraphRepository {
         .bind(graph_id)
         .bind(&request.budget_id)
         .bind(i64::MAX - calls)
-        .execute(&mut *transaction)
+        .execute(&mut *connection)
         .await?;
         if updated.rows_affected() == 0 {
             return Err(Self::invalid(
@@ -193,10 +208,9 @@ impl SqliteGraphRepository {
         .bind(graph_id)
         .bind(&request.budget_id)
         .bind(calls)
-        .bind(self.timestamp_source.now_timestamp_seconds())
-        .execute(&mut *transaction)
+        .bind(now)
+        .execute(&mut *connection)
         .await?;
-        transaction.commit().await?;
 
         Ok(true)
     }

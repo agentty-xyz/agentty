@@ -153,6 +153,7 @@ async fn seed_fork_snapshot_source_linkage(database: &AppRepositories) {
         .persist_session_turn_metadata(
             "source-session",
             &SessionTurnMetadata {
+                orchestrator: None,
                 harness_turn_report: None,
                 instruction_conversation_id: None,
                 model: "gpt-5.6-sol".to_string(),

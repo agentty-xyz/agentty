@@ -453,6 +453,9 @@ pub enum ConfirmationIntent {
         /// Whether the confirmed merge bypasses branch protections.
         bypass: bool,
     },
+    /// Asks whether to cancel the running graph node the session's chat
+    /// asked to cancel; declining keeps it running.
+    OrchestratorCancel,
     /// Confirms regenerating the focused review for the active view session.
     RegenerateReview,
     /// Confirms syncing every active-project session that admits session

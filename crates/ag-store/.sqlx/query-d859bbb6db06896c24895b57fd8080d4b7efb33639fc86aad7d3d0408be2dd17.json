@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration\nSET provider_call_allotted_count = provider_call_allotted_count + ?\nWHERE session_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d859bbb6db06896c24895b57fd8080d4b7efb33639fc86aad7d3d0408be2dd17"
+}

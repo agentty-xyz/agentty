@@ -14,31 +14,45 @@
 //! nothing the turn was not shown.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ag_protocol::{
     GraphDirective, GraphDirectiveItem, GraphDirectiveKind, OrchestratorBrief,
     OrchestratorBriefAgent, OrchestratorBriefCount, OrchestratorBriefGraph,
     OrchestratorBriefLimits, OrchestratorBriefNode, OrchestratorBriefNote,
-    OrchestratorBriefWaitingItem,
+    OrchestratorBriefOutcome, OrchestratorBriefWaitingItem,
 };
 use ag_session::{
     AgentDefinitionSummary, EnvId, ExecutionGraphProgress, ExecutionGraphStatus,
-    GraphBlockedReason, GraphNodeProgress, GraphNodeStatus, GraphProposalCandidate,
-    SessionDocumentAuthor, SessionDocumentEntry, SessionError, TASK_WORKTREE_LIMIT,
+    GraphBlockedReason, GraphExecutionRef, GraphNodeProgress, GraphNodeStatus,
+    GraphProposalCandidate, GraphResultRef, SessionDocumentAuthor, SessionDocumentEntry,
+    SessionError, TASK_WORKTREE_LIMIT,
 };
 use ag_worker::GraphWriterUse;
 use async_trait::async_trait;
 
 use crate::app::AppServices;
 use crate::app::graph_reply::PendingGraphReply;
+use crate::app::orchestrator::{brief_outcome, confirmation_item};
 use crate::domain::session::SessionId;
-use crate::infra::db::{DbError, SessionOrchestration};
+use crate::infra::db::{
+    DbError, OrchestratorDirectiveState, ReportedOrchestratorDirective, SessionOrchestration,
+};
 use crate::presentation::execution_graph::blocked_reason_labels;
 
-/// Directive kinds the host applies. None yet: an orchestrator turn only
-/// describes the graphs, and the host refuses every directive it sends.
-pub(crate) const APPLIED_DIRECTIVE_KINDS: &[GraphDirectiveKind] = &[];
+/// Directive kinds the host applies: every kind but starting and
+/// extending graphs, which it refuses.
+pub(crate) const APPLIED_DIRECTIVE_KINDS: &[GraphDirectiveKind] = &[
+    GraphDirectiveKind::WithdrawNode,
+    GraphDirectiveKind::CancelNode,
+    GraphDirectiveKind::AnswerNode,
+    GraphDirectiveKind::AcceptOutput,
+    GraphDirectiveKind::ResumeGraph,
+    GraphDirectiveKind::ExtendBudget,
+];
 
 /// Builds the brief of a user chat turn, for the session worker.
 #[async_trait]
@@ -65,30 +79,170 @@ pub(crate) struct OrchestratorTurn {
 
 /// The targets one orchestrator turn's directives may name: exactly the
 /// graph handles, node identifiers, and agent identifiers its brief lists,
-/// and the directive kinds the host applies on it.
+/// each with what the brief showed of it, and the directive kinds the host
+/// applies on it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct OrchestratorScope {
-    agent_ids: BTreeSet<String>,
-    graphs: BTreeMap<String, ScopedGraph>,
-    kinds: Vec<GraphDirectiveKind>,
+    /// Agents the brief listed.
+    pub(crate) agent_ids: BTreeSet<String>,
+    /// Graphs the brief listed, by handle.
+    pub(crate) graphs: BTreeMap<String, ScopedGraph>,
+    /// Directive kinds the host applies on the turn.
+    pub(crate) kinds: Vec<GraphDirectiveKind>,
+    /// Whether the turn answers a message the user wrote, which accepting
+    /// an output needs.
+    pub(crate) is_user_turn: bool,
+    /// The message a forwarding answer may send: only a message the user
+    /// wrote, verbatim, and only while no later message was steered into
+    /// the turn.
+    pub(crate) forwardable: Option<ForwardableMessage>,
+    /// Directives the brief reported, with the state it reported.
+    pub(crate) reported: Vec<ReportedOrchestratorDirective>,
 }
+
+/// The message of a user's turn a forwarding answer may send, until a
+/// later message is steered into the turn.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ForwardableMessage {
+    /// The steering count when the turn started.
+    pub(crate) steered_at_start: u64,
+    /// The session's steering count.
+    pub(crate) steered: SteeredPrompts,
+    /// The message, as the user wrote it.
+    pub(crate) text: String,
+}
+
+impl ForwardableMessage {
+    /// The message, unless a later one was steered into the turn since it
+    /// started, so it no longer is what the user last said.
+    pub(crate) fn unsteered(&self) -> Option<&str> {
+        (self.steered.count() == self.steered_at_start).then_some(self.text.as_str())
+    }
+}
+
+/// What a session worker's user chat turns need when the session
+/// orchestrates its graphs.
+#[derive(Clone)]
+pub(crate) struct TurnOrchestration {
+    /// Builds the status brief of a user chat turn.
+    pub(crate) briefs: Arc<dyn OrchestratorBriefSource>,
+    /// Counts the prompts steered into the session's running turns, so a
+    /// turn can tell that a later message reached it.
+    pub(crate) steered: SteeredPrompts,
+}
+
+impl TurnOrchestration {
+    /// Orchestration whose briefs come from `briefs`, with nothing steered
+    /// yet.
+    pub(crate) fn new(briefs: Arc<dyn OrchestratorBriefSource>) -> Self {
+        Self {
+            briefs,
+            steered: SteeredPrompts::default(),
+        }
+    }
+}
+
+/// How many prompts were steered into a session's running turns.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SteeredPrompts(Arc<AtomicU64>);
+
+impl SteeredPrompts {
+    /// Prompts steered so far.
+    pub(crate) fn count(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// Counts one more steered prompt.
+    pub(crate) fn record(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl PartialEq for SteeredPrompts {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SteeredPrompts {}
 
 /// One graph a brief listed, under its handle.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ScopedGraph {
+    /// The graph's only budget, which an extension adds to, if it has
+    /// exactly one.
+    pub(crate) budget_id: Option<String>,
     /// The host's identity of the graph.
     pub(crate) graph_id: String,
-    /// Nodes the brief listed.
-    pub(crate) node_ids: BTreeSet<String>,
+    /// Nodes the brief listed, by identifier.
+    pub(crate) nodes: BTreeMap<String, ScopedNode>,
     /// Revision the brief showed.
-    pub(crate) revision: u64,
+    pub(crate) revision: NonZeroU64,
+    /// Status the brief showed.
+    pub(crate) status: ExecutionGraphStatus,
 }
 
-/// Why a directive names something its turn may not act on.
+/// One node a brief listed, as it showed it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ScopedNode {
+    /// Its latest execution, if it started.
+    pub(crate) execution: Option<GraphExecutionRef>,
+    /// Whether it works in a standalone worktree of its own.
+    pub(crate) in_own_worktree: bool,
+    /// Its outputs the brief listed as waiting for acceptance.
+    pub(crate) outputs: Vec<GraphResultRef>,
+    /// The execution whose question the brief listed as waiting.
+    pub(crate) question: Option<GraphExecutionRef>,
+    /// Status the brief showed.
+    pub(crate) status: GraphNodeStatus,
+}
+
+/// What a waiting item of a node asks for, as the brief lists it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum WaitTarget {
+    /// The exact output version that waits for acceptance.
+    Output(Box<GraphResultRef>),
+    /// The exact execution that waits for an answer.
+    Question(GraphExecutionRef),
+}
+
+/// One waiting item a brief shows, with what it targets.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct BriefWaiting {
+    /// The identity of the item's graph, if it has one.
+    pub(crate) graph_id: Option<String>,
+    /// The item as the brief shows it, before its graph handle is filled.
+    pub(crate) item: OrchestratorBriefWaitingItem,
+    /// What a directive acting on the item targets, if one may.
+    pub(crate) target: Option<WaitTarget>,
+}
+
+/// Why a directive names something its turn may not act on, or asks for
+/// what its target no longer allows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DirectiveRefusal {
+    /// The extension asks for a number of calls out of range.
+    CallsOutOfRange,
+    /// The answer is empty or too long.
+    InvalidAnswer,
     /// The host does not apply the directive's kind yet.
     KindUnavailable,
+    /// The graph has no single budget to extend.
+    NoBudget,
+    /// No output of the node waits for acceptance.
+    NoOutput,
+    /// The node does not wait for an answer.
+    NoQuestion,
+    /// The node is neither queued nor running.
+    NodeNotRunning,
+    /// The node started, so it can no longer be withdrawn.
+    NodeStarted,
+    /// The graph is not paused.
+    NotPaused,
+    /// Several outputs of the node wait for acceptance.
+    SeveralOutputs,
+    /// The graph completed or was canceled.
+    SettledGraph,
     /// A node names an agent the brief did not list.
     UnknownAgent,
     /// The directive names a graph the brief did not list, or none.
@@ -97,17 +251,39 @@ pub(crate) enum DirectiveRefusal {
     UnknownNode,
     /// A `start_graph` directive names an existing graph.
     UnexpectedGraph,
+    /// A forwarding answer has no message of the user's to forward: the
+    /// turn answers questions, or a later message was steered into it.
+    NotForwardable,
+    /// Only a turn answering the user's own message may do this.
+    UserTurnOnly,
 }
 
 impl DirectiveRefusal {
     /// How the transcript explains the refusal.
     pub(crate) fn reason(self) -> &'static str {
         match self {
-            Self::KindUnavailable => "graph directives are not available yet",
+            Self::CallsOutOfRange => "it asks for a number of calls outside 1 to 100",
+            Self::InvalidAnswer => "its answer is empty or longer than 2048 bytes",
+            Self::KindUnavailable => "the host does not apply this kind of directive yet",
+            Self::NoBudget => "the graph has no single budget to extend",
+            Self::NoOutput => "no output of the node waits for acceptance",
+            Self::NoQuestion => "the node does not wait for an answer",
+            Self::NodeNotRunning => "the node is neither queued nor running",
+            Self::NodeStarted => "the node started, so it can only be canceled",
+            Self::NotPaused => "the graph is not paused",
+            Self::SeveralOutputs => {
+                "several outputs of the node wait; accept them from the graph view"
+            }
+            Self::SettledGraph => "the graph completed or was canceled",
             Self::UnknownAgent => "it names an agent the status did not list",
             Self::UnknownGraph => "it names a graph the status did not list",
             Self::UnknownNode => "it names a node the status did not list",
             Self::UnexpectedGraph => "a new graph names no existing graph",
+            Self::NotForwardable => {
+                "only a message the user wrote in this turn, unchanged, can be forwarded; write \
+                 the answer in `text` instead"
+            }
+            Self::UserTurnOnly => "only a turn answering your own message may do this",
         }
     }
 }
@@ -119,50 +295,6 @@ pub(crate) fn turn_directives(items: &[GraphDirectiveItem]) -> (&[GraphDirective
     let read = items.len().min(GraphDirective::MAX_PER_RESPONSE);
 
     (&items[..read], items.len() - read)
-}
-
-/// The notice telling the user why the host applied none of a turn's
-/// directive `items`: one line per kind and reason with its count, and one
-/// for the entries past the per-response bound, so its length is bounded
-/// however many the model sent. Nothing the model wrote inside an entry is
-/// quoted.
-pub(crate) fn refusal_notice(scope: &OrchestratorScope, items: &[GraphDirectiveItem]) -> String {
-    let (read, past_bound) = turn_directives(items);
-    let mut reasons = Vec::<(String, usize)>::new();
-    for item in read {
-        let reason = match item {
-            GraphDirectiveItem::Directive(directive) => format!(
-                "`{}`: {}",
-                directive.kind.as_str(),
-                scope
-                    .check(directive)
-                    .err()
-                    .map_or("it was not applied", DirectiveRefusal::reason)
-            ),
-            GraphDirectiveItem::Invalid(_) => "a malformed directive".to_string(),
-        };
-        match reasons.iter_mut().find(|(known, _)| *known == reason) {
-            Some((_, count)) => *count += 1,
-            None => reasons.push((reason, 1)),
-        }
-    }
-    let mut lines = vec![format!(
-        "The host applied none of this turn's {} graph directive(s):",
-        items.len()
-    )];
-    lines.extend(
-        reasons
-            .into_iter()
-            .map(|(reason, count)| format!("- {count} × {reason}")),
-    );
-    if past_bound > 0 {
-        lines.push(format!(
-            "- {past_bound} more past the limit of {} per response",
-            GraphDirective::MAX_PER_RESPONSE
-        ));
-    }
-
-    lines.join("\n")
 }
 
 impl OrchestratorScope {
@@ -202,7 +334,7 @@ impl OrchestratorScope {
                 && !directive
                     .node
                     .as_ref()
-                    .is_some_and(|node| graph.node_ids.contains(node))
+                    .is_some_and(|node| graph.nodes.contains_key(node))
             {
                 return Err(DirectiveRefusal::UnknownNode);
             }
@@ -218,30 +350,47 @@ impl OrchestratorScope {
         Ok(())
     }
 
-    /// Keeps exactly what `brief` lists, after its bounds, with each
-    /// listed graph's identity from `graph_ids` by handle.
-    fn of(brief: &OrchestratorBrief, graph_ids: &BTreeMap<String, (String, u64)>) -> Self {
-        let graphs = brief
-            .graphs
-            .iter()
-            .filter_map(|graph| {
-                let (graph_id, revision) = graph_ids.get(&graph.handle)?.clone();
+    /// Keeps exactly what `brief` lists, after its bounds: of `graphs`, by
+    /// handle, the listed graphs and their listed nodes, and of `targets`,
+    /// aligned with the waiting items before the bounds, the targets of the
+    /// items still listed.
+    fn of(
+        brief: &OrchestratorBrief,
+        mut graphs: BTreeMap<String, ScopedGraph>,
+        targets: &[Option<WaitTarget>],
+        reported: Vec<ReportedOrchestratorDirective>,
+    ) -> Self {
+        let mut scoped = BTreeMap::new();
+        // Every listed graph has its scope, since both come from the same
+        // sources.
+        scoped.extend(brief.graphs.iter().filter_map(|listed| {
+            let mut graph = graphs.remove(&listed.handle)?;
+            graph
+                .nodes
+                .retain(|id, _| listed.nodes.iter().any(|node| node.id == *id));
 
-                Some((
-                    graph.handle.clone(),
-                    ScopedGraph {
-                        graph_id,
-                        node_ids: graph.nodes.iter().map(|node| node.id.clone()).collect(),
-                        revision,
-                    },
-                ))
-            })
-            .collect();
+            Some((listed.handle.clone(), graph))
+        }));
+        for (item, target) in brief.waiting.iter().zip(targets) {
+            if let (Some(handle), Some(node_id), Some(target)) = (&item.graph, &item.node, target)
+                && let Some(node) = scoped
+                    .get_mut(handle)
+                    .and_then(|graph| graph.nodes.get_mut(node_id))
+            {
+                match target {
+                    WaitTarget::Output(reference) => node.outputs.push((**reference).clone()),
+                    WaitTarget::Question(execution) => node.question = Some(execution.clone()),
+                }
+            }
+        }
 
         Self {
             agent_ids: brief.agents.iter().map(|agent| agent.id.clone()).collect(),
-            graphs,
+            graphs: scoped,
+            forwardable: None,
+            is_user_turn: false,
             kinds: brief.directive_kinds.clone(),
+            reported,
         }
     }
 }
@@ -250,6 +399,8 @@ impl OrchestratorScope {
 pub(crate) struct BriefSources {
     /// Agents of the session's catalog.
     pub(crate) agents: Vec<AgentDefinitionSummary>,
+    /// Cancels that wait for the user's confirmation, as waiting items.
+    pub(crate) confirmations: Vec<OrchestratorBriefWaitingItem>,
     /// Newest entries of the session document, oldest first.
     pub(crate) entries: Vec<SessionDocumentEntry>,
     /// The graphs a new graph request may extend, in creation order.
@@ -260,9 +411,12 @@ pub(crate) struct BriefSources {
     pub(crate) omitted_graphs: usize,
     /// The session's pool and turns.
     pub(crate) orchestration: SessionOrchestration,
-    /// What waits for a reply, in the order it arose, each with the
-    /// identity of its graph, if it has one.
-    pub(crate) waiting: Vec<(Option<String>, OrchestratorBriefWaitingItem)>,
+    /// Where the directives no brief reported yet stand, oldest first.
+    pub(crate) outcomes: Vec<OrchestratorBriefOutcome>,
+    /// The directives those outcomes report, with their states.
+    pub(crate) reported: Vec<ReportedOrchestratorDirective>,
+    /// What waits for a reply, in the order it arose.
+    pub(crate) waiting: Vec<BriefWaiting>,
     /// Task worktrees the session keeps.
     pub(crate) worktrees: usize,
     /// The shared writer pool's use.
@@ -271,6 +425,8 @@ pub(crate) struct BriefSources {
 
 /// One candidate graph with its live projection.
 pub(crate) struct BriefGraph {
+    /// Its budgets' identities.
+    pub(crate) budget_ids: Vec<String>,
     /// Provider calls its budgets have left.
     pub(crate) calls_left: u64,
     /// The candidate, with its ordinal, label, and snapshot.
@@ -287,19 +443,16 @@ impl BriefSources {
             .iter()
             .map(|graph| (graph.candidate.graph.id.clone(), graph.candidate.handle()))
             .collect::<BTreeMap<_, _>>();
-        let graph_ids = self
+        let scoped = self
             .graphs
             .iter()
-            .map(|graph| {
-                (
-                    graph.candidate.handle(),
-                    (
-                        graph.candidate.graph.id.clone(),
-                        graph.progress.revision.get(),
-                    ),
-                )
-            })
+            .map(|graph| (graph.candidate.handle(), scoped_graph(graph)))
             .collect::<BTreeMap<_, _>>();
+        let targets = self
+            .waiting
+            .iter()
+            .map(|waiting| waiting.target.clone())
+            .collect::<Vec<_>>();
         let writers_waiting = self
             .graphs
             .iter()
@@ -347,18 +500,22 @@ impl BriefSources {
                 })
                 .collect(),
             omitted_graphs: u32::try_from(self.omitted_graphs).unwrap_or(u32::MAX),
+            outcomes: self.outcomes,
             waiting: self
                 .waiting
                 .into_iter()
-                .map(|(graph_id, item)| OrchestratorBriefWaitingItem {
-                    graph: graph_id.and_then(|graph_id| handles.get(&graph_id).cloned()),
-                    ..item
+                .map(|waiting| OrchestratorBriefWaitingItem {
+                    graph: waiting
+                        .graph_id
+                        .and_then(|graph_id| handles.get(&graph_id).cloned()),
+                    ..waiting.item
                 })
+                .chain(self.confirmations)
                 .collect(),
             ..OrchestratorBrief::default()
         }
         .bounded();
-        let scope = OrchestratorScope::of(&brief, &graph_ids);
+        let scope = OrchestratorScope::of(&brief, scoped, &targets, self.reported);
 
         OrchestratorTurn { brief, scope }
     }
@@ -428,23 +585,31 @@ impl AppServices {
             .map(PendingGraphReply::brief_item)
             .collect();
         // One conversion for every store read, which fail alike.
-        let (graphs, entries, worktrees) = async {
+        let (graphs, entries, worktrees, directives) = async {
             let mut graphs = Vec::new();
             for (candidate, progress) in candidates {
-                let calls_left = self
+                let remaining = self
                     .db()
                     .graphs()
                     .budget_remaining(&candidate.graph.id)
-                    .await?
-                    .values()
-                    .map(|calls| as_count(*calls))
-                    .sum();
+                    .await?;
                 graphs.push(BriefGraph {
-                    calls_left,
+                    budget_ids: remaining.keys().cloned().collect(),
+                    calls_left: remaining.values().map(|calls| as_count(*calls)).sum(),
                     candidate,
                     progress,
                 });
             }
+            let directives = self.db().session_orchestration();
+            let unreported = directives
+                .unreported_orchestrator_directives(session_id)
+                .await?;
+            let awaiting = directives
+                .orchestrator_directives(
+                    session_id,
+                    OrchestratorDirectiveState::AwaitingConfirmation,
+                )
+                .await?;
             let entries = self
                 .db()
                 .session_documents()
@@ -458,7 +623,7 @@ impl AppServices {
                 .await?
                 .len();
 
-            Ok::<_, DbError>((graphs, entries, worktrees))
+            Ok::<_, DbError>((graphs, entries, worktrees, (unreported, awaiting)))
         }
         .await
         .map_err(|error| error.to_string())?;
@@ -467,9 +632,25 @@ impl AppServices {
             .list_summaries(folder.to_path_buf())
             .await;
 
+        let (unreported, awaiting) = directives;
+        // The newest outcomes are shown; every unreported one counts as
+        // reported once the turn is recorded.
+        let shown = unreported
+            .len()
+            .saturating_sub(OrchestratorBrief::MAX_OUTCOMES);
+
         Ok(BriefSources {
             agents,
+            confirmations: awaiting.iter().map(confirmation_item).collect(),
             entries,
+            outcomes: unreported[shown..].iter().map(brief_outcome).collect(),
+            reported: unreported
+                .into_iter()
+                .map(|record| ReportedOrchestratorDirective {
+                    key: record.key,
+                    state: record.state,
+                })
+                .collect(),
             graphs,
             is_partial: snapshot.is_partial(),
             omitted_graphs,
@@ -481,10 +662,50 @@ impl AppServices {
     }
 }
 
+/// What a directive may act on in `graph`, before the brief's bounds.
+fn scoped_graph(graph: &BriefGraph) -> ScopedGraph {
+    let progress = &graph.progress;
+
+    ScopedGraph {
+        budget_id: match graph.budget_ids.as_slice() {
+            [budget_id] => Some(budget_id.clone()),
+            _ => None,
+        },
+        graph_id: graph.candidate.graph.id.clone(),
+        nodes: progress
+            .nodes
+            .iter()
+            .map(|node| {
+                // Only a worktree's top-level node owns it, as the
+                // inspector's cancel prompt counts it.
+                let in_own_worktree = graph.candidate.graph.nodes.iter().any(|definition| {
+                    definition.id == node.node_id
+                        && definition.parent_id.is_none()
+                        && matches!(definition.env_id, EnvId::TaskWorktree(_))
+                });
+
+                (
+                    node.node_id.clone(),
+                    ScopedNode {
+                        execution: node.executions.last().cloned(),
+                        in_own_worktree,
+                        outputs: Vec::new(),
+                        question: None,
+                        status: node.status,
+                    },
+                )
+            })
+            .collect(),
+        revision: progress.revision,
+        status: progress.status,
+    }
+}
+
 /// One graph as the brief shows it: its nodes in declaration order, with
 /// the waits the inspector shows.
 fn brief_graph(graph: BriefGraph) -> OrchestratorBriefGraph {
     let BriefGraph {
+        budget_ids: _,
         calls_left,
         candidate,
         progress,

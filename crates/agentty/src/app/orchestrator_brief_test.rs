@@ -3,20 +3,20 @@
 use std::path::Path;
 
 use ag_protocol::{
-    GraphDirective, GraphDirectiveItem, GraphDirectiveKind, GraphDirectiveNode,
-    OrchestratorBriefCount, OrchestratorBriefNode, OrchestratorBriefWaitingItem,
-    OrchestratorBriefWaitingKind,
+    GraphDirective, GraphDirectiveKind, GraphDirectiveNode, OrchestratorBriefCount,
+    OrchestratorBriefNode, OrchestratorBriefWaitingItem, OrchestratorBriefWaitingKind,
 };
 use ag_session::{
     AgentDefinitionSource, AgentDefinitionSummary, EnvId, ExecutionGraphStatus, GraphBlockedReason,
-    GraphNodeStatus, GraphProposalCandidate, SessionDocumentAuthor, SessionDocumentEntry,
-    SessionDocumentEntryKind, TaskWorktreeId,
+    GraphExecutionRef, GraphNodeStatus, GraphProposalCandidate, SessionDocumentAuthor,
+    SessionDocumentEntry, SessionDocumentEntryKind, TaskWorktreeId,
 };
 use ag_worker::GraphWriterUse;
 use async_trait::async_trait;
 
 use super::{
-    BriefGraph, BriefSources, DirectiveRefusal, OrchestratorBriefSource, OrchestratorTurn,
+    BriefGraph, BriefSources, BriefWaiting, DirectiveRefusal, OrchestratorBriefSource,
+    OrchestratorTurn, TurnOrchestration, WaitTarget,
 };
 use crate::domain::session::SessionId;
 use crate::infra::db::SessionOrchestration;
@@ -29,6 +29,13 @@ pub(crate) struct NoOrchestratorBriefs;
 impl OrchestratorBriefSource for NoOrchestratorBriefs {
     async fn orchestrator_turn(&self, _: &SessionId, _: &Path) -> Option<OrchestratorTurn> {
         None
+    }
+}
+
+impl TurnOrchestration {
+    /// Orchestration of a session that does not orchestrate its graphs.
+    pub(crate) fn unorchestrated() -> Self {
+        Self::new(std::sync::Arc::new(NoOrchestratorBriefs))
     }
 }
 
@@ -86,6 +93,7 @@ fn brief_graph(id: &str, ordinal: usize, label: &str, status: ExecutionGraphStat
     ];
 
     BriefGraph {
+        budget_ids: vec![format!("{id}:calls")],
         calls_left: 12,
         candidate: GraphProposalCandidate {
             graph,
@@ -127,6 +135,9 @@ fn sources() -> BriefSources {
     };
 
     BriefSources {
+        confirmations: Vec::new(),
+        outcomes: Vec::new(),
+        reported: Vec::new(),
         agents: vec![AgentDefinitionSummary {
             description: "Plans work.".into(),
             id: "planner".into(),
@@ -162,7 +173,20 @@ fn sources() -> BriefSources {
         is_partial: false,
         omitted_graphs: 1,
         orchestration: orchestration(),
-        waiting: vec![(Some("research".into()), question), (None, proposal)],
+        waiting: vec![
+            BriefWaiting {
+                graph_id: Some("research".into()),
+                item: question,
+                target: Some(WaitTarget::Question(GraphExecutionRef::UtilityRun {
+                    run_id: "asking".into(),
+                })),
+            },
+            BriefWaiting {
+                graph_id: None,
+                item: proposal,
+                target: None,
+            },
+        ],
         worktrees: 10,
         writers: GraphWriterUse {
             limit: 2,
@@ -327,7 +351,7 @@ fn a_brief_reports_shared_limits_waiting_items_notes_and_agents() {
     );
     assert_eq!(brief.agents.len(), 1);
     assert_eq!(brief.agents[0].id, "planner");
-    assert_eq!(brief.directive_kinds, []);
+    assert_eq!(brief.directive_kinds, super::APPLIED_DIRECTIVE_KINDS);
 }
 
 #[test]
@@ -339,7 +363,7 @@ fn every_handle_a_brief_lists_validates_in_a_directive() {
     // Act, Assert
     for graph in &brief.graphs {
         let scoped = scope.graph(&graph.handle).expect("listed graph");
-        assert_eq!(scoped.revision, graph.revision);
+        assert_eq!(scoped.revision.get(), graph.revision);
         for kind in [
             GraphDirectiveKind::ResumeGraph,
             GraphDirectiveKind::ExtendBudget,
@@ -398,10 +422,10 @@ fn directives_naming_anything_the_brief_did_not_list_are_refused() {
     // Act, Assert
     assert_eq!(
         scope.check(&directive(
-            GraphDirectiveKind::ResumeGraph,
-            Some("graph-1"),
+            GraphDirectiveKind::StartGraph,
             None,
-            None
+            None,
+            Some("planner")
         )),
         Err(DirectiveRefusal::KindUnavailable)
     );
@@ -441,11 +465,22 @@ fn directives_naming_anything_the_brief_did_not_list_are_refused() {
         assert_eq!(applying.check(&refused), Err(refusal));
     }
     for refusal in [
+        DirectiveRefusal::CallsOutOfRange,
+        DirectiveRefusal::InvalidAnswer,
         DirectiveRefusal::KindUnavailable,
+        DirectiveRefusal::NoBudget,
+        DirectiveRefusal::NoOutput,
+        DirectiveRefusal::NoQuestion,
+        DirectiveRefusal::NodeNotRunning,
+        DirectiveRefusal::NodeStarted,
+        DirectiveRefusal::NotPaused,
+        DirectiveRefusal::SeveralOutputs,
+        DirectiveRefusal::SettledGraph,
         DirectiveRefusal::UnknownAgent,
         DirectiveRefusal::UnknownGraph,
         DirectiveRefusal::UnknownNode,
         DirectiveRefusal::UnexpectedGraph,
+        DirectiveRefusal::UserTurnOnly,
     ] {
         assert_ne!(refusal.reason(), "");
     }
@@ -529,37 +564,6 @@ fn every_status_has_its_own_word() {
 }
 
 #[test]
-fn a_flood_of_directives_writes_a_notice_of_bounded_length() {
-    // Arrange
-    let OrchestratorTurn { scope, .. } = sources().into_turn();
-    let resume = GraphDirectiveItem::Directive(directive(
-        GraphDirectiveKind::ResumeGraph,
-        Some("graph-1"),
-        None,
-        None,
-    ));
-    let malformed = GraphDirectiveItem::from_value(serde_json::json!({"kind": "resume_graph"}));
-    let mut flood = vec![resume.clone(), malformed, resume];
-    flood.extend(std::iter::repeat_n(
-        GraphDirectiveItem::from_value(serde_json::json!(1)),
-        5000,
-    ));
-
-    // Act
-    let notice = super::refusal_notice(&scope, &flood);
-    let (read, past_bound) = super::turn_directives(&flood);
-
-    // Assert
-    assert_eq!((read.len(), past_bound), (8, 4995));
-    assert_eq!(
-        notice,
-        "The host applied none of this turn's 5003 graph directive(s):\n- 2 × `resume_graph`: \
-         graph directives are not available yet\n- 6 × a malformed directive\n- 4995 more past \
-         the limit of 8 per response"
-    );
-}
-
-#[test]
 fn node_errors_lose_home_directories_and_credentials() {
     // Arrange
     let error = "cargo failed in /Users/someone/project/src/lib.rs with token=abc123 and \
@@ -609,4 +613,104 @@ fn a_brief_words_worktree_conflicts_without_graph_identities_and_says_when_it_is
         ),
         ("added", None, None)
     );
+}
+
+#[test]
+fn a_brief_carries_outcomes_and_confirmations_and_its_scope_the_waiting_targets() {
+    // Arrange
+    let mut sources = sources();
+    let output = crate::presentation::execution_graph::tests::acceptance_gated_view()
+        .progress
+        .expect("progress")
+        .nodes[0]
+        .results[0]
+        .reference
+        .clone();
+    sources.waiting.push(BriefWaiting {
+        graph_id: Some("research".into()),
+        item: OrchestratorBriefWaitingItem {
+            graph: None,
+            kind: OrchestratorBriefWaitingKind::Output,
+            node: Some("second".into()),
+            text: "Output `response` waits for acceptance.".into(),
+        },
+        target: Some(WaitTarget::Output(Box::new(output.clone()))),
+    });
+    sources.waiting.push(BriefWaiting {
+        graph_id: Some("elsewhere".into()),
+        item: OrchestratorBriefWaitingItem {
+            graph: None,
+            kind: OrchestratorBriefWaitingKind::Question,
+            node: Some("scan".into()),
+            text: "Unlisted?".into(),
+        },
+        target: Some(WaitTarget::Question(GraphExecutionRef::UtilityRun {
+            run_id: "unlisted".into(),
+        })),
+    });
+    sources.confirmations = vec![OrchestratorBriefWaitingItem {
+        graph: Some("graph-1".into()),
+        kind: OrchestratorBriefWaitingKind::Confirmation,
+        node: Some("first".into()),
+        text: "Canceling this node waits for the user's confirmation in the terminal.".into(),
+    }];
+    sources.outcomes = vec![ag_protocol::OrchestratorBriefOutcome {
+        detail: "Resumed `graph-1`.".into(),
+        graph: Some("graph-1".into()),
+        kind: Some(GraphDirectiveKind::ResumeGraph),
+        node: None,
+        state: ag_protocol::OrchestratorBriefOutcomeState::Applied,
+    }];
+    let reported = crate::infra::db::ReportedOrchestratorDirective {
+        key: crate::infra::db::OrchestratorDirectiveKey {
+            batch_id: "batch".into(),
+            position: 0,
+        },
+        state: crate::infra::db::OrchestratorDirectiveState::Applied,
+    };
+    sources.reported = vec![reported.clone()];
+    sources.graphs[1].budget_ids = Vec::new();
+
+    // Act
+    let OrchestratorTurn { brief, scope } = sources.into_turn();
+
+    // Assert
+    assert_eq!(brief.outcomes.len(), 1);
+    assert_eq!(
+        brief.waiting.last().map(|item| item.kind),
+        Some(OrchestratorBriefWaitingKind::Confirmation)
+    );
+    assert_eq!(scope.reported, [reported]);
+    let research = scope.graph("graph-1").expect("research");
+    assert_eq!(
+        research.nodes["first"].question,
+        Some(GraphExecutionRef::UtilityRun {
+            run_id: "asking".into(),
+        })
+    );
+    assert_eq!(research.nodes["second"].outputs, [output]);
+    // A child shares its parent's worktree, which only the parent owns.
+    assert!(!research.nodes["second"].in_own_worktree);
+    assert_eq!(research.budget_id.as_deref(), Some("research:calls"));
+    assert_eq!(research.status, ExecutionGraphStatus::Blocked);
+    assert_eq!(
+        scope.graph("graph-2").map(|graph| graph.budget_id.clone()),
+        Some(None)
+    );
+}
+
+#[test]
+fn steering_counts_are_equal_only_when_they_are_the_same_counter() {
+    // Arrange
+    let counter = super::SteeredPrompts::default();
+    let shared = counter.clone();
+    let other = super::SteeredPrompts::default();
+
+    // Act
+    counter.record();
+
+    // Assert
+    assert_eq!(counter, shared);
+    assert_eq!(shared.count(), 1);
+    assert_ne!(counter, other);
 }

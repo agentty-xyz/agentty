@@ -456,3 +456,50 @@ fn f_lists_space_to_free_only_while_the_session_keeps_a_worktree_and_asks_for_re
         "Freeing the listed directories; the chat says what went."
     );
 }
+
+#[test]
+fn b_raises_the_chat_call_pool_once_no_spent_budget_is_selected() {
+    // Arrange
+    let mut orchestrated = graph_view();
+    orchestrated.orchestrator_calls = Some((200, 200));
+    let mut plain = graph_view();
+    let mut exhausted = budget_exhausted_view();
+    exhausted.orchestrator_calls = Some((200, 200));
+
+    // Act
+    let unoffered = key(&mut plain, KeyCode::Char('b'));
+    let plain_editor = plain.editor.is_some();
+    key(&mut exhausted, KeyCode::Char('b'));
+    let budget_kind = exhausted.editor.as_ref().map(|editor| editor.kind);
+    key(&mut orchestrated, KeyCode::Char('b'));
+    let pool_kind = orchestrated.editor.as_ref().map(|editor| editor.kind);
+    orchestrated.editor.as_mut().expect("editor").input = InputState::with_text("0".into());
+    key(&mut orchestrated, KeyCode::Enter);
+    let out_of_range = orchestrated.notice.clone();
+    orchestrated.editor.as_mut().expect("editor").input = InputState::with_text("50".into());
+    let raised = key(&mut orchestrated, KeyCode::Enter);
+    let refreshed = graph_view();
+    let mut reconciling = graph_view();
+    reconciling.orchestrator_calls = Some((0, 200));
+    reconciling.editor = Some(crate::presentation::execution_graph::GraphEditor {
+        input: InputState::with_text("50".into()),
+        kind: GraphEditKind::ExtendPool,
+        needs_reconciliation: true,
+    });
+
+    // Assert
+    assert!(matches!(unoffered, GraphKeyAction::None));
+    assert!(!plain_editor);
+    assert_eq!(budget_kind, Some(GraphEditKind::ExtendBudget));
+    assert_eq!(pool_kind, Some(GraphEditKind::ExtendPool));
+    assert_eq!(
+        out_of_range,
+        "Enter a whole number of provider calls from 1 to 1000"
+    );
+    assert!(matches!(
+        raised,
+        GraphKeyAction::Submit(GraphViewAction::ExtendPool(50))
+    ));
+    assert!(reconciling.can_reconcile_editor(&reconciling.clone()));
+    assert!(!reconciling.can_reconcile_editor(&refreshed));
+}

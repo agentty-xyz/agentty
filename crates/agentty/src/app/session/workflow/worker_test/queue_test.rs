@@ -35,7 +35,6 @@ use crate::analytics::{TurnOutcome, TurnSelection};
 use crate::app::AppEvent;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
-use crate::app::orchestrator_brief::tests::NoOrchestratorBriefs;
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
@@ -176,7 +175,7 @@ async fn test_apply_turn_result_skips_background_push_while_messages_are_queued(
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -227,6 +226,7 @@ async fn test_apply_turn_result_skips_background_push_while_messages_are_queued(
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
         generated_turn: None,
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent,
@@ -661,6 +661,7 @@ async fn worker_turn_telemetry_tracks_success_and_interruption_but_excludes_fail
                 published_upstream_ref: None,
                 generated_turn: None,
                 is_user_message: false,
+                forwards_prompt: false,
                 orchestrator: None,
                 review_comment_thread_ids: Vec::new(),
                 session_agent: expected_agent,

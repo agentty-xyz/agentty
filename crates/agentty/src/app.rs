@@ -33,6 +33,7 @@ pub(crate) mod graph_view;
 mod link_copy;
 mod merge_queue;
 mod message_admission;
+pub(crate) mod orchestrator;
 pub(crate) mod orchestrator_brief;
 pub(crate) mod platform;
 pub(crate) mod platform_sync;
@@ -71,7 +72,7 @@ pub(crate) mod trajectory;
 mod view;
 
 pub use core::{AGENTTY_HARNESS_DIR, AGENTTY_WT_DIR, App, UpdateStatus};
-pub(crate) use core::{AppEvent, AppRuntimeEvent};
+pub(crate) use core::{AppEvent, AppRuntimeEvent, DirectiveBatch};
 
 pub use error::AppError;
 pub use platform::platform_instance_name;

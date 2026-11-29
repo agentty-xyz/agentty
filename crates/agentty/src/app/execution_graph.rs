@@ -20,7 +20,7 @@ use ag_worker::{
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
-use crate::app::command_gateway::DiscardTaskWorktreeRequest;
+use crate::app::command_gateway::{CommandInitiator, DiscardTaskWorktreeRequest};
 use crate::app::graph_activity::GraphActivity;
 use crate::app::graph_budget::GraphBudgetLedger;
 use crate::app::review_graph::ReviewGraphHost;
@@ -873,19 +873,15 @@ impl App {
             .extend_budget(&request)
             .await
             .map_err(|error| invalid(error.to_string()))?;
-        if is_recorded
-            && let Some(driver) = self
-                .services
-                .graph_drivers
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&request.graph.graph_id)
-        {
-            driver
-                .executor
-                .extend_provider_calls(&request.budget_id, request.additional_calls);
+        if is_recorded {
+            self.services.add_live_budget_calls(
+                &request.graph.graph_id,
+                &request.budget_id,
+                request.additional_calls,
+            );
+        } else {
+            self.services.wake_graphs();
         }
-        self.services.wake_graphs();
 
         Ok(())
     }
@@ -1058,7 +1054,15 @@ impl App {
     pub(super) async fn accept_api_execution_graph_result(
         &mut self,
         reference: GraphResultRef,
+        initiator: CommandInitiator,
     ) -> Result<(), ag_session::SessionError> {
+        // The evidence says whether the session's orchestrator accepted the
+        // output for the user's message rather than the user directly.
+        let actor = if initiator == CommandInitiator::Orchestrator {
+            crate::app::orchestrator::ORCHESTRATOR_ACTOR
+        } else {
+            "session-api"
+        };
         // The store accepts outputs produced under the current revision or
         // an earlier one that only expansions followed.
         self.services
@@ -1067,7 +1071,7 @@ impl App {
             .accept_result(
                 &reference,
                 &GraphEvidence {
-                    actor: "session-api".into(),
+                    actor: actor.into(),
                     reason: "Explicit acceptance of exact graph output".into(),
                 },
             )
@@ -1080,6 +1084,21 @@ impl App {
 }
 
 impl AppServices {
+    /// Adds `calls` recorded for `budget_id` of `graph_id` to its retained
+    /// driver's live budget, then wakes dispatch; a graph without a driver
+    /// picks the credit up when it is resumed.
+    pub(crate) fn add_live_budget_calls(&self, graph_id: &str, budget_id: &str, calls: usize) {
+        if let Some(driver) = self
+            .graph_drivers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(graph_id)
+        {
+            driver.executor.extend_provider_calls(budget_id, calls);
+        }
+        self.wake_graphs();
+    }
+
     /// Wakes resource-blocked graphs after a detached utility settles.
     ///
     /// Active session utilities hold `agent_run` rows that block graph Env

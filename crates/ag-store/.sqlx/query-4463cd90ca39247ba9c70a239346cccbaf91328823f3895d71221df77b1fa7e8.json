@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration\nSET provider_call_pool_limit = provider_call_pool_limit + ?\nWHERE session_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4463cd90ca39247ba9c70a239346cccbaf91328823f3895d71221df77b1fa7e8"
+}

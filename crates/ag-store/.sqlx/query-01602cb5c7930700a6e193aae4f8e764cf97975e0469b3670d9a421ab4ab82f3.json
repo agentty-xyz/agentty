@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT\n    session_id AS \"session_id!: String\",\n    additional_provider_call_count AS \"calls!: i64\"\nFROM session_orchestration_pool_extension\nWHERE id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_pool_extension",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "calls!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_pool_extension",
+            "name": "additional_provider_call_count"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "01602cb5c7930700a6e193aae4f8e764cf97975e0469b3670d9a421ab4ab82f3"
+}

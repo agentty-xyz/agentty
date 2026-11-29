@@ -25,6 +25,7 @@ use ag_session::{GraphProposalState, SessionError};
 use crate::app::graph_node_reply::AwaitingNode;
 use crate::app::graph_output_reply::AwaitingOutput;
 use crate::app::graph_snapshot::SessionGraphSnapshot;
+use crate::app::orchestrator_brief::{BriefWaiting, WaitTarget};
 use crate::app::{App, AppServices};
 use crate::domain::session::SessionId;
 use crate::domain::transcript_notice::TranscriptNotice;
@@ -101,11 +102,11 @@ impl PendingGraphReply {
     /// left for the brief to fill. A question shows its text, while an
     /// output shows only its name, since its body is long and the
     /// inspector shows it.
-    pub(crate) fn brief_item(&self) -> (Option<String>, OrchestratorBriefWaitingItem) {
+    pub(crate) fn brief_item(&self) -> BriefWaiting {
         match &self.kind {
-            PendingGraphReplyKind::Output(output) => (
-                Some(output.reference.graph_id.clone()),
-                OrchestratorBriefWaitingItem {
+            PendingGraphReplyKind::Output(output) => BriefWaiting {
+                graph_id: Some(output.reference.graph_id.clone()),
+                item: OrchestratorBriefWaitingItem {
                     graph: None,
                     kind: OrchestratorBriefWaitingKind::Output,
                     node: Some(output.node.id.clone()),
@@ -114,10 +115,11 @@ impl PendingGraphReply {
                         output.reference.output_name
                     ),
                 },
-            ),
-            PendingGraphReplyKind::Proposal(state) => (
-                None,
-                OrchestratorBriefWaitingItem {
+                target: Some(WaitTarget::Output(Box::new(output.reference.clone()))),
+            },
+            PendingGraphReplyKind::Proposal(state) => BriefWaiting {
+                graph_id: None,
+                item: OrchestratorBriefWaitingItem {
                     graph: None,
                     kind: OrchestratorBriefWaitingKind::Proposal,
                     node: None,
@@ -126,10 +128,11 @@ impl PendingGraphReply {
                         state.version.number
                     ),
                 },
-            ),
-            PendingGraphReplyKind::Question(node) => (
-                Some(node.graph.id.clone()),
-                OrchestratorBriefWaitingItem {
+                target: None,
+            },
+            PendingGraphReplyKind::Question(node) => BriefWaiting {
+                graph_id: Some(node.graph.id.clone()),
+                item: OrchestratorBriefWaitingItem {
                     graph: None,
                     kind: OrchestratorBriefWaitingKind::Question,
                     node: Some(node.node_id.clone()),
@@ -140,7 +143,8 @@ impl PendingGraphReply {
                         .collect::<Vec<_>>()
                         .join("\n"),
                 },
-            ),
+                target: Some(WaitTarget::Question(node.execution.clone())),
+            },
         }
     }
 }
@@ -163,12 +167,23 @@ impl App {
     /// or sent while an item waits that the composer did not name, is
     /// rejected with a notice and leaves the draft for the user to send
     /// again.
+    ///
+    /// In an orchestrated session a terminal message the composer did not
+    /// move to an item reaches the session's orchestrator instead, through
+    /// ordinary routing; the session API keeps answering items first.
     pub(crate) async fn submit_graph_reply(
         &mut self,
         session_id: &SessionId,
         prompt: &TurnPrompt,
         binding: GraphReplyBinding,
     ) -> Option<GraphReplyOutcome> {
+        if matches!(
+            binding,
+            GraphReplyBinding::Next | GraphReplyBinding::Shown(None)
+        ) && self.routes_to_orchestrator(session_id).await
+        {
+            return None;
+        }
         let mut replies = match self.services.pending_graph_replies(session_id).await {
             Ok(replies) => replies,
             Err(error) => {
@@ -243,6 +258,22 @@ impl App {
         self.graph_chat.invalidate();
 
         Some(outcome)
+    }
+}
+
+impl App {
+    /// Whether `session_id`'s chat orchestrates its graphs, so a terminal
+    /// message reaches its orchestrator by default; a failed read keeps the
+    /// message on its graph reply.
+    async fn routes_to_orchestrator(&self, session_id: &SessionId) -> bool {
+        self.services
+            .db()
+            .session_orchestration()
+            .load_session_orchestration(session_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|orchestration| orchestration.is_enabled)
     }
 }
 

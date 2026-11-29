@@ -30,7 +30,6 @@ use crate::app::AppEvent;
 use crate::app::branch_publish::BranchPublishTaskSession;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
-use crate::app::orchestrator_brief::tests::NoOrchestratorBriefs;
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
@@ -161,6 +160,7 @@ pub(super) fn resume_command(operation_id: &str) -> SessionCommand {
             published_upstream_ref: None,
             generated_turn: None,
             is_user_message: false,
+            forwards_prompt: false,
             orchestrator: None,
             review_comment_thread_ids: Vec::new(),
             session_agent: AgentSelection::new(
@@ -291,7 +291,7 @@ pub(super) fn preparation_test_worker_context(
         app_event_tx: app.services.event_sender(),
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: runtime.branch_operation_lock,
         cancel_token: runtime.cancel_token,
@@ -672,6 +672,7 @@ pub(super) fn default_turn_metadata() -> TurnMetadata {
         published_upstream_ref: None,
         generated_turn: None,
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: AgentSelection::new(
@@ -1382,7 +1383,7 @@ pub(super) fn rebase_assist_worker_harness(
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1494,7 +1495,7 @@ pub(super) async fn queue_test_context(
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1539,7 +1540,7 @@ pub(super) async fn queue_helper_context(
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),

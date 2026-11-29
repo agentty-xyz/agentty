@@ -26,6 +26,7 @@ use super::sandbox::SandboxNoticeTarget;
 use super::worker::{SessionWorkerContext, SessionWorkerService, TurnMetadata};
 use super::{SessionTaskService, StatusTransition, isolation, post_turn};
 use crate::app::cargo_cache::Announcement;
+use crate::app::orchestrator_brief::ForwardableMessage;
 use crate::app::service::HarnessModels;
 use crate::app::session::SessionError;
 use crate::app::{AppEvent, SessionManager, platform_sync, setting, spawn};
@@ -510,12 +511,23 @@ fn attach_orchestrator_brief<'a>(
             return;
         }
         if let Some(turn) = context
-            .orchestrator_briefs
+            .orchestration
+            .briefs
             .orchestrator_turn(&context.session_id, &request.folder)
             .await
         {
+            let mut scope = turn.scope;
+            // Only a user's turn reads a brief. Its prompt is the message
+            // the user wrote verbatim only when admission says so, and only
+            // until a later message is steered into the turn.
+            scope.is_user_turn = true;
+            scope.forwardable = turn_metadata.forwards_prompt.then(|| ForwardableMessage {
+                steered_at_start: context.orchestration.steered.count(),
+                steered: context.orchestration.steered.clone(),
+                text: request.prompt.text.clone(),
+            });
             request.orchestrator_brief = Some(Box::new(turn.brief));
-            turn_metadata.orchestrator = Some(Box::new(turn.scope));
+            turn_metadata.orchestrator = Some(Box::new(scope));
         }
     })
 }

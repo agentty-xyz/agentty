@@ -27,7 +27,6 @@ use super::support::{
 use crate::app::AppEvent;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
-use crate::app::orchestrator_brief::tests::NoOrchestratorBriefs;
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
@@ -68,7 +67,7 @@ async fn test_apply_turn_result_refreshes_when_turn_metadata_persistence_fails()
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -112,17 +111,7 @@ async fn test_apply_turn_result_refreshes_when_turn_metadata_persistence_fails()
     });
 
     // Act
-    let turn_metadata = TurnMetadata {
-        published_upstream_ref: None,
-        generated_turn: None,
-        is_user_message: false,
-        orchestrator: None,
-        review_comment_thread_ids: Vec::new(),
-        session_agent: AgentSelection::new(
-            crate::domain::agent::AgentKind::Antigravity,
-            AgentModel::Gemini38Flash,
-        ),
-    };
+    let turn_metadata = default_turn_metadata();
     let error = apply_worker_turn_result(&context, turn_metadata, turn_result)
         .await
         .expect_err("turn result should fail when metadata persistence fails");
@@ -184,7 +173,7 @@ async fn test_apply_turn_result_persists_only_assistant_answer() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -227,17 +216,7 @@ async fn test_apply_turn_result_persists_only_assistant_answer() {
     });
 
     // Act
-    let turn_metadata = TurnMetadata {
-        published_upstream_ref: None,
-        generated_turn: None,
-        is_user_message: false,
-        orchestrator: None,
-        review_comment_thread_ids: Vec::new(),
-        session_agent: AgentSelection::new(
-            crate::domain::agent::AgentKind::Antigravity,
-            AgentModel::Gemini38Flash,
-        ),
-    };
+    let turn_metadata = default_turn_metadata();
     let status = apply_worker_turn_result(&context, turn_metadata, turn_result)
         .await
         .expect("turn result should succeed");
@@ -272,7 +251,7 @@ async fn test_apply_turn_result_persists_harness_turn_report_and_usage() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -387,7 +366,7 @@ async fn test_apply_turn_result_persists_instruction_conversation_id_for_app_ser
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -435,6 +414,7 @@ async fn test_apply_turn_result_persists_instruction_conversation_id_for_app_ser
         published_upstream_ref: None,
         generated_turn: None,
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: Vec::new(),
         session_agent: model_fixture::codex_selection(),

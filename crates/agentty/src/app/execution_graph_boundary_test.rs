@@ -96,9 +96,12 @@ async fn acceptance_and_handoff_rejections_reply_without_advancing_work() {
 
         // Act / Assert: only durable acceptance may wake dependents.
         assert!(
-            app.accept_api_execution_graph_result(reference)
-                .await
-                .is_err()
+            app.accept_api_execution_graph_result(
+                reference,
+                crate::app::command_gateway::CommandInitiator::SessionApi
+            )
+            .await
+            .is_err()
         );
         assert!(!wake.has_changed().expect("acceptance wake"));
         let mut request = run_request();

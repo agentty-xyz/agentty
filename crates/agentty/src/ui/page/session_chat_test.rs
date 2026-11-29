@@ -1708,7 +1708,7 @@ fn composer_title_names_the_graph_item_the_next_reply_answers() {
     };
     let reply = GraphReplyTitle {
         count: 2,
-        item: &item,
+        item: Some(&item),
         position: 0,
     };
     let view = AppMode::View {

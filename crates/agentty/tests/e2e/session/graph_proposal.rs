@@ -578,6 +578,10 @@ async fn graph_output_acceptance_reply_continues_the_graph() -> E2eResult {
                     .press_key("Enter")
                     .wait_for_text("● inspect", 10000)
                     .capture_labeled("awaiting", "Accepted-output gate awaits chat approval")
+                    // The session's chat now orchestrates its graph, so `n`
+                    // moves the reply to the waiting output.
+                    .press_key("n")
+                    .wait_for_text("Reply to inspect", 5000)
                     .press_key("Enter")
                     .write_text("Start implementing")
                     .press_key("Enter")
@@ -688,8 +692,10 @@ async fn graph_request_expands_the_running_graph() -> E2eResult {
                     .wait_for_text("Generating execution graph…", 5000)
                     .wait_for_text("Graph proposal v1 ready: 1 new node for graph 1", 10000)
                     .capture_labeled("expansion", "Proposal adds a node to the running graph")
-                    // The output awaiting acceptance arose first, so the next
-                    // reply answers it; `n` moves the reply to the proposal.
+                    // The session's chat orchestrates its graph, so a message
+                    // reaches it until `n` moves the reply to a waiting item:
+                    // first the output that arose first, then the proposal.
+                    .press_key("n")
                     .press_key("n")
                     .wait_for_text("Reply to proposal (2/2)", 5000)
                     .press_key("Enter")
@@ -774,6 +780,10 @@ async fn automatic_review_waits_for_the_whole_graph() -> E2eResult {
                     .wait_for_text("(+1 -0)", 10000)
                     .wait_for_stable_frame(1500, 10000)
                     .capture_labeled("gated", "Changed diff waits at the gate without a review")
+                    // The session's chat now orchestrates its graph, so `n`
+                    // moves the reply to the waiting output.
+                    .press_key("n")
+                    .wait_for_text("Reply to inspect", 5000)
                     .press_key("Enter")
                     .write_text("Start implementing")
                     .press_key("Enter")

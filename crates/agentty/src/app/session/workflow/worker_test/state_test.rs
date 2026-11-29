@@ -29,7 +29,6 @@ use super::support::{
 use crate::app::AppEvent;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
-use crate::app::orchestrator_brief::tests::NoOrchestratorBriefs;
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
@@ -347,7 +346,7 @@ async fn test_run_channel_turn_warns_when_main_checkout_status_changes() {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -930,7 +929,7 @@ async fn run_turn_with_cargo_cache(
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
-        orchestrator_briefs: Arc::new(NoOrchestratorBriefs),
+        orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),

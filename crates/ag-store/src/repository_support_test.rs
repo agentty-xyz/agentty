@@ -171,6 +171,40 @@ impl AppRepositories {
         }
     }
 
+    /// Replaces only session orchestration persistence for deterministic
+    /// host orchestrator tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_session_orchestration_repository(
+        &self,
+        session_orchestration: Arc<dyn crate::SessionOrchestrationRepository>,
+    ) -> Self {
+        let existing = &self.repositories;
+
+        Self {
+            repositories: Arc::new(RepositorySet {
+                activity: Arc::clone(&existing.activity),
+                graph: Arc::clone(&existing.graph),
+                graph_dispatch: Arc::clone(&existing.graph_dispatch),
+                graph_proposal: Arc::clone(&existing.graph_proposal),
+                operation: Arc::clone(&existing.operation),
+                platform_task: Arc::clone(&existing.platform_task),
+                project: Arc::clone(&existing.project),
+                remote_device: Arc::clone(&existing.remote_device),
+                review: Arc::clone(&existing.review),
+                run: Arc::clone(&existing.run),
+                sandbox_escape: Arc::clone(&existing.sandbox_escape),
+                session: Arc::clone(&existing.session),
+                session_document: Arc::clone(&existing.session_document),
+                session_orchestration,
+                setting: Arc::clone(&existing.setting),
+                task: Arc::clone(&existing.task),
+                task_worktree: Arc::clone(&existing.task_worktree),
+                usage: Arc::clone(&existing.usage),
+            }),
+        }
+    }
+
     /// Opens an isolated in-memory repository bundle for tests.
     ///
     /// # Errors

@@ -8,8 +8,11 @@ use crate::app::graph_reply::PendingGraphReply;
 use crate::app::view::visible_review_session_id;
 use crate::app::{App, AppServices};
 use crate::domain::session::SessionId;
+use crate::presentation::app_mode::{AppMode, ConfirmationIntent, ConfirmationViewMode};
 use crate::presentation::execution_graph::outputs_take_replies;
-use crate::presentation::graph_chat::{GraphChatGraph, GraphChatRead, GraphChatSnapshot};
+use crate::presentation::graph_chat::{
+    GraphChatGraph, GraphChatRead, GraphChatSnapshot, OrchestratorConfirmation,
+};
 use crate::presentation::graph_names::GraphNames;
 
 impl App {
@@ -21,11 +24,54 @@ impl App {
         let version = self.session_update_version(&session_id);
         let now = self.services.clock().now_instant();
         if !self.graph_chat.needs_refresh(&session_id, version, now) {
+            // A confirmation read while the view showed something else is
+            // asked once the view shows the session again, from what is
+            // still current.
+            self.ask_orchestrator_confirmation(&session_id);
+
             return false;
         }
         let result = self.load_graph_chat(&session_id).await;
+        let changed = self
+            .graph_chat
+            .complete(session_id.clone(), version, now, result);
+        self.ask_orchestrator_confirmation(&session_id);
 
-        self.graph_chat.complete(session_id, version, now, result)
+        changed
+    }
+
+    /// Asks the user about the orchestrator cancel the visible session's
+    /// chat waits on, once the session view shows nothing else; the
+    /// confirmation stays asked until the user answers it.
+    fn ask_orchestrator_confirmation(&mut self, session_id: &SessionId) {
+        let AppMode::View {
+            session_id: viewed,
+            scroll_offset,
+        } = &self.mode
+        else {
+            return;
+        };
+        let scroll_offset = *scroll_offset;
+        let Some(confirmation) = self
+            .graph_chat
+            .confirmation(session_id)
+            .filter(|_| viewed == session_id)
+            .cloned()
+            .filter(|confirmation| self.graph_chat.ask(session_id, confirmation.clone()))
+        else {
+            return;
+        };
+        self.mode = AppMode::Confirmation {
+            confirmation_intent: ConfirmationIntent::OrchestratorCancel,
+            confirmation_message: confirmation.question,
+            confirmation_title: "Confirm Cancel".to_string(),
+            restore_view: Some(ConfirmationViewMode {
+                scroll_offset,
+                session_id: session_id.clone(),
+            }),
+            session_id: Some(session_id.clone()),
+            selected_confirmation_index: 1,
+        };
     }
 
     /// Reads the items waiting for a chat reply and, once the session has a
@@ -40,6 +86,22 @@ impl App {
             .iter()
             .map(PendingGraphReply::item)
             .collect();
+        let is_orchestrated = self
+            .services
+            .db()
+            .session_orchestration()
+            .load_session_orchestration(session_id)
+            .await
+            .map_err(|error| error.to_string())?
+            .is_some_and(|orchestration| orchestration.is_enabled);
+        let confirmation = self
+            .pending_orchestrator_confirmation(session_id)
+            .await
+            .map(|(key, question)| OrchestratorConfirmation {
+                batch_id: key.batch_id,
+                position: key.position,
+                question,
+            });
         let Some(proposal) = self
             .services
             .db()
@@ -49,6 +111,8 @@ impl App {
             .map_err(|error| error.to_string())?
         else {
             return Ok(GraphChatRead {
+                confirmation,
+                is_orchestrated,
                 replies,
                 snapshot: None,
             });
@@ -92,6 +156,8 @@ impl App {
         });
 
         Ok(GraphChatRead {
+            confirmation,
+            is_orchestrated,
             replies,
             snapshot: Some(GraphChatSnapshot {
                 error: None,

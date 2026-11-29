@@ -320,6 +320,7 @@ async fn test_persist_session_turn_metadata_and_review_operation_are_restart_ato
         .await
         .expect("failed to insert session");
     let turn_metadata = |resolution: &str| SessionTurnMetadata {
+        orchestrator: None,
         harness_turn_report: None,
         instruction_conversation_id: None,
         model: model_fixture::CODEX_MODEL.as_str().to_string(),

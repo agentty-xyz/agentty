@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration_directive\nSET state = ?, detail = ?, is_reported = 0, settled_at = ?\nWHERE batch_id = ? AND position = ? AND state = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "46b7998d4ee03ba1935fdcb4538b271e96d79bb72b315cb081df9976fec0de4a"
+}

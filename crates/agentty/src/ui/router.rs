@@ -407,6 +407,7 @@ fn surface_for_mode(mode: &AppMode) -> Surface<'_> {
                 | ConfirmationIntent::ForkSession
                 | ConfirmationIntent::MergeSession
                 | ConfirmationIntent::MergeReviewRequest { .. }
+                | ConfirmationIntent::OrchestratorCancel
                 | ConfirmationIntent::RegenerateReview
                 | ConfirmationIntent::WatchPublishedReviewRequest
                 | ConfirmationIntent::WatchReviewRequest,

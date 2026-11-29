@@ -449,13 +449,14 @@ fn title_context_keeps_near_limit_ascii_when_one_quote_requires_escaping() {
     );
 }
 
-/// Whether a reply admitted with `options` runs as a user chat turn, built
-/// the way reply admission builds its command.
-fn runs_as_user_chat_turn(options: super::super::ReplyOptions) -> bool {
+/// Whether a reply admitted with `options` runs as a user chat turn, and
+/// whether its prompt is forwardable as the user's own words, built the way
+/// reply admission builds its command.
+fn runs_as_user_chat_turn(options: super::super::ReplyOptions) -> (bool, bool) {
     let command = SessionManager::build_session_command(super::super::BuildSessionCommandInput {
+        author: options.author,
         generated_turn: options.generated_turn,
         is_first_message: false,
-        is_user_message: options.is_user_message,
         operation_id: options.operation_id,
         prompt: TurnPrompt::from_text("Continue".to_string()),
         published_upstream_ref: None,
@@ -467,11 +468,13 @@ fn runs_as_user_chat_turn(options: super::super::ReplyOptions) -> bool {
         ),
     });
 
-    matches!(
-        command,
-        super::super::super::worker::SessionCommand::Run { turn_metadata, .. }
-            if turn_metadata.is_user_chat_turn()
-    )
+    match command {
+        super::super::super::worker::SessionCommand::Run { turn_metadata, .. } => (
+            turn_metadata.is_user_chat_turn(),
+            turn_metadata.forwards_prompt,
+        ),
+        _ => (false, false),
+    }
 }
 
 #[test]
@@ -504,6 +507,8 @@ fn only_turns_answering_the_users_own_message_are_user_chat_turns() {
     let host_turns = host.map(runs_as_user_chat_turn);
 
     // Assert
-    assert_eq!(user_turns, [true; 3]);
-    assert_eq!(host_turns, [false; 5]);
+    // A question answer is the user's turn, but its prompt quotes the
+    // questions the model wrote, so it is never forwarded as the user's.
+    assert_eq!(user_turns, [(true, true), (true, false), (true, true)]);
+    assert_eq!(host_turns, [(false, false); 5]);
 }

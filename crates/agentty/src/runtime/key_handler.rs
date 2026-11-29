@@ -674,6 +674,21 @@ async fn handle_confirmation_decision(
 ) -> io::Result<EventResult> {
     match decision {
         ConfirmationDecision::Confirm => handle_confirmation_confirm(app).await,
+        // Declining or dismissing an orchestrator cancel keeps the node
+        // running.
+        ConfirmationDecision::Reject | ConfirmationDecision::Cancel
+            if matches!(
+                app.mode,
+                AppMode::Confirmation {
+                    confirmation_intent: ConfirmationIntent::OrchestratorCancel,
+                    ..
+                }
+            ) =>
+        {
+            app.answer_orchestrator_cancel(false).await;
+
+            Ok(EventResult::Continue)
+        }
         // Declining the pre-publish watch question still publishes.
         ConfirmationDecision::Reject
             if matches!(
@@ -761,6 +776,11 @@ async fn handle_confirmation_confirm(app: &mut App) -> io::Result<EventResult> {
                 bypass,
             )
             .await)
+        }
+        ConfirmationIntent::OrchestratorCancel => {
+            app.answer_orchestrator_cancel(true).await;
+
+            Ok(EventResult::Continue)
         }
         ConfirmationIntent::RegenerateReview => Ok(handle_regenerate_review_confirmation(
             app,

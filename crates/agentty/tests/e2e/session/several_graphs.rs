@@ -154,6 +154,15 @@ fn request_graph(scenario: Scenario, task: &str, ready: &str) -> Scenario {
         .wait_for_text(ready, 10000)
 }
 
+/// Moves the next message of an orchestrated session's chat to its first
+/// waiting item, then sends `text` to it.
+fn reply_to_first_waiting(scenario: Scenario, text: &str) -> Scenario {
+    reply(
+        scenario.press_key("n").wait_for_text("Reply to ", 5000),
+        text,
+    )
+}
+
 /// Sends `text` as a chat reply from the session view.
 fn reply(scenario: Scenario, text: &str) -> Scenario {
     scenario
@@ -199,7 +208,7 @@ async fn a_new_round_of_work_runs_as_a_separate_graph() -> E2eResult {
                     "Implement the cache",
                     "Graph proposal v1 ready: 1 node · new graph implementation",
                 );
-                reply(scenario, "Approve it")
+                reply_to_first_waiting(scenario, "Approve it")
                     .step(common::wait_for_frame_text(
                         &[
                             "Execution graphs",
@@ -269,10 +278,9 @@ async fn a_follow_up_request_extends_the_first_of_two_graphs() -> E2eResult {
                 let scenario = reply(scenario, "Approve it").wait_for_text("✓ Completed", 10000);
                 let scenario =
                     request_graph(scenario, "Implement the cache", "new graph implementation");
-                let scenario = reply(scenario, "Approve it").step(common::wait_for_frame_text(
-                    &["✓ research", "✓ implementation"],
-                    &[],
-                ));
+                let scenario = reply_to_first_waiting(scenario, "Approve it").step(
+                    common::wait_for_frame_text(&["✓ research", "✓ implementation"], &[]),
+                );
                 let scenario = request_graph(
                     scenario,
                     "Summarize the research",
@@ -281,7 +289,7 @@ async fn a_follow_up_request_extends_the_first_of_two_graphs() -> E2eResult {
                 // Every graph here was approved as v1, so only the summary's
                 // own approval notice shows that it ran; the inspector is a
                 // snapshot taken when it opens.
-                reply(scenario, "Approve it")
+                reply_to_first_waiting(scenario, "Approve it")
                     .wait_for_text("summary of research awaits your approval", 10000)
                     .press_key("w")
                     .step(common::wait_for_frame_text(
@@ -307,8 +315,8 @@ async fn a_follow_up_request_extends_the_first_of_two_graphs() -> E2eResult {
 }
 
 /// Outputs of two graphs that wait for acceptance are answered in the order
-/// they arose, with the composer naming each one; `n` moves the next reply
-/// to the proposal in between.
+/// they arose, with the composer naming each one once `n` moves the reply
+/// from the session's orchestrator to the waiting items.
 #[tokio::test]
 async fn outputs_of_two_graphs_are_answered_in_the_order_they_arose() -> E2eResult {
     // Arrange
@@ -335,6 +343,10 @@ async fn outputs_of_two_graphs_are_answered_in_the_order_they_arose() -> E2eResu
                     "Implement the cache with a review gate",
                     "new graph implementation",
                 )
+                // The session's chat orchestrates its graphs, so a message
+                // reaches it until `n` moves the reply to a waiting item.
+                .wait_for_text("Chat (2 waiting)", 5000)
+                .press_key("n")
                 .wait_for_text("Reply to research › survey (1/2)", 5000)
                 .press_key("n")
                 .wait_for_text("Reply to proposal (2/2)", 5000);
@@ -342,19 +354,20 @@ async fn outputs_of_two_graphs_are_answered_in_the_order_they_arose() -> E2eResu
                     .step(common::wait_for_frame_text(
                         &[
                             "build of implementation awaits your approval",
-                            "Reply to research › survey (1/2)",
+                            "Chat (2 waiting)",
                         ],
                         &[],
                     ))
+                    .press_key("n")
+                    .wait_for_text("Reply to research › survey (1/2)", 5000)
                     .capture_labeled("first", "The output that arose first is answered first");
                 reply(scenario, "Accept it")
                     .step(common::wait_for_frame_text(
-                        &[
-                            "Accepted report from survey",
-                            "Reply to implementation › build",
-                        ],
+                        &["Accepted report from survey", "Chat (1 waiting)"],
                         &["(1/2)"],
                     ))
+                    .press_key("n")
+                    .wait_for_text("Reply to implementation › build", 5000)
                     .capture_labeled("second", "The composer then names the other output")
             },
             |_, report| {

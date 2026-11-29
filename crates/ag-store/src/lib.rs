@@ -61,7 +61,13 @@ pub use session::{
     SessionMessageRow, SessionRepository, SessionReviewAuditRow, SessionRow, SessionTurnMetadata,
 };
 pub use session_document::SessionDocumentRepository;
-pub use session_orchestration::{SessionOrchestration, SessionOrchestrationRepository};
+#[cfg(any(test, feature = "test-utils"))]
+pub use session_orchestration::MockSessionOrchestrationRepository;
+pub use session_orchestration::{
+    NewOrchestratorDirective, OrchestratorDirectiveKey, OrchestratorDirectiveRecord,
+    OrchestratorDirectiveState, OrchestratorTurnRecord, PoolGrant, ReportedOrchestratorDirective,
+    SessionOrchestration, SessionOrchestrationRepository,
+};
 pub use session_preparation::{
     SessionPreparationRepository, SessionPreparationRow, SessionPreparationState,
 };

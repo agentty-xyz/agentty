@@ -95,6 +95,8 @@ async fn generating_graph_sidebar_drives_periodic_redraws_for_its_session() {
 /// A read with the sidebar `snapshot` and no waiting items.
 fn read(snapshot: GraphChatSnapshot) -> GraphChatRead {
     GraphChatRead {
+        confirmation: None,
+        is_orchestrated: false,
         replies: Vec::new(),
         snapshot: Some(snapshot),
     }

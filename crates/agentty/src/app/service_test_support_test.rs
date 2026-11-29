@@ -170,6 +170,16 @@ impl AppServices {
         self.repositories = self.repositories.with_task_repository(repository);
     }
 
+    /// Injects session orchestration persistence alone.
+    pub(crate) fn set_session_orchestration_repository(
+        &mut self,
+        repository: Arc<dyn ag_store::SessionOrchestrationRepository>,
+    ) {
+        self.repositories = self
+            .repositories
+            .with_session_orchestration_repository(repository);
+    }
+
     /// Injects graph lifecycle persistence independently of worker dispatch.
     pub(crate) fn set_graph_repository(&mut self, repository: Arc<dyn ag_store::GraphRepository>) {
         self.repositories = self.repositories.with_graph_repository(repository);

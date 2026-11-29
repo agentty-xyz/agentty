@@ -865,9 +865,11 @@ When several items wait for a reply, such as outputs of two graphs, a node's que
 and a pending proposal, replies answer them one at a time in the order they arose. The
 composer title names the item your next reply answers, such as
 `Reply to research › inspect (1/2)` or `Reply to proposal`; press `n` in session view to
-move to the next waiting item. A reply goes only to the item the composer named: if that
-item stopped waiting, or a new item started waiting before the title showed it, the
-reply is refused and keeps its draft so you can check the title and send it again.
+move to the next waiting item. In a session whose chat orchestrates its graphs, your
+message reaches the chat's model instead until `n` moves it to an item. A reply goes
+only to the item the composer named: if that item stopped waiting, or a new item started
+waiting before the title showed it, the reply is refused and keeps its draft so you can
+check the title and send it again.
 
 Messages from a [remote device](@/docs/usage/remote-control.md) answer only what the
 device shows, never what you chose with `n`: the pending proposal first, then the node
@@ -875,15 +877,26 @@ whose questions it shows, then an output of the graph its summary shows. When on
 items wait, the message is refused and names the item to answer in the terminal, or
 whose output to accept from the graph view.
 
-Once you approve a session's first graph proposal, the session's chat knows its graphs:
-each message you write, when nothing waits for a reply, reaches the session's model with
-a status of the session's graphs, so it can say what runs and why a node waits, such as
-`Waiting for a worktree (10 of 10 in use)`. Prompts Agentty writes for you, such as
-`/apply` or an automatic fix, carry no status. The model cannot act on the graphs yet: a
-turn that asks the host to is told `[Graph Refused]` in the chat, with each reason and
-how often it applied. The inspector header then shows the session's provider-call pool,
-such as `Calls 0/200`: the calls the chat has allotted to graphs it starts or extends,
-not the calls graphs spend from budgets you approved.
+Once you approve a session's first graph proposal, the session's chat orchestrates its
+graphs: each message you write reaches the session's model with a status of the
+session's graphs, so it can say what runs and why a node waits, such as
+`Waiting for a worktree (10 of 10 in use)`, and act on them for you. Prompts Agentty
+writes for you, such as `/apply` or an automatic fix, carry no status. While items wait,
+the composer title reads `Chat (2 waiting)` and your message still reaches the model;
+press `n` to move it to a waiting item for a direct reply, and again to move back.
+
+From your message, the model can withdraw a node that never started, answer a node's
+waiting question (marked as its answer, or forwarding your own words, which it can do
+only with the message you just wrote, not with answers to its questions), accept an
+output you asked it to accept, resume a paused graph, or add calls to a graph's budget
+from the session's pool. It cannot start or extend graphs yet. Each action shows a
+`[Graph]` notice, and anything the host refuses, such as a node that started since the
+model saw it, shows `[Graph Refused]` with the reason. A cancel of a running node never
+happens on the model's word: the terminal asks you to confirm it once, and declining
+keeps the node running; if the node stops on its own first, the question is closed
+instead. The inspector header shows the session's pool, such as `Calls 20/200`: the
+calls the chat has allotted to graphs, not the calls graphs spend from budgets you
+approved. Press `b` in the graph view, with no spent budget selected, to raise it.
 
 ### Several Graphs in a Session
 

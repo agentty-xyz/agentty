@@ -23,6 +23,7 @@ fn test_transcript_notice_prefixes_match_canonical_labels() {
             TranscriptNotice::FollowUpTaskError,
             "[Follow-Up Task Error]",
         ),
+        (TranscriptNotice::Graph, "[Graph]"),
         (TranscriptNotice::GraphRefused, "[Graph Refused]"),
         (TranscriptNotice::Merge, "[Merge]"),
         (TranscriptNotice::MergeError, "[Merge Error]"),

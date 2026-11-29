@@ -2240,8 +2240,23 @@ async fn discard_graph_worktree_confirms() -> E2eResult {
 /// the session orchestrates its graphs. Its chat turns answer from the
 /// status brief: the graph handle and the node's waiting reason it lists.
 async fn seed_orchestrated_worktree_session(env: &BuilderEnv) -> E2eResult {
+    seed_orchestrated_graph(env, true).await?;
+
+    install_claude_stub(env, ORCHESTRATOR_STUB)
+}
+
+/// Seeds a Claude session whose chat orchestrates the approved graph
+/// `writers`, whose only node `api` writes in a standalone worktree; when
+/// `fills_worktrees`, the session already keeps as many worktrees as it may,
+/// so `api` waits for one.
+async fn seed_orchestrated_graph(
+    env: &BuilderEnv,
+    fills_worktrees: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let database = seed_claude_worktree_session(env).await?;
-    keep_full_worktrees(env, &database).await?;
+    if fills_worktrees {
+        keep_full_worktrees(env, &database).await?;
+    }
     let mut state = model_fixture::graph_proposal_state("writers", SESSION);
     state.agent = AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeHaiku55);
     database.graph_proposals().create(&state).await?;
@@ -2270,22 +2285,55 @@ async fn seed_orchestrated_worktree_session(env: &BuilderEnv) -> E2eResult {
         .finish("writers", 1, &outcome)
         .await?;
     database.graph_proposals().approve("writers", 1).await?;
-    let script = r#"#!/bin/sh
+
+    Ok(())
+}
+
+/// The Claude provider of the orchestrated sessions: the node `api` runs a
+/// long turn, asks a question, or finishes, as the scenario's `NODE_TURN`
+/// says, and finishes once answered; a chat turn answers from its brief, or
+/// sends the directive its message names.
+const ORCHESTRATOR_STUB: &str = r#"#!/bin/sh
 if [ "$1" = "update" ]; then exit 0; fi
 if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
 IFS= read -r prompt
 printf '%s\n' '{"type":"system","subtype":"init"}'
+reply() {
+  printf '{"type":"result","subtype":"success","result":"%s","usage":{"input_tokens":5,"output_tokens":9}}\n' "$1"
+}
+directive() {
+  printf '{\\"calls\\":%s,\\"graph\\":\\"graph-1\\",\\"kind\\":\\"%s\\",\\"label\\":null,\\"node\\":%s,\\"nodes\\":[],\\"text\\":%s}' "$1" "$2" "$3" "$4"
+}
 case "$prompt" in
+  *'Build api'*|*"session's orchestrator, not the user"*)
+    case "$prompt" in
+      *'session cache'*) reply '{\"answer\":\"Built with the cache.\"}' ;;
+      *)
+        case "$NODE_TURN" in
+          long) sleep 120; reply '{\"answer\":\"Built.\"}' ;;
+          asks) reply '{\"answer\":\"Need a choice.\",\"questions\":[{\"text\":\"Which cache?\",\"options\":[\"session\",\"global\"]}]}' ;;
+          *) reply '{\"answer\":\"Built.\"}' ;;
+        esac ;;
+    esac ;;
   *'orchestrator-status'*)
-    handle=$(printf '%s' "$prompt" | grep -o 'graph-1' | head -n 1)
-    reason=$(printf '%s' "$prompt" | grep -o 'Waiting for a worktree ([0-9]* of [0-9]* in use)' | head -n 1)
-    printf '{"type":"result","subtype":"success","result":"{\\"answer\\":\\"Status: %s api %s\\"}","usage":{"input_tokens":5,"output_tokens":9}}\n' "$handle" "$reason" ;;
-  *) printf '%s\n' '{"type":"result","subtype":"success","result":"{\"answer\":\"Done.\"}","usage":{"input_tokens":5,"output_tokens":9}}' ;;
+    case "$prompt" in
+      *'Drop api'*|*'Skip api'*)
+        reply "{\\\"answer\\\":\\\"Asked the host to withdraw api.\\\",\\\"graph_directives\\\":[$(directive null withdraw_node '\"api\"' null)]}" ;;
+      *'Stop api'*)
+        reply "{\\\"answer\\\":\\\"Canceling api waits for your confirmation.\\\",\\\"graph_directives\\\":[$(directive null cancel_node '\"api\"' null)]}" ;;
+      *'Tell api'*)
+        reply "{\\\"answer\\\":\\\"Answered api.\\\",\\\"graph_directives\\\":[$(directive null answer_node '\"api\"' '\"Use the session cache.\"')]}" ;;
+      *'Fund api'*)
+        extension=$(directive 100 extend_budget null null)
+        reply "{\\\"answer\\\":\\\"Asked for more calls.\\\",\\\"graph_directives\\\":[$extension,$extension,$extension]}" ;;
+      *)
+        handle=$(printf '%s' "$prompt" | grep -o 'graph-1' | head -n 1)
+        reason=$(printf '%s' "$prompt" | grep -o 'Waiting for a worktree ([0-9]* of [0-9]* in use)' | head -n 1)
+        reply "{\\\"answer\\\":\\\"Status: $handle api $reason\\\"}" ;;
+    esac ;;
+  *) reply '{\"answer\":\"Done.\"}' ;;
 esac
 "#;
-
-    install_claude_stub(env, script)
-}
 
 /// In a session that orchestrates its graphs, the inspector shows the
 /// orchestrator's call pool, and a chat turn about a waiting writer answers
@@ -2336,6 +2384,280 @@ async fn orchestrated_chat_answers_why_a_node_waits() -> E2eResult {
                         "Status: graph-1 api Waiting for a worktree (10 of 10 in use)",
                         &full,
                     );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds the orchestrated session of [`seed_orchestrated_graph`] with the
+/// orchestrator provider whose node turn behaves as `node_turn` says:
+/// `long` keeps running, `asks` asks which cache to use, and anything else
+/// finishes.
+async fn seed_orchestrated_session(
+    env: &BuilderEnv,
+    fills_worktrees: bool,
+    node_turn: &str,
+) -> E2eResult {
+    seed_orchestrated_graph(env, fills_worktrees).await?;
+
+    install_claude_stub(env, &ORCHESTRATOR_STUB.replace("$NODE_TURN", node_turn))
+}
+
+/// Opens the orchestrated session and sends `message` to its chat.
+fn send_to_orchestrator(
+    scenario: testty::scenario::Scenario,
+    message: &str,
+) -> testty::scenario::Scenario {
+    scenario
+        .compose(&common::wait_for_agentty_startup())
+        .wait_for_text("Graph controls", 5000)
+        .compose(&common::open_selected_session_view())
+        .press_key("Enter")
+        .write_text(message)
+        .press_key("Enter")
+}
+
+/// Opens the orchestrated session and resumes its graph so `api` starts.
+fn resume_api(scenario: testty::scenario::Scenario) -> testty::scenario::Scenario {
+    scenario
+        .compose(&common::wait_for_agentty_startup())
+        .wait_for_text("Graph controls", 5000)
+        .compose(&common::open_selected_session_view())
+        .press_key("w")
+        .wait_for_text("resume required", 5000)
+        .press_key("s")
+        .wait_for_text("Action admitted", 5000)
+        .press_key("q")
+        .step(wait_for_chat_after_graph_page())
+}
+
+/// Resumes the orchestrated graph and, once `api` works in its own
+/// worktree, sends `message` to the chat.
+fn resume_then_send(
+    scenario: testty::scenario::Scenario,
+    message: &str,
+) -> testty::scenario::Scenario {
+    resume_api(scenario)
+        .wait_for_text("for node api", 30000)
+        .press_key("Enter")
+        .write_text(message)
+        .press_key("Enter")
+}
+
+/// Asserts that the frame of `capture` shows each of `expected`.
+fn assert_capture_shows(capture: &testty::proof::report::ProofCapture, expected: &[&str]) {
+    let frame = common::frame_from_capture(capture);
+    let full = Region::full(frame.cols(), frame.rows());
+    for text in expected {
+        assertion::assert_text_in_region(&frame, text, &full);
+    }
+}
+
+/// A chat message asking to drop a node that never started withdraws it,
+/// with the host's withdrawal notice.
+#[tokio::test]
+async fn orchestrated_chat_withdraws_a_node_that_never_started() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_withdraws_a_node_that_never_started")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, true, "finishes")))
+        .run(
+            |scenario| {
+                // Act
+                send_to_orchestrator(scenario, "Drop api from the graph")
+                    .wait_for_text("Withdrew api", 30000)
+                    .capture_labeled("withdrawn", "The chat's directive withdrew api")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    assert_capture_shows(
+                        &report.captures[0],
+                        &["Asked the host to withdraw api.", "[Graph] Withdrew api"],
+                    );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Extensions the chat asks for spend the session's pool until it runs
+/// out; the refusal says what is left, and the inspector shows the pool
+/// spent.
+#[tokio::test]
+async fn orchestrated_chat_extensions_stop_when_the_pool_runs_out() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_extensions_stop_when_the_pool_runs_out")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, true, "finishes")))
+        .run(
+            |scenario| {
+                // Act
+                send_to_orchestrator(scenario, "Fund api with more calls")
+                    .wait_for_text("pool has 0 calls left", 30000)
+                    .capture_labeled("refused", "The third extension finds the pool empty")
+                    .press_key("w")
+                    .wait_for_text("Calls 200/200", 5000)
+                    .capture_labeled("inspector", "The inspector shows the pool spent")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    assert_capture_shows(
+                        &report.captures[0],
+                        &["Added 100 calls", "pool has 0 calls left"],
+                    );
+                    assert_capture_shows(&report.captures[1], &["Calls 200/200"]);
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// A cancel the chat asks for waits for the terminal's confirmation;
+/// declining it keeps the node running.
+#[tokio::test]
+async fn orchestrated_chat_cancel_asks_and_a_decline_keeps_the_node() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_cancel_asks_and_a_decline_keeps_the_node")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, false, "long")))
+        .run(
+            |scenario| {
+                // Act
+                resume_then_send(scenario, "Stop api now")
+                    .wait_for_text("Confirm Cancel", 30000)
+                    .capture_labeled("asked", "The terminal asks before canceling api")
+                    .press_key("n")
+                    .wait_for_text("as you chose", 10000)
+                    .capture_labeled("kept", "Declining keeps api running")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    assert_capture_shows(
+                        &report.captures[0],
+                        &["Confirm Cancel", "The session's chat asks to cancel"],
+                    );
+                    assert_capture_shows(&report.captures[1], &["running, as you chose."]);
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// A cancel the chat asks for and the user confirms cancels exactly the
+/// running node.
+#[tokio::test]
+async fn orchestrated_chat_cancel_asks_and_a_confirmation_cancels_the_node() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_cancel_asks_and_a_confirmation_cancels_the_node")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, false, "long")))
+        .run(
+            |scenario| {
+                // Act
+                resume_then_send(scenario, "Stop api now")
+                    .wait_for_text("Confirm Cancel", 30000)
+                    .press_key("y")
+                    .wait_for_text("as you confirmed", 10000)
+                    .capture_labeled("canceled", "Confirming cancels api")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    assert_capture_shows(
+                        &report.captures[0],
+                        &["[Graph] Canceled", "as you confirmed."],
+                    );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// A directive whose target no longer allows its action, here withdrawing
+/// a node that already started, is refused with the reason, and nothing
+/// is applied.
+#[tokio::test]
+async fn orchestrated_chat_refuses_a_directive_whose_target_moved_on() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_refuses_a_directive_whose_target_moved_on")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, false, "long")))
+        .run(
+            |scenario| {
+                // Act
+                resume_then_send(scenario, "Skip api please")
+                    .wait_for_text("it can only be canceled", 30000)
+                    .capture_labeled("refused", "Withdrawing a started node is refused")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let frame = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(&frame, "[Graph Refused]", &full);
+                    assertion::assert_text_in_region(
+                        &frame,
+                        "the node started, so it can only be canceled",
+                        &full,
+                    );
+                    assertion::assert_not_visible(&frame, "Withdrew api");
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// While a node waits for an answer, a chat message reaches the
+/// orchestrator, whose answer the node receives as the orchestrator's and
+/// finishes with.
+#[tokio::test]
+async fn orchestrated_chat_answers_a_nodes_question() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_answers_a_nodes_question")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, false, "asks")))
+        .run(
+            |scenario| {
+                // Act
+                resume_api(scenario)
+                    .wait_for_text("Which cache?", 30000)
+                    .compose(&close_graph_question())
+                    .wait_for_text("Chat (1 waiting)", 5000)
+                    .capture_labeled("waiting", "The composer reaches the orchestrator")
+                    .press_key("Enter")
+                    .write_text("Tell api to use the session cache")
+                    .press_key("Enter")
+                    .wait_for_text("for the chat: Use the session cache.", 30000)
+                    .wait_for_text("1/1 done", 30000)
+                    .capture_labeled("answered", "The node took the orchestrator's answer")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    assert_capture_shows(&report.captures[0], &["Chat (1 waiting)"]);
+                    assert_capture_shows(&report.captures[1], &["[Graph] Answered", "1/1 done"]);
                 })
             },
         )

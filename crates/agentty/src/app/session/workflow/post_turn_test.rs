@@ -105,6 +105,7 @@ async fn task_publication_awaits_success_and_propagates_blocked_failed_and_panic
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
             generated_turn: None,
             is_user_message: false,
+            forwards_prompt: false,
             orchestrator: None,
             review_comment_thread_ids: Vec::new(),
             session_agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),
@@ -538,6 +539,7 @@ async fn test_auto_push_rechecks_queued_work_after_waiting_for_branch_lock() {
                 published_upstream_ref: Some("origin/wt/session-id".to_string()),
                 generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
                 is_user_message: false,
+                forwards_prompt: false,
                 orchestrator: None,
                 review_comment_thread_ids: vec!["thread-42".to_string()],
                 session_agent: AgentSelection::new(
@@ -680,6 +682,7 @@ async fn stopped_review_does_not_wait_for_publish_lock() {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
         generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
         is_user_message: false,
+        forwards_prompt: false,
         orchestrator: None,
         review_comment_thread_ids: vec!["thread-42".to_string()],
         session_agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),

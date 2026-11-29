@@ -10,14 +10,14 @@ use ag_session::{
     GraphDependency, GraphNode, GraphNodeProgress, GraphNodeStatus, GraphProposalApproval,
     GraphProposalCandidate, GraphProposalResolution, GraphProposalState,
     GraphProposalVersionOutcome, SessionGraphApproval, SessionGraphProposalPhase,
-    SessionGraphSummary, StartExecutionGraphRequest, test_support,
+    SessionGraphSummary, SessionId, StartExecutionGraphRequest, test_support,
 };
 
 use super::{
     ChildrenProgress, GraphChatCache, GraphChatGraph, GraphChatRead, GraphChatSnapshot,
-    GraphReplyBinding, GraphReplyItem, GraphReplyTarget, edge_label, graph_summary,
-    output_approval_notice, proposal_chat_notice, proposal_preview, proposal_standing,
-    withdrawn_approval_notice, withdrawn_count,
+    GraphReplyBinding, GraphReplyItem, GraphReplyTarget, OrchestratorConfirmation, edge_label,
+    graph_summary, output_approval_notice, proposal_chat_notice, proposal_preview,
+    proposal_standing, withdrawn_approval_notice, withdrawn_count,
 };
 
 #[test]
@@ -63,6 +63,8 @@ fn cache_is_session_scoped_and_refreshes_on_updates_live_status_and_failures() {
 /// A read with `snapshot` and no waiting items.
 fn read(snapshot: Option<GraphChatSnapshot>) -> GraphChatRead {
     GraphChatRead {
+        confirmation: None,
+        is_orchestrated: false,
         replies: Vec::new(),
         snapshot,
     }
@@ -86,6 +88,8 @@ fn cache_names_the_next_reply_target_and_moves_to_the_following_one() {
     let first = waiting_output("first", "research › inspect");
     let second = waiting_output("second", "build › plan");
     let replies = GraphChatRead {
+        confirmation: None,
+        is_orchestrated: false,
         replies: vec![first.clone(), second.clone()],
         snapshot: None,
     };
@@ -121,6 +125,8 @@ fn cache_names_the_next_reply_target_and_moves_to_the_following_one() {
         2,
         now,
         Ok(GraphChatRead {
+            confirmation: None,
+            is_orchestrated: false,
             replies: vec![first],
             snapshot: None,
         }),
@@ -895,4 +901,68 @@ fn proposal_graph_labels_name_the_launched_extended_or_proposed_graph() {
     assert_eq!(launched.as_deref(), Some("research"));
     assert_eq!(unknown_target, None);
     assert_eq!(generating, None);
+}
+
+#[test]
+fn an_orchestrated_chat_reaches_the_orchestrator_until_n_moves_it_to_an_item() {
+    // Arrange
+    let item = |title: &str| GraphReplyItem {
+        target: GraphReplyTarget::Proposal {
+            proposal_id: title.into(),
+        },
+        title: title.into(),
+    };
+    let confirmation = OrchestratorConfirmation {
+        batch_id: "batch".into(),
+        position: 0,
+        question: "Cancel?".into(),
+    };
+    let mut cache = GraphChatCache::default();
+    let now = Instant::now();
+    cache.complete(
+        "sess".into(),
+        1,
+        now,
+        Ok(GraphChatRead {
+            confirmation: Some(confirmation.clone()),
+            is_orchestrated: true,
+            replies: vec![item("first"), item("second")],
+            snapshot: None,
+        }),
+    );
+    let label = |cache: &GraphChatCache| cache.reply_title("sess").map(|title| title.label());
+
+    // Act
+    let to_orchestrator = (label(&cache), cache.reply_binding("sess"));
+    let moved_first = cache.choose_next_reply("sess");
+    let to_first = label(&cache);
+    cache.choose_next_reply("sess");
+    let to_second = label(&cache);
+    cache.choose_next_reply("sess");
+    let back = label(&cache);
+    let asked = cache.ask(&"sess".into(), confirmation.clone());
+    let asked_again = cache.ask(&"sess".into(), confirmation.clone());
+
+    // Assert
+    assert_eq!(
+        to_orchestrator,
+        (
+            Some("Chat (2 waiting)".to_string()),
+            GraphReplyBinding::Shown(None)
+        )
+    );
+    assert!(moved_first);
+    assert_eq!(to_first.as_deref(), Some("Reply to first (1/2)"));
+    assert_eq!(to_second.as_deref(), Some("Reply to second (2/2)"));
+    assert_eq!(back.as_deref(), Some("Chat (2 waiting)"));
+    assert!(cache.is_orchestrated("sess"));
+    assert!(!cache.is_orchestrated("other"));
+    assert_eq!(cache.confirmation("sess"), Some(&confirmation));
+    assert!(asked);
+    assert!(!asked_again);
+    assert_eq!(
+        cache.take_asked(),
+        Some((SessionId::from("sess"), confirmation))
+    );
+    assert_eq!(cache.take_asked(), None);
 }

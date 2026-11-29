@@ -501,10 +501,39 @@ identities. The brief is bounded to 8 graphs of 16 nodes, 8 waiting items, 3 KiB
 notes, and 12 KiB in all, dropping notes, then agent descriptions, then the nodes of
 settled graphs, then the oldest graphs; limits and waiting items stay. The turn's
 `OrchestratorScope` keeps exactly the handles and identifiers the bounded brief lists.
-The host applies no directive kind yet, so the brief says so; the host reads at most 8
-of a turn's directives and refuses them all with one `[Graph Refused]` notice of one
-line per kind and reason with its count, plus one counting the entries past that bound.
-A brief that cannot be read lets the turn run without one.
+The host applies every directive kind but `start_graph` and `expand_graph`, which it
+refuses. It reads at most 8 of a turn's directives; the worker resolves each against the
+scope into the exact execution, output version, or revision the brief showed and records
+it in `session_orchestration_directive`, `pending` or `refused`, in the transaction that
+persists the turn, writing one `[Graph Refused]` notice of one line per kind and reason
+with its count, plus one counting the entries past that bound. An
+`AppEvent::OrchestratorDirectivesRecorded` then makes the reducer apply each pending
+directive through the command gateway as `CommandInitiator::Orchestrator`, under an
+action identity derived from its batch and position, after checking its target is still
+the one the turn saw; it writes a `[Graph]` or `[Graph Refused]` notice and records the
+outcome, which the next brief reports. The gateway admits only withdrawing, answering,
+accepting, and resuming from that initiator. The reducer applies only the batch the
+event names, so a pending directive of an earlier turn never runs after a later message.
+A model-written answer reaches the node as `GraphNodeContinuation::OrchestratorReply`,
+framed as the orchestrator's and never as the user's reply; its notice quotes a bounded
+line and says when it shortened it, and the node's conversation keeps the whole answer.
+Accepting an output needs the user's own turn, and forwarding needs the user's message
+verbatim: a turn answering questions, or one a later prompt was steered into, has
+nothing to forward. An extension does not go through the gateway's budget mutation: it
+refuses a completed graph as that mutation does, then allots its calls from the
+session's pool and records the budget extension in one store transaction, and a grant
+tells paired devices to refetch; the user raises the pool with the terminal-only
+`ExtendSessionCallPool` mutation. A cancel is never applied from a directive: it waits
+as `awaiting_confirmation`, the session view asks, and only the user's confirmation
+admits it for that exact execution; the brief lists it as a waiting confirmation until
+then. A second cancel of an execution already asked about is refused, and a cancel whose
+execution ended before the answer is closed as moot instead of asked. An outcome counts
+as reported only while it still holds the state the brief showed. Directives a restart
+left pending or unanswered are refused at startup, and a failed refusal fails startup.
+In an orchestrated session a terminal message reaches the orchestrator unless `n` moved
+it to a waiting item; the session API keeps answering items first, and no orchestrator
+mutation is served to remote devices. A brief that cannot be read lets the turn run
+without one.
 
 ## Focused Review Graph
 
@@ -593,7 +622,8 @@ ties in graph creation and declaration order. The terminal composer names the it
 next reply answers and binds its message to that exact item; the message is refused,
 keeping its draft, once that item no longer waits or while an item waits that the
 composer did not name. The session view's `n` moves the next reply to the following
-item. A recovered reply always acts on the item it was recorded for.
+item; in an orchestrated session the message reaches the orchestrator until `n` moves it
+to an item. A recovered reply always acts on the item it was recorded for.
 
 An output of a paused graph other than the session's newest working graph waits for a
 resume: no reply reaches it, and waiting counts show it as needing a resume rather than

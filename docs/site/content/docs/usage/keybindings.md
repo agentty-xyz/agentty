@@ -219,31 +219,31 @@ Press `T` from session view; see
 Press `w` from session view. Actions appear only when the displayed snapshot supports
 them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 
-| Key                              | Action                                           |
-| -------------------------------- | ------------------------------------------------ |
-| `[` / `]`                        | Previous / next graph                            |
-| `p`                              | Return to the pending proposal                   |
-| `j` / `k`, `Down` / `Up`         | Select node                                      |
-| `r`                              | Refresh graph state                              |
-| `N`                              | Show the session's shared notes                  |
-| `o`                              | Inspect next output                              |
-| `J` / `K`, `PageDown` / `PageUp` | Scroll details                                   |
-| `Home`                           | Scroll to top                                    |
-| `a`                              | Accept the displayed output version              |
-| `e`                              | Reply to or revise the selected task             |
-| `t`                              | Retry selected failed node                       |
-| `d`                              | Withdraw unstarted node, or discard its worktree |
-| `c`                              | Confirm stopping the selected running node       |
-| `s`                              | Resume paused graph dispatch                     |
-| `b`                              | Add provider calls to a spent budget             |
-| `x`                              | Confirm cancellation of the whole graph          |
-| `f`                              | List ignored worktree directories to free        |
-| `Enter`                          | Submit graph input                               |
-| `Ctrl+r`                         | Refresh and reconcile a rejected draft           |
-| `PageUp` / `PageDown` in input   | Scroll the editor notice                         |
-| `Alt+Enter` / `Shift+Enter`      | Insert newline in graph input                    |
-| `Esc`                            | Cancel graph input, or return to session view    |
-| `q`                              | Return to session view while outside graph input |
+| Key                              | Action                                                                                    |
+| -------------------------------- | ----------------------------------------------------------------------------------------- |
+| `[` / `]`                        | Previous / next graph                                                                     |
+| `p`                              | Return to the pending proposal                                                            |
+| `j` / `k`, `Down` / `Up`         | Select node                                                                               |
+| `r`                              | Refresh graph state                                                                       |
+| `N`                              | Show the session's shared notes                                                           |
+| `o`                              | Inspect next output                                                                       |
+| `J` / `K`, `PageDown` / `PageUp` | Scroll details                                                                            |
+| `Home`                           | Scroll to top                                                                             |
+| `a`                              | Accept the displayed output version                                                       |
+| `e`                              | Reply to or revise the selected task                                                      |
+| `t`                              | Retry selected failed node                                                                |
+| `d`                              | Withdraw unstarted node, or discard its worktree                                          |
+| `c`                              | Confirm stopping the selected running node                                                |
+| `s`                              | Resume paused graph dispatch                                                              |
+| `b`                              | Add provider calls to a spent budget, or raise the chat's call pool when none is selected |
+| `x`                              | Confirm cancellation of the whole graph                                                   |
+| `f`                              | List ignored worktree directories to free                                                 |
+| `Enter`                          | Submit graph input                                                                        |
+| `Ctrl+r`                         | Refresh and reconcile a rejected draft                                                    |
+| `PageUp` / `PageDown` in input   | Scroll the editor notice                                                                  |
+| `Alt+Enter` / `Shift+Enter`      | Insert newline in graph input                                                             |
+| `Esc`                            | Cancel graph input, or return to session view                                             |
+| `q`                              | Return to session view while outside graph input                                          |
 
 On a stopped standalone node, or on any standalone node once its session has merged or
 been canceled, `d` discards its worktree and branch instead, asking you to type

@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT\n    batch_id AS \"batch_id!: String\",\n    position AS \"position!: i64\",\n    directive AS \"directive!: String\",\n    state AS \"state!: String\",\n    detail AS \"detail!: String\",\n    created_at AS \"created_at!: i64\"\nFROM session_orchestration_directive\nWHERE session_id = ? AND state = ?\nORDER BY created_at, batch_id, position\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "batch_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_directive",
+            "name": "batch_id"
+          }
+        }
+      },
+      {
+        "name": "position!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_directive",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "name": "directive!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_directive",
+            "name": "directive"
+          }
+        }
+      },
+      {
+        "name": "state!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_directive",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "detail!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_directive",
+            "name": "detail"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_directive",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "75aab5d122288c159a32f1f1ebb47c01ff77863790e0f4050d2c58a55ecf8c30"
+}

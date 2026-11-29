@@ -6,6 +6,9 @@ pub(crate) mod support;
 #[path = "key_handler_test/lifecycle_test.rs"]
 mod lifecycle;
 
+#[path = "key_handler_test/orchestrator_test.rs"]
+mod orchestrator;
+
 #[path = "key_handler_test/project_test.rs"]
 mod project;
 

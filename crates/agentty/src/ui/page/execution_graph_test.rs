@@ -353,6 +353,7 @@ fn inspector_renders_blocks_exact_output_and_supported_controls() {
         Some(GraphEditKind::Reply),
         Some(GraphEditKind::Cancel),
         Some(GraphEditKind::ExtendBudget),
+        Some(GraphEditKind::ExtendPool),
     ] {
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
         view.editor = kind.map(|kind| GraphEditor {
@@ -383,6 +384,9 @@ fn inspector_renders_blocks_exact_output_and_supported_controls() {
             None => assert!(rendered.contains("b add provider calls")),
             Some(GraphEditKind::ExtendBudget) => {
                 assert!(rendered.contains("provider calls to add to budget calls"));
+            }
+            Some(GraphEditKind::ExtendPool) => {
+                assert!(rendered.contains("provider calls to add to the session's pool"));
             }
             Some(_) => {}
         }
@@ -809,4 +813,27 @@ fn render_text_at(
         .iter()
         .map(ratatui::buffer::Cell::symbol)
         .collect()
+}
+
+#[test]
+fn the_controls_offer_raising_the_chat_call_pool_when_no_budget_is_spent() {
+    // Arrange
+    let mut view = graph_view();
+    view.orchestrator_calls = Some((200, 200));
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).expect("terminal");
+
+    // Act
+    terminal
+        .draw(|frame| render(frame, frame.area(), &view, &MarkdownRenderCache::default()))
+        .expect("render");
+
+    // Assert
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect();
+    assert!(rendered.contains("b raise chat call pool"));
 }

@@ -136,6 +136,8 @@ async fn show_replies(app: &mut App) {
         0,
         now,
         Ok(GraphChatRead {
+            confirmation: None,
+            is_orchestrated: false,
             replies,
             snapshot: None,
         }),
@@ -479,12 +481,13 @@ async fn an_orchestrator_brief_shows_each_waiting_item_without_its_output_body()
     // Assert
     let shown = items
         .iter()
-        .map(|(graph_id, item)| {
+        .map(|waiting| {
             (
-                graph_id.as_deref(),
-                item.kind,
-                item.node.as_deref(),
-                item.text.as_str(),
+                waiting.graph_id.as_deref(),
+                waiting.item.kind,
+                waiting.item.node.as_deref(),
+                waiting.item.text.as_str(),
+                waiting.target.is_some(),
             )
         })
         .collect::<Vec<_>>();
@@ -495,33 +498,37 @@ async fn an_orchestrator_brief_shows_each_waiting_item_without_its_output_body()
                 Some("research"),
                 ag_protocol::OrchestratorBriefWaitingKind::Question,
                 Some("first"),
-                "Which update?"
+                "Which update?",
+                true
             ),
             (
                 Some("build"),
                 ag_protocol::OrchestratorBriefWaitingKind::Question,
                 Some("first"),
-                "Which update?"
+                "Which update?",
+                true
             ),
             (
                 Some("graph"),
                 ag_protocol::OrchestratorBriefWaitingKind::Output,
                 Some("first"),
-                "Output `response` waits for acceptance."
+                "Output `response` waits for acceptance.",
+                true
             ),
             (
                 None,
                 ag_protocol::OrchestratorBriefWaitingKind::Proposal,
                 None,
-                "Graph proposal v1 waits for the user's approval."
+                "Graph proposal v1 waits for the user's approval.",
+                false
             ),
         ]
     );
-    assert!(items.iter().all(|(_, item)| item.graph.is_none()));
+    assert!(items.iter().all(|waiting| waiting.item.graph.is_none()));
     assert!(
         !items
             .iter()
-            .any(|(_, item)| item.text.contains("Plan body"))
+            .any(|waiting| waiting.item.text.contains("Plan body"))
     );
 }
 
