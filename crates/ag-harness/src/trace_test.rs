@@ -1004,6 +1004,8 @@ fn lifecycle_error_types_are_bounded_and_documentable() {
         TurnErrorType::BudgetLedger(LimitKind::ModelRequests),
         TurnErrorType::BudgetLedger(LimitKind::ToolCalls),
         TurnErrorType::BudgetLedger(LimitKind::WallTime),
+        TurnErrorType::RunLimit(LimitKind::WindowQuota),
+        TurnErrorType::BudgetLedger(LimitKind::WindowQuota),
         TurnErrorType::RepositoryRequired,
         TurnErrorType::Session,
     ];
@@ -1038,6 +1040,8 @@ fn lifecycle_error_types_are_bounded_and_documentable() {
             "budget_ledger_model_requests",
             "budget_ledger_tool_calls",
             "budget_ledger_wall_time",
+            "budget_ledger_window_quota",
+            "budget_ledger_window_quota",
             "repository_required",
             "session_error",
         ]

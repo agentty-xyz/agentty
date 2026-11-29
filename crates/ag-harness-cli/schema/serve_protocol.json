@@ -976,6 +976,11 @@
           "type": "string",
           "const": "cost",
           "description": "A ledger's cost cap: micro-USD."
+        },
+        {
+          "type": "string",
+          "const": "window_quota",
+          "description": "A ledger's per-window quota: requests, tokens, or micro-USD within\nthe current time window. The same request is refused again until the\nwindow resets, or always when its estimate alone passes a quota cap."
         }
       ],
       "description": "Which limit stopped a run: one of its [`RunLimits`], or a cap of the\nbudget ledger that refused its next model request.\n\nIt serializes as its `snake_case` name."

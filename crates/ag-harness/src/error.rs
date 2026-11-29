@@ -57,7 +57,10 @@ pub enum ErrorKind {
     Cancelled,
     /// The run reached one of its [`crate::RunLimits`], or its
     /// [`crate::budget::BudgetLedger`] refused its next model request;
-    /// retrying the same run would reach the same limit.
+    /// retrying the same run would reach the same limit. With
+    /// [`LimitKind::WindowQuota`] it does so until the window resets, which
+    /// [`crate::budget::QuotaBalance::resets_in`] reports, unless the
+    /// request's estimate alone passes a quota cap, which no window admits.
     BudgetExhausted(LimitKind),
     /// The provider limited the request rate; retry after
     /// [`RunError::retry_after`] when present.

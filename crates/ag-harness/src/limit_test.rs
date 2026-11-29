@@ -138,6 +138,7 @@ fn limit_kinds_have_stable_names() {
         LimitKind::Tokens,
         LimitKind::WallTime,
         LimitKind::Cost,
+        LimitKind::WindowQuota,
     ];
 
     // Act
@@ -152,7 +153,8 @@ fn limit_kinds_have_stable_names() {
             "tool_calls",
             "tokens",
             "wall_time",
-            "cost"
+            "cost",
+            "window_quota"
         ]
     );
     assert_eq!(serialized, json!(names));

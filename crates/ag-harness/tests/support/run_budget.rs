@@ -5,7 +5,9 @@
 //! report no usage are charged their estimate, queued requests hold no
 //! budget, and a catalog concurrency cap bounds in-flight requests across
 //! harnesses, including ones built from a registration of the entry, and
-//! releases its permits when a request is dropped.
+//! releases its permits when a request is dropped. A budget's quota window
+//! refuses requests past its cap at once, without waiting, until the window
+//! resets.
 
 use std::error::Error;
 use std::future::{IntoFuture, pending, poll_fn};
@@ -16,6 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use ag_harness::budget::Quota;
 use ag_harness::catalog::{ModelSelector, ModelSpec, Pricing};
 use ag_harness::model::{
     CompletionMetadata, CompletionUsage, ModelCompletion, ModelMessage, ModelRegistry,
@@ -32,7 +35,7 @@ use async_trait::async_trait;
 use futures_core::Stream;
 use serde_json::json;
 use tokio::sync::Notify;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::model_profile_fixture::unbounded_model_profile;
 
@@ -52,6 +55,9 @@ const OVER_OUTPUT_TOKENS: u64 = 120;
 
 /// Time [`BudgetModel`] takes per answered request.
 const REQUEST_TIME: Duration = Duration::from_millis(10);
+
+/// Window length of the quota tests.
+const QUOTA_PERIOD: Duration = Duration::from_secs(60);
 
 /// Answers by prompt and counts requests in flight. Answers take
 /// [`REQUEST_TIME`] and report 50 input and [`OUTPUT_TOKENS`] output tokens:
@@ -393,6 +399,102 @@ async fn a_run_refused_mid_run_keeps_its_usage_and_its_session_stays_usable()
     assert_eq!(run_budget.balance().spent_micro_usd, REQUEST_MICRO_USD);
     assert_eq!(harness_budget.balance().spent_micro_usd, REQUEST_MICRO_USD);
     assert_eq!(model.requests(), 3);
+
+    Ok(())
+}
+
+/// A harness budget allowing two requests per window admits a one-request
+/// run and the first request of a two-request run, then refuses the second
+/// at once with `WindowQuota`: the run keeps the first request's usage,
+/// reports the limit on the wire as not retryable, and the session's next
+/// run is admitted once the window resets.
+#[tokio::test(start_paused = true)]
+async fn a_window_quota_refuses_requests_at_once_until_its_window_resets()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let model = Arc::new(BudgetModel::default());
+    let budget = SharedBudget::new().with_quota(Quota::new(QUOTA_PERIOD).with_max_requests(2));
+    let harness = Harness::builder()
+        .catalog(catalog(&model, None)?)
+        .budget(Arc::new(budget.clone()))
+        .store(Arc::new(MemoryStore::new()))
+        .build()?;
+    let session = harness.session("quota", name_schema()?).create().await?;
+    let first = session.run(request("answer")?).await;
+    let started = Instant::now();
+
+    // Act
+    let (stream, handle) = session.run(request("two")?).into_parts();
+    let (events, refused) = tokio::join!(drain(stream), handle.outcome());
+    let run_time = started.elapsed();
+    let resets_in = budget
+        .balance()
+        .quota
+        .and_then(|window| window.resets_in)
+        .ok_or("the window opened")?;
+    sleep(resets_in).await;
+    let after_reset = session.run(request("answer")?).await;
+
+    // Assert
+    assert!(first.result.is_ok());
+    let error = refused.result.as_ref().err().ok_or("refused")?;
+    assert_eq!(
+        error.kind(),
+        ErrorKind::BudgetExhausted(LimitKind::WindowQuota)
+    );
+    assert!(run_time < Duration::from_secs(1), "refused without waiting");
+    assert_eq!(refused.report.model_requests().len(), 1);
+    assert_eq!(refused.usage.output, u64::from(OUTPUT_TOKENS));
+    let Some(RunEventKind::Completed(summary)) = events.last().map(|event| &event.kind) else {
+        return Err("the run ends with its Completed event".into());
+    };
+    let failure = serde_json::to_value(summary.error.as_ref().ok_or("failure")?)?;
+    assert_eq!(
+        (&failure["kind"], &failure["limit"], &failure["retryable"]),
+        (
+            &json!("budget_exhausted"),
+            &json!("window_quota"),
+            &json!(false)
+        )
+    );
+    assert!(
+        after_reset.result.is_ok(),
+        "the reset window admits the run"
+    );
+    assert_eq!(model.requests(), 3);
+
+    Ok(())
+}
+
+/// Parallel runs sharing one request quota are admitted up to its cap
+/// exactly; the rest are refused at once instead of waiting for the
+/// admitted requests to settle.
+#[tokio::test(start_paused = true)]
+async fn parallel_runs_sharing_one_quota_admit_exactly_its_request_cap()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let model = Arc::new(BudgetModel::default());
+    let budget = SharedBudget::new().with_quota(Quota::new(QUOTA_PERIOD).with_max_requests(3));
+    let harness = budgeted_harness(&model, &budget, None)?;
+
+    // Act
+    let outcomes = parallel_runs(&harness, "answer", 8).await?;
+
+    // Assert
+    let kinds = error_kinds(&outcomes);
+    let refused = Some(ErrorKind::BudgetExhausted(LimitKind::WindowQuota));
+    assert_eq!(kinds.iter().filter(|kind| kind.is_none()).count(), 3);
+    assert_eq!(kinds.iter().filter(|kind| **kind == refused).count(), 5);
+    assert_eq!(model.requests(), 3);
+    let window = budget.balance().quota.ok_or("quota")?;
+    assert_eq!(
+        (window.requests, window.tokens, window.micro_usd),
+        (
+            3,
+            3 * (50 + u64::from(OUTPUT_TOKENS)),
+            3 * REQUEST_MICRO_USD
+        )
+    );
 
     Ok(())
 }

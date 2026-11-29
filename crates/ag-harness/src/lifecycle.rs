@@ -430,6 +430,10 @@ impl TurnErrorType {
             Self::BudgetLedger(LimitKind::WallTime) => {
                 crate::telemetry::ERROR_BUDGET_LEDGER_WALL_TIME
             }
+            // No run limit has a window, so only a ledger stops a turn at it.
+            Self::RunLimit(LimitKind::WindowQuota) | Self::BudgetLedger(LimitKind::WindowQuota) => {
+                crate::telemetry::ERROR_BUDGET_LEDGER_WINDOW_QUOTA
+            }
             Self::RepositoryRequired => crate::telemetry::ERROR_REPOSITORY_REQUIRED,
             Self::ComparisonRepositoryMismatch => {
                 crate::telemetry::ERROR_COMPARISON_REPOSITORY_MISMATCH
