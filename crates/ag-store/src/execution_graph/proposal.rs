@@ -2,8 +2,8 @@
 
 use ag_protocol::GraphProposalOutcome;
 use ag_session::{
-    GraphProposalAction, GraphProposalApproval, GraphProposalReplyOutcome, GraphProposalState,
-    GraphProposalVersion, GraphProposalVersionOutcome,
+    GraphProposalAction, GraphProposalApproval, GraphProposalChoice, GraphProposalReplyOutcome,
+    GraphProposalState, GraphProposalVersion, GraphProposalVersionOutcome,
 };
 use async_trait::async_trait;
 use sqlx::{Row, SqliteConnection};
@@ -17,7 +17,12 @@ use crate::execution_graph::{GraphProposalReplyRecord, SqliteGraphRepository};
 #[async_trait]
 pub trait GraphProposalRepository: Send + Sync {
     /// Captures original input and the first generation reservation once.
+    /// Every captured candidate must be its graph's stored snapshot at the
+    /// captured revision, in the same session, and not canceled.
     async fn create(&self, state: &GraphProposalState) -> Result<bool, DbError>;
+    /// Returns when the proposal was first requested, in Unix seconds, or
+    /// `None` when it does not exist.
+    async fn created_at(&self, id: &str) -> Result<Option<i64>, DbError>;
     /// Loads a current or historical immutable preview with its action
     /// receipts.
     async fn get(
@@ -44,9 +49,10 @@ pub trait GraphProposalRepository: Send + Sync {
         version: u32,
         outcome: &GraphProposalVersionOutcome,
     ) -> Result<(), DbError>;
-    /// Atomically publishes the inspected snapshot and approval receipt. An
-    /// expansion instead appends its nodes to the captured base, which must
-    /// still be the current revision.
+    /// Atomically publishes the inspected snapshot, its purpose label, and
+    /// the approval receipt. An expansion instead appends its nodes to the
+    /// captured graph its target chose, which must still be at the captured
+    /// revision, and leaves that graph's label as it is.
     /// Duplicate approval returns false and must never restart dispatch.
     async fn approve(&self, id: &str, version: u32) -> Result<bool, DbError>;
     /// Permanently discards one current unapproved proposal.
@@ -127,22 +133,34 @@ impl SqliteGraphRepository {
         Ok(state)
     }
 
-    /// Resolution of `state`'s current version into graph `graph_id`.
-    fn proposal_resolution<'a>(
-        state: &'a GraphProposalState,
-        graph_id: &'a str,
-    ) -> ag_session::GraphProposalResolution<'a> {
-        ag_session::GraphProposalResolution {
-            agent: state.agent,
-            answers: &state.version.answers,
-            definitions: &state.definitions,
-            graph_id,
-            limits: &state.limits,
-            permission: state.permission,
-            request: &state.input.request,
-            revision_attachments: &state.version.attachments,
-            session_id: &state.input.session_id,
+    /// Checks that every candidate `state` captured is its graph's stored
+    /// snapshot at the captured revision, with its stored label, in the
+    /// proposal's session, and not canceled.
+    async fn proposal_check_candidates(
+        connection: &mut SqliteConnection,
+        state: &GraphProposalState,
+    ) -> Result<(), DbError> {
+        for candidate in &state.candidates {
+            let graph = &candidate.graph;
+            let stored = Self::graph(&mut *connection, &graph.id, Some(graph.revision)).await?;
+            let label: Option<Option<String>> =
+                sqlx::query_scalar("SELECT label FROM execution_graph WHERE id = ?")
+                    .bind(&graph.id)
+                    .fetch_optional(&mut *connection)
+                    .await?;
+            if stored.as_ref() != Some(graph)
+                || graph.session_id != state.input.session_id
+                || label.flatten() != candidate.label
+                || Self::cancelled(&mut *connection, &graph.id).await?
+            {
+                return Err(Self::invalid(
+                    "Graph proposals may only extend stored graphs of their session that can take \
+                     more work",
+                ));
+            }
         }
+
+        Ok(())
     }
 
     async fn proposal_insert_version(
@@ -180,21 +198,8 @@ impl GraphProposalRepository for SqliteGraphRepository {
             return Err(Self::invalid("Invalid initial proposal capture"));
         }
         let mut transaction = begin_write(&self.pool, "create graph proposal").await?;
-        // An expansion captures the exact stored revision it extends.
-        let stored_base = match &state.base {
-            Some(base) => Self::graph(&mut transaction, &base.id, Some(base.revision)).await?,
-            None => None,
-        };
-        if state.base != stored_base
-            || state
-                .base
-                .as_ref()
-                .is_some_and(|base| base.session_id != state.input.session_id)
-        {
-            return Err(Self::invalid(
-                "Graph expansion must capture its stored target in the same session",
-            ));
-        }
+        // Generation may only extend the exact stored revisions it is shown.
+        Self::proposal_check_candidates(&mut transaction, state).await?;
         let inserted = sqlx::query(
             "INSERT OR IGNORE INTO graph_proposal (id, session_id, version, capture, created_at) \
              VALUES (?, ?, 1, ?, ?)",
@@ -223,6 +228,13 @@ impl GraphProposalRepository for SqliteGraphRepository {
         transaction.commit().await?;
 
         Ok(inserted)
+    }
+
+    async fn created_at(&self, id: &str) -> Result<Option<i64>, DbError> {
+        sqlx::query_scalar!("SELECT created_at FROM graph_proposal WHERE id = ?", id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(Into::into)
     }
 
     async fn get(
@@ -437,53 +449,46 @@ impl GraphProposalRepository for SqliteGraphRepository {
             return Err(Self::invalid("Clarification cannot be approved"));
         };
         let now = self.timestamp_source.now_timestamp_seconds();
-        if let Some(base) = &state.base {
-            // An expansion appends exactly the inspected nodes to the
-            // captured base, which must still be the current revision, and
-            // spends from the budgets fixed when the base launched.
-            let expected = Self::proposal_resolution(&state, &base.id)
-                .resolve_expansion(base, proposal)
-                .map_err(Self::invalid)?;
-            if launch.graph != expected || !launch.provider_call_limits.is_empty() {
-                return Err(Self::invalid(
-                    "Resolved expansion does not match inspected proposal",
-                ));
+        // The inspected launch must be exactly what the version's target and
+        // nodes resolve to against the captured graphs.
+        let choice = state.choice(proposal).map_err(Self::invalid)?;
+        let expected = state.launch(&choice, proposal).map_err(Self::invalid)?;
+        if **launch != expected {
+            return Err(Self::invalid(
+                "Resolved snapshot or limits do not match inspected proposal",
+            ));
+        }
+        match choice {
+            GraphProposalChoice::Expansion(candidate) => {
+                // An expansion appends exactly the inspected nodes to the
+                // chosen graph, which must still be at the captured
+                // revision, and spends from the budgets fixed when it
+                // launched.
+                let base = &candidate.graph;
+                let request = ag_session::ExpandExecutionGraphRequest {
+                    graph: ag_session::GraphControlRequest {
+                        graph_id: base.id.clone(),
+                        revision: base.revision,
+                    },
+                    id: format!("graph-proposal:{id}:{version}"),
+                    nodes: expected.graph.nodes[base.nodes.len()..].to_vec(),
+                };
+                Self::expand_in(&mut transaction, &request, now).await?;
             }
-            let request = ag_session::ExpandExecutionGraphRequest {
-                graph: ag_session::GraphControlRequest {
-                    graph_id: base.id.clone(),
-                    revision: base.revision,
-                },
-                id: format!("graph-proposal:{id}:{version}"),
-                nodes: expected.nodes[base.nodes.len()..].to_vec(),
-            };
-            Self::expand_in(&mut transaction, &request, now).await?;
-        } else {
-            let expected = Self::proposal_resolution(&state, &format!("proposal:{id}:{version}"))
-                .resolve(proposal)
-                .map_err(Self::invalid)?;
-            if launch.graph != expected
-                || launch.provider_call_limits
-                    != std::collections::BTreeMap::from([(
-                        format!("{}:calls", expected.id),
-                        state.limits.provider_calls,
-                    )])
-            {
-                return Err(Self::invalid(
-                    "Resolved snapshot or limits do not match inspected proposal",
-                ));
+            GraphProposalChoice::NewGraph { label } => {
+                // Approval fixes the inspected execution limits with the
+                // published snapshot, so execution spending is durable from
+                // its first call.
+                Self::save_in(&mut transaction, &launch.graph, None, now).await?;
+                Self::label_in(&mut transaction, &launch.graph.id, label.as_deref()).await?;
+                Self::open_budgets(
+                    &mut transaction,
+                    &launch.graph.id,
+                    &launch.provider_call_limits,
+                    now,
+                )
+                .await?;
             }
-            // Approval fixes the inspected execution limits with the
-            // published snapshot, so execution spending is durable from its
-            // first call.
-            Self::save_in(&mut transaction, &launch.graph, None, now).await?;
-            Self::open_budgets(
-                &mut transaction,
-                &launch.graph.id,
-                &launch.provider_call_limits,
-                now,
-            )
-            .await?;
         }
         let receipt = GraphProposalApproval {
             graph_id: launch.graph.id.clone(),

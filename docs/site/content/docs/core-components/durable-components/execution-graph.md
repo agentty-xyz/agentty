@@ -57,8 +57,11 @@ flowchart LR
   with its unstarted children; it is never dispatched and no longer keeps its graph from
   completing. Withdrawal changes no revision.
 - Once executions are linked, a revision only appends nodes, by an explicit, approved
-  expansion. Existing nodes, their executions, and their pinned inputs never change, and
-  added nodes spend from the existing budgets.
+  expansion, also of a completed graph but never of a canceled one. Existing nodes,
+  their executions, and their pinned inputs never change, and added nodes spend from the
+  existing budgets.
+- A graph's purpose label is kept beside its snapshots, so labeling never changes a
+  stored snapshot or expansion record.
 - Provider-call limits are fixed at first launch and spending is recorded, so a restart
   never replenishes spent calls. Only an explicit, recorded extension adds calls.
 

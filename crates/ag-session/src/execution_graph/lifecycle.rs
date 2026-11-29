@@ -192,9 +192,10 @@ pub struct ExecutionGraphProgress {
     pub status: ExecutionGraphStatus,
 }
 
-/// Graph completion means every node that was not withdrawn settled without
-/// clarification.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Graph completion means every node of the current revision that was not
+/// withdrawn settled without clarification.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ExecutionGraphStatus {
     /// Dispatch is eligible or work is queued/running.
     Running,
@@ -202,8 +203,10 @@ pub enum ExecutionGraphStatus {
     Blocked,
     /// No live driver; an explicit resume is required.
     Paused,
-    /// Every node settled successfully without pending questions or was
-    /// withdrawn.
+    /// Every node the graph has now settled successfully without pending
+    /// questions or was withdrawn. Completion is not final: an approved
+    /// expansion appends nodes, and the graph leaves this status until they
+    /// settle too.
     Completed,
     /// At least one node requires an explicit retry.
     Failed,

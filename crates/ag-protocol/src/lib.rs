@@ -26,7 +26,7 @@ pub use graph_proposal::{
     GraphProposal, GraphProposalContext, GraphProposalDependency, GraphProposalEnvironment,
     GraphProposalExecution, GraphProposalGate, GraphProposalInput, GraphProposalNode,
     GraphProposalOutcome, GraphProposalOutput, GraphProposalPostProcessing, GraphProposalResponse,
-    GraphProposalWorkspaceAccess,
+    GraphProposalTarget, GraphProposalTargetKind, GraphProposalWorkspaceAccess,
 };
 pub use model::{
     AgentResponse, AgentResponseParseError, ProtocolRequestProfile, ReviewCommentOutcome,

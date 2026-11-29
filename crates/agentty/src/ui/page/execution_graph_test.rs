@@ -12,7 +12,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::CellWidth;
 use ratatui::style::Modifier;
 
-use super::{actions, control_rows, details, node_list, render, render_details};
+use super::{actions, control_rows, details, header_title, node_list, render, render_details};
 use crate::domain::input::InputState;
 use crate::presentation::execution_graph::tests::graph_view;
 use crate::presentation::execution_graph::{GraphEditKind, GraphEditor, GraphViewOutput};
@@ -610,4 +610,53 @@ fn controls_break_between_actions_and_never_inside_one() {
         ]
     );
     assert_eq!(control_rows(&[], 20), Vec::<String>::new());
+}
+
+#[test]
+fn inspector_header_names_the_graph_label_and_what_waits_for_a_reply() {
+    // Arrange
+    let mut view = crate::presentation::execution_graph::tests::acceptance_gated_view();
+    let unnamed = header_title(&view);
+    let launched = std::collections::BTreeSet::from(["graph".to_string()]);
+    view.names = crate::presentation::graph_names::GraphNames::new(
+        &view.graphs,
+        &launched,
+        &std::collections::BTreeMap::new(),
+    );
+    let unlabeled = header_title(&view);
+    view.names = crate::presentation::graph_names::GraphNames::new(
+        &view.graphs,
+        &launched,
+        &std::collections::BTreeMap::from([("graph".into(), "research".into())]),
+    );
+    let progress = view.progress.as_mut().expect("progress");
+    progress.nodes[0].status = GraphNodeStatus::Succeeded;
+    let labeled = header_title(&view);
+    // An older paused graph's output waits for a resume, not for a reply.
+    view.progress.as_mut().expect("progress").status = ExecutionGraphStatus::Paused;
+    let mut newer = view.graphs[0].clone();
+    newer.id = "newer".into();
+    view.graphs.push(newer);
+    let paused = header_title(&view);
+    view.graphs.clear();
+    let empty = header_title(&view);
+
+    // Assert
+    assert_eq!(
+        unnamed,
+        "Graph 1/1: graph | revision 1 | Blocked | 1 waiting for you"
+    );
+    assert_eq!(
+        unlabeled,
+        "Graph 1/1: graph 1 · graph | revision 1 | Blocked | 1 waiting for you"
+    );
+    assert_eq!(
+        labeled,
+        "Graph 1/1: research · graph | revision 1 | Blocked | 1 waiting for you"
+    );
+    assert_eq!(
+        paused,
+        "Graph 1/2: research · graph | revision 1 | Paused | 1 awaiting approval after a resume"
+    );
+    assert_eq!(empty, "Execution graphs: none saved for this session");
 }

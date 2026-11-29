@@ -29,6 +29,7 @@ use crate::app::prompt_intent::{PromptSessionMode, PromptSubmission, PromptWorkf
 use crate::app::{App, session};
 use crate::domain::session::{SessionId, Status};
 use crate::infra::db::GraphProposalReplyRecord;
+use crate::presentation::graph_chat::GraphReplyBinding;
 use crate::test_support::new_test_app;
 
 /// Lets a recovered reply reach its wait for the session runtime.
@@ -349,15 +350,17 @@ async fn sessions_without_a_pending_proposal_keep_ordinary_routing() {
             proposals
                 .expect_latest()
                 .return_once(move |_| Ok(Some(state)));
+            proposals.expect_list().returning(|_| Ok(Vec::new()));
             app.services
                 .set_graph_proposal_repository(Arc::new(proposals));
         }
 
         // Act
         let outcome = app
-            .submit_graph_proposal_reply(
+            .submit_graph_reply(
                 &SessionId::from("sess"),
                 &TurnPrompt::from_text("Hello".into()),
+                GraphReplyBinding::Next,
             )
             .await;
 
@@ -383,9 +386,10 @@ async fn failed_proposal_read_keeps_the_composer() {
 
     // Act
     let outcome = app
-        .submit_graph_proposal_reply(
+        .submit_graph_reply(
             &SessionId::from("sess"),
             &TurnPrompt::from_text("Hello".into()),
+            GraphReplyBinding::Next,
         )
         .await;
 
@@ -407,14 +411,17 @@ async fn reply_for_an_unloaded_session_keeps_the_composer_without_deciding() {
     proposals
         .expect_latest()
         .return_once(|_| Ok(Some(graph_proposal_state("preview", "ghost"))));
+    proposals.expect_list().returning(|_| Ok(Vec::new()));
+    proposals.expect_created_at().returning(|_| Ok(None));
     app.services
         .set_graph_proposal_repository(Arc::new(proposals));
 
     // Act
     let outcome = app
-        .submit_graph_proposal_reply(
+        .submit_graph_reply(
             &SessionId::from("ghost"),
             &TurnPrompt::from_text("Run it".into()),
+            GraphReplyBinding::Next,
         )
         .await;
 
@@ -531,7 +538,11 @@ fn submission(text: &str) -> PromptSubmission {
 
 /// Admits the action the background decision sent through the gateway.
 pub(in crate::app) async fn apply_next_command(app: &mut App) {
-    let command = app.sessions.next_command().await;
+    // A refused reply, or one waiting for something that never arrives,
+    // sends no command; fail instead of waiting for good.
+    let command = tokio::time::timeout(Duration::from_secs(5), app.sessions.next_command())
+        .await
+        .expect("the background decision should send its gateway command");
     app.apply_session_runtime_command(command).await;
 }
 
@@ -708,9 +719,10 @@ async fn reply_decided_after_switching_away_is_applied_on_return() {
     let away_project_id = add_project(&app, &directory, "away").await;
     let _consumer = app.sessions.foreground_consumer();
     app.switch_project(project_id).await.expect("open project");
-    app.submit_graph_proposal_reply(
+    app.submit_graph_reply(
         &SessionId::from("sess"),
         &TurnPrompt::from_text("The local target".into()),
+        GraphReplyBinding::Next,
     )
     .await;
     let command = app.sessions.next_command().await;
@@ -794,6 +806,8 @@ async fn failed_reply_persistence_keeps_the_composer_and_reports_the_error() {
         proposals
             .expect_latest()
             .returning(|_| Ok(Some(clarification_state())));
+        proposals.expect_list().returning(|_| Ok(Vec::new()));
+        proposals.expect_created_at().returning(|_| Ok(None));
         proposals
             .expect_record_reply()
             .return_once(move |_, _, _, _| match failure {
@@ -816,9 +830,10 @@ async fn failed_reply_persistence_keeps_the_composer_and_reports_the_error() {
 
         // Act
         let outcome = app
-            .submit_graph_proposal_reply(
+            .submit_graph_reply(
                 &SessionId::from("sess"),
                 &TurnPrompt::from_text("Drop it".into()),
+                GraphReplyBinding::Next,
             )
             .await;
 

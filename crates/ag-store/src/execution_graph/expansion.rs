@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use ag_session::{ExecutionGraphStatus, ExpandExecutionGraphRequest};
+use ag_session::ExpandExecutionGraphRequest;
 use sqlx::SqliteConnection;
 
 use super::SqliteGraphRepository;
@@ -30,10 +30,10 @@ impl SqliteGraphRepository {
     /// Appends `request.nodes` as the next revision inside the caller's
     /// writer transaction. Returns `false` for an identical redelivery.
     ///
-    /// The expected revision must still be current, the graph must be
-    /// neither canceled nor completed, appended nodes must not depend on a
-    /// withdrawn node, and they must spend from the graph's existing
-    /// provider-call budgets, so an expansion never adds credit.
+    /// The expected revision must still be current, the graph must not be
+    /// canceled, appended nodes must not depend on a withdrawn node, and they
+    /// must spend from the graph's existing provider-call budgets, so an
+    /// expansion never adds credit. A completed graph may be expanded.
     pub(super) async fn expand_in(
         connection: &mut SqliteConnection,
         request: &ExpandExecutionGraphRequest,
@@ -69,13 +69,10 @@ impl SqliteGraphRepository {
                 "Graph expansion must extend the current revision",
             ));
         }
+        // A completed graph takes more nodes: they are pending, so the graph
+        // leaves completion until they settle, and nothing that ran changes.
         if Self::cancelled(&mut *connection, graph_id).await? {
             return Err(Self::invalid("Canceled graphs cannot be expanded"));
-        }
-        if Self::progress_in(&mut *connection, &current).await?.status
-            == ExecutionGraphStatus::Completed
-        {
-            return Err(Self::invalid("Completed graphs cannot be expanded"));
         }
         Self::ensure_no_withdrawn_dependency(&mut *connection, graph_id, &request.nodes).await?;
         // Ledgered graphs spend from their recorded budgets; others from the

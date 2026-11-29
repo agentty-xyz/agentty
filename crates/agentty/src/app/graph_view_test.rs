@@ -8,6 +8,7 @@ use ag_store::{DbError, MockGraphRepository, StoredGraphResult};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{GraphNodeChoice, GraphViewAction};
+use crate::app::graph_node_reply::tests::with_graph_defaults;
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::execution_graph::tests::{budget_exhausted_view, graph_view};
 use crate::runtime::mode::execution_graph;
@@ -106,7 +107,11 @@ async fn inspector_selects_the_approved_graph_and_preserves_failed_proposal_read
         version: 1,
     });
     let saved = state.clone();
+    let listed = state.clone();
     let mut proposals = ag_store::MockGraphProposalRepository::new();
+    proposals
+        .expect_list()
+        .returning(move |_| Ok(vec![listed.clone()]));
     proposals
         .expect_latest()
         .once()
@@ -174,7 +179,8 @@ async fn inspector_reads_are_atomic_and_missing_results_are_not_actionable() {
                 }
             });
         }
-        app.services.set_graph_repository(Arc::new(repository));
+        app.services
+            .set_graph_repository(Arc::new(with_graph_defaults(repository)));
 
         // Act
         let result = app.load_graph_view(&mut view).await;
@@ -235,7 +241,8 @@ async fn inspector_key_actions_show_admission_and_refresh_failures() {
                 }))
             });
         }
-        app.services.set_graph_repository(Arc::new(repository));
+        app.services
+            .set_graph_repository(Arc::new(with_graph_defaults(repository)));
         view.editor = Some(crate::presentation::execution_graph::GraphEditor {
             input: crate::domain::input::InputState::with_text("cancel".into()),
             kind: crate::presentation::execution_graph::GraphEditKind::Cancel,
@@ -287,7 +294,8 @@ async fn inspector_resume_enters_the_existing_host_boundary() {
         .expect_budget_limits()
         .once()
         .return_once(|_| Ok(BTreeMap::from([("calls".into(), 3)])));
-    app.services.set_graph_repository(Arc::new(repository));
+    app.services
+        .set_graph_repository(Arc::new(with_graph_defaults(repository)));
 
     // Act
     let result = app
@@ -323,7 +331,8 @@ async fn inspector_budget_extension_records_calls_for_the_spent_budget() {
                     && !request.action_id.is_empty()
             })
             .returning(|_| Ok(true));
-        app.services.set_graph_repository(Arc::new(repository));
+        app.services
+            .set_graph_repository(Arc::new(with_graph_defaults(repository)));
         // The inspected snapshot is the projection the app shows.
         view.progress = app
             .execution_graph_progress("graph")
@@ -518,24 +527,36 @@ async fn failed_graph_navigation_restores_the_inspected_selection() {
     second.id = "other-graph".into();
     view.graphs.push(second);
     view.scroll = 2;
+    let listed = view.graphs.clone();
     let mut repository = MockGraphRepository::new();
     repository
         .expect_list_graphs()
+        .times(1)
         .return_once(|_| Err(unavailable()));
-    app.services.set_graph_repository(Arc::new(repository));
-    app.mode = AppMode::ExecutionGraph(Box::new(view));
+    repository
+        .expect_list_graphs()
+        .returning(move |_| Ok(listed.clone()));
+    repository
+        .expect_graph_labels()
+        .times(1)
+        .return_once(|_| Err(unavailable()));
+    app.services
+        .set_graph_repository(Arc::new(with_graph_defaults(repository)));
 
-    // Act
-    execution_graph::handle(
-        &mut app,
-        KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE),
-    )
-    .await;
+    // Act / Assert: a failed graph list, then a failed label read.
+    for failed in ["graph list", "labels"] {
+        app.mode = AppMode::ExecutionGraph(Box::new(view.clone()));
+        execution_graph::handle(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE),
+        )
+        .await;
 
-    // Assert
-    assert!(
-        matches!(&app.mode, AppMode::ExecutionGraph(view) if view.selected_graph == 0 && view.scroll == 2 && view.outputs[0].body == "Exact output body" && view.notice.contains("Read failed"))
-    );
+        assert!(
+            matches!(&app.mode, AppMode::ExecutionGraph(view) if view.selected_graph == 0 && view.scroll == 2 && view.outputs[0].body == "Exact output body" && view.notice.contains("Read failed")),
+            "{failed}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -571,7 +592,8 @@ async fn inspector_loads_exact_result_body_and_dispatches_shared_acceptance() {
         .once()
         .withf(move |reference, _| reference == &expected)
         .return_once(|_, _| Ok(true));
-    app.services.set_graph_repository(Arc::new(repository));
+    app.services
+        .set_graph_repository(Arc::new(with_graph_defaults(repository)));
 
     // Act
     app.load_graph_view(&mut view).await.expect("load");
@@ -639,7 +661,8 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
                 request.node_id == "first" && request.execution == graph_view().node().expect("node").executions[0] && if scenario == "retry" { request.kind == GraphNodeContinuation::Retry } else { matches!(&request.kind, GraphNodeContinuation::Reply { message, .. } if message == "Rework output") }
             }).return_once(|_| Ok(true));
         }
-        app.services.set_graph_repository(Arc::new(repository));
+        app.services
+            .set_graph_repository(Arc::new(with_graph_defaults(repository)));
         let action = match scenario {
             "reply" => GraphViewAction::Continue(GraphNodeContinuation::Reply {
                 attachments: Vec::new(),
@@ -682,7 +705,8 @@ async fn inspector_refresh_and_exit_keep_errors_visible_and_restore_session() {
                 Ok(Vec::new())
             }
         });
-        app.services.set_graph_repository(Arc::new(repository));
+        app.services
+            .set_graph_repository(Arc::new(with_graph_defaults(repository)));
         let restore = graph_view().restore;
 
         // Act: a stale dispatch after the inspector closes is harmless.

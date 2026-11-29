@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use ag_protocol::{
     GraphProposal, GraphProposalContext, GraphProposalDependency, GraphProposalGate,
-    GraphProposalNode, GraphProposalOutcome, GraphProposalResponse, ProtocolRequestProfile,
-    QuestionItem,
+    GraphProposalNode, GraphProposalOutcome, GraphProposalResponse, GraphProposalTarget,
+    ProtocolRequestProfile, QuestionItem,
 };
 use ag_session::{GraphProposalVersionOutcome, test_support as fixture};
 use testty::assertion;
@@ -86,7 +86,10 @@ async fn seed_chain(
     node_count: usize,
     gate: GraphProposalGate,
 ) -> E2eResult {
-    let mut proposal = GraphProposal { nodes: vec![first] };
+    let mut proposal = GraphProposal {
+        nodes: vec![first],
+        target: None,
+    };
     for index in 1..node_count {
         let mut node = proposal.nodes[0].clone();
         node.dependencies = vec![GraphProposalDependency {
@@ -171,7 +174,7 @@ case "$prompt" in
         esac ;;
     esac
     case "$prompt" in
-      *'or null for a new graph (JSON data): [{{'*) printf '%s\n' '{expansion}' ;;
+      *'each a possible expansion target (JSON data): [{{'*) printf '%s\n' '{expansion}' ;;
       *'Need clarification'*'revision feedback, oldest first (JSON data):'*'[]'*) printf '%s\n' '{question}' ;;
       *) printf '%s\n' '{response}' ;;
     esac ;;
@@ -209,6 +212,9 @@ fn expansion_response(first: &GraphProposalNode) -> String {
         outcome: GraphProposalOutcome::Proposal {
             proposal: GraphProposal {
                 nodes: vec![summary],
+                // The graph the first proposal launched is shown as
+                // `graph-1` at revision 1.
+                target: Some(GraphProposalTarget::expansion("graph-1", 1)),
             },
         },
     };
@@ -307,6 +313,7 @@ async fn seed_hierarchy(env: &BuilderEnv) -> E2eResult {
         env,
         GraphProposal {
             nodes: vec![tests, parent, docs],
+            target: None,
         },
     )
     .await
@@ -678,17 +685,28 @@ async fn graph_request_expands_the_running_graph() -> E2eResult {
                     .wait_for_text("Describe the task for the execution graph", 5000)
                     .write_text("also summarize the findings")
                     .press_key("Enter")
-                    .wait_for_text("Generating nodes for the execution graph…", 5000)
-                    .wait_for_text(
-                        "Graph proposal v1 ready: 1 new node for the running graph",
-                        10000,
-                    )
+                    .wait_for_text("Generating execution graph…", 5000)
+                    .wait_for_text("Graph proposal v1 ready: 1 new node for graph 1", 10000)
                     .capture_labeled("expansion", "Proposal adds a node to the running graph")
+                    // The output awaiting acceptance arose first, so the next
+                    // reply answers it; `n` moves the reply to the proposal.
+                    .press_key("n")
+                    .wait_for_text("Reply to proposal (2/2)", 5000)
                     .press_key("Enter")
                     .write_text("Approve it")
                     .press_key("Enter")
-                    .wait_for_text("2/3 done", 10000)
-                    .wait_for_text("✓ summary", 10000)
+                    // Header and rows redraw separately, so wait for one frame
+                    // that shows everything the assertions read.
+                    .step(common::wait_for_frame_text(
+                        &[
+                            "2/3 done",
+                            "● inspect",
+                            "✓ summary",
+                            "○ node-1",
+                            "inspect awaits your approval",
+                        ],
+                        &[],
+                    ))
                     .capture_labeled("expanded", "The added node runs in the same graph")
             },
             |_, report| {

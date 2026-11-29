@@ -27,7 +27,7 @@ use crate::presentation::chatgpt_sign_in::{
     CHATGPT_SIGN_IN_LOADING_LABEL, CHATGPT_SIGN_IN_TITLE, ChatGptSignInDialog,
 };
 use crate::presentation::frame_time::FrameTime;
-use crate::presentation::graph_chat::GraphChatSnapshot;
+use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
 use crate::presentation::platform::PlatformTabView;
 use crate::presentation::session_document::{SessionDocumentPanel, SessionDocumentRestore};
 use crate::presentation::setting::SettingsScreenSnapshot;
@@ -137,6 +137,7 @@ struct SessionChatRenderContext<'a> {
     color_support: style::ColorSupport,
     frame_time: FrameTime,
     graph_chat: Option<&'a GraphChatSnapshot>,
+    graph_reply: Option<GraphReplyTitle<'a>>,
     greeting_animated: &'a Cell<bool>,
     markdown_render_cache: &'a markdown::MarkdownRenderCache,
     mode: &'a AppMode,
@@ -191,6 +192,7 @@ struct FrameResources<'a> {
     diff_layout_cache: &'a page::diff::DiffLayoutCache,
     frame_time: FrameTime,
     graph_chat: Option<&'a GraphChatSnapshot>,
+    graph_reply: Option<GraphReplyTitle<'a>>,
     /// Records whether the drawn session chat painted an animating nerpa
     /// greeting.
     greeting_animated: &'a Cell<bool>,
@@ -218,6 +220,7 @@ impl<'a> FrameResources<'a> {
     {
         SessionChatRenderContext {
             graph_chat: self.graph_chat,
+            graph_reply: self.graph_reply,
             greeting_animated: self.greeting_animated,
             active_prompt_outputs: self.active_prompt_outputs,
             color_support: self.color_support,
@@ -260,6 +263,7 @@ pub(crate) fn route_frame(frame: &mut Frame, area: Rect, context: RenderContext<
     }
     let RenderContext {
         graph_chat,
+        graph_reply,
         active_project_id,
         archived_session_count,
         has_more_archived_sessions,
@@ -318,6 +322,7 @@ pub(crate) fn route_frame(frame: &mut Frame, area: Rect, context: RenderContext<
 
     let resources = FrameResources {
         graph_chat,
+        graph_reply,
         active_prompt_outputs,
         color_support,
         diff_layout_cache: render_cache_store.diff_layout_cache(),
@@ -968,6 +973,7 @@ fn render_diff_surface(
 fn render_session_chat(frame: &mut Frame, area: Rect, context: SessionChatRenderContext<'_>) {
     let SessionChatRenderContext {
         graph_chat,
+        graph_reply,
         greeting_animated,
         active_prompt_outputs,
         color_support,
@@ -1026,6 +1032,7 @@ fn render_session_chat(frame: &mut Frame, area: Rect, context: SessionChatRender
 
     page::session_chat::SessionChatPage::new(page_input)
         .graph_chat(graph_chat.filter(|snapshot| snapshot.proposal.input.session_id == session_id))
+        .graph_reply(graph_reply)
         .usage_readout(usage_readout.as_ref())
         .render(frame, area);
 }

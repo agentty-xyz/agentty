@@ -1,12 +1,12 @@
 //! Graph clarification questions answered through the session question panel.
 //!
-//! A pending graph proposal's clarification questions, or the questions of
-//! the graph node a chat reply would answer, open the same question panel as
-//! an ordinary turn's questions while their session chat is viewed. Completed
-//! answers use the ordinary clarification reply format and are sent to the
-//! exact proposal version or node execution that asked. Answers that work no
-//! longer waits for close the panel, so the questions pending now can open.
-//! Dismissing the panel keeps those questions closed until the session is
+//! The clarification questions of the item a chat reply would answer, a
+//! pending graph proposal or a waiting graph node, open the same question panel
+//! as an ordinary turn's questions while their session chat is viewed.
+//! Completed answers use the ordinary clarification reply format and are sent
+//! to the exact proposal version or node execution that asked. Answers that
+//! work no longer waits for close the panel, so the questions pending now can
+//! open. Dismissing the panel keeps those questions closed until the session is
 //! reopened; a typed chat reply still answers them.
 
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use ag_session::{GraphExecutionRef, QuestionAnswer};
 
 use crate::app::App;
 use crate::app::graph_proposal_reply::clarification_questions;
-use crate::app::graph_reply::GraphReplyOutcome;
+use crate::app::graph_reply::{GraphReplyOutcome, PendingGraphReply, PendingGraphReplyKind};
 use crate::domain::question::{QuestionItem, question_answer_message};
 use crate::domain::session::{SessionId, Status};
 use crate::domain::turn_prompt::{TurnPrompt, TurnPromptAttachment};
@@ -192,9 +192,10 @@ impl App {
         true
     }
 
-    /// Returns the graph questions the question panel of a session in
-    /// `status` would show now, as [`Self::pending_graph_questions`] finds
-    /// them, or `None` in a status that shows none.
+    /// Returns the graph questions the session snapshot of a session in
+    /// `status` reports: those of the item a session API message answers,
+    /// [`Self::api_graph_reply`], never moved by the terminal's `n` choice,
+    /// or `None` in a status that shows none.
     ///
     /// # Errors
     /// Returns an error when the proposal or graph lookup fails.
@@ -207,13 +208,16 @@ impl App {
             return Ok(None);
         }
 
-        self.pending_graph_questions(session_id).await
+        Ok(self
+            .api_graph_reply(session_id)
+            .await?
+            .and_then(|reply| self.reply_questions(reply)))
     }
 
     /// Returns the clarification questions a chat reply in this session
-    /// would answer now, following the same precedence as chat routing: a
-    /// pending proposal receives every reply, otherwise the node whose
-    /// question was asked last.
+    /// would answer now: those of the item the next reply answers, a pending
+    /// proposal or a node waiting for answers. None open while that item is
+    /// an output awaiting acceptance or a proposal whose reply is decided.
     ///
     /// # Errors
     /// Returns an error when the proposal or graph lookup fails.
@@ -221,28 +225,37 @@ impl App {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<GraphQuestions>, String> {
-        if let Some(state) = self.pending_graph_proposal(session_id).await? {
-            let questions = clarification_questions(&state);
-            if questions.is_empty() || self.is_deciding_graph_proposal_reply(&state.input.id) {
-                return Ok(None);
-            }
-
-            return Ok(Some(GraphQuestions {
-                questions: questions.to_vec(),
-                target: GraphQuestionTarget::Proposal {
-                    proposal_id: state.input.id.clone(),
-                    version: state.version.number,
-                },
-            }));
-        }
-
         Ok(self
-            .pending_graph_node_questions(session_id)
+            .next_graph_reply(session_id)
             .await?
-            .map(|(execution, questions)| GraphQuestions {
-                questions,
-                target: GraphQuestionTarget::Node(execution),
-            }))
+            .and_then(|reply| self.reply_questions(reply)))
+    }
+
+    /// The clarification questions a reply to `reply` answers: a pending
+    /// proposal's while its reply is not being decided, or a node's. None
+    /// for an output awaiting acceptance.
+    fn reply_questions(&self, reply: PendingGraphReply) -> Option<GraphQuestions> {
+        match reply.kind {
+            PendingGraphReplyKind::Proposal(state) => {
+                let questions = clarification_questions(&state);
+                if questions.is_empty() || self.is_deciding_graph_proposal_reply(&state.input.id) {
+                    return None;
+                }
+
+                Some(GraphQuestions {
+                    questions: questions.to_vec(),
+                    target: GraphQuestionTarget::Proposal {
+                        proposal_id: state.input.id.clone(),
+                        version: state.version.number,
+                    },
+                })
+            }
+            PendingGraphReplyKind::Question(node) => Some(GraphQuestions {
+                questions: node.questions,
+                target: GraphQuestionTarget::Node(node.execution),
+            }),
+            PendingGraphReplyKind::Output(_) => None,
+        }
     }
 
     /// Closes the open graph question panel without answering.

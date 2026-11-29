@@ -580,3 +580,52 @@ async fn validation_gate_needs_no_input_and_produced_or_failed_results_do_not_re
     );
     assert!(results[0].validation.is_none());
 }
+
+/// Two graphs of one session share its Env under the same durable rules as
+/// nodes of one graph: their readers overlap, and their writers serialize.
+#[tokio::test]
+async fn graphs_of_one_session_overlap_readers_and_serialize_writers() {
+    // Arrange
+    let database = crate::test_support::task_database_fixture().await;
+    let mut research = graph();
+    research.nodes = vec![reader("survey"), reader("change")];
+    research.nodes[1].execution.workspace_access = GraphWorkspaceAccess::ExclusiveWrite;
+    let mut build = research.clone();
+    build.id = "other".into();
+    for graph in [&research, &build] {
+        database
+            .graphs()
+            .save_graph(graph, None)
+            .await
+            .expect("graph");
+    }
+    let claim_in = |graph_id: &'static str, node: &'static str, id: &'static str| {
+        let database = &database;
+
+        async move {
+            database
+                .graph_dispatch()
+                .claim(graph_id, NonZeroU64::MIN, node, id, &workspace())
+                .await
+                .expect("admission")
+        }
+    };
+
+    // Act
+    let first_reader = dispatched(claim_in("graph", "survey", "first-reader").await);
+    let second_reader = dispatched(claim_in("other", "survey", "second-reader").await);
+    let writer_beside_readers = claim_in("graph", "change", "early-writer").await;
+    finish(&database, &first_reader, r#"{"answer":"done"}"#).await;
+    finish(&database, &second_reader, r#"{"answer":"done"}"#).await;
+    let first_writer = dispatched(claim_in("graph", "change", "first-writer").await);
+    let second_writer_waits = claim_in("other", "change", "waiting-writer").await;
+    finish(&database, &first_writer, r#"{"answer":"done"}"#).await;
+    let second_writer = claim_in("other", "change", "second-writer").await;
+
+    // Assert
+    assert_eq!(first_reader.record.graph_id, "graph");
+    assert_eq!(second_reader.record.graph_id, "other");
+    assert_eq!(writer_beside_readers, GraphAdmission::Blocked);
+    assert_eq!(second_writer_waits, GraphAdmission::Blocked);
+    assert!(matches!(second_writer, GraphAdmission::Claimed(_)));
+}

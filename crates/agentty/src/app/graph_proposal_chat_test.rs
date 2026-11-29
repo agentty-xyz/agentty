@@ -23,7 +23,9 @@ async fn armed_graph_requests_preserve_literal_task_text_and_ignore_empty_input(
     proposals
         .expect_create()
         .times(1)
-        .withf(|state| state.input.request.text == "query the architecture" && state.base.is_none())
+        .withf(|state| {
+            state.input.request.text == "query the architecture" && state.candidates.is_empty()
+        })
         .returning(|_| {
             Err(DbError::InvalidData {
                 entity: "proposal",

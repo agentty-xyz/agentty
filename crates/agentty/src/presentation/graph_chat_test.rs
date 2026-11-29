@@ -4,16 +4,18 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
-use ag_protocol::{GraphProposalOutcome, GraphProposalResponse, QuestionItem};
+use ag_protocol::{GraphProposalOutcome, GraphProposalResponse, GraphProposalTarget, QuestionItem};
 use ag_session::{
     ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphCompletionGate,
     GraphDependency, GraphNode, GraphNodeProgress, GraphNodeStatus, GraphProposalApproval,
-    GraphProposalResolution, GraphProposalVersionOutcome, SessionGraphApproval,
-    SessionGraphProposalPhase, SessionGraphSummary, StartExecutionGraphRequest, test_support,
+    GraphProposalCandidate, GraphProposalResolution, GraphProposalState,
+    GraphProposalVersionOutcome, SessionGraphApproval, SessionGraphProposalPhase,
+    SessionGraphSummary, StartExecutionGraphRequest, test_support,
 };
 
 use super::{
-    ChildrenProgress, GraphChatCache, GraphChatSnapshot, edge_label, graph_summary,
+    ChildrenProgress, GraphChatCache, GraphChatGraph, GraphChatRead, GraphChatSnapshot,
+    GraphReplyBinding, GraphReplyItem, GraphReplyTarget, edge_label, graph_summary,
     output_approval_notice, proposal_chat_notice, proposal_preview, proposal_standing,
     withdrawn_approval_notice, withdrawn_count,
 };
@@ -25,16 +27,17 @@ fn cache_is_session_scoped_and_refreshes_on_updates_live_status_and_failures() {
     let now = Instant::now();
     let snapshot = GraphChatSnapshot {
         error: None,
+        graphs: Vec::new(),
         progress: None,
         proposal: test_support::graph_proposal_state("proposal", "session"),
     };
 
     // Act / Assert
     assert!(cache.needs_refresh("session", 1, now));
-    assert!(!cache.complete("session".into(), 1, now, Ok(None)));
+    assert!(!cache.complete("session".into(), 1, now, Ok(GraphChatRead::default())));
     assert!(!cache.needs_refresh("session", 1, now + Duration::from_secs(2)));
     assert!(cache.needs_refresh("session", 2, now));
-    assert!(cache.complete("session".into(), 2, now, Ok(Some(snapshot.clone()))));
+    assert!(cache.complete("session".into(), 2, now, Ok(read(Some(snapshot.clone())))));
     assert_eq!(cache.snapshot("session"), Some(&snapshot));
     assert!(cache.snapshot("other").is_none());
     assert!(!cache.needs_refresh("session", 2, now));
@@ -48,8 +51,8 @@ fn cache_is_session_scoped_and_refreshes_on_updates_live_status_and_failures() {
             .as_deref(),
         Some("offline")
     );
-    assert!(cache.complete("session".into(), 2, now, Ok(Some(snapshot.clone()))));
-    assert!(!cache.complete("session".into(), 2, now, Ok(Some(snapshot))));
+    assert!(cache.complete("session".into(), 2, now, Ok(read(Some(snapshot.clone())))));
+    assert!(!cache.complete("session".into(), 2, now, Ok(read(Some(snapshot)))));
     assert!(cache.needs_refresh("other", 2, now));
     assert!(cache.complete("other".into(), 2, now, Err("offline".into())));
     assert!(cache.snapshot("session").is_none());
@@ -57,11 +60,86 @@ fn cache_is_session_scoped_and_refreshes_on_updates_live_status_and_failures() {
     assert!(cache.needs_refresh("other", 2, now + Duration::from_secs(1)));
 }
 
+/// A read with `snapshot` and no waiting items.
+fn read(snapshot: Option<GraphChatSnapshot>) -> GraphChatRead {
+    GraphChatRead {
+        replies: Vec::new(),
+        snapshot,
+    }
+}
+
+/// A waiting output whose result is `result_id`, titled `title`.
+fn waiting_output(result_id: &str, title: &str) -> GraphReplyItem {
+    GraphReplyItem {
+        target: GraphReplyTarget::Output {
+            result_id: result_id.into(),
+        },
+        title: title.into(),
+    }
+}
+
+#[test]
+fn cache_names_the_next_reply_target_and_moves_to_the_following_one() {
+    // Arrange
+    let mut cache = GraphChatCache::default();
+    let now = Instant::now();
+    let first = waiting_output("first", "research › inspect");
+    let second = waiting_output("second", "build › plan");
+    let replies = GraphChatRead {
+        replies: vec![first.clone(), second.clone()],
+        snapshot: None,
+    };
+
+    // Act / Assert
+    assert_eq!(cache.reply_binding("session"), GraphReplyBinding::Next);
+    assert!(!cache.choose_next_reply("session"));
+    cache.complete("session".into(), 1, now, Ok(GraphChatRead::default()));
+    assert_eq!(
+        cache.reply_binding("session"),
+        GraphReplyBinding::Shown(None)
+    );
+    assert!(cache.complete("session".into(), 1, now, Ok(replies.clone())));
+    let title = cache.reply_title("session").expect("next reply");
+    assert_eq!(title.label(), "Reply to research › inspect (1/2)");
+    assert_eq!(
+        cache.reply_binding("session"),
+        GraphReplyBinding::Shown(Some(first.target.clone()))
+    );
+    assert!(cache.needs_refresh("session", 1, now + Duration::from_secs(1)));
+    assert!(cache.choose_next_reply("session"));
+    assert_eq!(cache.choice("session"), Some(&second.target));
+    assert_eq!(
+        cache.reply_title("session").map(|title| title.label()),
+        Some("Reply to build › plan (2/2)".to_string())
+    );
+    assert!(cache.choose_next_reply("session"));
+    assert_eq!(cache.choice("session"), Some(&first.target));
+    assert!(cache.choose_next_reply("session"));
+    // Once the chosen item stops waiting, the next reply answers the first.
+    cache.complete(
+        "session".into(),
+        2,
+        now,
+        Ok(GraphChatRead {
+            replies: vec![first],
+            snapshot: None,
+        }),
+    );
+    let title = cache.reply_title("session").expect("remaining reply");
+    assert_eq!(title.label(), "Reply to research › inspect");
+    assert!(!cache.choose_next_reply("session"));
+    assert!(cache.reply_title("other").is_none());
+    assert_eq!(cache.choice("other"), None);
+    cache.complete("other".into(), 1, now, Ok(replies));
+    assert_eq!(cache.choice("other"), None);
+}
+
 #[test]
 fn snapshot_animates_only_while_a_preview_generates_or_graph_work_runs() {
     // Arrange
     let mut snapshot = GraphChatSnapshot {
         error: None,
+        graphs: Vec::new(),
         progress: None,
         proposal: test_support::graph_proposal_state("proposal", "session"),
     };
@@ -101,10 +179,26 @@ fn snapshot_animates_only_while_a_preview_generates_or_graph_work_runs() {
     snapshot.progress = Some(progress.clone());
     let failed_settled = snapshot.is_animating();
     progress.status = ExecutionGraphStatus::Completed;
-    snapshot.progress = Some(progress);
+    snapshot.progress = Some(progress.clone());
     let completed = snapshot.is_animating();
+    let listed = |status| GraphChatGraph {
+        graph: crate::presentation::execution_graph::tests::graph_view().graphs[0].clone(),
+        label: None,
+        name: "graph 1".into(),
+        outputs_reachable: true,
+        progress: Some(ExecutionGraphProgress {
+            status,
+            ..progress.clone()
+        }),
+    };
+    snapshot.graphs = vec![listed(ExecutionGraphStatus::Completed)];
+    let listed_settled = snapshot.is_animating();
+    snapshot.graphs.push(listed(ExecutionGraphStatus::Running));
+    let listed_running = snapshot.is_animating();
 
     // Assert
+    assert!(!listed_settled);
+    assert!(listed_running);
     assert!(generating);
     assert!(!cancelled);
     assert!(!failed);
@@ -119,14 +213,14 @@ fn cache_invalidation_refreshes_an_empty_session_once() {
     // Arrange
     let mut cache = GraphChatCache::default();
     let now = Instant::now();
-    cache.complete("session".into(), 1, now, Ok(None));
+    cache.complete("session".into(), 1, now, Ok(GraphChatRead::default()));
 
     // Act
     cache.invalidate();
 
     // Assert
     assert!(cache.needs_refresh("session", 1, now));
-    assert!(!cache.complete("session".into(), 1, now, Ok(None)));
+    assert!(!cache.complete("session".into(), 1, now, Ok(GraphChatRead::default())));
     assert!(!cache.needs_refresh("session", 1, now + Duration::from_secs(2)));
 }
 
@@ -207,10 +301,39 @@ fn chat_notice_reports_each_proposal_outcome_in_one_short_message() {
     assert_eq!(proposal_chat_notice(&state), "Graph proposal v1 cancelled.");
 }
 
-#[test]
-fn expansion_notice_and_preview_show_only_the_added_nodes() {
-    // Arrange
+/// A proposal capture showing `base`, labeled `label`, whose current version
+/// adds the nodes of `expanded` to it.
+fn expansion_state(
+    base: ExecutionGraph,
+    label: Option<&str>,
+    expanded: ExecutionGraph,
+) -> GraphProposalState {
     let mut state = test_support::graph_proposal_state("proposal", "session");
+    state.candidates = vec![GraphProposalCandidate {
+        graph: base,
+        label: label.map(str::to_string),
+        ordinal: Some(2),
+        shares_label: false,
+        status: ExecutionGraphStatus::Blocked,
+    }];
+    let mut proposal = test_support::graph_proposal();
+    proposal.target = Some(GraphProposalTarget::expansion("graph-2", 1));
+    state.version.outcome = GraphProposalVersionOutcome::Generated {
+        launch: Some(Box::new(StartExecutionGraphRequest {
+            graph: expanded,
+            provider_call_limits: BTreeMap::new(),
+        })),
+        response: GraphProposalResponse {
+            outcome: GraphProposalOutcome::Proposal { proposal },
+        },
+    };
+
+    state
+}
+
+#[test]
+fn expansion_notice_and_preview_name_the_chosen_graph_and_show_only_the_added_nodes() {
+    // Arrange
     let base = ExecutionGraph {
         id: "graph".into(),
         nodes: vec![test_support::graph_node("inspect", "session")],
@@ -220,8 +343,66 @@ fn expansion_notice_and_preview_show_only_the_added_nodes() {
     let expanded = base
         .expand(vec![test_support::graph_node("summary", "session")])
         .expect("expanded");
-    state.base = Some(base);
-    state.version.outcome = resolved_outcome(Some(expanded));
+    let labeled = expansion_state(base.clone(), Some("re`search"), expanded.clone());
+    let unlabeled = expansion_state(base.clone(), None, expanded.clone());
+    // A pending expansion stored before candidates existed names its base
+    // only, and its untargeted proposal adds to it.
+    let mut legacy = expansion_state(base, None, expanded);
+    legacy.candidates[0].ordinal = None;
+    if let GraphProposalVersionOutcome::Generated { response, .. } = &mut legacy.version.outcome
+        && let GraphProposalOutcome::Proposal { proposal } = &mut response.outcome
+    {
+        proposal.target = None;
+    }
+
+    // Act
+    let notice = proposal_chat_notice(&labeled);
+    let unlabeled_notice = proposal_chat_notice(&unlabeled);
+    let preview = proposal_preview(&labeled);
+    let legacy_preview = proposal_preview(&legacy);
+
+    // Assert: names are inert code spans carrying the graph's ordinal.
+    assert_eq!(
+        notice,
+        "Graph proposal v1 ready: 1 new node for `reˋsearch`. Reply to approve, revise, or cancel \
+         it."
+    );
+    assert!(
+        unlabeled_notice.contains("1 new node for `graph 2`."),
+        "{unlabeled_notice}"
+    );
+    assert!(
+        preview.contains(
+            "Adds nodes to `reˋsearch` (graph `graph`) after revision 1; its 1 existing nodes \
+             stay unchanged."
+        ),
+        "{preview}"
+    );
+    assert!(preview.contains("### Nodes (1)"), "{preview}");
+    assert!(preview.contains("#### 1. summary · inspector"), "{preview}");
+    assert!(!preview.contains("Run inspect"), "{preview}");
+    assert!(
+        legacy_preview.contains("Adds nodes to `graph graph` (graph `graph`)"),
+        "{legacy_preview}"
+    );
+    assert!(legacy_preview.contains("### Nodes (1)"), "{legacy_preview}");
+}
+
+#[test]
+fn new_graph_notice_and_preview_name_its_label() {
+    // Arrange
+    let mut state = test_support::graph_proposal_state("proposal", "session");
+    let mut proposal = test_support::graph_proposal();
+    proposal.target = Some(GraphProposalTarget::new_graph("implementation"));
+    let launch = state
+        .launch(&state.choice(&proposal).expect("new graph"), &proposal)
+        .expect("launch");
+    state.version.outcome = GraphProposalVersionOutcome::Generated {
+        launch: Some(Box::new(launch)),
+        response: GraphProposalResponse {
+            outcome: GraphProposalOutcome::Proposal { proposal },
+        },
+    };
 
     // Act
     let notice = proposal_chat_notice(&state);
@@ -230,18 +411,74 @@ fn expansion_notice_and_preview_show_only_the_added_nodes() {
     // Assert
     assert_eq!(
         notice,
-        "Graph proposal v1 ready: 1 new node for the running graph. Reply to approve, revise, or \
-         cancel it."
+        "Graph proposal v1 ready: 1 node · new graph `implementation`. Reply to approve, revise, \
+         or cancel it."
     );
     assert!(
-        preview.contains(
-            "Adds nodes to graph `graph` after revision 1; its 1 existing nodes stay unchanged."
-        ),
+        preview.contains("Starts a new graph labeled `implementation`."),
         "{preview}"
     );
-    assert!(preview.contains("### Nodes (1)"), "{preview}");
-    assert!(preview.contains("#### 1. summary · inspector"), "{preview}");
-    assert!(!preview.contains("Run inspect"), "{preview}");
+}
+
+#[test]
+fn snapshots_list_graphs_unless_the_latest_proposal_concerns_the_only_one() {
+    // Arrange
+    let graph = crate::presentation::execution_graph::tests::graph_view().graphs[0].clone();
+    let entry = |id: &str| GraphChatGraph {
+        graph: ExecutionGraph {
+            id: id.into(),
+            ..graph.clone()
+        },
+        label: None,
+        name: id.into(),
+        outputs_reachable: true,
+        progress: None,
+    };
+    let mut snapshot = GraphChatSnapshot {
+        error: None,
+        graphs: Vec::new(),
+        progress: None,
+        proposal: test_support::graph_proposal_state("proposal", "session"),
+    };
+    let alone = snapshot.lists_graphs();
+    snapshot.graphs = vec![entry("graph")];
+    let pending_new_graph = snapshot.lists_graphs();
+    snapshot.proposal.version.approval = Some(GraphProposalApproval {
+        graph_id: "graph".into(),
+        limits: snapshot.proposal.limits.clone(),
+        version: 1,
+    });
+    let launched_it = snapshot.lists_graphs();
+    snapshot.proposal.version.is_cancelled = true;
+    let canceled = snapshot.lists_graphs();
+    snapshot.proposal.version.is_cancelled = false;
+    snapshot.graphs.push(entry("other"));
+
+    // Act
+    let several = snapshot.lists_graphs();
+    let base = ExecutionGraph {
+        id: "graph".into(),
+        nodes: vec![test_support::graph_node("inspect", "session")],
+        revision: NonZeroU64::MIN,
+        session_id: "session".into(),
+    };
+    let expanded = base
+        .expand(vec![test_support::graph_node("summary", "session")])
+        .expect("expanded");
+    snapshot.proposal = expansion_state(base.clone(), None, expanded);
+    snapshot.graphs = vec![entry("graph")];
+    snapshot.graphs[0].graph = base;
+    let extends_it = snapshot.lists_graphs();
+
+    // Assert
+    assert!(!alone);
+    assert!(pending_new_graph);
+    assert!(!launched_it);
+    assert!(canceled);
+    assert!(several);
+    assert!(!extends_it);
+    assert!(snapshot.proposal_concerns("graph"));
+    assert!(!snapshot.proposal_concerns("other"));
 }
 
 #[test]
@@ -269,9 +506,7 @@ fn preview_numbers_children_under_their_parent_and_names_each_parent() {
     };
     let expanded = base.expand(vec![child("lint", "build")]).expect("expanded");
     state.version.outcome = resolved_outcome(Some(graph));
-    let mut expansion = state.clone();
-    expansion.base = Some(base);
-    expansion.version.outcome = resolved_outcome(Some(expanded));
+    let expansion = expansion_state(base, None, expanded);
 
     // Act
     let preview = proposal_preview(&state);
@@ -379,9 +614,9 @@ fn children_progress_says_whether_children_still_work() {
     assert_eq!(withdrawn_count(Some(&progress)), 3);
     assert_eq!(withdrawn_count(None), 0);
     assert_eq!(
-        withdrawn_approval_notice("plan"),
-        "`plan` no longer awaits your approval: the work waiting for its output was withdrawn, so \
-         chat replies now go to the session."
+        withdrawn_approval_notice("re`search", "plan"),
+        "`plan` of `reˋsearch` no longer awaits your approval: the work waiting for its output \
+         was withdrawn, so chat replies no longer reach it."
     );
 }
 
@@ -392,19 +627,20 @@ fn output_approval_notice_shows_the_output_and_the_reply_guidance() {
         (
             "Plan body\n",
             true,
-            "Plan body\n\n`plan` awaits your approval; reply in chat to accept or revise it.",
+            "Plan body\n\n`plan` of `research` awaits your approval; reply in chat to accept or \
+             revise it.",
         ),
         (
             " ",
             false,
-            "`plan` awaits your approval; reply in chat to accept it.",
+            "`plan` of `research` awaits your approval; reply in chat to accept it.",
         ),
     ];
 
     // Act / Assert
     for (output, takes_revision, expected) in cases {
         assert_eq!(
-            output_approval_notice("plan", output, takes_revision),
+            output_approval_notice("research", "plan", output, takes_revision),
             expected
         );
     }
@@ -510,19 +746,22 @@ fn graph_summary_counts_nodes_and_names_outputs_awaiting_approval() {
     });
 
     // Act
-    let starting = graph_summary(&state, None);
-    let blocked = graph_summary(&state, Some(&progress));
+    let starting = graph_summary(&state, None, true);
+    let blocked = graph_summary(&state, Some(&progress), true);
     progress.status = ExecutionGraphStatus::Paused;
-    let paused = graph_summary(&state, Some(&progress));
+    let paused = graph_summary(&state, Some(&progress), true);
+    let needs_resume = graph_summary(&state, Some(&progress), false);
     let mut withdrawn = progress.clone();
     withdrawn.nodes[1].status = GraphNodeStatus::Withdrawn;
     withdrawn.status = ExecutionGraphStatus::Completed;
-    let completed = graph_summary(&state, Some(&withdrawn));
+    let completed = graph_summary(&state, Some(&withdrawn), true);
     state.version.is_cancelled = true;
-    let cancelled = graph_summary(&state, Some(&progress));
+    let cancelled = graph_summary(&state, Some(&progress), true);
 
-    // Assert: a withdrawn node leaves the total.
+    // Assert: a withdrawn node leaves the total, and an output no reply
+    // reaches until a resume awaits no approval.
     assert_eq!((completed.done, completed.total), (1, 1));
+    assert_eq!(needs_resume.awaiting_approval, Vec::new());
     assert_eq!(
         starting,
         SessionGraphSummary {
@@ -604,4 +843,56 @@ fn dependency_labels_name_their_source_unless_it_is_drawn_above() {
         edge_label(&output("report", false), None),
         "needs report from plan"
     );
+}
+
+#[test]
+fn proposal_graph_labels_name_the_launched_extended_or_proposed_graph() {
+    // Arrange
+    let base = ExecutionGraph {
+        id: "graph".into(),
+        nodes: vec![test_support::graph_node("inspect", "session")],
+        revision: NonZeroU64::MIN,
+        session_id: "session".into(),
+    };
+    let expanded = base
+        .expand(vec![test_support::graph_node("summary", "session")])
+        .expect("expanded");
+    let mut snapshot = GraphChatSnapshot {
+        error: None,
+        graphs: vec![GraphChatGraph {
+            graph: base.clone(),
+            label: Some("research".into()),
+            name: "research".into(),
+            outputs_reachable: true,
+            progress: None,
+        }],
+        progress: None,
+        proposal: expansion_state(base, Some("research"), expanded),
+    };
+    let extending = snapshot.proposal_graph_label();
+    snapshot.proposal.version.approval = Some(GraphProposalApproval {
+        graph_id: "graph".into(),
+        limits: snapshot.proposal.limits.clone(),
+        version: 1,
+    });
+    let launched = snapshot.proposal_graph_label();
+    // A stored version whose target names no shown graph has no label.
+    snapshot.proposal.version.approval = None;
+    if let GraphProposalVersionOutcome::Generated { response, .. } =
+        &mut snapshot.proposal.version.outcome
+        && let GraphProposalOutcome::Proposal { proposal } = &mut response.outcome
+    {
+        proposal.target = Some(GraphProposalTarget::expansion("graph-9", 1));
+    }
+    let unknown_target = snapshot.proposal_graph_label();
+    snapshot.proposal = test_support::graph_proposal_state("proposal", "session");
+
+    // Act
+    let generating = snapshot.proposal_graph_label();
+
+    // Assert
+    assert_eq!(extending.as_deref(), Some("research"));
+    assert_eq!(launched.as_deref(), Some("research"));
+    assert_eq!(unknown_target, None);
+    assert_eq!(generating, None);
 }

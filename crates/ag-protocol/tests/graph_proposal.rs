@@ -72,7 +72,10 @@ fn proposal_response() -> Value {
         {"name": "review", "producer_node_id": "review", "output_name": "result"}
     ]);
 
-    json!({"outcome": {"kind": "proposal", "proposal": {"nodes": nodes}}})
+    json!({"outcome": {"kind": "proposal", "proposal": {
+        "nodes": nodes,
+        "target": {"graph_id": null, "kind": "new_graph", "label": "research", "revision": null}
+    }}})
 }
 
 /// `raw` as the typed response serializes it: a null or missing parent or
@@ -107,8 +110,23 @@ fn proposal_outcomes_round_trip_without_entering_session_question_state() {
             .expect("node object")
             .remove(key);
     }
+    let mut expansion = proposal_response();
+    expansion["outcome"]["proposal"]["target"] =
+        json!({"graph_id": "graph-2", "kind": "expansion", "label": null, "revision": 3});
+    // Responses stored before proposals named a target still load.
+    let mut untargeted = proposal_response();
+    untargeted["outcome"]["proposal"]
+        .as_object_mut()
+        .expect("proposal object")
+        .remove("target");
 
-    for raw in [proposal_response(), omitted_options, clarification] {
+    for raw in [
+        proposal_response(),
+        omitted_options,
+        expansion,
+        untargeted,
+        clarification,
+    ] {
         // Act
         let response =
             parse_protocol_response_strict(&raw.to_string(), ProtocolRequestProfile::GraphProposal)
@@ -174,6 +192,16 @@ fn proposal_parser_rejects_incomplete_mixed_or_host_authored_fields() {
             "/outcome/proposal/nodes/1/dependencies/1/gate",
             json!({"kind": "result_validated"}),
         ),
+        ("/outcome/proposal/target", json!({"label": "research"})),
+        (
+            "/outcome/proposal/target",
+            json!({"kind": "expansion", "graph_id": "graph-1", "revision": -1}),
+        ),
+        (
+            "/outcome/proposal/target",
+            json!({"kind": "new_graph", "label": 5}),
+        ),
+        ("/outcome/proposal/target", json!({"kind": "replace"})),
     ] {
         let mut raw = proposal_response();
         *raw.pointer_mut(pointer).expect("fixture path") = value;
@@ -192,6 +220,7 @@ fn proposal_parser_rejects_incomplete_mixed_or_host_authored_fields() {
         ("/outcome/proposal/nodes/1/inputs/0", "result_id"),
         ("/outcome/proposal/nodes/1/dependencies/0", "evidence"),
         ("/outcome/proposal/nodes/1/dependencies/0/gate", "accepted"),
+        ("/outcome/proposal/target", "session_id"),
     ] {
         let mut raw = proposal_response();
         raw.pointer_mut(pointer)
@@ -277,6 +306,40 @@ fn proposal_schemas_enforce_exclusive_outcomes_for_both_transport_policies() {
         let mut named_environment = proposal.clone();
         named_environment["outcome"]["proposal"]["nodes"][0]["environment"] = json!("wt/x");
         assert!(!validator.is_valid(&named_environment));
+        // A proposal names a new graph or one supplied graph it extends, in
+        // one flat object whose keys are all present; a label copied from
+        // the supplied graph beside its `graph_id` still validates, and the
+        // host decides what applies.
+        let mut expansion = proposal.clone();
+        expansion["outcome"]["proposal"]["target"] =
+            json!({"graph_id": "graph-1", "kind": "expansion", "label": null, "revision": 2});
+        let mut copied_label = expansion.clone();
+        copied_label["outcome"]["proposal"]["target"]["label"] = json!("research");
+        assert!(validator.is_valid(&expansion));
+        assert!(validator.is_valid(&copied_label));
+        let mut untargeted = proposal.clone();
+        untargeted["outcome"]["proposal"]
+            .as_object_mut()
+            .expect("proposal object")
+            .remove("target");
+        for target in [
+            json!(null),
+            json!({"graph_id": "graph-1", "kind": "expansion", "label": null}),
+            json!({"graph_id": null, "kind": "new_graph", "label": 5, "revision": null}),
+            json!({"graph_id": null, "kind": "replace", "label": null, "revision": null}),
+            json!({"graph_id": "graph-1", "kind": "expansion", "label": null, "revision": 2, "status": "running"}),
+        ] {
+            let mut invalid = proposal.clone();
+            invalid["outcome"]["proposal"]["target"] = target;
+            assert!(
+                !validator.is_valid(&invalid),
+                "schema must reject {invalid}"
+            );
+        }
+        assert!(
+            !validator.is_valid(&untargeted),
+            "a proposal names its target under {policy:?}"
+        );
     }
 }
 
@@ -299,6 +362,8 @@ fn proposal_instructions_preserve_the_contract_during_bootstrap_and_refresh() {
             let normalized = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(normalized.contains("kind: \"clarification\""));
             assert!(normalized.contains("kind: \"proposal\""));
+            assert!(normalized.contains("kind: \"new_graph\""));
+            assert!(normalized.contains("kind: \"expansion\""));
             assert!(normalized.contains("do not emit them"));
             assert!(normalized.contains("does not authorize execution"));
         }

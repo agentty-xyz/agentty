@@ -94,6 +94,8 @@ pub struct SessionGraphEntry {
     pub id: String,
     /// Whether the graph is a focused review that the host drives.
     pub is_focused_review: bool,
+    /// Purpose label stored beside the graph, if it has one.
+    pub label: Option<String>,
     /// Current immutable revision.
     pub revision: NonZeroU64,
 }
@@ -133,6 +135,8 @@ pub struct SessionGraph {
     pub id: String,
     /// Whether the graph is a focused review that the host drives.
     pub is_focused_review: bool,
+    /// Purpose label stored beside the graph, if it has one.
+    pub label: Option<String>,
     /// The selected node, or `None` when the graph has no progress yet.
     pub node_id: Option<String>,
     /// Every node in declaration order.

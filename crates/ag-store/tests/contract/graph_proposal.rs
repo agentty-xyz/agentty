@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use ag_protocol::{
-    GraphProposalOutcome, GraphProposalResponse, QuestionItem, TurnPrompt, TurnPromptAttachment,
+    GraphProposal, GraphProposalOutcome, GraphProposalResponse, GraphProposalTarget, QuestionItem,
+    TurnPrompt, TurnPromptAttachment,
 };
 use ag_session::test_support::{graph_proposal, graph_proposal_state};
 use ag_session::{
-    ExecutionGraph, GraphProposalAction, GraphProposalReplyOutcome, GraphProposalResolution,
-    GraphProposalState, GraphProposalVersionOutcome, StartExecutionGraphRequest,
+    ExecutionGraph, ExecutionGraphStatus, GraphControlRequest, GraphProposalAction,
+    GraphProposalCandidate, GraphProposalReplyOutcome, GraphProposalState,
+    GraphProposalVersionOutcome,
 };
 use ag_store::Database;
 
@@ -24,46 +26,47 @@ async fn seed(database: &Database) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn resolved(state: &GraphProposalState) -> Result<GraphProposalVersionOutcome, String> {
-    let proposal = graph_proposal();
-    let graph = GraphProposalResolution {
-        agent: state.agent,
-        answers: &state.version.answers,
-        definitions: &state.definitions,
-        graph_id: &format!("proposal:{}:{}", state.input.id, state.version.number),
-        limits: &state.limits,
-        permission: state.permission,
-        request: &state.input.request,
-        revision_attachments: &state.version.attachments,
-        session_id: &state.input.session_id,
-    }
-    .resolve(&proposal)?;
-    let provider_call_limits =
-        BTreeMap::from([(format!("{}:calls", graph.id), state.limits.provider_calls)]);
+/// The outcome generation records for `state` when it proposes `proposal`:
+/// the response with the launch its target resolves to.
+fn generated(
+    state: &GraphProposalState,
+    proposal: GraphProposal,
+) -> Result<GraphProposalVersionOutcome, String> {
+    let launch = state.launch(&state.choice(&proposal)?, &proposal)?;
 
     Ok(GraphProposalVersionOutcome::Generated {
-        launch: Some(Box::new(StartExecutionGraphRequest {
-            graph,
-            provider_call_limits,
-        })),
+        launch: Some(Box::new(launch)),
         response: GraphProposalResponse {
             outcome: GraphProposalOutcome::Proposal { proposal },
         },
     })
 }
 
-/// A proposal that adds a `follow` node after `inspect` to `base`.
-fn expansion_state(id: &str, base: &ExecutionGraph) -> GraphProposalState {
+fn resolved(state: &GraphProposalState) -> Result<GraphProposalVersionOutcome, String> {
+    generated(state, graph_proposal())
+}
+
+/// A proposal capture that shows generation `candidates`, each with the
+/// label and status the host read for it.
+fn expansion_state(id: &str, candidates: &[(&ExecutionGraph, Option<&str>)]) -> GraphProposalState {
     let mut state = graph_proposal_state(id, "session");
-    state.base = Some(base.clone());
+    state.candidates = candidates
+        .iter()
+        .enumerate()
+        .map(|(index, (graph, label))| GraphProposalCandidate {
+            graph: (*graph).clone(),
+            label: label.map(str::to_string),
+            ordinal: Some(index + 1),
+            shares_label: false,
+            status: ExecutionGraphStatus::Paused,
+        })
+        .collect();
 
     state
 }
 
-fn resolved_expansion(
-    state: &GraphProposalState,
-) -> Result<GraphProposalVersionOutcome, Box<dyn Error>> {
-    let base = state.base.as_ref().ok_or("expansion base")?;
+/// A proposal that adds a `follow` node after `inspect`, aimed at `target`.
+fn follow_proposal(target: Option<GraphProposalTarget>) -> GraphProposal {
     let mut proposal = graph_proposal();
     proposal.nodes[0].id = "follow".into();
     proposal.nodes[0]
@@ -72,61 +75,147 @@ fn resolved_expansion(
             gate: ag_protocol::GraphProposalGate::ExecutionSucceeded {},
             node_id: "inspect".into(),
         });
-    let graph = GraphProposalResolution {
-        agent: state.agent,
-        answers: &state.version.answers,
-        definitions: &state.definitions,
-        graph_id: &base.id,
-        limits: &state.limits,
-        permission: state.permission,
-        request: &state.input.request,
-        revision_attachments: &state.version.attachments,
-        session_id: &state.input.session_id,
-    }
-    .resolve_expansion(base, &proposal)?;
+    proposal.target = target;
 
-    Ok(GraphProposalVersionOutcome::Generated {
-        launch: Some(Box::new(StartExecutionGraphRequest {
-            graph,
-            provider_call_limits: BTreeMap::new(),
-        })),
-        response: GraphProposalResponse {
-            outcome: GraphProposalOutcome::Proposal { proposal },
-        },
-    })
+    proposal
+}
+
+/// The outcome of a proposal that adds a `follow` node after `inspect` to
+/// the candidate shown as `graph_id`.
+fn resolved_expansion(
+    state: &GraphProposalState,
+    graph_id: &str,
+) -> Result<GraphProposalVersionOutcome, Box<dyn Error>> {
+    let candidate = state
+        .candidates
+        .iter()
+        .find(|candidate| candidate.handle() == graph_id)
+        .ok_or("candidate handle")?;
+    let proposal = follow_proposal(Some(GraphProposalTarget::expansion(
+        graph_id,
+        candidate.graph.revision.get(),
+    )));
+
+    Ok(generated(state, proposal)?)
+}
+
+/// Approves a new-graph proposal `id` whose target asks for `label`, and
+/// returns the published graph.
+async fn approve_new_graph(
+    database: &Database,
+    id: &str,
+    label: &str,
+) -> Result<ExecutionGraph, Box<dyn Error>> {
+    let state = graph_proposal_state(id, "session");
+    database.graph_proposals().create(&state).await?;
+    let proposal = GraphProposal {
+        target: Some(GraphProposalTarget::new_graph(label)),
+        ..graph_proposal()
+    };
+    database
+        .graph_proposals()
+        .finish(id, 1, &generated(&state, proposal)?)
+        .await?;
+    database.graph_proposals().approve(id, 1).await?;
+
+    Ok(database
+        .graphs()
+        .load_graph(&format!("proposal:{id}:1"), None)
+        .await?
+        .ok_or("published graph")?)
 }
 
 #[tokio::test]
-async fn graph_expansion_approval_appends_to_its_captured_base_once() -> Result<(), Box<dyn Error>>
-{
+async fn new_graph_approval_stores_its_cleaned_label_beside_the_snapshot()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::in_memory().await?;
+    seed(&database).await?;
+    let long = format!("{}tail", "x".repeat(ExecutionGraph::MAX_LABEL_CHARS));
+
+    // Act
+    let research = approve_new_graph(&database, "research", " re\u{200B}search\u{202E} ").await?;
+    let shortened = approve_new_graph(&database, "long", &long).await?;
+    let unlabeled = approve_new_graph(&database, "blank", "\u{2060}  ").await?;
+    let labels = database.graphs().graph_labels("session").await?;
+    let snapshot: String = sqlx::query_scalar(
+        "SELECT snapshot FROM execution_graph_revision WHERE execution_graph_id = ?",
+    )
+    .bind(&research.id)
+    .fetch_one(database.pool())
+    .await?;
+    let tampered = sqlx::query("UPDATE execution_graph SET label = ? WHERE id = ?")
+        .bind("x".repeat(ExecutionGraph::MAX_LABEL_CHARS + 1))
+        .bind(&research.id)
+        .execute(database.pool())
+        .await;
+
+    // Assert
+    assert_eq!(
+        labels,
+        BTreeMap::from([
+            (research.id.clone(), "research".to_string()),
+            (
+                shortened.id.clone(),
+                format!("{}…", "x".repeat(ExecutionGraph::MAX_LABEL_CHARS - 1))
+            ),
+        ])
+    );
+    assert!(!labels.contains_key(&unlabeled.id));
+    assert!(!snapshot.contains("label"));
+    assert!(tampered.is_err(), "the schema bounds stored labels");
+    assert_eq!(
+        database.graphs().graph_labels("other").await?,
+        BTreeMap::new()
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn proposals_record_when_they_were_requested() -> Result<(), Box<dyn Error>> {
     // Arrange
     let database = Database::in_memory().await?;
     seed(&database).await?;
     let state = graph_proposal_state("preview", "session");
+
+    // Act
     database.graph_proposals().create(&state).await?;
-    database
-        .graph_proposals()
-        .finish("preview", 1, &resolved(&state)?)
-        .await?;
-    database.graph_proposals().approve("preview", 1).await?;
-    let base = database
-        .graphs()
-        .load_graph("proposal:preview:1", None)
-        .await?
-        .ok_or("base graph")?;
-    let expansion = expansion_state("expand", &base);
-    let superseded = expansion_state("stale", &base);
-    let mut foreign = expansion_state("foreign", &base);
+    let created_at = database.graph_proposals().created_at("preview").await?;
+    let missing = database.graph_proposals().created_at("missing").await?;
+
+    // Assert
+    let stored: i64 =
+        sqlx::query_scalar("SELECT created_at FROM graph_proposal WHERE id = 'preview'")
+            .fetch_one(database.pool())
+            .await?;
+    assert_eq!(created_at, Some(stored));
+    assert_eq!(missing, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn graph_expansion_approval_appends_to_the_chosen_graph_once() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::in_memory().await?;
+    seed(&database).await?;
+    let research = approve_new_graph(&database, "research", "research").await?;
+    let build = approve_new_graph(&database, "build", "build").await?;
+    let shown = [(&research, Some("research")), (&build, Some("build"))];
+    let expansion = expansion_state("expand", &shown);
+    let superseded = expansion_state("stale", &shown);
+    let mut foreign = expansion_state("foreign", &shown);
     foreign.input.session_id = "other".into();
-    let mut tampered = expansion_state("tampered", &base);
-    if let Some(base) = &mut tampered.base {
-        base.nodes[0].objective = "Something else".into();
-    }
+    let mut tampered = expansion_state("tampered", &shown);
+    tampered.candidates[1].graph.nodes[0].objective = "Something else".into();
+    let mut relabeled = expansion_state("relabeled", &shown);
+    relabeled.candidates[0].label = Some("other".into());
     for state in [&expansion, &superseded] {
         database.graph_proposals().create(state).await?;
         database
             .graph_proposals()
-            .finish(&state.input.id, 1, &resolved_expansion(state)?)
+            .finish(&state.input.id, 1, &resolved_expansion(state, "graph-2")?)
             .await?;
     }
 
@@ -134,6 +223,7 @@ async fn graph_expansion_approval_appends_to_its_captured_base_once() -> Result<
     let rejected_captures = [
         database.graph_proposals().create(&foreign).await,
         database.graph_proposals().create(&tampered).await,
+        database.graph_proposals().create(&relabeled).await,
     ];
     let approved = database.graph_proposals().approve("expand", 1).await?;
     let repeated = database.graph_proposals().approve("expand", 1).await?;
@@ -145,7 +235,7 @@ async fn graph_expansion_approval_appends_to_its_captured_base_once() -> Result<
             rejected
                 .expect_err("capture")
                 .to_string()
-                .contains("must capture its stored target")
+                .contains("may only extend stored graphs of their session")
         );
     }
     assert!(approved);
@@ -156,6 +246,88 @@ async fn graph_expansion_approval_appends_to_its_captured_base_once() -> Result<
             .to_string()
             .contains("must extend the current revision")
     );
+    let expanded = database
+        .graphs()
+        .load_graph(&build.id, None)
+        .await?
+        .ok_or("expanded graph")?;
+    assert_eq!(expanded.revision.get(), 2);
+    assert_eq!(
+        expanded
+            .nodes
+            .iter()
+            .map(|node| node.id.as_str())
+            .collect::<Vec<_>>(),
+        ["inspect", "follow"]
+    );
+    // The other graph and both labels stay as they were.
+    assert_eq!(
+        database.graphs().load_graph(&research.id, None).await?,
+        Some(research.clone())
+    );
+    assert_eq!(
+        database.graphs().graph_labels("session").await?,
+        BTreeMap::from([
+            (build.id.clone(), "build".to_string()),
+            (research.id.clone(), "research".to_string()),
+        ])
+    );
+    assert_eq!(
+        database.graphs().budget_limits(&build.id).await?,
+        BTreeMap::from([(
+            format!("{}:calls", build.id),
+            expansion.limits.provider_calls
+        )])
+    );
+    let receipt = database
+        .graph_proposals()
+        .get("expand", None)
+        .await?
+        .ok_or("expansion proposal")?
+        .version
+        .approval
+        .ok_or("approval")?;
+    assert_eq!(receipt.graph_id, build.id);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn pending_expansions_stored_before_candidates_approve_onto_their_base()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: a capture stored before candidates existed names the graph
+    // it extends as `base`, and its proposal, generated before proposals
+    // named a target, has none.
+    let database = Database::in_memory().await?;
+    seed(&database).await?;
+    let base = approve_new_graph(&database, "base", "research").await?;
+    database
+        .graph_proposals()
+        .create(&graph_proposal_state("legacy", "session"))
+        .await?;
+    let mut capture = serde_json::to_value(graph_proposal_state("legacy", "session"))?;
+    capture["base"] = serde_json::to_value(&base)?;
+    sqlx::query("UPDATE graph_proposal SET capture = ? WHERE id = 'legacy'")
+        .bind(capture.to_string())
+        .execute(database.pool())
+        .await?;
+    let loaded = database
+        .graph_proposals()
+        .get("legacy", None)
+        .await?
+        .ok_or("legacy proposal")?;
+    database
+        .graph_proposals()
+        .finish("legacy", 1, &generated(&loaded, follow_proposal(None))?)
+        .await?;
+
+    // Act
+    let approved = database.graph_proposals().approve("legacy", 1).await?;
+
+    // Assert
+    assert_eq!(loaded.candidates.len(), 1);
+    assert_eq!(loaded.candidates[0].graph, base);
+    assert!(approved);
     let expanded = database
         .graphs()
         .load_graph(&base.id, None)
@@ -171,18 +343,45 @@ async fn graph_expansion_approval_appends_to_its_captured_base_once() -> Result<
         ["inspect", "follow"]
     );
     assert_eq!(
-        database.graphs().budget_limits(&base.id).await?,
-        BTreeMap::from([(format!("{}:calls", base.id), state.limits.provider_calls)])
+        database.graphs().graph_labels("session").await?,
+        BTreeMap::from([(base.id.clone(), "research".to_string())])
     );
-    let receipt = database
-        .graph_proposals()
-        .get("expand", None)
-        .await?
-        .ok_or("expansion proposal")?
-        .version
-        .approval
-        .ok_or("approval")?;
-    assert_eq!(receipt.graph_id, base.id);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn canceled_graphs_cannot_be_offered_for_expansion() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::in_memory().await?;
+    seed(&database).await?;
+    let canceled = approve_new_graph(&database, "canceled", "old").await?;
+    database
+        .graphs()
+        .cancel(&GraphControlRequest {
+            graph_id: canceled.id.clone(),
+            revision: canceled.revision,
+        })
+        .await?;
+    let offered = expansion_state("offered", &[(&canceled, Some("old"))]);
+
+    // Act
+    let capture = database.graph_proposals().create(&offered).await;
+
+    // Assert
+    assert!(
+        capture
+            .expect_err("canceled candidate")
+            .to_string()
+            .contains("may only extend stored graphs")
+    );
+    assert!(
+        database
+            .graph_proposals()
+            .get("offered", None)
+            .await?
+            .is_none()
+    );
 
     Ok(())
 }
@@ -204,8 +403,8 @@ async fn graph_expansion_approval_rejects_a_mismatched_resolution() -> Result<()
         .load_graph("proposal:preview:1", None)
         .await?
         .ok_or("base graph")?;
-    let expansion = expansion_state("expand", &base);
-    let mut outcome = resolved_expansion(&expansion)?;
+    let expansion = expansion_state("expand", &[(&base, None)]);
+    let mut outcome = resolved_expansion(&expansion, "graph-1")?;
     if let GraphProposalVersionOutcome::Generated {
         launch: Some(launch),
         ..
@@ -218,16 +417,36 @@ async fn graph_expansion_approval_rejects_a_mismatched_resolution() -> Result<()
         .graph_proposals()
         .finish("expand", 1, &outcome)
         .await?;
+    // A stored version whose target no longer names a captured graph.
+    let retargeted = expansion_state("retargeted", &[(&base, None)]);
+    let mut outcome = resolved_expansion(&retargeted, "graph-1")?;
+    if let GraphProposalVersionOutcome::Generated { response, .. } = &mut outcome
+        && let GraphProposalOutcome::Proposal { proposal } = &mut response.outcome
+    {
+        proposal.target = Some(GraphProposalTarget::expansion("graph-2", 1));
+    }
+    database.graph_proposals().create(&retargeted).await?;
+    database
+        .graph_proposals()
+        .finish("retargeted", 1, &outcome)
+        .await?;
 
     // Act
     let approval = database.graph_proposals().approve("expand", 1).await;
+    let retargeted = database.graph_proposals().approve("retargeted", 1).await;
 
     // Assert
     assert!(
         approval
             .expect_err("mismatch")
             .to_string()
-            .contains("Resolved expansion does not match")
+            .contains("Resolved snapshot or limits do not match")
+    );
+    assert!(
+        retargeted
+            .expect_err("unknown target")
+            .to_string()
+            .contains("not one of this session's graphs")
     );
     assert_eq!(
         database
@@ -283,6 +502,8 @@ async fn graph_proposal_approval_publishes_once_and_survives_restart_without_exe
         .get("preview", None)
         .await?
         .expect("proposal");
+    // A second graph of the same session, with its label.
+    let second = approve_new_graph(&database, "second", "second round").await?;
     database.pool().close().await;
     drop(database);
     let reopened = Database::open(&path).await?;
@@ -299,7 +520,18 @@ async fn graph_proposal_approval_publishes_once_and_survives_restart_without_exe
     );
     assert!(!reopened.graph_proposals().approve("preview", 1).await?);
     assert!(!reopened.graph_proposals().create(&state).await?);
-    assert_eq!(reopened.graphs().list_graphs("session").await?.len(), 1);
+    let restored = reopened.graphs().list_graphs("session").await?;
+    assert_eq!(
+        restored
+            .iter()
+            .map(|graph| graph.id.as_str())
+            .collect::<Vec<_>>(),
+        ["proposal:preview:1", second.id.as_str()]
+    );
+    assert_eq!(
+        reopened.graphs().graph_labels("session").await?,
+        BTreeMap::from([(second.id.clone(), "second round".to_string())])
+    );
     assert_eq!(
         reopened
             .graphs()

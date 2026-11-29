@@ -1,13 +1,16 @@
 //! Graph sidebar loading unit tests for the visible session.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ag_session::{GraphProposalApproval, test_support};
 use ag_store::{DbError, MockGraphProposalRepository, MockGraphRepository};
 
 use crate::domain::session::SessionId;
 use crate::presentation::app_mode::AppMode;
-use crate::presentation::graph_chat::GraphChatSnapshot;
+use crate::presentation::execution_graph::tests::graph_view;
+use crate::presentation::graph_chat::{GraphChatRead, GraphChatSnapshot};
 use crate::test_support::new_test_app;
 
 #[tokio::test]
@@ -65,6 +68,7 @@ async fn generating_graph_sidebar_drives_periodic_redraws_for_its_session() {
     let (mut app, _directory) = new_test_app().await;
     let mut snapshot = GraphChatSnapshot {
         error: None,
+        graphs: Vec::new(),
         progress: None,
         proposal: test_support::graph_proposal_state("proposal", "session"),
     };
@@ -74,13 +78,13 @@ async fn generating_graph_sidebar_drives_periodic_redraws_for_its_session() {
     };
     let now = app.services.clock().now_instant();
     app.graph_chat
-        .complete("session".into(), 1, now, Ok(Some(snapshot.clone())));
+        .complete("session".into(), 1, now, Ok(read(snapshot.clone())));
 
     // Act
     let generating_ticks = app.has_visible_tick_driven_ui();
     snapshot.proposal.version.is_cancelled = true;
     app.graph_chat
-        .complete("session".into(), 1, now, Ok(Some(snapshot)));
+        .complete("session".into(), 1, now, Ok(read(snapshot)));
     let cancelled_ticks = app.has_visible_tick_driven_ui();
 
     // Assert
@@ -88,8 +92,34 @@ async fn generating_graph_sidebar_drives_periodic_redraws_for_its_session() {
     assert!(!cancelled_ticks);
 }
 
+/// A read with the sidebar `snapshot` and no waiting items.
+fn read(snapshot: GraphChatSnapshot) -> GraphChatRead {
+    GraphChatRead {
+        replies: Vec::new(),
+        snapshot: Some(snapshot),
+    }
+}
+
+/// A graph repository listing the inspector fixture's graph, unlabeled,
+/// whose progress reads return `progress`.
+fn listed_graph(
+    progress: fn() -> Result<Option<ag_session::ExecutionGraphProgress>, DbError>,
+) -> MockGraphRepository {
+    let graph = graph_view().graphs[0].clone();
+    let mut graphs = MockGraphRepository::new();
+    graphs
+        .expect_list_graphs()
+        .returning(move |_| Ok(vec![graph.clone()]));
+    graphs
+        .expect_graph_labels()
+        .returning(|_| Ok(BTreeMap::new()));
+    graphs.expect_progress().returning(move |_| progress());
+
+    graphs
+}
+
 #[tokio::test]
-async fn graph_sidebar_reads_approved_progress_and_reports_repository_failures() {
+async fn graph_sidebar_reads_launched_graphs_and_reports_repository_failures() {
     // Arrange
     let (mut app, _directory) = new_test_app().await;
     let mut proposal = test_support::graph_proposal_state("proposal", "session");
@@ -99,34 +129,37 @@ async fn graph_sidebar_reads_approved_progress_and_reports_repository_failures()
         version: 1,
     });
     let mut proposals = MockGraphProposalRepository::new();
+    let latest = proposal.clone();
     proposals
         .expect_latest()
-        .times(2)
-        .returning(move |_| Ok(Some(proposal.clone())));
+        .returning(move |_| Ok(Some(latest.clone())));
+    proposals
+        .expect_list()
+        .returning(move |_| Ok(vec![proposal.clone()]));
     app.services
         .set_graph_proposal_repository(Arc::new(proposals));
-    let mut graphs = MockGraphRepository::new();
-    graphs.expect_progress().times(1).returning(|_| Ok(None));
-    app.services.set_graph_repository(Arc::new(graphs));
+    app.services
+        .set_graph_repository(Arc::new(listed_graph(|| Ok(None))));
 
     // Act / Assert
-    let snapshot = app
+    let read = app
         .load_graph_chat(&"session".into())
         .await
-        .expect("graph load")
-        .expect("proposal");
+        .expect("graph load");
+    let snapshot = read.snapshot.expect("proposal");
+    assert_eq!(read.replies, Vec::new());
     assert!(snapshot.proposal.version.approval.is_some());
     assert!(snapshot.progress.is_none());
+    assert_eq!(snapshot.graphs.len(), 1);
+    assert_eq!(snapshot.graphs[0].graph.id, "graph");
 
     // Arrange
-    let mut graphs = MockGraphRepository::new();
-    graphs.expect_progress().times(1).returning(|_| {
+    app.services.set_graph_repository(Arc::new(listed_graph(|| {
         Err(DbError::InvalidData {
             entity: "graph",
             reason: "offline".into(),
         })
-    });
-    app.services.set_graph_repository(Arc::new(graphs));
+    })));
 
     // Act / Assert
     assert!(
@@ -154,4 +187,181 @@ async fn graph_sidebar_reads_approved_progress_and_reports_repository_failures()
             .expect_err("failed proposal read")
             .contains("offline")
     );
+}
+
+/// The repository failure every failing read in these tests reports.
+fn offline() -> DbError {
+    DbError::InvalidData {
+        entity: "graph",
+        reason: "offline".into(),
+    }
+}
+
+/// Whether the next call of read `name` fails: only when `name` is the
+/// `failing` read and it already answered `ok` calls.
+fn fails_after(
+    failing: &'static str,
+    name: &'static str,
+    ok: usize,
+) -> impl Fn() -> bool + Send + 'static {
+    let calls = AtomicUsize::new(0);
+
+    move || failing == name && calls.fetch_add(1, Ordering::SeqCst) >= ok
+}
+
+#[tokio::test]
+async fn graph_sidebar_reports_its_own_failed_reads_after_the_reply_lookup() {
+    // Arrange: the reply lookup reads the latest proposal, the graph list,
+    // the labels, and the graph's progress twice before the sidebar reads
+    // them again, so each read fails only once the lookup has passed it.
+    let mut proposal = test_support::graph_proposal_state("proposal", "session");
+    proposal.version.approval = Some(GraphProposalApproval {
+        graph_id: "graph".into(),
+        limits: proposal.limits.clone(),
+        version: 1,
+    });
+    let graph = graph_view().graphs[0].clone();
+    for (failing, read) in [
+        ("latest", "latest proposal"),
+        ("list", "proposal list"),
+        ("labels", "labels"),
+        ("graphs", "graph list"),
+        ("progress", "progress"),
+    ] {
+        let (mut app, _directory) = new_test_app().await;
+        let mut proposals = MockGraphProposalRepository::new();
+        let (latest, listed) = (proposal.clone(), proposal.clone());
+        let fails = fails_after(failing, "latest", 1);
+        proposals.expect_latest().returning(move |_| {
+            if fails() {
+                return Err(offline());
+            }
+
+            Ok(Some(latest.clone()))
+        });
+        let fails = fails_after(failing, "list", 0);
+        proposals.expect_list().returning(move |_| {
+            if fails() {
+                return Err(offline());
+            }
+
+            Ok(vec![listed.clone()])
+        });
+        let mut graphs = MockGraphRepository::new();
+        let listed_graph = graph.clone();
+        let fails = fails_after(failing, "graphs", 1);
+        graphs.expect_list_graphs().returning(move |_| {
+            if fails() {
+                return Err(offline());
+            }
+
+            Ok(vec![listed_graph.clone()])
+        });
+        let fails = fails_after(failing, "labels", 1);
+        graphs.expect_graph_labels().returning(move |_| {
+            if fails() {
+                return Err(offline());
+            }
+
+            Ok(BTreeMap::new())
+        });
+        let fails = fails_after(failing, "progress", 2);
+        graphs.expect_progress().returning(move |_| {
+            if fails() {
+                return Err(offline());
+            }
+
+            Ok(None)
+        });
+        app.services
+            .set_graph_proposal_repository(Arc::new(proposals));
+        app.services.set_graph_repository(Arc::new(graphs));
+
+        // Act
+        let error = app
+            .load_graph_chat(&"session".into())
+            .await
+            .expect_err(read);
+
+        // Assert
+        assert!(error.contains("offline"), "{read}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn graph_sidebar_lists_only_launched_graphs_and_says_whose_outputs_take_replies() {
+    // Arrange: a proposal launched `graph`, which is paused, and a newer
+    // graph started without one also exists.
+    let (mut app, _directory) = new_test_app().await;
+    let mut proposal = test_support::graph_proposal_state("proposal", "session");
+    proposal.version.approval = Some(GraphProposalApproval {
+        graph_id: "graph".into(),
+        limits: proposal.limits.clone(),
+        version: 1,
+    });
+    let mut proposals = MockGraphProposalRepository::new();
+    let (latest, listed) = (proposal.clone(), proposal);
+    proposals
+        .expect_latest()
+        .returning(move |_| Ok(Some(latest.clone())));
+    proposals
+        .expect_list()
+        .returning(move |_| Ok(vec![listed.clone()]));
+    let view = graph_view();
+    let launched = view.graphs[0].clone();
+    let mut started = launched.clone();
+    started.id = "started".into();
+    let mut paused = view.progress.expect("progress");
+    paused.status = ag_session::ExecutionGraphStatus::Paused;
+    let mut graphs = MockGraphRepository::new();
+    graphs
+        .expect_list_graphs()
+        .returning(move |_| Ok(vec![launched.clone(), started.clone()]));
+    graphs
+        .expect_graph_labels()
+        .returning(|_| Ok(BTreeMap::new()));
+    graphs
+        .expect_progress()
+        .returning(move |_| Ok(Some(paused.clone())));
+    graphs
+        .expect_task_question_message()
+        .returning(|_| Ok(None));
+    graphs.expect_load_result().returning(|_| Ok(None));
+    app.services
+        .set_graph_proposal_repository(Arc::new(proposals));
+    app.services.set_graph_repository(Arc::new(graphs));
+
+    // Act
+    let read = app
+        .load_graph_chat(&"session".into())
+        .await
+        .expect("graph load");
+
+    // Assert: `graph` is an older paused graph, so its outputs need a resume.
+    let snapshot = read.snapshot.expect("proposal");
+    assert_eq!(snapshot.graphs.len(), 1);
+    assert_eq!(snapshot.graphs[0].name, "graph 1");
+    assert!(!snapshot.graphs[0].outputs_reachable);
+}
+
+#[tokio::test]
+async fn notices_name_a_graph_by_its_identity_when_the_names_cannot_be_read() {
+    // Arrange
+    let (mut app, _directory) = new_test_app().await;
+    let mut graphs = MockGraphRepository::new();
+    graphs
+        .expect_list_graphs()
+        .times(1)
+        .returning(|_| Err(offline()));
+    graphs.expect_list_graphs().returning(|_| Ok(Vec::new()));
+    graphs.expect_graph_labels().returning(|_| Err(offline()));
+    app.services.set_graph_repository(Arc::new(graphs));
+
+    // Act: the graph list fails, then the labels do.
+    let unlisted = app.services.graph_name("session", "graph").await;
+    let unlabeled = app.services.graph_name("session", "graph").await;
+
+    // Assert
+    assert_eq!(unlisted, "graph");
+    assert_eq!(unlabeled, "graph");
 }

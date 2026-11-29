@@ -15,7 +15,7 @@ use crate::domain::session::{Session, Status};
 use crate::domain::{file_entry, input, review};
 use crate::presentation::app_mode::{AppMode, ChatFocus};
 use crate::presentation::frame_time::FrameTime;
-use crate::presentation::graph_chat::GraphChatSnapshot;
+use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
 use crate::presentation::prompt::{PromptAtMentionState, PromptSlashCommandSet};
 use crate::ui::component::chat_input::{ChatInput, SuggestionList};
 use crate::ui::component::nerpa_greeting::NerpaGreeting;
@@ -203,6 +203,9 @@ pub struct SessionChatPageInput<'a> {
 /// and updating render state directly.
 pub struct SessionChatPage<'a> {
     graph_chat: Option<&'a GraphChatSnapshot>,
+    /// The waiting graph item the next chat reply answers, which the
+    /// composer title names.
+    graph_reply: Option<GraphReplyTitle<'a>>,
     /// Borrowed render state shared with page construction.
     input: SessionChatPageInput<'a>,
     usage_readout: Option<&'a UsageReadout>,
@@ -213,6 +216,7 @@ impl<'a> SessionChatPage<'a> {
     pub fn new(input: SessionChatPageInput<'a>) -> Self {
         Self {
             graph_chat: None,
+            graph_reply: None,
             input,
             usage_readout: None,
         }
@@ -223,6 +227,22 @@ impl<'a> SessionChatPage<'a> {
         self.graph_chat = snapshot;
 
         self
+    }
+
+    /// Supplies the waiting graph item the next chat reply answers.
+    pub(crate) fn graph_reply(mut self, reply: Option<GraphReplyTitle<'a>>) -> Self {
+        self.graph_reply = reply;
+
+        self
+    }
+
+    /// The composer title: `title`, led by the waiting graph item the next
+    /// reply answers, if any.
+    fn composer_title(&self, title: &str) -> String {
+        self.graph_reply.map_or_else(
+            || title.to_string(),
+            |reply| format!("{} · {title}", reply.label()),
+        )
     }
 
     /// Supplies the session's live usage readout, shown in the turn status
@@ -436,7 +456,7 @@ impl<'a> SessionChatPage<'a> {
             return;
         }
 
-        let title = session_composer_title(session);
+        let title = self.composer_title(&session_composer_title(session));
         let status = session_format::prompt_session_status(session);
         ChatInput::new(&title, "", 0)
             .status(&status)
@@ -457,12 +477,21 @@ impl<'a> SessionChatPage<'a> {
         input: &input::InputState,
         timing_label: &str,
     ) {
-        let mut chat_input =
-            ChatInput::new(&prepared_prompt_panel.title, input.text(), input.cursor)
-                .placeholder(prepared_prompt_panel.placeholder)
-                .footer(timing_label)
-                .active(!prepared_prompt_panel.is_chat_focused)
-                .status(&prepared_prompt_panel.status);
+        // An armed `/graph` request is a new graph request, not a reply.
+        let is_graph_armed = matches!(
+            self.mode,
+            AppMode::Prompt { slash_state, .. } if slash_state.graph.is_armed()
+        );
+        let title = if is_graph_armed {
+            prepared_prompt_panel.title.clone()
+        } else {
+            self.composer_title(&prepared_prompt_panel.title)
+        };
+        let mut chat_input = ChatInput::new(&title, input.text(), input.cursor)
+            .placeholder(prepared_prompt_panel.placeholder)
+            .footer(timing_label)
+            .active(!prepared_prompt_panel.is_chat_focused)
+            .status(&prepared_prompt_panel.status);
 
         if let Some(suggestion_list) = &prepared_prompt_panel.suggestion_list {
             chat_input = chat_input.suggestion_list(suggestion_list);

@@ -16,6 +16,7 @@ use ag_store::{DbError, MockGraphProposalRepository, MockGraphRepository, Stored
 use super::support::request_session;
 use crate::app::App;
 use crate::app::execution_graph::tests::seed_session;
+use crate::app::graph_node_reply::tests::with_graph_defaults;
 use crate::presentation::execution_graph::tests::acceptance_gated_view;
 use crate::test_support::new_test_app;
 
@@ -73,12 +74,16 @@ fn approved_proposal(graph: &ExecutionGraph) -> GraphProposalState {
     state
 }
 
-/// Serves `proposal` as the latest proposal of every session.
+/// Serves `proposal` as the latest and only proposal of every session.
 fn serve_proposal(app: &mut App, proposal: Option<GraphProposalState>) {
     let mut proposals = MockGraphProposalRepository::new();
+    let listed = proposal.clone().into_iter().collect::<Vec<_>>();
     proposals
         .expect_latest()
         .returning(move |_| Ok(proposal.clone()));
+    proposals
+        .expect_list()
+        .returning(move |_| Ok(listed.clone()));
     app.services
         .set_graph_proposal_repository(Arc::new(proposals));
 }
@@ -91,7 +96,8 @@ fn serve_graphs(
     progress: impl Fn(&str) -> Option<ExecutionGraphProgress> + Send + Sync + 'static,
 ) {
     let repository = graph_repository(graphs, progress);
-    app.services.set_graph_repository(Arc::new(repository));
+    app.services
+        .set_graph_repository(Arc::new(with_graph_defaults(repository)));
 }
 
 /// The repository [`serve_graphs`] serves, for tests that expect more of
@@ -258,7 +264,8 @@ async fn runtime_backend_summarizes_unreadable_progress_as_unavailable() {
             reason: "unavailable".into(),
         })
     });
-    app.services.set_graph_repository(Arc::new(repository));
+    app.services
+        .set_graph_repository(Arc::new(with_graph_defaults(repository)));
 
     // Act
     let session = request_session(&mut app, SessionId::from("sess"))

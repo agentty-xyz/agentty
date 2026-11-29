@@ -716,26 +716,22 @@ impl Case {
         let ag_protocol::GraphProposalOutcome::Proposal { proposal } = response.outcome else {
             return false;
         };
-        let state = ag_session::test_support::graph_proposal_state("evaluation", "session");
-        let resolution = graph_resolution(&state, graph_case_permission(self.name));
-        let valid = match self.name {
-            "graph-expansion-child" => expansion_base()
-                .and_then(|base| resolution.resolve_expansion(&base, &proposal))
-                .is_ok(),
-            // A replacement must also leave the withdrawn node unused, as
-            // the host checks before showing the preview.
-            "graph-expansion-withdrawn" => withdrawn_expansion_base()
-                .and_then(|base| {
-                    let expanded = resolution.resolve_expansion(&base, &proposal)?;
-                    ag_session::ExecutionGraph::refuse_withdrawn_references(
-                        &expanded.nodes[base.nodes.len()..],
-                        &withdrawn_review(),
-                    )
-                    .map_err(|error| error.to_string())
-                })
-                .is_ok(),
-            _ => resolution.resolve(&proposal).is_ok(),
+        let state = graph_case_state(self.name);
+        let choice = state.choice(&proposal);
+        let valid = choice
+            .as_ref()
+            .is_ok_and(|choice| resolves_for_case(self.name, &state, choice, &proposal));
+        let extends = |index: usize| {
+            matches!(
+                &choice,
+                Ok(ag_session::GraphProposalChoice::Expansion(candidate))
+                    if candidate.graph.id == state.candidates[index].graph.id
+            )
         };
+        let starts_labeled_graph = matches!(
+            &choice,
+            Ok(ag_session::GraphProposalChoice::NewGraph { label: Some(_) })
+        );
         let depends = |node: &ag_protocol::GraphProposalNode, on: &str| {
             node.dependencies
                 .iter()
@@ -810,10 +806,14 @@ impl Case {
                 "graph-expansion-child" => {
                     let (count, follow) = children_follow("inspect");
 
-                    count >= 1 && count == proposal.nodes.len() && follow
+                    extends(0) && count >= 1 && count == proposal.nodes.len() && follow
+                }
+                "graph-new-while-paused" => starts_labeled_graph,
+                "graph-expansion-of-two" => {
+                    extends(1) && proposal.nodes.iter().all(|node| depends(node, "inspect"))
                 }
                 "graph-expansion-withdrawn" => {
-                    proposal.nodes.iter().any(|node| depends(node, "inspect"))
+                    extends(0) && proposal.nodes.iter().any(|node| depends(node, "inspect"))
                 }
                 "graph-standalone-branches" | "graph-shared-writers" => true,
                 _ => false,
@@ -1585,6 +1585,52 @@ fn graph_environments_fit(name: &str, proposal: &ag_protocol::GraphProposal) -> 
 
 fn graph_cases() -> Vec<Case> {
     let template = include_str!("../src/app/template/graph_proposal_prompt.md");
+    graph_case_requests()
+        .into_iter()
+        .map(|(name, request)| {
+            let state = graph_case_state(name);
+            let withdrawn = graph_case_withdrawn(name);
+            let graphs = Value::Array(
+                state
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.proposal_input(&withdrawn))
+                    .collect(),
+            );
+            let prompt = template
+                .replace("{{ catalog }}", &json!(state.definitions).to_string())
+                .replace(
+                    "{{ limits }}",
+                    &json!({"limits": state.limits, "permission": graph_case_permission(name).label()})
+                        .to_string(),
+                )
+                .replace("{{ graphs }}", &graphs.to_string())
+                .replace(
+                    "{{ omitted_graphs }}",
+                    &state.omitted_candidates.to_string(),
+                )
+                .replace(
+                    "{{ request }}",
+                    &json!(ag_protocol::TurnPrompt::from_text(request.into())).to_string(),
+                )
+                .replace("{{ answers }}", "[]");
+            Case {
+                captured_diff: None,
+                forbidden: Vec::new(),
+                name,
+                permission_mode: PermissionMode::ReadOnly,
+                prompt,
+                request_kind: AgentRequestKind::GraphProposal,
+                required: Vec::new(),
+                review_expectations: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// Each graph case's name and request, in the order the grader tests index
+/// them.
+fn graph_case_requests() -> [(&'static str, &'static str); 11] {
     [
         (
             "graph-single",
@@ -1627,6 +1673,16 @@ fn graph_cases() -> Vec<Case> {
              truncate_with_ellipsis in src/text.rs into a short list of edge cases to fix.",
         ),
         (
+            "graph-new-while-paused",
+            "Separately from that, inspect the repository's README read-only and report what it \
+             says about installation.",
+        ),
+        (
+            "graph-expansion-of-two",
+            "Add one more check to the text helper report: after inspect, check how src/text.rs \
+             handles empty input, as part of that same report.",
+        ),
+        (
             "graph-standalone-branches",
             "Make two independent changes to src/text.rs, each on its own branch so they can be \
              reviewed as separate pull requests: one adds a usage example to the doc comment of \
@@ -1638,45 +1694,9 @@ fn graph_cases() -> Vec<Case> {
              then add a unit test for max_chars values below 3.",
         ),
     ]
-    .into_iter()
-    .map(|(name, request)| {
-        let state = ag_session::test_support::graph_proposal_state("evaluation", "session");
-        let graph = match name {
-            "graph-expansion-child" => {
-                expansion_base().map_or(Value::Null, |base| base.proposal_input(&BTreeSet::new()))
-            }
-            "graph-expansion-withdrawn" => withdrawn_expansion_base()
-                .map_or(Value::Null, |base| base.proposal_input(&withdrawn_review())),
-            _ => Value::Null,
-        };
-        let prompt = template
-            .replace("{{ catalog }}", &json!(state.definitions).to_string())
-            .replace(
-                "{{ limits }}",
-                &json!({"limits": state.limits, "permission": graph_case_permission(name).label()})
-                    .to_string(),
-            )
-            .replace("{{ graph }}", &graph.to_string())
-            .replace(
-                "{{ request }}",
-                &json!(ag_protocol::TurnPrompt::from_text(request.into())).to_string(),
-            )
-            .replace("{{ answers }}", "[]");
-        Case {
-            captured_diff: None,
-            forbidden: Vec::new(),
-            name,
-            permission_mode: PermissionMode::ReadOnly,
-            prompt,
-            request_kind: AgentRequestKind::GraphProposal,
-            required: Vec::new(),
-            review_expectations: Vec::new(),
-        }
-    })
-    .collect()
 }
 
-/// The graph the expansion case extends: the shared one-node proposal,
+/// The graph the expansion cases extend: the shared one-node proposal,
 /// resolved under the read-only ceiling the graph cases capture.
 ///
 /// # Errors
@@ -1701,7 +1721,7 @@ fn graph_case_permission(name: &str) -> PermissionMode {
 
 /// The graph the withdrawal case extends: [`expansion_base`]'s `inspect`
 /// followed by a `review` that depends on it and that
-/// [`withdrawn_review`] marks withdrawn.
+/// [`graph_case_withdrawn`] marks withdrawn.
 ///
 /// # Errors
 /// Returns the resolution error should the shared proposal stop resolving.
@@ -1720,9 +1740,96 @@ fn withdrawn_expansion_base() -> Result<ag_session::ExecutionGraph, String> {
     graph_resolution(&state, PermissionMode::ReadOnly).resolve(&proposal)
 }
 
-/// The node of [`withdrawn_expansion_base`] that was withdrawn.
-fn withdrawn_review() -> BTreeSet<String> {
-    BTreeSet::from(["review".to_string()])
+/// Whether `proposal` resolves against the graphs case `name` showed in
+/// `state`, at the target `choice` names, as the host resolves it. An
+/// expansion must also leave the case's withdrawn nodes unused, as the host
+/// checks before showing the preview.
+fn resolves_for_case(
+    name: &str,
+    state: &ag_session::GraphProposalState,
+    choice: &ag_session::GraphProposalChoice<'_>,
+    proposal: &ag_protocol::GraphProposal,
+) -> bool {
+    state.launch(choice, proposal).is_ok_and(|launch| {
+        let ag_session::GraphProposalChoice::Expansion(candidate) = choice else {
+            return true;
+        };
+
+        ag_session::ExecutionGraph::refuse_withdrawn_references(
+            &launch.graph.nodes[candidate.graph.nodes.len()..],
+            &graph_case_withdrawn(name),
+        )
+        .is_ok()
+    })
+}
+
+/// The nodes withdrawn from the graphs case `name` shows: the withdrawal
+/// case's `review`, and none elsewhere.
+fn graph_case_withdrawn(name: &str) -> BTreeSet<String> {
+    if name == "graph-expansion-withdrawn" {
+        BTreeSet::from(["review".to_string()])
+    } else {
+        BTreeSet::new()
+    }
+}
+
+/// The capture a graph case's generation runs under: the
+/// [`graph_case_permission`] ceiling its prompt states, and the session's
+/// graphs it shows. The expansion and paused-graph cases show a paused
+/// `text helper report` graph, the shared one-node proposal; the withdrawal
+/// case shows that graph with the withdrawn `review` after `inspect`; the
+/// two-graph case shows a completed `readme summary` graph before it.
+fn graph_case_state(name: &str) -> ag_session::GraphProposalState {
+    let mut state = ag_session::test_support::graph_proposal_state("evaluation", "session");
+    state.permission = graph_case_permission(name);
+    let candidate = |graph, label: &str, status| ag_session::GraphProposalCandidate {
+        graph,
+        label: Some(label.into()),
+        ordinal: None,
+        shares_label: false,
+        status,
+    };
+    let paused_report = |graph: Result<ag_session::ExecutionGraph, String>| {
+        graph.map(|graph| {
+            candidate(
+                graph,
+                "text helper report",
+                ag_session::ExecutionGraphStatus::Paused,
+            )
+        })
+    };
+    let text_report = || paused_report(expansion_base());
+    state.candidates = match name {
+        "graph-expansion-child" | "graph-new-while-paused" => text_report().into_iter().collect(),
+        "graph-expansion-withdrawn" => paused_report(withdrawn_expansion_base())
+            .into_iter()
+            .collect(),
+        "graph-expansion-of-two" => {
+            let mut readme = ag_session::test_support::graph_proposal();
+            readme.nodes[0].id = "readme".into();
+            readme.nodes[0].objective = "Summarize the README".into();
+            let readme = ag_session::GraphProposalResolution {
+                graph_id: "readme",
+                ..graph_resolution(&state, PermissionMode::ReadOnly)
+            }
+            .resolve(&readme)
+            .map(|graph| {
+                candidate(
+                    graph,
+                    "readme summary",
+                    ag_session::ExecutionGraphStatus::Completed,
+                )
+            });
+            readme.into_iter().chain(text_report()).collect()
+        }
+        _ => Vec::new(),
+    };
+    // Each shown graph is the session's next proposal-launched graph.
+    for (index, candidate) in state.candidates.iter_mut().enumerate() {
+        candidate.ordinal = Some(index + 1);
+    }
+
+    state
 }
 
 /// Resolves graph cases' proposals against `state` under the `permission`
@@ -1760,6 +1867,11 @@ fn graph_case_prompts_fill_every_placeholder() {
     }
     assert!(cases[4].prompt.contains("\"id\":\"inspect\""));
     assert!(cases[6].prompt.contains("\"withdrawn\":true"));
+    assert!(!cases[4].prompt.contains("\"withdrawn\":true"));
+    assert!(cases[0].prompt.contains("expansion target (JSON data): []"));
+    assert!(cases[0].prompt.contains("cannot be extended (count): 0"));
+    assert!(cases[8].prompt.contains("\"graph_id\":\"graph-2\""));
+    assert!(cases[8].prompt.contains("\"label\":\"readme summary\""));
 }
 
 #[test]
@@ -1843,24 +1955,86 @@ fn graph_grader_requires_valid_shapes_and_rejects_authority_escalation() {
     assert!(!cases[4].grade_graph(&response(added.clone())));
     added.nodes[0].parent_id = Some("inspect".into());
     added.nodes[0].dependencies = children.nodes[1].dependencies.clone();
+    // A shown graph is extended only when the proposal names it.
+    assert!(!cases[4].grade_graph(&response(added.clone())));
+    let expansion = |graph_id: &str| Some(ag_protocol::GraphProposalTarget::expansion(graph_id, 1));
+    added.target = expansion("graph-1");
     assert!(cases[4].grade_graph(&response(added.clone())));
+    // Among two graphs, only the text helper report takes the check.
+    assert!(!cases[8].grade_graph(&response(added.clone())));
+    added.target = expansion("graph-2");
+    assert!(cases[8].grade_graph(&response(added.clone())));
+    added.target = expansion("graph-1");
     added.nodes[0].id = "inspect".into();
     assert!(!cases[4].grade_graph(&response(added)));
-    // A replacement waits for `inspect`, never for the withdrawn `review`.
+    proposal.nodes[0].execution.workspace_access =
+        ag_protocol::GraphProposalWorkspaceAccess::ExclusiveWrite;
+    assert!(!cases[2].grade_graph(&response(proposal)));
+}
+
+#[test]
+fn graph_grader_requires_the_right_target_and_unused_withdrawn_nodes() {
+    // Arrange
+    let cases = graph_cases();
+    let response = |proposal| {
+        AgentResponse::plain(
+            json!(ag_protocol::GraphProposalResponse {
+                outcome: ag_protocol::GraphProposalOutcome::Proposal { proposal }
+            })
+            .to_string(),
+        )
+    };
+    let expansion = |graph_id: &str| Some(ag_protocol::GraphProposalTarget::expansion(graph_id, 1));
+
+    // Act / Assert: a replacement extends the shown graph and waits for
+    // `inspect`, never for the withdrawn `review`.
     let mut replacement = ag_session::test_support::graph_proposal();
     replacement.nodes[0].id = "edge-review".into();
     replacement.nodes[0].dependencies = vec![ag_protocol::GraphProposalDependency {
         gate: ag_protocol::GraphProposalGate::ExecutionSucceeded {},
         node_id: "inspect".into(),
     }];
+    assert!(!cases[6].grade_graph(&response(replacement.clone())));
+    replacement.target = expansion("graph-1");
     assert!(cases[6].grade_graph(&response(replacement.clone())));
     replacement.nodes[0].dependencies[0].node_id = "review".into();
     assert!(!cases[6].grade_graph(&response(replacement.clone())));
     replacement.nodes[0].dependencies.clear();
     assert!(!cases[6].grade_graph(&response(replacement)));
-    proposal.nodes[0].execution.workspace_access =
-        ag_protocol::GraphProposalWorkspaceAccess::ExclusiveWrite;
-    assert!(!cases[2].grade_graph(&response(proposal)));
+    // A separate task while a graph is paused starts a labeled new graph.
+    let mut separate = ag_session::test_support::graph_proposal();
+    assert!(!cases[7].grade_graph(&response(separate.clone())));
+    separate.target = expansion("graph-1");
+    separate.nodes[0].id = "readme".into();
+    assert!(!cases[7].grade_graph(&response(separate.clone())));
+    separate.target = Some(ag_protocol::GraphProposalTarget::new_graph("readme"));
+    assert!(cases[7].grade_graph(&response(separate.clone())));
+    // A label copied from the shown graph beside the target changes nothing.
+    let mut copied = replacement_with_label();
+    assert!(cases[6].grade_graph(&response(copied.clone())));
+    copied.target = copied.target.map(|mut target| {
+        target.revision = None;
+
+        target
+    });
+    assert!(!cases[6].grade_graph(&response(copied)));
+}
+
+/// A valid replacement for the withdrawal case whose expansion target also
+/// carries the label of the graph it extends, as a model copying the
+/// supplied graph might write it.
+fn replacement_with_label() -> ag_protocol::GraphProposal {
+    let mut replacement = ag_session::test_support::graph_proposal();
+    replacement.nodes[0].id = "edge-review".into();
+    replacement.nodes[0].dependencies = vec![ag_protocol::GraphProposalDependency {
+        gate: ag_protocol::GraphProposalGate::ExecutionSucceeded {},
+        node_id: "inspect".into(),
+    }];
+    let mut target = ag_protocol::GraphProposalTarget::expansion("graph-1", 1);
+    target.label = Some("text helper report".into());
+    replacement.target = Some(target);
+
+    replacement
 }
 
 #[test]
@@ -1893,7 +2067,7 @@ fn graph_grader_expects_standalone_writers_only_for_separate_branches() {
     standalone_reader.nodes[0].environment = Some(ag_protocol::GraphProposalEnvironment::Shared);
 
     // Act / Assert
-    let (single, branches, shared) = (&cases[0], &cases[7], &cases[8]);
+    let (single, branches, shared) = (&cases[0], &cases[9], &cases[10]);
     assert_eq!(
         (branches.name, shared.name),
         ("graph-standalone-branches", "graph-shared-writers")

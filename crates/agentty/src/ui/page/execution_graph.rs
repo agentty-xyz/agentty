@@ -43,30 +43,8 @@ pub(crate) fn render(
         }),
     ])
     .split(area);
-    let title = view.selected_proposal().map_or_else(
-        || {
-            view.graph().map_or_else(
-                || "Execution graphs: none saved for this session".into(),
-                |graph| {
-                    format!(
-                        "Graph {}/{}: {} | revision {} | {}{}",
-                        view.selected_graph + 1,
-                        view.graphs.len(),
-                        graph.id,
-                        graph.revision,
-                        view.progress.as_ref().map_or_else(
-                            || UNAVAILABLE_STATUS_LABEL.into(),
-                            |progress| format!("{:?}", progress.status)
-                        ),
-                        view.worktree_use()
-                    )
-                },
-            )
-        },
-        |state| format!("Proposal {} v{}", state.input.id, state.version.number),
-    );
     frame.render_widget(
-        Paragraph::new(title).block(block("Execution graphs")),
+        Paragraph::new(header_title(view)).block(block("Execution graphs")),
         panes[0],
     );
     let columns = Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)])
@@ -116,6 +94,48 @@ pub(crate) fn render(
             panes[2],
         );
     }
+}
+
+/// The header line: the selected proposal, or the selected graph's position
+/// among the inspector's graphs, the name every view gives it, its
+/// identity, revision, status, how many of its items a chat reply can reach
+/// now, and how many outputs need a resume first.
+fn header_title(view: &GraphView) -> String {
+    if let Some(state) = view.selected_proposal() {
+        return format!("Proposal {} v{}", state.input.id, state.version.number);
+    }
+    let Some(graph) = view.graph() else {
+        return "Execution graphs: none saved for this session".into();
+    };
+    let name = view
+        .name()
+        .filter(|name| *name != graph.id)
+        .map_or_else(String::new, |name| format!("{name} · "));
+    let mut counts = String::new();
+    for (count, text) in [
+        (view.waiting_count(), "waiting for you"),
+        (
+            view.outputs_needing_resume(),
+            "awaiting approval after a resume",
+        ),
+    ] {
+        if count > 0 {
+            let _ = write!(counts, " | {count} {text}");
+        }
+    }
+
+    format!(
+        "Graph {}/{}: {name}{} | revision {} | {}{}{counts}",
+        view.selected_graph + 1,
+        view.graphs.len(),
+        graph.id,
+        graph.revision,
+        view.progress.as_ref().map_or_else(
+            || UNAVAILABLE_STATUS_LABEL.into(),
+            |progress| format!("{:?}", progress.status)
+        ),
+        view.worktree_use(),
+    )
 }
 
 /// Node rows in the inspector's order, marking the selected one: children

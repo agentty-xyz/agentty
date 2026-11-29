@@ -5,9 +5,10 @@ use std::num::NonZeroU64;
 use std::path::Path;
 
 use ag_protocol::TurnPromptAttachment;
-use ag_session::EnvId;
+use ag_session::{EnvId, ExecutionGraph};
 
 use crate::connection::{Database, INTERACTIVE_BUSY_TIMEOUT, MIGRATOR, open_options};
+use crate::execution_graph::SqliteGraphRepository;
 use crate::execution_graph::support_test::{graph, produced};
 use crate::test_support::task_database_fixture;
 
@@ -309,4 +310,122 @@ async fn failed_revision_insert_rolls_back_the_head() {
             .expect("head"),
         Some(original)
     );
+}
+
+#[tokio::test]
+async fn graph_labels_store_only_clean_labels_and_upgraded_graphs_read_unlabeled() {
+    // Arrange: a database that applied every later migration, 134 among
+    // them, before label migration 133 arrived.
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(open_options(INTERACTIVE_BUSY_TIMEOUT).connect_options(Path::new(":memory:")))
+        .await
+        .expect("pool");
+    assert!(MIGRATOR.iter().any(|migration| migration.version > 133));
+    let prior = sqlx::migrate::Migrator::with_migrations(
+        MIGRATOR
+            .iter()
+            .filter(|migration| migration.version != 133)
+            .cloned()
+            .collect(),
+    );
+    prior.run(&pool).await.expect("previous schema");
+    let database = Database::from_pool(pool, std::sync::Arc::new(|| 123));
+    let project = database
+        .projects()
+        .upsert_project("project", None)
+        .await
+        .expect("project");
+    database
+        .sessions()
+        .insert_session("session", "gpt-6.1-sol", "main", "Review", project)
+        .await
+        .expect("session");
+    sqlx::query(
+        "INSERT INTO execution_graph (id, session_id, revision) VALUES ('old', 'session', 1)",
+    )
+    .execute(database.pool())
+    .await
+    .expect("graph saved before labels");
+
+    // Act
+    MIGRATOR.run(database.pool()).await.expect("upgrade");
+    let upgraded = database
+        .graphs()
+        .graph_labels("session")
+        .await
+        .expect("labels");
+    let mut connection = database.pool().acquire().await.expect("connection");
+    let hidden =
+        SqliteGraphRepository::label_in(&mut connection, "old", Some("re\u{200B}search")).await;
+    let padded = SqliteGraphRepository::label_in(&mut connection, "old", Some(" research")).await;
+    let filler = SqliteGraphRepository::label_in(&mut connection, "old", Some("\u{3164}")).await;
+    SqliteGraphRepository::label_in(&mut connection, "old", Some("research"))
+        .await
+        .expect("clean label");
+    drop(connection);
+    let labeled = database
+        .graphs()
+        .graph_labels("session")
+        .await
+        .expect("labels");
+    let mut connection = database.pool().acquire().await.expect("connection");
+    SqliteGraphRepository::label_in(&mut connection, "old", None)
+        .await
+        .expect("cleared label");
+    drop(connection);
+    let cleared = database
+        .graphs()
+        .graph_labels("session")
+        .await
+        .expect("labels");
+
+    // Assert
+    assert_eq!(upgraded, std::collections::BTreeMap::new());
+    for rejected in [hidden, padded, filler] {
+        assert!(
+            rejected
+                .expect_err("unclean label")
+                .to_string()
+                .contains("free of hidden characters")
+        );
+    }
+    assert_eq!(
+        labeled,
+        std::collections::BTreeMap::from([("old".to_string(), "research".to_string())])
+    );
+    assert_eq!(cleared, std::collections::BTreeMap::new());
+}
+
+#[tokio::test]
+async fn a_label_cleaned_once_is_always_accepted() {
+    // Arrange: one stored graph, and raw labels that cleaning shortens,
+    // trims, strips, or reduces to marks after a base.
+    let database = task_database_fixture().await;
+    let stored = graph();
+    database
+        .graphs()
+        .save_graph(&stored, None)
+        .await
+        .expect("graph");
+    let raws = [
+        format!("{} tail", "y".repeat(ExecutionGraph::MAX_LABEL_CHARS)),
+        format!("x{}", "\u{1F1FA}\u{1F1F8}".repeat(30)),
+        format!("e{}", "\u{0301}".repeat(10)),
+        "\u{0301} \u{0301}research\u{3164}".to_string(),
+        "\u{1000}\u{102B}\u{1038} round 2".to_string(),
+        "  re\u{200B}search\u{202E} notes ".to_string(),
+    ];
+
+    for raw in raws {
+        let cleaned = ExecutionGraph::clean_label(&raw).expect("a label remains");
+        let mut connection = database.pool().acquire().await.expect("connection");
+
+        // Act
+        let stored_label =
+            SqliteGraphRepository::label_in(&mut connection, &stored.id, Some(&cleaned)).await;
+
+        // Assert
+        assert!(stored_label.is_ok(), "{raw:?} cleaned to {cleaned:?}");
+    }
 }

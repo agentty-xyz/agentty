@@ -600,6 +600,10 @@ impl App {
             .reply_session_handles(&progress.session_id)
             .filter(|_| !released.is_empty())
         {
+            let graph_name = self
+                .services
+                .graph_name(&progress.session_id, graph_id)
+                .await;
             for node_id in released {
                 SessionTaskService::append_workflow_notice(
                     &transcript,
@@ -607,7 +611,7 @@ impl App {
                     &self.services.event_sender(),
                     &self.services.session_update_versions(),
                     &progress.session_id,
-                    &withdrawn_approval_notice(node_id),
+                    &withdrawn_approval_notice(&graph_name, node_id),
                 )
                 .await;
             }
@@ -702,12 +706,7 @@ impl App {
             .budget_limits(&graph.id)
             .await
             .map_err(|error| ag_session::SessionError::Operation(error.to_string()))?;
-        if provider_call_limits.is_empty()
-            && graph
-                .nodes
-                .iter()
-                .any(|node| node.execution.shared_budget_id.is_some())
-        {
+        if ran_before_spending_ledger(&graph, &provider_call_limits) {
             return Err(ag_session::SessionError::Operation(
                 "This graph ran before provider-call spending was recorded; cancel it and start a \
                  new one"
@@ -719,6 +718,23 @@ impl App {
             provider_call_limits,
         })
         .await
+    }
+
+    /// Whether `graph` ran before provider-call spending was recorded, as
+    /// [`ran_before_spending_ledger`] decides from its stored limits.
+    pub(super) async fn predates_spending_ledger(
+        &self,
+        graph: &ExecutionGraph,
+    ) -> Result<bool, ag_session::SessionError> {
+        let limits = self
+            .services
+            .db()
+            .graphs()
+            .budget_limits(&graph.id)
+            .await
+            .map_err(|error| ag_session::SessionError::Operation(error.to_string()))?;
+
+        Ok(ran_before_spending_ledger(graph, &limits))
     }
 
     /// Records an explicit budget extension, then adds its calls to a
@@ -1076,18 +1092,22 @@ impl AppServices {
         if running.swap(true, Ordering::AcqRel) {
             return;
         }
-        let activity = GraphDriverActivity(running);
         // However the driver stops, even aborted or panicking, it waits for
         // no writer slot, so the next queued session takes the one it held.
-        let queue_place = GraphDriverQueuePlace(Arc::clone(&executor));
+        let queue = Arc::clone(&executor);
+        let activity =
+            GraphDriverActivity::new(running, Box::new(move || queue.leave_writer_queue()));
         let services = self.clone();
         self.track_cleanup_task(spawn::spawn_detached(async move {
-            services
-                .drive_graph(&graph, &cancellation, &executor, &session, || {
-                    services.graph_session_permission(graph.session_id.as_str())
-                })
-                .await;
-            drop(queue_place);
+            drive_until_settled(
+                || {
+                    services.drive_graph(&graph, &cancellation, &executor, &session, || {
+                        services.graph_session_permission(graph.session_id.as_str())
+                    })
+                },
+                || activity.keeps_driving(&services, &graph.id, &cancellation),
+            )
+            .await;
             // The stopped driver no longer holds the session's automatic
             // review; the update lets the reducer start a deferred one.
             drop(activity);
@@ -1101,6 +1121,8 @@ impl AppServices {
 
     /// Separates readiness reads from wake coordination while retaining one
     /// driver loop for production persistence and scripted host boundaries.
+    /// Returns whether it stopped because the stored graph completed or was
+    /// canceled.
     async fn drive_graph<F, P>(
         &self,
         graph: &ExecutionGraph,
@@ -1108,7 +1130,8 @@ impl AppServices {
         executor: &GraphExecutor,
         session: &GraphDriverSession,
         mut load_permission: F,
-    ) where
+    ) -> bool
+    where
         F: FnMut() -> P,
         P: Future<Output = Option<PermissionMode>>,
     {
@@ -1118,7 +1141,7 @@ impl AppServices {
             wake.borrow_and_update();
             releases.borrow_and_update();
             if cancellation.is_cancelled() {
-                break;
+                return false;
             }
             let current_permission = load_permission().await;
             let Some(permission) = current_permission else {
@@ -1126,8 +1149,8 @@ impl AppServices {
                 // holds no place in the writer queue meanwhile.
                 executor.leave_writer_queue();
                 tokio::select! {
-                    () = cancellation.cancelled() => break,
-                    changed = wake.changed() => if changed.is_err() { break; },
+                    () = cancellation.cancelled() => return false,
+                    changed = wake.changed() => if changed.is_err() { return false; },
                 }
                 continue;
             };
@@ -1183,7 +1206,7 @@ impl AppServices {
                                 .any(|node| !node.executions.is_empty())
                         });
                     if !has_execution {
-                        break;
+                        return false;
                     }
                     // A failed graph no longer holds the session's automatic
                     // review; the update lets the reducer start a deferred one.
@@ -1210,13 +1233,13 @@ impl AppServices {
                     )
                 })
             {
-                break;
+                return true;
             }
             tokio::select! {
                 biased;
-                () = cancellation.cancelled() => break,
-                changed = wake.changed() => if changed.is_err() { break; },
-                changed = releases.changed() => if changed.is_err() { break; },
+                () = cancellation.cancelled() => return false,
+                changed = wake.changed() => if changed.is_err() { return false; },
+                changed = releases.changed() => if changed.is_err() { return false; },
                 () = executor.capacity_released() => {},
                 () = executor.environment_released() => {},
             }
@@ -1288,6 +1311,10 @@ impl AppServices {
                     })
             })
             .collect();
+        if awaiting.is_empty() {
+            return;
+        }
+        let graph_name = self.graph_name(&graph.session_id, &graph.id).await;
         for (node_id, result, takes_revision) in awaiting {
             let body = repository
                 .load_result(&result.reference.id)
@@ -1296,7 +1323,8 @@ impl AppServices {
                 .flatten()
                 .map_or_default(|stored| stored.body);
             let output = GraphViewOutput::new(result, body);
-            let notice = output_approval_notice(&node_id, output.display(), takes_revision);
+            let notice =
+                output_approval_notice(&graph_name, &node_id, output.display(), takes_revision);
             SessionTaskService::append_workflow_notice(
                 transcript,
                 self.db(),
@@ -1422,6 +1450,39 @@ fn project_unsettled_nodes_running(
     }
 }
 
+/// Runs `drive` again for as long as it stops because its graph settled and
+/// `keeps_driving` then finds the graph reopened by an approval that started
+/// no driver of its own.
+async fn drive_until_settled<Drive, Driving, Keep, Keeping>(
+    mut drive: Drive,
+    mut keeps_driving: Keep,
+) where
+    Drive: FnMut() -> Driving,
+    Driving: Future<Output = bool>,
+    Keep: FnMut() -> Keeping,
+    Keeping: Future<Output = bool>,
+{
+    while drive().await {
+        if !keeps_driving().await {
+            break;
+        }
+    }
+}
+
+/// Whether `graph` ran before provider-call spending was recorded: its nodes
+/// share a budget, but `limits`, its stored ones, are empty, so it can never
+/// be resumed and is never offered for more work.
+fn ran_before_spending_ledger(
+    graph: &ExecutionGraph,
+    limits: &std::collections::BTreeMap<String, usize>,
+) -> bool {
+    limits.is_empty()
+        && graph
+            .nodes
+            .iter()
+            .any(|node| node.execution.shared_budget_id.is_some())
+}
+
 /// Whether dispatch can still finish the graph without the user retrying or
 /// cancelling it: the graph runs or waits at a gate, and no pending node is
 /// out of provider calls.
@@ -1455,23 +1516,90 @@ impl ag_worker::RunClient for GraphWakeClient {
     }
 }
 
+/// One driver's hold on its graph's `running` flag and on its executor's
+/// place in the writer queue.
+///
 /// Construct before spawning so cancellation before the first poll also
-/// leaves the retained launch available for explicit restart.
-struct GraphDriverActivity(Arc<AtomicBool>);
+/// leaves the retained launch available for explicit restart. Only the
+/// driver that owns the flag clears it and gives up the queue place when it
+/// stops, even aborted or panicking; a driver that handed the graph to
+/// another one leaves both to that one.
+struct GraphDriverActivity {
+    /// Whether this driver owns `running`; set while it drives.
+    is_owned: AtomicBool,
+    /// Gives up the executor's place in the writer queue.
+    leave_writer_queue: Box<dyn Fn() + Send + Sync>,
+    /// The graph's driver flag, shared with every later driver.
+    running: Arc<AtomicBool>,
+}
 
-impl Drop for GraphDriverActivity {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+impl GraphDriverActivity {
+    /// Holds `running`, which the spawning driver just set, and
+    /// `leave_writer_queue` for when this driver stops.
+    fn new(running: Arc<AtomicBool>, leave_writer_queue: Box<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            is_owned: AtomicBool::new(true),
+            leave_writer_queue,
+            running,
+        }
+    }
+
+    /// Decides, once the driver of `graph_id` stopped because it read the
+    /// graph settled, whether it keeps driving.
+    ///
+    /// An approval that appended nodes after that read found the driver still
+    /// running and started none. The driver therefore gives the graph up
+    /// first, its writer-queue place and then the flag, and reads the graph
+    /// again: a graph that reopened is driven on only when this driver takes
+    /// the flag back. Either the approval saw the flag clear and started a
+    /// driver that now owns it, or this read sees its nodes. A read that
+    /// fails is treated as reopened, since a driver left waiting for a graph
+    /// that needs none is harmless and one that never runs added nodes is
+    /// not.
+    async fn keeps_driving(
+        &self,
+        services: &AppServices,
+        graph_id: &str,
+        cancellation: &CancellationToken,
+    ) -> bool {
+        self.release();
+        if cancellation.is_cancelled() {
+            return false;
+        }
+        let is_reopened = match services.db().graphs().progress(graph_id).await {
+            Ok(progress) => progress.is_some_and(|progress| {
+                !matches!(
+                    progress.status,
+                    ExecutionGraphStatus::Completed | ExecutionGraphStatus::Cancelled
+                )
+            }),
+            Err(error) => {
+                tracing::warn!(graph_id, %error, "Settled graph unreadable; driver kept");
+
+                true
+            }
+        };
+        if !is_reopened || self.running.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        self.is_owned.store(true, Ordering::Release);
+
+        true
+    }
+
+    /// Gives up the writer-queue place, then the flag, if this driver owns
+    /// them.
+    fn release(&self) {
+        if self.is_owned.swap(false, Ordering::AcqRel) {
+            (self.leave_writer_queue)();
+            self.running.store(false, Ordering::Release);
+        }
     }
 }
 
-/// Gives up the driver's executor's place in the writer queue when the
-/// driver task ends, including when it is aborted or panics.
-struct GraphDriverQueuePlace(Arc<GraphExecutor>);
-
-impl Drop for GraphDriverQueuePlace {
+impl Drop for GraphDriverActivity {
     fn drop(&mut self) {
-        self.0.leave_writer_queue();
+        self.release();
     }
 }
 

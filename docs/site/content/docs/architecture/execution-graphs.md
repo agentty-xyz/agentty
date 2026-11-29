@@ -24,6 +24,26 @@ starts execution. Chat replies to a pending proposal are bound to the exact vers
 classified once by a read-only decision run. See
 [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals).
 
+A session can hold several graphs, such as research rounds and an implementation built
+from what they found. Each graph may have a short purpose label, such as `research`,
+kept on its row beside the snapshots rather than in them, so stored snapshots and
+expansion records keep their bytes; graphs saved before labels existed read as
+unlabeled. A proposal names the label of the new graph it starts, and
+`ExecutionGraph::clean_label` cleans it before it is stored: whitespace runs become one
+space; every control, format, surrogate, private-use, unassigned, or other
+default-ignorable character, variation selectors and Hangul fillers included, is
+removed; marks keep at most three per base; and a label longer than 48 characters is
+shortened between grapheme clusters. A label without a letter or digit is no label. The
+schema bounds stored labels to the same length, and the store accepts only cleaned ones.
+
+Graphs a proposal launched take one ordinal each for the life of the session: their
+position among those graphs in creation order, canceled ones included, from 1.
+`ExecutionGraph::display_name` names such a graph by its label, with the ordinal beside
+a label another such graph shares, or `graph N` without one; the sidebar, the inspector,
+the composer, clarification questions, and previews all use that name, and generation
+knows the graph as `graph-N`. Graphs no proposal launched, such as focused reviews, take
+no ordinal.
+
 An `ExecutionGraph` has an instance ID, a nonzero revision, and one owning session. Node
 IDs are unique within the graph. Each node captures its agent definition and model
 selection, objective, request, execution profile, Env reference, dependencies, named
@@ -280,10 +300,12 @@ Removing a worktree before its session ends is not implemented yet.
 `ExecutionGraph::expand` keeps every existing node unchanged; appended nodes may depend
 on existing ones, may be children of existing top-level nodes, and pass the usual
 validation. The change is checked against the expected current revision and is
-idempotent by its expansion ID. Canceled and completed graphs are refused, appended
-nodes can neither depend on nor be children of a
-[withdrawn](#lifecycle-and-explicit-recovery) node, and they must spend from the graph's
-existing budgets, so an expansion never adds provider calls.
+idempotent by its expansion ID. Canceled graphs are refused, appended nodes can neither
+depend on nor be children of a [withdrawn](#lifecycle-and-explicit-recovery) node, and
+they must spend from the graph's existing budgets, so an expansion never adds provider
+calls. A completed graph can be expanded: its appended nodes are pending, so it leaves
+completion and dispatch reopens for them only, while every node that ran keeps its
+executions, outputs, and acceptance.
 
 Because no node changes, work addressed to an earlier revision that only expansions
 followed continues under the current one: admission, settlement, acceptance,
@@ -293,11 +315,31 @@ that lineage. `GraphExecutor::run_ready` reloads the graph every wave, so a live
 dispatches appended nodes once woken.
 
 Expansion starts only from an explicit user request. A `GenerateGraphProposalRequest`
-names no target: for every frontend, the host expands the graph that the session's
-newest approved proposal launched while it can still run, captures its current
-revision's snapshot, and a read-only run proposes new nodes against it. Otherwise the
-request proposes a new graph. Approving the exact version appends them in the approval
-transaction, then wakes the retained driver or resumes a stopped one.
+names no target. For every frontend, the host captures the session's candidates: graphs
+an approved proposal launched, completed ones included, except canceled graphs and
+graphs that ran before provider-call spending was recorded, which cannot be resumed.
+Focused reviews and graphs started without a proposal are never candidates. At most
+eight are captured, graphs that can still run first and then completed ones, newest
+first, each at its current revision with its label, ordinal, and status; generation is
+told how many more exist. The read-only run sees each one under its `graph_id` handle,
+such as `graph-2`, with its revision and a compact node list, and its proposal names a
+`target`: one object with `kind`, `label`, `graph_id`, and `revision`, whose `kind`
+decides which of the others apply, for a new graph with a label or an expansion of one
+candidate at the revision it was shown. The host resolves the target against the
+captured candidates and never guesses: an unknown graph, another revision, or a missing
+target while candidates exist becomes a clarification question that offers a new graph
+or each candidate by name, and the answer reaches the next generation. A proposal
+without a target, as generated before targets existed, is a new unlabeled graph when no
+candidate was shown; a capture stored before candidates existed loads its `base` as the
+single candidate, so its proposal still previews and approves as that expansion.
+Approving the exact version re-resolves the same target, then publishes the new graph
+with its label and fixed budget, or appends the nodes to the chosen graph, which must
+still be at the captured revision, and wakes its retained driver or resumes a stopped
+one. A driver that read its graph complete just before an approval reopened it marks
+itself stopped and reads the graph again, so either the approval starts a driver or the
+old one keeps driving. Graphs of one session run concurrently under the same Env
+conflict rules as nodes of one graph: their readers overlap, and their writers
+serialize.
 
 ## Session Document
 
@@ -357,8 +399,10 @@ review checkpoints.
 `SessionService::get_execution_graph` returns node progress, unsatisfied gates, exact
 outputs, clarification questions, execution history, failures, and whether dispatch
 needs an explicit resume or a budget is exhausted. A graph completes only when every
-node has settled successfully without questions or was withdrawn; this does not accept
-outputs or complete tasks.
+node of its current revision has settled successfully without questions or was
+withdrawn; this does not accept outputs or complete tasks. Completion is not final: an
+approved expansion adds pending nodes, and the graph reports running, blocked, or paused
+until they settle too.
 
 `cancel_execution_graph` closes durable admission before signaling workers and is
 terminal for that graph, including nodes not yet started. Workers keep their resources
@@ -412,3 +456,23 @@ restart left unapplied is applied at startup and resumes its graph, as the user'
 explicit request to continue; revision guidance keeps the reply's identity, so
 redelivery never continues the node twice. A reply is not recovered once its output
 version was accepted or replaced by a newer version.
+
+With several graphs, the session's pending proposal, node questions, and outputs
+awaiting acceptance can wait at once. Chat replies answer them one at a time in the
+order they arose: a node question by the time its chat message was written, an output by
+the time its version was validated, and a proposal by the time it was requested, with
+ties in graph creation and declaration order. The terminal composer names the item the
+next reply answers and binds its message to that exact item; the message is refused,
+keeping its draft, once that item no longer waits or while an item waits that the
+composer did not name. The session view's `n` moves the next reply to the following
+item. A recovered reply always acts on the item it was recorded for.
+
+An output of a paused graph other than the session's newest working graph waits for a
+resume: no reply reaches it, and waiting counts show it as needing a resume rather than
+waiting for a reply. Session API messages, including remote control, never read the
+terminal's `n` and answer only what the session snapshot exposes: the pending proposal
+its graph summary shows first, then the node question asked last, whose questions the
+snapshot reports, then an output awaiting acceptance in the graph the summary shows. The
+summary shows the latest proposal while it is pending or approved; once it was canceled,
+it shows the newest approved proposal and its graph instead. When only other items wait,
+the message is refused with the name of the first one.

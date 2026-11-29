@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 
 use ag_protocol::GraphProposalOutcome;
 use ag_session::{
-    ExecutionGraphProgress, ExecutionGraphStatus, GraphBlockedReason, GraphCompletionGate,
-    GraphContext, GraphDependency, GraphNode, GraphNodeStatus, GraphProposalState,
-    GraphProposalVersionOutcome, QuestionItem, SessionGraphApproval, SessionGraphProposalPhase,
-    SessionGraphSummary, SessionId, push_numbered_questions,
+    ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphBlockedReason,
+    GraphCompletionGate, GraphContext, GraphDependency, GraphExecutionRef, GraphNode,
+    GraphNodeStatus, GraphProposalChoice, GraphProposalState, GraphProposalVersionOutcome,
+    QuestionItem, SessionGraphApproval, SessionGraphProposalPhase, SessionGraphSummary, SessionId,
+    push_numbered_questions,
 };
 
 use super::execution_graph::{outputs_awaiting_acceptance, takes_revision_guidance};
@@ -41,13 +42,7 @@ pub(crate) fn proposal_chat_notice(state: &GraphProposalState) -> String {
                     )
                 },
                 |launch| {
-                    let nodes = added_nodes(state, &launch.graph.nodes).len();
-                    let noun = if nodes == 1 { "node" } else { "nodes" };
-                    let what = if state.base.is_some() {
-                        format!("{nodes} new {noun} for the running graph")
-                    } else {
-                        format!("{nodes} {noun}")
-                    };
+                    let what = proposed_nodes_summary(state, &launch.graph.nodes);
 
                     format!(
                         "Graph proposal v{version} ready: {what}. Reply to approve, revise, or \
@@ -59,10 +54,33 @@ pub(crate) fn proposal_chat_notice(state: &GraphProposalState) -> String {
     }
 }
 
-/// Chat message announcing that a node's output waits for the user's
-/// approval, after the output it refers to, with the same reply guidance as
-/// the sidebar.
-pub(crate) fn output_approval_notice(node_id: &str, output: &str, takes_revision: bool) -> String {
+/// Says what a resolved version with `nodes` proposes, such as `2 nodes`,
+/// ``2 nodes · new graph `research` ``, or ``1 new node for `research` ``.
+/// Names are code spans, so a label cannot add Markdown to the transcript.
+pub(crate) fn proposed_nodes_summary(state: &GraphProposalState, nodes: &[GraphNode]) -> String {
+    let nodes = added_nodes(state, nodes).len();
+    let noun = if nodes == 1 { "node" } else { "nodes" };
+
+    match ProposalTarget::of(state) {
+        ProposalTarget::Expansion { name, .. } => {
+            format!("{nodes} new {noun} for {}", code_span(&name))
+        }
+        ProposalTarget::NewGraph(Some(label)) => {
+            format!("{nodes} {noun} · new graph {}", code_span(&label))
+        }
+        ProposalTarget::NewGraph(None) => format!("{nodes} {noun}"),
+    }
+}
+
+/// Chat message announcing that node `node_id` of the graph the user knows
+/// as `graph_name` has an output waiting for approval, after the output it
+/// refers to, with the same reply guidance as the sidebar.
+pub(crate) fn output_approval_notice(
+    graph_name: &str,
+    node_id: &str,
+    output: &str,
+    takes_revision: bool,
+) -> String {
     let action = if takes_revision {
         "reply in chat to accept or revise it"
     } else {
@@ -73,7 +91,12 @@ pub(crate) fn output_approval_notice(node_id: &str, output: &str, takes_revision
     if !output.is_empty() {
         let _ = write!(text, "{output}\n\n");
     }
-    let _ = write!(text, "`{node_id}` awaits your approval; {action}.");
+    let _ = write!(
+        text,
+        "{} of {} awaits your approval; {action}.",
+        code_span(node_id),
+        code_span(graph_name)
+    );
 
     text
 }
@@ -131,15 +154,26 @@ pub(crate) fn proposal_preview(state: &GraphProposalState) -> String {
             }
             GraphProposalOutcome::Proposal { .. } => {
                 if let Some(launch) = launch {
-                    if let Some(base) = &state.base {
-                        let _ = write!(
-                            text,
-                            "Adds nodes to graph `{}` after revision {}; its {} existing nodes \
-                             stay unchanged.\n\n",
-                            base.id,
-                            base.revision,
-                            base.nodes.len()
-                        );
+                    match ProposalTarget::of(state) {
+                        ProposalTarget::Expansion { base, name } => {
+                            let _ = write!(
+                                text,
+                                "Adds nodes to {} (graph `{}`) after revision {}; its {} existing \
+                                 nodes stay unchanged.\n\n",
+                                code_span(&name),
+                                base.id,
+                                base.revision,
+                                base.nodes.len()
+                            );
+                        }
+                        ProposalTarget::NewGraph(Some(label)) => {
+                            let _ = write!(
+                                text,
+                                "Starts a new graph labeled {}.\n\n",
+                                code_span(&label)
+                            );
+                        }
+                        ProposalTarget::NewGraph(None) => {}
                     }
                     push_launch_preview(&mut text, added_nodes(state, &launch.graph.nodes));
                 }
@@ -418,10 +452,14 @@ pub(crate) fn proposal_standing(state: &GraphProposalState) -> (SessionGraphProp
 
 /// What the chat summarizes about the latest `proposal` and, once
 /// approved, the live `progress` of the graph it launched, with the
-/// sidebar's wording. A cancelled proposal reports no progress.
+/// sidebar's wording. A cancelled proposal reports no progress, and outputs
+/// await approval only while `outputs_reachable`, as
+/// [`outputs_take_replies`](super::execution_graph::outputs_take_replies)
+/// decides.
 pub(crate) fn graph_summary(
     proposal: &GraphProposalState,
     progress: Option<&ExecutionGraphProgress>,
+    outputs_reachable: bool,
 ) -> SessionGraphSummary {
     let (phase, label) = proposal_standing(proposal);
     let nodes = launched_graph_nodes(proposal);
@@ -438,8 +476,11 @@ pub(crate) fn graph_summary(
         return summary;
     };
     let is_paused = progress.status == ExecutionGraphStatus::Paused;
+    // An output no reply reaches until the graph resumes awaits no approval
+    // a reply could give.
     summary.awaiting_approval = outputs_awaiting_acceptance(progress)
         .into_iter()
+        .filter(|_| outputs_reachable)
         .map(|(producer, _)| {
             let takes_revision = takes_revision_guidance(nodes, progress, &producer.node_id);
 
@@ -476,13 +517,15 @@ pub(crate) fn withdrawn_count(progress: Option<&ExecutionGraphProgress>) -> usiz
     })
 }
 
-/// Tells the user that `node_id`'s output no longer awaits approval because
-/// the work waiting for it was withdrawn, so a chat reply reaches the
-/// session as usual.
-pub(crate) fn withdrawn_approval_notice(node_id: &str) -> String {
+/// Tells the user that the output of node `node_id` of the graph they know
+/// as `graph_name` no longer awaits approval because the work waiting for it
+/// was withdrawn, so chat replies no longer reach it.
+pub(crate) fn withdrawn_approval_notice(graph_name: &str, node_id: &str) -> String {
     format!(
-        "`{node_id}` no longer awaits your approval: the work waiting for its output was \
-         withdrawn, so chat replies now go to the session."
+        "{} of {} no longer awaits your approval: the work waiting for its output was withdrawn, \
+         so chat replies no longer reach it.",
+        code_span(node_id),
+        code_span(graph_name)
     )
 }
 
@@ -497,10 +540,55 @@ pub(crate) fn launched_graph_nodes(state: &GraphProposalState) -> &[GraphNode] {
     }
 }
 
+/// Where the current version of a proposal puts its nodes, as the graph
+/// views name it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ProposalTarget<'a> {
+    /// More nodes for the captured graph `base`, which the user knows as
+    /// `name`, as [`ag_session::GraphProposalCandidate::name`] names it.
+    Expansion {
+        base: &'a ExecutionGraph,
+        name: String,
+    },
+    /// A new graph with this purpose label, if any; also a version that has
+    /// not resolved a proposal yet.
+    NewGraph(Option<String>),
+}
+
+impl<'a> ProposalTarget<'a> {
+    /// Reads the target of `state`'s current version from its resolved
+    /// proposal.
+    pub(crate) fn of(state: &'a GraphProposalState) -> Self {
+        if let Some(candidate) = state.expanded_candidate() {
+            return Self::Expansion {
+                base: &candidate.graph,
+                name: candidate.name(),
+            };
+        }
+        let proposal = match &state.version.outcome {
+            GraphProposalVersionOutcome::Generated { response, .. } => match &response.outcome {
+                GraphProposalOutcome::Proposal { proposal } => Some(proposal),
+                GraphProposalOutcome::Clarification { .. } => None,
+            },
+            _ => None,
+        };
+        // An expansion was answered above; an invalid target names no label.
+        let label = proposal.and_then(|proposal| match state.choice(proposal) {
+            Ok(GraphProposalChoice::NewGraph { label }) => label,
+            _ => None,
+        });
+
+        Self::NewGraph(label)
+    }
+}
+
 /// The resolved `nodes` that `state` proposes: all of them for a new graph,
-/// or those after its captured base for an expansion.
+/// or those after the chosen graph's captured nodes for an expansion.
 fn added_nodes<'a>(state: &GraphProposalState, nodes: &'a [GraphNode]) -> &'a [GraphNode] {
-    let existing = state.base.as_ref().map_or(0, |base| base.nodes.len());
+    let existing = match ProposalTarget::of(state) {
+        ProposalTarget::Expansion { base, .. } => base.nodes.len(),
+        ProposalTarget::NewGraph(_) => 0,
+    };
 
     nodes.get(existing..).unwrap_or_default()
 }
@@ -602,6 +690,11 @@ fn push_launch_preview(text: &mut String, nodes: &[GraphNode]) {
     }
 }
 
+/// `value` as an inline code span, as [`inline_literal`] keeps it inert.
+pub(crate) fn code_span(value: &str) -> String {
+    format!("`{}`", inline_literal(value))
+}
+
 /// Keeps a captured name on one line and neutralizes backticks, so an
 /// identifier such as `inspect\n```text` cannot open a fence or end its code
 /// span. Line breaks and other control characters become spaces, and each
@@ -659,44 +752,227 @@ fn list_or_none(items: &[String]) -> String {
     items.join(", ")
 }
 
+/// How the composer names a pending proposal that the next reply answers.
+pub(crate) const PROPOSAL_REPLY_TITLE: &str = "proposal";
+
+/// Identifies one item waiting for a chat reply, stable while it waits.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum GraphReplyTarget {
+    /// An exact output version a pending node waits to see accepted.
+    Output {
+        /// The output version's result identity.
+        result_id: String,
+    },
+    /// The session's pending proposal, whichever version is current.
+    Proposal {
+        /// The proposal identity.
+        proposal_id: String,
+    },
+    /// The exact node execution that asked questions.
+    Question {
+        /// The asking execution.
+        execution: GraphExecutionRef,
+    },
+}
+
+/// Which waiting item a chat message may answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum GraphReplyBinding {
+    /// The session API: the message answers only an item the session
+    /// snapshot exposes, chosen without the terminal's `n` choice.
+    Api,
+    /// A composer that has not loaded the session's waiting items yet: the
+    /// message answers the item the composer names now.
+    Next,
+    /// The item the composer named when the user sent the message, or
+    /// `None` when it named none.
+    Shown(Option<GraphReplyTarget>),
+}
+
+/// One item waiting for a chat reply, as the composer names it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct GraphReplyItem {
+    /// The item's identity.
+    pub(crate) target: GraphReplyTarget,
+    /// How the composer names it, such as `research › inspect` or
+    /// `proposal`.
+    pub(crate) title: String,
+}
+
+/// The item the next chat reply answers, with its place among the waiting
+/// items, for the composer title.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct GraphReplyTitle<'a> {
+    /// How many items wait.
+    pub(crate) count: usize,
+    /// The item the next reply answers.
+    pub(crate) item: &'a GraphReplyItem,
+    /// Zero-based position of `item` among the waiting items.
+    pub(crate) position: usize,
+}
+
+impl GraphReplyTitle<'_> {
+    /// The composer title's lead, such as `Reply to research › inspect (1/2)`;
+    /// the count shows only while several items wait.
+    pub(crate) fn label(&self) -> String {
+        if self.count < 2 {
+            return format!("Reply to {}", self.item.title);
+        }
+
+        format!(
+            "Reply to {} ({}/{})",
+            self.item.title,
+            self.position + 1,
+            self.count
+        )
+    }
+}
+
+/// One graph a proposal launched, as the sidebar lists it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct GraphChatGraph {
+    /// The graph at its current revision.
+    pub(crate) graph: ExecutionGraph,
+    /// Its purpose label, if it has one.
+    pub(crate) label: Option<String>,
+    /// How every view names it, as
+    /// [`GraphNames`](crate::presentation::graph_names::GraphNames) does.
+    pub(crate) name: String,
+    /// Whether a chat reply can reach its outputs awaiting acceptance, as
+    /// [`outputs_take_replies`](crate::presentation::execution_graph::outputs_take_replies)
+    /// decides; otherwise they need a resume first.
+    pub(crate) outputs_reachable: bool,
+    /// Its live progress, once read.
+    pub(crate) progress: Option<ExecutionGraphProgress>,
+}
+
+impl GraphChatGraph {
+    /// Whether the graph settled for now, completed or canceled, so the
+    /// sidebar collapses it to one line.
+    pub(crate) fn is_settled(&self) -> bool {
+        self.progress.as_ref().is_some_and(|progress| {
+            matches!(
+                progress.status,
+                ExecutionGraphStatus::Completed | ExecutionGraphStatus::Cancelled
+            )
+        })
+    }
+}
+
+/// Whether a graph with `progress` is running or has a node queued or
+/// running; a graph reports `Failed` while siblings keep working.
+fn is_working(progress: Option<&ExecutionGraphProgress>) -> bool {
+    progress.is_some_and(|progress| {
+        progress.status == ExecutionGraphStatus::Running
+            || progress.nodes.iter().any(|node| {
+                matches!(
+                    node.status,
+                    GraphNodeStatus::Queued | GraphNodeStatus::Running
+                )
+            })
+    })
+}
+
 /// Latest proposal and live execution status shown beside regular chat.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct GraphChatSnapshot {
     pub(crate) error: Option<String>,
+    /// Every graph a proposal launched, in creation order.
+    pub(crate) graphs: Vec<GraphChatGraph>,
+    /// Live progress of the graph the latest proposal launched or extends.
     pub(crate) progress: Option<ExecutionGraphProgress>,
     pub(crate) proposal: GraphProposalState,
 }
 
 impl GraphChatSnapshot {
     /// Returns whether the sidebar animates this snapshot: a preview is
-    /// generating, the launched graph is running, or any node is still queued
-    /// or running (a graph reports `Failed` while siblings keep working).
+    /// generating, or the graph the proposal launched or any listed graph
+    /// [is working](is_working).
     pub(crate) fn is_animating(&self) -> bool {
         let version = &self.proposal.version;
-        if version.is_cancelled {
-            return false;
+        let is_generating = !version.is_cancelled
+            && matches!(version.outcome, GraphProposalVersionOutcome::Generating);
+        let is_proposal_graph_working = !version.is_cancelled && is_working(self.progress.as_ref());
+
+        is_generating
+            || is_proposal_graph_working
+            || self
+                .graphs
+                .iter()
+                .any(|graph| is_working(graph.progress.as_ref()))
+    }
+
+    /// Whether the sidebar lists the session's graphs instead of showing the
+    /// latest proposal with its graph: the session has several graphs, or
+    /// one graph that the latest proposal neither launched nor adds to, such
+    /// as while a proposal for a new graph is pending or after the latest
+    /// proposal was canceled.
+    pub(crate) fn lists_graphs(&self) -> bool {
+        match self.graphs.as_slice() {
+            [] => false,
+            [only] => !self.proposal_concerns(&only.graph.id),
+            _ => true,
+        }
+    }
+
+    /// The purpose label of the graph the latest proposal launched, adds
+    /// nodes to, or proposes, if it has one.
+    pub(crate) fn proposal_graph_label(&self) -> Option<String> {
+        let label_of = |graph_id: &str| {
+            self.graphs
+                .iter()
+                .find(|entry| entry.graph.id == graph_id)
+                .and_then(|entry| entry.label.clone())
+        };
+        if let Some(approval) = &self.proposal.version.approval {
+            return label_of(&approval.graph_id);
         }
 
-        matches!(version.outcome, GraphProposalVersionOutcome::Generating)
-            || self.progress.as_ref().is_some_and(|progress| {
-                progress.status == ExecutionGraphStatus::Running
-                    || progress.nodes.iter().any(|node| {
-                        matches!(
-                            node.status,
-                            GraphNodeStatus::Queued | GraphNodeStatus::Running
-                        )
-                    })
-            })
+        match ProposalTarget::of(&self.proposal) {
+            ProposalTarget::Expansion { base, .. } => label_of(&base.id),
+            ProposalTarget::NewGraph(label) => label,
+        }
+    }
+
+    /// Whether the latest proposal is not canceled and launched `graph_id`
+    /// or adds nodes to it.
+    pub(crate) fn proposal_concerns(&self, graph_id: &str) -> bool {
+        let version = &self.proposal.version;
+        let launched_it = version
+            .approval
+            .as_ref()
+            .is_some_and(|approval| approval.graph_id == graph_id);
+        let extends_it = self
+            .proposal
+            .expanded_candidate()
+            .is_some_and(|candidate| candidate.graph.id == graph_id);
+
+        !version.is_cancelled && (launched_it || extends_it)
     }
 }
 
+/// What one refresh reads for the visible session: the sidebar snapshot,
+/// which needs a proposal, and the items waiting for a chat reply, which
+/// graphs started without one can have too.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct GraphChatRead {
+    /// Items waiting for a chat reply, in the order they arose.
+    pub(crate) replies: Vec<GraphReplyItem>,
+    /// The sidebar snapshot, once the session has a proposal.
+    pub(crate) snapshot: Option<GraphChatSnapshot>,
+}
+
 /// Keeps only the visible session. Session updates and proposal creation
-/// invalidate the snapshot; proposals and failed reads also refresh once per
-/// second for live status.
+/// invalidate the snapshot; proposals, waiting items, and failed reads also
+/// refresh once per second for live status. It also keeps which waiting item
+/// the user moved the next reply to.
 #[derive(Debug, Default)]
 pub(crate) struct GraphChatCache {
+    /// The waiting item the user moved the next reply to with `n`.
+    choice: Option<GraphReplyTarget>,
     is_stale: bool,
     refreshed_at: Option<Instant>,
+    replies: Vec<GraphReplyItem>,
     retry: bool,
     session_id: Option<SessionId>,
     snapshot: Option<GraphChatSnapshot>,
@@ -707,7 +983,64 @@ impl GraphChatCache {
     pub(crate) fn snapshot(&self, session_id: &str) -> Option<&GraphChatSnapshot> {
         self.snapshot
             .as_ref()
-            .filter(|_| self.session_id.as_ref().is_some_and(|id| id == session_id))
+            .filter(|_| self.is_session(session_id))
+    }
+
+    /// The item the next chat reply in `session_id` answers, as the composer
+    /// names it: the one the user moved to while it still waits, or else
+    /// the one that arose first.
+    pub(crate) fn reply_title(&self, session_id: &str) -> Option<GraphReplyTitle<'_>> {
+        if !self.is_session(session_id) || self.replies.is_empty() {
+            return None;
+        }
+        let position = self
+            .choice
+            .as_ref()
+            .and_then(|choice| {
+                self.replies
+                    .iter()
+                    .position(|reply| reply.target == *choice)
+            })
+            .unwrap_or_default();
+
+        Some(GraphReplyTitle {
+            count: self.replies.len(),
+            item: &self.replies[position],
+            position,
+        })
+    }
+
+    /// Which waiting item a composer message in `session_id` may answer: the
+    /// one the composer names now, or none when it names none. Before
+    /// anything was read for that session, the composer showed nothing
+    /// about waiting items, so the message answers the next one.
+    pub(crate) fn reply_binding(&self, session_id: &str) -> GraphReplyBinding {
+        if !self.is_session(session_id) || self.refreshed_at.is_none() {
+            return GraphReplyBinding::Next;
+        }
+
+        GraphReplyBinding::Shown(
+            self.reply_title(session_id)
+                .map(|title| title.item.target.clone()),
+        )
+    }
+
+    /// The waiting item the user moved the next reply in `session_id` to.
+    pub(crate) fn choice(&self, session_id: &str) -> Option<&GraphReplyTarget> {
+        self.choice.as_ref().filter(|_| self.is_session(session_id))
+    }
+
+    /// Moves the next reply in `session_id` to the waiting item after the
+    /// one it answers now, wrapping around. Returns whether it moved, which
+    /// needs at least two waiting items.
+    pub(crate) fn choose_next_reply(&mut self, session_id: &str) -> bool {
+        let Some(title) = self.reply_title(session_id).filter(|title| title.count > 1) else {
+            return false;
+        };
+        let next = (title.position + 1) % title.count;
+        self.choice = Some(self.replies[next].target.clone());
+
+        true
     }
 
     /// Forces the next refresh, for proposal writes that do not change the
@@ -718,23 +1051,26 @@ impl GraphChatCache {
 
     pub(crate) fn needs_refresh(&self, session_id: &str, version: u64, now: Instant) -> bool {
         self.is_stale
-            || self.session_id.as_ref().is_none_or(|id| id != session_id)
+            || !self.is_session(session_id)
             || self.update_version != version
-            || ((self.snapshot.is_some() || self.retry)
+            || ((self.snapshot.is_some() || !self.replies.is_empty() || self.retry)
                 && self
                     .refreshed_at
                     .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1)))
     }
 
-    /// Retains the last snapshot on failure, clearly marking it as stale.
+    /// Retains the last snapshot and waiting items on failure, clearly
+    /// marking the snapshot as stale.
     pub(crate) fn complete(
         &mut self,
         session_id: SessionId,
         version: u64,
         now: Instant,
-        result: Result<Option<GraphChatSnapshot>, String>,
+        result: Result<GraphChatRead, String>,
     ) -> bool {
         if self.session_id.as_ref() != Some(&session_id) {
+            self.choice = None;
+            self.replies.clear();
             self.snapshot = None;
         }
         self.is_stale = false;
@@ -743,9 +1079,10 @@ impl GraphChatCache {
         self.refreshed_at = Some(now);
         self.retry = result.is_err();
         match result {
-            Ok(snapshot) => {
-                let changed = self.snapshot != snapshot;
-                self.snapshot = snapshot;
+            Ok(read) => {
+                let changed = self.snapshot != read.snapshot || self.replies != read.replies;
+                self.snapshot = read.snapshot;
+                self.replies = read.replies;
 
                 changed
             }
@@ -757,6 +1094,11 @@ impl GraphChatCache {
                 true
             }
         }
+    }
+
+    /// Whether the cache holds what was read for `session_id`.
+    fn is_session(&self, session_id: &str) -> bool {
+        self.session_id.as_ref().is_some_and(|id| id == session_id)
     }
 }
 

@@ -703,8 +703,9 @@ delete with `d`, and reorder with `J` / `K`. When Agentty runs in `tmux`, sessio
 In a prepared idle session, select `/graph`, describe the task, and press `Enter`; `Esc`
 disarms it and keeps your draft. The composer title shows `Graph`, and pasted images
 reach generation and every proposed node. Generation reads the workspace; no node runs
-until you approve. If the session already has a graph that can still run, the request
-[adds work to that graph](@/docs/usage/workflow.md#adding-work-to-a-running-graph).
+until you approve. A session can hold
+[several graphs](@/docs/usage/workflow.md#several-graphs-in-a-session): generation
+either starts a new graph or adds work to one the session already has.
 
 Chat and questions stay in the left pane. The right pane, at most 35% of the width,
 shows the proposal version and how many nodes are done in its title. Below the overall
@@ -791,29 +792,61 @@ it from `w`.
 
 Approval does not accept later outputs. When a node waits for another node's output to
 be accepted, the producer shows **Awaiting your approval**, and chat shows its output
-with a prompt to approve it. Your next chat reply accepts it, as with "start
+with a prompt to approve it. A chat reply to it accepts it, as with "start
 implementing", or sends revision guidance; replies with images always revise. Outputs
 already consumed by a started dependent, or from nodes without a task conversation, can
 only be accepted. A paused graph, such as one restored after a restart, still shows the
 output as awaiting approval, and your reply resumes the graph before acting on it. This
-applies to the session's newest graph only; an older paused graph leaves your message as
-an ordinary turn.
+applies to the session's newest graph only: an older paused graph's output needs a
+resume from `w` first, and the panel says so instead of counting it as waiting for your
+reply.
 
-Messages from a [remote device](@/docs/usage/remote-control.md) are routed the same way:
-they reply to a pending proposal, answer a waiting node, or act on an output awaiting
-approval before they start an ordinary turn.
+When several items wait for a reply, such as outputs of two graphs, a node's questions,
+and a pending proposal, replies answer them one at a time in the order they arose. The
+composer title names the item your next reply answers, such as
+`Reply to research › inspect (1/2)` or `Reply to proposal`; press `n` in session view to
+move to the next waiting item. A reply goes only to the item the composer named: if that
+item stopped waiting, or a new item started waiting before the title showed it, the
+reply is refused and keeps its draft so you can check the title and send it again.
 
-### Adding Work to a Running Graph
+Messages from a [remote device](@/docs/usage/remote-control.md) answer only what the
+device shows, never what you chose with `n`: the pending proposal first, then the node
+whose questions it shows, then an output of the graph its summary shows. When only other
+items wait, the message is refused and names the item to answer in the terminal, or
+whose output to accept from the graph view.
 
-When the graph beside the chat has not completed or been canceled, `/graph` proposes
-nodes to add to that graph instead of starting a second one. `/graph` is hidden while a
-node runs, so use it when the graph is paused, waits for you, or is between nodes.
-Generation sees the existing nodes, the preview lists only the new ones, and you
-approve, revise, or cancel the proposal by replying in chat as usual. New nodes can wait
-for existing nodes and use their outputs; nodes that already ran or wait for you keep
-their state. Approval runs the new nodes from the graph's remaining provider calls, and
-resumes the graph if it is paused. If the graph changed or finished after you asked,
-approval fails; ask again. To start a separate graph, cancel the current one first.
+### Several Graphs in a Session
+
+A session can hold several graphs, such as one or more research rounds and then an
+implementation built from what they found. `/graph` names no graph: generation sees the
+graphs earlier `/graph` requests launched that can still take work, up to eight with
+those that can still run first, each with its label, status, and nodes, and either
+starts a new graph with a short label, for a separate deliverable or a new round of
+work, or adds nodes to one of them, for more work toward that graph's deliverable.
+Canceled graphs, focused reviews, and graphs that ran before provider-call spending was
+recorded are never offered. When the choice is unclear or names a graph it was not
+shown, generation asks which one you mean instead of guessing. `/graph` is hidden while
+a node runs, so use it when the graphs are paused, wait for you, are between nodes, or
+have finished. Graphs run at the same time when their nodes allow it: read-only nodes of
+different graphs overlap, and nodes that change files still run one at a time.
+
+When a proposal adds work to a graph, the preview lists only the new nodes and names the
+graph; you approve, revise, or cancel it by replying in chat as usual. New nodes can
+wait for that graph's nodes and use their outputs; nodes that already ran or wait for
+you keep their state. A completed graph can take more work too: **Completed** means
+every node the graph has now finished, and the added nodes run while the graph shows
+running again. Approval runs the new nodes from the graph's remaining provider calls,
+and resumes the graph if it is paused or completed. If the graph changed after you
+asked, approval fails; ask again. Canceled graphs take no more work.
+
+Beside the chat, a session with one graph shows it with its label in the panel title.
+With several graphs, the panel lists each one by label, or `graph N` without one, with
+its status and how many of its items wait for your reply; running and waiting graphs
+show their nodes, completed and canceled ones stay one line, and a pending proposal
+follows them. `N` is the graph's place among the graphs your `/graph` requests launched,
+canceled ones included, so it never changes; two graphs with the same label show it
+beside the label, as `research (graph 2)`. The inspector, the composer, and the
+proposal's questions and preview use the same names.
 
 Duplicate approvals do not launch again. Pending proposals and undecided replies, to a
 proposal or to an output awaiting approval, survive a restart or project switch. A
@@ -830,7 +863,10 @@ instructions, objectives, access, dependencies, output gates, limits, execution 
 blocked reasons, questions, and output versions. The node list shows children indented
 under their parent, with the parent's progress across them when the column fits it. It
 opens on the first row, and `j` / `k` move through it in that order; a node's details
-name its parent or its children. Opening it never starts work. See
+name its parent or its children. The header names the selected graph's position among
+the session's graphs, its name, revision, status, how many of its items wait for your
+reply, and how many outputs await approval after a resume; `[` and `]` move between
+graphs. Opening it never starts work. See
 [Keybindings](@/docs/usage/keybindings.md#execution-graph-inspector) for navigation.
 
 Available controls appear below the graph. `a` accepts the displayed output, `e` sends
@@ -846,10 +882,9 @@ to run, first lists what it takes and asks you to press `Enter`. The notice list
 children, then the other nodes it took.
 
 Withdrawal is permanent. Once nothing is left to run, the graph completes: its driver
-stops, a deferred automatic review can start, and it can no longer gain nodes, so a
-pending `/graph` expansion of it is refused and a later `/graph` starts a new graph that
-cannot use its outputs. To replace a step, approve its replacement first, then withdraw
-the old step.
+stops and a deferred automatic review can start. A later `/graph` request can still add
+work to it, as to any completed graph, but no new node can depend on or join a withdrawn
+one. To replace a step, approve its replacement first, then withdraw the old step.
 
 `c` stops one running task node after you type `cancel`, while the rest of the graph,
 including that node's children, keeps running; its dependents then wait until you retry

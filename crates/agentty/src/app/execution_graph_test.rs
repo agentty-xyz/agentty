@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{MockAgentChannel, PermissionMode, TurnRequest, TurnResult};
@@ -633,9 +634,9 @@ async fn assert_ordinary_context(db: &AppRepositories) {
             .collect::<Vec<_>>(),
         [(
             SessionMessageKind::WorkflowNotice.as_str().to_string(),
-            "result @decorator\n\n`first` awaits your approval; reply in chat to accept or revise \
-             it."
-            .to_string(),
+            "result @decorator\n\n`first` of `graph` awaits your approval; reply in chat to \
+             accept or revise it."
+                .to_string(),
         )]
     );
     assert!(
@@ -1214,6 +1215,172 @@ pub(crate) fn run_request() -> ag_worker::GraphRunRequest {
         permission_mode: PermissionMode::ReadOnly,
         provider_call_budget: None,
     }
+}
+
+#[tokio::test]
+async fn a_driver_that_read_its_graph_settled_drives_on_when_an_approval_reopened_it() {
+    // Arrange: the driver read its graph complete and stopped; an approval
+    // then appended nodes, so the graph reads open again, but found the
+    // driver still marked running and started none.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    let mut progress = acceptance_gated_view().progress.expect("progress");
+    for (status, cancelled, expected) in [
+        (ag_session::ExecutionGraphStatus::Running, false, true),
+        (ag_session::ExecutionGraphStatus::Paused, false, true),
+        (ag_session::ExecutionGraphStatus::Completed, false, false),
+        (ag_session::ExecutionGraphStatus::Cancelled, false, false),
+        (ag_session::ExecutionGraphStatus::Running, true, false),
+    ] {
+        progress.status = status;
+        let read = progress.clone();
+        let mut repository = ag_store::MockGraphRepository::new();
+        repository
+            .expect_progress()
+            .returning(move |_| Ok(Some(read.clone())));
+        app.services.set_graph_repository(Arc::new(repository));
+        let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let releases = Arc::new(AtomicUsize::new(0));
+        let activity = counted_activity(&running, &releases);
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        if cancelled {
+            cancellation.cancel();
+        }
+
+        // Act
+        let keeps_driving = activity
+            .keeps_driving(&app.services, "graph", &cancellation)
+            .await;
+
+        // Assert: the driver keeps the running mark only while it drives on,
+        // and gives up its queue place once each time it stops owning it.
+        assert_eq!(keeps_driving, expected, "{status:?}, cancelled {cancelled}");
+        assert_eq!(running.load(Ordering::Acquire), expected, "{status:?}");
+        assert_eq!(releases.load(Ordering::SeqCst), 1, "{status:?}");
+        drop(activity);
+        assert!(!running.load(Ordering::Acquire));
+        assert_eq!(
+            releases.load(Ordering::SeqCst),
+            1 + usize::from(expected),
+            "{status:?}"
+        );
+    }
+    // A failed re-read keeps the driver, since it cannot tell the graph
+    // did not reopen.
+    let mut repository = ag_store::MockGraphRepository::new();
+    repository.expect_progress().returning(|_| {
+        Err(ag_store::DbError::InvalidData {
+            entity: "graph",
+            reason: "offline".into(),
+        })
+    });
+    app.services.set_graph_repository(Arc::new(repository));
+    let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let releases = Arc::new(AtomicUsize::new(0));
+    let unread = counted_activity(&running, &releases)
+        .keeps_driving(
+            &app.services,
+            "graph",
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+    assert!(unread);
+}
+
+/// An activity over `running` that counts in `releases` how often it gives
+/// up its writer-queue place.
+fn counted_activity(
+    running: &Arc<std::sync::atomic::AtomicBool>,
+    releases: &Arc<AtomicUsize>,
+) -> super::GraphDriverActivity {
+    let counter = Arc::clone(releases);
+
+    super::GraphDriverActivity::new(
+        Arc::clone(running),
+        Box::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }),
+    )
+}
+
+#[tokio::test]
+async fn a_driver_started_while_the_settled_one_rereads_is_the_only_one_left() {
+    // Arrange: driver one read its graph complete; while it reads the graph
+    // again, an expansion approval finds the flag clear and starts driver
+    // two, which takes the flag and joins the writer queue.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    let mut progress = acceptance_gated_view().progress.expect("progress");
+    progress.status = ag_session::ExecutionGraphStatus::Running;
+    let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let releases = Arc::new(AtomicUsize::new(0));
+    let releases_before_second = Arc::new(AtomicUsize::new(usize::MAX));
+    let (second_spawn, seen) = (Arc::clone(&running), Arc::clone(&releases));
+    let before = Arc::clone(&releases_before_second);
+    let mut repository = ag_store::MockGraphRepository::new();
+    repository.expect_progress().returning(move |_| {
+        // The second spawn wins the flag only because the first cleared it.
+        assert!(!second_spawn.swap(true, Ordering::AcqRel));
+        before.store(seen.load(Ordering::SeqCst), Ordering::SeqCst);
+
+        Ok(Some(progress.clone()))
+    });
+    app.services.set_graph_repository(Arc::new(repository));
+    let first = counted_activity(&running, &releases);
+
+    // Act
+    let first_drives_on = first
+        .keeps_driving(
+            &app.services,
+            "graph",
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+    drop(first);
+
+    // Assert: the first driver stops and leaves the flag and the second
+    // driver's queue place alone, so the graph stays live with one driver.
+    assert!(!first_drives_on);
+    assert!(running.load(Ordering::Acquire));
+    assert_eq!(
+        releases.load(Ordering::SeqCst),
+        releases_before_second.load(Ordering::SeqCst),
+        "the first driver gave up the queue place after the second joined it"
+    );
+}
+
+#[tokio::test]
+async fn the_driver_loop_drives_again_only_while_a_settled_graph_reopens() {
+    // Arrange: the graph settles twice and was reopened after the first.
+    let (drives, checks) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let (stopped_drives, stopped_checks) = (AtomicUsize::new(0), AtomicUsize::new(0));
+
+    // Act
+    super::drive_until_settled(
+        || {
+            drives.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(true)
+        },
+        || std::future::ready(checks.fetch_add(1, Ordering::SeqCst) == 0),
+    )
+    .await;
+    // A driver that stopped for another reason, such as cancellation, never
+    // checks for a reopened graph.
+    super::drive_until_settled(
+        || {
+            stopped_drives.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(false)
+        },
+        || {
+            stopped_checks.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(true)
+        },
+    )
+    .await;
+
+    // Assert
+    assert_eq!(drives.load(Ordering::SeqCst), 2);
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    assert_eq!(stopped_drives.load(Ordering::SeqCst), 1);
+    assert_eq!(stopped_checks.load(Ordering::SeqCst), 0);
 }
 
 fn node(id: &str) -> GraphNode {

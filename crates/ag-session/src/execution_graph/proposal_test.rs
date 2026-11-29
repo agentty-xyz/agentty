@@ -249,6 +249,7 @@ fn graph_proposal_resolution_binds_children_to_their_parent_env() {
     child.id = "docs".into();
     let added = ag_protocol::GraphProposal {
         nodes: vec![child.clone()],
+        target: None,
     };
     let mut nested = child.clone();
     nested.parent_id = Some("tests".into());
@@ -262,9 +263,11 @@ fn graph_proposal_resolution_binds_children_to_their_parent_env() {
         .expect("child of an existing node");
     let nested = resolution.resolve(&ag_protocol::GraphProposal {
         nodes: vec![nested, proposal.nodes[0].clone(), proposal.nodes[1].clone()],
+        target: None,
     });
     let orphan = resolution.resolve(&ag_protocol::GraphProposal {
         nodes: vec![orphan],
+        target: None,
     });
 
     // Assert
@@ -367,6 +370,7 @@ fn standalone_top_level_nodes_get_derived_worktrees_their_children_share() {
             &graph,
             &ag_protocol::GraphProposal {
                 nodes: vec![follow_up],
+                target: None,
             },
         )
         .expect("stacked expansion");

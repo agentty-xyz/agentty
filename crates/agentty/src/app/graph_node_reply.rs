@@ -2,11 +2,11 @@
 //!
 //! A graph node asks its clarification questions in session chat, where the
 //! question panel answers that exact execution. While one waits, a chat
-//! message, from the composer or the session API, is also that node's answer;
-//! when several wait, it answers the question asked last. The reply is shown
-//! in chat and admitted through the command gateway as a reply to the exact
-//! execution that asked, so a new attempt of the same task conversation
-//! continues with it.
+//! message, from the composer or the session API, can also be that node's
+//! answer, when [`crate::app::graph_reply`] routes it there in the order the
+//! waiting items arose. The reply is shown in chat and admitted through the
+//! command gateway as a reply to the exact execution that asked, so a new
+//! attempt of the same task conversation continues with it.
 
 use std::sync::Arc;
 
@@ -33,52 +33,20 @@ pub(crate) const QUESTIONS_NOT_PENDING: &str =
     "These questions were already answered or are no longer pending.";
 
 /// Graph node whose latest execution waits for answers in chat.
-struct AwaitingNode {
-    execution: GraphExecutionRef,
-    graph: ExecutionGraph,
+pub(crate) struct AwaitingNode {
+    /// The execution that asked.
+    pub(crate) execution: GraphExecutionRef,
+    /// The graph that owns the node, at its current revision.
+    pub(crate) graph: ExecutionGraph,
+    /// The asking node.
+    pub(crate) node_id: String,
+    /// Questions the waiting execution asked.
+    pub(crate) questions: Vec<QuestionItem>,
     /// No live driver dispatches the answered node until an explicit resume.
     is_paused: bool,
-    node_id: String,
-    /// Questions the waiting execution asked.
-    questions: Vec<QuestionItem>,
 }
 
 impl App {
-    /// Routes one chat message to the graph node whose pending question was
-    /// asked last.
-    ///
-    /// Returns `None` when no node waits, so the caller continues ordinary
-    /// routing. A rejected answer is not admitted.
-    pub(crate) async fn submit_graph_node_reply(
-        &mut self,
-        session_id: &SessionId,
-        prompt: &TurnPrompt,
-    ) -> Option<GraphReplyOutcome> {
-        let node = match self.awaiting_graph_node(session_id).await {
-            Ok(node) => node?,
-            Err(error) => {
-                return Some(self.reject_graph_node_reply(session_id, &error).await);
-            }
-        };
-
-        Some(self.reply_to_graph_node(session_id, node, prompt).await)
-    }
-
-    /// Returns the questions and asking execution of the node a chat reply
-    /// would answer now.
-    ///
-    /// # Errors
-    /// Returns an error when graph lookup fails.
-    pub(crate) async fn pending_graph_node_questions(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<Option<(GraphExecutionRef, Vec<QuestionItem>)>, String> {
-        Ok(self
-            .awaiting_graph_node(session_id)
-            .await?
-            .map(|node| (node.execution, node.questions)))
-    }
-
     /// Sends answers to the exact node execution whose questions the user
     /// answered, rejecting them as stale once that execution no longer waits.
     pub(crate) async fn answer_graph_node_questions(
@@ -107,7 +75,7 @@ impl App {
 
     /// Admits one reply for the node's asking execution and echoes it in
     /// chat.
-    async fn reply_to_graph_node(
+    pub(crate) async fn reply_to_graph_node(
         &mut self,
         session_id: &SessionId,
         node: AwaitingNode,
@@ -173,41 +141,9 @@ impl App {
         GraphReplyOutcome::Accepted
     }
 
-    /// Finds the node whose unanswered chat question was asked last, so a
-    /// reply answers the question the user most recently saw.
-    ///
-    /// Candidates are nodes whose latest task-conversation execution asked
-    /// questions that no reply has answered yet. Questions without a recorded
-    /// chat message rank before every recorded one, and ties keep graph
-    /// creation and declaration order.
-    async fn awaiting_graph_node(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<Option<AwaitingNode>, String> {
-        let mut candidates = self.awaiting_graph_nodes(session_id).await?;
-        if candidates.len() < 2 {
-            return Ok(candidates.pop());
-        }
-        let repository = self.services.db().graphs();
-        let mut latest: Option<(Option<i64>, AwaitingNode)> = None;
-        for candidate in candidates {
-            let question = repository
-                .task_question_message_id(&candidate.execution)
-                .await
-                .map_err(|error| error.to_string())?;
-            if latest
-                .as_ref()
-                .is_none_or(|(latest_question, _)| question > *latest_question)
-            {
-                latest = Some((question, candidate));
-            }
-        }
-
-        Ok(latest.map(|(_, candidate)| candidate))
-    }
-
-    /// Lists every node, in graph creation and declaration order, whose latest
-    /// task-conversation execution waits for a chat answer.
+    /// Lists every node of `session_id`'s graphs, in graph creation and
+    /// declaration order, whose latest task-conversation execution waits for
+    /// a chat answer.
     async fn awaiting_graph_nodes(
         &self,
         session_id: &SessionId,
@@ -219,6 +155,17 @@ impl App {
             .list_graphs(session_id)
             .await
             .map_err(|error| error.to_string())?;
+
+        self.awaiting_nodes_of(&graphs).await
+    }
+
+    /// Lists every node of `graphs`, in their order and declaration order,
+    /// whose latest task-conversation execution waits for a chat answer.
+    /// Canceled graphs wait for nothing.
+    pub(crate) async fn awaiting_nodes_of(
+        &self,
+        graphs: &[ExecutionGraph],
+    ) -> Result<Vec<AwaitingNode>, String> {
         let mut candidates = Vec::new();
         for graph in graphs {
             let asks_in_chat = |node: &GraphNode| {

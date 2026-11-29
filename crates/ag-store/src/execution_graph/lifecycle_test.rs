@@ -957,7 +957,7 @@ async fn graph_lifecycle_retry_retains_observed_task_turns_when_ordered_effects_
     assert_eq!(
         database
             .graphs()
-            .task_question_message_id(&source.record.execution)
+            .task_question_message(&source.record.execution)
             .await
             .expect("question lookup"),
         None
@@ -1014,14 +1014,19 @@ async fn graph_lifecycle_node_questions_join_chat_with_their_task_turn() {
         .expect("question turn");
     let question = database
         .graphs()
-        .task_question_message_id(&source.record.execution)
+        .task_question_message(&source.record.execution)
         .await
-        .expect("question lookup");
+        .expect("question lookup")
+        .expect("question message");
     let unlinked = database
         .graphs()
-        .task_question_message_id(&record("run").execution)
+        .task_question_message(&record("run").execution)
         .await
         .expect("unlinked lookup");
+    let created_at: i64 = sqlx::query_scalar("SELECT created_at FROM session_message")
+        .fetch_one(database.pool())
+        .await
+        .expect("message time");
 
     // Assert
     let messages: Vec<(i64, String, String)> =
@@ -1030,10 +1035,11 @@ async fn graph_lifecycle_node_questions_join_chat_with_their_task_turn() {
             .await
             .expect("messages");
     assert!(recorded);
+    assert_eq!(question.created_at, created_at);
     assert_eq!(
         messages,
         [(
-            question.expect("question message"),
+            question.id,
             "workflow_notice".to_string(),
             "Need target\n\n`first` needs your input:\n1. Which target?".to_string()
         )]
