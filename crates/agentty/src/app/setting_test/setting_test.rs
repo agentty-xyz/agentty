@@ -1452,13 +1452,10 @@ async fn settings_offer_ready_harness_models_for_the_fast_default() {
 
     // Assert
     assert_eq!(loaded_view.default_fast_selection, qwen_flash);
-    assert_eq!(
-        loaded_view.fast_harness_models,
-        services.harness_model_options()
-    );
+    assert_eq!(loaded_view.harness_models, services.harness_model_options());
     // While the saved model is not ready, settings show the model utility
     // work falls back to, and show the saved one again once it is.
-    assert_eq!(unready_view.fast_harness_models, []);
+    assert_eq!(unready_view.harness_models, []);
     assert_eq!(unready_view.default_fast_selection.kind(), AgentKind::Codex);
     assert_eq!(ready_again_view.default_fast_selection, qwen_flash);
 }

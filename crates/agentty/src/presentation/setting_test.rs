@@ -98,7 +98,7 @@ fn test_settings_view(launch_configuration: &str) -> SettingsView {
         default_smart_selection: smart_selection,
         default_smart_speed_mode: SpeedMode::Normal,
         disk_space_floor: DiskSpaceFloor::default(),
-        fast_harness_models: Vec::new(),
+        harness_models: Vec::new(),
         graph_writer_limit: GraphWriterLimit::default(),
         include_coauthored_by_agentty: false,
         launch_configuration: launch_configuration.to_string(),
@@ -572,7 +572,7 @@ fn previous_launch_selection_wraps_and_all_row_options_are_available() {
 }
 
 #[test]
-fn fast_model_options_add_ready_harness_models_with_their_price_class() {
+fn fast_and_review_model_options_add_ready_harness_models_with_their_price_class() {
     // Arrange
     let qwen_flash = AgentSelection::new(AgentKind::Harness, AgentModel::Qwen38Flash);
     let harness_model = |model: AgentModel, trains_on_prompts: bool| HarnessModelOption {
@@ -585,7 +585,7 @@ fn fast_model_options_add_ready_harness_models_with_their_price_class() {
         trains_on_prompts,
     };
     let view = SettingsView {
-        fast_harness_models: vec![
+        harness_models: vec![
             harness_model(AgentModel::MuseSpark13Contributor, true),
             harness_model(AgentModel::Qwen38Flash, false),
         ],
@@ -612,7 +612,7 @@ fn fast_model_options_add_ready_harness_models_with_their_price_class() {
         harness_option.value,
         SettingSelectorValue::ModelSelection(qwen_flash)
     );
-    assert_eq!(review_options.len(), view.available_model_selections.len());
+    assert_eq!(review_options, fast_options);
 }
 
 #[test]

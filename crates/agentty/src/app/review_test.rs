@@ -933,14 +933,48 @@ fn test_session_review_agent_falls_back_to_session_without_review_cli() {
     let harness = AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3);
 
     // Act
-    let installed = session_review_agent(review_agent, harness, &[AgentKind::Codex]);
-    let harness_only = session_review_agent(review_agent, harness, &[]);
+    let installed = session_review_agent(review_agent, harness, &[AgentKind::Codex], &[]);
+    let harness_only = session_review_agent(review_agent, harness, &[], &[]);
 
     // Assert
     assert_eq!(installed, review_agent);
     assert_eq!(
         harness_only,
         (harness, ReasoningLevel::High, SpeedMode::Normal)
+    );
+}
+
+#[test]
+/// Verifies a Harness review model runs while it is ready, and otherwise
+/// review uses the session's own selection.
+fn test_session_review_agent_keeps_a_ready_harness_review_model() {
+    // Arrange
+    let review_agent = (
+        AgentSelection::new(AgentKind::Harness, AgentModel::Qwen38Flash),
+        ReasoningLevel::High,
+        SpeedMode::Normal,
+    );
+    let session_agent = AgentSelection::new(AgentKind::Codex, AgentModel::Gpt61Sol);
+
+    // Act
+    let ready = session_review_agent(
+        review_agent,
+        session_agent,
+        &[AgentKind::Codex],
+        &[AgentModel::Qwen38Flash],
+    );
+    let unready = session_review_agent(
+        review_agent,
+        session_agent,
+        &[AgentKind::Codex],
+        &[AgentModel::KimiK3],
+    );
+
+    // Assert
+    assert_eq!(ready, review_agent);
+    assert_eq!(
+        unready,
+        (session_agent, ReasoningLevel::High, SpeedMode::Normal)
     );
 }
 
