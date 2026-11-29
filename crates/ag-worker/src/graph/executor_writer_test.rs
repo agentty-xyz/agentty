@@ -29,7 +29,8 @@ use crate::graph::{
 type StartedRun = (String, Option<NonZeroUsize>, oneshot::Sender<()>);
 
 /// Runner whose runs report their start and wait until the test lets them
-/// finish; a node named `panics` panics instead.
+/// finish; a node named `panics` panics instead, and one named `fails`
+/// fails once let finish.
 struct GatedRunner(mpsc::UnboundedSender<StartedRun>);
 
 #[async_trait]
@@ -45,6 +46,9 @@ impl GraphNodeRunner for GatedRunner {
             .0
             .send((request.dispatch.node.id.clone(), request.build_jobs, finish));
         let _ = finished.await;
+        if request.dispatch.node.id == "fails" {
+            return Err(OneShotError::new("scripted failure"));
+        }
 
         Ok("response".into())
     }
@@ -319,6 +323,30 @@ async fn within<T>(future: impl Future<Output = T>) -> T {
         .expect("served in time")
 }
 
+/// Whether `executor` holds a place in the writer pool's queue.
+fn is_queued(executor: &GraphExecutor) -> bool {
+    let waiter = Arc::downgrade(&executor.capacity_wake);
+
+    executor
+        .resources
+        .writers
+        .lock()
+        .waiters
+        .iter()
+        .any(|queued| queued.ptr_eq(&waiter))
+}
+
+/// Yields until `executor` holds no place in the writer queue, failing the
+/// test instead of hanging.
+async fn until_unqueued(executor: &GraphExecutor) {
+    within(async {
+        while is_queued(executor) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+}
+
 /// Whether `executor` was woken for a writer slot, without waiting.
 fn is_woken(executor: &GraphExecutor) -> bool {
     let mut woken = std::pin::pin!(executor.capacity_released());
@@ -337,3 +365,5 @@ mod env_room;
 mod queue;
 #[path = "executor_writer_test/release_test.rs"]
 mod release;
+#[path = "executor_writer_test/rescan_test.rs"]
+mod rescan;

@@ -165,7 +165,28 @@ cleanup, and runner panics follow the same durable failure path as returned erro
 
 Successful settlement saves the complete schema-valid response. Question-free outputs
 receive validation evidence; user acceptance and task completion remain separate
-actions. A wave drains admitted peers before reporting a failure.
+actions. `run_ready` scans again whenever one of its admitted nodes settles, after that
+node returned its leases, a capacity, writer slot, or Env it waited for frees, or the
+host asks through `GraphExecutor::rescan`, so a dependent or a waiting writer starts
+while its peers still run; a node task that ended without a claim starts no scan. A call
+returns only after a scan that admitted nothing while nothing it admitted still runs and
+nothing settled or asked for a rescan during that scan. An executor with a wave limit
+instead settles each wave of at most that many nodes before the next. A failure, or a
+canceled run scope, starts nothing more: the executor leaves the writer queue, and the
+call returns once every admitted node settled, the first failure included.
+`GraphExecutor::run_ready_pass` returns the receipts with that failure.
+
+The driver follows a running call, which lasts as long as its longest turn. It forwards
+each gate change, such as a freed worktree or an accepted output, and each disk rescan
+tick as one rescan, and when one of the call's nodes settles it reconciles and tidies
+the session's worktrees and says in chat that an output awaits approval, each from a
+tracked task beside the call; an announcement reads a node another one is still settling
+as running. A disk wait is announced once per wait, which ends only between calls, and a
+failed call that was asked for a rescan is followed by another. A worktree removal takes
+the worktree's Env gates through `GraphResources::write_environment` only when it may
+inspect or delete the worktree: a stopped owner's worktree that unstarted nodes still
+need stays without them, and releasing them wakes the executors that found the Env
+taken. The permission and parked-status check still gates only the next call.
 
 A run turns terminal before settlement stores its response. Hosts therefore report a
 node as running while its live executor still settles it, sampling
@@ -219,15 +240,18 @@ Refused executors queue in arrival order: while any of them waits, only the firs
 take a free slot, so a session running a chain of writers cannot starve another
 session's waiting writer. Returning a slot, or growing the pool, wakes the first waiter
 through `GraphExecutor::capacity_released`, and taking a slot wakes the next while slots
-remain. An executor keeps its place only while it will scan again on that wakeup: when
-`run_ready` returns `Ok` after a wave that reached every node, admitted none, and was
-refused a slot. Any other return, a wave that then awaits admitted turns, and a scan cut
-short by dispatch capacity give the place up, and such a scan also drops the writer
-waits of nodes it did not reach. The host calls `GraphExecutor::leave_writer_queue` when
-a driver parks, for example while its session waits for an answer, and when it stops.
-Shrinking the pool stops no running writer; no writer starts until fewer run than the
-new size. A slot is held from admission through settlement, also when the driver that
-admitted the node is dropped.
+remain. An executor keeps its place only while it will scan again on that wakeup: after
+a scan that reached every node and was refused a slot, whether it then awaits its
+running nodes, which it does while also following the pool's wakeup, or returns `Ok` for
+the host's next call. A scan that was not refused, a scan cut short by dispatch capacity
+or the wave limit, a scan of a wave executor that admitted a node, and every early
+return give the place up. Each scan ends by dropping the waits of the nodes it reached
+without a refusal; a node a scan cut short never reached, also when a failed claim
+stopped it, keeps the wait an earlier scan recorded. The host calls
+`GraphExecutor::leave_writer_queue` when a driver parks, for example while its session
+waits for an answer, and when it stops. Shrinking the pool stops no running writer; no
+writer starts until fewer run than the new size. A slot is held from admission through
+settlement, also when the driver that admitted the node is dropped.
 
 Each admitted writer's run carries a build job cap of the host's cores divided by the
 pool size, at least one, as `GraphRunRequest::build_jobs`. Agentty turns it into
@@ -257,8 +281,11 @@ measured yet, so nodes that become ready together are not all admitted on one re
 failed sample admits. A refusal deletes nothing: it records
 `GraphBlockedReason::DiskSpace` with the bytes free and needed and the unmeasured count
 as a resource wait, the driver says once in chat where to free space, and it places the
-node again every minute while it lasts, with no Git command or size walk. A refusal that
-counted unmeasured worktrees asks the sizer to measure the project's ready ones
+node again every minute while it lasts, with no Git command or size walk. A node refused
+a worktree or disk space registers no wakeup: a node settling, a worktree being freed,
+which wakes every driver, or that minute's rescan places it again, and nothing else
+does; the driver forwards the other two to a call that still runs other nodes. A refusal
+that counted unmeasured worktrees asks the sizer to measure the project's ready ones
 (`list_unmeasured_task_worktree_sessions`), as startup does for every project, so the
 rescan reads their sizes; a folder that is gone measures as empty. `WorktreeLimit` and
 `DiskSpace` make the graph `Blocked` and release the session's automatic review hold, as
@@ -407,7 +434,7 @@ Because no node changes, work addressed to an earlier revision that only expansi
 followed continues under the current one: admission, settlement, acceptance,
 continuations, and history treat each node's executions across those revisions as one
 sequence, and inputs pinned under an earlier revision stay exact. A full revision ends
-that lineage. `GraphExecutor::run_ready` reloads the graph every wave, so a live driver
+that lineage. `GraphExecutor::run_ready` reloads the graph every scan, so a live driver
 dispatches appended nodes once woken.
 
 Expansion starts only from an explicit user request. A `GenerateGraphProposalRequest`
@@ -565,12 +592,12 @@ consolidation node joins both phases through exact pinned inputs. Every node is 
 `BackgroundRead` fresh utility, so reviews overlap ordinary session work and
 conflict-free sync.
 
-Fragment nodes run in bounded waves with a shared cap on concurrent provider calls. A
-failure drains running peers and stops later waves; completed findings remain in the
-partial review. The review deadline bounds provider calls and waits, and cancelling the
-graph or cleaning up the session cancels running calls. Fragment text stays with the
-host, not the snapshot. Retries start a new graph and reuse successful calls through
-review checkpoints.
+Fragment nodes run in bounded waves, the executor's wave limit, with a shared cap on
+concurrent provider calls. A failure drains running peers and stops later waves;
+completed findings remain in the partial review. The review deadline bounds provider
+calls and waits, and cancelling the graph or cleaning up the session cancels running
+calls. Fragment text stays with the host, not the snapshot. Retries start a new graph
+and reuse successful calls through review checkpoints.
 
 ## Lifecycle and Explicit Recovery
 

@@ -4,7 +4,9 @@ mod executor;
 mod model;
 mod utility;
 
-pub use executor::{GraphExecutor, GraphResources, GraphWriterUse};
+pub use executor::{
+    GraphEnvironmentLease, GraphExecutor, GraphPass, GraphResources, GraphWriterUse,
+};
 pub use model::{
     GraphAdmission, GraphAdmissionGate, GraphClaimDemand, GraphDispatch, GraphDispatchRepository,
     GraphEnvDemand, GraphEnvLocation, GraphEnvResolver, GraphExecutionRecord, GraphInputValue,

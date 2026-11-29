@@ -98,6 +98,13 @@ impl RunContext {
         self.resources.push(resource);
     }
 
+    /// Whether any enclosing token was canceled.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancellations
+            .iter()
+            .any(CancellationToken::is_cancelled)
+    }
+
     /// Waits for any enclosing token without spawning propagation tasks.
     pub(crate) async fn cancelled(&self) {
         let mut cancellations: Vec<_> = self
