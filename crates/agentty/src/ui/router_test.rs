@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use ag_remote::RelayStatus;
 use ratatui::widgets::{Paragraph, TableState};
@@ -24,6 +24,11 @@ use crate::domain::question::{QuestionAttachmentState, QuestionItem};
 use crate::domain::session::{Session, SessionId, Status};
 use crate::domain::session_message::{SessionMessage, SessionMessageKind, SessionTranscript};
 use crate::domain::session_usage::{ContextNow, LiveUsageKey, SessionUsage, UsageRecord};
+use crate::domain::transient_message::{
+    TransientMessage, TransientMessageAnchor, TransientMessageBody, TransientMessageLifecycle,
+    TransientMessageSlot,
+};
+use crate::domain::turn_timeline::TurnTimeline;
 use crate::presentation::app_mode::{
     AppMode, ChatFocus, ConfirmationIntent, ConfirmationViewMode, DiffCommentTarget, DiffFocus,
     DiffLineComments, DiffPreview, DiffReviewComments, DiffSidebarFocus, HelpContext,
@@ -54,10 +59,11 @@ fn no_usage() -> UsageSources<'static> {
     }
 }
 
-/// Renders `session` in view mode at 100 columns with `usage`, returning
-/// the buffer text.
+/// Renders `session` in view mode at 130 columns, wide enough for the turn
+/// status line's full readout slot, with `usage`, returning the buffer
+/// text.
 fn render_session_with_usage(session: Session, usage: UsageSources<'_>) -> String {
-    let backend = ratatui::backend::TestBackend::new(100, 20);
+    let backend = ratatui::backend::TestBackend::new(130, 20);
     let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
     let session_id = session.id.to_string();
     let sessions = vec![session];
@@ -131,9 +137,9 @@ fn stored_usage(model: &str, cost_micro_usd: Option<u64>) -> SessionUsage {
 }
 
 #[test]
-fn render_session_surface_shows_recorded_usage_beside_the_timer() {
+fn render_session_surface_shows_recorded_usage_in_the_running_turn_status_line() {
     // Arrange
-    let session = session_fixture("session-usage");
+    let session = running_session_fixture("session-usage");
     let totals = HashMap::from([(
         session.id.clone(),
         stored_usage("claude-opus-5-5", Some(3_270_000)),
@@ -147,13 +153,35 @@ fn render_session_surface_shows_recorded_usage_beside_the_timer() {
     let text = render_session_with_usage(session, usage);
 
     // Assert
-    assert!(text.contains("ctx 38% · $3.27 session │ Timer:"), "{text}");
+    assert!(text.contains("ctx 38% · $3.27 session"), "{text}");
+    assert!(!text.contains("session │"), "{text}");
+}
+
+#[test]
+fn render_session_surface_keeps_recorded_usage_out_of_the_idle_composer() {
+    // Arrange
+    let session = session_fixture("session-idle-usage");
+    let totals = HashMap::from([(
+        session.id.clone(),
+        stored_usage("claude-opus-5-5", Some(3_270_000)),
+    )]);
+    let usage = UsageSources {
+        totals: &totals,
+        ..no_usage()
+    };
+
+    // Act
+    let text = render_session_with_usage(session, usage);
+
+    // Assert
+    assert!(!text.contains("ctx"), "{text}");
+    assert!(!text.contains("$3.27"), "{text}");
 }
 
 #[test]
 fn render_session_surface_reads_local_for_an_unpriced_local_model() {
     // Arrange
-    let session = session_fixture("session-local");
+    let session = running_session_fixture("session-local");
     let model = session.agent.model();
     let totals = HashMap::from([(session.id.clone(), stored_usage("qwen", None))]);
     let local_models = [model];
@@ -169,15 +197,13 @@ fn render_session_surface_reads_local_for_an_unpriced_local_model() {
 
     // Act
     let local_text = render_session_with_usage(session, usage);
-    let remote_text = render_session_with_usage(session_fixture("session-local"), remote_usage);
+    let remote_text =
+        render_session_with_usage(running_session_fixture("session-local"), remote_usage);
 
     // Assert
+    assert!(local_text.contains("ctx 38% · local"), "{local_text}");
     assert!(
-        local_text.contains("ctx 38% · local │ Timer:"),
-        "{local_text}"
-    );
-    assert!(
-        remote_text.contains("ctx 38% · $? session │ Timer:"),
+        remote_text.contains("ctx 38% · $? session"),
         "{remote_text}"
     );
 }
@@ -185,7 +211,7 @@ fn render_session_surface_reads_local_for_an_unpriced_local_model() {
 #[test]
 fn render_session_surface_hides_the_readout_before_any_usage() {
     // Arrange
-    let session = session_fixture("session-fresh");
+    let session = running_session_fixture("session-fresh");
 
     // Act
     let text = render_session_with_usage(session, no_usage());
@@ -210,6 +236,24 @@ fn session_fixture(session_id: &str) -> Session {
         .title(Some("Router Session".to_string()))
         .build();
     session.transcript = Some(transcript);
+
+    session
+}
+
+/// Builds an in-progress session fixture whose live timeline shows a turn
+/// status line.
+fn running_session_fixture(session_id: &str) -> Session {
+    let mut session = session_fixture(session_id);
+    session.status = Status::InProgress;
+    let mut timeline = TurnTimeline::default();
+    timeline.observe_activity(crate::test_support::activity_event("call"), 0);
+    session.transient_messages.upsert(TransientMessage {
+        anchor: TransientMessageAnchor::AfterActiveTurn,
+        body: TransientMessageBody::Timeline(Arc::new(timeline.snapshot())),
+        lifecycle: TransientMessageLifecycle::ClearOnNewTurn,
+        slot: TransientMessageSlot::Turn,
+        turn_position: None,
+    });
 
     session
 }

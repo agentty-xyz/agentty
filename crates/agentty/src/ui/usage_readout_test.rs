@@ -70,20 +70,6 @@ fn text(readout: &UsageReadout, width: usize) -> Option<String> {
 }
 
 #[test]
-fn test_session_line_leaves_out_the_running_turn() {
-    // Arrange
-    let readout = UsageReadout::new(running_figures(), false);
-
-    // Act
-    let session = readout.session_line(80).map(|line| line.to_string());
-    let narrow = readout.session_line(6);
-
-    // Assert
-    assert_eq!(session.as_deref(), Some("ctx 38% · $3.27 session"));
-    assert_eq!(narrow, None);
-}
-
-#[test]
 fn test_running_readout_drops_segments_by_priority_as_width_narrows() {
     // Arrange
     let readout = UsageReadout::new(running_figures(), false);
