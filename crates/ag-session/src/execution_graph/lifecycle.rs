@@ -305,5 +305,8 @@ pub enum GraphBlockedReason {
         free: u64,
         /// Bytes the host requires before it admits the node.
         needed: u64,
+        /// Worktrees of the project being created or not measured yet that
+        /// `needed` counts as large as the largest measured one.
+        unmeasured: usize,
     },
 }

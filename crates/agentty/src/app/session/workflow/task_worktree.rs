@@ -252,6 +252,15 @@ impl SessionManager {
         session_id: &str,
     ) {
         for worktree in worktrees {
+            // Only Agentty's own interrupted `git worktree add` locks the
+            // record of a worktree still being created.
+            let own_lock = repositories
+                .task_worktrees()
+                .load_task_worktree(&worktree.id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|row| row.state == crate::infra::db::TaskWorktreeState::Creating);
             if let Err(error) = repositories
                 .task_worktrees()
                 .begin_task_worktree_removal(&worktree.id)
@@ -265,7 +274,7 @@ impl SessionManager {
             let cleanup_errors = Self::remove_task_worktree_resources(
                 fs_client.as_ref(),
                 git_client.as_ref(),
-                worktree,
+                (worktree, own_lock),
                 repo_root.clone(),
             )
             .await;
@@ -291,11 +300,13 @@ impl SessionManager {
     /// removal, can still finish. Returns the failures that leave something
     /// behind, including a repository that cannot be resolved, because the
     /// branch could then survive its record. Deletion and cancellation both
-    /// remove task worktrees through this routine.
+    /// remove task worktrees through this routine. A lock on Git's record
+    /// is lifted only when `own_lock` says Agentty placed it, as its
+    /// interrupted creation does.
     pub(super) async fn remove_task_worktree_resources(
         fs_client: &dyn FsClient,
         git_client: &dyn git::GitClient,
-        worktree: TaskWorktreeResources,
+        (worktree, own_lock): (TaskWorktreeResources, bool),
         repo_root: Option<PathBuf>,
     ) -> Vec<String> {
         let mut cleanup_errors = Vec::new();
@@ -325,6 +336,16 @@ impl SessionManager {
             .await
         {
             Ok(git::WorktreeLock::Unlocked) => {}
+            Ok(git::WorktreeLock::Locked(_)) if own_lock => {
+                if let Err(error) = git_client
+                    .unlock_worktree(repo_root.clone(), worktree.folder.clone())
+                    .await
+                {
+                    cleanup_errors.push(format!("failed to unlock the worktree record: {error}"));
+
+                    return cleanup_errors;
+                }
+            }
             Ok(git::WorktreeLock::Locked(_)) => {
                 cleanup_errors.push("Git keeps the worktree record locked".to_string());
 

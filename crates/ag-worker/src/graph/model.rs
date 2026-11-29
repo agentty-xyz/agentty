@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ag_contracts::{OneShotError, PermissionMode, ProviderCallBudget};
-use ag_session::{ExecutionGraph, GraphExecutionRef, GraphNode, GraphResolvedInput};
+use ag_session::{
+    ExecutionGraph, GraphBlockedReason, GraphExecutionRef, GraphNode, GraphResolvedInput,
+};
 use async_trait::async_trait;
 
 /// Immutable execution receipt. Status remains with the operation or utility
@@ -97,7 +99,9 @@ pub trait GraphDispatchRepository: Send + Sync {
         location: &GraphEnvLocation,
         gate: Arc<dyn GraphAdmissionGate>,
     ) -> Result<GraphAdmission, OneShotError> {
-        if !gate.admit() {
+        // Without asking inside its admission, the adapter cannot say
+        // whether the claim would create an Env.
+        if !gate.admit(&GraphClaimDemand::default()) {
             return Ok(GraphAdmission::Blocked);
         }
 
@@ -114,14 +118,36 @@ pub trait GraphDispatchRepository: Send + Sync {
     async fn fail(&self, record: &GraphExecutionRecord, error: &str) -> Result<(), OneShotError>;
 }
 
-/// A shared resource a node must take to start, which
+/// What one claim would take besides the node's execution, as the storage
+/// adapter reads it inside its admission and hands it to the
+/// [`GraphAdmissionGate`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GraphClaimDemand {
+    /// The Env the claim would create for the node, such as a task worktree
+    /// the node reserves, or `None` when the node runs in one that exists.
+    pub new_env: Option<GraphEnvDemand>,
+}
+
+/// What a new Env is expected to take, from what the Envs like it already
+/// take.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct GraphEnvDemand {
+    /// Bytes the largest measured Env of the same kind and project takes,
+    /// or zero when none was measured.
+    pub largest_sibling_bytes: u64,
+    /// Envs of the same kind and project that are being created or not yet
+    /// measured, which will take space the free space does not show yet.
+    pub unmeasured_siblings: usize,
+}
+
+/// Shared resources a node must take to start, which
 /// [`GraphDispatchRepository::claim_gated`] asks for at most once per claim.
-/// It must not block: it either takes the resource for the claim's node or
+/// It must not block: it either takes the resources for the claim's node or
 /// refuses.
 pub trait GraphAdmissionGate: Send + Sync {
-    /// Takes the resource and returns `true`, or returns `false` when the
-    /// node must wait for it.
-    fn admit(&self) -> bool;
+    /// Takes the resources `demand` and the node need and returns `true`,
+    /// or returns `false` when the node must wait for them.
+    fn admit(&self, demand: &GraphClaimDemand) -> bool;
 }
 
 /// Where one node's run happens, as the host's [`GraphEnvResolver`] located
@@ -194,6 +220,25 @@ pub trait GraphEnvResolver: Send + Sync {
         dispatch: &GraphDispatch,
         location: &GraphEnvLocation,
     ) -> Result<(), OneShotError>;
+
+    /// Decides whether the host has room for the new Env `demand` describes,
+    /// which a claim of `node` would create. The executor asks it inside the
+    /// claim, before a writer slot, so a node waiting for room never joins
+    /// the writer queue. It must not block: read anything slow in
+    /// [`Self::locate`]. The default admits every Env.
+    ///
+    /// # Errors
+    /// Returns why the node waits, such as
+    /// [`GraphBlockedReason::DiskSpace`]; graph progress shows it.
+    fn admit_new_env(
+        &self,
+        node: &GraphNode,
+        demand: &GraphEnvDemand,
+    ) -> Result<(), GraphBlockedReason> {
+        let _ = (node, demand);
+
+        Ok(())
+    }
 }
 
 /// Enforced resource ceilings passed to a trusted worker adapter.

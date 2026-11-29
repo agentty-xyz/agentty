@@ -51,6 +51,12 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
             let result = app.apply_graph_view_action(&view, action).await;
             if let Err(error) = &result
                 && let Some(editor) = &mut view.editor
+                && editor.kind == GraphEditKind::ReclaimSpace
+            {
+                // The listing stays what the user confirms.
+                view.notice.clone_from(error);
+            } else if let Err(error) = &result
+                && let Some(editor) = &mut view.editor
             {
                 editor.needs_reconciliation = true;
                 view.notice =
@@ -64,6 +70,7 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
                 };
             }
         }
+        GraphKeyAction::OfferReclaim => app.start_reclaim_offer(&mut view),
         GraphKeyAction::OpenDocument => {
             app.open_session_document(SessionDocumentRestore::Graph(view))
                 .await;
@@ -87,6 +94,8 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
 
 enum GraphKeyAction {
     None,
+    /// Lists the ignored worktree directories the user may free.
+    OfferReclaim,
     /// Opens the session notes panel, which restores this inspector.
     OpenDocument,
     Reconcile,
@@ -101,6 +110,8 @@ enum AdmittedAction {
     /// The parked node whose worktree went.
     DiscardWorktree(String),
     Other,
+    /// The listed ignored directories being freed.
+    ReclaimSpace,
     /// The node whose withdrawal may also have taken its dependents.
     Withdraw(String),
 }
@@ -114,6 +125,7 @@ impl AdmittedAction {
                 Self::DiscardWorktree(node.node_id.clone())
             }
             (GraphViewAction::Withdraw, Some(node)) => Self::Withdraw(node.node_id.clone()),
+            (GraphViewAction::ReclaimSpace, _) => Self::ReclaimSpace,
             _ => Self::Other,
         }
     }
@@ -131,6 +143,7 @@ impl AdmittedAction {
                 format!("Discarding the worktree of node {node_id}; the chat says how it ends.")
             }
             Self::Other => "Action admitted. Refresh to inspect progress.".into(),
+            Self::ReclaimSpace => "Freeing the listed directories; the chat says what went.".into(),
             Self::Withdraw(node_id) => {
                 withdrawal_notice(view.graph(), view.progress.as_ref(), node_id)
             }
@@ -231,6 +244,7 @@ fn resolve_key(view: &mut GraphView, key: KeyEvent) -> GraphKeyAction {
         KeyCode::Char('s') if view.can_resume() => {
             return GraphKeyAction::Submit(GraphViewAction::Resume);
         }
+        KeyCode::Char('f') if view.can_offer_reclaim() => return GraphKeyAction::OfferReclaim,
         _ => {}
     }
 

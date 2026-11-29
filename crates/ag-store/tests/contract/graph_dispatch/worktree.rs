@@ -24,7 +24,7 @@ use super::support::{populate, workspace};
 struct FixedGate(bool);
 
 impl GraphAdmissionGate for FixedGate {
-    fn admit(&self) -> bool {
+    fn admit(&self, _demand: &ag_worker::GraphClaimDemand) -> bool {
         self.0
     }
 }
@@ -57,6 +57,63 @@ async fn an_owner_reserves_its_worktree_with_its_claim_and_a_refusal_writes_noth
     assert_eq!(rows[0].base_ref.as_deref(), Some("main"));
     assert_eq!(rows[0].base_commit, None);
     assert_eq!(rows[0].state, TaskWorktreeState::Creating);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reserving_claim_asks_for_room_the_size_of_the_largest_sibling()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: `api` gets its worktree; `tests` works in it; `ui` gets one
+    // of its own once `api`'s is measured.
+    let mut tests = standalone("tests");
+    tests.env_id = EnvId::TaskWorktree(worktree("api"));
+    tests.parent_id = Some("api".into());
+    let database = database(&[
+        standalone("api"),
+        tests,
+        standalone("ui"),
+        standalone("docs"),
+    ])
+    .await?;
+
+    // Act
+    let (admitted, first) = claim_demand(&database, "api").await?;
+    database
+        .graph_dispatch()
+        .fail(&claimed(admitted)?.record, "stopped after creating it")
+        .await?;
+    let worktrees = database.task_worktrees();
+    worktrees
+        .fix_task_worktree_base(&worktree("api"), "base-commit")
+        .await?;
+    worktrees.mark_task_worktree_ready(&worktree("api")).await?;
+    worktrees
+        .record_task_worktree_size(
+            &worktree("api"),
+            ag_store::TaskWorktreeSize {
+                bytes: 9,
+                is_lower_bound: false,
+            },
+        )
+        .await?;
+    let (_, in_existing) = claim_demand(&database, "tests").await?;
+    let (_, second) = claim_demand(&database, "ui").await?;
+    let (_, third) = claim_demand(&database, "docs").await?;
+
+    // Assert
+    let room = |largest_sibling_bytes, unmeasured_siblings| {
+        Some(ag_worker::GraphClaimDemand {
+            new_env: Some(ag_worker::GraphEnvDemand {
+                largest_sibling_bytes,
+                unmeasured_siblings,
+            }),
+        })
+    };
+    assert_eq!(first, room(0, 0));
+    assert_eq!(in_existing, Some(ag_worker::GraphClaimDemand::default()));
+    assert_eq!(second, room(9, 0));
+    assert_eq!(third, room(9, 1), "`ui`'s worktree is being created");
 
     Ok(())
 }
@@ -424,6 +481,43 @@ async fn claim(
             Arc::new(FixedGate(admits)),
         )
         .await
+}
+
+/// Gate that admits every claim and keeps the demand each one handed it.
+#[derive(Default)]
+struct RecordingGate(std::sync::Mutex<Vec<ag_worker::GraphClaimDemand>>);
+
+impl GraphAdmissionGate for RecordingGate {
+    fn admit(&self, demand: &ag_worker::GraphClaimDemand) -> bool {
+        if let Ok(mut demands) = self.0.lock() {
+            demands.push(demand.clone());
+        }
+
+        true
+    }
+}
+
+/// Claims `node_id` through a [`RecordingGate`], returning the admission
+/// and the demand the claim handed the gate, if it asked.
+async fn claim_demand(
+    database: &Database,
+    node_id: &str,
+) -> Result<(GraphAdmission, Option<ag_worker::GraphClaimDemand>), Box<dyn Error>> {
+    let gate = Arc::new(RecordingGate::default());
+    let admission = database
+        .graph_dispatch()
+        .claim_gated(
+            "graph",
+            NonZeroU64::MIN,
+            node_id,
+            &uuid::Uuid::new_v4().to_string(),
+            &workspace(),
+            Arc::clone(&gate) as Arc<dyn GraphAdmissionGate>,
+        )
+        .await?;
+    let demand = gate.0.lock().map_err(|_| "poisoned demands")?.pop();
+
+    Ok((admission, demand))
 }
 
 fn claimed(admission: GraphAdmission) -> Result<GraphDispatch, Box<dyn Error>> {

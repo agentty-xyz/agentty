@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT DISTINCT task_worktree.session_id AS \"session_id!: String\"\nFROM task_worktree\nJOIN session ON session.id = task_worktree.session_id\nWHERE task_worktree.state = 'ready'\n  AND task_worktree.size_bytes IS NULL\n  AND (?1 IS NULL OR session.project_id = (SELECT project_id FROM session WHERE id = ?1))\nORDER BY task_worktree.session_id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "session_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0fe0ff4127e1c9cd85ab7602c64e13edf8d553f4e6d6fb837f1b44a5fdc4ba72"
+}

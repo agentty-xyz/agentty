@@ -15,7 +15,7 @@ use super::sync::{
 };
 use super::{
     abort_rebase, branch_checked_out_elsewhere, branch_tracking_statuses,
-    check_pre_commit_hook_ready, commit_all, commit_all_preserving_single_commit,
+    check_pre_commit_hook_ready, clean_ignored, commit_all, commit_all_preserving_single_commit,
     commit_messages_since, create_worktree, current_upstream_reference, delete_branch,
     delete_branch_at, detect_git_info, diff, diff_changed_files, diff_stats, fetch_remote,
     find_git_repo_root, get_ahead_behind, get_ref_ahead_behind, has_commits_since,
@@ -25,8 +25,9 @@ use super::{
     main_checkout_working_tree, main_repo_root, prune_worktrees, pull_rebase, push_current_branch,
     push_current_branch_to_new_remote_branch, push_current_branch_to_remote_branch, rebase,
     rebase_continue, rebase_start, ref_hash, remote_branch_exists, remove_worktree, repo_url,
-    run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync, tracked_worktree_status,
-    unlock_worktree, worktree_lock, worktree_status,
+    run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync,
+    tracked_rule_ignored_directories, tracked_worktree_status, unlock_worktree, worktree_lock,
+    worktree_status,
 };
 
 /// Boxed async result used by [`GitClient`] trait methods.
@@ -110,6 +111,26 @@ pub trait GitClient: Send + Sync {
         repo_path: PathBuf,
         worktree_path: PathBuf,
     ) -> GitFuture<Result<crate::WorktreeLock, GitError>>;
+
+    /// Lists the ignored directories of the worktree at `worktree_path` that
+    /// a `.gitignore` file the repository tracks ignores, ending in `/`;
+    /// nothing only global or per-clone ignore rules ignore.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot list the paths.
+    fn tracked_rule_ignored_directories(
+        &self,
+        worktree_path: PathBuf,
+    ) -> GitFuture<Result<Vec<String>, GitError>>;
+
+    /// Removes the ignored `paths` of the worktree at `worktree_path` and
+    /// nothing else, leaving nested repositories alone, and reports what
+    /// Git said it removed.
+    fn clean_ignored(
+        &self,
+        worktree_path: PathBuf,
+        paths: Vec<String>,
+    ) -> GitFuture<crate::IgnoredClean>;
 
     /// Whether branch `branch_name` is checked out by a worktree other than
     /// the one at `worktree_path`, such as one someone moved.
@@ -662,6 +683,21 @@ impl GitClient for RealGitClient {
         worktree_path: PathBuf,
     ) -> GitFuture<Result<crate::WorktreeLock, GitError>> {
         Box::pin(async move { worktree_lock(repo_path, worktree_path).await })
+    }
+
+    fn tracked_rule_ignored_directories(
+        &self,
+        worktree_path: PathBuf,
+    ) -> GitFuture<Result<Vec<String>, GitError>> {
+        Box::pin(async move { tracked_rule_ignored_directories(worktree_path).await })
+    }
+
+    fn clean_ignored(
+        &self,
+        worktree_path: PathBuf,
+        paths: Vec<String>,
+    ) -> GitFuture<crate::IgnoredClean> {
+        Box::pin(async move { clean_ignored(worktree_path, paths).await })
     }
 
     fn branch_checked_out_elsewhere(

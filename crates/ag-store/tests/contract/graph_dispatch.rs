@@ -48,7 +48,7 @@ impl CountingGate {
 }
 
 impl ag_worker::GraphAdmissionGate for CountingGate {
-    fn admit(&self) -> bool {
+    fn admit(&self, _demand: &ag_worker::GraphClaimDemand) -> bool {
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
         self.admits

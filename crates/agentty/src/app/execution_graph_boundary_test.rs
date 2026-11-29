@@ -599,3 +599,158 @@ async fn resume_reports_an_unreadable_provider_call_ledger() {
             .contains("ledger unavailable")
     );
 }
+
+/// Places every node in a workspace, counting each placement, and never
+/// has room for a new Env.
+struct NoRoomEnvs(Arc<AtomicUsize>);
+
+#[async_trait]
+impl ag_worker::GraphEnvResolver for NoRoomEnvs {
+    async fn locate(
+        &self,
+        _graph_id: &str,
+        _node: &GraphNode,
+    ) -> Result<Option<GraphEnvLocation>, OneShotError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+
+        Ok(Some(GraphEnvLocation::Folder("workspace".into())))
+    }
+
+    async fn prepare(
+        &self,
+        _dispatch: &ag_worker::GraphDispatch,
+        _location: &GraphEnvLocation,
+    ) -> Result<(), OneShotError> {
+        Ok(())
+    }
+
+    fn admit_new_env(
+        &self,
+        _node: &GraphNode,
+        _demand: &ag_worker::GraphEnvDemand,
+    ) -> Result<(), GraphBlockedReason> {
+        Err(GraphBlockedReason::DiskSpace {
+            free: 1,
+            needed: 2,
+            unmeasured: 0,
+        })
+    }
+}
+
+/// Runner that supports every node and is never reached.
+struct IdleRunner;
+
+#[async_trait]
+impl GraphNodeRunner for IdleRunner {
+    fn supports(&self, _node: &GraphNode) -> bool {
+        true
+    }
+
+    async fn run(&self, _request: GraphRunRequest) -> Result<String, OneShotError> {
+        Err(OneShotError::new("a node without room never runs"))
+    }
+}
+
+#[tokio::test]
+async fn a_graph_waiting_for_disk_space_tells_the_session_once_and_only_rescans() {
+    // Arrange: `first` would create its own worktree, which the volume has
+    // no room for; any Git command would fail the test.
+    let (mut app, _directory) = new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let mut snapshot = graph();
+    snapshot.nodes.truncate(1);
+    let node = &mut snapshot.nodes[0];
+    node.env_id = ag_session::EnvId::TaskWorktree(ag_session::TaskWorktreeId::for_node(
+        &"sess".into(),
+        "graph",
+        "first",
+    ));
+    node.definition.read_only = false;
+    node.execution.workspace_access = ag_session::GraphWorkspaceAccess::ExclusiveWrite;
+    node.execution.post_processing = ag_session::GraphPostProcessing::SessionWorkflow;
+    node.execution.shared_budget_id = None;
+    app.services
+        .db()
+        .graphs()
+        .save_graph(&snapshot, None)
+        .await
+        .expect("snapshot");
+    let executor = GraphExecutor::new(
+        app.services.db().graph_dispatch(),
+        app.services.graph_resources.clone(),
+        Arc::new(IdleRunner),
+    );
+    app.services
+        .set_git_client(Arc::new(ag_git::MockGitClient::new()));
+    let locates = Arc::new(AtomicUsize::new(0));
+    let mut session = driver_session();
+    session.environments = Arc::new(NoRoomEnvs(Arc::clone(&locates)));
+    session.disk_rescan = std::time::Duration::from_millis(5);
+    let cancellation = CancellationToken::new();
+    let versions = app.services.session_update_versions();
+    let version = || {
+        versions
+            .lock()
+            .expect("versions")
+            .get("sess")
+            .copied()
+            .unwrap_or_default()
+    };
+    let before = version();
+    let driver = app
+        .services
+        .drive_graph(&snapshot, &cancellation, &executor, &session, || {
+            future::ready(Some(PermissionMode::AutoEdit))
+        });
+    tokio::pin!(driver);
+
+    // Act: the pass leaves `first` waiting; a short rescan only places the
+    // node again, until it has done so twice more.
+    let told = tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut driver => return false,
+                () = tokio::time::sleep(std::time::Duration::from_millis(10)) => {}
+            }
+            if version() > before && locates.load(Ordering::SeqCst) >= 3 {
+                return true;
+            }
+        }
+    })
+    .await
+    .expect("the driver rescans");
+    let waits = executor.resource_waits();
+    cancellation.cancel();
+    let settled = driver.await;
+
+    // Assert
+    assert!(
+        told,
+        "the session hears its graph waits, and the driver rescans"
+    );
+    let notice = session
+        .transcript
+        .lock()
+        .expect("transcript")
+        .replay_text()
+        .unwrap_or_default();
+    assert_eq!(
+        notice.matches("waits for disk space").count(),
+        1,
+        "one notice"
+    );
+    assert!(notice.contains("press f in this session's graph view"));
+    assert_eq!(
+        waits,
+        [(
+            "first".to_string(),
+            GraphBlockedReason::DiskSpace {
+                free: 1,
+                needed: 2,
+                unmeasured: 0,
+            }
+        )]
+    );
+    assert!(!settled);
+}

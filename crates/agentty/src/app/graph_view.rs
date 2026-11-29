@@ -15,11 +15,13 @@ use super::command_gateway::{
     CommandDelivery, CommandInitiator, DiscardTaskWorktreeRequest, SessionCommand, SessionMutation,
 };
 use super::{App, SessionManager};
+use crate::app::session::RECLAIM_MIN_BYTES;
+use crate::domain::graph_resource::{ReclaimOffer, format_size};
 use crate::domain::session::SessionId;
 use crate::infra::db::{AppRepositories, TaskWorktreeState};
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
 use crate::presentation::execution_graph::{
-    GraphActionTarget, GraphEditKind, GraphView, GraphViewOutput, KeptWorktree,
+    GraphActionTarget, GraphEditKind, GraphEditor, GraphView, GraphViewOutput, KeptWorktree,
 };
 use crate::presentation::graph_names::GraphNames;
 
@@ -51,7 +53,7 @@ impl App {
             )
             .await?;
         view.task_worktrees =
-            Self::task_worktree_use(self.services.db(), &view.restore.session_id).await;
+            SessionManager::task_worktree_usage(&self.services, &view.restore.session_id).await;
         view.orchestrator_calls =
             Self::orchestrator_call_use(self.services.db(), &view.restore.session_id).await;
         view.selects_first_node = false;
@@ -119,7 +121,7 @@ impl App {
             && session_ids.contains(view.restore.session_id.as_str())
         {
             view.task_worktrees =
-                Self::task_worktree_use(self.services.db(), &view.restore.session_id).await;
+                SessionManager::task_worktree_usage(&self.services, &view.restore.session_id).await;
         }
     }
 
@@ -141,14 +143,53 @@ impl App {
             })
     }
 
-    /// Counts the task worktrees `session_id` keeps. The count is
-    /// informational, so an unreadable one shows none rather than failing
-    /// the inspector.
-    async fn task_worktree_use(db: &AppRepositories, session_id: &str) -> usize {
-        db.task_worktrees()
-            .list_task_worktrees(session_id)
-            .await
-            .map_or(0, |rows| rows.len())
+    /// Starts measuring, off the key handler, what freeing disk space in
+    /// the standalone worktrees of `view`'s session would delete; the view
+    /// says so until [`Self::apply_reclaim_offer`] opens the confirmation.
+    pub(crate) fn start_reclaim_offer(&self, view: &mut GraphView) {
+        view.reclaim_loading = true;
+        view.notice = "Measuring what can be freed...".into();
+        let services = self.services.clone();
+        let session_id = view.restore.session_id.clone();
+        self.services
+            .track_cleanup_task(crate::app::spawn::spawn_detached(async move {
+                let offer = SessionManager::reclaim_offer(&services, session_id.as_str()).await;
+                let _ = services
+                    .event_sender()
+                    .send(crate::app::AppEvent::ReclaimOfferLoaded(session_id, offer));
+            }));
+    }
+
+    /// Opens the confirmation of the open inspector of `session_id` that
+    /// waits for `offer`, keeping only what its listing can show, or says
+    /// there is nothing to free. Any other mode is left alone.
+    pub(crate) fn apply_reclaim_offer(&mut self, session_id: &SessionId, offer: ReclaimOffer) {
+        let AppMode::ExecutionGraph(view) = &mut self.mode else {
+            return;
+        };
+        if &view.restore.session_id != session_id || !view.reclaim_loading {
+            return;
+        }
+        view.reclaim_loading = false;
+        if offer.is_empty() {
+            view.notice = format!(
+                "Nothing to free: no parked worktree of this session has an ignored directory of \
+                 at least {} that its tracked .gitignore files name",
+                format_size(RECLAIM_MIN_BYTES)
+            );
+
+            return;
+        }
+        let offer = offer.fit(GraphView::RECLAIM_LISTING_ROWS);
+        view.reclaim_shown.set(false);
+        view.notice.clear();
+        view.notice_scroll = 0;
+        view.editor = Some(GraphEditor {
+            input: crate::domain::input::InputState::default(),
+            kind: GraphEditKind::ReclaimSpace,
+            needs_reconciliation: false,
+        });
+        view.reclaim_offer = Some(offer);
     }
 
     /// Reads a session's graphs, its latest proposal, and the selected
@@ -270,6 +311,25 @@ impl App {
         view: &GraphView,
         action: GraphViewAction,
     ) -> Result<(), String> {
+        // Freeing space acts on the session's worktrees, not on the graph
+        // snapshot, and only on what the user saw listed.
+        if matches!(action, GraphViewAction::ReclaimSpace) {
+            let offer = view.reclaim_offer.clone().ok_or(ACTION_UNAVAILABLE)?;
+            if !view.reclaim_shown.get() {
+                return Err(
+                    "Make the terminal taller so every listed directory shows, then confirm again"
+                        .into(),
+                );
+            }
+            SessionManager::spawn_reclaim(
+                &self.services,
+                &view.restore.session_id,
+                offer,
+                view.disk_needed(),
+            );
+
+            return Ok(());
+        }
         let graph = view.graph().ok_or("No graph selected")?;
         let current = self
             .services
@@ -352,6 +412,10 @@ impl App {
             GraphEditKind::DiscardWorktree => {
                 Err("Type discard to confirm deleting the worktree with the work it holds".into())
             }
+            GraphEditKind::ReclaimSpace if text == "reclaim" => Ok(GraphViewAction::ReclaimSpace),
+            GraphEditKind::ReclaimSpace => {
+                Err("Type reclaim to confirm deleting the directories listed".into())
+            }
             GraphEditKind::ExtendBudget => text
                 .parse::<usize>()
                 .map_err(|_| GraphViewAction::budget_range_error())
@@ -386,6 +450,8 @@ pub(crate) enum GraphViewAction {
     },
     /// Adds this many provider calls to the exhausted budget.
     ExtendBudget(usize),
+    /// Frees the ignored worktree directories the inspector listed.
+    ReclaimSpace,
     Resume,
     /// Withdraws the selected node, which never started, with its unstarted
     /// dependents.

@@ -450,32 +450,49 @@ fn unstarted_nodes_need_the_worktree_they_work_in_or_start_from() {
     };
 
     // Act
-    let live =
-        graph.worktree_dependents(&progress(crate::ExecutionGraphStatus::Blocked), &id("api"));
+    let live = graph.worktree_dependents(
+        &progress(crate::ExecutionGraphStatus::Blocked),
+        &id("api"),
+        &[],
+    );
     let canceled = graph.worktree_dependents(
         &progress(crate::ExecutionGraphStatus::Cancelled),
         &id("api"),
+        &[],
     );
     let completed = graph.worktree_dependents(
         &progress(crate::ExecutionGraphStatus::Completed),
         &id("api"),
+        &[],
     );
-    let own = graph.worktree_dependents(&progress(crate::ExecutionGraphStatus::Blocked), &id("ui"));
+    let own = graph.worktree_dependents(
+        &progress(crate::ExecutionGraphStatus::Blocked),
+        &id("ui"),
+        &[],
+    );
+    // `ui`, pending a retry or waiting for answers in a worktree of its
+    // own that the session keeps, no longer needs `api`'s.
+    let created = graph.worktree_dependents(
+        &progress(crate::ExecutionGraphStatus::Blocked),
+        &id("api"),
+        &[id("ui")],
+    );
     // A child that asked questions, or whose retry is pending, still needs
     // the worktree it ran in.
     let mut waiting = progress(crate::ExecutionGraphStatus::Blocked);
     waiting.nodes[1].status = crate::GraphNodeStatus::Succeeded;
     waiting.nodes[2].status = crate::GraphNodeStatus::AwaitingAnswers;
     waiting.nodes[2].executions = waiting.nodes[0].executions.clone();
-    let answering = graph.worktree_dependents(&waiting, &id("api"));
+    let answering = graph.worktree_dependents(&waiting, &id("api"), &[]);
     waiting.nodes[2].status = crate::GraphNodeStatus::Pending;
-    let retrying = graph.worktree_dependents(&waiting, &id("api"));
+    let retrying = graph.worktree_dependents(&waiting, &id("api"), &[id("ui")]);
 
     // Assert
     assert_eq!(live, ["ui", "tests"]);
     assert_eq!(canceled, Vec::<String>::new());
     assert_eq!(completed, Vec::<String>::new());
     assert_eq!(own, ["ui"]);
+    assert_eq!(created, ["tests"]);
     assert_eq!(answering, ["tests"]);
     assert_eq!(retrying, ["tests"]);
 }

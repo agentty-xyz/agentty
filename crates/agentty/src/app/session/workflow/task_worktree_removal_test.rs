@@ -742,7 +742,10 @@ fn reconciliation_drops_a_canceled_owners_changes_only_for_a_confirmed_cancel() 
 }
 
 /// Creates the ready worktree of node `node_id` from `main`.
-async fn ready(fixture: &Fixture, node_id: &str) -> TaskWorktreeId {
+pub(in crate::app::session::workflow) async fn ready(
+    fixture: &Fixture,
+    node_id: &str,
+) -> TaskWorktreeId {
     let id = fixture.reserve(node_id, "main").await;
     fixture.prepare(&id, node_id).await.expect("created");
 
@@ -751,7 +754,7 @@ async fn ready(fixture: &Fixture, node_id: &str) -> TaskWorktreeId {
 
 /// Claims node `node_id` of `graph`, saved already, and creates its
 /// worktree.
-async fn claim(
+pub(in crate::app::session::workflow) async fn claim(
     fixture: &Fixture,
     graph: &ExecutionGraph,
     node_id: &str,
@@ -806,7 +809,7 @@ async fn remove(
     .expect("removal")
 }
 
-fn discarded(confirmed: bool) -> TaskWorktreeRemovalReason {
+pub(in crate::app::session::workflow) fn discarded(confirmed: bool) -> TaskWorktreeRemovalReason {
     TaskWorktreeRemovalReason::Discarded { confirmed }
 }
 
@@ -857,6 +860,7 @@ fn ready_row(node_id: &str, owned: bool) -> TaskWorktreeRow {
             graph_id: "graph".into(),
             node_id: node_id.into(),
         }),
+        size: None,
         state: TaskWorktreeState::Ready,
         updated_at: 1,
     }
@@ -864,7 +868,7 @@ fn ready_row(node_id: &str, owned: bool) -> TaskWorktreeRow {
 
 /// The one-revision graph `graph` of [`SESSION`] whose independent
 /// top-level writers each work in a worktree of their own.
-fn standalone_graph(node_ids: &[&str]) -> ExecutionGraph {
+pub(in crate::app::session::workflow) fn standalone_graph(node_ids: &[&str]) -> ExecutionGraph {
     let nodes = node_ids
         .iter()
         .map(|node_id| {
@@ -884,7 +888,7 @@ fn standalone_graph(node_ids: &[&str]) -> ExecutionGraph {
 }
 
 /// A committing writer task conversation of [`SESSION`].
-fn writer(id: &str) -> GraphNode {
+pub(in crate::app::session::workflow) fn writer(id: &str) -> GraphNode {
     let mut node = ag_session::test_support::graph_node(id, SESSION);
     node.definition.read_only = false;
     node.execution.context = GraphContext::TaskConversation {
@@ -1237,6 +1241,16 @@ impl crate::infra::fs::FsClient for ShellCommitFs {
         path: std::path::PathBuf,
     ) -> crate::infra::fs::FsFuture<Result<(), crate::infra::fs::FsError>> {
         self.inner.create_dir_all(path)
+    }
+
+    fn directory_size(
+        &self,
+        path: std::path::PathBuf,
+        max_entries: usize,
+    ) -> crate::infra::fs::FsFuture<
+        Result<crate::infra::fs::DirectorySize, crate::infra::fs::FsError>,
+    > {
+        self.inner.directory_size(path, max_entries)
     }
 
     fn remove_dir_all(

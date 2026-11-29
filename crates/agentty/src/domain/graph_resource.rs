@@ -3,7 +3,7 @@
 
 use std::num::NonZeroUsize;
 
-use ag_session::GraphBlockedReason;
+use ag_session::{GraphBlockedReason, TaskWorktreeId};
 
 /// Graph nodes that run at once across every session, readers and writers
 /// alike, so also the most writers the pool can usefully hold.
@@ -86,15 +86,15 @@ impl GraphWriterLimit {
     }
 }
 
-/// Free disk space, in GiB, that the host is to keep on the volume of graph
-/// worktrees once graph nodes get worktrees of their own: it would create no
-/// further worktree below it.
+/// Free disk space, in GiB, that the host keeps on the volume of graph
+/// worktrees: it creates no further standalone worktree below it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DiskSpaceFloor(u64);
 
 impl DiskSpaceFloor {
-    /// Selectable floors in settings display order; zero leaves only the
-    /// size of the largest existing worktree.
+    /// Selectable floors in settings display order. Zero keeps no fixed
+    /// amount free: a new worktree then needs only twice the largest
+    /// measured worktree, plus room for those not measured yet.
     pub const ALL: [Self; 5] = [Self(0), Self(10), Self(20), Self(50), Self(100)];
     /// Largest floor a persisted value may name, in GiB.
     pub const MAX_GIB: u64 = 1024;
@@ -126,22 +126,42 @@ impl DiskSpaceFloor {
     }
 
     /// Decides whether one more graph worktree may be created on a volume
-    /// with `free` bytes available, where the largest existing worktree of
-    /// the same project measures `largest_sibling` bytes.
+    /// with `free` bytes available, where the largest measured worktree of
+    /// the same project takes `largest_sibling` bytes and `unmeasured` more
+    /// of its worktrees are being created or not yet measured.
     ///
     /// It needs the larger of this floor and twice that sibling, since a new
-    /// worktree's build output can grow as large as an existing one's.
+    /// worktree's build output can grow as large as an existing one's, plus
+    /// what the unmeasured ones are expected to take once they fill: the
+    /// largest sibling each, or the default floor while none is measured.
+    /// So nodes that become ready together are not all admitted on one
+    /// reading of the free space.
     ///
     /// # Errors
     /// Returns [`GraphBlockedReason::DiskSpace`] with the bytes free and
     /// needed when `free` is below that.
-    pub fn admit(self, free: u64, largest_sibling: u64) -> Result<(), GraphBlockedReason> {
+    pub fn admit(
+        self,
+        free: u64,
+        largest_sibling: u64,
+        unmeasured: usize,
+    ) -> Result<(), GraphBlockedReason> {
+        let expected = if largest_sibling == 0 {
+            Self::default().0.saturating_mul(GIB)
+        } else {
+            largest_sibling
+        };
         let needed = self
             .0
             .saturating_mul(GIB)
-            .max(largest_sibling.saturating_mul(2));
+            .max(largest_sibling.saturating_mul(2))
+            .saturating_add(expected.saturating_mul(u64::try_from(unmeasured).unwrap_or(u64::MAX)));
         if free < needed {
-            return Err(GraphBlockedReason::DiskSpace { free, needed });
+            return Err(GraphBlockedReason::DiskSpace {
+                free,
+                needed,
+                unmeasured,
+            });
         }
 
         Ok(())
@@ -153,6 +173,230 @@ impl Default for DiskSpaceFloor {
     fn default() -> Self {
         Self(20)
     }
+}
+
+/// What a directory was measured to take on disk.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MeasuredSize {
+    /// Bytes counted.
+    pub bytes: u64,
+    /// Whether counting stopped early, so it takes at least `bytes`.
+    pub is_lower_bound: bool,
+}
+
+impl MeasuredSize {
+    /// The size for the user, such as `1.4 GiB` or `at least 312 MiB`.
+    #[must_use]
+    pub fn label(self) -> String {
+        let size = format_size(self.bytes);
+        if self.is_lower_bound {
+            return format!("at least {size}");
+        }
+
+        size
+    }
+}
+
+/// What a session's standalone worktrees take, as the graph inspector
+/// shows it and the orchestrator's brief can read it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TaskWorktreeUsage {
+    /// Each worktree the session keeps, in any state, with its last
+    /// measured size.
+    pub worktrees: Vec<(TaskWorktreeId, Option<MeasuredSize>)>,
+}
+
+impl TaskWorktreeUsage {
+    /// Worktrees the session keeps, in any state.
+    #[must_use]
+    pub fn used(&self) -> usize {
+        self.worktrees.len()
+    }
+
+    /// What the worktrees take together, a lower bound when a walk stopped
+    /// early or a worktree is not measured yet; `None` while none is
+    /// measured.
+    #[must_use]
+    pub fn total(&self) -> Option<MeasuredSize> {
+        let mut measured = self
+            .worktrees
+            .iter()
+            .filter_map(|(_, size)| *size)
+            .peekable();
+        measured.peek()?;
+        let unmeasured = self.worktrees.iter().any(|(_, size)| size.is_none());
+
+        Some(measured.fold(
+            MeasuredSize {
+                bytes: 0,
+                is_lower_bound: unmeasured,
+            },
+            |total, size| MeasuredSize {
+                bytes: total.bytes.saturating_add(size.bytes),
+                is_lower_bound: total.is_lower_bound || size.is_lower_bound,
+            },
+        ))
+    }
+
+    /// The last measured size of `worktree`, when the session keeps it and
+    /// it was measured.
+    #[must_use]
+    pub fn size_of(&self, worktree: &TaskWorktreeId) -> Option<MeasuredSize> {
+        self.worktrees
+            .iter()
+            .find(|(id, _)| id == worktree)
+            .and_then(|(_, size)| *size)
+    }
+}
+
+/// An ignored directory of a standalone worktree the user may free, with
+/// what it takes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReclaimDirectory {
+    /// Path relative to the worktree root, ending in `/`.
+    pub path: String,
+    /// What it was measured to take.
+    pub size: MeasuredSize,
+}
+
+/// The ignored directories of one standalone worktree the user may free.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReclaimTarget {
+    /// Directories to free, largest first.
+    pub directories: Vec<ReclaimDirectory>,
+    /// The worktree that holds them.
+    pub worktree: TaskWorktreeId,
+}
+
+/// What freeing a session's ignored worktree directories would delete, as
+/// the graph inspector lists it before the user confirms.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ReclaimOffer {
+    /// Directories a shorter listing left out, which are not deleted.
+    pub omitted: usize,
+    /// Worktrees with directories to free.
+    pub targets: Vec<ReclaimTarget>,
+}
+
+impl ReclaimOffer {
+    /// Keeps only what a listing of at most `rows` lines shows, the total
+    /// and a note of what was left out included, so nothing deleted was
+    /// off screen. Left-out directories count in [`Self::omitted`].
+    #[must_use]
+    pub fn fit(self, rows: usize) -> Self {
+        let directories = self.directory_count();
+        // The total always shows; a note follows when anything is left out.
+        let full = self.targets.len() + directories + 1;
+        if full <= rows {
+            return self;
+        }
+        let mut room = rows.saturating_sub(2);
+        let mut targets = Vec::new();
+        for mut target in self.targets {
+            if room < 2 {
+                break;
+            }
+            target.directories.truncate(room - 1);
+            room -= target.directories.len() + 1;
+            targets.push(target);
+        }
+        let kept = Self {
+            omitted: 0,
+            targets,
+        };
+
+        Self {
+            omitted: directories - kept.directory_count() + self.omitted,
+            ..kept
+        }
+    }
+
+    /// Directories listed.
+    #[must_use]
+    pub fn directory_count(&self) -> usize {
+        self.targets
+            .iter()
+            .map(|target| target.directories.len())
+            .sum()
+    }
+
+    /// What the confirmation's label says it deletes: the number of
+    /// directories and worktrees, their total, and that they cannot be
+    /// recovered.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let directories = self.directory_count();
+        let worktrees = self.targets.len();
+
+        format!(
+            "Type reclaim, then Enter to delete the {directories} {} in {worktrees} {} listed \
+             below ({}). They cannot be recovered; they are expected to be build output your \
+             tracked .gitignore files name, which a build makes again. Esc keeps them",
+            ["directory", "directories"][usize::from(directories != 1)],
+            ["worktree", "worktrees"][usize::from(worktrees != 1)],
+            self.total().label()
+        )
+    }
+
+    /// Whether nothing is worth freeing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.targets.is_empty()
+    }
+
+    /// What the listed directories take together.
+    #[must_use]
+    pub fn total(&self) -> MeasuredSize {
+        self.targets
+            .iter()
+            .flat_map(|target| &target.directories)
+            .fold(
+                MeasuredSize {
+                    bytes: 0,
+                    is_lower_bound: false,
+                },
+                |total, directory| MeasuredSize {
+                    bytes: total.bytes.saturating_add(directory.size.bytes),
+                    is_lower_bound: total.is_lower_bound || directory.size.is_lower_bound,
+                },
+            )
+    }
+
+    /// The listing the confirmation shows: each worktree's branch with its
+    /// directories and their sizes, then the total.
+    #[must_use]
+    pub fn listing(&self) -> String {
+        let mut lines = Vec::new();
+        for target in &self.targets {
+            lines.push(format!("{}:", target.worktree.branch()));
+            lines.extend(
+                target
+                    .directories
+                    .iter()
+                    .map(|directory| format!("  {} {}", directory.path, directory.size.label())),
+            );
+        }
+        lines.push(format!("Total: {}", self.total().label()));
+        if self.omitted > 0 {
+            lines.push(format!(
+                "{} more not included; reclaim again for more",
+                self.omitted
+            ));
+        }
+
+        lines.join("\n")
+    }
+}
+
+/// Formats `bytes` for the user: in MiB below one GiB, otherwise as
+/// [`format_gib`] does.
+#[must_use]
+pub fn format_size(bytes: u64) -> String {
+    if bytes < GIB {
+        return format!("{} MiB", bytes >> 20);
+    }
+
+    format_gib(bytes)
 }
 
 /// Formats `bytes` in GiB for the user: whole GiB from 10 GiB, otherwise

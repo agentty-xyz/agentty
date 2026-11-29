@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE task_worktree\nSET size_bytes = ?, is_size_lower_bound = ?\nWHERE session_id = ? AND id = ? AND state = 'ready'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "6c3dd7ab4182b5f6cf0b38d3774ca7543101ac08681158d65ba10a483f344578"
+}

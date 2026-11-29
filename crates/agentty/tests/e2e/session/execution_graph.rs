@@ -1871,6 +1871,159 @@ async fn graph_worktree_limit_wait() -> E2eResult {
     Ok(())
 }
 
+/// A standalone writer whose worktree would not fit waits, the user lists
+/// the ignored directories they can free, confirms, and the writer then
+/// gets its worktree and runs.
+#[tokio::test]
+async fn graph_worktree_waits_for_disk_space() -> E2eResult {
+    // Arrange: the session keeps a worktree whose recorded size no disk can
+    // match twice, so a new one waits whatever the host has free; its
+    // `target/` holds 2 MiB of build output its tracked `.gitignore` names.
+    FeatureTest::new("graph_worktree_waits_for_disk_space")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_measured_worktree_session(env)))
+        .run(
+            |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("Graph 1/2: earlier", 5000)
+                    .press_key("]")
+                    .wait_for_text("disk-wait", 5000)
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .wait_for_text("Action admitted", 5000)
+                    // The chat hears once that the writer waits; the
+                    // reopened inspector then shows the live reason.
+                    .press_key("q")
+                    .wait_for_text("waits for disk space", 20000)
+                    .press_key("w")
+                    .wait_for_text("Graph 1/2: earlier", 5000)
+                    .press_key("]")
+                    .step(common::wait_for_frame_text(
+                        &["Waiting for disk space ("],
+                        &["resume required"],
+                    ))
+                    .capture_labeled("waiting", "The writer waits for disk space")
+                    .press_key("f")
+                    .wait_for_text("Type reclaim", 10000)
+                    .capture_labeled("offer", "The ignored directories to free, with sizes")
+                    .write_text("reclaim")
+                    .press_key("Enter")
+                    .wait_for_text("Freeing the listed directories", 5000)
+                    .press_key("q")
+                    .wait_for_text("Freed 2 MiB in", 20000)
+                    .wait_for_text("for node api from main", 20000)
+                    .capture_labeled("freed", "Space was freed and the writer got its worktree")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let waiting = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(waiting.cols(), waiting.rows());
+                    for expected in ["api: Pending", "Blocked", "f free disk space"] {
+                        assertion::assert_text_in_region(&waiting, expected, &full);
+                    }
+                    let offer = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(offer.cols(), offer.rows());
+                    for expected in [
+                        "target/ 2 MiB",
+                        "Total: 2 MiB",
+                        "delete the 1 directory in 1 worktree",
+                        "They cannot be recovered",
+                    ] {
+                        assertion::assert_text_in_region(&offer, expected, &full);
+                    }
+                    let freed = common::frame_from_capture(&report.captures[2]);
+                    let full = Region::full(freed.cols(), freed.rows());
+                    for expected in ["waits for disk space", "Freed 2 MiB in", "target/"] {
+                        assertion::assert_text_in_region(&freed, expected, &full);
+                    }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds the restored graph `disk-wait` of one standalone writer in a
+/// session that keeps the parked worktree of node `kept` of the earlier
+/// graph `earlier`, which a restart fails. Its branch holds a commit with a
+/// `.gitignore` naming `target/`, which holds 2 MiB, and its record claims a
+/// size no host has twice free; the disk floor is off.
+async fn seed_measured_worktree_session(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    database
+        .settings()
+        .upsert_setting(ag_session::SettingName::FreeDiskFloor, "0")
+        .await?;
+    let earlier = standalone_graph("earlier", &["kept"])?;
+    launch_restored_calls(&database, &earlier).await?;
+    let main = super::fixture::run_git_stdout(&env.workdir, &["rev-parse", "main"])?;
+    database
+        .graph_dispatch()
+        .claim(
+            &earlier.id,
+            earlier.revision,
+            "kept",
+            &uuid::Uuid::from_u128(1).to_string(),
+            &GraphEnvLocation::Folder(env.workdir.clone()),
+        )
+        .await?;
+    let worktree = TaskWorktreeId::for_node(&SESSION.into(), "earlier", "kept");
+    let folder = env.agentty_root.join("wt").join(worktree.directory_name());
+    git_quietly(
+        &env.workdir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &worktree.branch(),
+            folder.to_str().ok_or("UTF-8 worktree path")?,
+            &main,
+        ],
+    )?;
+    std::fs::write(folder.join(".gitignore"), "target/\n")?;
+    git_quietly(&folder, &["add", ".gitignore"])?;
+    git_quietly(
+        &folder,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "Ignore build output",
+        ],
+    )?;
+    std::fs::create_dir_all(folder.join("target"))?;
+    std::fs::write(folder.join("target/app"), vec![0_u8; 2 << 20])?;
+    let worktrees = database.task_worktrees();
+    worktrees.fix_task_worktree_base(&worktree, &main).await?;
+    worktrees.mark_task_worktree_ready(&worktree).await?;
+    worktrees
+        .record_task_worktree_size(
+            &worktree,
+            agentty::db::TaskWorktreeSize {
+                bytes: 1 << 62,
+                is_lower_bound: false,
+            },
+        )
+        .await?;
+    let graph = standalone_graph("disk-wait", &["api"])?;
+    launch_restored_calls(&database, &graph).await?;
+
+    install_writer_stub(env, "*'Build api'*")
+}
+
 /// Runs `git` with `args` in `directory`. A failure reports only the exit
 /// status, so no name in the arguments or in Git's output reaches it.
 fn git_quietly(directory: &std::path::Path, args: &[&str]) -> E2eResult {

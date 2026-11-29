@@ -426,6 +426,7 @@ async fn running_graph_nodes_hold_the_session_in_progress_until_the_graph_settle
         CancellationToken::new(),
         executor,
         GraphDriverSession {
+            disk_rescan: crate::app::session::DISK_WAIT_RESCAN,
             leases,
             ..driver_session()
         },
@@ -932,6 +933,7 @@ fn spawn_session_driver(
         CancellationToken::new(),
         executor,
         GraphDriverSession {
+            disk_rescan: crate::app::session::DISK_WAIT_RESCAN,
             environments: crate::app::execution_graph::SessionWorktreeEnvs::resolver(
                 session_id.into(),
                 std::path::PathBuf::from(session_id),

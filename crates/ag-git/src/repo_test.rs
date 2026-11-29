@@ -281,6 +281,7 @@ fn test_async_git_command_timeout_widens_bound_for_remote_transfers() {
         command_for(&["pull", "--rebase", "origin", "main"]),
         command_for(&["ls-remote", "--heads", "origin", "feature"]),
         command_for(&["-c", "http.lowSpeedLimit=1", "--no-pager", "push"]),
+        command_for(&["clean", "-f", "-d", "-X"]),
     ];
     let local_commands = [
         command_for(&["status"]),

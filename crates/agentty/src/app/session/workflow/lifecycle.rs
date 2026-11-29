@@ -2207,10 +2207,12 @@ impl SessionManager {
         .await;
         for worktree in cleanup.task_worktrees {
             cleanup_errors.extend(
+                // Only a draft session is deleted, and it never ran a graph
+                // node that could leave its own lock.
                 Self::remove_task_worktree_resources(
                     fs_client.as_ref(),
                     git_client.as_ref(),
-                    worktree,
+                    (worktree, false),
                     repo_root.clone(),
                 )
                 .await,

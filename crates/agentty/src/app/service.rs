@@ -25,7 +25,7 @@ use crate::db::AppRepositories;
 use crate::domain::agent::{
     AgentCliInfo, AgentKind, AgentModel, AgentSelection, HarnessModelOption,
 };
-use crate::domain::graph_resource::GraphWriterLimit;
+use crate::domain::graph_resource::{DiskSpaceFloor, GraphWriterLimit};
 use crate::domain::harness::{HarnessAvailability, HarnessModelCatalog};
 use crate::domain::session::SessionId;
 use crate::infra::agent_profile::{AgentCatalogClient, RealAgentCatalogClient};
@@ -49,6 +49,8 @@ pub struct AppServices {
     pub(super) output_reply_decisions: super::graph_reply_decision::ReplyDecisions,
     /// Confirmed cancels and reported outcomes of task worktree removal.
     pub(crate) task_worktree_ledger: crate::app::session::TaskWorktreeLedger,
+    /// Background size walks and reclaims of standalone worktrees.
+    pub(crate) task_worktree_space: crate::app::session::TaskWorktreeSpace,
     pub(super) proposal_generations:
         Arc<Mutex<HashMap<String, super::graph_proposal::ProposalGeneration>>>,
     /// Proposals whose chat reply is waiting for its background decision.
@@ -63,6 +65,9 @@ pub struct AppServices {
     cargo_cache: CargoCacheWarmer,
     cleanup_task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
     clipboard_image_client: Arc<dyn ClipboardImageClient>,
+    /// Free space the volume of the worktrees keeps: no standalone worktree
+    /// is created below it.
+    disk_space_floor: Arc<Mutex<DiskSpaceFloor>>,
     clock: Arc<dyn Clock>,
     creation_task_handles: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
     event_tx: mpsc::UnboundedSender<AppEvent>,
@@ -142,6 +147,7 @@ impl AppServices {
             graph_drivers: Arc::default(),
             output_reply_decisions: Arc::default(),
             task_worktree_ledger: crate::app::session::TaskWorktreeLedger::default(),
+            task_worktree_space: crate::app::session::TaskWorktreeSpace::default(),
             proposal_generations: Arc::default(),
             proposal_reply_decisions: Arc::default(),
             agentty_root,
@@ -154,6 +160,7 @@ impl AppServices {
             cleanup_task_handles: Arc::default(),
             creation_task_handles: Arc::default(),
             clipboard_image_client,
+            disk_space_floor: Arc::default(),
             clock,
             event_tx,
             fs_client,
@@ -295,11 +302,29 @@ impl AppServices {
         &self.build_host
     }
 
+    /// Returns the free space the volume of the worktrees keeps.
+    pub(crate) fn disk_space_floor(&self) -> DiskSpaceFloor {
+        *self
+            .disk_space_floor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Resizes the writer pool every graph of this application shares to
-    /// `limit` on this host; running writers keep their slots.
-    pub(crate) fn set_graph_writer_limit(&self, limit: GraphWriterLimit) {
+    /// `writers` on this host, where running writers keep their slots, and
+    /// keeps `floor` free on the volume of the worktrees from the next
+    /// standalone worktree a node asks for.
+    pub(crate) fn set_graph_resource_limits(
+        &self,
+        writers: GraphWriterLimit,
+        floor: DiskSpaceFloor,
+    ) {
         self.graph_resources
-            .set_writer_limit(limit.resolve(self.build_host.cores()));
+            .set_writer_limit(writers.resolve(self.build_host.cores()));
+        *self
+            .disk_space_floor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = floor;
     }
 
     /// Returns the cached locally runnable agent kinds.
@@ -642,6 +667,7 @@ impl AppServices {
             AppEvent::DiffPreviewLoaded { .. } => "DiffPreviewLoaded",
             AppEvent::SessionDiffLoaded { .. } => "SessionDiffLoaded",
             AppEvent::SessionTranscriptLoaded { .. } => "SessionTranscriptLoaded",
+            AppEvent::ReclaimOfferLoaded(..) => "ReclaimOfferLoaded",
             AppEvent::GitStatusUpdated { .. } => "GitStatusUpdated",
             AppEvent::VersionAvailabilityUpdated { .. } => "VersionAvailabilityUpdated",
             AppEvent::RemoteControlStatusUpdated { .. } => "RemoteControlStatusUpdated",

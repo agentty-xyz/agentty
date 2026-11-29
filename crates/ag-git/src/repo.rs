@@ -25,9 +25,9 @@ const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// bound than local commands.
 const NETWORK_GIT_COMMAND_TIMEOUT: Duration = Duration::from_mins(5);
 
-/// Git subcommands that talk to a remote and use
-/// [`NETWORK_GIT_COMMAND_TIMEOUT`].
-const NETWORK_GIT_SUBCOMMANDS: [&str; 4] = ["fetch", "ls-remote", "pull", "push"];
+/// Git subcommands that talk to a remote, or that can walk a large build
+/// directory, such as `clean`, and use [`NETWORK_GIT_COMMAND_TIMEOUT`].
+const NETWORK_GIT_SUBCOMMANDS: [&str; 5] = ["clean", "fetch", "ls-remote", "pull", "push"];
 
 /// Known git subcommands exported verbatim as `git.subcommand` on
 /// `git.command` spans. Any other subcommand, such as an alias, is exported

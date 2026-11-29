@@ -27,9 +27,10 @@ pub use ag_runtime::TrustedCargoCache;
 /// Without the call, their commands run unsandboxed and every turn warns.
 pub use ag_runtime::dispatch_sandbox_helper;
 pub use graph::{
-    GraphAdmission, GraphAdmissionGate, GraphDispatch, GraphDispatchRepository, GraphEnvLocation,
-    GraphEnvResolver, GraphExecutionRecord, GraphExecutor, GraphInputValue, GraphNodeRunner,
-    GraphResources, GraphRunRequest, GraphUtilityRunner, GraphWriterUse,
+    GraphAdmission, GraphAdmissionGate, GraphClaimDemand, GraphDispatch, GraphDispatchRepository,
+    GraphEnvDemand, GraphEnvLocation, GraphEnvResolver, GraphExecutionRecord, GraphExecutor,
+    GraphInputValue, GraphNodeRunner, GraphResources, GraphRunRequest, GraphUtilityRunner,
+    GraphWriterUse,
 };
 pub use lifecycle::{Clock, HeartbeatClock, execute, recover};
 #[cfg(any(test, feature = "test-utils"))]

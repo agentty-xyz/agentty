@@ -38,7 +38,7 @@ async fn the_open_inspector_follows_its_sessions_worktree_use() {
         .await
         .expect("reservation");
     let worktree_use = |app: &crate::app::App| match &app.mode {
-        AppMode::ExecutionGraph(view) => Some(view.task_worktrees),
+        AppMode::ExecutionGraph(view) => Some(view.task_worktrees.used()),
         _ => None,
     };
 
@@ -1195,5 +1195,450 @@ async fn d_discards_a_kept_worktree_of_a_canceled_session_that_unstarted_nodes_n
             .expect("read")
             .is_none(),
         "its place is free"
+    );
+}
+
+#[tokio::test]
+async fn the_inspector_lists_what_it_would_free_and_frees_it_once_confirmed() {
+    // Arrange: one parked worktree whose tracked rules ignore a 2 MiB
+    // `target/`, which Git then removes.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    crate::app::execution_graph::tests::seed_session(&mut app.sessions, app.services.db()).await;
+    let worktree = ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "first");
+    let records = app.services.db().task_worktrees();
+    records
+        .reserve_task_worktree(
+            &worktree,
+            &crate::infra::db::TaskWorktreeOwner {
+                graph_id: "graph".into(),
+                node_id: "first".into(),
+            },
+            "main",
+        )
+        .await
+        .expect("reservation");
+    records
+        .fix_task_worktree_base(&worktree, "base")
+        .await
+        .expect("base");
+    records
+        .mark_task_worktree_ready(&worktree)
+        .await
+        .expect("ready");
+    let (fs_client, git_client) = parked_worktree_clients(&worktree);
+    app.services.set_fs_client(std::sync::Arc::new(fs_client));
+    app.services.set_git_client(std::sync::Arc::new(git_client));
+    let mut view = crate::presentation::execution_graph::GraphView::new(
+        crate::presentation::app_mode::ConfirmationViewMode {
+            scroll_offset: None,
+            session_id: "sess".into(),
+        },
+    );
+    app.load_graph_view(&mut view).await.expect("load");
+    let mut empty = view.clone();
+    empty.restore.session_id = "missing".into();
+    let wake = app.services.graph_wake.subscribe();
+
+    // Act: `f` measures in the background, then a typo, then the word.
+    app.mode = crate::presentation::app_mode::AppMode::ExecutionGraph(Box::new(empty));
+    press(&mut app, crossterm::event::KeyCode::Char('f')).await;
+    let measuring = inspector_notice(&app);
+    apply_reclaim_offer_event(&mut app).await;
+    let nothing = inspector_notice(&app);
+    app.mode = crate::presentation::app_mode::AppMode::ExecutionGraph(Box::new(view));
+    press(&mut app, crossterm::event::KeyCode::Char('f')).await;
+    apply_reclaim_offer_event(&mut app).await;
+    let listing = render_inspector(&app);
+    type_text(&mut app, "reclain").await;
+    press(&mut app, crossterm::event::KeyCode::Enter).await;
+    let after_typo = render_inspector(&app);
+    press(&mut app, crossterm::event::KeyCode::Backspace).await;
+    type_text(&mut app, "m").await;
+    press(&mut app, crossterm::event::KeyCode::Enter).await;
+    app.services.wait_for_cleanup_tasks(None).await;
+    let admitted = inspector_notice(&app);
+    let offer = crate::domain::graph_resource::ReclaimOffer {
+        omitted: 0,
+        targets: vec![crate::domain::graph_resource::ReclaimTarget {
+            directories: vec![crate::domain::graph_resource::ReclaimDirectory {
+                path: "target/".into(),
+                size: crate::domain::graph_resource::MeasuredSize {
+                    bytes: 2 << 20,
+                    is_lower_bound: false,
+                },
+            }],
+            worktree: worktree.clone(),
+        }],
+    };
+    crate::app::SessionManager::spawn_reclaim(&app.services, "sess", offer, None);
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert_eq!(measuring, "Measuring what can be freed...");
+    assert!(nothing.starts_with("Nothing to free"), "nothing to list");
+    assert!(listing.contains("target/ 2 MiB") && listing.contains("Total: 2 MiB"));
+    assert!(listing.contains("delete the 1 directory in 1 worktree listed below"));
+    assert!(after_typo.contains("Type reclaim to confirm deleting the directories listed"));
+    assert!(
+        after_typo.contains("target/ 2 MiB"),
+        "a typo keeps the listing on screen"
+    );
+    assert_eq!(
+        admitted,
+        "Freeing the listed directories; the chat says what went."
+    );
+    assert!(wake.has_changed().expect("wake channel"), "graphs wake");
+}
+
+/// Presses `code` in the inspector of `app`.
+async fn press(app: &mut crate::app::App, code: crossterm::event::KeyCode) {
+    crate::runtime::mode::execution_graph::handle(
+        app,
+        crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE),
+    )
+    .await;
+}
+
+/// Types `text` into the inspector of `app`.
+async fn type_text(app: &mut crate::app::App, text: &str) {
+    for character in text.chars() {
+        press(app, crossterm::event::KeyCode::Char(character)).await;
+    }
+}
+
+/// Applies app events until the background listing of what can be freed
+/// arrives.
+async fn apply_reclaim_offer_event(app: &mut crate::app::App) {
+    loop {
+        let event = app.next_app_event().await.expect("app event");
+        let is_offer = matches!(event, crate::app::AppEvent::ReclaimOfferLoaded(..));
+        app.apply_single_app_event(event).await;
+        if is_offer {
+            return;
+        }
+    }
+}
+
+/// Draws the inspector of `app` as the terminal would, returning its text.
+fn render_inspector(app: &crate::app::App) -> String {
+    let crate::presentation::app_mode::AppMode::ExecutionGraph(view) = &app.mode else {
+        return String::new();
+    };
+    let markdown = crate::ui::markdown::MarkdownRenderCache::default();
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40)).expect("terminal");
+    terminal
+        .draw(|frame| {
+            crate::ui::page::execution_graph::render(frame, frame.area(), view, &markdown);
+        })
+        .expect("render");
+
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect()
+}
+
+/// The inspector's notice in `app`'s mode.
+fn inspector_notice(app: &crate::app::App) -> String {
+    match &app.mode {
+        crate::presentation::app_mode::AppMode::ExecutionGraph(view) => view.notice.clone(),
+        _ => String::new(),
+    }
+}
+
+/// Filesystem and Git that show `worktree` parked and clean, with a 2 MiB
+/// `target/` its tracked rules ignore, which Git removes once asked.
+fn parked_worktree_clients(
+    worktree: &ag_session::TaskWorktreeId,
+) -> (crate::infra::fs::MockFsClient, ag_git::MockGitClient) {
+    let mut fs_client = crate::infra::fs::MockFsClient::new();
+    fs_client.expect_is_dir().returning(|_| true);
+    fs_client.expect_is_symlink().returning(|_| false);
+    fs_client.expect_directory_size().returning(|_, _| {
+        Box::pin(async {
+            Ok(crate::infra::fs::DirectorySize {
+                holds_repository: false,
+                bytes: 2 << 20,
+                is_lower_bound: false,
+            })
+        })
+    });
+    let mut git_client = ag_git::MockGitClient::new();
+    let branch = worktree.branch();
+    git_client
+        .expect_detect_git_info()
+        .returning(move |_| Box::pin(std::future::ready(Some(branch.clone()))));
+    git_client
+        .expect_main_checkout_working_tree()
+        .returning(|_| Box::pin(async { Ok(None) }));
+    git_client
+        .expect_is_worktree_clean()
+        .returning(|_| Box::pin(async { Ok(true) }));
+    git_client
+        .expect_tracked_rule_ignored_directories()
+        .returning(|_| Box::pin(async { Ok(vec!["target/".to_string()]) }));
+    // Git removes what it is asked the first time, and stops early with
+    // nothing removed after that.
+    let cleans = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    git_client
+        .expect_clean_ignored()
+        .returning(move |_, paths| {
+            let first = cleans.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            Box::pin(async move {
+                ag_git::IgnoredClean {
+                    is_complete: first,
+                    // A nested repository kept the directory, so Git reports
+                    // only an entry inside it.
+                    removed: if first {
+                        paths
+                    } else {
+                        vec!["target/child".to_string()]
+                    },
+                }
+            })
+        });
+
+    (fs_client, git_client)
+}
+
+#[tokio::test]
+async fn a_listing_reaches_only_the_inspector_still_waiting_for_it() {
+    // Arrange: an offer for `sess`, while the list shows, then while an
+    // inspector of `sess` is not measuring, then one of another session.
+    let (mut app, _directory) = new_test_app().await;
+    let offer = crate::domain::graph_resource::ReclaimOffer::default();
+    let mut idle = graph_view();
+    idle.restore.session_id = "sess".into();
+    let mut other = idle.clone();
+    other.restore.session_id = "other".into();
+    other.reclaim_loading = true;
+
+    // Act
+    app.mode = AppMode::List;
+    app.apply_reclaim_offer(&"sess".into(), offer.clone());
+    let list_left = matches!(app.mode, AppMode::List);
+    app.mode = AppMode::ExecutionGraph(Box::new(idle));
+    app.apply_reclaim_offer(&"sess".into(), offer.clone());
+    let idle_notice = match &app.mode {
+        AppMode::ExecutionGraph(view) => view.notice.clone(),
+        _ => "changed".into(),
+    };
+    app.mode = AppMode::ExecutionGraph(Box::new(other));
+    app.apply_reclaim_offer(&"sess".into(), offer);
+    let other_waits = match &app.mode {
+        AppMode::ExecutionGraph(view) => view.reclaim_loading,
+        _ => false,
+    };
+
+    // Assert
+    assert!(list_left);
+    assert_eq!(idle_notice, "");
+    assert!(other_waits, "another session's inspector keeps waiting");
+}
+
+#[tokio::test]
+async fn a_confirmation_never_drawn_whole_deletes_nothing_and_keeps_its_listing() {
+    // Arrange: the confirmation is open, but no frame drew its listing.
+    let (mut app, _directory) = new_test_app().await;
+    let wake = app.services.graph_wake.subscribe();
+    let mut view = graph_view();
+    view.task_worktrees.worktrees = vec![(
+        ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "first"),
+        None,
+    )];
+    view.reclaim_offer = Some(single_reclaim_offer());
+    view.editor = Some(crate::presentation::execution_graph::GraphEditor {
+        input: crate::domain::input::InputState::with_text("reclaim".into()),
+        kind: crate::presentation::execution_graph::GraphEditKind::ReclaimSpace,
+        needs_reconciliation: false,
+    });
+    app.mode = AppMode::ExecutionGraph(Box::new(view));
+
+    // Act
+    press(&mut app, crossterm::event::KeyCode::Enter).await;
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    let view = match &app.mode {
+        AppMode::ExecutionGraph(view) => Some(view),
+        _ => None,
+    }
+    .expect("inspector");
+    assert!(view.notice.starts_with("Make the terminal taller"));
+    assert_eq!(
+        view.editor.as_ref().map(|editor| editor.kind),
+        Some(crate::presentation::execution_graph::GraphEditKind::ReclaimSpace),
+        "the confirmation stays open"
+    );
+    assert!(view.reclaim_offer.is_some(), "the listing stays armed");
+    assert!(
+        !wake.has_changed().expect("wake channel"),
+        "nothing was freed"
+    );
+}
+
+#[tokio::test]
+async fn freeing_stops_quietly_once_a_worktree_made_room_and_lists_largest_first() {
+    // Arrange: two parked worktrees each list `target/` and a larger
+    // `dist/`; the volume has the room once the first is freed.
+    let (mut app, _directory) = new_test_app().await;
+    crate::app::execution_graph::tests::seed_session(&mut app.sessions, app.services.db()).await;
+    let first = ready_task_worktree(&app, "first").await;
+    let second = ready_task_worktree(&app, "second").await;
+    let (mut fs_client, mut git_client) = parked_worktree_clients(&first);
+    let checks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    fs_client.checkpoint();
+    fs_client.expect_is_dir().returning(|_| true);
+    fs_client.expect_is_symlink().returning(|_| false);
+    fs_client.expect_directory_size().returning(|path, _| {
+        let bytes = if path.ends_with("dist") {
+            3 << 20
+        } else {
+            2 << 20
+        };
+        Box::pin(async move {
+            Ok(crate::infra::fs::DirectorySize {
+                bytes,
+                holds_repository: false,
+                is_lower_bound: false,
+            })
+        })
+    });
+    let room_checks = std::sync::Arc::clone(&checks);
+    fs_client.expect_available_space().returning(move |_| {
+        let check = room_checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move { Ok(if check == 0 { 0 } else { u64::MAX }) })
+    });
+    git_client.checkpoint();
+    let branches = [first.branch(), second.branch()];
+    git_client
+        .expect_detect_git_info()
+        .returning(move |folder| {
+            let branch = branches
+                .iter()
+                .find(|branch| folder.to_string_lossy().ends_with(&branch[3..]))
+                .cloned();
+            Box::pin(std::future::ready(branch))
+        });
+    git_client
+        .expect_main_checkout_working_tree()
+        .returning(|_| Box::pin(async { Ok(None) }));
+    git_client
+        .expect_is_worktree_clean()
+        .returning(|_| Box::pin(async { Ok(true) }));
+    git_client
+        .expect_tracked_rule_ignored_directories()
+        .returning(|_| Box::pin(async { Ok(vec!["target/".to_string(), "dist/".to_string()]) }));
+    let cleans = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let clean_count = std::sync::Arc::clone(&cleans);
+    git_client
+        .expect_clean_ignored()
+        .returning(move |_, paths| {
+            clean_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                ag_git::IgnoredClean {
+                    is_complete: true,
+                    removed: paths,
+                }
+            })
+        });
+    app.services.set_fs_client(std::sync::Arc::new(fs_client));
+    app.services.set_git_client(std::sync::Arc::new(git_client));
+
+    // Act
+    let offer = crate::app::SessionManager::reclaim_offer(&app.services, "sess").await;
+    crate::app::SessionManager::spawn_reclaim(&app.services, "sess", offer.clone(), Some(1));
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    let first_paths = offer.targets[0]
+        .directories
+        .iter()
+        .map(|directory| directory.path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(first_paths, ["dist/", "target/"], "largest first");
+    assert_eq!(offer.targets.len(), 2);
+    assert_eq!(
+        cleans.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the second worktree stays once there is room"
+    );
+}
+
+/// Records the ready worktree of node `node_id` of `sess`.
+async fn ready_task_worktree(app: &crate::app::App, node_id: &str) -> ag_session::TaskWorktreeId {
+    let worktree = ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", node_id);
+    let records = app.services.db().task_worktrees();
+    records
+        .reserve_task_worktree(
+            &worktree,
+            &crate::infra::db::TaskWorktreeOwner {
+                graph_id: "graph".into(),
+                node_id: node_id.into(),
+            },
+            "main",
+        )
+        .await
+        .expect("reservation");
+    records
+        .fix_task_worktree_base(&worktree, "base")
+        .await
+        .expect("base");
+    records
+        .mark_task_worktree_ready(&worktree)
+        .await
+        .expect("ready");
+
+    worktree
+}
+
+/// An offer of one 2 MiB `target/` in the worktree of node `first`.
+fn single_reclaim_offer() -> crate::domain::graph_resource::ReclaimOffer {
+    crate::domain::graph_resource::ReclaimOffer {
+        omitted: 0,
+        targets: vec![crate::domain::graph_resource::ReclaimTarget {
+            directories: vec![crate::domain::graph_resource::ReclaimDirectory {
+                path: "target/".into(),
+                size: crate::domain::graph_resource::MeasuredSize {
+                    bytes: 2 << 20,
+                    is_lower_bound: false,
+                },
+            }],
+            worktree: ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "first"),
+        }],
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_that_cannot_be_read_keeps_its_last_size() {
+    // Arrange: a ready worktree whose folder cannot be inspected.
+    let (mut app, _directory) = new_test_app().await;
+    crate::app::execution_graph::tests::seed_session(&mut app.sessions, app.services.db()).await;
+    let worktree = ready_task_worktree(&app, "first").await;
+    let mut fs_client = crate::infra::fs::MockFsClient::new();
+    fs_client.expect_directory_size().returning(|_, _| {
+        Box::pin(async {
+            Err(crate::infra::fs::FsError::Io(std::io::Error::from(
+                std::io::ErrorKind::PermissionDenied,
+            )))
+        })
+    });
+    app.services.set_fs_client(std::sync::Arc::new(fs_client));
+
+    // Act
+    crate::app::SessionManager::measure_task_worktrees(&app.services, "sess");
+    app.services.wait_for_cleanup_tasks(None).await;
+    let usage = crate::app::SessionManager::task_worktree_usage(&app.services, "sess").await;
+
+    // Assert
+    assert_eq!(usage.used(), 1);
+    assert_eq!(
+        usage.size_of(&worktree),
+        None,
+        "an unreadable folder stays unmeasured"
     );
 }
