@@ -146,11 +146,11 @@ is still included. `SqliteStore::transcript` reads the same records from a sessi
 database without a harness or model, for display such as a host's trajectory inspector;
 like a resume, it may apply migrations and settle turns whose lease expired.
 `Session::replayed_range` returns the span of turns the handle replays ahead of its next
-input. `Harness::fork` copies a session's settled turns
-through one index, with their write, command, and host request records, into a new
-session that keeps the source's output mode, system prompt, and model. The fork's own ID
-gives it its own prompt-cache key, and the source is unchanged. If the fork cannot be
-resumed with the harness's model, it stays stored; resume it with a matching harness.
+input. `Harness::fork` copies a session's settled turns through one index, with their
+write, command, and host request records, into a new session that keeps the source's
+output mode, system prompt, and model. The fork's own ID gives it its own prompt-cache
+key, and the source is unchanged. If the fork cannot be resumed with the harness's
+model, it stays stored; resume it with a matching harness.
 
 `Session::usage` sums the tokens and cost of every settled turn into `UsageTotals`. Each
 turn records its usage when admitted and as its model requests complete, so failed,
