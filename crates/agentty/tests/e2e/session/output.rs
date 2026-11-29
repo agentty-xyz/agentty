@@ -1449,8 +1449,8 @@ fn wait_for_finalized_live_activity() -> Step {
 
 /// Checks the timeline's call block as calls start and finish: the totals,
 /// only the last finished call, and the running calls, and a status line
-/// that shows a status word instead of the running call, then the saved
-/// turn summary that replaces them above the answer.
+/// that leads with a status word and names the running call's kind, then the
+/// saved turn summary that replaces them above the answer.
 fn assert_live_activity_report(frame: &TerminalFrame, report: &ProofReport) {
     let running = common::frame_from_capture(&report.captures[0]);
     let running_full = Region::full(running.cols(), running.rows());
@@ -1460,7 +1460,7 @@ fn assert_live_activity_report(frame: &TerminalFrame, report: &ProofReport) {
         "Running   printf activity-details",
         "Skill     review",
         "Running   { cargo fmt; cargo test; }",
-        "Belly-sliding 0s  ·  step 1  ·  turn 0s",
+        "Working  ·  Running a command 0s  ·  step 1  ·  turn 0s",
     ] {
         assertion::assert_text_in_region(&running, row, &running_full);
     }
@@ -1481,14 +1481,13 @@ fn assert_live_activity_report(frame: &TerminalFrame, report: &ProofReport) {
         "{group_row}"
     );
     assert!(group_row.ends_with(" 0s"), "{group_row}");
-    // Earlier finished calls are not repeated, and the status line shows a
-    // status word instead of the running call its row already names.
+    // Earlier finished calls are not repeated, and the status line names
+    // only the kind of the running call whose row already names its target.
     for hidden in [
         "obsolete-command",
         "SELECT 1",
         "✓ Read",
         "Running { cargo fmt",
-        "Running a command",
         "hidden-command-tail",
         "Working...",
         "Tools:",
@@ -1505,13 +1504,12 @@ fn assert_live_activity_report(frame: &TerminalFrame, report: &ProofReport) {
         "✗ Ran       { cargo fmt; cargo test; }",
         "│ group failed",
         "Edit      src/example.rs",
-        "Belly-sliding 0s  ·  step 1",
+        "Working  ·  Editing a file 0s  ·  step 1",
     ] {
         assertion::assert_text_in_region(&settled, row, &settled_full);
     }
     let settled_text = settled.all_text();
     for hidden in [
-        "Editing a file",
         "printf activity-details",
         "✗ Skill",
         "error line",

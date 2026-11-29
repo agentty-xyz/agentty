@@ -1,5 +1,5 @@
-//! Turn status-line tests covering its segments, the status words, the
-//! telemetry slot, and the order segments give way as the pane narrows.
+//! Turn status-line tests covering its segments, the status word rotation,
+//! the telemetry slot, and the order segments give way as the pane narrows.
 
 use ratatui::text::{Line, Span};
 
@@ -8,22 +8,18 @@ use crate::domain::turn_timeline::CurrentAction;
 use crate::ui::component::turn_timeline::spinner_glyph;
 use crate::ui::style;
 
-/// Returns a running-command action, which the timeline shows as a row,
-/// that started at Unix second 100.
+/// Returns a running-command action that started at Unix second 100.
 fn running() -> CurrentAction {
     CurrentAction {
-        has_row: true,
         label: "Running a command".into(),
         since: 100_000,
         text: "Running cargo test -p agentty --lib domain::composer".into(),
     }
 }
 
-/// Returns a reasoning title, which has no timeline row, that started at
-/// Unix second 112.
+/// Returns a reasoning title that started at Unix second 112.
 fn reasoning() -> CurrentAction {
     CurrentAction {
-        has_row: false,
         label: "Weighing the options".into(),
         since: 112_000,
         text: "Weighing the options".into(),
@@ -36,7 +32,6 @@ fn long_action() -> CurrentAction {
     let label = "Reading cargo test -p agentty --lib domain::composer";
 
     CurrentAction {
-        has_row: false,
         label: label.into(),
         since: 100_000,
         text: label.into(),
@@ -44,7 +39,7 @@ fn long_action() -> CurrentAction {
 }
 
 /// Returns the input for `current` at Unix second 112 on step 12 of a turn
-/// that ran 10m 55s.
+/// that ran 10m 55s, which reads the status word `Herding agents`.
 fn input(current: Option<&CurrentAction>) -> TurnStatusInput<'_> {
     TurnStatusInput {
         current,
@@ -70,37 +65,39 @@ fn wide_lines_show_every_segment_and_the_telemetry_slot_without_key_hints() {
     let without_slot = turn_status_line(input(Some(&current)), None, 170);
 
     // Assert
-    // The running row in the timeline names the command, so the status
-    // line shows the status word for step 12 instead.
-    let text = with_slot.to_string();
-    assert!(text.starts_with(&format!(
-        "{} Working 12s  ·  step 12  ·  turn 10m 55s",
+    // The detail names the call's kind; its timeline row names the command.
+    let expected = format!(
+        "{} Herding agents  ·  Running a command 12s  ·  step 12  ·  turn 10m 55s",
         spinner_glyph(2)
-    )));
+    );
+    let text = with_slot.to_string();
+    assert!(text.starts_with(&expected));
     assert!(text.ends_with("  ↑118k ctx 45%"));
     assert!(!text.contains("cargo test"));
-    assert_eq!(with_slot.width(), 170);
-    assert_eq!(
-        without_slot.to_string(),
-        format!(
-            "{} Working 12s  ·  step 12  ·  turn 10m 55s",
-            spinner_glyph(2)
-        )
-    );
     assert!(!text.contains("Ctrl+c"));
-    assert_eq!(with_slot.spans[1].content, "Working");
+    assert_eq!(with_slot.width(), 170);
+    assert_eq!(without_slot.to_string(), expected);
+    assert_eq!(with_slot.spans[1].content, "Herding agents");
     assert_eq!(with_slot.spans[1].style.fg, Some(style::palette::warning()));
+    assert_eq!(
+        with_slot.spans[2].style.fg,
+        Some(style::palette::text_muted())
+    );
+    assert_eq!(
+        with_slot.spans[3].style.fg,
+        Some(style::palette::text_muted())
+    );
 }
 
 #[test]
-fn calls_with_a_row_cycle_status_words_by_step_while_other_actions_keep_their_label() {
+fn status_words_follow_turn_time_whatever_the_turn_does_now() {
     // Arrange
     let call = running();
     let thought = reasoning();
-    let render = |current: Option<&CurrentAction>, step_count| {
+    let render = |current: Option<&CurrentAction>, turn_seconds| {
         let line = turn_status_line(
             TurnStatusInput {
-                step_count,
+                turn_seconds,
                 ..input(current)
             },
             None,
@@ -111,27 +108,26 @@ fn calls_with_a_row_cycle_status_words_by_step_while_other_actions_keep_their_la
     };
 
     // Act
-    let call_words = [1, 2, 3, 11, 13].map(|step| render(Some(&call), step));
-    let idle_words = [2, 3].map(|step| render(None, step));
-    let thought_word = render(Some(&thought), 1);
+    let words = [-5, 0, 29, 30, 329, 330].map(|seconds| render(Some(&call), seconds));
+    let steady = [Some(&call), Some(&thought), None].map(|current| render(current, 45));
 
     // Assert
     assert_eq!(
-        call_words,
+        words,
         [
+            "Working",
+            "Working",
+            "Working",
             "Belly-sliding",
-            "Running a command",
-            "Deep-diving",
             "Herding agents",
-            "Belly-sliding",
+            "Working",
         ]
     );
-    assert_eq!(idle_words, ["Working", "Deep-diving"]);
-    assert_eq!(thought_word, "Weighing the options");
+    assert_eq!(steady, ["Belly-sliding"; 3]);
 }
 
 #[test]
-fn narrowing_drops_the_slot_turn_step_and_timer_before_truncating_the_action() {
+fn narrowing_drops_the_slot_turn_step_and_timer_then_truncates_and_drops_the_detail() {
     // Arrange
     let current = long_action();
     let render = |width| {
@@ -139,20 +135,24 @@ fn narrowing_drops_the_slot_turn_step_and_timer_before_truncating_the_action() {
     };
 
     // Act
-    let rendered = [100, 90, 80, 69, 57, 40].map(|width| (width, render(width)));
+    let rendered = [113, 112, 105, 88, 76, 72, 33, 32].map(|width| (width, render(width)));
+    let narrowest = render(10);
 
     // Assert
-    let [at_100, at_90, at_80, at_69, at_57, at_40] = &rendered;
-    assert!(at_100.1.contains("↑118k"));
-    assert!(!at_90.1.contains("↑118k"));
-    assert!(at_90.1.contains("turn 10m 55s"));
-    assert!(!at_80.1.contains("turn"));
-    assert!(at_80.1.contains("step 12"));
-    assert!(!at_69.1.contains("step"));
-    assert!(at_69.1.contains(" 12s"));
-    assert!(!at_57.1.contains(" 12s"));
-    assert!(at_57.1.contains("domain::composer"));
-    assert!(at_40.1.ends_with("..."));
+    let [at_113, at_112, at_105, at_88, at_76, at_72, at_33, at_32] = &rendered;
+    assert!(at_113.1.contains("↑118k"));
+    assert!(!at_112.1.contains("↑118k"));
+    assert!(at_112.1.contains("turn 10m 55s"));
+    assert!(!at_105.1.contains("turn"));
+    assert!(at_105.1.contains("step 12"));
+    assert!(!at_88.1.contains("step"));
+    assert!(at_88.1.contains("domain::composer 12s"));
+    assert!(!at_76.1.contains(" 12s"));
+    assert!(at_76.1.ends_with("domain::composer"));
+    assert!(at_72.1.ends_with("domain::comp..."));
+    assert!(at_33.1.ends_with("Herding agents  ·  Reading c..."));
+    assert_eq!(at_32.1, format!("{} Herding agents", spinner_glyph(2)));
+    assert_eq!(narrowest, at_32.1);
     for (width, text) in &rendered {
         assert!(
             Line::raw(text.as_str()).width() <= usize::from(*width),
@@ -162,7 +162,7 @@ fn narrowing_drops_the_slot_turn_step_and_timer_before_truncating_the_action() {
 }
 
 #[test]
-fn turns_without_an_action_read_working_and_hide_a_zero_step_count() {
+fn turns_without_an_action_show_only_the_word_and_hide_a_zero_step_count() {
     // Arrange
     let thought = reasoning();
 
@@ -170,6 +170,7 @@ fn turns_without_an_action_read_working_and_hide_a_zero_step_count() {
     let idle = turn_status_line(
         TurnStatusInput {
             step_count: 0,
+            turn_seconds: 3,
             ..input(None)
         },
         Some(Line::raw("")),
@@ -180,9 +181,13 @@ fn turns_without_an_action_read_working_and_hide_a_zero_step_count() {
     // Assert
     assert_eq!(
         idle.to_string(),
-        format!("{} Working  ·  turn 10m 55s", spinner_glyph(2))
+        format!("{} Working  ·  turn 3s", spinner_glyph(2))
     );
-    assert!(thinking.to_string().contains("Weighing the options 0s"));
+    assert!(
+        thinking
+            .to_string()
+            .contains("Herding agents  ·  Weighing the options 0s")
+    );
 }
 
 #[test]

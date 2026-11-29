@@ -510,11 +510,11 @@ last and the calls still running. Each call row shows `✓`, `✗`, or a spinner
 such as `Ran` or `Edit`, what the call acted on, and its result, such as `exit 0`,
 `+38 −4`, or `rejected · <reason>`. A failed call keeps its last output lines, a running
 call shows how long it has run, and a finished call that took 5 seconds or more shows
-its duration. A status line above the composer shows what the turn does now and for how
-long, the step count, and the turn's time. Between reports, and while a running call
-already has its own row, the line shows a word that changes with each step, such as
-`Deep-diving` or `Running a command`, instead of repeating the call; reasoning titles
-and progress messages show as they are.
+its duration. A status line above the composer leads with a word, such as `Deep-diving`,
+that changes every 30 seconds of the turn. After it, a muted detail shows what the turn
+does now and for how long, such as `Running a command 12s` or a reasoning title, then
+the step count and the turn's time. The detail names only the kind of a running call,
+because the call's row already shows what it acts on.
 
 When a turn that called tools ends, a summary replaces the timeline above its saved
 answer or error notice: `Edited` lists each changed file with its added and removed

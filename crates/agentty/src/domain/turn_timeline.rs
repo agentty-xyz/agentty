@@ -613,9 +613,6 @@ impl Hash for TimelineSnapshot {
 /// What the turn is doing now, such as `Running cargo test`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CurrentAction {
-    /// Whether the action is a call the timeline already shows as a running
-    /// row, which the status line need not name again.
-    pub(crate) has_row: bool,
     /// The action without what it acts on, such as `Running a command`,
     /// which the status line shows beside the timeline's own rows.
     pub(crate) label: String,
@@ -631,19 +628,9 @@ impl CurrentAction {
     /// described in full by `text`.
     fn new(label: &str, text: String, since: u64) -> Self {
         Self {
-            has_row: false,
             label: label.to_string(),
             since,
             text,
-        }
-    }
-
-    /// Returns a call's action like [`Self::new`], marked as shown by the
-    /// call's own timeline row.
-    fn call(label: &str, text: String, since: u64) -> Self {
-        Self {
-            has_row: true,
-            ..Self::new(label, text, since)
         }
     }
 }
@@ -1010,7 +997,7 @@ impl ToolEntry {
         let Some(activity) = &self.activity else {
             let label = "Preparing a tool call";
 
-            return CurrentAction::call(label, label.to_string(), self.started_at);
+            return CurrentAction::new(label, label.to_string(), self.started_at);
         };
         let target = &activity.row.target;
         let text = if target.is_empty() {
@@ -1019,7 +1006,7 @@ impl ToolEntry {
             format!("{} {target}", activity.action)
         };
 
-        CurrentAction::call(ToolActivity::label(activity.kind), text, self.started_at)
+        CurrentAction::new(ToolActivity::label(activity.kind), text, self.started_at)
     }
 
     /// Returns the call's row.

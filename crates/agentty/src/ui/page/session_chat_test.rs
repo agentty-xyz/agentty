@@ -328,7 +328,7 @@ fn test_live_timeline_renders_a_status_line_above_the_composer() {
     let status_row = buffer_row_text(buffer, status_area.y, 80);
     assert_eq!(
         status_row.trim_end(),
-        " ⠋ Belly-sliding 12s  ·  step 1  ·  turn 0s"
+        " ⠋ Working  ·  Running a command 12s  ·  step 1  ·  turn 0s"
     );
     let running_row = (plan.areas.output_area.y..plan.areas.output_area.bottom())
         .map(|row| buffer_row_text(buffer, row, 80))
