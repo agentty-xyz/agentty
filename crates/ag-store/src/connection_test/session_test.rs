@@ -288,7 +288,11 @@ async fn persist_joined_session_metadata(database: &Database, review_request: &R
         .expect("failed to update session model");
     database
         .sessions()
-        .update_session_published_upstream_ref("session-a", Some("origin/wt/session-a".to_string()))
+        .record_session_published_push(
+            "session-a",
+            "origin/wt/session-a",
+            "1111111111111111111111111111111111111111",
+        )
         .await
         .expect("failed to update published upstream ref");
     database

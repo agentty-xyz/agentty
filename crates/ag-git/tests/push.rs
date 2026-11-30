@@ -1,11 +1,12 @@
-//! Public push results distinguish remote updates from successful no-ops.
+//! Public session pushes distinguish remote updates from successful no-ops
+//! and run no pre-push hook.
 
 use std::error::Error;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use ag_git::{GitClient, RealGitClient};
+use ag_git::{GitClient, RealGitClient, SessionBranchPush, SessionPushExpectation};
 use tempfile::tempdir;
 
 #[tokio::test]
@@ -27,6 +28,7 @@ async fn explicit_push_reports_updates_and_already_current_remote() -> Result<()
     run_git(local.path(), &["config", "branch.main.remote", "review"])?;
     let client = RealGitClient;
 
+    let mut last_pushed: Option<String> = None;
     for (content, expected_update) in [
         (None, true),
         (None, false),
@@ -37,22 +39,37 @@ async fn explicit_push_reports_updates_and_already_current_remote() -> Result<()
             fs::write(local.path().join("file.txt"), content)?;
             run_git(local.path(), &["commit", "-am", "Update"])?;
         }
+        let expectation = last_pushed.clone().map_or(
+            SessionPushExpectation::Absent,
+            SessionPushExpectation::Commit,
+        );
 
         // Act
-        let outcome = client
-            .push_current_branch_to_remote_branch_with_outcome(
+        let pushed = client
+            .push_session_branch(
                 local.path().to_path_buf(),
                 "review/topic".to_string(),
+                expectation,
             )
             .await?;
 
         // Assert
-        assert_eq!(outcome.updated, expected_update);
-        assert_eq!(outcome.upstream_reference, "review/review/topic");
+        let head = run_git(local.path(), &["rev-parse", "HEAD"])?;
         assert_eq!(
-            run_git(local.path(), &["rev-parse", "HEAD"])?,
+            pushed,
+            SessionBranchPush::Pushed {
+                outcome: ag_git::BranchPushOutcome {
+                    updated: expected_update,
+                    upstream_reference: "review/review/topic".to_string(),
+                },
+                commit: head.clone(),
+            }
+        );
+        assert_eq!(
+            head,
             run_git(remote.path(), &["rev-parse", "refs/heads/review/topic"])?,
         );
+        last_pushed = Some(head);
     }
 
     Ok(())
@@ -94,7 +111,11 @@ async fn push_runs_no_pre_push_hook_wherever_it_is_installed() -> Result<(), Box
     // Act
     run_git(&local, &["config", "core.hooksPath", ".githooks"])?;
     client
-        .push_current_branch_to_remote_branch(local.clone(), "worktree-hooks".to_string())
+        .push_session_branch(
+            local.clone(),
+            "worktree-hooks".to_string(),
+            SessionPushExpectation::Absent,
+        )
         .await?;
     let after_worktree_hooks = fs::read_to_string(&marker).unwrap_or_default();
     run_git(
@@ -102,7 +123,11 @@ async fn push_runs_no_pre_push_hook_wherever_it_is_installed() -> Result<(), Box
         &["config", "core.hooksPath", &trusted_hooks.to_string_lossy()],
     )?;
     client
-        .push_current_branch_to_remote_branch(local.clone(), "trusted-hooks".to_string())
+        .push_session_branch(
+            local.clone(),
+            "trusted-hooks".to_string(),
+            SessionPushExpectation::Unknown,
+        )
         .await?;
     let after_trusted_hooks = fs::read_to_string(&marker).unwrap_or_default();
 

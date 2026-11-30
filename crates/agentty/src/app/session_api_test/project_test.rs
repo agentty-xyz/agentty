@@ -492,7 +492,11 @@ async fn insert_published_session(app: &App, session_id: &str, project_id: i64) 
     app.services
         .db()
         .sessions()
-        .update_session_published_upstream_ref(session_id, Some(format!("origin/wt/{session_id}")))
+        .record_session_published_push(
+            session_id,
+            &format!("origin/wt/{session_id}"),
+            "1111111111111111111111111111111111111111",
+        )
         .await
         .expect("upstream should persist");
 }

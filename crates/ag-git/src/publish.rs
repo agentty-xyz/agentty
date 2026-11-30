@@ -7,7 +7,9 @@
 //! it pushes no submodule and no tag, signs nothing, sends no push option the
 //! user configured, and refuses a remote configured as a mirror, one with
 //! several URLs, and one whose push URL differs from the fetch URL its reads
-//! use.
+//! use. Its status reading and its object ID and name checks also serve the
+//! session push in `sync`, which pushes the session's own remote as the user
+//! configured it and refuses none of these.
 //!
 //! Verified with Git 2.54 against a local bare remote, and to verify against
 //! a real forge before first use: that Git prints the porcelain summaries
@@ -330,7 +332,7 @@ pub(crate) async fn is_ancestor(
 
 /// Refuses anything but a full object ID: 40 or 64 lowercase hex digits,
 /// not all zero, which Git reads as deleting the destination.
-fn check_object_id(object_id: &str) -> Result<(), GitError> {
+pub(crate) fn check_object_id(object_id: &str) -> Result<(), GitError> {
     let is_object_id = matches!(object_id.len(), 40 | 64)
         && object_id
             .bytes()
@@ -347,7 +349,7 @@ fn check_object_id(object_id: &str) -> Result<(), GitError> {
 
 /// Refuses a remote or branch name that Git could read as an option, a
 /// refspec, or a revision range.
-fn check_name(kind: &str, name: &str) -> Result<(), GitError> {
+pub(crate) fn check_name(kind: &str, name: &str) -> Result<(), GitError> {
     let is_plain = !name.is_empty()
         && !name.starts_with('-')
         && !name.contains("..")

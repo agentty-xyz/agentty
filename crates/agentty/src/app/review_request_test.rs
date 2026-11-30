@@ -18,6 +18,9 @@ use crate::domain::session_message::SessionTranscript;
 use crate::domain::setting::SettingName;
 use crate::infra::db::AppRepositories;
 
+/// A commit the session recorded pushing, for tests that only need one.
+const PUSHED_COMMIT: &str = "1111111111111111111111111111111111111111";
+
 #[test]
 fn attribution_normalizes_legacy_footers_without_losing_other_content() {
     // Arrange
@@ -210,7 +213,7 @@ async fn generator_uses_published_review_target_and_applies_current_setting() {
         .await
         .expect("session");
     db.sessions()
-        .update_session_published_upstream_ref("session", Some("fork/published".into()))
+        .record_session_published_push("session", "fork/published", PUSHED_COMMIT)
         .await
         .expect("published branch");
     let mut git = MockGitClient::new();
@@ -347,7 +350,7 @@ async fn generator_requires_a_published_ref_with_a_remote_before_reading_evidenc
         .await
         .expect("session");
     db.sessions()
-        .update_session_published_upstream_ref("missing-session", Some("invalid".into()))
+        .record_session_published_push("missing-session", "invalid", PUSHED_COMMIT)
         .await
         .expect("invalid published reference");
 

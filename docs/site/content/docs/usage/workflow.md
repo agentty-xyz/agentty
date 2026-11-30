@@ -350,8 +350,18 @@ GitLab merge request. During a turn or rebase, publishing waits in the queue.
    fixed after publishing. A new review request targets the session's base branch, so
    publishing stops before pushing when that branch is missing from the remote. An open
    review request that already exists for the branch keeps its own target.
-1. Agentty pushes with a force-with-lease check, then creates or refreshes an open
-   review request.
+1. Agentty pushes, then creates or refreshes an open review request. A first push under
+   a name you entered expects that branch to be absent, and a later push expects it to
+   hold exactly the commit the session last pushed. When the session has no record of
+   the branch, as for the first push of the default name, or the branch moved since its
+   last push, Agentty replaces it only when it holds a commit the session branch once
+   had as its tip and has moved away from, the idea behind Git's `--force-if-includes`,
+   and otherwise pushes only if that adds to what the branch holds; if not, it stops and
+   names the commit the remote branch holds, so you can bring that work into the session
+   branch or publish under another name. On a remote that pushes to another URL than it
+   fetches from, or to several, such a branch is created or fast-forwarded, never
+   replaced. A remote branch deleted after its pull request merged is created again by
+   the session's next push.
 1. The request URL appears in chat. Later completed turns push their new commits to the
    same branch automatically when no chat or sync is queued. Retry failed pushes with
    `p`.

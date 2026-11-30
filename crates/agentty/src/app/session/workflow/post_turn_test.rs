@@ -80,13 +80,16 @@ async fn task_publication_awaits_success_and_propagates_blocked_failed_and_panic
                 git.expect_detect_git_info().once().returning(|_| {
                     Box::pin(async { Some(crate::app::session::session_branch("session-id")) })
                 });
-                git.expect_push_current_branch_to_remote_branch_with_outcome()
+                git.expect_push_session_branch()
                     .once()
-                    .returning(|_, _| {
+                    .returning(|_, _, _| {
                         Box::pin(async {
-                            Ok(ag_git::BranchPushOutcome {
-                                updated: false,
-                                upstream_reference: "origin/wt/session-id".to_string(),
+                            Ok(ag_git::SessionBranchPush::Pushed {
+                                outcome: ag_git::BranchPushOutcome {
+                                    updated: false,
+                                    upstream_reference: "origin/wt/session-id".to_string(),
+                                },
+                                commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                             })
                         })
                     });
@@ -512,9 +515,7 @@ async fn test_auto_push_rechecks_queued_work_after_waiting_for_branch_lock() {
         let enqueue_guard = Arc::clone(&branch_operation_lock).lock_owned().await;
         let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
         let mut mock_git_client = MockGitClient::new();
-        mock_git_client
-            .expect_push_current_branch_to_remote_branch_with_outcome()
-            .never();
+        mock_git_client.expect_push_session_branch().never();
         let context = Arc::new(PostTurnContext {
             app_event_tx,
             available_agent_kinds: Arc::from(AgentKind::ALL),

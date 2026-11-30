@@ -69,9 +69,10 @@ async fn persist_fork_source_runtime_linkage(app: &App, source_session_id: &str)
     app.services
         .db()
         .sessions()
-        .update_session_published_upstream_ref(
+        .record_session_published_push(
             source_session_id,
-            Some("origin/wt/source".to_string()),
+            "origin/wt/source",
+            "1111111111111111111111111111111111111111",
         )
         .await
         .expect("failed to persist upstream ref");

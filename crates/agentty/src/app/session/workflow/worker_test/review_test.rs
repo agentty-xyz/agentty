@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ag_contracts::{MockAgentChannel, TurnResult};
 use ag_forge as forge;
-use ag_git::{BranchPushOutcome, DiffStats, MockGitClient};
+use ag_git::{DiffStats, MockGitClient};
 use ag_protocol::{AgentResponse, ReviewCommentOutcome, ReviewCommentResolution};
 use ag_worker::SessionRunClient;
 use mockall::Sequence;
@@ -28,9 +28,9 @@ use super::support::{
     dirty_auto_commit_git_client, empty_transcript, expect_safe_auto_push_state,
     fixed_review_turn_result, github_forge_remote, idle_session_run,
     insert_in_progress_session_with_review_request, insert_in_progress_test_session,
-    linked_github_review_request, push_descendant_that_reverted_fix, queue_test_context,
-    queued_message, resume_command, review_resolution_client, review_resolution_git_client,
-    successful_turn_result,
+    linked_github_review_request, push_descendant_that_reverted_fix, pushed_session_branch,
+    queue_test_context, queued_message, resume_command, review_resolution_client,
+    review_resolution_git_client, successful_turn_result,
 };
 use crate::app::AppEvent;
 use crate::app::branch_publish::BranchPublishTaskSession;
@@ -66,7 +66,11 @@ async fn test_process_queued_message_auto_pushes_after_last_published_branch_fol
     let (mut context, db, queue_handle, base_dir) =
         queue_test_context(mock_channel, queued, Status::InProgress).await;
     db.sessions()
-        .update_session_published_upstream_ref("sess1", Some("origin/wt/session-id".to_string()))
+        .record_session_published_push(
+            "sess1",
+            "origin/wt/session-id",
+            "1111111111111111111111111111111111111111",
+        )
         .await
         .expect("failed to persist published upstream ref");
 
@@ -106,17 +110,10 @@ async fn test_process_queued_message_auto_pushes_after_last_published_branch_fol
         .expect_diff_stats()
         .returning(|_, _| Box::pin(async { Ok(DiffStats::default()) }));
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .times(1)
-        .withf(|_folder, remote_branch_name| remote_branch_name == "wt/session-id")
-        .returning(|_, _| {
-            Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/session-id".to_string(),
-                })
-            })
-        });
+        .withf(|_folder, remote_branch_name, _| remote_branch_name == "wt/session-id")
+        .returning(|_, _, _| Box::pin(async { Ok(pushed_session_branch(true)) }));
     context.git_client = Arc::new(mock_git_client);
 
     // Act
@@ -180,19 +177,12 @@ async fn test_apply_turn_result_starts_background_push_for_published_branch() {
             .returning(|_| Box::pin(async { Ok(true) }));
         expect_safe_auto_push_state(&mut mock_git_client);
         mock_git_client
-            .expect_push_current_branch_to_remote_branch_with_outcome()
+            .expect_push_session_branch()
             .once()
-            .withf(|folder, remote_branch_name| {
+            .withf(|folder, remote_branch_name, _| {
                 folder.ends_with("sess1") && remote_branch_name == "wt/session-id"
             })
-            .returning(move |_, _| {
-                Box::pin(async move {
-                    Ok(BranchPushOutcome {
-                        updated,
-                        upstream_reference: "origin/wt/session-id".to_string(),
-                    })
-                })
-            });
+            .returning(move |_, _, _| Box::pin(async move { Ok(pushed_session_branch(updated)) }));
         let context = SessionWorkerContext {
             app_event_tx,
             available_agent_kinds: Arc::from(AgentKind::ALL),
@@ -403,9 +393,7 @@ async fn apply_review_result_with_queued_follow_up(
         .expect_head_hash()
         .once()
         .returning(|_| Box::pin(async { Ok("earlier-fix".to_string()) }));
-    git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .never();
+    git_client.expect_push_session_branch().never();
     let publishing_git_client = std::mem::replace(&mut context.git_client, Arc::new(git_client));
     context
         .queued_messages
@@ -481,9 +469,7 @@ async fn test_apply_turn_result_rejects_incomplete_review_comment_outcome_batch(
         .expect_is_worktree_clean()
         .once()
         .returning(|_| Box::pin(async { Ok(true) }));
-    git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .never();
+    git_client.expect_push_session_branch().never();
     let transcript = empty_transcript();
     let context = SessionWorkerContext {
         app_event_tx: mpsc::unbounded_channel().0,
@@ -879,9 +865,7 @@ async fn test_commit_failure_discards_review_operations_before_later_push() {
         .returning(|_| {
             Box::pin(async { Err(ag_git::GitError::OutputParse("commit failed".to_string())) })
         });
-    git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .never();
+    git_client.expect_push_session_branch().never();
     let mut review_request_client = forge::MockReviewRequestClient::new();
     review_request_client.expect_detect_remote().never();
     review_request_client
@@ -985,9 +969,7 @@ async fn test_commit_binding_failure_retains_review_operation_for_fresh_retry() 
             ))
         })
     });
-    git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .never();
+    git_client.expect_push_session_branch().never();
     let context = SessionWorkerContext {
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
@@ -1440,9 +1422,7 @@ async fn posted_reply_survives_revalidation_commit_failure_and_successful_retry(
         .returning(|_| {
             Box::pin(async { Err(ag_git::GitError::OutputParse("commit failed".to_string())) })
         });
-    failed_commit
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .never();
+    failed_commit.expect_push_session_branch().never();
     context.git_client = Arc::new(failed_commit);
     db.reviews()
         .prepare_session_review_comment_turn("sess1", &targets)

@@ -334,7 +334,7 @@ if [ "$1" = "push" ]; then
       for push_argument in "$@"; do
         case "$push_argument" in
           HEAD:*)
-            printf '*\tHEAD:refs/heads/%s\t[new branch]\n' "${{push_argument#HEAD:}}"
+            printf '*\tHEAD:%s\t[new branch]\n' "${{push_argument#HEAD:}}"
             ;;
         esac
       done

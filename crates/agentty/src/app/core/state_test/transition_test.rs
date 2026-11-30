@@ -50,13 +50,14 @@ async fn push_session_branch_auth_failure_shows_git_guidance() {
         .once()
         .returning(|_| Box::pin(async { Some(session::session_branch("session-1")) }));
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
         .with(
             mockall::predicate::eq(PathBuf::from("/tmp/review-session")),
             mockall::predicate::eq(session::session_branch("session-1")),
+            mockall::predicate::eq(ag_git::SessionPushExpectation::Unknown),
         )
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
                 Err(ag_git::GitError::OutputParse(
                     "Git push failed: fatal: could not read Username for 'https://github.com': \
@@ -203,13 +204,24 @@ async fn push_session_branch_uses_custom_remote_branch_name_when_provided() {
         .once()
         .returning(|_| Box::pin(async { Some(session::session_branch("session-1")) }));
     mock_git_client
-        .expect_push_current_branch_to_new_remote_branch()
+        .expect_push_session_branch()
         .with(
             mockall::predicate::eq(PathBuf::from("/tmp/review-session")),
             mockall::predicate::eq("review/custom-branch".to_string()),
+            mockall::predicate::eq(ag_git::SessionPushExpectation::Absent),
         )
         .once()
-        .returning(|_, _| Box::pin(async { Ok("origin/review/custom-branch".to_string()) }));
+        .returning(|_, _, _| {
+            Box::pin(async {
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: ag_git::BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/review/custom-branch".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
+                })
+            })
+        });
     mock_git_client
         .expect_repo_url()
         .with(mockall::predicate::eq(PathBuf::from("/tmp/review-session")))

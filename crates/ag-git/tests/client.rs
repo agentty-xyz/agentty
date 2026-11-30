@@ -844,16 +844,23 @@ const REMOTE_CASES: &[ContractCase] = &[
         expected: r#"Ok("origin/main") synced=true"#,
     },
     ContractCase {
-        operation: "push_current_branch_to_remote_branch",
+        operation: "push_session_branch",
         prepare: KEEP_STANDARD_LAYOUT,
         observe: |repository| {
             Box::pin(async move {
-                let upstream = RealGitClient
-                    .push_current_branch_to_remote_branch(
+                let upstream = match RealGitClient
+                    .push_session_branch(
                         repository.local.clone(),
                         "review/topic".to_string(),
+                        ag_git::SessionPushExpectation::Unknown,
                     )
-                    .await;
+                    .await
+                {
+                    Ok(ag_git::SessionBranchPush::Pushed { outcome, .. }) => {
+                        Ok(outcome.upstream_reference)
+                    }
+                    other => Err(format!("{other:?}")),
+                };
 
                 format!(
                     "{upstream:?} synced={}",

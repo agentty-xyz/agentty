@@ -588,13 +588,19 @@ pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
         speed_mode: SpeedMode,
     ) -> Result<(), DbError>;
 
-    /// Updates the persisted upstream reference for a published session
-    /// branch.
-    async fn update_session_published_upstream_ref(
+    /// Records a successful push: the remote branch `published_upstream_ref`
+    /// names now holds `published_commit`, which the session's next push
+    /// expects there.
+    async fn record_session_published_push(
         &self,
         id: &str,
-        published_upstream_ref: Option<String>,
+        published_upstream_ref: &str,
+        published_commit: &str,
     ) -> Result<(), DbError>;
+
+    /// Loads the commit the session last pushed to its published branch, if
+    /// it recorded one.
+    async fn load_session_published_commit(&self, id: &str) -> Result<Option<String>, DbError>;
 
     /// Updates the status for a session row and opens or closes the persisted
     /// cumulative active-work interval when crossing the `InProgress`
@@ -2200,10 +2206,11 @@ WHERE id = ?
         Ok(())
     }
 
-    async fn update_session_published_upstream_ref(
+    async fn record_session_published_push(
         &self,
         id: &str,
-        published_upstream_ref: Option<String>,
+        published_upstream_ref: &str,
+        published_commit: &str,
     ) -> Result<(), DbError> {
         let now = self.now();
 
@@ -2211,10 +2218,12 @@ WHERE id = ?
             r"
 UPDATE session
 SET published_upstream_ref = ?,
+    published_commit = ?,
     updated_at = ?
 WHERE id = ?
 ",
-            published_upstream_ref.as_deref(),
+            published_upstream_ref,
+            published_commit,
             now,
             id
         )
@@ -2222,6 +2231,15 @@ WHERE id = ?
         .await?;
 
         Ok(())
+    }
+
+    async fn load_session_published_commit(&self, id: &str) -> Result<Option<String>, DbError> {
+        let value = sqlx::query_scalar!(r"SELECT published_commit FROM session WHERE id = ?", id)
+            .fetch_optional(&self.0)
+            .await?
+            .flatten();
+
+        Ok(value)
     }
 
     async fn update_session_status_with_timing_at(

@@ -47,6 +47,9 @@ use crate::infra::fs;
 use crate::test_support::telemetry::{assert_span_attributes, capture_spans, finished_span};
 use crate::test_support::{enable_tracing_log_fallback, session_usage_by_purpose};
 
+/// A commit the session recorded pushing, for tests that only need one.
+const PUSHED_COMMIT: &str = "1111111111111111111111111111111111111111";
+
 /// Verifies session and sync assistance abort when the conflicted file
 /// fingerprint repeats across attempts without any file changes.
 #[tokio::test]
@@ -294,10 +297,7 @@ async fn test_execute_rebase_workflow_adds_follow_up_commit_for_published_sessio
         .await
         .expect("failed to set session title");
     db.sessions()
-        .update_session_published_upstream_ref(
-            "session-123",
-            Some("origin/wt/session-123".to_string()),
-        )
+        .record_session_published_push("session-123", "origin/wt/session-123", PUSHED_COMMIT)
         .await
         .expect("failed to publish session branch");
 
@@ -625,10 +625,7 @@ async fn test_finalize_rebase_task_triggers_auto_push_for_published_branch() {
         .await
         .expect("failed to insert session");
     db.sessions()
-        .update_session_published_upstream_ref(
-            "sess-rebase",
-            Some("origin/wt/sess-rebase".to_string()),
-        )
+        .record_session_published_push("sess-rebase", "origin/wt/sess-rebase", PUSHED_COMMIT)
         .await
         .expect("failed to set published upstream ref");
 
@@ -814,13 +811,16 @@ async fn test_finalize_rebase_task_warns_when_commit_message_lookup_fails() {
         .once()
         .returning(|_| Box::pin(async { Some("wt/sess-reb".to_string()) }));
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/sess-rebase".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/sess-rebase".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -1687,13 +1687,12 @@ async fn test_resolve_session_rebase_target_keeps_local_base_for_unpublished_ses
             )
             .await
             .expect("failed to insert session");
-        db.sessions()
-            .update_session_published_upstream_ref(
-                "sess-local",
-                published_upstream_ref.map(str::to_string),
-            )
-            .await
-            .expect("failed to persist published branch");
+        if let Some(published_upstream_ref) = published_upstream_ref {
+            db.sessions()
+                .record_session_published_push("sess-local", published_upstream_ref, PUSHED_COMMIT)
+                .await
+                .expect("failed to persist published branch");
+        }
         let mut mock_git_client = git::MockGitClient::new();
         mock_git_client.expect_fetch_remote().times(0);
         let folder = temp_dir.path().join("sess-local");
@@ -1736,10 +1735,7 @@ async fn test_resolve_session_rebase_target_fetches_remote_base_for_published_se
         .await
         .expect("failed to insert session");
     db.sessions()
-        .update_session_published_upstream_ref(
-            "sess-remote",
-            Some("origin/wt/sess-remote".to_string()),
-        )
+        .record_session_published_push("sess-remote", "origin/wt/sess-remote", PUSHED_COMMIT)
         .await
         .expect("failed to set published upstream");
     let folder = temp_dir.path().join("sess-remote");
@@ -1787,10 +1783,7 @@ async fn test_resolve_session_rebase_target_reports_published_fetch_failure() {
         .await
         .expect("failed to insert session");
     db.sessions()
-        .update_session_published_upstream_ref(
-            "sess-fetch",
-            Some("origin/wt/sess-fetch".to_string()),
-        )
+        .record_session_published_push("sess-fetch", "origin/wt/sess-fetch", PUSHED_COMMIT)
         .await
         .expect("failed to set published upstream");
     let folder = temp_dir.path().join("sess-fetch");

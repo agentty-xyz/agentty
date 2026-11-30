@@ -10,7 +10,7 @@ use super::hook::CommitHookRunner;
 use super::merge::SquashMergeOutcome;
 use super::rebase::{InProgressGitOperation, RebaseStepResult};
 use super::sync::{
-    BranchPushOutcome, BranchTrackingMap, DiffStats, PullRebaseResult, SingleCommitMessageStrategy,
+    BranchTrackingMap, DiffStats, PullRebaseResult, SingleCommitMessageStrategy,
     WorktreeFileContent,
 };
 use super::{
@@ -23,8 +23,7 @@ use super::{
     in_progress_operation, is_ancestor, is_rebase_in_progress, is_worktree_clean,
     list_conflicted_files, list_local_commit_titles, list_staged_conflict_marker_files,
     list_upstream_commit_titles, main_checkout_working_tree, main_repo_root, prune_worktrees,
-    pull_rebase, push_commit_with_lease, push_current_branch,
-    push_current_branch_to_new_remote_branch, push_current_branch_to_remote_branch, rebase,
+    pull_rebase, push_commit_with_lease, push_current_branch, push_session_branch, rebase,
     rebase_continue, rebase_start, ref_hash, remote_branch_exists, remote_branch_head,
     remote_refusal, remove_worktree, repo_url, run_pre_commit_hook, squash_merge,
     squash_merge_diff, stage_all, sync, tracked_rule_ignored_directories, tracked_worktree_status,
@@ -474,48 +473,30 @@ pub trait GitClient: Send + Sync {
     /// Returns an error when pull/rebase setup fails.
     fn pull_rebase(&self, repo_path: PathBuf) -> GitFuture<Result<PullRebaseResult, GitError>>;
 
-    /// Pushes the currently checked out branch for `repo_path` with
-    /// `--force-with-lease` and returns the configured upstream reference
-    /// after the successful push.
+    /// Pushes the currently checked out branch for `repo_path` without force
+    /// and returns the configured upstream reference after the successful
+    /// push. A remote branch holding commits the branch does not contain
+    /// refuses it.
     ///
     /// # Errors
     /// Returns an error when remote push fails.
     fn push_current_branch(&self, repo_path: PathBuf) -> GitFuture<Result<String, GitError>>;
 
-    /// Pushes the current branch for `repo_path` to one explicit remote branch
-    /// name with `--force-with-lease` and returns the configured upstream
-    /// reference after the push.
+    /// Pushes `HEAD` of `repo_path` to `refs/heads/<remote_branch_name>` on
+    /// the branch's remote, or `origin`, and makes it the upstream, under
+    /// `expectation`: never a bare `--force-with-lease`, whose expectation a
+    /// background fetch moves. A remote branch already holding `HEAD` is a
+    /// success that changed nothing.
     ///
     /// # Errors
-    /// Returns an error when remote push fails.
-    fn push_current_branch_to_remote_branch(
+    /// Returns an error when `HEAD` or the remote cannot be read and when the
+    /// push fails for any reason other than the expectation.
+    fn push_session_branch(
         &self,
         repo_path: PathBuf,
         remote_branch_name: String,
-    ) -> GitFuture<Result<String, GitError>>;
-
-    /// Pushes an explicit remote branch and distinguishes an update from an
-    /// already-current destination using Git's porcelain status.
-    ///
-    /// # Errors
-    /// Returns an error when the push fails or its destination status is
-    /// missing.
-    fn push_current_branch_to_remote_branch_with_outcome(
-        &self,
-        repo_path: PathBuf,
-        remote_branch_name: String,
-    ) -> GitFuture<Result<BranchPushOutcome, GitError>>;
-
-    /// Pushes the current branch to one explicit remote branch while requiring
-    /// that the remote branch does not exist.
-    ///
-    /// # Errors
-    /// Returns an error when the remote branch exists or the push fails.
-    fn push_current_branch_to_new_remote_branch(
-        &self,
-        repo_path: PathBuf,
-        remote_branch_name: String,
-    ) -> GitFuture<Result<String, GitError>>;
+        expectation: crate::SessionPushExpectation,
+    ) -> GitFuture<Result<crate::SessionBranchPush, GitError>>;
 
     /// Checks whether `remote_branch_name` already exists on the remote for
     /// the repository at `repo_path`.
@@ -1014,35 +995,15 @@ impl GitClient for RealGitClient {
         Box::pin(async move { push_current_branch(repo_path).await })
     }
 
-    fn push_current_branch_to_remote_branch(
+    fn push_session_branch(
         &self,
         repo_path: PathBuf,
         remote_branch_name: String,
-    ) -> GitFuture<Result<String, GitError>> {
-        Box::pin(async move {
-            push_current_branch_to_remote_branch(repo_path, remote_branch_name).await
-        })
-    }
-
-    fn push_current_branch_to_new_remote_branch(
-        &self,
-        repo_path: PathBuf,
-        remote_branch_name: String,
-    ) -> GitFuture<Result<String, GitError>> {
-        Box::pin(async move {
-            push_current_branch_to_new_remote_branch(repo_path, remote_branch_name).await
-        })
-    }
-
-    fn push_current_branch_to_remote_branch_with_outcome(
-        &self,
-        repo_path: PathBuf,
-        remote_branch_name: String,
-    ) -> GitFuture<Result<BranchPushOutcome, GitError>> {
-        Box::pin(async move {
-            sync::push_current_branch_to_remote_branch_with_outcome(repo_path, remote_branch_name)
-                .await
-        })
+        expectation: crate::SessionPushExpectation,
+    ) -> GitFuture<Result<crate::SessionBranchPush, GitError>> {
+        Box::pin(
+            async move { push_session_branch(repo_path, remote_branch_name, expectation).await },
+        )
     }
 
     fn push_commit_with_lease(

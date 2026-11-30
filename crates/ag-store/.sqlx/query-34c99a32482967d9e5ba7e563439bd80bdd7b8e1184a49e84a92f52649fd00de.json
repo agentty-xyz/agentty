@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT published_commit FROM session WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "published_commit",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session",
+            "name": "published_commit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "34c99a32482967d9e5ba7e563439bd80bdd7b8e1184a49e84a92f52649fd00de"
+}
