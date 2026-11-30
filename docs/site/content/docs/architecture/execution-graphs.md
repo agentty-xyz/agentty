@@ -430,6 +430,7 @@ intent, and accept a finished predecessor's unresolved intent only until the new
 generation pushed. `clean_forge_title` and `clean_forge_markdown` break HTML, images,
 definitions, quick actions, mentions, and references in the text itself. The store keeps
 one `node_pull_request` record per generation, moved by compare-and-set.
+`NodePullRequestText::compose` puts host lines before the cleaned commit message.
 
 ## Controlled Expansion
 
