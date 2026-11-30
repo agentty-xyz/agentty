@@ -1259,7 +1259,8 @@ async fn test_harness_session_runs_on_claude_with_an_api_key() -> E2eResult {
     );
     assert!(!tool_result_request.headers.contains_key("authorization"));
     assert!(body.contains(r#""model":"claude-haiku-5-5""#));
-    assert!(body.contains(r#""max_tokens":128000"#));
+    // 30% of Claude's 128,000-token output limit, well inside its context.
+    assert!(body.contains(r#""max_tokens":38400"#));
     assert!(body.contains(r#""tool_use_id":"toolu-write""#));
     assert!(body.contains(r#""signature":"sig-e2e""#));
 

@@ -1029,9 +1029,11 @@ impl ModelSelection {
     /// a cataloged model or one an OpenAI-compatible server serves, both of
     /// which the catalog describes.
     ///
-    /// The entry carries no prices or output limit, so runs stay unpriced
-    /// and unmetered as before, and the harness derives the same key,
-    /// revision, and capabilities recorded sessions hold.
+    /// The entry carries no prices, so runs stay unpriced as before, and
+    /// the harness derives the same key, revision, and capabilities
+    /// recorded sessions hold. It carries the catalog's output limit, which
+    /// sizes each request's output bound; Agentty sets no budget ledger, so
+    /// the limit meters nothing.
     fn register(
         &self,
         model: Arc<dyn Model>,
@@ -1046,6 +1048,10 @@ impl ModelSelection {
             .with_provider(self.provider)
             .with_capabilities(declared)
             .with_profile(profile);
+        let spec = match self.catalog_spec().and_then(|catalog| catalog.max_output()) {
+            Some(max_output) => spec.with_max_output(max_output),
+            None => spec,
+        };
         let handle = ModelCatalog::builder()
             .model(spec, model)
             .build()

@@ -1478,6 +1478,7 @@ pub ag_harness::model::ModelError::DuplicateToolCallId
 pub ag_harness::model::ModelError::DuplicateToolCallId::id: alloc::string::String
 pub ag_harness::model::ModelError::IncompleteResponse
 pub ag_harness::model::ModelError::IncompleteResponse::reason: alloc::string::String
+pub ag_harness::model::ModelError::IncompleteResponse::tail: core::option::Option<alloc::string::String>
 pub ag_harness::model::ModelError::InvalidJson
 pub ag_harness::model::ModelError::InvalidJson::reason: alloc::string::String
 pub ag_harness::model::ModelError::InvalidResponse
@@ -1752,6 +1753,7 @@ pub fn ag_harness::model::ModelClient::qwen(ag_harness::provider::QwenConfig) ->
 pub fn ag_harness::model::ModelClient::with_lifecycle_observer(self, impl ag_harness::lifecycle::LifecycleObserver + 'static) -> Self
 pub fn ag_harness::model::ModelClient::with_structured_output(self, ag_harness::StructuredOutputMode) -> core::result::Result<Self, ag_harness::provider::ProviderSpecError>
 impl ag_harness::model::Model for ag_harness::model::ModelClient
+pub fn ag_harness::model::ModelClient::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::model::ModelClient::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_harness::model::ModelClient::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>
@@ -1845,6 +1847,7 @@ pub fn ag_harness::model::ModelRequest::output(&self) -> &ag_harness::OutputMode
 pub fn ag_harness::model::ModelRequest::prefix_schema(&self) -> core::option::Option<&ag_router::schema::OutputSchema>
 pub fn ag_harness::model::ModelRequest::prompt(&self) -> &str
 pub fn ag_harness::model::ModelRequest::schema(&self) -> core::option::Option<&ag_router::schema::OutputSchema>
+pub fn ag_harness::model::ModelRequest::sized_output_tokens(&self) -> core::option::Option<core::num::nonzero::NonZeroU32>
 pub fn ag_harness::model::ModelRequest::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelRequest::tools(&self) -> &[ag_harness::tool::ToolDefinition]
 pub fn ag_harness::model::ModelRequest::with_model_reasoning_effort(self, ag_harness::model::ReasoningEffort) -> Self
@@ -1866,6 +1869,7 @@ pub fn ag_harness::model::HeuristicContextEstimator::message_weight(&self, &ag_h
 pub fn ag_harness::model::HeuristicContextEstimator::request_weight(&self, core::option::Option<&ag_router::schema::OutputSchema>) -> u64
 pub fn ag_harness::model::HeuristicContextEstimator::tool_definition_weight(&self, &ag_harness::tool::ToolDefinition) -> u64
 pub trait ag_harness::model::Model: core::marker::Send + core::marker::Sync
+pub fn ag_harness::model::Model::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::model::Model::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_harness::model::Model::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::model::Model::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>
@@ -1879,6 +1883,7 @@ pub fn ag_harness::model::Model::validate_generation(&self, &ag_harness::Generat
 pub fn ag_harness::model::Model::validate_input(&self, &ag_harness::TurnInput) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::model::Model::validate_schema(&self, &ag_router::schema::OutputSchema) -> core::result::Result<(), ag_harness::model::ModelError>
 impl ag_harness::model::Model for ag_harness::model::ModelClient
+pub fn ag_harness::model::ModelClient::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::model::ModelClient::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_harness::model::ModelClient::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>
@@ -3714,6 +3719,7 @@ pub ag_harness::ModelError::DuplicateToolCallId
 pub ag_harness::ModelError::DuplicateToolCallId::id: alloc::string::String
 pub ag_harness::ModelError::IncompleteResponse
 pub ag_harness::ModelError::IncompleteResponse::reason: alloc::string::String
+pub ag_harness::ModelError::IncompleteResponse::tail: core::option::Option<alloc::string::String>
 pub ag_harness::ModelError::InvalidJson
 pub ag_harness::ModelError::InvalidJson::reason: alloc::string::String
 pub ag_harness::ModelError::InvalidResponse
@@ -4785,6 +4791,7 @@ impl ag_harness::budget::BudgetLedger for ag_harness::budget::Unlimited
 pub fn ag_harness::budget::Unlimited::commit(&self, ag_harness::budget::Reservation, &ag_harness::Usage, core::option::Option<ag_harness::Cost>)
 pub fn ag_harness::budget::Unlimited::reserve<'life0, 'async_trait>(&'life0 self, ag_harness::budget::Estimate) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::budget::Reservation, ag_harness::LimitKind>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait ag_harness::Model: core::marker::Send + core::marker::Sync
+pub fn ag_harness::Model::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::Model::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_harness::Model::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::Model::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>
@@ -4798,6 +4805,7 @@ pub fn ag_harness::Model::validate_generation(&self, &ag_harness::GenerationPara
 pub fn ag_harness::Model::validate_input(&self, &ag_harness::TurnInput) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::Model::validate_schema(&self, &ag_router::schema::OutputSchema) -> core::result::Result<(), ag_harness::model::ModelError>
 impl ag_harness::model::Model for ag_harness::model::ModelClient
+pub fn ag_harness::model::ModelClient::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::model::ModelClient::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_harness::model::ModelClient::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>

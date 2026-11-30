@@ -58,10 +58,17 @@ const READS: usize = 10;
 /// share one provider.
 const HOST_PROVIDER: &str = "host";
 
+/// Output limit of the turn model in [`turn_output_reservations`], far
+/// above the context its [`BUDGET`] leaves for a response.
+const BOUNDED_MAX_OUTPUT: u64 = 100_000;
+
 /// Answers turn requests by reading `f<n>.txt` for [`READS`] rounds and then
 /// answering, and summary requests with the scripted responses, in order,
 /// then with a valid summary.
 struct SummarizingModel {
+    /// Whether the model reports applying every sized output bound, as
+    /// `ModelClient` does for providers that accept one.
+    applies_bounds: bool,
     keeps_prefix: bool,
     /// Model name reported, under the [`HOST_PROVIDER`] provider, as
     /// metadata, if any.
@@ -80,6 +87,7 @@ impl SummarizingModel {
     ) -> (Self, Arc<Mutex<Vec<ModelRequest>>>) {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let model = Self {
+            applies_bounds: false,
             keeps_prefix: false,
             name: None,
             permits: None,
@@ -94,6 +102,14 @@ impl SummarizingModel {
     /// Returns this model reporting `name` as its metadata.
     fn named(mut self, name: &'static str) -> Self {
         self.name = Some(name);
+
+        self
+    }
+
+    /// Returns this model reporting that it applies every sized output
+    /// bound.
+    fn applying_bounds(mut self) -> Self {
+        self.applies_bounds = true;
 
         self
     }
@@ -133,6 +149,10 @@ impl Model for SummarizingModel {
 
     fn supports_text_output(&self) -> bool {
         true
+    }
+
+    fn applies_output_bound(&self, _bound: NonZeroU32) -> bool {
+        self.applies_bounds
     }
 
     fn metadata(&self) -> Option<ModelMetadata> {
@@ -617,6 +637,7 @@ async fn summaries_cut_off_at_their_output_limit_still_count_their_usage() {
     let cut_off = || {
         Err(ModelError::IncompleteResponse {
             reason: "max_tokens".to_string(),
+            tail: None,
         }
         .with_metadata(CompletionMetadata::new("max_tokens").with_usage(Some(usage))))
     };
@@ -1611,6 +1632,148 @@ async fn summary_requests_reserve_the_summary_models_estimate_from_the_run_ledge
         request.calibrated_weight() == Some(estimate.input_tokens)
             && estimate.input_tokens != request.estimated_weight()
     }));
+    // Each request is sized to the output limit of the model answering it;
+    // the run's output cap still applies to the turn model's requests.
+    assert!(
+        smart_requests
+            .lock()
+            .expect("requests lock")
+            .iter()
+            .all(|request| {
+                request.generation().max_output_tokens == Some(max_output)
+                    && request.sized_output_tokens() == NonZeroU32::new(333)
+            })
+    );
+    assert!(
+        cheap_requests
+            .lock()
+            .expect("requests lock")
+            .iter()
+            .all(|request| {
+                request.generation().max_output_tokens.is_none()
+                    && request.sized_output_tokens() == NonZeroU32::new(777)
+            })
+    );
+}
+
+#[tokio::test]
+async fn turn_requests_bound_output_to_the_context_their_prompt_leaves() {
+    // Arrange
+    let (smart, smart_requests) = SummarizingModel::new(Vec::new());
+    let (cheap, _cheap_requests) = SummarizingModel::new(Vec::new());
+    let (harness, _) = cataloged_harness(summary_catalog(
+        (smart, smart_spec()),
+        (cheap, cheap_spec(false, None)),
+    ));
+
+    // Act
+    let outcome = harness
+        .run(RunRequest::new("read every file").output(object_schema()))
+        .await;
+
+    // Assert
+    assert!(outcome.result.is_ok());
+    let turns: Vec<_> = outcome
+        .report
+        .model_requests()
+        .iter()
+        .filter(|request| request.purpose() != ModelRequestPurpose::ContextSummary)
+        .collect();
+    let smart_requests = smart_requests.lock().expect("requests lock");
+    assert_eq!(turns.len(), smart_requests.len());
+    for (activity, request) in turns.iter().zip(smart_requests.iter()) {
+        let input = activity
+            .calibrated_weight()
+            .unwrap_or(activity.estimated_weight());
+        let room = BUDGET
+            .saturating_sub(input)
+            .saturating_sub(1_024)
+            .max(1_024);
+        assert_eq!(
+            request
+                .sized_output_tokens()
+                .map(|bound| u64::from(bound.get())),
+            Some(room)
+        );
+    }
+}
+
+#[tokio::test]
+async fn turn_requests_reserve_the_output_bound_their_model_applies() {
+    // Arrange
+    let (smart, smart_requests) = SummarizingModel::new(Vec::new());
+
+    // Act
+    let reservations = turn_output_reservations(smart.applying_bounds(), &smart_requests).await;
+
+    // Assert
+    assert!(
+        reservations
+            .iter()
+            .all(|&(reserved, sized)| { Some(reserved) == sized && reserved < BOUNDED_MAX_OUTPUT })
+    );
+}
+
+#[tokio::test]
+async fn turn_requests_reserve_the_whole_output_limit_of_a_model_leaving_bounds_unapplied() {
+    // Arrange
+    let (smart, smart_requests) = SummarizingModel::new(Vec::new());
+
+    // Act
+    let reservations = turn_output_reservations(smart, &smart_requests).await;
+
+    // Assert
+    assert!(reservations.iter().all(|&(reserved, sized)| {
+        reserved == BOUNDED_MAX_OUTPUT && sized.is_some_and(|sized| sized < BOUNDED_MAX_OUTPUT)
+    }));
+}
+
+/// Runs one turn on `smart`, cataloged with [`BOUNDED_MAX_OUTPUT`], and
+/// returns, for each of its turn requests recorded in `smart_requests`, at
+/// least one, the output tokens the run's ledger reserved and the output
+/// bound the request was sized to.
+async fn turn_output_reservations(
+    smart: SummarizingModel,
+    smart_requests: &Mutex<Vec<ModelRequest>>,
+) -> Vec<(u64, Option<u64>)> {
+    let (cheap, _cheap_requests) = SummarizingModel::new(Vec::new());
+    let (harness, _) = cataloged_harness(summary_catalog(
+        (smart, smart_spec().with_max_output(BOUNDED_MAX_OUTPUT)),
+        (cheap, cheap_spec(false, None)),
+    ));
+    let ledger = Arc::new(RecordingLedger::default());
+    let outcome = harness
+        .run(
+            RunRequest::new("read every file")
+                .output(object_schema())
+                .budget(Arc::clone(&ledger) as Arc<dyn BudgetLedger>),
+        )
+        .await;
+    assert!(outcome.result.is_ok());
+    let estimates = ledger.estimates.lock().expect("estimates lock").clone();
+    let requests = outcome.report.model_requests();
+    assert_eq!(estimates.len(), requests.len());
+    let turn_estimates: Vec<_> = estimates
+        .iter()
+        .zip(requests)
+        .filter(|(_, request)| request.purpose() != ModelRequestPurpose::ContextSummary)
+        .map(|(estimate, _)| estimate.output_tokens)
+        .collect();
+    let smart_requests = smart_requests.lock().expect("requests lock");
+    assert_eq!(turn_estimates.len(), smart_requests.len());
+    assert_ne!(smart_requests.len(), 0, "the turn sends requests");
+
+    turn_estimates
+        .into_iter()
+        .zip(smart_requests.iter())
+        .map(|(reserved, request)| {
+            let sized = request
+                .sized_output_tokens()
+                .map(|bound| u64::from(bound.get()));
+
+            (reserved, sized)
+        })
+        .collect()
 }
 
 #[tokio::test]

@@ -344,11 +344,18 @@ async fn review(
   host instructions after the system prompt and replayed history, so the cached prefix
   survives changing them; they are stored with the turn but not replayed to later runs.
   `RunRequest::generation` sends `GenerationParams`, such as `max_output_tokens`, to the
-  provider. Text output needs a model whose `Model::supports_text_output` holds
-  (`ModelClient` does), and a bound must suit the provider (the ChatGPT plan takes none,
-  the OpenAI API at least 16); otherwise the run fails with `ErrorKind::Config` before
-  any request. Providers that state the schema in a leading prompt message (Kimi, Qwen,
-  OpenAI-compatible) miss the cached prefix when a run changes the output mode.
+  provider. Without that bound, each request is bounded by the smallest of the model's
+  cataloged output limit, the context its prompt leaves, and 32,000 tokens or 30% of the
+  output limit, whichever is larger; `ModelClient` sends it to every provider that
+  accepts a bound, and other `Model` implementations read it from
+  `ModelRequest::sized_output_tokens` and report applying it through
+  `Model::applies_output_bound`. A response the bound cuts short fails as an incomplete
+  response that keeps the last 512 characters it generated. Text output needs a model
+  whose `Model::supports_text_output` holds (`ModelClient` does), and a bound must suit
+  the provider (the ChatGPT plan takes none, the OpenAI API at least 16); otherwise the
+  run fails with `ErrorKind::Config` before any request. Providers that state the schema
+  in a leading prompt message (Kimi, Qwen, OpenAI-compatible) miss the cached prefix
+  when a run changes the output mode.
 - **Runs can be bounded.** `RunRequest::limits` takes `RunLimits` for model requests,
   tool calls, input plus output tokens, and wall-clock time; every limit is unset by
   default and none is stored with the session. A run that reaches one fails with
@@ -370,8 +377,9 @@ async fn review(
   refused only when committed spend and its estimate pass a cap, so a refusal is final.
   The total exceeds a cap only by what requests used beyond their estimates. The
   estimate reserves `GenerationParams::max_output_tokens`, else the cataloged
-  `ModelSpec::max_output`, else the model's reserved output; set one so the reserve
-  covers real responses. A refused request ends the run with
+  `ModelSpec::max_output` lowered to the request's sized output bound when the model's
+  `Model::applies_output_bound` holds, else the model's reserved output; set one so the
+  reserve covers real responses. A refused request ends the run with
   `ErrorKind::BudgetExhausted(LimitKind::Cost)` or `(LimitKind::Tokens)`, settled like a
   `RunLimits` stop, and reports `budget_ledger_cost` or `budget_ledger_tokens` in
   telemetry.
@@ -986,13 +994,13 @@ sent once more with it. Either way the API then drops that thinking for the requ
 long sessions can lose it. A request without an effort that replays thinking sends the
 thinking object only for the models that run the check. Every Claude model shares one
 reasoning family, and a switch to another provider carries that reasoning as a short
-note. The API requires an output bound, so a request without one sends `max_tokens`
-128,000, the output limit, for a cataloged model through `ModelClient::anthropic`, and
-otherwise 16,000 (`ProviderSpec::with_fallback_max_tokens`). Usage counts cache reads
-and cache writes as input, and `Usage::cache_write` reports the writes. A `refusal` or
-`max_tokens` stop fails as an incomplete response, a `model_context_window_exceeded`
-stop or a "prompt is too long" `400` as a context overflow, and an HTTP `529` as
-`ErrorKind::Overloaded`.
+note. The API requires an output bound, so a request sent without a generation or
+harness-sized bound sends `max_tokens` 38,400, the capped output limit, for a cataloged
+model through `ModelClient::anthropic`, and otherwise 16,000
+(`ProviderSpec::with_fallback_max_tokens`). Usage counts cache reads and cache writes as
+input, and `Usage::cache_write` reports the writes. A `refusal` or `max_tokens` stop
+fails as an incomplete response, a `model_context_window_exceeded` stop or a "prompt is
+too long" `400` as a context overflow, and an HTTP `529` as `ErrorKind::Overloaded`.
 
 `ModelProvider::pricing` returns each per-token model's list prices as
 `catalog::Pricing` in integer micro-USD per million tokens, and

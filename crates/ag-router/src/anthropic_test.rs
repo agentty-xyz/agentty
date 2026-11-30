@@ -206,12 +206,53 @@ fn reports_a_paused_turn_and_an_unexplained_refusal_as_incomplete() {
     // Assert
     assert!(matches!(
         paused,
-        ModelError::IncompleteResponse { reason } if reason == "pause_turn"
+        ModelError::IncompleteResponse { reason, tail: None } if reason == "pause_turn"
     ));
     assert!(matches!(
         refused,
-        ModelError::IncompleteResponse { reason } if reason == "refusal"
+        ModelError::IncompleteResponse { reason, tail: None } if reason == "refusal"
     ));
+}
+
+#[test]
+fn keeps_the_tail_of_the_last_block_a_response_cut_short_generated() {
+    // Arrange
+    let stopped = |content: Value| json!({"content": content, "stop_reason": "max_tokens"});
+    let text = stopped(json!([
+        {"type": "thinking", "thinking": "plan", "signature": "sig"},
+        {"type": "text", "text": "loop loop"},
+        {"type": "text", "text": ""}
+    ]));
+    let thinking =
+        stopped(json!([{"type": "thinking", "thinking": "think think", "signature": ""}]));
+    let partial_call = stopped(json!([
+        {"type": "tool_use", "id": "call_1", "name": "write", "input": "{\"content\":\"aaa"}
+    ]));
+    let parsed_call = stopped(json!([
+        {"type": "tool_use", "id": "call_1", "name": "write", "input": {"path": "a"}}
+    ]));
+    let empty = stopped(json!([]));
+
+    // Act
+    let tails = [text, thinking, partial_call, parsed_call, empty].map(|response| {
+        match failure(decode(&response, false)) {
+            ModelError::IncompleteResponse { reason, tail } => (reason, tail),
+            error => (error.to_string(), None),
+        }
+    });
+
+    // Assert
+    let limit = |tail: Option<&str>| ("max_tokens".to_string(), tail.map(str::to_string));
+    assert_eq!(
+        tails,
+        [
+            limit(Some("loop loop")),
+            limit(Some("think think")),
+            limit(Some("{\"content\":\"aaa")),
+            limit(Some("{\"path\":\"a\"}")),
+            limit(None),
+        ]
+    );
 }
 
 #[test]

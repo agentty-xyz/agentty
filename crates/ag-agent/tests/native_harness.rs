@@ -1500,6 +1500,14 @@ async fn openai_compatible_turn_reads_without_a_key_and_follows_the_served_model
     assert!(bodies[2].contains(r#""model":"llama3.2""#));
     assert!(bodies.iter().all(|body| !body.contains("prompt_cache_key")));
     assert!(bodies.iter().all(|body| !body.contains("reasoning_effort")));
+    // A local server lists no output limit, so the default cap bounds each
+    // response, lowered to the context the prompt leaves.
+    assert!(bodies.iter().all(|body| {
+        serde_json::from_str::<Value>(body)
+            .ok()
+            .and_then(|body| body["max_tokens"].as_u64())
+            .is_some_and(|tokens| (1_024..=32_000).contains(&tokens))
+    }));
 }
 
 /// Returns one streamed Responses API response completing with `items`.
@@ -1872,7 +1880,9 @@ async fn claude_turn_streams_messages_and_replays_signed_thinking_with_tool_resu
     for body in &bodies {
         assert_eq!(body["model"], CLAUDE_MODEL);
         assert_eq!(body["stream"], true);
-        assert_eq!(body["max_tokens"], 128_000);
+        // 30% of Claude's 128,000-token output limit, well inside its
+        // context.
+        assert_eq!(body["max_tokens"], 38_400);
         assert_eq!(body["output_config"]["effort"], "low");
         // Claude states the schema in its prompt instead of constraining
         // decoding, which loops inside long JSON strings.

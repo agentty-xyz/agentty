@@ -36,7 +36,8 @@ async fn rejects_structured_response_stopped_for_length() {
     // Assert
     assert!(matches!(
         error.root_cause(),
-        model::ModelError::IncompleteResponse { reason } if reason == "length"
+        model::ModelError::IncompleteResponse { reason, tail: Some(tail) }
+            if reason == "length" && tail == r#"{"name":"Ada"}"#
     ));
     assert_eq!(
         error
@@ -72,7 +73,7 @@ async fn bounds_incomplete_response_reason() {
     // Assert
     assert!(matches!(
         error.root_cause(),
-        model::ModelError::IncompleteResponse { reason }
+        model::ModelError::IncompleteResponse { reason, tail: None }
             if *reason == schema_contract::bounded_diagnostic(finish_reason)
     ));
 }

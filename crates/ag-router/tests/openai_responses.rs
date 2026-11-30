@@ -665,17 +665,90 @@ async fn classifies_other_stream_failures_as_provider_errors()
 }
 
 #[tokio::test]
+async fn keeps_the_tail_of_the_last_item_a_response_cut_short_generated()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let cut_short = json!({
+        "type": "response.incomplete",
+        "response": {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
+    });
+    let thinking = [
+        item_done(json!({
+            "type": "reasoning",
+            "summary": [{"type": "summary_text", "text": "Plan."}],
+            "content": [{"type": "reasoning_text", "text": "think think"}]
+        })),
+        cut_short.clone(),
+    ];
+    let summarized = [
+        item_done(json!({
+            "type": "reasoning",
+            "summary": [{"type": "summary_text", "text": "Summary only."}]
+        })),
+        cut_short.clone(),
+    ];
+    let call = [
+        item_done(json!({
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "write",
+            "arguments": "{\"content\":\"aaa"
+        })),
+        cut_short,
+    ];
+
+    // Act
+    let mut tails = Vec::new();
+    for events in [&thinking[..], &summarized, &call] {
+        match streamed_failure(events, user_request("openai/gpt-6.1-sol")?)
+            .await?
+            .root_cause()
+        {
+            ModelError::IncompleteResponse { tail, .. } => tails.push(tail.clone()),
+            error => return Err(format!("unexpected failure: {error:?}").into()),
+        }
+    }
+
+    // Assert
+    assert_eq!(
+        tails,
+        [
+            Some("think think".to_string()),
+            Some("Summary only.".to_string()),
+            Some("{\"content\":\"aaa".to_string()),
+        ]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn std::error::Error>>
 {
     // Arrange
-    let incomplete = [json!({
-        "type": "response.incomplete",
-        "response": {
-            "status": "incomplete",
-            "incomplete_details": {"reason": "max_output_tokens"},
-            "usage": {"input_tokens": 5, "output_tokens": 128_000}
-        }
-    })];
+    let incomplete = [
+        item_done(json!({
+            "type": "reasoning",
+            "summary": [{"type": "summary_text", "text": "Plan."}]
+        })),
+        item_done(json!({
+            "type": "message",
+            "role": "assistant",
+            "content": [
+                {"type": "output_text", "text": "again "},
+                {"type": "output_text", "text": "and again"}
+            ]
+        })),
+        item_done(json!({"type": "web_search_call"})),
+        json!({
+            "type": "response.incomplete",
+            "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "usage": {"input_tokens": 5, "output_tokens": 128_000}
+            }
+        }),
+    ];
     let unknown_status = [json!({"type": "response.completed", "response": {"status": "queued"}})];
     let refused = [
         item_done(json!({
@@ -697,7 +770,8 @@ async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn 
     // Assert
     assert!(matches!(
         incomplete.root_cause(),
-        ModelError::IncompleteResponse { reason } if reason == "max_output_tokens"
+        ModelError::IncompleteResponse { reason, tail: Some(tail) }
+            if reason == "max_output_tokens" && tail == "again and again"
     ));
     assert_eq!(
         incomplete
@@ -708,11 +782,11 @@ async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn 
     );
     assert!(matches!(
         unknown_status.root_cause(),
-        ModelError::IncompleteResponse { reason } if reason == "queued"
+        ModelError::IncompleteResponse { reason, tail: None } if reason == "queued"
     ));
     assert!(matches!(
         refused.root_cause(),
-        ModelError::IncompleteResponse { reason }
+        ModelError::IncompleteResponse { reason, tail: None }
             if reason == "refusal: I can't help with that."
     ));
     assert!(matches!(empty.root_cause(), ModelError::InvalidResponse));

@@ -9,7 +9,6 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::error::Error;
-#[cfg(feature = "providers-anthropic")]
 use std::num::NonZeroU32;
 use std::ops::Deref;
 #[cfg(any(
@@ -55,6 +54,8 @@ pub use crate::model_profile::ModelProfile;
 pub use crate::model_registry::{
     ModelCapabilities, ModelRegistration, ModelRegistry, ModelRegistryError,
 };
+#[cfg(feature = "providers-anthropic")]
+use crate::output_bound;
 #[cfg(feature = "providers-anthropic")]
 use crate::provider::AnthropicConfig;
 #[cfg(any(
@@ -188,6 +189,19 @@ pub trait Model: Send + Sync {
         None
     }
 
+    /// Returns whether the implementation sends a
+    /// [`ModelRequest::sized_output_tokens`] of `bound` tokens to its
+    /// provider as the output limit of a request whose generation sets
+    /// none. A run's budget then reserves that bound instead of the
+    /// cataloged maximum output. The default, `false`, keeps reserving the
+    /// whole output limit; [`ModelClient`] applies every bound its provider
+    /// accepts.
+    fn applies_output_bound(&self, bound: NonZeroU32) -> bool {
+        let _ = bound;
+
+        false
+    }
+
     /// Checks adapter-specific generation requirements, such as an
     /// output-token bound the provider rejects, without execution.
     /// Implementations accepting every bound may use the default.
@@ -242,11 +256,12 @@ impl ModelClient {
     /// their whole history, with signed thinking replayed unchanged, and
     /// output is constrained by a native JSON Schema format.
     ///
-    /// The API requires an output-token bound on every request. A request
-    /// that sets none sends the documented output limit of a cataloged
-    /// model, 128,000 tokens, and 16,000 for a model this catalog does not
-    /// list, whose limit is unknown; see
-    /// [`ProviderSpec::with_fallback_max_tokens`].
+    /// The API requires an output-token bound on every request. Harness
+    /// turns size one for each request; a request sent with neither that
+    /// nor a generation bound sends, for a cataloged model, its output
+    /// limit capped as a sized bound caps it (38,400 of its 128,000 tokens),
+    /// and 16,000 for a model this catalog does not list, whose limit is
+    /// unknown; see [`ProviderSpec::with_fallback_max_tokens`].
     ///
     /// # Errors
     ///
@@ -256,8 +271,7 @@ impl ModelClient {
     pub fn anthropic(config: AnthropicConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::anthropic_profile(&config.model);
         let fallback_max_tokens = provider::anthropic_max_output_tokens(&config.model)
-            .and_then(|limit| u32::try_from(limit).ok())
-            .and_then(NonZeroU32::new);
+            .map(|limit| output_bound::request_output_bound(Some(limit), None, 0, None));
         let model = config.model.clone();
         let spec = ProviderSpec::anthropic(config);
         let spec = match fallback_max_tokens {
@@ -550,7 +564,10 @@ impl ModelClient {
             ),
             None => ag_router::ModelRequest::text_chat(&self.router_model, messages, tools),
         };
-        routed.options.max_output_tokens = request.generation().max_output_tokens;
+        routed.options.max_output_tokens = request
+            .generation()
+            .max_output_tokens
+            .or_else(|| self.accepted_bound(request.sized_output_tokens()));
         routed.options.reasoning_effort = request
             .model_reasoning_effort()
             .map(ReasoningEffort::to_router);
@@ -566,6 +583,21 @@ impl ModelClient {
             .structured_output()
             .map(StructuredOutputMode::to_router);
         Ok(routed)
+    }
+
+    /// Returns `bound` when the provider accepts an output-token bound of
+    /// that size; the `ChatGPT`-plan backend, for one, accepts none.
+    fn accepted_bound(&self, bound: Option<NonZeroU32>) -> Option<NonZeroU32> {
+        bound.filter(|&bound| {
+            let options = ag_router::GenerationOptions {
+                max_output_tokens: Some(bound),
+                ..ag_router::GenerationOptions::default()
+            };
+
+            self.router
+                .validate_generation(&self.router_model, &options)
+                .is_ok()
+        })
     }
 
     fn to_router_message(message: &ModelMessage) -> Result<RoutedMessage, ModelError> {
@@ -715,8 +747,8 @@ impl ModelClient {
                 Self::from_router_error(*source).with_metadata(*metadata)
             }
             ag_router::ModelError::InvalidResponse => ModelError::InvalidResponse,
-            ag_router::ModelError::IncompleteResponse { reason } => {
-                ModelError::IncompleteResponse { reason }
+            ag_router::ModelError::IncompleteResponse { reason, tail } => {
+                ModelError::IncompleteResponse { reason, tail }
             }
             ag_router::ModelError::ResponseBodyTooLarge => ModelError::ResponseBodyTooLarge,
             ag_router::ModelError::RepetitiveOutput => ModelError::RepetitiveOutput,
@@ -819,6 +851,10 @@ impl Model for ModelClient {
             .ok()
             .flatten()
             .map(StructuredOutputMode::from_router)
+    }
+
+    fn applies_output_bound(&self, bound: NonZeroU32) -> bool {
+        self.accepted_bound(Some(bound)).is_some()
     }
 
     fn validate_generation(&self, generation: &GenerationParams) -> Result<(), ModelError> {
@@ -1073,6 +1109,9 @@ pub struct ModelRequest {
     output: OutputMode,
     prefix_schema: Option<OutputSchema>,
     prompt: String,
+    /// Output-token bound the harness sized for this request, sent when the
+    /// generation parameters set none.
+    sized_output_tokens: Option<NonZeroU32>,
     structured_output: Option<StructuredOutputMode>,
     tools: Vec<tool::ToolDefinition>,
 }
@@ -1110,6 +1149,7 @@ impl ModelRequest {
             output,
             prefix_schema: None,
             prompt,
+            sized_output_tokens: None,
             structured_output: None,
             tools: Vec::new(),
         }
@@ -1155,6 +1195,17 @@ impl ModelRequest {
     /// Returns the provider generation parameters of this completion.
     pub fn generation(&self) -> GenerationParams {
         self.generation
+    }
+
+    /// Returns the output-token bound the harness sized for this request,
+    /// or `None` for a request it did not send: the smallest of the
+    /// answering model's cataloged output limit, the context its prompt
+    /// leaves, and 32,000 tokens or 30% of that output limit, whichever is
+    /// larger. Adapters send it when [`Self::generation`] sets no bound and
+    /// report doing so through [`Model::applies_output_bound`];
+    /// [`ModelClient`] does for every provider that accepts one.
+    pub fn sized_output_tokens(&self) -> Option<NonZeroU32> {
+        self.sized_output_tokens
     }
 
     /// Returns the schema of the conversation this request continues when it
@@ -1240,6 +1291,14 @@ impl ModelRequest {
         self
     }
 
+    /// Bounds this request's output at `tokens` when its generation
+    /// parameters set no bound; see [`Self::sized_output_tokens`].
+    pub(crate) fn with_sized_output_tokens(mut self, tokens: NonZeroU32) -> Self {
+        self.sized_output_tokens = Some(tokens);
+
+        self
+    }
+
     /// Replaces the requested reasoning depth, clearing it with `None`.
     pub(crate) fn with_optional_reasoning_effort(
         mut self,
@@ -1309,6 +1368,7 @@ impl ModelRequest {
             output: self.output.clone(),
             prefix_schema: self.prefix_schema.clone(),
             prompt: self.prompt.clone(),
+            sized_output_tokens: self.sized_output_tokens,
             structured_output: self.structured_output,
             tools: self.tools.clone(),
         }

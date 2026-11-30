@@ -222,6 +222,38 @@ fn fails_invalid_events_and_call_input() {
 }
 
 #[test]
+fn keeps_call_input_the_output_bound_cut_short_as_streamed() {
+    // Arrange
+    let call = json!({"type": "tool_use", "id": "toolu_1", "name": "write", "input": {}});
+    let events = [
+        start(0, &call),
+        delta(
+            0,
+            &json!({"type": "input_json_delta", "partial_json": "{\"content\":\"aaa"}),
+        ),
+        event(&json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}})),
+        event(&json!({"type": "message_stop"})),
+    ];
+
+    // Act
+    let message = read(&events)
+        .expect("the events should read")
+        .finish()
+        .expect("the truncated message should read");
+
+    // Assert
+    assert_eq!(
+        message.content,
+        Some(vec![json!({
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "write",
+            "input": "{\"content\":\"aaa"
+        })])
+    );
+}
+
+#[test]
 fn bounds_the_accumulated_content() {
     // Arrange
     // Each stream starts with the limit already reached, so one more byte
