@@ -2413,8 +2413,9 @@ async fn seed_orchestrated_graph(
         .await?;
     database.graph_proposals().approve("writers", 1).await?;
     // The app runs on the pinned clock, so the session orchestrates from
-    // its time, as an approval in the app would.
-    sqlx::query("UPDATE session_orchestration SET enabled_at = ?")
+    // its time, as an approval in the app would. Automatic turns stay off
+    // unless a scenario is about them.
+    sqlx::query("UPDATE session_orchestration SET enabled_at = ?, is_automatic_turn_enabled = 0")
         .bind(common::PINNED_CLOCK_UNIX_SECONDS)
         .execute(database.pool())
         .await?;

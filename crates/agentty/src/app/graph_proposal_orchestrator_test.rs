@@ -1192,3 +1192,75 @@ async fn an_automatic_turns_brief_lists_the_events_it_holds_and_offers_only_its_
     assert_eq!(user.brief.events, []);
     assert_eq!(user.scope.automatic_batch, None);
 }
+
+/// Starts the automatic turns `sess` may start.
+async fn start_automatic(app: &mut App) {
+    app.start_automatic_turns(&std::collections::HashSet::from([SessionId::from("sess")]))
+        .await;
+}
+
+/// The automatic turns `sess` ran in a row, and whether it was told they
+/// stopped.
+async fn automatic_count(app: &App) -> (u64, bool) {
+    let orchestration = app
+        .services
+        .db()
+        .session_orchestration()
+        .load_session_orchestration("sess")
+        .await
+        .expect("orchestration")
+        .expect("orchestrated");
+
+    (
+        orchestration.automatic_turn_count,
+        orchestration.is_automatic_turn_stop_announced,
+    )
+}
+
+#[tokio::test]
+async fn an_automatic_turn_waits_for_quiescence_holds_its_events_and_a_failed_one_hands_them_on() {
+    // Arrange: `research` completed, so two settlements are unclaimed, and
+    // a proposal of the user's waits for their approval.
+    let (mut app, _directory, _pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    app.services
+        .db()
+        .graph_proposals()
+        .create(&graph_proposal_state("pending", "sess"))
+        .await
+        .expect("a proposal of the user's");
+
+    // Act
+    start_automatic(&mut app).await;
+    let while_proposed = transcript(&app);
+    app.services
+        .db()
+        .graph_proposals()
+        .cancel("pending", 1)
+        .await
+        .expect("dismiss the proposal");
+    start_automatic(&mut app).await;
+    let held = unclaimed(&app).await;
+    // No session channel answers, so the turn fails.
+    wait_for_transcript(
+        &app,
+        "[Automatic Turn] The automatic turn ended before it finished",
+    )
+    .await;
+    let released = unclaimed(&app).await;
+    start_automatic(&mut app).await;
+
+    // Assert
+    assert!(!while_proposed.contains("[Automatic Turn]"));
+    assert_eq!(held, []);
+    assert_eq!(released.len(), 2);
+    // The released events never start another automatic turn.
+    assert_eq!(
+        transcript(&app)
+            .matches("[Automatic Turn] The automatic turn ended")
+            .count(),
+        1
+    );
+    // A failed turn stays counted, so failing turns stop at the cap.
+    assert_eq!(automatic_count(&app).await, (1, false));
+}

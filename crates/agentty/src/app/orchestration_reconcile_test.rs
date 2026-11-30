@@ -23,6 +23,7 @@ fn reconciles_report_the_session_updated_once_the_last_of_a_wave_ends_after_one_
     let first = reconciles.begin(&session, sender.clone(), versions.clone());
     let second = reconciles.begin(&session, sender, versions);
     first.recorded();
+    let during = reconciles.is_reconciling("sess");
     drop(first);
     let after_first = events.try_recv().is_err();
     drop(second);
@@ -31,10 +32,12 @@ fn reconciles_report_the_session_updated_once_the_last_of_a_wave_ends_after_one_
 
     // Assert
     assert!(silent);
+    assert!(during);
     assert!(after_first);
     assert!(matches!(
         after_last,
         Ok(AppEvent::SessionUpdated { session_id, .. }) if session_id == session
     ));
     assert!(after_all);
+    assert!(!reconciles.is_reconciling("sess"));
 }

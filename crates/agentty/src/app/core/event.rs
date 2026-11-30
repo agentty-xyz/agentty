@@ -1502,6 +1502,9 @@ impl App {
         );
         self.start_or_defer_auto_reviews(&auto_review_session_ids)
             .await;
+        // After automatic reviews, which go first; an automatic turn starts
+        // only in a session left quiescent.
+        Box::pin(self.start_automatic_turns(&event_batch.session_ids)).await;
         app::review::hydrate_review_transients(&self.review_cache, self.sessions.state_mut());
 
         self.handle_merge_queue_progress(&event_batch.session_ids, &previous_session_states)

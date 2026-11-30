@@ -626,8 +626,47 @@ escaped. The next user chat turn's brief lists up to 16 unclaimed events, oldest
 each excerpt an equal share of 4 KiB, halved for the brief's size but never below a
 short start; the turn claims exactly the events it lists when it persists, in
 `claimed_batch_id`, and a turn that fails first leaves them for the next one. A row of a
-kind this version does not know is skipped and stays unclaimed. Nothing starts a turn on
-an event yet.
+kind this version does not know is skipped and stays unclaimed. A user turn also shows
+and claims the events of an automatic turn that ended before it finished.
+
+The app starts an automatic orchestrator turn in a session that has unclaimed events
+once the whole session is quiescent. It looks again whenever the session changes, when
+the session's last settlement reconcile in flight ends having recorded events, and at
+startup, so a missed trigger strands nothing. Quiescent means all of these hold:
+
+- the session is in review or watching;
+- its worker neither runs nor holds work, and no message is queued;
+- no reconcile is in flight;
+- no proposal of the user's generates or waits for approval;
+- no cancel waits for a confirmation;
+- no node is queued, running, or settling, asks a question, or has an output waiting for
+  acceptance;
+- no pending node waits for a resource the host frees itself (the workspace, worker or
+  writer capacity, a parent's worktree, a worktree conflict, or disk space) or for a
+  resume.
+
+A failed node or graph counts as quiescent, and so does a node blocked by what the brief
+reports and only a directive or the user lifts: a spent budget, the worktree limit, an
+unmet dependency, or a withdrawal. One store transaction then queues the turn under a
+new batch, counts it, allots its 3 calls from the pool, and claims up to 16 of the
+oldest unclaimed events for it through `claimed_batch_id`, as many as a brief lists,
+recorded in `session_orchestration_automatic_turn`. The turn's brief lists exactly those
+events and offers only `start_graph`, `expand_graph`, `resume_graph`, and
+`extend_budget`. Its prompt is host text that names nothing a model or node wrote. It
+runs read-only and offline, with no web, MCP, or command network access, its branch
+effects withheld, and a budget of 3 provider attempts, and a message the user sends
+meanwhile waits behind it instead of being steered into it.
+
+The turn's directives carry its batch, and when it finishes it gives back the held
+events its record does not list. A turn that sent none no longer counts; its calls stay
+allotted, since the pool never takes calls back. A turn that fails, is stopped, or is
+skipped, and one a restart left queued, is released: a notice says so, its events never
+start another automatic turn, and the next user turn's brief shows them. A failed turn
+stays counted, so failing turns stop at the cap; a stopped, skipped, or restarted one
+gives its count back. A turn is never queued for a session in `Question`, and one that
+finds its session there, or cannot build its brief, is released before it runs. Three
+counted turns in a row, or a pool with fewer than 3 calls left, stop automatic turns.
+Automatic turns can be switched off per session in `is_automatic_turn_enabled`.
 
 ## Focused Review Graph
 

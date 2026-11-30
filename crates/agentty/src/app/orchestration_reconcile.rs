@@ -47,6 +47,14 @@ impl OrchestrationReconciles {
             session_update_versions,
         }
     }
+
+    /// Whether a reconcile of `session_id` is in flight.
+    pub(crate) fn is_reconciling(&self, session_id: &str) -> bool {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(session_id)
+    }
 }
 
 /// One reconcile in flight, counted until it drops, even when its task is

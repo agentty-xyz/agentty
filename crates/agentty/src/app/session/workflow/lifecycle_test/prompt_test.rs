@@ -454,6 +454,7 @@ fn title_context_keeps_near_limit_ascii_when_one_quote_requires_escaping() {
 /// reply admission builds its command.
 fn runs_as_user_chat_turn(options: super::super::ReplyOptions) -> (bool, bool) {
     let command = SessionManager::build_session_command(super::super::BuildSessionCommandInput {
+        orchestrator: None,
         author: options.author,
         generated_turn: options.generated_turn,
         is_first_message: false,

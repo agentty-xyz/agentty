@@ -22,6 +22,8 @@ use super::{
     unix_timestamp_from_system_time,
 };
 use crate::analytics::SessionType;
+use crate::app::automatic_turn::automatic_turn_labels;
+use crate::app::orchestrator_brief::OrchestratorScope;
 use crate::app::session::{SessionCreationSettings, SessionError};
 use crate::app::{AppEvent, AppServices, ProjectManager, SessionManager, setting, spawn};
 use crate::domain::agent::{AgentKind, AgentSelection, ReasoningLevel, ResponseStyle, SpeedMode};
@@ -83,6 +85,7 @@ const USER_PROMPT_CONTINUATION_PREFIX: &str = "   ";
 struct BuildSessionCommandInput {
     author: PromptAuthor,
     generated_turn: Option<GeneratedTurnLabels>,
+    orchestrator: Option<Box<OrchestratorScope>>,
     is_first_message: bool,
     operation_id: Option<String>,
     prompt: TurnPrompt,
@@ -168,6 +171,9 @@ struct ReplyOptions {
     defer_prompt_until_enqueued: bool,
     eligibility: ReplyEligibility,
     generated_turn: Option<GeneratedTurnLabels>,
+    /// The scope an automatic orchestrator turn carries from when it is
+    /// queued; `None` for every other turn.
+    orchestrator: Option<Box<OrchestratorScope>>,
     /// Who wrote the prompt.
     author: PromptAuthor,
     joins_worker_queue: bool,
@@ -185,6 +191,7 @@ impl ReplyOptions {
         Self {
             defer_prompt_until_enqueued: false,
             eligibility: ReplyEligibility::Standard,
+            orchestrator: None,
             generated_turn: None,
             author: PromptAuthor::Host,
             operation_id: None,
@@ -224,6 +231,7 @@ impl ReplyOptions {
         Self {
             defer_prompt_until_enqueued: true,
             eligibility: ReplyEligibility::QuestionAnswer,
+            orchestrator: None,
             generated_turn: None,
             // The user wrote the answers, from the terminal or a device.
             author: PromptAuthor::UserAnswers,
@@ -242,6 +250,7 @@ impl ReplyOptions {
         Self {
             defer_prompt_until_enqueued: true,
             eligibility: ReplyEligibility::Standard,
+            orchestrator: None,
             generated_turn: None,
             author: if persist_prompt {
                 PromptAuthor::User
@@ -266,6 +275,7 @@ impl ReplyOptions {
         Self {
             defer_prompt_until_enqueued: true,
             eligibility: ReplyEligibility::Standard,
+            orchestrator: None,
             generated_turn: Some(labels),
             author: PromptAuthor::Host,
             operation_id: None,
@@ -273,6 +283,19 @@ impl ReplyOptions {
             joins_worker_queue,
             review_comment_thread_ids: Vec::new(),
             task: None,
+        }
+    }
+
+    /// Builds hidden generated-prompt behavior for the automatic
+    /// orchestrator turn of the batch `automatic_batch`, joining the worker
+    /// queue behind pending work.
+    fn automatic(automatic_batch: String, joins_worker_queue: bool) -> Self {
+        Self {
+            orchestrator: Some(Box::new(OrchestratorScope {
+                automatic_batch: Some(automatic_batch),
+                ..OrchestratorScope::default()
+            })),
+            ..Self::generated(automatic_turn_labels(), joins_worker_queue)
         }
     }
 
@@ -1597,6 +1620,33 @@ impl SessionManager {
         .await
     }
 
+    /// Queues the automatic orchestrator turn of the batch `automatic_batch`
+    /// of `session_id` with the host's `prompt`, hidden like every
+    /// generated prompt, behind any pending worker work. Returns whether
+    /// it was queued.
+    pub(crate) async fn reply_with_automatic_turn(
+        &mut self,
+        services: &AppServices,
+        session_id: &str,
+        prompt: TurnPrompt,
+        automatic_batch: String,
+    ) -> bool {
+        let Ok(session) = self.session_or_err(session_id) else {
+            return false;
+        };
+        let joins_worker_queue = session.has_pending_worker_work();
+        let session_agent = session.agent;
+
+        self.reply_impl(
+            services,
+            session_id,
+            prompt,
+            session_agent,
+            ReplyOptions::automatic(automatic_batch, joins_worker_queue),
+        )
+        .await
+    }
+
     /// Queues a validated structured question answer directly on the
     /// per-session worker.
     ///
@@ -2359,6 +2409,7 @@ impl SessionManager {
             defer_prompt_until_enqueued,
             eligibility,
             generated_turn,
+            orchestrator,
             operation_id,
             prompt_recording,
             joins_worker_queue,
@@ -2401,14 +2452,8 @@ impl SessionManager {
         .await;
 
         if persist_prompt && !defer_prompt_until_enqueued {
-            self.append_reply_prompt_line(
-                services,
-                &transcript,
-                &services.event_sender(),
-                &persisted_session_id,
-                &prompt,
-            )
-            .await;
+            self.append_reply_prompt_line(services, &transcript, &persisted_session_id, &prompt)
+                .await;
         }
         let published_upstream_ref = self.published_upstream_ref(&persisted_session_id);
         let idempotent = operation_id.is_some();
@@ -2416,6 +2461,7 @@ impl SessionManager {
         let command = Self::build_session_command(BuildSessionCommandInput {
             author,
             generated_turn,
+            orchestrator,
             is_first_message,
             operation_id,
             prompt: prompt.clone(),
@@ -2446,14 +2492,8 @@ impl SessionManager {
             && persist_prompt
             && !preparation_owned
         {
-            self.append_reply_prompt_line(
-                services,
-                &transcript,
-                &services.event_sender(),
-                &persisted_session_id,
-                &prompt,
-            )
-            .await;
+            self.append_reply_prompt_line(services, &transcript, &persisted_session_id, &prompt)
+                .await;
         }
 
         if enqueued != ReplyEnqueueOutcome::Failed && should_replay_history {
@@ -2672,7 +2712,6 @@ impl SessionManager {
         &mut self,
         services: &AppServices,
         transcript: &Arc<Mutex<SessionTranscript>>,
-        app_event_tx: &mpsc::UnboundedSender<AppEvent>,
         session_id: &str,
         prompt: &TurnPrompt,
     ) {
@@ -2680,7 +2719,7 @@ impl SessionManager {
         SessionTaskService::append_session_transcript_message(
             transcript,
             services.db(),
-            app_event_tx,
+            &services.event_sender(),
             &services.session_update_versions(),
             session_id,
             SessionTranscriptMessageAppend {
@@ -2780,6 +2819,7 @@ impl SessionManager {
         let BuildSessionCommandInput {
             author,
             generated_turn,
+            orchestrator,
             is_first_message,
             operation_id,
             prompt,
@@ -2804,7 +2844,7 @@ impl SessionManager {
                 forwards_prompt: author.is_verbatim(),
                 generated_turn,
                 is_user_message: author.is_user(),
-                orchestrator: None,
+                orchestrator,
                 published_upstream_ref,
                 review_comment_thread_ids,
                 session_agent,
