@@ -92,11 +92,18 @@ impl SummaryModel {
         }
     }
 
-    /// Returns `request` at this model's reasoning depth, replacing the
-    /// depth the request asked of the session's model.
+    /// Returns `request` at this model's reasoning depth and in its own
+    /// structured-output mode, replacing the depth the request asked of the
+    /// session's model and any fallback mode the turn switched to, which
+    /// this model may not accept.
     pub(crate) fn request(&self, request: &ModelRequest) -> ModelRequest {
         request
             .clone()
             .with_optional_reasoning_effort(self.reasoning_effort)
+            .with_model_structured_output()
     }
 }
+
+#[cfg(test)]
+#[path = "summary_model_test.rs"]
+mod tests;

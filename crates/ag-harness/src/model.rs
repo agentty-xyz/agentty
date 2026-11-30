@@ -1232,6 +1232,14 @@ impl ModelRequest {
         self.structured_output = Some(mode);
     }
 
+    /// Asks for structured output in the answering model's own mode,
+    /// dropping any fallback the turn switched this request to.
+    pub(crate) fn with_model_structured_output(mut self) -> Self {
+        self.structured_output = None;
+
+        self
+    }
+
     /// Replaces the requested reasoning depth, clearing it with `None`.
     pub(crate) fn with_optional_reasoning_effort(
         mut self,
