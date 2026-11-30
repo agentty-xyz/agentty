@@ -91,7 +91,8 @@ documentation maintainable as it grows.
 
 A page that sets `api_reference = true` under `[extra]` in its front matter can hold
 tables generated from a committed JSON Schema in a `crates/<crate>/schema/` directory,
-such as `crates/ag-remote/schema/remote_protocol.json`. To add one:
+such as `crates/ag-remote/schema/remote_protocol.json`, or from the Rust sources of a
+crate, named by a file under its `src/`. To add one:
 
 1. Set `api_reference = true` under `[extra]`, in the `+++` front matter the page starts
    with.
@@ -113,6 +114,32 @@ requests: the method, its required and optional fields. A row's description is t
 paragraph of the schema's `description`, and a column that is empty in every row is left
 out. A shape a cell cannot show, such as `allOf`, `not`, a union with an inline object,
 or a reference that does not resolve, fails instead of rendering a guess.
+
+`methods`, as in `methods crates/ag-session/src/service.rs#SessionService`, lists the
+public methods of a type or trait its crate defines exactly once. It reads the crate's
+module tree as the compiler does: the files `mod` declarations reach from `src/lib.rs`,
+`src/main.rs`, and `src/bin/`, inline modules included, leaving out what only tests
+compile, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`. The file a block names
+must be in that tree and hold the type or one of its `impl` blocks. The table lists
+every public method of every module-level inherent `impl` block of the type, or every
+method of the trait, default methods included, and guarantees, for each method:
+
+- its name and generics, and each parameter with its type;
+- the success type of a `Result`;
+- the `# Errors` section of a fallible method, which must exist and not be empty, and
+  the first paragraph of the doc comment, with the items of a list separated by `;`.
+
+It fails instead of guessing on a second type of the same name, including one a macro
+call writes with `struct`, `enum`, `union`, `trait`, or `type` before the name; on an
+`impl` block of the type inside a function or a constant; on a macro call inside a
+matching `impl` block; and on two methods of one name, as specialised or `cfg`-gated
+blocks write them.
+
+It does not see an `impl` block a macro writes, a type a macro writes under another
+name, an `impl` through a type alias, `impl dyn Trait`, or a `#[path]` module outside
+the crate's `src/`. It does not guarantee that the doc text is true: a body that returns
+a new error, a later paragraph, `# Panics`, or a field's doc comment can change without
+the table changing.
 
 When the `check-api-docs` hook fails, a table no longer renders the same as its source:
 run the same command and commit what it writes. Never edit between the markers: a hand

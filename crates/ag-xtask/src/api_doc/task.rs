@@ -1,7 +1,8 @@
 //! Generation and `--check` orchestration for the generated blocks of the
 //! API reference pages.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -11,7 +12,8 @@ use serde_json::Value;
 use tracing::info;
 
 use crate::api_doc::block::{self, Block};
-use crate::api_doc::render;
+use crate::api_doc::module_tree::{ModuleFile, module_files};
+use crate::api_doc::{render, source};
 
 /// Directory whose opted-in pages hold generated blocks, relative to the
 /// repository root.
@@ -43,8 +45,9 @@ pub(crate) fn run(options: &Options) -> Result<(), String> {
 
 /// Filesystem operations used by generation and checks.
 trait Host {
-    /// Returns the Markdown files below `directory`, recursively, sorted.
-    fn pages(&self, directory: &Path) -> io::Result<Vec<PathBuf>>;
+    /// Returns the files with `extension` below `directory`, recursively,
+    /// sorted.
+    fn files(&self, directory: &Path, extension: &str) -> io::Result<Vec<PathBuf>>;
     fn read(&self, path: &Path) -> io::Result<String>;
     fn write(&self, path: &Path, contents: &str) -> io::Result<()>;
 }
@@ -60,7 +63,7 @@ impl ApiDocs<'_> {
         let content = root.join(CONTENT);
         let pages = self
             .host
-            .pages(&content)
+            .files(&content, "md")
             .map_err(|error| format!("Failed to list {}: {error}", content.display()))?;
         let mut sources = BTreeMap::new();
         let mut errors = Vec::new();
@@ -140,43 +143,83 @@ impl ApiDocs<'_> {
         ))
     }
 
-    /// Renders the table of `block` from its source, reading each source
-    /// once.
+    /// Renders the table of `block` from its source, reading each schema,
+    /// and each crate's Rust sources, once.
     fn render(
         &self,
         root: &Path,
         block: &Block,
-        sources: &mut BTreeMap<String, Value>,
+        sources: &mut BTreeMap<String, Source>,
     ) -> Result<String, String> {
         let relative = Path::new(&block.source);
         let components: Vec<Component<'_>> = relative.components().collect();
-        let committed = matches!(
-            components.as_slice(),
-            [Component::Normal(crates), Component::Normal(_), Component::Normal(schema), Component::Normal(_)]
-                if *crates == "crates" && *schema == "schema"
-        ) && relative
-            .extension()
-            .is_some_and(|extension| extension == "json");
-        if !committed {
-            return Err(format!(
-                "source {} is not a committed schema: name a `.json` file in a \
-                 `crates/<crate>/schema/` directory",
-                block.source
-            ));
-        }
-        if !sources.contains_key(&block.source) {
-            let text = self.read(&root.join(relative))?;
-            let schema = serde_json::from_str(&text)
-                .map_err(|error| format!("{} is not JSON: {error}", block.source))?;
-            sources.insert(block.source.clone(), schema);
+        let extension = relative.extension().and_then(OsStr::to_str);
+        let key = match (components.as_slice(), extension) {
+            ([crates, _, schema, _], Some("json"))
+                if *crates == Component::Normal("crates".as_ref())
+                    && *schema == Component::Normal("schema".as_ref()) =>
+            {
+                block.source.clone()
+            }
+            ([crates, name, sources, rest @ ..], Some("rs"))
+                if *crates == Component::Normal("crates".as_ref())
+                    && *sources == Component::Normal("src".as_ref())
+                    && !rest.is_empty()
+                    && rest
+                        .iter()
+                        .all(|component| matches!(component, Component::Normal(_))) =>
+            {
+                format!("crates/{}/src", name.as_os_str().to_string_lossy())
+            }
+            _ => {
+                return Err(format!(
+                    "source {} is neither a `.json` file in a `crates/<crate>/schema/` directory \
+                     nor a `.rs` file under a `crates/<crate>/src/` directory",
+                    block.source
+                ));
+            }
+        };
+        if !sources.contains_key(&key) {
+            let source = if extension == Some("json") {
+                let text = self.read(&root.join(relative))?;
+                Source::Schema(
+                    serde_json::from_str(&text)
+                        .map_err(|error| format!("{} is not JSON: {error}", block.source))?,
+                )
+            } else {
+                Source::Rust(self.crate_files(root, &key)?)
+            };
+            sources.insert(key.clone(), source);
         }
 
-        render::render(
-            &block.renderer,
-            &sources[&block.source],
-            block.target.as_deref(),
-            &block.omit,
-        )
+        match &sources[&key] {
+            Source::Schema(schema) => render::render(
+                &block.renderer,
+                schema,
+                block.target.as_deref(),
+                &block.omit,
+            ),
+            Source::Rust(files) => source::render(block, files),
+        }
+    }
+
+    /// Reads the module tree of the crate whose sources are in `directory`,
+    /// relative to the repository root.
+    fn crate_files(&self, root: &Path, directory: &str) -> Result<Vec<ModuleFile>, String> {
+        let listed: BTreeSet<String> = self
+            .host
+            .files(&root.join(directory), "rs")
+            .map_err(|error| format!("Failed to list {directory}: {error}"))?
+            .iter()
+            .map(|path| {
+                path.strip_prefix(root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string()
+            })
+            .collect();
+
+        module_files(directory, &listed, &mut |name| self.read(&root.join(name)))
     }
 
     fn read(&self, path: &Path) -> Result<String, String> {
@@ -184,6 +227,14 @@ impl ApiDocs<'_> {
             .read(path)
             .map_err(|error| format!("Failed to read {}: {error}", path.display()))
     }
+}
+
+/// A source a table is rendered from.
+enum Source {
+    /// A committed JSON Schema.
+    Schema(Value),
+    /// The module tree of a crate.
+    Rust(Vec<ModuleFile>),
 }
 
 /// Returns whether the TOML front matter of `page` sets
@@ -227,22 +278,22 @@ fn rendered(text: &str) -> Vec<Event<'_>> {
 struct RealHost;
 
 impl Host for RealHost {
-    fn pages(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
-        let mut pages = Vec::new();
+    fn files(&self, directory: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
         let mut directories = vec![directory.to_path_buf()];
         while let Some(directory) = directories.pop() {
             for entry in std::fs::read_dir(directory)? {
                 let path = entry?.path();
                 if path.is_dir() {
                     directories.push(path);
-                } else if path.extension().is_some_and(|extension| extension == "md") {
-                    pages.push(path);
+                } else if path.extension().is_some_and(|found| found == extension) {
+                    files.push(path);
                 }
             }
         }
-        pages.sort();
+        files.sort();
 
-        Ok(pages)
+        Ok(files)
     }
 
     fn read(&self, path: &Path) -> io::Result<String> {

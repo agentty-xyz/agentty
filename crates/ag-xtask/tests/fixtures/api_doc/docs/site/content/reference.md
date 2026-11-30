@@ -79,6 +79,19 @@ Text outside the blocks is never touched.
 
 <!-- api-docs:end -->
 
+## Methods
+
+<!-- api-docs:begin methods crates/demo/src/service.rs#Service (generated: edit the source, not this table) -->
+
+| Method     | Parameters                      | Returns       | Errors                                              | Description                                                       |
+| ---------- | ------------------------------- | ------------- | --------------------------------------------------- | ----------------------------------------------------------------- |
+| `new`      |                                 | `Self`        |                                                     | Builds a service.                                                 |
+| `close`    | `id: u32`                       | `()`          |                                                     | Closes the session `id`.                                          |
+| `open`     | `request: request::OpenRequest` | `Option<u32>` | Rejects an unknown `session_id` or a \<closed> one. | Opens a session, see `crate::request::OpenRequest`. Waits for it. |
+| `supports` | `name: &str`                    | `bool`        |                                                     | Reports whether `name` is served.                                 |
+
+<!-- api-docs:end -->
+
 ```markdown
 <!-- api-docs:begin variants crates/demo/schema/missing.json (generated: edit the source, not this table) -->
 ```

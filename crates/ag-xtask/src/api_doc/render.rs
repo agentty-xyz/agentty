@@ -94,6 +94,22 @@ pub(super) fn render(
         ),
         _ => return Err(format!("unknown renderer `{renderer}`")),
     };
+
+    keyed_table(name, header, rows, omit)
+}
+
+/// Lays out `rows`, each keyed by the name `omit` uses, under `header`,
+/// leaving out the rows `omit` names.
+///
+/// # Errors
+/// Returns an error for an `omit` entry naming no row of `name`, or when
+/// no row is left.
+pub(super) fn keyed_table(
+    name: &str,
+    header: &[&str],
+    rows: Vec<(String, Vec<String>)>,
+    omit: &[String],
+) -> Result<String, String> {
     let unknown: Vec<&String> = omit
         .iter()
         .filter(|omitted| !rows.iter().any(|(key, _)| key == *omitted))
@@ -339,10 +355,15 @@ fn description(node: &Value) -> String {
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let paragraph = text.split("\n\n").next().unwrap_or_default();
 
+    cell(text.split("\n\n").next().unwrap_or_default())
+}
+
+/// Returns the Markdown `text` as one cell line: whitespace collapsed,
+/// rustdoc links unlinked, and what would break a cell escaped.
+pub(super) fn cell(text: &str) -> String {
     escape(&unlink(
-        &paragraph.split_whitespace().collect::<Vec<_>>().join(" "),
+        &text.split_whitespace().collect::<Vec<_>>().join(" "),
     ))
 }
 
@@ -374,7 +395,7 @@ fn code(text: &str) -> Result<String, String> {
 /// fenced by one backtick more than the longest run inside, with a space
 /// on each side when the content holds a backtick, or when it starts and
 /// ends with a space that a reader would otherwise lose.
-fn code_span(content: &str) -> String {
+pub(super) fn code_span(content: &str) -> String {
     let content = content.replace('|', "\\|");
     let longest = content
         .split(|character| character != '`')

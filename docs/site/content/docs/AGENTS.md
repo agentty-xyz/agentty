@@ -30,8 +30,9 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 - Runtime mode handlers, visible tab labels, and
   `crates/agentty/src/presentation/help_action.rs` define shortcut names and
   availability. Document both directions of tab navigation.
-- A table between `api-docs` markers is generated from its committed schema; change the
-  source and regenerate it as `contributing/managing-docs-with-zola.md` describes.
+- A table between `api-docs` markers is generated from its committed schema or its
+  crate's Rust source; change the source and regenerate it as
+  `contributing/managing-docs-with-zola.md` describes.
 
 ## Change Routing
 
