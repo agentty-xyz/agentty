@@ -57,7 +57,8 @@ fn orchestration() -> SessionOrchestration {
     SessionOrchestration {
         automatic_turn_count: 0,
         enabled_at: 1,
-        is_automatic_turn_cap_announced: false,
+        is_automatic_turn_stop_announced: false,
+        is_automatic_turn_enabled: true,
         is_enabled: true,
         provider_call_allotted_count: 48,
         provider_call_pool_limit: SessionOrchestration::DEFAULT_PROVIDER_CALL_POOL,

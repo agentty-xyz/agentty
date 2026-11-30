@@ -16,12 +16,16 @@ use crate::{DbError, TimestampSource};
 /// first graph proposal creates.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionOrchestration {
-    /// Automatic turns the session has run since the user last wrote.
+    /// Automatic turns counted in the current row, since the user last
+    /// wrote: the queued one and those that applied a directive.
     pub automatic_turn_count: u64,
     /// When orchestration switched on, in Unix seconds.
     pub enabled_at: i64,
-    /// Whether the session was told that its automatic turns ran out.
-    pub is_automatic_turn_cap_announced: bool,
+    /// Whether the session was told that its automatic turns stopped, at
+    /// their cap or for its pool, since the user last wrote.
+    pub is_automatic_turn_stop_announced: bool,
+    /// Whether the host may start automatic turns in the session.
+    pub is_automatic_turn_enabled: bool,
     /// Whether the session's chat turns orchestrate its graphs.
     pub is_enabled: bool,
     /// Provider calls the orchestrator has allotted from the pool.
@@ -31,8 +35,48 @@ pub struct SessionOrchestration {
 }
 
 impl SessionOrchestration {
+    /// Provider calls one automatic turn allots from the pool.
+    pub const AUTOMATIC_TURN_CALLS: u64 = 3;
+    /// Automatic turns that applied a directive a session runs in a row
+    /// before the user writes again.
+    pub const AUTOMATIC_TURN_CAP: u64 = 3;
+    /// Settlement events one automatic turn holds at most: as many as a
+    /// brief lists, so it shows every one it holds.
+    pub const AUTOMATIC_TURN_EVENTS: u32 = 16;
     /// Provider calls a session's pool starts with.
     pub const DEFAULT_PROVIDER_CALL_POOL: u64 = 200;
+}
+
+/// What claiming an automatic turn of a session found.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AutomaticTurnClaim {
+    /// The turn is queued as the `ordinal`th counted automatic turn in a
+    /// row and holds `events`, oldest first, which it shows. Once it
+    /// persists, the events its record lists count as shown and the others
+    /// are unclaimed again.
+    Claimed {
+        /// The events the turn holds.
+        events: Vec<OrchestrationEventRecord>,
+        /// The turn's place in the row, from 1.
+        ordinal: u64,
+    },
+    /// Nothing to act on: the session does not orchestrate, its automatic
+    /// turns are off, one is queued already, or no event is unclaimed.
+    Nothing,
+    /// The session ran its automatic turns in a row since the user last
+    /// wrote; `announce` is set only the first time this is found.
+    CapReached {
+        /// Whether to tell the user now.
+        announce: bool,
+    },
+    /// The pool has fewer calls left than an automatic turn allots;
+    /// `announce` is set only the first time this is found.
+    PoolExhausted {
+        /// Whether to tell the user now.
+        announce: bool,
+        /// Calls the pool has left.
+        left: u64,
+    },
 }
 
 /// Where one recorded orchestrator directive stands.
@@ -119,7 +163,9 @@ pub struct OrchestratorTurnRecord {
     /// The turn's directives, as the host read and checked them.
     pub directives: Vec<NewOrchestratorDirective>,
     /// Identities of the events the turn's brief showed, which the turn
-    /// claims so no later brief shows them again.
+    /// claims so no later brief shows them again. An automatic turn holds
+    /// its events from when it is queued; the ones it does not list here
+    /// are unclaimed again when it persists.
     pub events: Vec<i64>,
     /// Directives whose state the turn's brief reported, with that state.
     pub reported: Vec<ReportedOrchestratorDirective>,
@@ -187,7 +233,8 @@ pub struct NewOrchestrationEvent {
     pub notice: Option<String>,
 }
 
-/// One recorded settlement no orchestrator turn claimed yet.
+/// One recorded settlement as a brief shows it: one no turn claimed yet, or
+/// one an automatic turn holds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OrchestrationEventRecord {
     /// The text the brief shows.
@@ -384,6 +431,48 @@ pub trait SessionOrchestrationRepository: Send + Sync {
     /// for a confirmation, such as the ones a restart left behind, so none
     /// is applied or asked late. Returns how many it refused.
     async fn refuse_unsettled_orchestrator_directives(&self, detail: &str) -> Result<u64, DbError>;
+
+    /// Whether `session_id` has something an automatic turn could act on,
+    /// in one read: it orchestrates with automatic turns on, has none
+    /// queued, and has an event no turn claimed.
+    async fn awaits_automatic_turn(&self, session_id: &str) -> Result<bool, DbError>;
+
+    /// Queues an automatic turn of `session_id` as `batch_id`, in one
+    /// transaction: when the session orchestrates with automatic turns on,
+    /// has none queued, has unclaimed events, has run fewer than
+    /// [`SessionOrchestration::AUTOMATIC_TURN_CAP`] counted turns in a row,
+    /// and has [`SessionOrchestration::AUTOMATIC_TURN_CALLS`] calls left in
+    /// its pool, it counts the turn, allots its calls, clears the stop
+    /// announcement, and claims at most
+    /// [`SessionOrchestration::AUTOMATIC_TURN_EVENTS`] of the oldest
+    /// unclaimed events for it.
+    ///
+    /// The caller claims only while no user turn of the session is in
+    /// flight: that turn's brief may already list an event the claim
+    /// takes, which the user's turn then no longer claims, so the
+    /// automatic turn would show it again.
+    ///
+    /// # Errors
+    /// Fails when `batch_id` already names an automatic turn, or when the
+    /// store cannot be read or written.
+    async fn claim_automatic_turn(
+        &self,
+        session_id: &str,
+        batch_id: &str,
+    ) -> Result<AutomaticTurnClaim, DbError>;
+
+    /// Lists, oldest first, the events the queued automatic turn
+    /// `batch_id` of `session_id` holds; none once it finished or was
+    /// released.
+    async fn automatic_turn_events(
+        &self,
+        session_id: &str,
+        batch_id: &str,
+    ) -> Result<Vec<OrchestrationEventRecord>, DbError>;
+
+    /// Starts a new row of automatic turns for `session_id`, as a message
+    /// the user wrote to its chat does.
+    async fn reset_automatic_turns(&self, session_id: &str) -> Result<(), DbError>;
 }
 
 /// Records an orchestrator turn's directives and marks what its brief
@@ -416,6 +505,26 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         .execute(&mut *connection)
         .await?;
     }
+    // An automatic turn shows what it holds only as far as its record
+    // lists it: everything it holds is unclaimed first, so what the record
+    // does not list goes to a later brief.
+    sqlx::query!(
+        r"
+UPDATE session_orchestration_event
+SET claimed_batch_id = NULL, claimed_at = NULL
+WHERE session_id = ? AND claimed_batch_id = ? AND EXISTS (
+    SELECT 1
+    FROM session_orchestration_automatic_turn
+    WHERE batch_id = ? AND session_id = ? AND state = 'queued'
+)
+",
+        session_id,
+        record.batch_id,
+        record.batch_id,
+        session_id
+    )
+    .execute(&mut *connection)
+    .await?;
     // A turn claims only events no other turn claimed, so each reaches one
     // brief.
     for event_id in &record.events {
@@ -432,6 +541,29 @@ WHERE id = ? AND session_id = ? AND claimed_batch_id IS NULL
         )
         .execute(&mut *connection)
         .await?;
+    }
+    // An automatic turn finishes as it persists; one that sends nothing to
+    // apply applied nothing, so it no longer counts.
+    let finished = sqlx::query!(
+        r"
+UPDATE session_orchestration_automatic_turn
+SET state = 'finished', ended_at = ?
+WHERE batch_id = ? AND session_id = ? AND state = 'queued'
+",
+        now,
+        record.batch_id,
+        session_id
+    )
+    .execute(&mut *connection)
+    .await?
+    .rows_affected();
+    if finished == 1
+        && !record
+            .directives
+            .iter()
+            .any(|directive| directive.state == OrchestratorDirectiveState::Pending)
+    {
+        uncount_automatic_turn(connection, session_id, &record.batch_id).await?;
     }
     for reported in &record.reported {
         let position = i64::from(reported.key.position);
@@ -452,6 +584,45 @@ WHERE batch_id = ? AND position = ? AND session_id = ? AND state = ?
     }
 
     Ok(())
+}
+
+/// Stops counting the automatic turn `batch_id` of `session_id` toward its
+/// session's turns in a row, inside the caller's write transaction.
+/// Returns whether it counted.
+async fn uncount_automatic_turn(
+    connection: &mut SqliteConnection,
+    session_id: &str,
+    batch_id: &str,
+) -> Result<bool, DbError> {
+    // The row's count drops only while the turn still counts, so a second
+    // call takes nothing.
+    let uncounted = sqlx::query!(
+        r"
+UPDATE session_orchestration
+SET automatic_turn_count = MAX(automatic_turn_count - 1, 0)
+WHERE session_id = ? AND EXISTS (
+    SELECT 1
+    FROM session_orchestration_automatic_turn
+    WHERE batch_id = ? AND session_id = ? AND is_counted = 1
+)
+",
+        session_id,
+        batch_id,
+        session_id
+    )
+    .execute(&mut *connection)
+    .await?
+    .rows_affected();
+    sqlx::query!(
+        "UPDATE session_orchestration_automatic_turn SET is_counted = 0 WHERE batch_id = ? AND \
+         session_id = ?",
+        batch_id,
+        session_id
+    )
+    .execute(&mut *connection)
+    .await?;
+
+    Ok(uncounted == 1)
 }
 
 /// `SQLite` implementation of [`SessionOrchestrationRepository`].
@@ -595,6 +766,85 @@ WHERE session_id = ?
 
         Ok((row.limit, row.allotted))
     }
+
+    /// Why no automatic turn may start after `count` counted ones in a row
+    /// with `left` calls in the pool, if one may not; `is_announced` is
+    /// whether the user was already told.
+    fn stopped_automatic_turn(
+        count: u64,
+        left: u64,
+        is_announced: bool,
+    ) -> Option<AutomaticTurnClaim> {
+        if count >= SessionOrchestration::AUTOMATIC_TURN_CAP {
+            Some(AutomaticTurnClaim::CapReached {
+                announce: !is_announced,
+            })
+        } else if left < SessionOrchestration::AUTOMATIC_TURN_CALLS {
+            Some(AutomaticTurnClaim::PoolExhausted {
+                announce: !is_announced,
+                left,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Queues the automatic turn `batch_id` of `session_id`, counts it,
+    /// clears the stop announcement, allots its calls, and claims `events`
+    /// for it, inside the caller's write transaction.
+    async fn queue_automatic_turn_in(
+        connection: &mut SqliteConnection,
+        session_id: &str,
+        batch_id: &str,
+        events: &[OrchestrationEventRecord],
+        now: i64,
+    ) -> Result<(), DbError> {
+        sqlx::query!(
+            r"
+INSERT INTO session_orchestration_automatic_turn (batch_id, session_id, state, created_at)
+VALUES (?, ?, 'queued', ?)
+",
+            batch_id,
+            session_id,
+            now
+        )
+        .execute(&mut *connection)
+        .await?;
+        // A turn that may start again ends the stop that was announced, so
+        // the next stop is announced too.
+        sqlx::query!(
+            r"
+UPDATE session_orchestration
+SET automatic_turn_count = automatic_turn_count + 1, is_automatic_turn_stop_announced = 0
+WHERE session_id = ?
+",
+            session_id
+        )
+        .execute(&mut *connection)
+        .await?;
+        Self::allot_in(
+            connection,
+            session_id,
+            SessionOrchestration::AUTOMATIC_TURN_CALLS,
+        )
+        .await?;
+        for event in events {
+            sqlx::query!(
+                r"
+UPDATE session_orchestration_event
+SET claimed_batch_id = ?, claimed_at = ?
+WHERE id = ? AND claimed_batch_id IS NULL
+",
+                batch_id,
+                now,
+                event.id
+            )
+            .execute(&mut *connection)
+            .await?;
+        }
+
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -608,7 +858,8 @@ impl SessionOrchestrationRepository for SqliteSessionOrchestrationRepository {
 SELECT
     automatic_turn_count AS "automatic_turn_count!: i64",
     enabled_at AS "enabled_at!: i64",
-    is_automatic_turn_cap_announced AS "is_automatic_turn_cap_announced!: bool",
+    is_automatic_turn_stop_announced AS "is_automatic_turn_stop_announced!: bool",
+    is_automatic_turn_enabled AS "is_automatic_turn_enabled!: bool",
     is_enabled AS "is_enabled!: bool",
     provider_call_allotted_count AS "provider_call_allotted_count!: i64",
     provider_call_pool_limit AS "provider_call_pool_limit!: i64"
@@ -625,7 +876,8 @@ WHERE session_id = ?
         Ok(row.map(|row| SessionOrchestration {
             automatic_turn_count: count(row.automatic_turn_count),
             enabled_at: row.enabled_at,
-            is_automatic_turn_cap_announced: row.is_automatic_turn_cap_announced,
+            is_automatic_turn_stop_announced: row.is_automatic_turn_stop_announced,
+            is_automatic_turn_enabled: row.is_automatic_turn_enabled,
             is_enabled: row.is_enabled,
             provider_call_allotted_count: count(row.provider_call_allotted_count),
             provider_call_pool_limit: count(row.provider_call_pool_limit),
@@ -1030,27 +1282,10 @@ LIMIT ?
         .fetch_all(&mut *transaction)
         .await?;
         transaction.commit().await?;
-        let mut skipped = 0;
-        let events = rows
-            .into_iter()
-            .filter_map(|row| match OrchestrationEventKind::parse(&row.kind) {
-                Ok(kind) => Some(OrchestrationEventRecord {
-                    excerpt: row.excerpt,
-                    graph_id: row.graph_id,
-                    id: row.id,
-                    kind,
-                    node_id: row.node_id,
-                }),
-                Err(error) => {
-                    // One unreadable row must not take every later brief
-                    // away; it stays unclaimed for a version that knows it.
-                    tracing::warn!(%error, "an orchestration event could not be read");
-                    skipped += 1;
-
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
+        let (events, skipped) = parsed_events(
+            rows.into_iter()
+                .map(|row| (row.id, row.kind, row.graph_id, row.node_id, row.excerpt)),
+        );
         let total = u64::try_from(total).unwrap_or_default();
 
         Ok((events, total.saturating_sub(skipped)))
@@ -1086,4 +1321,189 @@ WHERE state IN ('pending', 'awaiting_confirmation')
 
         Ok(refused.rows_affected())
     }
+
+    async fn awaits_automatic_turn(&self, session_id: &str) -> Result<bool, DbError> {
+        let awaits = sqlx::query_scalar!(
+            r#"
+SELECT EXISTS (
+    SELECT 1
+    FROM session_orchestration o
+    WHERE o.session_id = ?
+        AND o.is_enabled = 1
+        AND o.is_automatic_turn_enabled = 1
+        AND NOT EXISTS (
+            SELECT 1
+            FROM session_orchestration_automatic_turn queued
+            WHERE queued.session_id = o.session_id AND queued.state = 'queued'
+        )
+        AND EXISTS (
+            SELECT 1
+            FROM session_orchestration_event e
+            WHERE e.session_id = o.session_id AND e.claimed_batch_id IS NULL
+        )
+) AS "awaits!: bool"
+"#,
+            session_id
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(awaits)
+    }
+
+    async fn claim_automatic_turn(
+        &self,
+        session_id: &str,
+        batch_id: &str,
+    ) -> Result<AutomaticTurnClaim, DbError> {
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let mut transaction = begin_write(&self.pool, "claim automatic turn").await?;
+        let Some(row) = sqlx::query!(
+            r#"
+SELECT
+    o.automatic_turn_count AS "count!: i64",
+    o.is_automatic_turn_stop_announced AS "is_announced!: bool",
+    o.provider_call_pool_limit - o.provider_call_allotted_count AS "left!: i64",
+    EXISTS (
+        SELECT 1
+        FROM session_orchestration_automatic_turn queued
+        WHERE queued.session_id = o.session_id AND queued.state = 'queued'
+    ) AS "is_queued!: bool"
+FROM session_orchestration o
+WHERE o.session_id = ? AND o.is_enabled = 1 AND o.is_automatic_turn_enabled = 1
+"#,
+            session_id
+        )
+        .fetch_optional(&mut *transaction)
+        .await?
+        else {
+            return Ok(AutomaticTurnClaim::Nothing);
+        };
+        let limit = i64::from(SessionOrchestration::AUTOMATIC_TURN_EVENTS);
+        let rows = sqlx::query!(
+            r#"
+SELECT
+    id AS "id!: i64",
+    kind AS "kind!: String",
+    graph_id AS "graph_id!: String",
+    node_id AS "node_id!: String",
+    excerpt AS "excerpt!: String"
+FROM session_orchestration_event
+WHERE session_id = ? AND claimed_batch_id IS NULL
+ORDER BY id
+LIMIT ?
+"#,
+            session_id,
+            limit
+        )
+        .fetch_all(&mut *transaction)
+        .await?;
+        let (events, _) = parsed_events(
+            rows.into_iter()
+                .map(|row| (row.id, row.kind, row.graph_id, row.node_id, row.excerpt)),
+        );
+        if row.is_queued || events.is_empty() {
+            return Ok(AutomaticTurnClaim::Nothing);
+        }
+        let count = u64::try_from(row.count).unwrap_or_default();
+        let left = u64::try_from(row.left).unwrap_or_default();
+        if let Some(stopped) = Self::stopped_automatic_turn(count, left, row.is_announced) {
+            // Said once until the user writes again.
+            sqlx::query!(
+                "UPDATE session_orchestration SET is_automatic_turn_stop_announced = 1 WHERE \
+                 session_id = ?",
+                session_id
+            )
+            .execute(&mut *transaction)
+            .await?;
+            transaction.commit().await?;
+
+            return Ok(stopped);
+        }
+        Self::queue_automatic_turn_in(&mut transaction, session_id, batch_id, &events, now).await?;
+        transaction.commit().await?;
+
+        Ok(AutomaticTurnClaim::Claimed {
+            events,
+            ordinal: count + 1,
+        })
+    }
+
+    async fn automatic_turn_events(
+        &self,
+        session_id: &str,
+        batch_id: &str,
+    ) -> Result<Vec<OrchestrationEventRecord>, DbError> {
+        let rows = sqlx::query!(
+            r#"
+SELECT
+    e.id AS "id!: i64",
+    e.kind AS "kind!: String",
+    e.graph_id AS "graph_id!: String",
+    e.node_id AS "node_id!: String",
+    e.excerpt AS "excerpt!: String"
+FROM session_orchestration_event e
+JOIN session_orchestration_automatic_turn turn ON turn.batch_id = e.claimed_batch_id
+WHERE e.session_id = ? AND turn.batch_id = ? AND turn.state = 'queued'
+ORDER BY e.id
+"#,
+            session_id,
+            batch_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(parsed_events(
+            rows.into_iter()
+                .map(|row| (row.id, row.kind, row.graph_id, row.node_id, row.excerpt)),
+        )
+        .0)
+    }
+
+    async fn reset_automatic_turns(&self, session_id: &str) -> Result<(), DbError> {
+        sqlx::query!(
+            r"
+UPDATE session_orchestration
+SET automatic_turn_count = 0, is_automatic_turn_stop_announced = 0
+WHERE session_id = ? AND (automatic_turn_count > 0 OR is_automatic_turn_stop_announced = 1)
+",
+            session_id
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+}
+
+/// The events of `rows`, as `(id, kind, graph, node, excerpt)`, with how
+/// many were left out: a row of a kind this version does not know must not
+/// take every later brief away, so it is skipped with a warning and stays
+/// where it is for a version that knows it.
+fn parsed_events(
+    rows: impl IntoIterator<Item = (i64, String, String, String, String)>,
+) -> (Vec<OrchestrationEventRecord>, u64) {
+    let mut skipped = 0;
+    let events = rows
+        .into_iter()
+        .filter_map(|(id, kind, graph_id, node_id, excerpt)| {
+            match OrchestrationEventKind::parse(&kind) {
+                Ok(kind) => Some(OrchestrationEventRecord {
+                    excerpt,
+                    graph_id,
+                    id,
+                    kind,
+                    node_id,
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, "an orchestration event could not be read");
+                    skipped += 1;
+
+                    None
+                }
+            }
+        })
+        .collect();
+
+    (events, skipped)
 }

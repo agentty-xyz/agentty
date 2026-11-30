@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE session_orchestration_automatic_turn SET is_counted = 0 WHERE batch_id = ? AND session_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f31af47e7945a31eac99d218ce8f82b45b9019424d254e995673c8a0192b1d0a"
+}

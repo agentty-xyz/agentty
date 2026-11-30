@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration\nSET automatic_turn_count = MAX(automatic_turn_count - 1, 0)\nWHERE session_id = ? AND EXISTS (\n    SELECT 1\n    FROM session_orchestration_automatic_turn\n    WHERE batch_id = ? AND session_id = ? AND is_counted = 1\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "36b913af9cf543a05ed29fdd1c3eba83d7d9416b9b2f74cbf01d9457a8097952"
+}

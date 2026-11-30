@@ -1,0 +1,52 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT\n    o.automatic_turn_count AS \"count!: i64\",\n    o.is_automatic_turn_stop_announced AS \"is_announced!: bool\",\n    o.provider_call_pool_limit - o.provider_call_allotted_count AS \"left!: i64\",\n    EXISTS (\n        SELECT 1\n        FROM session_orchestration_automatic_turn queued\n        WHERE queued.session_id = o.session_id AND queued.state = 'queued'\n    ) AS \"is_queued!: bool\"\nFROM session_orchestration o\nWHERE o.session_id = ? AND o.is_enabled = 1 AND o.is_automatic_turn_enabled = 1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration",
+            "name": "automatic_turn_count"
+          }
+        }
+      },
+      {
+        "name": "is_announced!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration",
+            "name": "is_automatic_turn_stop_announced"
+          }
+        }
+      },
+      {
+        "name": "left!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "is_queued!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d82e89c95268b7ac6df4e722e7b74f212145df72679f21444e798706817d7c62"
+}

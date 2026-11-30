@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT EXISTS (\n    SELECT 1\n    FROM session_orchestration o\n    WHERE o.session_id = ?\n        AND o.is_enabled = 1\n        AND o.is_automatic_turn_enabled = 1\n        AND NOT EXISTS (\n            SELECT 1\n            FROM session_orchestration_automatic_turn queued\n            WHERE queued.session_id = o.session_id AND queued.state = 'queued'\n        )\n        AND EXISTS (\n            SELECT 1\n            FROM session_orchestration_event e\n            WHERE e.session_id = o.session_id AND e.claimed_batch_id IS NULL\n        )\n) AS \"awaits!: bool\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "awaits!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "373a3e3db536b6c5eb80a9ec02067b6f3bcc288a37229a061c5e855e15b4ea07"
+}
