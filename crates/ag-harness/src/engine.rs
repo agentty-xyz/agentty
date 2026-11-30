@@ -41,7 +41,7 @@ use crate::model::{
 use crate::read::ReadTool;
 use crate::repetition::{self, RepeatedCalls, Repetition};
 use crate::repository::Repository;
-use crate::request_option::{GenerationParams, OutputMode, StructuredOutputMode};
+use crate::request_option::{OutputMode, StructuredOutputMode};
 use crate::reservation::WriteJournal;
 use crate::round_summary::RoundSummaryJob;
 use crate::run::Usage;
@@ -1319,7 +1319,7 @@ impl Engine<'_> {
     /// usage report, and output tokens up to the turn's maximum output for
     /// the turn's own model, or else the answering model's cataloged
     /// maximum output, lowered to the request's `output_bound` when the
-    /// model accepts that bound and so sends it, or else the output weight
+    /// model reports that it sends that bound, or else the output weight
     /// its context budget reserves, calibrated like input; priced when that
     /// model has prices.
     fn estimate(
@@ -1610,17 +1610,11 @@ impl Answerer<'_> {
 
     /// Returns whether a request bound to `output_bound` tokens generates
     /// fewer than `max_output`, this model's output limit: the bound is
-    /// smaller and the model accepts it as a generation bound, so its
-    /// adapter sends it. The `ChatGPT`-plan backend, for one, accepts none
-    /// and generates up to its limit.
+    /// smaller and the model reports that it sends it. The `ChatGPT`-plan
+    /// backend, for one, sends none and generates up to its limit, as does
+    /// any model that leaves the bound unapplied.
     fn sends_output_bound(&self, output_bound: NonZeroU32, max_output: u64) -> bool {
-        u64::from(output_bound.get()) < max_output
-            && self
-                .model
-                .validate_generation(
-                    &GenerationParams::default().with_max_output_tokens(output_bound),
-                )
-                .is_ok()
+        u64::from(output_bound.get()) < max_output && self.model.applies_output_bound(output_bound)
     }
 
     /// Returns whether `request` fits this model's calibrated budget.

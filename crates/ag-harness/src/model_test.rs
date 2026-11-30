@@ -391,8 +391,11 @@ fn clients_send_the_sized_bound_to_every_provider_that_accepts_one() {
             .to_router_request(&host_bounded)
             .expect("request routes");
 
+        let applies = Model::applies_output_bound(&client, sized);
+
         // Assert
         assert_eq!(routed.options.max_output_tokens, expected, "{provider}");
+        assert_eq!(applies, expected.is_some(), "{provider}");
         assert_eq!(
             unsized_request.options.max_output_tokens, None,
             "{provider}"

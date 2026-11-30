@@ -66,15 +66,15 @@ const BOUNDED_MAX_OUTPUT: u64 = 100_000;
 /// answering, and summary requests with the scripted responses, in order,
 /// then with a valid summary.
 struct SummarizingModel {
+    /// Whether the model reports applying every sized output bound, as
+    /// `ModelClient` does for providers that accept one.
+    applies_bounds: bool,
     keeps_prefix: bool,
     /// Model name reported, under the [`HOST_PROVIDER`] provider, as
     /// metadata, if any.
     name: Option<&'static str>,
     /// Permits observed while answering each summary request.
     permits: Option<PermitProbe>,
-    /// Whether the model rejects every output-token bound, as the
-    /// `ChatGPT`-plan backend does.
-    rejects_bounds: bool,
     requests: Arc<Mutex<Vec<ModelRequest>>>,
     /// Input tokens reported as the usage of every summary, if any.
     summary_input_tokens: Option<u64>,
@@ -87,10 +87,10 @@ impl SummarizingModel {
     ) -> (Self, Arc<Mutex<Vec<ModelRequest>>>) {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let model = Self {
+            applies_bounds: false,
             keeps_prefix: false,
             name: None,
             permits: None,
-            rejects_bounds: false,
             requests: Arc::clone(&requests),
             summary_input_tokens: None,
             summaries: Mutex::new(summaries.into()),
@@ -106,9 +106,10 @@ impl SummarizingModel {
         self
     }
 
-    /// Returns this model rejecting every output-token bound.
-    fn rejecting_bounds(mut self) -> Self {
-        self.rejects_bounds = true;
+    /// Returns this model reporting that it applies every sized output
+    /// bound.
+    fn applying_bounds(mut self) -> Self {
+        self.applies_bounds = true;
 
         self
     }
@@ -150,14 +151,8 @@ impl Model for SummarizingModel {
         true
     }
 
-    fn validate_generation(&self, _generation: &GenerationParams) -> Result<(), ModelError> {
-        if self.rejects_bounds {
-            return Err(ModelError::UnsupportedGeneration {
-                reason: "the model takes no output-token bound".to_string(),
-            });
-        }
-
-        Ok(())
+    fn applies_output_bound(&self, _bound: NonZeroU32) -> bool {
+        self.applies_bounds
     }
 
     fn metadata(&self) -> Option<ModelMetadata> {
@@ -1704,12 +1699,12 @@ async fn turn_requests_bound_output_to_the_context_their_prompt_leaves() {
 }
 
 #[tokio::test]
-async fn turn_requests_reserve_the_output_bound_their_model_accepts() {
+async fn turn_requests_reserve_the_output_bound_their_model_applies() {
     // Arrange
     let (smart, smart_requests) = SummarizingModel::new(Vec::new());
 
     // Act
-    let reservations = turn_output_reservations(smart, &smart_requests).await;
+    let reservations = turn_output_reservations(smart.applying_bounds(), &smart_requests).await;
 
     // Assert
     assert!(
@@ -1720,12 +1715,12 @@ async fn turn_requests_reserve_the_output_bound_their_model_accepts() {
 }
 
 #[tokio::test]
-async fn turn_requests_reserve_the_whole_output_limit_of_a_model_rejecting_bounds() {
+async fn turn_requests_reserve_the_whole_output_limit_of_a_model_leaving_bounds_unapplied() {
     // Arrange
     let (smart, smart_requests) = SummarizingModel::new(Vec::new());
 
     // Act
-    let reservations = turn_output_reservations(smart.rejecting_bounds(), &smart_requests).await;
+    let reservations = turn_output_reservations(smart, &smart_requests).await;
 
     // Assert
     assert!(reservations.iter().all(|&(reserved, sized)| {

@@ -348,13 +348,14 @@ async fn review(
   cataloged output limit, the context its prompt leaves, and 32,000 tokens or 30% of the
   output limit, whichever is larger; `ModelClient` sends it to every provider that
   accepts a bound, and other `Model` implementations read it from
-  `ModelRequest::sized_output_tokens`. A response the bound cuts short fails as an
-  incomplete response that keeps the last 512 characters it generated. Text output needs
-  a model whose `Model::supports_text_output` holds (`ModelClient` does), and a bound
-  must suit the provider (the ChatGPT plan takes none, the OpenAI API at least 16);
-  otherwise the run fails with `ErrorKind::Config` before any request. Providers that
-  state the schema in a leading prompt message (Kimi, Qwen, OpenAI-compatible) miss the
-  cached prefix when a run changes the output mode.
+  `ModelRequest::sized_output_tokens` and report applying it through
+  `Model::applies_output_bound`. A response the bound cuts short fails as an incomplete
+  response that keeps the last 512 characters it generated. Text output needs a model
+  whose `Model::supports_text_output` holds (`ModelClient` does), and a bound must suit
+  the provider (the ChatGPT plan takes none, the OpenAI API at least 16); otherwise the
+  run fails with `ErrorKind::Config` before any request. Providers that state the schema
+  in a leading prompt message (Kimi, Qwen, OpenAI-compatible) miss the cached prefix
+  when a run changes the output mode.
 - **Runs can be bounded.** `RunRequest::limits` takes `RunLimits` for model requests,
   tool calls, input plus output tokens, and wall-clock time; every limit is unset by
   default and none is stored with the session. A run that reaches one fails with
@@ -376,9 +377,9 @@ async fn review(
   refused only when committed spend and its estimate pass a cap, so a refusal is final.
   The total exceeds a cap only by what requests used beyond their estimates. The
   estimate reserves `GenerationParams::max_output_tokens`, else the cataloged
-  `ModelSpec::max_output` lowered to the request's sized output bound when the model
-  accepts that bound, else the model's reserved output; set one so the reserve covers
-  real responses. A refused request ends the run with
+  `ModelSpec::max_output` lowered to the request's sized output bound when the model's
+  `Model::applies_output_bound` holds, else the model's reserved output; set one so the
+  reserve covers real responses. A refused request ends the run with
   `ErrorKind::BudgetExhausted(LimitKind::Cost)` or `(LimitKind::Tokens)`, settled like a
   `RunLimits` stop, and reports `budget_ledger_cost` or `budget_ledger_tokens` in
   telemetry.

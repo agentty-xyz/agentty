@@ -189,6 +189,19 @@ pub trait Model: Send + Sync {
         None
     }
 
+    /// Returns whether the implementation sends a
+    /// [`ModelRequest::sized_output_tokens`] of `bound` tokens to its
+    /// provider as the output limit of a request whose generation sets
+    /// none. A run's budget then reserves that bound instead of the
+    /// cataloged maximum output. The default, `false`, keeps reserving the
+    /// whole output limit; [`ModelClient`] applies every bound its provider
+    /// accepts.
+    fn applies_output_bound(&self, bound: NonZeroU32) -> bool {
+        let _ = bound;
+
+        false
+    }
+
     /// Checks adapter-specific generation requirements, such as an
     /// output-token bound the provider rejects, without execution.
     /// Implementations accepting every bound may use the default.
@@ -840,6 +853,10 @@ impl Model for ModelClient {
             .map(StructuredOutputMode::from_router)
     }
 
+    fn applies_output_bound(&self, bound: NonZeroU32) -> bool {
+        self.accepted_bound(Some(bound)).is_some()
+    }
+
     fn validate_generation(&self, generation: &GenerationParams) -> Result<(), ModelError> {
         let options = ag_router::GenerationOptions {
             max_output_tokens: generation.max_output_tokens,
@@ -1184,7 +1201,8 @@ impl ModelRequest {
     /// or `None` for a request it did not send: the smallest of the
     /// answering model's cataloged output limit, the context its prompt
     /// leaves, and 32,000 tokens or 30% of that output limit, whichever is
-    /// larger. Adapters send it when [`Self::generation`] sets no bound;
+    /// larger. Adapters send it when [`Self::generation`] sets no bound and
+    /// report doing so through [`Model::applies_output_bound`];
     /// [`ModelClient`] does for every provider that accepts one.
     pub fn sized_output_tokens(&self) -> Option<NonZeroU32> {
         self.sized_output_tokens
