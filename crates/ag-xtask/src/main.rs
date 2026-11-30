@@ -1,6 +1,7 @@
 //! Workspace maintenance command-line tasks.
 
 mod affected_clippy;
+mod api_doc;
 mod cargo_environment;
 mod check_coverage;
 mod check_execution_boundary;
@@ -35,6 +36,10 @@ struct Cli {
 /// Supported maintenance subcommands.
 #[derive(Subcommand)]
 enum Command {
+    /// Writes the tables between `api-docs` markers in the documentation
+    /// pages that opt in, from committed JSON Schemas; with `--check`, fails
+    /// when one is stale.
+    ApiDocs(api_doc::Options),
     /// Runs strict Clippy, or `cargo check` with `--check`, for the packages
     /// changed files can affect.
     Clippy(affected_clippy::Options),
@@ -95,6 +100,7 @@ fn main() -> ExitCode {
 
     let cli = Cli::parse();
     let result = match cli.command {
+        Some(Command::ApiDocs(options)) => api_doc::run(&options),
         Some(Command::Clippy(options)) => affected_clippy::run(&options),
         Some(Command::Coverage(options)) => check_coverage::run(&options),
         Some(Command::ExecutionBoundary) => check_execution_boundary::run(),

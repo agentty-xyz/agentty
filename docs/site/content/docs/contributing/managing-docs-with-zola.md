@@ -87,6 +87,37 @@ documentation maintainable as it grows.
 - Keep node labels concise. The docs-page template handles theme-aware rendering and
   adds `fit`, zoom, and drag-to-pan controls, so no wrapper markup is needed.
 
+## Generate Reference Tables
+
+A page that sets `api_reference = true` under `[extra]` in its front matter can hold
+tables generated from a committed JSON Schema in a `crates/<crate>/schema/` directory,
+such as `crates/ag-remote/schema/remote_protocol.json`. To add one:
+
+1. Set `api_reference = true` under `[extra]`, in the `+++` front matter the page starts
+   with.
+1. Write a begin marker and `<!-- api-docs:end -->` with nothing between them, each on a
+   line of its own at the top level of the page, not in a list or a quote, and not
+   touching a hand-written table. The begin marker names the renderer and the source,
+   relative to the repository root, with an optional definition of its `$defs`:
+   `<!-- api-docs:begin variants crates/ag-protocol/schema/session_turn.minimum_protocol_keys.json#GraphDirectiveKind (generated: edit the source, not this table) -->`.
+1. Run `cargo run -q --locked -p ag-xtask -- api-docs`, then the `mdformat` hook, and
+   commit the result.
+
+`variants` lists the values of an `enum`, or of a `oneOf` or `anyOf` of constants.
+
+When the `check-api-docs` hook fails, a table no longer renders the same as its source:
+run the same command and commit what it writes. Never edit between the markers: a hand
+edit fails the hook, and the next write replaces it; change the source instead. The hook
+reads every page, and also fails on a marker it cannot read: a malformed one, or one on
+a page without the front matter flag. A marker shown as code is not read.
+
+Known limits:
+
+- A link reference definition elsewhere on the page can turn bracketed text in a
+  generated cell into a link.
+- Zola template syntax in a description, such as a shortcode call in double braces,
+  breaks the site build, which no pull request check runs today.
+
 ## Add a Feature Entry
 
 The `/features/` page lists every `.md` file in `content/features/`: the `features.html`

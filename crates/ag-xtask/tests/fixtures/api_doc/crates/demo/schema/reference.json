@@ -1,0 +1,33 @@
+{
+  "title": "Reference",
+  "$defs": {
+    "Kind": {
+      "description": "Kind of a probe.",
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "plain",
+          "description": "A plain probe."
+        },
+        {
+          "type": "string",
+          "const": "a|b",
+          "description": "A probe whose value holds a pipe."
+        },
+        {
+          "type": "string",
+          "const": "tick`s",
+          "description": "A probe whose value holds a backtick."
+        }
+      ]
+    },
+    "Mode": {
+      "type": "string",
+      "enum": [
+        "fast",
+        "slow",
+        "off"
+      ]
+    }
+  }
+}
