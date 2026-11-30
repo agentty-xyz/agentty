@@ -909,7 +909,33 @@ async fn reading_pull_requests_in_any_state_routes_to_github_after_authenticatio
     // Arrange
     let mut sequence = Sequence::new();
     let mut command_runner = MockForgeCommandRunner::new();
-    for answer in ["[]", "not json"] {
+    let list: &[&str] = &[
+        "api",
+        "--hostname",
+        "github.com",
+        "--method",
+        "GET",
+        "repos/agentty-xyz/agentty/pulls",
+        "-f",
+        "head=agentty-xyz:wt/a1b2c3d4",
+        "-f",
+        "state=all",
+        "-f",
+        "sort=created",
+        "-f",
+        "direction=desc",
+        "-f",
+        "per_page=30",
+    ];
+    let read: &[&str] = &[
+        "api",
+        "--hostname",
+        "github.com",
+        "--method",
+        "GET",
+        "repos/agentty-xyz/agentty/pulls/12",
+    ];
+    for (arguments, answer) in [(list, "[]"), (read, "not json")] {
         command_runner
             .expect_run()
             .once()
@@ -920,7 +946,7 @@ async fn reading_pull_requests_in_any_state_routes_to_github_after_authenticatio
             .expect_run()
             .once()
             .in_sequence(&mut sequence)
-            .withf(|command| command.arguments[0] == "api")
+            .withf(move |command| command_arguments_are(command, "gh", arguments))
             .return_once(move |_| Box::pin(async move { Ok(success_output(answer.to_string())) }));
     }
     let client = RealReviewRequestClient::new(Arc::new(command_runner));

@@ -183,7 +183,8 @@ impl GitHubReviewRequestAdapter {
     /// Builds the `gh api` command listing up to `per_page` pull requests in
     /// `state` whose head is `owner:source_branch`, newest first. The owner
     /// keeps out another owner's fork; a fork under the same owner is left
-    /// out by the parser.
+    /// out by the parser, which compares the head's repository with the
+    /// base's.
     fn branch_pulls_command(
         remote: &ForgeRemote,
         source_branch: &str,
@@ -242,7 +243,7 @@ impl GitHubReviewRequestAdapter {
 
         pull_requests
             .into_iter()
-            .filter(|pull_request| pull_request.is_from(remote))
+            .filter(GitHubPullRequestHeadResponse::is_from_own_repository)
             .map(|pull_request| pull_request.into_head(remote))
             .collect()
     }
@@ -263,7 +264,7 @@ impl GitHubReviewRequestAdapter {
                 pull_request.number
             ));
         }
-        if !pull_request.is_from(remote) {
+        if !pull_request.is_from_own_repository() {
             return Err(format!(
                 "GitHub pull request #{number} comes from another repository"
             ));
@@ -1128,6 +1129,10 @@ impl ReviewRequestAdapter for GitHubReviewRequestAdapter {
         )
     }
 
+    fn reads_any_state(&self) -> bool {
+        true
+    }
+
     /// Lists the pull requests of `source_branch` in any state.
     fn find_all_authenticated_by_source_branch(
         &self,
@@ -1453,14 +1458,15 @@ struct GitHubPullRequestHeadResponse {
 }
 
 impl GitHubPullRequestHeadResponse {
-    /// Whether the pull request's head is a branch of the remote's own
-    /// repository, compared without ASCII case; a deleted fork's is not.
-    fn is_from(&self, remote: &ForgeRemote) -> bool {
-        self.head.repo.as_ref().is_some_and(|repository| {
-            repository
-                .full_name
-                .eq_ignore_ascii_case(&format!("{}/{}", remote.namespace, remote.project))
-        })
+    /// Whether the pull request's head is a branch of the repository it
+    /// asks to merge into, decided inside the answer by repository id, so a
+    /// renamed repository answering through its old name still counts and
+    /// a fork, or a deleted fork's null repository, does not.
+    fn is_from_own_repository(&self) -> bool {
+        self.head
+            .repo
+            .as_ref()
+            .is_some_and(|repository| repository.id == self.base.repo.id)
     }
 
     /// Normalizes the pull request, composing its address from `remote` and
@@ -1477,14 +1483,7 @@ impl GitHubPullRequestHeadResponse {
         if !is_object_id {
             return Err(refused("names no full head commit"));
         }
-        let is_branch_name = !self.base.name.is_empty()
-            && !self.base.name.starts_with('-')
-            && !self
-                .base
-                .name
-                .chars()
-                .any(|character| character.is_whitespace() || character.is_control());
-        if !is_branch_name {
+        if !is_branch_name(&self.base.name) {
             return Err(refused("names a target branch Agentty does not use"));
         }
         let state = match (self.state.as_str(), self.merged_at.is_some()) {
@@ -1506,25 +1505,44 @@ impl GitHubPullRequestHeadResponse {
     }
 }
 
-/// The branch a REST pull request merges into.
+/// Whether `name` is one Git accepts as a branch name and reads as nothing
+/// else, as `git check-ref-format --branch` decides: not empty, no leading
+/// `-`, `+`, `/`, or `.`, no `..`, `@{`, `//`, or ref syntax (`:^~?*[\\`),
+/// no whitespace or control character, and no trailing `/`, `.`, or `.lock`.
+fn is_branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "@"
+        && !name.starts_with(['-', '+', '/', '.'])
+        && !name.ends_with(['/', '.'])
+        && name.strip_suffix(".lock").is_none()
+        && !["..", "@{", "//", "/."]
+            .iter()
+            .any(|part| name.contains(part))
+        && !name.chars().any(|character| {
+            character.is_whitespace() || character.is_control() || ":^~?*[\\".contains(character)
+        })
+}
+
+/// The branch a REST pull request merges into, and its repository.
 #[derive(Deserialize)]
 struct GitHubBaseRef {
     #[serde(rename = "ref")]
     name: String,
+    repo: GitHubRepository,
 }
 
 /// The commit a REST pull request shows, and the repository it is in, null
 /// once that repository was deleted.
 #[derive(Deserialize)]
 struct GitHubHeadRef {
-    repo: Option<GitHubHeadRepository>,
+    repo: Option<GitHubRepository>,
     sha: String,
 }
 
-/// The repository a REST pull request's head is in.
+/// The repository a REST pull request's head or base is in.
 #[derive(Deserialize)]
-struct GitHubHeadRepository {
-    full_name: String,
+struct GitHubRepository {
+    id: u64,
 }
 
 /// GraphQL response envelope for review-threads queries.

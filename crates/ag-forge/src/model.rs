@@ -221,9 +221,9 @@ pub struct ReviewRequestHead {
     /// Its normalized lifecycle state; a closed one with no merge time is
     /// closed.
     pub state: ReviewRequestState,
-    /// Branch it asks to merge into: checked to be non-empty, with no
-    /// leading `-`, whitespace, or control character, and otherwise as the
-    /// forge answered it.
+    /// Branch it asks to merge into: checked to be a name Git accepts as a
+    /// branch and reads as nothing else, and otherwise as the forge
+    /// answered it.
     pub target_branch: String,
     /// Its title as the forge holds it: untrusted and unbounded, so the
     /// caller cleans and bounds it before showing or storing it.

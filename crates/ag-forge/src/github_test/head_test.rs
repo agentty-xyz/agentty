@@ -15,9 +15,9 @@ const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 /// One REST pull request as `GitHub` answers it.
 fn pull_request(number: u64, state: &str, merged: bool, draft: bool) -> serde_json::Value {
     serde_json::json!({
-        "base": { "ref": "main" },
+        "base": { "ref": "main", "repo": { "full_name": "agentty-xyz/agentty", "id": 7 } },
         "draft": draft,
-        "head": { "repo": { "full_name": "agentty-xyz/agentty" }, "sha": HEAD },
+        "head": { "repo": { "full_name": "agentty-xyz/agentty", "id": 7 }, "sha": HEAD },
         "html_url": "https://example.com/elsewhere",
         "merged_at": merged.then_some("2026-11-29T10:00:00Z"),
         "number": number,
@@ -303,22 +303,27 @@ fn the_read_asks_for_the_pull_request_by_its_rest_path() {
 
 #[tokio::test]
 async fn only_pull_requests_from_the_remotes_own_repository_are_listed() {
-    // Arrange: a fork under the same owner, a deleted fork, a SHA-256 head,
-    // a missing `merged_at`, and the own repository in another letter case.
-    let mut fork = pull_request(15, "open", false, false);
-    fork["head"]["repo"]["full_name"] = serde_json::json!("agentty-xyz/agentty-lab");
+    // Arrange: a fork under the same owner, a deleted fork, a SHA-256 head
+    // in another letter case of the name, a repository renamed since the
+    // remote was configured, and a missing `merged_at`.
+    let mut fork = pull_request(16, "open", false, false);
+    fork["head"]["repo"] = serde_json::json!({ "full_name": "agentty-xyz/agentty-lab", "id": 8 });
     let mut deleted = pull_request(14, "open", false, false);
     deleted["head"]["repo"] = serde_json::Value::Null;
     let long_head = "a".repeat(64);
     let mut sha256 = pull_request(13, "open", false, false);
     sha256["head"]["sha"] = serde_json::json!(long_head);
     sha256["head"]["repo"]["full_name"] = serde_json::json!("Agentty-XYZ/Agentty");
+    let mut renamed = pull_request(15, "open", false, false);
+    for side in ["base", "head"] {
+        renamed[side]["repo"]["full_name"] = serde_json::json!("agentty-xyz/agentty-next");
+    }
     let mut no_merge_time = pull_request(12, "closed", false, false);
     no_merge_time
         .as_object_mut()
         .expect("object")
         .remove("merged_at");
-    let answer = serde_json::json!([fork, deleted, sha256, no_merge_time]);
+    let answer = serde_json::json!([fork, renamed, deleted, sha256, no_merge_time]);
     let adapter = adapter_answering(0, answer.to_string());
 
     // Act
@@ -330,6 +335,7 @@ async fn only_pull_requests_from_the_remotes_own_repository_are_listed() {
     assert_eq!(
         heads,
         Ok(vec![
+            head(15, ReviewRequestState::Open, false),
             ReviewRequestHead {
                 head_commit: long_head,
                 ..head(13, ReviewRequestState::Open, false)
@@ -340,18 +346,27 @@ async fn only_pull_requests_from_the_remotes_own_repository_are_listed() {
 }
 
 #[tokio::test]
-async fn a_pull_request_read_from_a_fork_is_an_error() {
+async fn a_pull_request_read_from_a_fork_is_an_error_and_one_renamed_is_not() {
     // Arrange
     let mut fork = pull_request(12, "open", false, false);
-    fork["head"]["repo"]["full_name"] = serde_json::json!("agentty-xyz/agentty-lab");
+    fork["head"]["repo"] = serde_json::json!({ "full_name": "agentty-xyz/agentty-lab", "id": 8 });
+    let mut renamed = pull_request(12, "open", false, false);
+    for side in ["base", "head"] {
+        renamed[side]["repo"]["full_name"] = serde_json::json!("agentty-xyz/agentty-next");
+    }
     let adapter = adapter_answering(0, fork.to_string());
+    let renamed_adapter = adapter_answering(0, renamed.to_string());
 
     // Act
     let read = adapter
         .authenticated_review_request_head(github_remote(), "#12".to_string())
         .await;
+    let renamed_read = renamed_adapter
+        .authenticated_review_request_head(github_remote(), "#12".to_string())
+        .await;
 
     // Assert
+    assert_eq!(renamed_read, Ok(head(12, ReviewRequestState::Open, false)));
     assert!(
         matches!(
             &read,
@@ -364,15 +379,18 @@ async fn a_pull_request_read_from_a_fork_is_an_error() {
 
 #[tokio::test]
 async fn a_target_branch_git_could_misread_and_a_missing_draft_flag_are_errors() {
-    // Arrange: empty, a leading `-`, whitespace, a control character, and
-    // an answer without `draft`.
-    let mut answers = ["", "-x", "a b", "a\u{7}b"]
-        .map(|name| {
-            let mut answer = pull_request(12, "open", false, false);
-            answer["base"]["ref"] = serde_json::json!(name);
-            answer
-        })
-        .to_vec();
+    // Arrange: each name Git refuses as a branch, and an answer without
+    // `draft`.
+    let mut answers = [
+        "", "-x", "+x", "/x", ".x", "x/", "x.", "x.lock", "@", "a b", "a\u{7}b", "a:b", "a..b",
+        "main@{u}", "a^", "a~1", "a?b", "a*", "a[b", "a\\b", "a//b", "a/.b",
+    ]
+    .map(|name| {
+        let mut answer = pull_request(12, "open", false, false);
+        answer["base"]["ref"] = serde_json::json!(name);
+        answer
+    })
+    .to_vec();
     let mut no_draft = pull_request(12, "open", false, false);
     no_draft.as_object_mut().expect("object").remove("draft");
     answers.push(no_draft);
