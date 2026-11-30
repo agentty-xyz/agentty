@@ -982,7 +982,8 @@ async fn settle_each(database: &Database, executions: &[&str]) -> Result<(), Box
     for execution in executions {
         sqlx::query(
             "INSERT INTO session_orchestration_event (session_id, kind, graph_id, execution, \
-             is_announced, created_at) VALUES ('session', 'node_failed', 'graph', ?, 1, 1)",
+             is_announced, created_at) VALUES ('session', 'node_failed', 'graph', ?, 1, \
+             unixepoch())",
         )
         .bind(execution)
         .execute(database.pool())
@@ -1654,6 +1655,43 @@ async fn a_queued_automatic_turn_is_not_settled() -> Result<(), Box<dyn Error>> 
     // Assert
     assert!(!gave_back);
     assert_eq!(counted(&database).await?.0, 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_an_event_younger_than_an_hour_awaits_an_automatic_turn() -> Result<(), Box<dyn Error>>
+{
+    // Arrange: the store's clock stands still, and `session` has one
+    // unclaimed settlement.
+    const NOW: i64 = 1_000_000;
+    let database =
+        Database::open_in_memory_with_timestamp_source(std::sync::Arc::new(|| NOW)).await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    settle_each(&database, &["x1"]).await?;
+    let mut awaits = Vec::new();
+
+    // Act: the settlement is exactly the bound old, then just younger.
+    for age in [
+        SessionOrchestration::AUTOMATIC_TURN_EVENT_MAX_AGE_SECONDS,
+        SessionOrchestration::AUTOMATIC_TURN_EVENT_MAX_AGE_SECONDS - 1,
+    ] {
+        sqlx::query("UPDATE session_orchestration_event SET created_at = ?")
+            .bind(NOW - age)
+            .execute(database.pool())
+            .await?;
+        awaits.push(
+            database
+                .session_orchestration()
+                .awaits_automatic_turn("session")
+                .await?,
+        );
+    }
+
+    // Assert: the old one waits for the user's next brief.
+    assert_eq!(awaits, [false, true]);
+    assert_eq!(shown_to_user(&database).await?.len(), 1);
 
     Ok(())
 }

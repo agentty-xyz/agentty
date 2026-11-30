@@ -1612,7 +1612,7 @@ async fn automatic_turns_stop_at_their_cap_or_pool_say_so_once_and_a_message_res
     // A fourth settlement after the cap starts nothing and says nothing.
     sqlx::query(
         "INSERT INTO session_orchestration_event (session_id, kind, graph_id, execution, \
-         is_announced, created_at) VALUES ('sess', 'node_failed', 'graph', 'late', 1, 1)",
+         is_announced, created_at) VALUES ('sess', 'node_failed', 'graph', 'late', 1, unixepoch())",
     )
     .execute(&pool)
     .await
@@ -1673,4 +1673,67 @@ async fn an_automatic_turn_the_pool_cannot_pay_for_is_said_once() {
         1
     );
     assert_eq!(unclaimed(&app).await.len(), 2);
+}
+
+#[tokio::test]
+async fn raising_the_pool_starts_the_automatic_turn_its_notice_promised() {
+    // Arrange: the pool cannot pay for a turn, and the chat said so.
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    sqlx::query(
+        "UPDATE session_orchestration SET provider_call_pool_limit = provider_call_allotted_count \
+         + 2",
+    )
+    .execute(&pool)
+    .await
+    .expect("a nearly spent pool");
+    start_automatic(&mut app).await;
+    let automatic_turns = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM session_orchestration_automatic_turn")
+            .fetch_one(&pool)
+            .await
+            .expect("automatic turns")
+    };
+    let before = automatic_turns().await;
+    // What the notice queued is set aside, so only the raise can wake the
+    // session.
+    while let Ok(Some(_)) =
+        tokio::time::timeout(std::time::Duration::from_millis(50), app.next_app_event()).await
+    {}
+    let still_waiting = automatic_turns().await;
+
+    // Act: the user raises the pool, and the app applies what follows.
+    app.admit_session_command(crate::app::command_gateway::SessionCommand::new(
+        crate::app::command_gateway::CommandInitiator::SessionView,
+        crate::app::command_gateway::CommandDelivery::Admission {
+            request: crate::app::command_gateway::SessionMutation::ExtendSessionCallPool(
+                crate::app::command_gateway::SessionCallPoolExtension {
+                    action_id: "raise".into(),
+                    additional_calls: 50,
+                    session_id: "sess".into(),
+                },
+            ),
+            response_tx: None,
+        },
+    ))
+    .await
+    .expect("the raise is admitted");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while automatic_turns().await == 0 {
+            let event = app.next_app_event().await.expect("the app runs");
+            if matches!(
+                &event,
+                crate::app::AppEvent::SessionUpdated { session_id, .. } if session_id.as_str() == "sess"
+            ) {
+                app.apply_single_app_event(event).await;
+            }
+        }
+    })
+    .await
+    .expect("the raised pool starts a turn");
+
+    // Assert
+    assert_eq!((before, still_waiting), (0, 0));
+    assert_eq!(automatic_turns().await, 1);
+    stop(&app).await;
 }

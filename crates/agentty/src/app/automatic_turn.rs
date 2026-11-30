@@ -494,6 +494,21 @@ impl App {
         );
     }
 
+    /// Has the reducer look at every session of every loaded page once the
+    /// app runs, so events no turn claimed before a quit start a turn in a
+    /// quiescent session; events older than
+    /// [`SessionOrchestration::AUTOMATIC_TURN_EVENT_MAX_AGE_SECONDS`] wait
+    /// for the user's next brief.
+    pub(crate) fn look_at_every_session(&self) {
+        for session in self.sessions.state().all_sessions() {
+            SessionTaskService::emit_session_updated(
+                &self.services.event_sender(),
+                &self.services.session_update_versions(),
+                &session.id,
+            );
+        }
+    }
+
     /// Starts a new row of automatic turns in `session_id`, as a message
     /// the user wrote to its chat does.
     pub(crate) async fn reset_automatic_turns(&self, session_id: &SessionId) {

@@ -382,8 +382,8 @@ impl App {
         }
     }
 
-    /// Raises a session's provider-call pool as `extension` asks; a
-    /// redelivery adds nothing.
+    /// Raises a session's provider-call pool as `extension` asks, and has
+    /// the reducer look at the session again; a redelivery adds nothing.
     async fn extend_session_call_pool(
         &self,
         extension: SessionCallPoolExtension,
@@ -397,8 +397,15 @@ impl App {
                 u64::try_from(extension.additional_calls).unwrap_or(u64::MAX),
             )
             .await
-            .map(|_| ())
-            .map_err(|error| SessionError::Operation(error.to_string()))
+            .map_err(|error| SessionError::Operation(error.to_string()))?;
+        // The session looks again, so a turn the pool can now pay for starts.
+        crate::app::session::SessionTaskService::emit_session_updated(
+            &self.services.event_sender(),
+            &self.services.session_update_versions(),
+            &extension.session_id,
+        );
+
+        Ok(())
     }
 
     /// Records the task `request` describes for `session_id`.

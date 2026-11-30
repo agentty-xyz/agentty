@@ -780,3 +780,22 @@ async fn a_look_whose_read_fails_looks_again_later() {
         Some(crate::app::AppEvent::SessionUpdated { session_id, .. }) if session_id.as_str() == "sess"
     ));
 }
+
+#[tokio::test]
+async fn the_app_looks_at_every_loaded_session_once_it_runs() {
+    // Arrange
+    let (mut app, _directory) = orchestrated_app(None).await;
+    while let Ok(Some(_)) =
+        tokio::time::timeout(std::time::Duration::from_millis(20), app.next_app_event()).await
+    {}
+
+    // Act
+    app.look_at_every_session();
+    let looked = app.next_app_event().await;
+
+    // Assert
+    assert!(matches!(
+        looked,
+        Some(crate::app::AppEvent::SessionUpdated { session_id, .. }) if session_id.as_str() == "sess"
+    ));
+}

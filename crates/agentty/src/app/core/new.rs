@@ -263,15 +263,7 @@ impl App {
         // so it starts after them to report the resumed watches right away.
         sync_task.spawn();
         self.suggest_project_discovery().await;
-        // Events no turn claimed before the quit are looked at once the app
-        // runs, so no missed trigger strands them.
-        for session in self.sessions.sessions() {
-            crate::app::session::SessionTaskService::emit_session_updated(
-                &self.services.event_sender(),
-                &self.services.session_update_versions(),
-                &session.id,
-            );
-        }
+        self.look_at_every_session();
 
         self
     }
