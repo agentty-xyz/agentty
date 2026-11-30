@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use ag_session::{
-    ForgeKind, NodePullRequest, NodePullRequestState, NodePushRecovery, SessionId,
-    SessionNodePublish, TaskWorktreeId,
+    ForgeKind, NodePublishProblem, NodePullRequest, NodePullRequestState, NodePushNext,
+    NodeRemoteRead, NodeRemoteReadReason, SessionId, SessionNodePublish, TaskWorktreeId,
 };
 use ag_store::{
     Database, DbError, NODE_PUBLISH_PROBLEM_MAX_CHARS, NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS,
@@ -374,7 +374,17 @@ async fn a_next_generation_pushes_against_the_commit_the_last_one_left() -> Resu
     let lease = latest(&database, "api").await?.pushed_commit;
 
     // Act
-    let recovery = NodePushRecovery::after_lease_refusal(SECOND, Some(SECOND));
+    let refused_with = |expected, remote_head| {
+        NodePushNext::after_remote_read(NodeRemoteRead {
+            expected,
+            intent_present: true,
+            intended: SECOND,
+            predecessor: None,
+            reason: NodeRemoteReadReason::LeaseRefused { retried: false },
+            remote_head,
+        })
+    };
+    let recovery = refused_with(lease.as_deref(), Some(SECOND));
     let pushed = records
         .record_node_pushed(&worktree("api"), 2, SECOND)
         .await?;
@@ -382,11 +392,11 @@ async fn a_next_generation_pushes_against_the_commit_the_last_one_left() -> Resu
     // Assert
     assert_eq!(lease.as_deref(), Some(FIRST));
     assert_eq!(
-        NodePushRecovery::after_lease_refusal(SECOND, lease.as_deref()),
-        NodePushRecovery::Foreign,
+        refused_with(None, lease.as_deref()),
+        NodePushNext::Stop(NodePublishProblem::ForeignRemoteBranch),
         "pushing with no lease would be refused and read as foreign"
     );
-    assert_eq!(recovery, NodePushRecovery::AlreadyPushed);
+    assert_eq!(recovery, NodePushNext::RecordPushed);
     assert_eq!(pushed, APPLIED);
 
     Ok(())
@@ -659,19 +669,26 @@ async fn a_host_reopening_the_database_resumes_each_step_of_the_idempotency_tabl
     // holds now.
     let mut decisions = Vec::new();
     for (worktree_id, remote_head) in remote_heads {
-        let decision = NodePushRecovery::after_lease_refusal(FIRST, remote_head);
-        let transition = match decision {
-            NodePushRecovery::AlreadyPushed => {
+        let decision = NodePushNext::after_remote_read(NodeRemoteRead {
+            expected: None,
+            intent_present: true,
+            intended: FIRST,
+            predecessor: None,
+            reason: NodeRemoteReadReason::LeaseRefused { retried: false },
+            remote_head,
+        });
+        let transition = match &decision {
+            NodePushNext::RecordPushed => {
                 records
                     .record_node_pushed(&worktree(worktree_id), 1, FIRST)
                     .await?
             }
-            NodePushRecovery::PushAgain => {
+            NodePushNext::Push { expected: None } => {
                 records
                     .begin_node_publish(&intent(worktree_id, FIRST), Some(FIRST.into()))
                     .await?
             }
-            NodePushRecovery::Foreign => {
+            _ => {
                 records
                     .record_node_publish_problem(
                         &worktree(worktree_id),
@@ -707,9 +724,12 @@ async fn a_host_reopening_the_database_resumes_each_step_of_the_idempotency_tabl
     assert_eq!(
         decisions,
         [
-            (NodePushRecovery::AlreadyPushed, APPLIED),
-            (NodePushRecovery::PushAgain, APPLIED),
-            (NodePushRecovery::Foreign, APPLIED),
+            (NodePushNext::RecordPushed, APPLIED),
+            (NodePushNext::Push { expected: None }, APPLIED),
+            (
+                NodePushNext::Stop(NodePublishProblem::ForeignRemoteBranch),
+                APPLIED
+            ),
         ]
     );
     assert_eq!(adopted, APPLIED);

@@ -1,11 +1,12 @@
 //! The decisions of publishing one node worktree as a draft pull request,
 //! pure, so every step of the publisher's order is a table test: what to do
 //! for the record and the local head, what a push's outcome means, what the
-//! remote branch's head means after a refused or failed push, and which of
-//! a branch's pull requests is this generation's.
+//! remote branch's head means after a read, and which of a branch's pull
+//! requests is this generation's.
 //!
 //! The host reads Git, the store, and the forge, and maps their answers to
-//! these types: `ag-session` does not depend on `ag-git`.
+//! these types: `ag-session` does not depend on `ag-git`. Every comparison
+//! of commits or display ids is of whole strings, never a prefix.
 
 use ag_forge::{ReviewRequestHead, ReviewRequestState};
 
@@ -29,58 +30,90 @@ pub enum NodePublishStep {
         /// The intent to resolve.
         intended: String,
     },
+    /// Read the open pull request's state from the forge before pushing a
+    /// new commit to it, then decide with [`Self::after_refresh`]: one
+    /// merged or closed since the last read takes the next generation.
+    RefreshPullRequest,
     /// Look up the branch's pull requests: the push landed.
     FindPullRequest,
     /// Nothing to do: the record is open on the local head, or finished
-    /// on it.
+    /// on it or on its intent.
     Nothing,
 }
 
-/// Decides what to do for `record`, the latest generation of the
-/// worktree's record, if any, and `local_head`, the commit its branch holds.
-///
-/// A new intent is never begun while the record's intent differs from its
-/// pushed commit: that intent is resolved against the remote first, so a
-/// push the host made and did not record is never read as someone else's.
-#[must_use]
-pub fn next_publish_step(record: Option<&NodePullRequest>, local_head: &str) -> NodePublishStep {
-    let Some(record) = record else {
-        return NodePublishStep::Begin {
-            generation: 1,
-            previous_intent: None,
+impl NodePublishStep {
+    /// Decides what to do for `record`, the latest generation of the
+    /// worktree's record, if any, and `local_head`, the commit its branch
+    /// holds.
+    ///
+    /// A new intent is never begun while the record's intent differs from
+    /// its pushed commit: that intent is resolved against the remote first,
+    /// so a push the host made and did not record is never read as someone
+    /// else's.
+    #[must_use]
+    pub fn next(record: Option<&NodePullRequest>, local_head: &str) -> Self {
+        let Some(record) = record else {
+            return Self::Begin {
+                generation: 1,
+                previous_intent: None,
+            };
         };
-    };
-    let pushed = record.pushed_commit.as_deref();
-    if record.state.is_final() {
-        if pushed == Some(local_head) {
-            return NodePublishStep::Nothing;
+        let pushed = record.pushed_commit.as_deref();
+        let Some(intended) = record.intended_commit.as_deref() else {
+            // The store writes every record with its intent; one without is
+            // left alone rather than guessed at.
+            return Self::Nothing;
+        };
+        let resolved = pushed == Some(intended);
+        match record.state {
+            NodePullRequestState::Merged | NodePullRequestState::Closed => {
+                if pushed == Some(local_head) || intended == local_head {
+                    Self::Nothing
+                } else {
+                    Self::Begin {
+                        generation: record.generation.saturating_add(1),
+                        previous_intent: None,
+                    }
+                }
+            }
+            NodePullRequestState::Publishing => Self::ResolveIntent {
+                intended: intended.to_string(),
+            },
+            NodePullRequestState::Pushed | NodePullRequestState::Open if !resolved => {
+                Self::ResolveIntent {
+                    intended: intended.to_string(),
+                }
+            }
+            NodePullRequestState::Pushed if intended != local_head => Self::Begin {
+                generation: record.generation,
+                previous_intent: Some(intended.to_string()),
+            },
+            NodePullRequestState::Pushed => Self::FindPullRequest,
+            NodePullRequestState::Open if intended != local_head => Self::RefreshPullRequest,
+            NodePullRequestState::Open => Self::Nothing,
         }
-
-        return NodePublishStep::Begin {
-            generation: record.generation.saturating_add(1),
-            previous_intent: None,
-        };
-    }
-    let Some(intended) = record.intended_commit.as_deref() else {
-        // The store writes every record with its intent; one without is
-        // left alone rather than guessed at.
-        return NodePublishStep::Nothing;
-    };
-    if record.state == NodePullRequestState::Publishing || pushed != Some(intended) {
-        return NodePublishStep::ResolveIntent {
-            intended: intended.to_string(),
-        };
-    }
-    if intended != local_head {
-        return NodePublishStep::Begin {
-            generation: record.generation,
-            previous_intent: Some(intended.to_string()),
-        };
     }
 
-    match record.state {
-        NodePullRequestState::Pushed => NodePublishStep::FindPullRequest,
-        _ => NodePublishStep::Nothing,
+    /// Decides after [`Self::RefreshPullRequest`] found the open record's
+    /// pull request in `state`: still open, push `local_head` in place;
+    /// merged or closed, the host records that and the next call to
+    /// [`Self::next`] begins the next generation.
+    #[must_use]
+    pub fn after_refresh(
+        record: &NodePullRequest,
+        local_head: &str,
+        state: ReviewRequestState,
+    ) -> Self {
+        match state {
+            ReviewRequestState::Open => match record.intended_commit.as_deref() {
+                Some(intended) if intended != local_head => Self::Begin {
+                    generation: record.generation,
+                    previous_intent: Some(intended.to_string()),
+                },
+                _ => Self::Nothing,
+            },
+            ReviewRequestState::Merged | ReviewRequestState::Closed => Self::Nothing,
+        }
     }
 }
 
@@ -124,124 +157,175 @@ pub enum NodePushNext {
     /// Record the intent as pushed.
     RecordPushed,
     /// Read the remote branch's head, then decide with
-    /// [`after_remote_read`].
-    ReadRemote,
+    /// [`Self::after_remote_read`].
+    ReadRemote(NodeRemoteReadReason),
     /// Push the intent, expecting the remote branch to hold `expected`, or
     /// to be absent when that is `None`.
     Push {
         /// What the remote branch must hold.
         expected: Option<String>,
     },
+    /// The intent is no longer in the local repository and not on the
+    /// remote, so it never reached anyone: begin the local head in its
+    /// place, in the same generation.
+    ReplaceIntent,
     /// Store the problem and push nothing more.
     Stop(NodePublishProblem),
 }
 
-/// Decides from what a push did.
-#[must_use]
-pub fn after_push(outcome: NodePushOutcome) -> NodePushNext {
-    match outcome {
-        NodePushOutcome::Pushed | NodePushOutcome::AlreadyThere => NodePushNext::RecordPushed,
-        NodePushOutcome::LeaseRefused | NodePushOutcome::Failed { .. } => NodePushNext::ReadRemote,
-        NodePushOutcome::RemoteRefused(refusal) => {
-            NodePushNext::Stop(NodePublishProblem::from(refusal))
-        }
-    }
+/// Why the publisher read the remote branch's head.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NodeRemoteReadReason {
+    /// To resolve the record's intent before any push.
+    BeforePush,
+    /// The lease was refused; `retried` once the host already pushed once
+    /// more after a refusal.
+    LeaseRefused {
+        /// Whether this refusal answered the one retry.
+        retried: bool,
+    },
+    /// The push failed for another reason.
+    PushFailed {
+        /// Whether Git asked for credentials.
+        needs_sign_in: bool,
+    },
+}
+
+/// The previous generation of a later generation's record, whose intent a
+/// finished pull request may have left unresolved.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NodePredecessor<'facts> {
+    /// Its intent.
+    pub intended: &'facts str,
+    /// Its pushed commit, which this generation carried forward as its
+    /// lease.
+    pub pushed: Option<&'facts str>,
 }
 
 /// What the publisher knew when it read the remote branch's head.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NodeRemoteRead<'facts> {
-    /// The intent being published.
-    pub intended: &'facts str,
     /// What the push expects the remote branch to hold: the record's pushed
     /// commit, `None` before a first push.
     pub expected: Option<&'facts str>,
-    /// The intent of the previous generation, when this record is a later
-    /// generation; a finished record may leave one unresolved.
-    pub previous_intended: Option<&'facts str>,
+    /// Whether the intent's commit is still in the local repository.
+    pub intent_present: bool,
+    /// The intent being published.
+    pub intended: &'facts str,
+    /// The previous generation, when this record is a later one.
+    pub predecessor: Option<NodePredecessor<'facts>>,
+    /// Why the host read.
+    pub reason: NodeRemoteReadReason,
     /// What the remote branch holds now, `None` when it is absent.
     pub remote_head: Option<&'facts str>,
-    /// The push that made the host read, `None` when it read before any
-    /// push to resolve the record's intent.
-    pub after: Option<NodePushOutcome>,
-    /// Whether the host already pushed once more after a refused lease.
-    pub already_retried: bool,
 }
 
-/// Decides from what the remote branch holds now. Every comparison is of
-/// full object IDs, never a prefix.
-///
-/// - The intent is there: record it.
-/// - Before any push: push, expecting the record's pushed commit.
-/// - After a failed push: the failure's problem.
-/// - After a refused lease, once: an absent branch is pushed expecting it
-///   absent, one at the previous generation's intent or at the expected commit
-///   is pushed expecting that commit; any other commit is someone else's, and
-///   so is anything after the one retry.
-#[must_use]
-pub fn after_remote_read(read: NodeRemoteRead<'_>) -> NodePushNext {
-    if read.remote_head == Some(read.intended) {
-        return NodePushNext::RecordPushed;
-    }
-    match read.after {
-        None => NodePushNext::Push {
-            expected: read.expected.map(str::to_string),
-        },
-        Some(NodePushOutcome::Failed { needs_sign_in }) => NodePushNext::Stop(if needs_sign_in {
-            NodePublishProblem::SignInNeeded
-        } else {
-            NodePublishProblem::PushFailed
-        }),
-        Some(_) if read.already_retried => {
-            NodePushNext::Stop(NodePublishProblem::ForeignRemoteBranch)
+impl NodePushNext {
+    /// Decides from what a push did.
+    #[must_use]
+    pub fn after_push(outcome: NodePushOutcome) -> Self {
+        match outcome {
+            NodePushOutcome::Pushed | NodePushOutcome::AlreadyThere => Self::RecordPushed,
+            NodePushOutcome::LeaseRefused => {
+                Self::ReadRemote(NodeRemoteReadReason::LeaseRefused { retried: false })
+            }
+            NodePushOutcome::Failed { needs_sign_in } => {
+                Self::ReadRemote(NodeRemoteReadReason::PushFailed { needs_sign_in })
+            }
+            NodePushOutcome::RemoteRefused(refusal) => {
+                Self::Stop(NodePublishProblem::from(refusal))
+            }
         }
-        Some(_) => match read.remote_head {
-            None => NodePushNext::Push { expected: None },
-            Some(head) if Some(head) == read.previous_intended || Some(head) == read.expected => {
-                NodePushNext::Push {
-                    expected: Some(head.to_string()),
+    }
+
+    /// Decides from what the remote branch holds now.
+    ///
+    /// - The intent is there: record it.
+    /// - Before any push: push, expecting the record's pushed commit, or
+    ///   replace an intent that is gone locally, which never left.
+    /// - After a failed push: the failure's problem.
+    /// - After a refused lease, once: an absent branch is pushed expecting it
+    ///   absent, and one at the expected commit is pushed expecting it. One at
+    ///   the previous generation's intent counts as the host's own only while
+    ///   this generation still expects the commit it carried forward, before it
+    ///   recorded a push of its own. Any other commit is someone else's, and so
+    ///   is anything after the one retry.
+    #[must_use]
+    pub fn after_remote_read(read: NodeRemoteRead<'_>) -> Self {
+        if read.remote_head == Some(read.intended) {
+            return Self::RecordPushed;
+        }
+        match read.reason {
+            NodeRemoteReadReason::BeforePush if !read.intent_present => Self::ReplaceIntent,
+            NodeRemoteReadReason::BeforePush => Self::Push {
+                expected: read.expected.map(str::to_string),
+            },
+            NodeRemoteReadReason::PushFailed {
+                needs_sign_in: true,
+            } => Self::Stop(NodePublishProblem::SignInNeeded),
+            NodeRemoteReadReason::PushFailed {
+                needs_sign_in: false,
+            } => Self::Stop(NodePublishProblem::PushFailed),
+            NodeRemoteReadReason::LeaseRefused { retried: true } => {
+                Self::Stop(NodePublishProblem::ForeignRemoteBranch)
+            }
+            NodeRemoteReadReason::LeaseRefused { retried: false } => {
+                let carried = read.predecessor.filter(|predecessor| {
+                    predecessor.pushed.is_some() && predecessor.pushed == read.expected
+                });
+                match read.remote_head {
+                    None => Self::Push { expected: None },
+                    Some(head)
+                        if Some(head) == read.expected
+                            || carried.is_some_and(|carried| carried.intended == head) =>
+                    {
+                        Self::Push {
+                            expected: Some(head.to_string()),
+                        }
+                    }
+                    Some(_) => Self::Stop(NodePublishProblem::ForeignRemoteBranch),
                 }
             }
-            Some(_) => NodePushNext::Stop(NodePublishProblem::ForeignRemoteBranch),
-        },
+        }
     }
 }
 
 /// Which of a branch's pull requests is this generation's.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NodePullRequestChoice {
-    /// An open one: record it as open.
+    /// An open one into the record's base: record it as open.
     Adopt(ReviewRequestHead),
-    /// A merged or closed one: record it as finished, never create another.
+    /// A merged or closed one into the record's base: record it as
+    /// finished, never create another.
     Finished(ReviewRequestHead),
     /// None: create the draft.
     Create,
 }
 
-/// Chooses from `found`, the branch's pull requests newest first, leaving
-/// out `earlier_display_ids`, those of the worktree's earlier generations:
-/// an open one first, then a finished one, and `Create` only when neither
-/// exists.
-#[must_use]
-pub fn choose_pull_request(
-    found: &[ReviewRequestHead],
-    earlier_display_ids: &[String],
-) -> NodePullRequestChoice {
-    let mut current = found
-        .iter()
-        .filter(|head| !earlier_display_ids.contains(&head.display_id));
-    let mut finished = None;
-    for head in current.by_ref() {
-        if head.state == ReviewRequestState::Open {
-            return NodePullRequestChoice::Adopt(head.clone());
+impl NodePullRequestChoice {
+    /// Chooses from `found`, the branch's pull requests newest first, those
+    /// into `base_branch`: an open one first, then a finished one that is
+    /// not an earlier generation's, and `Create` when neither exists. An
+    /// earlier generation's open one, which a user reopened, is adopted.
+    #[must_use]
+    pub fn choose(
+        found: &[ReviewRequestHead],
+        base_branch: &str,
+        earlier_display_ids: &[String],
+    ) -> Self {
+        let into_base = || {
+            found
+                .iter()
+                .filter(|head| head.target_branch == base_branch)
+        };
+        if let Some(open) = into_base().find(|head| head.state == ReviewRequestState::Open) {
+            return Self::Adopt(open.clone());
         }
-        finished.get_or_insert_with(|| head.clone());
-    }
 
-    finished.map_or(
-        NodePullRequestChoice::Create,
-        NodePullRequestChoice::Finished,
-    )
+        into_base()
+            .find(|head| !earlier_display_ids.contains(&head.display_id))
+            .map_or(Self::Create, |finished| Self::Finished(finished.clone()))
+    }
 }
 
 /// Why the host stopped publishing a node worktree, in its own wording.
@@ -262,6 +346,8 @@ pub enum NodePublishProblem {
     BaseCommitNotOnRemote,
     /// The remote branch holds a commit the host did not push.
     ForeignRemoteBranch,
+    /// The remote branch could not be read.
+    RemoteReadFailed,
     /// Git or the forge asked for credentials.
     SignInNeeded,
     /// The push failed.
@@ -276,29 +362,34 @@ pub enum NodePublishProblem {
 }
 
 impl NodePublishProblem {
-    /// The host's wording, at most 300 characters, holding nothing the
-    /// remote, the forge, or the model wrote.
+    /// The host's wording for a worktree published to `remote_name`, holding
+    /// nothing the forge or the model wrote and naming no forge.
     #[must_use]
-    pub fn wording(self) -> &'static str {
+    pub fn wording(self, remote_name: &str) -> String {
         match self {
-            Self::RemoteNotConfigured => "the remote `origin` is not configured",
+            Self::RemoteNotConfigured => format!("the remote `{remote_name}` is not configured"),
             Self::PushUrlDiffers => {
-                "the remote `origin` pushes to another URL than it is read from"
+                format!("the remote `{remote_name}` pushes to another URL than it is read from")
             }
-            Self::SeveralUrls => "the remote `origin` has several URLs",
-            Self::Mirror => "the remote `origin` is a mirror",
-            Self::BaseBranchMissing => "the branch it targets is missing on the remote",
-            Self::BaseCommitNotOnRemote => {
-                "it starts from local commits that are not on the remote, which it would publish"
+            Self::SeveralUrls => format!("the remote `{remote_name}` has several URLs"),
+            Self::Mirror => format!("the remote `{remote_name}` is a mirror"),
+            Self::BaseBranchMissing => "the branch it targets is missing on the remote".to_string(),
+            Self::BaseCommitNotOnRemote => "it starts from local commits that are not on the \
+                                            remote, which it would publish"
+                .to_string(),
+            Self::ForeignRemoteBranch => "its remote branch holds a commit Agentty did not push, \
+                                          so Agentty left it alone"
+                .to_string(),
+            Self::RemoteReadFailed => {
+                format!("Agentty could not read its branch on the remote `{remote_name}`")
             }
-            Self::ForeignRemoteBranch => {
-                "its remote branch holds a commit Agentty did not push, so Agentty left it alone"
+            Self::SignInNeeded => "Git or the forge asks you to sign in".to_string(),
+            Self::PushFailed => "pushing its branch failed".to_string(),
+            Self::ForgeCallFailed => "the forge did not answer as expected".to_string(),
+            Self::UsesGitLfs => {
+                "the repository uses Git LFS, which Agentty does not publish".to_string()
             }
-            Self::SignInNeeded => "Git or the forge asks you to sign in",
-            Self::PushFailed => "pushing its branch failed",
-            Self::ForgeCallFailed => "the forge did not answer as expected",
-            Self::UsesGitLfs => "the repository uses Git LFS, which Agentty does not publish",
-            Self::LostStoreRace => "another step changed its record first",
+            Self::LostStoreRace => "another step changed its record first".to_string(),
         }
     }
 }

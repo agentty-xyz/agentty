@@ -238,33 +238,6 @@ impl NodePublishConsent {
     }
 }
 
-/// What the host does after a push of `intended` was refused by its lease,
-/// from what the remote branch holds now, read from the remote itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NodePushRecovery {
-    /// The remote holds the intended commit: an earlier push landed, so the
-    /// host records it as pushed.
-    AlreadyPushed,
-    /// The remote branch is missing: the host pushes again, expecting it
-    /// absent.
-    PushAgain,
-    /// The remote holds a commit the host did not intend: someone else
-    /// pushed, so the host stores a problem and pushes nothing more.
-    Foreign,
-}
-
-impl NodePushRecovery {
-    /// Decides from the intended commit and the remote branch's head.
-    #[must_use]
-    pub fn after_lease_refusal(intended: &str, remote_head: Option<&str>) -> Self {
-        match remote_head {
-            Some(head) if head == intended => Self::AlreadyPushed,
-            None => Self::PushAgain,
-            Some(_) => Self::Foreign,
-        }
-    }
-}
-
 /// What the host found about one node worktree itself, checking in this
 /// order and stopping at the first that does not hold: its record is ready,
 /// [`ExecutionGraph::worktree_settled`] holds, it is clean with no Git
@@ -329,14 +302,18 @@ pub enum NodePublishWait {
     NothingToPublish,
     /// The session branch it starts from is not published.
     SessionNotPublished,
+    /// The session branch is published but does not hold the commit it
+    /// starts from yet.
+    SessionBaseNotPushed,
     /// The worktree it stacks on has no open pull request.
     BaseNotOpen,
-    /// The review request it stacks on was closed.
+    /// The pull request it stacks on was closed.
     BaseClosed,
     /// A commit message on its branch could mention someone or close an
     /// issue.
     UncleanCommitMessage,
-    /// The worktree it stacks on was pushed again since this one started.
+    /// The worktree it stacks on was pushed again, or its pull request
+    /// merged, since this one started: it needs a rebase.
     NeedsRestack,
 }
 
@@ -359,8 +336,11 @@ impl NodePublishWait {
             Self::OtherBranch => "its worktree is not on its own branch",
             Self::NothingToPublish => "has no commits to publish",
             Self::SessionNotPublished => "waits for the session branch to be published",
+            Self::SessionBaseNotPushed => {
+                "waits for the session branch to hold the commit it starts from"
+            }
             Self::BaseNotOpen => "waits for the pull request it builds on",
-            Self::BaseClosed => "the review request it builds on was closed",
+            Self::BaseClosed => "the pull request it builds on was closed",
             Self::UncleanCommitMessage => {
                 "a commit message on its branch is not safe to publish as written"
             }
@@ -412,7 +392,13 @@ impl NodePublishReadiness {
                 state: Some(NodePullRequestState::Open),
                 on_pushed_commit: true,
             } => None,
-            NodePublishBase::SessionBranch { .. } => Some(NodePublishWait::SessionNotPublished),
+            NodePublishBase::SessionBranch {
+                published: false, ..
+            } => Some(NodePublishWait::SessionNotPublished),
+            NodePublishBase::SessionBranch {
+                published: true,
+                holds_base: false,
+            } => Some(NodePublishWait::SessionBaseNotPushed),
             NodePublishBase::Dependency {
                 state: Some(NodePullRequestState::Open),
                 on_pushed_commit: false,
@@ -425,7 +411,10 @@ impl NodePublishReadiness {
                 state: Some(NodePullRequestState::Closed),
                 ..
             } => Some(NodePublishWait::BaseClosed),
-            NodePublishBase::Dependency { .. } => Some(NodePublishWait::BaseNotOpen),
+            NodePublishBase::Dependency {
+                state: None | Some(NodePullRequestState::Publishing | NodePullRequestState::Pushed),
+                ..
+            } => Some(NodePublishWait::BaseNotOpen),
         };
 
         consent_wait

@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 
 use super::{
     NodePublishBase, NodePublishConsent, NodePublishFacts, NodePublishReadiness, NodePublishWait,
-    NodePublishWorktree, NodePullRequestState, NodePushRecovery, SessionNodePublish,
+    NodePublishWorktree, NodePullRequestState, SessionNodePublish,
 };
 use crate::test_support::graph_node;
 use crate::{
@@ -268,7 +268,7 @@ fn readiness_checks_the_base_after_the_worktree() {
                 published: true,
                 holds_base: false,
             },
-            Some(NodePublishWait::SessionNotPublished),
+            Some(NodePublishWait::SessionBaseNotPushed),
         ),
         (
             dependency(Some(NodePullRequestState::Merged), true),
@@ -326,6 +326,7 @@ fn every_wait_has_distinct_host_wording() {
         NodePublishWait::OtherBranch,
         NodePublishWait::NothingToPublish,
         NodePublishWait::SessionNotPublished,
+        NodePublishWait::SessionBaseNotPushed,
         NodePublishWait::BaseNotOpen,
         NodePublishWait::BaseClosed,
         NodePublishWait::UncleanCommitMessage,
@@ -420,27 +421,6 @@ fn progress_of_another_revision_or_graph_settles_nothing() {
     assert!(settled);
     assert!(!other_revision);
     assert!(!other_graph);
-}
-
-#[test]
-fn a_lease_refusal_is_resolved_by_what_the_remote_holds() {
-    // Arrange
-    let intended = "1".repeat(40);
-    let other = "2".repeat(40);
-
-    // Act, Assert
-    assert_eq!(
-        NodePushRecovery::after_lease_refusal(&intended, Some(&intended)),
-        NodePushRecovery::AlreadyPushed
-    );
-    assert_eq!(
-        NodePushRecovery::after_lease_refusal(&intended, None),
-        NodePushRecovery::PushAgain
-    );
-    assert_eq!(
-        NodePushRecovery::after_lease_refusal(&intended, Some(&other)),
-        NodePushRecovery::Foreign
-    );
 }
 
 #[test]
