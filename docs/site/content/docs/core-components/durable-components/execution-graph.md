@@ -110,7 +110,9 @@ flowchart TD
   refused for canceled and completed graphs; launch limits stay as approved.
 - Deleting the owning session removes its graph records.
 
-Hosts act on these records through `SessionService`.
+Hosts act on these records through `SessionService`; see
+[Graph Node API](@/docs/core-components/execution-components/graph-node-api.md#functions)
+for each method.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md) for the design reasons
 and [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals) for

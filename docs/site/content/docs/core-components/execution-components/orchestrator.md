@@ -132,7 +132,9 @@ brief lists the unclaimed events, oldest first, and that turn claims them when i
 persists. A user turn also shows and claims the events of an automatic turn that ended
 before it finished. See
 [Session Orchestration](@/docs/core-components/durable-components/session-orchestration.md)
-for the records and
+for the records,
+[Graph Chat API](@/docs/core-components/execution-components/graph-chat-api.md) for
+every field, and
 [Execution Graphs](@/docs/architecture/execution-graphs.md#orchestrated-sessions) for
 the design reasons.
 
