@@ -13,17 +13,15 @@ approved `/graph` proposals both run on this executor.
 
 ## Graph and Node Identity
 
-Model proposals are separate from executable snapshots: a read-only utility run produces
-a clarification or a logical proposal, and pure host resolution, not the model, rejects
-unsupported profiles and permission escalation, allocates identities, binds Envs, and
-validates the graph. Approving an exact version publishes the resolved snapshot and its
-limits in one transaction before dispatch, so restoring a proposal or repeating an
-approval never replenishes limits or starts execution. A graph's label is kept beside
-its snapshots rather than in them, so labeling never changes stored bytes. Requests use
-`TurnPrompt` to keep image attachments and separate user text from generated evidence.
-See
-[Execution Graph](@/docs/core-components/durable-components/execution-graph.md#identity)
-for identity and records.
+Model proposals are separate from executable snapshots, so a model only describes work
+and the host decides what runs: resolution, not the model, binds identities, Envs, and
+permissions, and only the approval of an exact version launches anything. A graph's
+label is kept beside its snapshots rather than in them, so labeling never changes stored
+bytes. Requests use `TurnPrompt` to keep image attachments and separate user text from
+generated evidence. See
+[Graph Proposals and Replies](@/docs/core-components/execution-components/graph-proposals.md)
+and
+[Execution Graph](@/docs/core-components/durable-components/execution-graph.md#identity).
 
 ## Node Hierarchy
 
@@ -49,8 +47,7 @@ for the rules.
 ## Gates and Exact Handoffs
 
 Dependencies require settled, question-free execution, a validated named output, or user
-acceptance of that output. Successful provider execution alone does not satisfy a result
-gate or complete a task. Multiple prerequisites form a join; every gate must hold.
+acceptance of that output. Multiple prerequisites form a join; every gate must hold.
 
 A `GraphInputBinding` names its producer and output and must have a matching validation
 or acceptance dependency. Each named output is a complete response under the node's
@@ -184,16 +181,10 @@ sequence, and inputs pinned under an earlier revision stay exact. A full revisio
 that lineage. `GraphExecutor::run_ready` reloads the graph every scan, so a live driver
 dispatches appended nodes once woken.
 
-A `/graph` expansion starts only from an explicit user request, which names no target;
-an orchestrator's `expand_graph` names its graph by the handle its brief showed. The
-host captures at most eight candidates, graphs an approved proposal launched that can
-still be resumed, completed ones included, each at its current revision under a handle
-such as `graph-2`; the proposal names a `target`, a new labeled graph or one candidate
-at the revision it was shown. The host resolves it against the captured candidates and
-never guesses: an unknown graph, another revision, or a missing target while candidates
-exist becomes a clarification question. Approval re-resolves the same target, so an
-expansion lands only on the revision the user saw, and wakes or resumes the graph's
-driver.
+An expansion names its target graph and revision, and the host resolves it only against
+what it showed, never guessing, so an expansion lands on the revision the user or chat
+saw; see
+[Graph Proposals and Replies](@/docs/core-components/execution-components/graph-proposals.md#generation).
 
 ## Session Document
 
@@ -258,30 +249,9 @@ shares the claim's writer lock, so a node is either claimed or withdrawn. See
 [Execution Graph](@/docs/core-components/durable-components/execution-graph.md#guarantees)
 for each control's rules.
 
-A chat reply to an output awaiting acceptance is saved with the exact output version and
-execution it answered, and a read-only decision run classifies it once. A reply that a
-restart left unapplied is applied at startup and resumes its graph, as the user's
-explicit request to continue; revision guidance keeps the reply's identity, so
-redelivery never continues the node twice. A reply is not recovered once its output
-version was accepted or replaced by a newer version.
-
-With several graphs, the session's pending proposal, node questions, and outputs
-awaiting acceptance can wait at once. Chat replies answer them one at a time in the
-order they arose: a node question by the time its chat message was written, an output by
-the time its version was validated, and a proposal by the time it was requested, with
-ties in graph creation and declaration order. The terminal composer names the item the
-next reply answers and binds its message to that exact item; the message is refused,
-keeping its draft, once that item no longer waits or while an item waits that the
-composer did not name. The session view's `n` moves the next reply to the following
-item; in an orchestrated session the message reaches the orchestrator until `n` moves it
-to an item. A recovered reply always acts on the item it was recorded for.
-
-An output of a paused graph other than the session's newest working graph waits for a
-resume: no reply reaches it, and waiting counts show it as needing a resume rather than
-waiting for a reply. Session API messages, including remote control, never read the
-terminal's `n` and answer only what the session snapshot exposes: the pending proposal
-its graph summary shows first, then the node question asked last, whose questions the
-snapshot reports, then an output awaiting acceptance in the graph the summary shows. The
-summary shows the latest proposal while it is pending or approved; once it was canceled,
-it shows the newest approved proposal and its graph instead. When only other items wait,
-the message is refused with the name of the first one.
+A chat reply is bound to the exact item it answers and saved before it acts, so a reply
+a restart left unapplied acts at startup on the item it was recorded for, as the user's
+explicit request to continue, and never on whatever waits next. Replies answer waiting
+items one at a time in the order they arose, so a message never lands on an item the
+user was not shown; see
+[Graph Proposals and Replies](@/docs/core-components/execution-components/graph-proposals.md#reply-order).

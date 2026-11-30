@@ -55,12 +55,10 @@ flowchart LR
 ## Reading and Writing
 
 - At admission, a task-conversation node's prompt carries the entries since the newest
-  replacement as a fenced JSON array: the host writes each entry's version, author, and
-  kind, and only `text` is the author's, escaped so it can close no tag and form no
-  mention or image placeholder.
-- The entries fit 16 KiB, each counted as its raw text plus a fixed overhead. Past it
-  the oldest are left out whole, except that an opening replacement keeps its newest
-  part, and the host says what it left out and whether the document is full.
+  replacement as host-framed data within 16 KiB, oldest left out first; only each
+  entry's `text` is the author's.
+- An [orchestrator](@/docs/core-components/execution-components/orchestrator.md) turn's
+  brief carries the newest entries, 3 KiB of text in all.
 - A document that cannot be read fails no node: the node runs without it, and one
   warning per graph says so.
 - The prompt invites up to five notes through the response's `notes` field. Notes stay

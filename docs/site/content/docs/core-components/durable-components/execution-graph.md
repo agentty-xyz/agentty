@@ -15,19 +15,14 @@ them.
 ## Connections
 
 ```mermaid
-flowchart LR
-  PR[Proposal version] -->|exact-version approval| G[Execution Graph]
-  S[Session] -->|owns several| G
-  X[Expansion] -->|appends a revision| G
+flowchart TD
+  PR[Proposal version] -->|approval| G[Execution Graph]
+  L[Expansions, withdrawals, cancellations, continuations, budget] -.->|recorded for| G
   G -->|contains| N[Node]
-  N -->|optional parent| N
   N -->|captures| AD[Agent Definition]
-  N -->|session or task worktree| E[Env]
-  N -->|task conversation runs as| T[Task attempt]
-  N -->|fresh context runs as| R[Run]
-  N -->|publishes| O[Result version]
-  O -->|pinned input of dependents| N
-  L[Withdrawal, cancellation, continuation, budget] -.->|beside the snapshots| G
+  N -->|works in| E[Env]
+  N -->|runs as| T[Task attempt or Run]
+  N -->|publishes| O[Result version, pinned by dependents]
 ```
 
 ## Identity
@@ -84,7 +79,9 @@ flowchart LR
   or complete a task. Acceptance names one exact validated output version.
 - A graph completes only when every node of its current revision settled successfully
   without questions or was withdrawn. Completion accepts no output, and an approved
-  expansion reopens it.
+  expansion reopens it. A driver that read its graph complete just before an approval
+  reopened it marks itself stopped and reads the graph again, so either the approval
+  starts a driver or the old one keeps driving.
 - Restart restores snapshots and results without dispatching work; resume is explicit,
   by control or by a chat reply saved before the restart.
 - Cancellation is terminal for that graph. Canceling one running or queued task node
@@ -95,11 +92,15 @@ flowchart LR
 - A node that never started can be withdrawn with its unstarted dependents, and a parent
   with its unstarted children (`ExecutionGraph::withdrawal_closure`); a started node in
   that set refuses the whole withdrawal. Each action ID is recorded once, and canceled,
-  completed, and focused-review graphs refuse it.
+  completed, and focused-review graphs refuse it. Progress reports each withdrawn node
+  as `Withdrawn`, with who withdrew it and the node the withdrawal named, and an output
+  that only withdrawn nodes waited for no longer awaits approval, which the session chat
+  says.
 - Once executions are linked, a revision only appends nodes, by an explicit, approved
   expansion, also of a completed graph but never of a canceled one. Existing nodes,
   their executions, and their pinned inputs never change; appended nodes spend from the
-  existing budgets and may not depend on or be children of a withdrawn node.
+  existing budgets, so an expansion never adds provider calls, and may not depend on or
+  be children of a withdrawn node.
 - Accepted outputs and nodes with started dependents are final. Continuations never
   rewrite earlier attempts or pinned inputs, and identical delivery never executes
   twice.
@@ -109,11 +110,7 @@ flowchart LR
   refused for canceled and completed graphs; launch limits stay as approved.
 - Deleting the owning session removes its graph records.
 
-Hosts act on these records through `SessionService`: `start_execution_graph`,
-`get_execution_graph`, `cancel_execution_graph`, `cancel_execution_graph_node`,
-`withdraw_execution_graph_node`, `continue_execution_graph_node`,
-`resume_execution_graph`, `extend_execution_graph_budget`, and
-`accept_execution_graph_result`.
+Hosts act on these records through `SessionService`.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md) for the design reasons
 and [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals) for

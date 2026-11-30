@@ -1,7 +1,7 @@
 +++
 title = "Orchestrator"
 description = "How an orchestrated session's chat turn reads its graphs, asks for graph actions, and hears what settled."
-weight = 6
+weight = 7
 +++
 
 The orchestrator is the chat turn of a session whose first graph proposal was approved:

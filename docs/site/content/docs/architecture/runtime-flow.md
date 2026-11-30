@@ -265,13 +265,9 @@ still pending when the turn's events end runs before post-turn effects start.
 Session chat also routes replies for
 [execution graphs](@/docs/architecture/execution-graphs.md). A pending graph proposal, a
 graph node waiting for answers, and an output a pending node waits to see accepted each
-wait for a chat reply, across all of the session's graphs. They are answered one at a
-time in the order they arose: the composer names the item the next reply answers, and a
-composer message is bound to that exact item and refused, keeping its draft, once the
-item no longer waits or when an item waits that the composer did not name. Session API
-messages, including remote control, answer only an item the session snapshot exposes,
-chosen without the terminal's choice, and are refused when only other items wait; see
-[reply order](@/docs/architecture/execution-graphs.md#lifecycle-and-explicit-recovery).
+wait for a chat reply, across all of the session's graphs, and are answered one at a
+time in the order they arose; see
+[reply order](@/docs/core-components/execution-components/graph-proposals.md#reply-order).
 The message is a reply to that exact proposal version, execution, or output version. A
 reply to an output of the session's newest working graph first resumes that graph
 through the command gateway when it is paused, so the work stays inside it. A read-only
