@@ -1,7 +1,5 @@
 //! Chat Completions chunk stream accumulation tests.
 
-use std::fmt::Write as _;
-
 use serde_json::json;
 
 use crate::chat_completion::ChunkStream;
@@ -211,25 +209,27 @@ fn stops_answer_text_that_repeats_itself_but_not_reasoning() {
 #[test]
 fn bounds_the_accumulated_content() {
     // Arrange
+    // Answer text overflows only last: the size check runs before the
+    // repetition guard, which would otherwise scan half the limit byte by
+    // byte.
     let half = "x".repeat(SUCCESS_BODY_LIMIT_BYTES / 2 + 1);
-    // Answer text must vary, or the repetition guard stops it first.
-    let varied = (0..=SUCCESS_BODY_LIMIT_BYTES / 32).fold(String::new(), |mut text, index| {
-        let _ = write!(text, "{index:016x}");
-
-        text
-    });
-    let content = json!({"choices": [{"index": 0, "delta": {"content": varied}}]});
+    let content = json!({"choices": [{"index": 0, "delta": {"content": half}}]});
     let reasoning = json!({"choices": [{"index": 0, "delta": {"reasoning_content": half}}]});
     let call = json!({"choices": [{"index": 0,
         "delta": {"tool_calls": [{"index": 0, "function": {"arguments": half}}]}}]});
     let mut oversized_text = ChunkStream::new(false);
+    let mut oversized_thought = ChunkStream::new(false);
     let mut oversized_call = ChunkStream::new(false);
 
     // Act
-    let first = oversized_text.push(format!("data: {content}\n\n").as_bytes());
-    let oversized_text = oversized_text.push(format!("data: {reasoning}\n\n").as_bytes());
+    let first = oversized_text.push(format!("data: {reasoning}\n\n").as_bytes());
+    let oversized_text = oversized_text.push(format!("data: {content}\n\n").as_bytes());
+    oversized_thought
+        .push(format!("data: {call}\n\n").as_bytes())
+        .expect("half the limit should read");
+    let oversized_thought = oversized_thought.push(format!("data: {reasoning}\n\n").as_bytes());
     oversized_call
-        .push(format!("data: {content}\n\n").as_bytes())
+        .push(format!("data: {reasoning}\n\n").as_bytes())
         .expect("half the limit should read");
     let oversized_call = oversized_call.push(format!("data: {call}\n\n").as_bytes());
 
@@ -237,6 +237,10 @@ fn bounds_the_accumulated_content() {
     assert!(matches!(first, Ok(false)));
     assert!(matches!(
         oversized_text,
+        Err(TransportError::ResponseBodyTooLarge)
+    ));
+    assert!(matches!(
+        oversized_thought,
         Err(TransportError::ResponseBodyTooLarge)
     ));
     assert!(matches!(
