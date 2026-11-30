@@ -207,6 +207,32 @@ impl ReviewRequestSummary {
     }
 }
 
+/// One review request of a branch, as the forge reports it, with its head
+/// commit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewRequestHead {
+    /// Provider display id such as GitHub `#123`.
+    pub display_id: String,
+    /// Full lowercase object ID of the commit the review request shows.
+    pub head_commit: String,
+    /// Whether the forge shows it as a draft; an answer without the field
+    /// is refused.
+    pub is_draft: bool,
+    /// Its normalized lifecycle state; a closed one with no merge time is
+    /// closed.
+    pub state: ReviewRequestState,
+    /// Branch it asks to merge into: checked to be a name Git accepts as a
+    /// branch and reads as nothing else, and otherwise as the forge
+    /// answered it.
+    pub target_branch: String,
+    /// Its title as the forge holds it: untrusted and unbounded, so the
+    /// caller cleans and bounds it before showing or storing it.
+    pub title: String,
+    /// Its address, composed by the adapter from the remote and the number,
+    /// never taken from the forge.
+    pub web_url: String,
+}
+
 /// Boxed async result used by review-request trait methods.
 pub type ForgeFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 

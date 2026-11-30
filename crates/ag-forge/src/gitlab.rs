@@ -5,14 +5,16 @@ use std::sync::Arc;
 use serde::Deserialize;
 use url::{Url, form_urlencoded};
 
+use super::client::any_state_read_refused;
 use super::{
     CreateReviewRequestInput, ForgeCommand, ForgeCommandRunner, ForgeFuture, ForgeKind,
     ForgeRemote, MergeReviewRequestInput, ReviewCheckFailure, ReviewComment,
     ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewCommentThread, ReviewRequestAdapter,
-    ReviewRequestAttention, ReviewRequestError, ReviewRequestMergeOutcome, ReviewRequestMetadata,
-    ReviewRequestMetadataEdit, ReviewRequestOperations, ReviewRequestState, ReviewRequestSummary,
-    SyncReviewRequestMetadataConfig, UpdateReviewRequestInput, is_gitlab_host, map_parse_error,
-    normalize_provider_label, parse_remote_url, status_summary_parts, strip_port,
+    ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestMergeOutcome,
+    ReviewRequestMetadata, ReviewRequestMetadataEdit, ReviewRequestOperations, ReviewRequestState,
+    ReviewRequestSummary, SyncReviewRequestMetadataConfig, UpdateReviewRequestInput,
+    is_gitlab_host, map_parse_error, normalize_provider_label, parse_remote_url,
+    status_summary_parts, strip_port,
 };
 
 /// Lowest GitLab project access level trusted to request changes: Developer.
@@ -790,6 +792,28 @@ impl ReviewRequestAdapter for GitLabReviewRequestAdapter {
     ) -> ForgeFuture<Result<(), ReviewRequestError>> {
         self.operations
             .ensure_authenticated_future(remote.clone(), Self::auth_status_command)
+    }
+
+    fn reads_any_state(&self) -> bool {
+        false
+    }
+
+    /// Refuses: this adapter does not read merge requests in any state yet.
+    fn find_all_authenticated_by_source_branch(
+        &self,
+        remote: ForgeRemote,
+        _source_branch: String,
+    ) -> ForgeFuture<Result<Vec<ReviewRequestHead>, ReviewRequestError>> {
+        Box::pin(async move { Err(any_state_read_refused(remote.forge_kind)) })
+    }
+
+    /// Refuses: this adapter does not read merge requests in any state yet.
+    fn authenticated_review_request_head(
+        &self,
+        remote: ForgeRemote,
+        _display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestHead, ReviewRequestError>> {
+        Box::pin(async move { Err(any_state_read_refused(remote.forge_kind)) })
     }
 
     /// Finds one existing merge request for `source_branch`.
