@@ -11,6 +11,7 @@ use ag_protocol::{
 use ag_session::test_support as fixture;
 use testty::assertion;
 use testty::frame::TerminalFrame;
+use testty::journey::Journey;
 use testty::region::Region;
 use testty::scenario::Scenario;
 
@@ -150,6 +151,18 @@ fn proposal(nodes: Vec<GraphProposalNode>, target: GraphProposalTarget) -> Graph
     }
 }
 
+/// Waits until the automatic turn that answered `answer` has ended and the
+/// session is review-ready again, so its composer takes `/graph`: the answer
+/// is shown before the session leaves its working state.
+fn review_ready(answer: &'static [&'static str]) -> Journey {
+    Journey::new("review_ready")
+        .with_description("Wait until the automatic turn ended and the session is review-ready")
+        .step(common::wait_for_frame_text(
+            answer,
+            &["Working...", "Reviewing graph results"],
+        ))
+}
+
 /// Requests a graph for `task` from the session view and waits for the
 /// proposal `ready` notice.
 fn request_graph(scenario: Scenario, task: &str, ready: &str) -> Scenario {
@@ -214,7 +227,7 @@ async fn a_new_round_of_work_runs_as_a_separate_graph() -> E2eResult {
                     .wait_for_text("✓ Completed", 10000)
                     // The settled graph starts an automatic turn first.
                     .wait_for_text("Research settled.", 10000)
-                    .wait_for_stable_frame(500, 5000);
+                    .compose(&review_ready(&["Research settled."]));
                 let scenario = request_graph(
                     scenario,
                     "Implement the cache",
@@ -231,7 +244,7 @@ async fn a_new_round_of_work_runs_as_a_separate_graph() -> E2eResult {
                         &[],
                     ))
                     .wait_for_text("Implementation settled.", 10000)
-                    .wait_for_stable_frame(500, 5000)
+                    .compose(&review_ready(&["Implementation settled."]))
                     .capture_labeled("graphs", "Both graphs are listed with their labels")
                     .press_key("w")
                     .wait_for_text("Graph 2/2: implementation", 5000)
@@ -292,7 +305,7 @@ async fn a_follow_up_request_extends_the_first_of_two_graphs() -> E2eResult {
                 let scenario = reply(scenario, "Approve it")
                     .wait_for_text("✓ Completed", 10000)
                     .wait_for_text("Research settled.", 10000)
-                    .wait_for_stable_frame(500, 5000);
+                    .compose(&review_ready(&["Research settled."]));
                 let scenario =
                     request_graph(scenario, "Implement the cache", "new graph implementation");
                 let scenario = reply_to_first_waiting(scenario, "Approve it")
@@ -301,7 +314,7 @@ async fn a_follow_up_request_extends_the_first_of_two_graphs() -> E2eResult {
                         &[],
                     ))
                     .wait_for_text("Implementation settled.", 10000)
-                    .wait_for_stable_frame(500, 5000);
+                    .compose(&review_ready(&["Implementation settled."]));
                 let scenario = request_graph(
                     scenario,
                     "Summarize the research",

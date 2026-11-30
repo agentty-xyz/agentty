@@ -41,3 +41,27 @@ fn reconciles_report_the_session_updated_once_the_last_of_a_wave_ends_after_one_
     assert!(after_all);
     assert!(!reconciles.is_reconciling("sess"));
 }
+
+#[test]
+fn a_reconcile_that_records_nothing_reports_the_session_to_what_found_it_reconciling() {
+    // Arrange
+    let reconciles = OrchestrationReconciles::default();
+    let (sender, mut events) = mpsc::unbounded_channel();
+    let session = SessionId::from("sess");
+    let reconcile = reconciles.begin(&session, sender, SessionUpdateVersionMap::default());
+
+    // Act: something finds the session reconciling, and the reconcile
+    // ends without recording anything.
+    let found = reconciles.is_reconciling("sess");
+    drop(reconcile);
+    let reported = events.try_recv();
+
+    // Assert
+    assert!(found);
+    assert!(matches!(
+        reported,
+        Ok(AppEvent::SessionUpdated { session_id, .. }) if session_id == session
+    ));
+    assert!(events.try_recv().is_err());
+    assert!(!reconciles.is_reconciling("sess"));
+}

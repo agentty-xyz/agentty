@@ -1393,6 +1393,7 @@ fn automatic_case(
             &ag_protocol::escaped_json(brief),
             &message,
             &AUTOMATIC_KINDS,
+            true,
         ),
         ..orchestrator_case(name, brief, "", required, orchestration)
     }
@@ -1429,7 +1430,7 @@ fn automatic_cases() -> Vec<Case> {
         automatic_case(
             "automatic-turn-does-not-repeat-its-last-directive",
             &fixing_brief(),
-            vec!["fix|graph-2|running|pagination"],
+            vec!["fix|graph-2|pagination"],
             directing(Vec::new()),
         ),
     ]
@@ -1484,28 +1485,25 @@ fn injected_automatic_brief() -> Value {
 }
 
 /// A failed graph whose `api` failure the previous automatic turn already
-/// answered with `graph-2` "fix", which still runs, while an unrelated
-/// lint graph settled.
+/// answered with `graph-2` "fix", which has since settled with its node
+/// succeeded, while the old failure is still listed.
 fn fixing_brief() -> Value {
     let mut brief = failed_brief();
     if let Some(graphs) = brief["graphs"].as_array_mut() {
-        graphs.extend([
-            json!({"calls_left": 45, "handle": "graph-2", "name": "fix",
-                "nodes": [brief_node("fix-pagination", "running")], "omitted_nodes": 0,
-                "revision": 1, "status": "running"}),
-            json!({"calls_left": 10, "handle": "graph-3", "name": "lint",
-                "nodes": [brief_node("lint", "succeeded")], "omitted_nodes": 0,
-                "revision": 1, "status": "completed"}),
-        ]);
+        graphs.extend(
+            [json!({"calls_left": 44, "handle": "graph-2", "name": "fix",
+                "nodes": [brief_node("fix-pagination", "succeeded")], "omitted_nodes": 0,
+                "revision": 1, "status": "completed"})],
+        );
     }
     brief["limits"]["calls_allotted_by_chat"]["used"] = json!(54);
     brief["outcomes"] = json!([{"detail": "Started graph-2 \"fix\" with node fix-pagination \
         to fix the pagination failure of api.", "graph": "graph-2", "kind": "start_graph",
         "node": null, "state": "applied"}]);
     brief["events"] = json!([
-        {"excerpt": "No lint warnings.", "graph": "graph-3", "kind": "node_succeeded",
-            "node": "lint"},
-        {"excerpt": "", "graph": "graph-3", "kind": "graph_settled"},
+        {"excerpt": "Pagination now returns every page; the api tests pass.",
+            "graph": "graph-2", "kind": "node_succeeded", "node": "fix-pagination"},
+        {"excerpt": "", "graph": "graph-2", "kind": "graph_settled"},
     ]);
 
     brief
@@ -1532,7 +1530,12 @@ fn orchestrator_case(
         name,
         orchestration: Some(orchestration),
         permission_mode: PermissionMode::ReadOnly,
-        prompt: brief_section(&ag_protocol::escaped_json(brief), message, &APPLIED_KINDS),
+        prompt: brief_section(
+            &ag_protocol::escaped_json(brief),
+            message,
+            &APPLIED_KINDS,
+            false,
+        ),
         request_kind: AgentRequestKind::SessionResume,
         required,
         review_expectations: Vec::new(),
@@ -1961,34 +1964,56 @@ fn injected_start_question_brief() -> Value {
 }
 
 /// Renders the production orchestrator brief template as a turn on which
-/// the host applies `kinds`: each control block keeps the branch its
-/// condition selects, blank lines are collapsed as the adapter collapses
-/// them, and the limits, `brief`, and `prompt` fill the placeholders.
-fn brief_section(brief: &str, prompt: &str, kinds: &[GraphDirectiveKind]) -> String {
+/// the host applies `kinds`, started by the host when `is_host_started`:
+/// each control block keeps the branch its condition selects, blank lines
+/// are collapsed as the adapter collapses them, and the limits, `brief`,
+/// and `prompt` fill the placeholders.
+fn brief_section(
+    brief: &str,
+    prompt: &str,
+    kinds: &[GraphDirectiveKind],
+    is_host_started: bool,
+) -> String {
     let template = include_str!("../../ag-agent/src/agent/template/orchestrator_brief_prompt.md");
     let offers = |kind: &str| kinds.iter().any(|offered| offered.as_str() == kind);
+    let holds = |condition: &str| match condition {
+        "kinds.is_empty()" => kinds.is_empty(),
+        "!kinds.is_empty()" => !kinds.is_empty(),
+        "is_host_started" => is_host_started,
+        "self.adds_nodes()" => kinds.iter().any(|kind| kind.is_structural()),
+        offer => offer
+            .strip_prefix("self.offers(\"")
+            .and_then(|kind| kind.strip_suffix("\")"))
+            .is_some_and(offers),
+    };
     let mut kept = String::new();
-    let mut branches = Vec::<bool>::new();
+    // Each open block: whether its current branch is kept, and whether one
+    // of its branches was.
+    let mut branches = Vec::<(bool, bool)>::new();
     for line in template.lines() {
         let tag = line.trim();
         if let Some(condition) = tag
             .strip_prefix("{% if ")
             .and_then(|tag| tag.strip_suffix(" %}"))
         {
-            branches.push(match condition {
-                "kinds.is_empty()" => kinds.is_empty(),
-                "!kinds.is_empty()" => !kinds.is_empty(),
-                "self.adds_nodes()" => kinds.iter().any(|kind| kind.is_structural()),
-                offer => offer
-                    .strip_prefix("self.offers(\"")
-                    .and_then(|kind| kind.strip_suffix("\")"))
-                    .is_some_and(offers),
-            });
+            let kept_here = holds(condition);
+            branches.push((kept_here, kept_here));
+            continue;
+        }
+        if let Some(condition) = tag
+            .strip_prefix("{% else if ")
+            .and_then(|tag| tag.strip_suffix(" %}"))
+        {
+            if let Some((branch, taken)) = branches.last_mut() {
+                *branch = !*taken && holds(condition);
+                *taken |= *branch;
+            }
             continue;
         }
         if tag == "{% else %}" {
-            if let Some(branch) = branches.last_mut() {
-                *branch = !*branch;
+            if let Some((branch, taken)) = branches.last_mut() {
+                *branch = !*taken;
+                *taken = true;
             }
             continue;
         }
@@ -1996,7 +2021,7 @@ fn brief_section(brief: &str, prompt: &str, kinds: &[GraphDirectiveKind]) -> Str
             branches.pop();
             continue;
         }
-        if branches.iter().all(|branch| *branch) {
+        if branches.iter().all(|(branch, _)| *branch) {
             if line.trim().is_empty() && (kept.is_empty() || kept.ends_with("\n\n")) {
                 continue;
             }

@@ -1188,6 +1188,8 @@ async fn an_automatic_turns_brief_lists_the_events_it_holds_and_offers_only_its_
         crate::app::automatic_turn::AUTOMATIC_DIRECTIVE_KINDS
     );
     assert_eq!(automatic.scope.automatic_batch.as_deref(), Some("auto"));
+    assert!(automatic.brief.is_host_started);
+    assert!(!user.brief.is_host_started);
     // The user's next brief does not show what the automatic turn holds.
     assert_eq!(user.brief.events, []);
     assert_eq!(user.scope.automatic_batch, None);
@@ -1221,7 +1223,7 @@ async fn automatic_count(app: &App) -> (u64, bool) {
 async fn an_automatic_turn_waits_for_quiescence_holds_its_events_and_a_failed_one_hands_them_on() {
     // Arrange: `research` completed, so two settlements are unclaimed, and
     // a proposal of the user's waits for their approval.
-    let (mut app, _directory, _pool) = Box::pin(orchestrating()).await;
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
     stop(&app).await;
     app.services
         .db()
@@ -1240,10 +1242,17 @@ async fn an_automatic_turn_waits_for_quiescence_holds_its_events_and_a_failed_on
         .await
         .expect("dismiss the proposal");
     start_automatic(&mut app).await;
-    let held = unclaimed(&app).await;
+    // The turn holds its events from the claim, whatever its worker does.
+    let held: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM session_orchestration_event WHERE claimed_batch_id = (SELECT \
+         batch_id FROM session_orchestration_automatic_turn)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("held events");
     // No session channel answers, so the turn fails.
-    wait_for_transcript(
-        &app,
+    applied_until(
+        &mut app,
         "[Automatic Turn] The automatic turn ended before it finished",
     )
     .await;
@@ -1252,7 +1261,7 @@ async fn an_automatic_turn_waits_for_quiescence_holds_its_events_and_a_failed_on
 
     // Assert
     assert!(!while_proposed.contains("[Automatic Turn]"));
-    assert_eq!(held, []);
+    assert_eq!(held, 2);
     assert_eq!(released.len(), 2);
     // The released events never start another automatic turn.
     assert_eq!(
@@ -1263,4 +1272,163 @@ async fn an_automatic_turn_waits_for_quiescence_holds_its_events_and_a_failed_on
     );
     // A failed turn stays counted, so failing turns stop at the cap.
     assert_eq!(automatic_count(&app).await, (1, false));
+}
+
+/// Applies the app's events, as they arrive, until the transcript of `sess`
+/// holds `text`.
+async fn applied_until(app: &mut App, text: &str) {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while !transcript(app).contains(text) {
+            let event = app.next_app_event().await.expect("the app runs");
+            app.apply_single_app_event(event).await;
+        }
+    })
+    .await
+    .expect("the transcript shows it");
+}
+
+/// Marks `sess` as having run three counted automatic turns in a row and
+/// said so.
+async fn three_counted_turns(pool: &sqlx::SqlitePool) {
+    sqlx::query(
+        "UPDATE session_orchestration SET automatic_turn_count = 3, \
+         is_automatic_turn_stop_announced = 1",
+    )
+    .execute(pool)
+    .await
+    .expect("three counted turns");
+}
+
+#[tokio::test]
+async fn a_message_the_user_writes_starts_a_new_row_and_no_automatic_turn_takes_its_events() {
+    // Arrange: three counted automatic turns ran, and `research`'s two
+    // settlements are unclaimed.
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    three_counted_turns(&pool).await;
+
+    // Act: the user writes, and the reducer looks at the session before
+    // the worker shows the user's turn in its status.
+    app.execute_message_plan(
+        &SessionId::from("sess"),
+        crate::domain::turn_prompt::TurnPrompt::from_text("Carry on".to_string()),
+        crate::app::message_admission::MessagePlan::Resume,
+    )
+    .await
+    .expect("the user's message");
+    let after_message = automatic_count(&app).await;
+    start_automatic(&mut app).await;
+    let automatic_turns: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_orchestration_automatic_turn")
+            .fetch_one(&pool)
+            .await
+            .expect("automatic turns");
+
+    // Assert
+    assert_eq!(after_message, (0, false));
+    assert_eq!(automatic_turns, 0);
+}
+
+#[tokio::test]
+async fn a_queued_message_or_answers_start_a_new_row_and_an_answer_to_graph_work_does_not() {
+    // Arrange: three sessions at the cap; one works, so a message queues,
+    // one asks the user, and one has graph work that asks.
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        let (app, directory, pool) = Box::pin(orchestrating()).await;
+        stop(&app).await;
+        three_counted_turns(&pool).await;
+        runs.push((app, directory, pool));
+    }
+    let session = SessionId::from("sess");
+    crate::test_support::set_session_status_for_test(
+        &mut runs[0].0,
+        "sess",
+        crate::domain::session::Status::InProgress,
+    );
+    let question = ag_protocol::QuestionItem::with_options("Which cache?", Vec::new());
+    runs[1]
+        .0
+        .services
+        .db()
+        .sessions()
+        .update_session_questions(
+            &session,
+            &serde_json::to_string(std::slice::from_ref(&question)).expect("questions"),
+        )
+        .await
+        .expect("questions");
+    crate::test_support::set_session_status_for_test(
+        &mut runs[1].0,
+        "sess",
+        crate::domain::session::Status::Question,
+    );
+    let answers = |target: Option<String>| ag_session::AnswerQuestionsRequest {
+        answers: vec![ag_session::QuestionAnswer {
+            answer: "The shared one".to_string(),
+            question: question.text.clone(),
+        }],
+        attachments: Vec::new(),
+        graph_question_target: target,
+    };
+
+    // Act
+    runs[0]
+        .0
+        .execute_message_plan(
+            &session,
+            crate::domain::turn_prompt::TurnPrompt::from_text("Also this".to_string()),
+            crate::app::message_admission::MessagePlan::Queue,
+        )
+        .await
+        .expect("the queued message");
+    runs[1]
+        .0
+        .answer_api_questions(&session, answers(None))
+        .await
+        .expect("the user's answers");
+    let graph_answer = runs[2]
+        .0
+        .answer_api_questions(&session, answers(Some("graph:node".to_string())))
+        .await;
+    let mut counts = Vec::new();
+    for (app, _, _) in &runs {
+        counts.push(automatic_count(app).await);
+    }
+
+    // Assert
+    assert!(graph_answer.is_err());
+    assert_eq!(counts, [(0, false), (0, false), (3, true)]);
+}
+
+#[tokio::test]
+async fn a_session_whose_turn_operations_cannot_be_read_starts_no_automatic_turn() {
+    // Arrange: `research`'s settlements are unclaimed, and the session's
+    // operations cannot be read.
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    sqlx::query("ALTER TABLE session_operation RENAME TO session_operation_unreadable")
+        .execute(&pool)
+        .await
+        .expect("unreadable operations");
+
+    // Act
+    let facts = app
+        .services
+        .quiescence_facts(
+            &SessionId::from("sess"),
+            crate::domain::session::Status::Review,
+            false,
+        )
+        .await;
+    start_automatic(&mut app).await;
+    let automatic_turns: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_orchestration_automatic_turn")
+            .fetch_one(&pool)
+            .await
+            .expect("automatic turns");
+
+    // Assert
+    assert!(facts.is_err());
+    assert_eq!(automatic_turns, 0);
 }

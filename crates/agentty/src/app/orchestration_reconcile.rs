@@ -1,9 +1,9 @@
 //! Settlement reconciles in flight per orchestrated session: a wave of
 //! settlements is recorded by several reconciles, and the session is
 //! reported updated once, when the last reconcile in flight ends after one
-//! recorded events. Reconciles that do not overlap each end their own wave,
-//! so whatever acts on the report checks for itself that the session is
-//! quiet.
+//! recorded events or something found the session reconciling. Reconciles
+//! that do not overlap each end their own wave, so whatever acts on the
+//! report checks for itself that the session is quiet.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -15,8 +15,9 @@ use crate::app::service::SessionUpdateVersionMap;
 use crate::app::session::SessionTaskService;
 use crate::domain::session::SessionId;
 
-/// The settlement reconciles in flight per session, and whether one of
-/// them recorded events since none ran.
+/// The settlement reconciles in flight per session, and whether the last
+/// to end reports the session updated: one of them recorded events, or
+/// something found the session reconciling, since none ran.
 #[derive(Clone, Default)]
 pub(crate) struct OrchestrationReconciles {
     sessions: Arc<Mutex<HashMap<String, (usize, bool)>>>,
@@ -26,7 +27,7 @@ impl OrchestrationReconciles {
     /// Counts a reconcile of `session_id` in flight until the returned
     /// guard drops, which reports the session updated through
     /// `event_sender` once the last reconcile in flight ends after one
-    /// recorded events.
+    /// recorded events or [`Self::is_reconciling`] found it.
     pub(crate) fn begin(
         &self,
         session_id: &SessionId,
@@ -48,12 +49,16 @@ impl OrchestrationReconciles {
         }
     }
 
-    /// Whether a reconcile of `session_id` is in flight.
+    /// Whether a reconcile of `session_id` is in flight. When one is, the
+    /// last to end reports the session updated even if none recorded
+    /// events, so whatever found the session reconciling looks again.
     pub(crate) fn is_reconciling(&self, session_id: &str) -> bool {
         self.sessions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(session_id)
+            .get_mut(session_id)
+            .map(|(_, report)| *report = true)
+            .is_some()
     }
 }
 

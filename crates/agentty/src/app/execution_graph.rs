@@ -602,6 +602,17 @@ impl AppServices {
             .map_or_else(Vec::new, |driver| driver.executor.unsettled_executions())
     }
 
+    /// The executions of every graph whose settlement is not stored yet,
+    /// as [`Self::settling_executions`] gives them for one graph.
+    pub(super) fn all_settling_executions(&self) -> Vec<GraphExecutionRef> {
+        self.graph_drivers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .flat_map(|driver| driver.executor.unsettled_executions())
+            .collect()
+    }
+
     /// Reports what the live driver of `graph_id` adds to its persisted
     /// progress, or nothing when no live driver runs it.
     fn live_graph_driver_report(&self, graph_id: &str) -> Option<GraphDriverReport> {

@@ -925,8 +925,9 @@ its own notice instead, and a canceled or withdrawn node shows none. Work that r
 before the session's chat began to orchestrate its graphs is never announced. Your next
 message's status tells the model what settled since then. Once nothing in the session
 runs or waits for you, an automatic turn acts on what settled on its own. An automatic
-turn never edits files, commits or pushes; it can only direct graphs: start or extend
-one, resume one, or raise a budget within the pool. Canceling, withdrawing, answering,
+turn never edits files, commits, pushes, or uses the web; it can only direct graphs:
+start or extend one, resume one, or raise a budget within the pool. The nodes of a graph
+it starts edit, commit, and push as any node does. Canceling, withdrawing, answering,
 and accepting outputs stay with you. Stop one with the same key as any turn; a message
 you send meanwhile waits behind it.
 

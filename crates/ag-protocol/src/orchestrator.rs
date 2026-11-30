@@ -243,6 +243,13 @@ pub struct OrchestratorBrief {
     /// fenced object.
     #[serde(skip)]
     pub directive_kinds: Vec<GraphDirectiveKind>,
+    /// Whether the host started this turn without the user, as an automatic
+    /// orchestrator turn. Adapters then tell the model that the host's
+    /// message, not the user's, asks it to act on the block's settlements,
+    /// and that the turn can only direct graphs. Host policy rather than
+    /// status, so it is left out of the fenced object.
+    #[serde(skip)]
+    pub is_host_started: bool,
     /// What settled in the session's graphs since an orchestrator turn
     /// last saw them, oldest first. Excerpts come from nodes and are
     /// untrusted.

@@ -56,6 +56,8 @@ struct ResponseStylePromptTemplate<'a> {
 struct OrchestratorBriefPromptTemplate<'a> {
     /// The brief as one JSON object that cannot close its block.
     brief: &'a str,
+    /// Whether the host started the turn without the user.
+    is_host_started: bool,
     /// Directive kinds the host applies on this turn; none means the turn
     /// may only describe the graphs.
     kinds: &'a [GraphDirectiveKind],
@@ -260,6 +262,7 @@ pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, A
         let orchestrated = match request.orchestrator_brief.as_ref() {
             Some(brief) => render_template(&OrchestratorBriefPromptTemplate {
                 brief: &fenced_brief(brief),
+                is_host_started: brief.is_host_started,
                 kinds: &brief.directive_kinds,
                 max_calls: GraphDirective::MAX_CALLS,
                 max_directives: GraphDirective::MAX_PER_RESPONSE,

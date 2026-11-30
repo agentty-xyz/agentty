@@ -49,6 +49,10 @@ pub(crate) const AUTOMATIC_DIRECTIVE_KINDS: &[GraphDirectiveKind] = &[
     GraphDirectiveKind::ExtendBudget,
 ];
 
+/// The operation kinds of a session's chat turns, the user's and automatic
+/// ones.
+const TURN_OPERATION_KINDS: &[&str] = &["reply", "start_prompt"];
+
 /// The labels an automatic turn shows while it waits and runs.
 pub(crate) fn automatic_turn_labels() -> GeneratedTurnLabels {
     GeneratedTurnLabels {
@@ -187,31 +191,43 @@ fn node_quiescence(node: &NodeFacts) -> Result<(), Busy> {
         return Ok(());
     }
 
-    node.blocked.iter().try_for_each(blocked_quiescence)
+    blocked_quiescence(&node.blocked)
 }
 
-/// Whether a pending node blocked by `reason` lets its session be
-/// quiescent.
-fn blocked_quiescence(reason: &GraphBlockedReason) -> Result<(), Busy> {
-    match reason {
-        GraphBlockedReason::EnvironmentBusy
-        | GraphBlockedReason::AwaitingDispatch
-        | GraphBlockedReason::WriterCapacity { .. }
-        | GraphBlockedReason::AwaitingParentWorktree
-        | GraphBlockedReason::WorktreeConflict(_)
-        | GraphBlockedReason::DiskSpace { .. } => Err(Busy::NodeWaits),
-        GraphBlockedReason::ResumeRequired => Err(Busy::Paused),
-        GraphBlockedReason::Dependency { .. }
-        | GraphBlockedReason::BudgetExhausted(_)
-        | GraphBlockedReason::WorktreeLimit { .. }
-        | GraphBlockedReason::Withdrawn(_) => Ok(()),
+/// Whether a pending node blocked by every reason in `blocked` lets its
+/// session be quiescent, decided by the whole list: a resume only the user
+/// gives keeps it busy, a reason only a directive or the user lifts makes
+/// it quiescent whatever else it waits for, and a node that waits only for
+/// what the host frees on its own keeps it busy.
+fn blocked_quiescence(blocked: &[GraphBlockedReason]) -> Result<(), Busy> {
+    let mut lifted_only_by_a_directive = false;
+    for reason in blocked {
+        match reason {
+            GraphBlockedReason::ResumeRequired => return Err(Busy::Paused),
+            GraphBlockedReason::Dependency { .. }
+            | GraphBlockedReason::BudgetExhausted(_)
+            | GraphBlockedReason::WorktreeLimit { .. }
+            | GraphBlockedReason::Withdrawn(_) => lifted_only_by_a_directive = true,
+            GraphBlockedReason::EnvironmentBusy
+            | GraphBlockedReason::AwaitingDispatch
+            | GraphBlockedReason::WriterCapacity { .. }
+            | GraphBlockedReason::AwaitingParentWorktree
+            | GraphBlockedReason::WorktreeConflict(_)
+            | GraphBlockedReason::DiskSpace { .. } => {}
+        }
+    }
+
+    if lifted_only_by_a_directive {
+        Ok(())
+    } else {
+        Err(Busy::NodeWaits)
     }
 }
 
 impl AppServices {
-    /// Reads what `session_id`'s graphs, proposals, and directives say
-    /// about starting an automatic turn, beside the `status` and
-    /// `has_worker_work` the app holds.
+    /// Reads what `session_id`'s graphs, proposals, directives, and turn
+    /// operations say about starting an automatic turn, beside the
+    /// `status` and `has_worker_work` the app holds.
     ///
     /// # Errors
     /// Returns why a graph, proposal, or directive could not be read.
@@ -221,16 +237,20 @@ impl AppServices {
         status: Status,
         has_worker_work: bool,
     ) -> Result<QuiescenceFacts, String> {
+        // Sampled before the read, as a reconcile samples: an execution
+        // whose settlement lands in between then reads as settling, never
+        // as a stored result without its settlement.
+        let settling = self.all_settling_executions();
         let snapshot = self
             .session_graph_snapshot(session_id)
             .await
             .map_err(|error| error.to_string())?;
         let mut nodes = Vec::new();
-        for (graph, progress) in &snapshot.graphs {
-            let Some(progress) = progress else {
-                continue;
-            };
-            let settling = self.settling_executions(&graph.id);
+        for progress in snapshot
+            .graphs
+            .iter()
+            .filter_map(|(_, progress)| progress.as_ref())
+        {
             let mut awaiting = HashSet::new();
             for (producer, _) in outputs_awaiting_acceptance(progress) {
                 awaiting.insert(producer.node_id.clone());
@@ -269,6 +289,22 @@ impl AppServices {
             _ if !confirmations.is_empty() => Some(Busy::Confirmation),
             _ => None,
         };
+
+        // A turn the user sends is admitted with its operation before the
+        // worker shows it in the session's status, so an unfinished turn
+        // operation is worker work too.
+        let has_worker_work = has_worker_work
+            || self
+                .db()
+                .operations()
+                .load_unfinished_session_operations()
+                .await
+                .map_err(|error| error.to_string())?
+                .iter()
+                .any(|operation| {
+                    operation.session_id == session_id.as_str()
+                        && TURN_OPERATION_KINDS.contains(&operation.kind.as_str())
+                });
 
         Ok(QuiescenceFacts {
             has_worker_work,
@@ -365,6 +401,20 @@ impl App {
                 AutomaticTurnRelease::Abandoned,
             )
             .await;
+        }
+    }
+
+    /// Starts a new row of automatic turns in `session_id`, as a message
+    /// the user wrote to its chat does.
+    pub(crate) async fn reset_automatic_turns(&self, session_id: &SessionId) {
+        if let Err(error) = self
+            .services
+            .db()
+            .session_orchestration()
+            .reset_automatic_turns(session_id)
+            .await
+        {
+            tracing::warn!(%error, "automatic turns could not be reset");
         }
     }
 }

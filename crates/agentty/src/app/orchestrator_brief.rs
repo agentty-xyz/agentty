@@ -542,6 +542,7 @@ impl BriefSources {
                 APPLIED_DIRECTIVE_KINDS.to_vec()
             },
             graphs: self.graphs.into_iter().map(brief_graph).collect(),
+            is_host_started: self.automatic_batch.is_some(),
             is_partial: self.is_partial,
             limits: OrchestratorBriefLimits {
                 calls_allotted_by_chat: OrchestratorBriefCount {

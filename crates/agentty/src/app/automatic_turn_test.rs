@@ -233,9 +233,8 @@ fn a_session_is_quiescent_only_when_it_is_idle_and_nothing_waits_for_the_user() 
 }
 
 #[test]
-fn a_node_keeps_its_session_busy_while_it_works_asks_or_waits_on_its_own() {
+fn a_node_keeps_its_session_busy_while_it_works_or_asks() {
     // Arrange
-    let pending = |reason| with_node(node(GraphNodeStatus::Pending, vec![reason]));
     let table = [
         (
             with_node(node(GraphNodeStatus::Running, Vec::new())),
@@ -263,6 +262,22 @@ fn a_node_keeps_its_session_busy_while_it_works_asks_or_waits_on_its_own() {
             }),
             Err(Busy::OutputAwaitsAcceptance),
         ),
+    ];
+
+    for (facts, expected) in table {
+        // Act
+        let quiescent = quiescence(&facts);
+
+        // Assert
+        assert_eq!(quiescent, expected, "{facts:?}");
+    }
+}
+
+#[test]
+fn a_pending_node_is_decided_by_everything_it_waits_for() {
+    // Arrange
+    let pending = |reason| with_node(node(GraphNodeStatus::Pending, vec![reason]));
+    let table = [
         (
             pending(GraphBlockedReason::EnvironmentBusy),
             Err(Busy::NodeWaits),
@@ -298,10 +313,32 @@ fn a_node_keeps_its_session_busy_while_it_works_asks_or_waits_on_its_own() {
             pending(GraphBlockedReason::ResumeRequired),
             Err(Busy::Paused),
         ),
-        // What the brief tells the orchestrator, and only a directive or
-        // the user lifts.
         (
-            pending(GraphBlockedReason::BudgetExhausted("shared".into())),
+            with_node(node(GraphNodeStatus::Pending, Vec::new())),
+            Err(Busy::NodeWaits),
+        ),
+        // A resume only the user gives outweighs a spent budget.
+        (
+            with_node(node(
+                GraphNodeStatus::Pending,
+                vec![
+                    GraphBlockedReason::ResumeRequired,
+                    GraphBlockedReason::BudgetExhausted("shared".into()),
+                ],
+            )),
+            Err(Busy::Paused),
+        ),
+        // What the brief tells the orchestrator, and only a directive or
+        // the user lifts, whatever else the node waits for: a ready node
+        // out of calls is projected as waiting for dispatch too.
+        (
+            with_node(node(
+                GraphNodeStatus::Pending,
+                vec![
+                    GraphBlockedReason::AwaitingDispatch,
+                    GraphBlockedReason::BudgetExhausted("shared".into()),
+                ],
+            )),
             Ok(()),
         ),
         (
@@ -599,4 +636,101 @@ async fn an_automatic_turn_that_cannot_be_queued_is_abandoned_and_gives_its_coun
     // Assert: the mock checks the one release on drop.
     let session = app.sessions.session_for_id("sess").expect("session");
     assert!(!session.has_pending_worker_work());
+}
+
+#[tokio::test]
+async fn a_trigger_that_finds_a_reconcile_in_flight_looks_again_when_it_ends_with_nothing() {
+    // Arrange: a quiescent session with a settlement no turn claimed, and a
+    // reconcile in flight that will record nothing.
+    let mut repository = ag_store::MockSessionOrchestrationRepository::new();
+    repository
+        .expect_awaits_automatic_turn()
+        .returning(|_| Ok(true));
+    repository
+        .expect_orchestrator_directives()
+        .returning(|_, _| Ok(Vec::new()));
+    repository
+        .expect_claim_automatic_turn()
+        .times(1)
+        .returning(|_, _| Ok(ag_store::AutomaticTurnClaim::Nothing));
+    let (mut app, _directory) = orchestrated_app(None).await;
+    app.services
+        .set_session_orchestration_repository(Arc::new(repository));
+    let session = SessionId::from("sess");
+    let reconcile = app.services.orchestration_reconciles.begin(
+        &session,
+        app.services.event_sender(),
+        app.services.session_update_versions(),
+    );
+
+    // Act: the trigger lands during the reconcile, which then ends.
+    start(&mut app).await;
+    drop(reconcile);
+    let woken = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match app.next_app_event().await {
+                Some(crate::app::AppEvent::SessionUpdated { session_id, .. })
+                    if session_id == session =>
+                {
+                    return true;
+                }
+                Some(_) => {}
+                None => return false,
+            }
+        }
+    })
+    .await
+    .expect("the reconcile's end is reported");
+    start(&mut app).await;
+
+    // Assert: the claim ran once, after the reconcile ended.
+    assert!(woken);
+}
+
+#[tokio::test]
+async fn a_row_that_cannot_be_reset_leaves_the_session_as_it_was() {
+    // Arrange
+    let mut repository = ag_store::MockSessionOrchestrationRepository::new();
+    repository
+        .expect_reset_automatic_turns()
+        .times(1)
+        .returning(|_| Err(unavailable()));
+    let (mut app, _directory) = orchestrated_app(None).await;
+    app.services
+        .set_session_orchestration_repository(Arc::new(repository));
+
+    // Act
+    app.reset_automatic_turns(&SessionId::from("sess")).await;
+
+    // Assert: the failure is only logged.
+    assert!(app.sessions.session_for_id("sess").is_some());
+}
+
+#[tokio::test]
+async fn a_node_whose_settlement_is_not_stored_yet_keeps_its_session_busy() {
+    // Arrange: a live driver runs a node whose run ended but whose
+    // settlement it has not stored yet.
+    let (app, _directory) = orchestrated_app(None).await;
+    let release = crate::app::execution_graph::tests::driver::spawn_settling_graph(&app).await;
+
+    // Act
+    let facts = app
+        .services
+        .quiescence_facts(&SessionId::from("sess"), Status::Review, false)
+        .await
+        .expect("facts");
+    release();
+    let services = app.services.clone();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async move {
+        while !services.live_session_work_graphs("sess").is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the finished graph stops its driver");
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert!(facts.nodes.iter().any(|node| node.is_settling));
+    assert_eq!(quiescence(&facts), Err(Busy::NodeWorks));
 }
