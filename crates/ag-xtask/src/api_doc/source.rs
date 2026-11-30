@@ -1,24 +1,32 @@
 //! Markdown tables rendered from Rust source: the public methods of a type,
-//! collected from every file of its crate's module tree, with their
-//! parameters, results, errors, and the first paragraph of their doc comment.
+//! collected from every file of its crate's module tree, with how each is
+//! called, its parameters, results, errors, and the first paragraph of its
+//! doc comment.
 
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Expr, ExprLit, FnArg, ImplItem, Item, ItemImpl, Lit, Meta, PathArguments,
-    ReturnType, Signature, TraitItem, Type, Visibility,
+    Attribute, Expr, ExprLit, FnArg, GenericArgument, ImplItem, Item, ItemImpl, Lit, Meta,
+    PathArguments, ReturnType, Signature, TraitItem, Type, TypeParamBound, Visibility,
 };
 
 use crate::api_doc::block::Block;
-use crate::api_doc::module_tree::{ModuleFile, test_only};
+use crate::api_doc::module_tree::{ModuleFile, conditions, test_only};
 use crate::api_doc::render::{cell, code_span, keyed_table};
 
-/// One item of a crate with the file it is in.
-type Located<'files> = (&'files str, &'files Item);
+/// One item of a crate with the file it is in and the `cfg` conditions of
+/// the modules around it.
+type Located<'files> = (&'files str, &'files Item, Vec<TokenStream>);
 
-/// One public method: its attributes, its signature, and its file.
-type Method<'files> = (&'files [Attribute], &'files Signature, &'files str);
+/// One public method: its attributes, its signature, its file, and the
+/// `cfg` conditions of the block and modules around it.
+type Method<'files> = (
+    &'files [Attribute],
+    &'files Signature,
+    &'files str,
+    Vec<TokenStream>,
+);
 
 /// Renders the `methods` table of `block` from the module tree `files` of
 /// its crate.
@@ -28,8 +36,9 @@ type Method<'files> = (&'files [Attribute], &'files Signature, &'files str);
 /// tree or holds neither the type nor one of its `impl` blocks; a type
 /// that is missing or ambiguous; an `impl` block of the type inside a
 /// function or a constant; a macro called inside one of its blocks; two
-/// methods of one name; a fallible method without an `# Errors` section;
-/// or the errors of [`keyed_table`].
+/// methods of one name; a return type whose error type cannot be told; a
+/// fallible method without an `# Errors` section; or the errors of
+/// [`keyed_table`].
 pub(super) fn render(block: &Block, files: &[ModuleFile]) -> Result<String, String> {
     if block.renderer != "methods" {
         return Err(format!(
@@ -50,10 +59,10 @@ pub(super) fn render(block: &Block, files: &[ModuleFile]) -> Result<String, Stri
     }
     let mut items = Vec::new();
     for file in files {
-        collect(&file.name, &file.file.items, &mut items);
+        collect(&file.name, &file.file.items, &file.conditions, &mut items);
     }
     definition(&items, target, &block.source)?;
-    for (file, item) in &items {
+    for (file, item, _) in &items {
         let mut nested = NestedImpl {
             target,
             depth: 0,
@@ -67,7 +76,7 @@ pub(super) fn render(block: &Block, files: &[ModuleFile]) -> Result<String, Stri
             ));
         }
     }
-    let named = items.iter().any(|(file, item)| {
+    let named = items.iter().any(|(file, item, _)| {
         *file == block.source
             && (defined_name(item).is_some_and(|(name, _)| name == target)
                 || inherent_impl(item, target).is_some())
@@ -79,11 +88,14 @@ pub(super) fn render(block: &Block, files: &[ModuleFile]) -> Result<String, Stri
             block.source
         ));
     }
-    let methods = methods(&items, target)?;
-    for (index, (_, signature, file)) in methods.iter().enumerate() {
-        if let Some((_, first, first_file)) = methods[..index]
+    let methods: Vec<Method<'_>> = methods(&items, target)?
+        .into_iter()
+        .filter(|(attributes, ..)| block.hidden || !hidden(attributes))
+        .collect();
+    for (index, (_, signature, file, _)) in methods.iter().enumerate() {
+        if let Some((_, first, first_file, _)) = methods[..index]
             .iter()
-            .find(|(_, other, _)| other.ident == signature.ident)
+            .find(|(_, other, ..)| other.ident == signature.ident)
         {
             return Err(format!(
                 "`{target}` has two methods named `{}`, at {first_file}:{} and {file}:{}, as \
@@ -97,7 +109,7 @@ pub(super) fn render(block: &Block, files: &[ModuleFile]) -> Result<String, Stri
     }
     let rows = methods
         .into_iter()
-        .map(|method| Ok((method.1.ident.to_string(), row(method)?)))
+        .map(|method| Ok((method.1.ident.to_string(), row(method, &items)?)))
         .collect::<Result<Vec<_>, String>>()?;
 
     keyed_table(
@@ -108,9 +120,15 @@ pub(super) fn render(block: &Block, files: &[ModuleFile]) -> Result<String, Stri
     )
 }
 
-/// Adds `items` of the file `name` to `collected`, with the items of every
-/// inline module, leaving out what only tests compile.
-fn collect<'files>(name: &'files str, items: &'files [Item], collected: &mut Vec<Located<'files>>) {
+/// Adds `items` of the file `name`, under the `cfg` conditions `outer`, to
+/// `collected`, with the items of every inline module, leaving out what
+/// only tests compile.
+fn collect<'files>(
+    name: &'files str,
+    items: &'files [Item],
+    outer: &[TokenStream],
+    collected: &mut Vec<Located<'files>>,
+) {
     for item in items {
         if test_only(attributes(item)) {
             continue;
@@ -118,10 +136,12 @@ fn collect<'files>(name: &'files str, items: &'files [Item], collected: &mut Vec
         match item {
             Item::Mod(module) => {
                 if let Some((_, nested)) = &module.content {
-                    collect(name, nested, collected);
+                    let mut inner = outer.to_vec();
+                    inner.extend(conditions(&module.attrs));
+                    collect(name, nested, &inner, collected);
                 }
             }
-            _ => collected.push((name, item)),
+            _ => collected.push((name, item, outer.to_vec())),
         }
     }
 }
@@ -153,7 +173,7 @@ fn attributes(item: &Item) -> &[Attribute] {
 fn definition(items: &[Located<'_>], target: &str, source: &str) -> Result<(), String> {
     let places: Vec<String> = items
         .iter()
-        .filter_map(|(file, item)| {
+        .filter_map(|(file, item, _)| {
             let span = match item {
                 Item::Macro(call)
                     if call.ident.is_none() && defines(call.mac.tokens.clone(), target) =>
@@ -269,7 +289,7 @@ impl<'ast> Visit<'ast> for NestedImpl<'_> {
 /// Returns the public methods of `target`: those of every inherent `impl`
 /// block of the crate, or every method of the trait of that name, default
 /// methods included, in file and declaration order, test-only ones left
-/// out.
+/// out, each with the `cfg` conditions of its block and modules.
 ///
 /// # Errors
 /// Returns an error for a macro called inside one of those blocks, since
@@ -284,15 +304,17 @@ fn methods<'files>(items: &[Located<'files>], target: &str) -> Result<Vec<Method
             rust(path)
         ))
     };
-    for (file, item) in items {
+    for (file, item, outer) in items {
         if let Some(block) = inherent_impl(item, target) {
+            let mut around = outer.clone();
+            around.extend(conditions(&block.attrs));
             for item in &block.items {
                 match item {
                     ImplItem::Fn(method)
                         if matches!(method.vis, Visibility::Public(_))
                             && !test_only(&method.attrs) =>
                     {
-                        methods.push((method.attrs.as_slice(), &method.sig, *file));
+                        methods.push((method.attrs.as_slice(), &method.sig, *file, around.clone()));
                     }
                     ImplItem::Macro(invocation) => {
                         return generated(file, &invocation.mac.path);
@@ -306,7 +328,9 @@ fn methods<'files>(items: &[Located<'files>], target: &str) -> Result<Vec<Method
             for item in &definition.items {
                 match item {
                     TraitItem::Fn(method) if !test_only(&method.attrs) => {
-                        methods.push((method.attrs.as_slice(), &method.sig, *file));
+                        let mut around = outer.clone();
+                        around.extend(conditions(&definition.attrs));
+                        methods.push((method.attrs.as_slice(), &method.sig, *file, around));
                     }
                     TraitItem::Macro(invocation) => {
                         return generated(file, &invocation.mac.path);
@@ -326,11 +350,14 @@ fn line(span: Span) -> usize {
 }
 
 /// Returns the cells of one method.
-fn row((attributes, signature, file): Method<'_>) -> Result<Vec<String>, String> {
+fn row(
+    (attributes, signature, file, around): Method<'_>,
+    items: &[Located<'_>],
+) -> Result<Vec<String>, String> {
     let name = signature.ident.to_string();
     let documentation = documentation(attributes);
     let generics = &signature.generics;
-    let method = code_span(&format!(
+    let mut method = code_span(&format!(
         "{name}{}{}",
         rust(generics),
         generics
@@ -338,39 +365,72 @@ fn row((attributes, signature, file): Method<'_>) -> Result<Vec<String>, String>
             .as_ref()
             .map_or_else(String::new, |clause| format!(" {}", rust(clause)))
     ));
+    let (returned, future) = match &signature.output {
+        ReturnType::Default => (None, false),
+        ReturnType::Type(_, output) => match future_output(output) {
+            Some(awaited) => (Some(awaited), true),
+            None => (Some(output.as_ref()), false),
+        },
+    };
+    let mut qualities: Vec<String> = [
+        (signature.asyncness.is_some() || future, "async"),
+        (signature.constness.is_some(), "const"),
+        (signature.unsafety.is_some(), "unsafe"),
+    ]
+    .into_iter()
+    .filter(|(present, _)| *present)
+    .map(|(_, quality)| quality.to_string())
+    .collect();
+    qualities.extend(
+        around
+            .into_iter()
+            .chain(conditions(attributes))
+            .map(|condition| format!("only with `{}`", rust(&condition))),
+    );
+    if !qualities.is_empty() {
+        method = format!("{method} ({})", qualities.join(", "));
+    }
     let parameters = signature
         .inputs
         .iter()
-        .filter_map(|input| match input {
-            FnArg::Typed(parameter) => Some(code_span(&format!(
+        .map(|input| match input {
+            FnArg::Receiver(receiver) => code_span(&rust(receiver)),
+            FnArg::Typed(parameter) => code_span(&format!(
                 "{}: {}",
                 rust(&parameter.pat),
                 rust(&parameter.ty)
-            ))),
-            FnArg::Receiver(_) => None,
+            )),
         })
         .collect::<Vec<_>>();
-    let (returns, fallible) = match &signature.output {
-        ReturnType::Default => ("()".to_string(), false),
-        ReturnType::Type(_, output) => match success_type(output) {
-            Some(success) => (rust(success), true),
-            None => (rust(output.as_ref()), false),
-        },
+    let (success, error) = match returned {
+        Some(returned) => outcome(returned, items).map_err(|reason| {
+            format!(
+                "{file}:{}: `{name}`: {reason}",
+                line(signature.ident.span())
+            )
+        })?,
+        None => ("()".to_string(), None),
     };
-    let errors = section(&documentation, "Errors").filter(|text| !text.is_empty());
-    if fallible && errors.is_none() {
-        return Err(format!(
-            "{file}:{}: `{name}` returns a `Result` but its doc comment has no `# Errors` \
-             section, or an empty one",
-            line(signature.ident.span())
-        ));
-    }
+    let errors = match error {
+        Some(error) => {
+            let section = section(&documentation, "Errors").filter(|text| !text.is_empty());
+            let section = section.ok_or_else(|| {
+                format!(
+                    "{file}:{}: `{name}` returns a `Result` but its doc comment has no `# Errors` \
+                     section, or an empty one",
+                    line(signature.ident.span())
+                )
+            })?;
+            format!("{}: {}", code_span(&error), cell(&section))
+        }
+        None => String::new(),
+    };
 
     Ok(vec![
         method,
         parameters.join("; "),
-        code_span(&returns),
-        cell(&errors.unwrap_or_default()),
+        code_span(&success),
+        errors,
         cell(&first_paragraph(&documentation)),
     ])
 }
@@ -387,23 +447,136 @@ fn type_name(kind: &Type) -> Option<String> {
     }
 }
 
-/// Returns `T` of a `Result<T, ..>` type.
-fn success_type(kind: &Type) -> Option<&Type> {
+/// Returns the type arguments of the last segment of a path type.
+fn type_arguments(kind: &Type) -> Vec<&Type> {
     let Type::Path(path) = kind else {
-        return None;
+        return Vec::new();
     };
-    let segment = path
-        .path
-        .segments
-        .last()
-        .filter(|segment| segment.ident == "Result")?;
-    let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
-        return None;
+    let Some(PathArguments::AngleBracketed(arguments)) =
+        path.path.segments.last().map(|segment| &segment.arguments)
+    else {
+        return Vec::new();
     };
 
-    arguments.args.iter().find_map(|argument| match argument {
-        syn::GenericArgument::Type(success) => Some(success),
+    arguments
+        .args
+        .iter()
+        .filter_map(|argument| match argument {
+            GenericArgument::Type(argument) => Some(argument),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Returns what a returned future resolves to: the `Output` of an
+/// `impl Future` or `dyn Future`, through `Pin` and `Box`, or the value
+/// type of a `BoxFuture`.
+fn future_output(kind: &Type) -> Option<&Type> {
+    let bounds = match kind {
+        Type::ImplTrait(implemented) => &implemented.bounds,
+        Type::TraitObject(object) => &object.bounds,
+        Type::Paren(inner) => return future_output(&inner.elem),
+        _ => {
+            let wrapped = type_arguments(kind).into_iter().next();
+            return match type_name(kind).as_deref() {
+                Some("Pin" | "Box") => wrapped.and_then(future_output),
+                Some("BoxFuture" | "LocalBoxFuture") => wrapped,
+                _ => None,
+            };
+        }
+    };
+
+    bounds.iter().find_map(|bound| {
+        let TypeParamBound::Trait(bound) = bound else {
+            return None;
+        };
+        let segment = bound
+            .path
+            .segments
+            .last()
+            .filter(|segment| segment.ident == "Future")?;
+        let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+            return None;
+        };
+
+        arguments.args.iter().find_map(|argument| match argument {
+            GenericArgument::AssocType(output) if output.ident == "Output" => Some(&output.ty),
+            _ => None,
+        })
+    })
+}
+
+/// Returns the success type a reader sees for `returned` and, for a
+/// `Result`, its error type, looking through a type alias of the crate.
+///
+/// # Errors
+/// Returns an error for a `Result` whose error type cannot be told from
+/// its arguments, `io` and `fmt` results, or a type alias of the crate.
+fn outcome(returned: &Type, items: &[Located<'_>]) -> Result<(String, Option<String>), String> {
+    let name = type_name(returned).unwrap_or_default();
+    let arguments = type_arguments(returned);
+    let module = match returned {
+        Type::Path(path) if path.path.segments.len() > 1 => path
+            .path
+            .segments
+            .iter()
+            .rev()
+            .nth(1)
+            .map(|segment| segment.ident.to_string()),
         _ => None,
+    };
+    if name == "Result" {
+        match (arguments.as_slice(), module.as_deref()) {
+            ([success, error], _) => return Ok((rust(*success), Some(rust(*error)))),
+            ([success], Some("io")) => return Ok((rust(*success), Some("io::Error".to_string()))),
+            ([], Some("fmt")) => return Ok(("()".to_string(), Some("fmt::Error".to_string()))),
+            _ => {}
+        }
+    }
+    let alias = items.iter().find_map(|(_, item, _)| match item {
+        Item::Type(alias) if alias.ident == name => Some(alias),
+        _ => None,
+    });
+    let Some(alias) =
+        alias.filter(|alias| type_name(&alias.ty).is_some_and(|target| target == "Result"))
+    else {
+        if name == "Result" {
+            return Err(format!(
+                "cannot tell the error type of `{}`",
+                rust(returned)
+            ));
+        }
+        return Ok((rust(returned), None));
+    };
+    let [aliased_success, error] = type_arguments(&alias.ty)[..] else {
+        return Err(format!("cannot tell the error type of the alias `{name}`"));
+    };
+    let parameter = alias
+        .generics
+        .type_params()
+        .next()
+        .map(|parameter| parameter.ident.to_string());
+    let success = match (parameter, arguments.first()) {
+        (Some(parameter), Some(argument)) if rust(aliased_success) == parameter => rust(*argument),
+        (None, None) => rust(aliased_success),
+        _ => {
+            return Err(format!(
+                "cannot tell the success type of the alias `{name}`"
+            ));
+        }
+    };
+
+    Ok((success, Some(rust(error))))
+}
+
+/// Returns whether `attributes` hide the item from documentation.
+fn hidden(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("doc")
+            && attribute
+                .meta
+                .require_list()
+                .is_ok_and(|list| rust(&list.tokens) == "hidden")
     })
 }
 

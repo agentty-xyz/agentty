@@ -14,7 +14,7 @@ fn blocks_name_their_renderer_source_target_omissions_and_text() {
     let page = format!(
         "# Page\n\n{}\n\n| a |\n\n<!-- api-docs:end -->\n\n{}\n<!-- api-docs:end \
          -->\n\n```\n{}\n```\n<!-- other comment -->\n",
-        begin("fields crates/a.json#Item omit=x,y"),
+        begin("fields crates/a.json#Item omit=x,y hidden=include"),
         begin("variants crates/b.json"),
         begin("fields ignored.json"),
     );
@@ -31,6 +31,7 @@ fn blocks_name_their_renderer_source_target_omissions_and_text() {
         blocks[0],
         Block {
             body: first_body..first_body + "\n\n| a |\n\n".len(),
+            hidden: true,
             line: 3,
             omit: vec!["x".to_string(), "y".to_string()],
             renderer: "fields".to_string(),

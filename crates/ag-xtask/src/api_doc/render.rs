@@ -413,9 +413,10 @@ pub(super) fn code_span(content: &str) -> String {
     format!("`{content}`")
 }
 
-/// Turns rustdoc links such as ``[`GraphDirective::MAX_NODES`]`` into code
-/// spans, since a page has no rustdoc to link; a Markdown link keeps its
-/// brackets.
+/// Turns rustdoc links such as ``[`GraphDirective::MAX_NODES`]``,
+/// ``[`Kind`](crate::Kind)``, or ``[`Kind`][crate::Kind]`` into code spans
+/// without the `crate::` prefix, since a page has no rustdoc to link; a
+/// Markdown link to a web address, a page, or an anchor keeps its brackets.
 fn unlink(text: &str) -> String {
     let mut unlinked = String::new();
     let mut rest = text;
@@ -424,17 +425,40 @@ fn unlink(text: &str) -> String {
             break;
         };
         let after = &rest[close + 2..];
+        let inline = after
+            .strip_prefix('(')
+            .and_then(|link| link.split_once(')'));
+        let reference = after
+            .strip_prefix('[')
+            .and_then(|label| label.split_once(']'));
+        let target = match (inline, reference) {
+            (Some((destination, remainder)), _) => Some((rust_path(destination), remainder)),
+            (None, Some((label, remainder))) => Some((label.contains("::"), remainder)),
+            (None, None) => None,
+        };
         unlinked.push_str(&rest[..start]);
-        if after.starts_with(['(', '[']) {
+        if let Some((false, _)) = target {
             unlinked.push_str(&rest[start..close + 2]);
-        } else {
-            unlinked.push_str(&rest[start + 1..=close]);
+            rest = after;
+            continue;
         }
-        rest = after;
+        if unlinked.ends_with('`') {
+            unlinked.push(' ');
+        }
+        unlinked.push_str(&rest[start + 1..=close].replacen("`crate::", "`", 1));
+        rest = target.map_or(after, |(_, remainder)| remainder);
     }
     unlinked.push_str(rest);
 
     unlinked
+}
+
+/// Returns whether the link `destination` is a Rust path that rustdoc
+/// resolves, not a web address, a page, or an anchor.
+fn rust_path(destination: &str) -> bool {
+    !destination.is_empty()
+        && !destination.contains(['/', '#', ' ', '@'])
+        && !destination.contains(".md")
 }
 
 /// Escapes every pipe, which would end the cell even inside a code span,

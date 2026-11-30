@@ -122,10 +122,15 @@ module tree as the compiler does: the files `mod` declarations reach from `src/l
 compile, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`. The file a block names
 must be in that tree and hold the type or one of its `impl` blocks. The table lists
 every public method of every module-level inherent `impl` block of the type, or every
-method of the trait, default methods included, and guarantees, for each method:
+method of the trait, default methods included; `hidden=include` adds the methods
+`#[doc(hidden)]` hides. It guarantees, for each method:
 
-- its name and generics, and each parameter with its type;
-- the success type of a `Result`;
+- its name, generics, and whether it is `async`, `const`, `unsafe`, or compiled only
+  under a `cfg` condition, set on the method, its `impl` block, its module, or a `mod`
+  declaration that reaches its file;
+- its receiver, or none for an associated function, and each parameter with its type;
+- the success type of a `Result`, an `impl Future`, or a boxed future, and the error
+  type, read through a type alias of the crate;
 - the `# Errors` section of a fallible method, which must exist and not be empty, and
   the first paragraph of the doc comment, with the items of a list separated by `;`.
 

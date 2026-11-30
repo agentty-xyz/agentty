@@ -163,3 +163,48 @@ fn a_cfg_is_test_only_when_it_is_false_whenever_test_is() {
     // Assert
     assert_eq!(results, cases);
 }
+
+#[test]
+fn a_file_carries_the_cfg_conditions_of_the_declarations_that_reach_it() {
+    // Arrange
+    let files: BTreeMap<String, String> = [
+        (
+            "lib.rs",
+            "#[cfg(feature = \"x\")]\nmod a;\n#[cfg(unix)]\nmod inline {\n    mod deep;\n}",
+        ),
+        ("a.rs", "#[cfg(not(test))]\nmod b;"),
+        ("a/b.rs", ""),
+        ("inline/deep.rs", ""),
+    ]
+    .iter()
+    .map(|(name, text)| (format!("crates/a/src/{name}"), (*text).to_string()))
+    .collect();
+    let listed: BTreeSet<String> = files.keys().cloned().collect();
+
+    // Act
+    let reached = module_files("crates/a/src", &listed, &mut |name| Ok(files[name].clone()));
+
+    // Assert
+    let conditions: Vec<(String, Vec<String>)> = reached
+        .expect("the tree is read")
+        .into_iter()
+        .map(|file| {
+            (
+                file.name.trim_start_matches("crates/a/src/").to_string(),
+                file.conditions.iter().map(ToString::to_string).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        conditions,
+        [
+            ("lib.rs".to_string(), Vec::new()),
+            ("a.rs".to_string(), vec!["feature = \"x\"".to_string()]),
+            (
+                "a/b.rs".to_string(),
+                vec!["feature = \"x\"".to_string(), "not (test)".to_string()]
+            ),
+            ("inline/deep.rs".to_string(), vec!["unix".to_string()]),
+        ]
+    );
+}

@@ -503,6 +503,7 @@ fn a_method_in_another_file_of_a_real_crate_is_listed() {
         .expect("workspace root");
     let block = Block {
         body: 0..0,
+        hidden: false,
         line: 1,
         omit: Vec::new(),
         renderer: "methods".to_string(),

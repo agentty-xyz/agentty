@@ -14,6 +14,8 @@ pub(super) const NOTE: &str = "(generated: edit the source, not this table)";
 pub(super) struct Block {
     /// Byte range of the generated text between the two markers.
     pub(super) body: Range<usize>,
+    /// Whether the table also lists what `#[doc(hidden)]` hides.
+    pub(super) hidden: bool,
     /// Line of the begin marker, counted from one.
     pub(super) line: usize,
     /// Rows the table leaves out.
@@ -156,7 +158,8 @@ pub(super) fn blocks(page: &str) -> Result<Vec<Block>, Vec<String>> {
     Ok(blocks)
 }
 
-/// Parses `begin <renderer> <file>[#<definition>] [omit=<rows>] NOTE`.
+/// Parses `begin <renderer> <file>[#<target>] [omit=<rows>]
+/// [hidden=include] NOTE`.
 fn begin_block(marker: &str, line: usize, body_start: usize) -> Result<Block, String> {
     let words = marker
         .strip_prefix("begin ")
@@ -168,11 +171,13 @@ fn begin_block(marker: &str, line: usize, body_start: usize) -> Result<Block, St
         return Err("a begin marker names a renderer and a source".to_string());
     };
     let mut omit = Vec::new();
+    let mut hidden = false;
     for option in words {
-        let rows = option
-            .strip_prefix("omit=")
-            .ok_or_else(|| format!("unknown option `{option}`"))?;
-        omit.extend(rows.split(',').map(ToString::to_string));
+        match option.strip_prefix("omit=") {
+            Some(rows) => omit.extend(rows.split(',').map(ToString::to_string)),
+            None if option == "hidden=include" => hidden = true,
+            None => return Err(format!("unknown option `{option}`")),
+        }
     }
     let (source, target) = match source.split_once('#') {
         Some((source, target)) => (source, Some(target.to_string())),
@@ -181,6 +186,7 @@ fn begin_block(marker: &str, line: usize, body_start: usize) -> Result<Block, St
 
     Ok(Block {
         body: body_start..body_start,
+        hidden,
         line,
         omit,
         renderer: renderer.to_string(),
