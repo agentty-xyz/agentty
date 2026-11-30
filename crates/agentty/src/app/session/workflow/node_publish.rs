@@ -353,6 +353,7 @@ pub(super) fn node_refusal(refusal: ag_git::RemoteRefusal) -> NodeRemoteRefusal 
         ag_git::RemoteRefusal::PushUrlDiffers => NodeRemoteRefusal::PushUrlDiffers,
         ag_git::RemoteRefusal::SeveralUrls => NodeRemoteRefusal::SeveralUrls,
         ag_git::RemoteRefusal::Mirror => NodeRemoteRefusal::Mirror,
+        ag_git::RemoteRefusal::RemoteHelper => NodeRemoteRefusal::RemoteHelper,
     }
 }
 

@@ -529,6 +529,10 @@ fn a_remote_git_refuses_to_push_to_holds_back_before_any_decision() {
             NodePublishProblem::SeveralUrls,
         ),
         (NodeRemoteRefusal::Mirror, NodePublishProblem::Mirror),
+        (
+            NodeRemoteRefusal::RemoteHelper,
+            NodePublishProblem::RemoteHelper,
+        ),
     ];
 
     for (refusal, problem) in refusals {

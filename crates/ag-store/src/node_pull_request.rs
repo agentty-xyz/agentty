@@ -91,6 +91,15 @@ pub trait NodePullRequestRepository: Send + Sync {
         worktree: &TaskWorktreeId,
     ) -> Result<Option<NodePullRequest>, DbError>;
 
+    /// Loads generation `generation` of `worktree`'s record, if it exists,
+    /// such as the one before the latest, whose intent its successor may
+    /// have to resolve.
+    async fn load_node_pull_request_generation(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+    ) -> Result<Option<NodePullRequest>, DbError>;
+
     /// Lists the latest generation of each worktree's record of
     /// `session_id`, oldest first.
     async fn list_node_pull_requests(
@@ -429,6 +438,35 @@ LIMIT 1
 "#,
             session_id,
             worktree.worktree_id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(NodePullRequestRow::into_record).transpose()
+    }
+
+    async fn load_node_pull_request_generation(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+    ) -> Result<Option<NodePullRequest>, DbError> {
+        let session_id = worktree.session_id.as_str();
+        let generation = i64::from(generation);
+        let row = sqlx::query_as!(
+            NodePullRequestRow,
+            r#"
+SELECT
+    session_id, worktree_id, generation, graph_id, node_id, state, problem,
+    remote_name, head_branch, base_branch, base_worktree_id, intended_commit,
+    pushed_commit, display_id, forge_kind, web_url, title, status_summary,
+    is_draft AS "is_draft!: bool", stack_number, last_refreshed_at,
+    created_at, updated_at
+FROM node_pull_request
+WHERE session_id = ? AND worktree_id = ? AND generation = ?
+"#,
+            session_id,
+            worktree.worktree_id,
+            generation
         )
         .fetch_optional(&self.pool)
         .await?;

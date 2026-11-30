@@ -126,6 +126,10 @@ async fn a_remote_git_refuses_to_push_to_is_the_problem_before_any_decision_is_r
             NodePublishProblem::SeveralUrls,
         ),
         (ag_git::RemoteRefusal::Mirror, NodePublishProblem::Mirror),
+        (
+            ag_git::RemoteRefusal::RemoteHelper,
+            NodePublishProblem::RemoteHelper,
+        ),
     ];
     for (refusal, problem) in cases {
         // Arrange: no decision could be read.

@@ -363,6 +363,45 @@ async fn a_new_attempt_after_a_final_pull_request_opens_the_next_generation() ->
 }
 
 #[tokio::test]
+async fn each_generation_reads_back_on_its_own() -> Result<(), DbError> {
+    // Arrange
+    let database = closed_first_generation().await?;
+    let records = database.node_pull_requests();
+    records
+        .begin_node_publish(&intent_at("api", SECOND, 2), None)
+        .await?;
+    let api = worktree("api");
+
+    // Act
+    let generations = [
+        records.load_node_pull_request_generation(&api, 1).await?,
+        records.load_node_pull_request_generation(&api, 2).await?,
+        records.load_node_pull_request_generation(&api, 3).await?,
+        records
+            .load_node_pull_request_generation(&worktree("ui"), 1)
+            .await?,
+    ]
+    .map(|record| record.map(|record| (record.generation, record.state, record.intended_commit)));
+
+    // Assert
+    assert_eq!(
+        generations,
+        [
+            Some((1, NodePullRequestState::Closed, Some(FIRST.to_string()))),
+            Some((
+                2,
+                NodePullRequestState::Publishing,
+                Some(SECOND.to_string())
+            )),
+            None,
+            None,
+        ]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_next_generation_pushes_against_the_commit_the_last_one_left() -> Result<(), DbError> {
     // Arrange: the host pushed SECOND under the carried lease, then stopped
     // before recording it; after the restart the lease on FIRST is refused.
