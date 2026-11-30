@@ -794,7 +794,8 @@ async fn maps_overloaded_server_overflow_and_billing_rejections() -> Result<(), 
             vec![ModelMessage::User("Find the name".to_string())],
         )?;
 
-        Router::new([anthropic(&server, "claude-opus-5-5")])
+        // Without retries, so each rejection is the final one.
+        Router::new([anthropic(&server, "claude-opus-5-5").with_retry(RetryPolicy::none())])
             .execute(request)
             .await
             .err()

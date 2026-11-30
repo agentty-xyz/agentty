@@ -335,10 +335,15 @@ async fn test_harness_session_continues_after_an_unavailable_tool_call() -> E2eR
 #[tokio::test]
 async fn test_harness_session_notes_a_temporary_provider_failure() -> E2eResult {
     // Arrange
+    // A stream that closes after its first output fails at once and is never
+    // sent again, while a transient status would first be retried.
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
-        .respond_with(ResponseTemplate::new(503).insert_header("Retry-After", "7"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"answer\"}}]}\n\n",
+            "text/event-stream",
+        ))
         .mount(&server)
         .await;
 
@@ -370,7 +375,7 @@ async fn test_harness_session_notes_a_temporary_provider_failure() -> E2eResult 
                         |frame| {
                             let full = Region::full(frame.cols(), frame.rows());
 
-                            assertion::match_text_in_region(frame, "(overloaded);", &full).and_then(
+                            assertion::match_text_in_region(frame, "(transport);", &full).and_then(
                                 |()| {
                                     assertion::match_text_in_region(
                                         frame,
@@ -390,7 +395,7 @@ async fn test_harness_session_notes_a_temporary_provider_failure() -> E2eResult 
                 Box::pin(async move {
                     let full = Region::full(frame.cols(), frame.rows());
                     assertion::assert_text_in_region(frame, "Harness turn failed", &full);
-                    assertion::assert_text_in_region(frame, "(overloaded);", &full);
+                    assertion::assert_text_in_region(frame, "(transport);", &full);
                 })
             },
         )

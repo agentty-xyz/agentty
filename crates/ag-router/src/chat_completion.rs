@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::http::{
-    self, HttpTransport, ProviderRequest, SUCCESS_BODY_LIMIT_BYTES, TransportError,
+    self, HttpTransport, ProviderRequest, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError,
     deserialize_optional,
 };
 use crate::model::GeneratedResponse;
@@ -456,30 +456,55 @@ impl<'spec> ChatCompletionBackend<'spec> {
 
     /// Sends `request` and reads its streamed completion, reporting deltas
     /// as they arrive, or the one JSON completion of a server that does not
-    /// stream; `None` for a response without choices.
+    /// stream; `None` for a response without choices. A stream that fails
+    /// before any content, such as by dropping, is sent again as
+    /// [`HttpTransport::retry_stream`] decides.
     async fn create(
         &self,
         request: &ProviderRequest,
     ) -> Result<Option<ChatCompletion>, TransportError> {
-        let mut response = self.http.send(request).await?;
-        if !stream::is_event_stream(&response) {
-            let response =
-                http::decode_success_body::<ChatCompletionResponse>(&mut response).await?;
+        let mut retries = RetryCount::default();
+        loop {
+            let mut response = self.http.send(request, &mut retries).await?;
+            if !stream::is_event_stream(&response) {
+                let response =
+                    http::decode_success_body::<ChatCompletionResponse>(&mut response).await?;
 
-            return Ok(response.into_completion());
+                return Ok(response.into_completion());
+            }
+            let mut chunks = ChunkStream::new(self.deltas.is_some());
+            let read = self.read(&mut response, &mut chunks).await;
+            let before_content = chunks.content_bytes == 0;
+            match read.and_then(|()| chunks.finish()) {
+                Err(failure)
+                    if before_content
+                        && self
+                            .http
+                            .retry_stream(request, &failure, &mut retries)
+                            .await => {}
+                finished => return finished.map(Some),
+            }
         }
-        let mut chunks = ChunkStream::new(self.deltas.is_some());
+    }
+
+    /// Reads `response` into `chunks` until its `[DONE]` or its end,
+    /// reporting deltas as they arrive.
+    async fn read(
+        &self,
+        response: &mut reqwest::Response,
+        chunks: &mut ChunkStream,
+    ) -> Result<(), TransportError> {
         while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
             let done = chunks.push(&chunk)?;
-            self.report(&mut chunks).await;
+            self.report(chunks).await;
             if done {
-                return chunks.finish().map(Some);
+                return Ok(());
             }
         }
         chunks.close()?;
-        self.report(&mut chunks).await;
+        self.report(chunks).await;
 
-        chunks.finish().map(Some)
+        Ok(())
     }
 
     /// Reports the deltas `chunks` read so far to the delta observer.

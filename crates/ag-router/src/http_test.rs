@@ -15,6 +15,7 @@ use super::{
     TransportError, append_success_chunk, has_context_overflow_marker, is_quota_exceeded,
 };
 use crate::model;
+use crate::retry::RetryPolicy;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_mins(3);
 /// Rate-limit retries of the default policy.
@@ -253,9 +254,10 @@ async fn keeps_the_retry_after_of_an_unsuccessful_response() {
         .to_vec();
     let (address, server) = serve_once(response);
     let client = transport(REQUEST_TIMEOUT);
+    let request = request(address).with_retry(RetryPolicy::none(), None);
 
     // Act
-    let result = client.post_json::<Value>(&request(address)).await;
+    let result = client.post_json::<Value>(&request).await;
     server.await.expect("server should finish");
     let error = result
         .expect_err("HTTP error should fail")
@@ -600,9 +602,10 @@ async fn reports_error_body_read_failure_without_partial_body() {
             .expect("server should write headers");
     });
     let client = transport(REQUEST_TIMEOUT);
+    let request = request(address).with_retry(RetryPolicy::none(), None);
 
     // Act
-    let result = client.post_json::<Value>(&request(address)).await;
+    let result = client.post_json::<Value>(&request).await;
     server.await.expect("server should finish");
     let error = result.expect_err("empty truncated response should fail");
 

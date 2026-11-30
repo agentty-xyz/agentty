@@ -1002,8 +1002,8 @@ impl RetryObserver for RecordedRetries {
 }
 
 #[tokio::test]
-async fn retries_a_server_error_under_the_spec_policy_and_reports_it()
--> Result<(), Box<dyn std::error::Error>> {
+async fn retries_a_server_error_by_default_and_reports_it() -> Result<(), Box<dyn std::error::Error>>
+{
     // Arrange
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -1020,9 +1020,7 @@ async fn retries_a_server_error_under_the_spec_policy_and_reports_it()
         ],
     )
     .await;
-    let policy = RetryPolicy::default()
-        .with_retried(RetryKind::ServerError, true)
-        .with_base_delay(Duration::from_millis(1));
+    let policy = RetryPolicy::default().with_base_delay(Duration::from_millis(2));
     let spec = preset::openai(format!("{}/v1/", server.uri()), "sk-test", "gpt-6.1-sol")
         .with_retry(policy);
     let observer = Arc::new(RecordedRetries::default());
@@ -1041,7 +1039,12 @@ async fn retries_a_server_error_under_the_spec_policy_and_reports_it()
         .clone();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].attempt, 1);
-    assert_eq!(notices[0].after, Duration::from_millis(1));
+    // The default equal jitter waits between half and all of the backoff.
+    assert!(
+        (Duration::from_millis(1)..=Duration::from_millis(2)).contains(&notices[0].after),
+        "{:?}",
+        notices[0].after
+    );
     assert_eq!(notices[0].kind, RetryKind::ServerError);
     assert_eq!(notices[0].status, Some(503));
 

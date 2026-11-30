@@ -50,17 +50,42 @@ fn classifies_retryable_statuses() {
 }
 
 #[test]
-fn default_policy_retries_rate_limits_and_one_connection_failure() {
+fn default_policy_retries_every_transient_status_and_two_connection_failures() {
     // Arrange
     let policy = RetryPolicy::default();
 
     // Act / Assert
-    assert!(policy.allows(RetryKind::RateLimited, 4, 0));
-    assert!(!policy.allows(RetryKind::RateLimited, 5, 0));
-    assert!(!policy.allows(RetryKind::ServerError, 0, 0));
-    assert!(!policy.allows(RetryKind::Overloaded, 0, 0));
-    assert!(policy.allows(RetryKind::Connection, 5, 0));
-    assert!(!policy.allows(RetryKind::Connection, 0, 1));
+    for kind in [
+        RetryKind::RateLimited,
+        RetryKind::ServerError,
+        RetryKind::Overloaded,
+    ] {
+        assert!(policy.allows(kind, 4, 0), "{kind:?}");
+        assert!(!policy.allows(kind, 5, 0), "{kind:?}");
+    }
+    assert!(policy.allows(RetryKind::Connection, 5, 1));
+    assert!(!policy.allows(RetryKind::Connection, 0, 2));
+}
+
+#[test]
+fn default_policy_spreads_its_backoff_by_equal_jitter() {
+    // Arrange
+    let policy = RetryPolicy::default();
+
+    // Act / Assert
+    assert_eq!(
+        policy.status_delay(0, None, 0.0),
+        Duration::from_millis(500)
+    );
+    assert_eq!(
+        policy.status_delay(1, None, 0.5),
+        Duration::from_millis(1_500)
+    );
+    assert_eq!(
+        policy.status_delay(0, Some(Duration::from_secs(1)), 0.0),
+        Duration::from_secs(1)
+    );
+    assert_eq!(policy.connection_delay(1.0), Duration::from_secs(1));
 }
 
 #[test]
@@ -97,7 +122,7 @@ fn opt_ins_and_budgets_select_what_is_retried() {
 #[test]
 fn status_delay_doubles_to_its_cap_or_waits_the_longer_retry_after() {
     // Arrange
-    let policy = RetryPolicy::default();
+    let policy = RetryPolicy::default().with_jitter(Jitter::None);
     let cases = [
         (0, None, Duration::from_secs(1)),
         (1, None, Duration::from_secs(2)),
@@ -136,7 +161,9 @@ fn jitter_spreads_the_backoff_but_never_a_retry_after() {
     assert_eq!(equal.status_delay(0, None, 2.0), Duration::from_secs(4));
     assert_eq!(full.connection_delay(0.5), Duration::from_secs(2));
     assert_eq!(
-        RetryPolicy::default().connection_delay(0.9),
+        RetryPolicy::default()
+            .with_jitter(Jitter::None)
+            .connection_delay(0.9),
         Duration::from_secs(1)
     );
 }

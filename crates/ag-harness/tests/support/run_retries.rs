@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_harness::model::ModelClient;
-use ag_harness::provider::{ProviderSpec, RetryKind, RetryPolicy, WireProtocol};
+use ag_harness::provider::{Jitter, ProviderSpec, RetryPolicy, WireProtocol};
 use ag_harness::{
     ErrorKind, EventStream, Harness, OutputSchema, RunEvent, RunEventKind, RunOutcome, RunRequest,
 };
@@ -100,8 +100,8 @@ async fn streams_each_retry_before_the_run_completes() -> Result<(), Box<dyn Err
         .mount(&server)
         .await;
     let retry = RetryPolicy::default()
-        .with_retried(RetryKind::Overloaded, true)
-        .with_base_delay(Duration::from_millis(1));
+        .with_base_delay(Duration::from_millis(1))
+        .with_jitter(Jitter::None);
     let harness = harness(format!("{}/v1", server.uri()), retry)?;
 
     // Act
@@ -141,7 +141,7 @@ async fn streams_each_retry_before_the_run_completes() -> Result<(), Box<dyn Err
 }
 
 #[tokio::test]
-async fn streams_a_connection_retry_before_the_failed_completion() -> Result<(), Box<dyn Error>> {
+async fn streams_connection_retries_before_the_failed_completion() -> Result<(), Box<dyn Error>> {
     // Arrange
     // Holding the listener stops concurrent tests' servers from taking its
     // port; it closes each connection before answering.
@@ -152,7 +152,9 @@ async fn streams_a_connection_retry_before_the_failed_completion() -> Result<(),
             drop(connection);
         }
     });
-    let retry = RetryPolicy::default().with_base_delay(Duration::from_millis(1));
+    let retry = RetryPolicy::default()
+        .with_base_delay(Duration::from_millis(1))
+        .with_jitter(Jitter::None);
     let harness = harness(format!("http://{closing}/v1"), retry)?;
 
     // Act
@@ -166,7 +168,10 @@ async fn streams_a_connection_retry_before_the_failed_completion() -> Result<(),
     assert_eq!(failure(outcome), Some(ErrorKind::Transport));
     assert_eq!(
         retries(&events),
-        [(1, ErrorKind::Transport, Duration::from_millis(1))]
+        [
+            (1, ErrorKind::Transport, Duration::from_millis(1)),
+            (2, ErrorKind::Transport, Duration::from_millis(1)),
+        ]
     );
     assert!(matches!(
         events.last().map(|event| &event.kind),
@@ -187,7 +192,8 @@ async fn cancelling_during_a_retry_wait_stops_the_run() -> Result<(), Box<dyn Er
         .await;
     let retry = RetryPolicy::default()
         .with_base_delay(Duration::from_hours(1))
-        .with_max_backoff(Duration::from_hours(1));
+        .with_max_backoff(Duration::from_hours(1))
+        .with_jitter(Jitter::None);
     let harness = harness(format!("{}/v1", server.uri()), retry)?;
     let (mut stream, handle) = harness.run(request()?).into_parts();
     let cancel = handle.cancel_token();

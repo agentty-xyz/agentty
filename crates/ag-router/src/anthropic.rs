@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 
 use crate::chat_completion::TURN_INSTRUCTIONS_HEADING;
 use crate::http::{
-    self, HttpTransport, ProviderRequest, SUCCESS_BODY_LIMIT_BYTES, TransportError,
+    self, HttpTransport, ProviderRequest, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError,
     deserialize_optional,
 };
 use crate::model::{GeneratedResponse, ModelErrorType};
@@ -318,32 +318,30 @@ impl<'spec> AnthropicBackend<'spec> {
     /// deltas as they arrive and the input of a call to [`OUTPUT_TOOL_NAME`]
     /// as answer text when `output_tool` holds, or reads the one JSON
     /// message of a server that does not stream. A stream that fails
-    /// before any content, such as on an `overloaded_error` event, is sent
-    /// again as the request's retry policy retries the matching status.
+    /// before any content, such as on an `overloaded_error` event or by
+    /// dropping, is sent again as [`HttpTransport::retry_stream`] decides.
     async fn create(
         &self,
         request: &ProviderRequest,
         output_tool: bool,
     ) -> Result<MessagesResponse, TransportError> {
-        let mut stream_retries = 0;
+        let mut retries = RetryCount::default();
         loop {
-            let mut response = self.http.send(request).await?;
+            let mut response = self.http.send(request, &mut retries).await?;
             if !stream::is_event_stream(&response) {
                 return http::decode_success_body(&mut response).await;
             }
             let mut events = MessageStream::new(self.deltas.is_some(), output_tool);
-            match self.read(&mut response, &mut events).await {
-                Ok(()) => return events.finish(),
+            let read = self.read(&mut response, &mut events).await;
+            let before_content = events.blocks.is_empty();
+            match read.and_then(|()| events.finish()) {
                 Err(failure)
-                    if events.blocks.is_empty()
+                    if before_content
                         && self
                             .http
-                            .retry_streamed(request, &failure, stream_retries)
-                            .await =>
-                {
-                    stream_retries += 1;
-                }
-                Err(failure) => return Err(failure),
+                            .retry_stream(request, &failure, &mut retries)
+                            .await => {}
+                finished => return finished,
             }
         }
     }

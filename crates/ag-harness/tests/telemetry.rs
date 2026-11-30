@@ -131,13 +131,21 @@ impl Model for SummaryModel {
     }
 }
 
+/// Returns a Qwen client for `server` that retries nothing, so a transient
+/// status is the final one.
 fn client(server: &MockServer, model: &str) -> ag_harness::model::ModelClient {
-    ag_harness::model::ModelClient::qwen(ag_harness::provider::QwenConfig {
-        api_key: "test-key".to_string(),
+    unretried_qwen(server, "test-key", model)
+}
+
+fn unretried_qwen(server: &MockServer, api_key: &str, model: &str) -> ModelClient {
+    let spec = ag_harness::provider::ProviderSpec::qwen(ag_harness::provider::QwenConfig {
+        api_key: api_key.to_string(),
         base_url: server.uri(),
         model: model.to_string(),
     })
-    .expect("fixture configuration should be valid")
+    .with_retry(ag_harness::provider::RetryPolicy::none());
+
+    ModelClient::from_spec(spec).expect("fixture configuration should be valid")
 }
 
 fn request(prompt: &str) -> ag_harness::model::ModelRequest {
@@ -1754,12 +1762,7 @@ async fn mount_lifecycle_responses(server: &MockServer, pending_started: Arc<Not
 }
 
 fn lifecycle_harness(server: &MockServer, repository: &std::path::Path) -> Harness {
-    let client = ModelClient::qwen(ag_harness::provider::QwenConfig {
-        api_key: "lifecycle-test-key".to_string(),
-        base_url: server.uri(),
-        model: OTLP_MODEL.to_string(),
-    })
-    .expect("lifecycle fixture configuration should be valid");
+    let client = unretried_qwen(server, "lifecycle-test-key", OTLP_MODEL);
     let observers = LifecycleObserverSet::new(LifecycleMetrics::new())
         .with_observer(LifecycleTraceObserver::new());
 

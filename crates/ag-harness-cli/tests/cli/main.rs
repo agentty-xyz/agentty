@@ -1213,7 +1213,12 @@ async fn stdin_chat_emits_failure_before_retry_and_exits_unsuccessfully() {
         .and(body_string_contains(
             r#""content":"first question","role":"user""#,
         ))
-        .respond_with(ResponseTemplate::new(500).set_body_string("temporary failure"))
+        // A stream that closes after its first output fails at once and is
+        // never sent again, while a transient status would first be retried.
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"answer\"}}]}\n\n",
+            "text/event-stream",
+        ))
         .expect(1)
         .mount(&server)
         .await;
@@ -1224,7 +1229,7 @@ async fn stdin_chat_emits_failure_before_retry_and_exits_unsuccessfully() {
                 {"content": READ_ONLY_SYSTEM_PROMPT, "role": "system"},
                 {"content": "first question", "role": "user"},
                 {
-                    "content": "[harness] The turn above failed (overloaded) before \
+                    "content": "[harness] The turn above failed (transport) before \
                                 completing and shows only what it recorded.",
                     "role": "user"
                 },

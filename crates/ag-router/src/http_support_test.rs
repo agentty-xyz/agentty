@@ -2,7 +2,7 @@
 
 use serde::de::DeserializeOwned;
 
-use super::{HttpTransport, ProviderRequest, TransportError, decode_success_body};
+use super::{HttpTransport, ProviderRequest, RetryCount, TransportError, decode_success_body};
 
 /// Sends a request and decodes its successful JSON body, as the backends
 /// read a response that does not stream.
@@ -19,7 +19,7 @@ impl PostJson for HttpTransport {
         &self,
         request: &ProviderRequest,
     ) -> Result<Response, TransportError> {
-        let mut response = self.send(request).await?;
+        let mut response = self.send(request, &mut RetryCount::default()).await?;
 
         decode_success_body(&mut response).await
     }

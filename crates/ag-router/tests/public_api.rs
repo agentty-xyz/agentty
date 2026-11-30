@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use ag_router::{
     Completion, ErrorClass, ImageContent, ImageMediaType, InputBlock, Jitter, JsonSchemaFormat,
-    ModelError, ModelMessage, ModelRequest, OutputSchema, RetryKind, RetryNotice, RetryObserver,
-    RetryPolicy, Router, ToolCall, ToolDefinition, TurnInput, preset,
+    ModelError, ModelMessage, ModelRequest, OutputSchema, ProviderSpec, RetryKind, RetryNotice,
+    RetryObserver, RetryPolicy, Router, ToolCall, ToolDefinition, TurnInput, preset,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{bearer_token, body_partial_json, method, path};
@@ -34,16 +34,19 @@ fn request(model: &str) -> Result<ModelRequest, Box<dyn std::error::Error>> {
 /// Returns a router holding the preset of the `provider/model` identifier
 /// `model`, tailored to that model and authenticated with `test-key`.
 fn router(model: &str, server: &MockServer) -> Router {
+    Router::new([spec(model, server)])
+}
+
+/// Returns the preset serving `model` from `server`.
+fn spec(model: &str, server: &MockServer) -> ProviderSpec {
     let base_url = format!("{}/v1/", server.uri());
     let (provider, name) = model.split_once('/').unwrap_or((model, ""));
-    let spec = match provider {
+    match provider {
         "kimi" => preset::kimi(base_url, "test-key", name),
         "qwen" => preset::qwen(base_url, "test-key", name),
         "openai-compatible" => preset::openai_compatible(base_url, Some("test-key".to_string())),
         _ => preset::muse(base_url, "test-key", name),
-    };
-
-    Router::new([spec])
+    }
 }
 
 fn openai_compatible_router(server: &MockServer, api_key: Option<&str>) -> Router {
@@ -643,7 +646,9 @@ async fn failure(
         .mount(&server)
         .await;
 
-    match router(model, &server).execute(request(model)?).await {
+    // Without retries, so a transient status is the final one.
+    let router = Router::new([spec(model, &server).with_retry(RetryPolicy::none())]);
+    match router.execute(request(model)?).await {
         Ok(_) => Err("unsuccessful response must fail".into()),
         Err(error) => Ok(error),
     }

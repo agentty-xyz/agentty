@@ -23,8 +23,10 @@ pub enum RetryKind {
     ServerError,
     /// HTTP `529`, an overloaded provider.
     Overloaded,
-    /// The connection failed before any response; a timed-out request is
-    /// never retried, since a slow model would likely time out again.
+    /// The connection failed before any response, or a streamed response
+    /// dropped or closed before any of its output arrived; a timed-out
+    /// request is never retried, since a slow model would likely time out
+    /// again.
     Connection,
 }
 
@@ -85,19 +87,23 @@ impl Jitter {
 
 /// How a provider's failed requests are retried.
 ///
-/// The default retries a `429` without a spent-quota marker up to five
-/// times, and one connection failure. Each retry waits an exponential
-/// backoff from one second, doubled per status retry and capped at five
-/// seconds, or the provider's `Retry-After`, given as delta-seconds or an
-/// HTTP date and capped at sixty seconds, whichever is longer. Server
-/// errors (`500`, `502`-`504`) and an overloaded `529` are opt-ins through
-/// [`Self::with_retried`]; a spent quota (`402`, or a `429` reporting one)
-/// and a timed-out request are never retried.
+/// The default retries every [`RetryKind`]: a `429` without a spent-quota
+/// marker, a server error (`500`, `502`-`504`), or an overloaded `529` up
+/// to five times, and two connection failures, including a stream that
+/// drops before any output. Each retry waits an exponential backoff from
+/// one second, doubled per status retry, capped at five seconds, and
+/// spread by [`Jitter::Equal`], or the provider's `Retry-After`, given as
+/// delta-seconds or an HTTP date and capped at sixty seconds, whichever is
+/// longer. A spent quota (`402`, or a `429` reporting one) and a timed-out
+/// request are never retried, and a stream is never sent again once any of
+/// its output arrived. [`Self::with_retried`] turns kinds off.
 ///
 /// Unsuccessful statuses and connection failures have separate budgets: a
 /// call sends at most [`Self::with_max_attempts`] requests answered with
 /// retried statuses, and retries at most
 /// [`Self::with_max_connection_retries`] connection failures beside them.
+/// A failure a provider reports inside a stream before any output counts
+/// against the budget of the status it stands for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct RetryPolicy {
@@ -257,12 +263,15 @@ impl Default for RetryPolicy {
     fn default() -> Self {
         Self {
             base_delay: Duration::from_secs(1),
-            jitter: Jitter::None,
+            jitter: Jitter::Equal,
             max_attempts: 6,
             max_backoff: Duration::from_secs(5),
-            max_connection_retries: 1,
+            max_connection_retries: 2,
             max_retry_after: Duration::from_mins(1),
-            retried: RetryKind::RateLimited.bit() | RetryKind::Connection.bit(),
+            retried: RetryKind::RateLimited.bit()
+                | RetryKind::ServerError.bit()
+                | RetryKind::Overloaded.bit()
+                | RetryKind::Connection.bit(),
         }
     }
 }

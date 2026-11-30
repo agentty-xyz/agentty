@@ -2126,20 +2126,23 @@ async fn shutdown_during_a_running_turn_reports_it_interrupted() {
 }
 
 #[tokio::test]
-async fn overloaded_provider_fails_the_turn_noting_the_requested_wait() {
+async fn overloaded_provider_is_retried_after_the_requested_wait() {
     // Arrange
     let server = MockServer::start().await;
-    respond(
-        &server,
-        "Busy provider",
-        ResponseTemplate::new(503).insert_header("Retry-After", "7"),
-        1,
-    )
-    .await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_string_contains("Busy provider"))
+        .respond_with(ResponseTemplate::new(503).insert_header("Retry-After", "1"))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    respond(&server, "Busy provider", answer("Recovered"), 2).await;
     let data_root = tempfile::tempdir().expect("data root");
     let worktree = tempfile::tempdir().expect("worktree");
     let config = config(data_root.path(), environment(&server));
     let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let started = std::time::Instant::now();
 
     // Act
     let (result, _) = run_turn(
@@ -2150,15 +2153,10 @@ async fn overloaded_provider_fails_the_turn_noting_the_requested_wait() {
     .await;
 
     // Assert
-    let error = result.expect_err("an overloaded provider should fail the turn");
-    assert!(error.starts_with("Harness turn failed: "), "{error}");
-    assert!(
-        error.ends_with(
-            "\n\nThis failure may be temporary (overloaded); retrying later may succeed. The \
-             provider asked to wait at least 7 seconds."
-        ),
-        "{error}"
-    );
+    let result = result.expect("a retried overloaded provider should answer");
+    assert_eq!(result.assistant_message.answer, "Recovered");
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    assert_eq!(chat_requests(&server).await.len(), 2);
 }
 
 #[tokio::test]
@@ -2781,10 +2779,16 @@ async fn utility_run_stops_when_cancelled() {
 }
 
 #[tokio::test]
-async fn unavailable_provider_fails_the_utility_run_as_possibly_temporary() {
+async fn interrupted_provider_stream_fails_the_utility_run_as_possibly_temporary() {
     // Arrange
     let server = MockServer::start().await;
-    respond(&server, "Name this session", ResponseTemplate::new(503), 1).await;
+    // A stream that closes after its first output is never sent again,
+    // while a transient status would first be retried.
+    let interrupted = ResponseTemplate::new(200).set_body_raw(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"answer\"}}]}\n\n",
+        "text/event-stream",
+    );
+    respond(&server, "Name this session", interrupted, 1).await;
     let data_root = tempfile::tempdir().expect("data root");
     let worktree = tempfile::tempdir().expect("worktree");
     let client = RealOneShotClient::pooled(None)
@@ -2795,12 +2799,12 @@ async fn unavailable_provider_fails_the_utility_run_as_possibly_temporary() {
 
     // Assert
     let error = result
-        .expect_err("an unavailable provider should fail the run")
+        .expect_err("an interrupted stream should fail the run")
         .to_string();
     assert!(error.starts_with("Harness turn failed: "), "{error}");
     assert!(
         error.ends_with(
-            "\n\nThis failure may be temporary (overloaded); retrying later may succeed."
+            "\n\nThis failure may be temporary (transport); retrying later may succeed."
         ),
         "{error}"
     );

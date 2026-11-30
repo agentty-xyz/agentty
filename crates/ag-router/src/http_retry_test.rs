@@ -16,8 +16,9 @@ use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::test_support::PostJson as _;
-use super::{HttpTransport, ProviderRequest, RetryClock, TransportError};
+use super::{HttpTransport, ProviderRequest, RetryClock, RetryCount, TransportError};
 use crate::retry::{Jitter, RetryKind, RetryNotice, RetryObserver, RetryPolicy};
+use crate::stream::StreamClosed;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -104,15 +105,12 @@ async fn succeed(server: &MockServer) {
         .await;
 }
 
-/// Returns a policy that retries every kind.
-fn retry_everything() -> RetryPolicy {
-    RetryPolicy::default()
-        .with_retried(RetryKind::ServerError, true)
-        .with_retried(RetryKind::Overloaded, true)
-}
+/// The default policy's first status backoff, one second, spread by its
+/// equal jitter at the transport's midpoint sample.
+const FIRST_BACKOFF: Duration = Duration::from_millis(750);
 
 #[tokio::test]
-async fn retries_each_opted_in_status_then_succeeds() {
+async fn retries_each_transient_status_by_default_then_succeeds() {
     // Arrange
     let cases = [
         (429, RetryKind::RateLimited),
@@ -131,7 +129,7 @@ async fn retries_each_opted_in_status_then_succeeds() {
 
         // Act
         let body = instant_transport()
-            .post_json::<Value>(&request(&server, retry_everything(), &observer))
+            .post_json::<Value>(&request(&server, RetryPolicy::default(), &observer))
             .await
             .expect("the retry should succeed");
 
@@ -140,7 +138,7 @@ async fn retries_each_opted_in_status_then_succeeds() {
         assert_eq!(
             observer.notices(),
             vec![RetryNotice {
-                after: Duration::from_secs(1),
+                after: FIRST_BACKOFF,
                 attempt: 1,
                 kind,
                 status: Some(status),
@@ -155,13 +153,22 @@ async fn fails_at_once_on_statuses_the_policy_does_not_retry() {
     // Arrange
     let quota =
         ResponseTemplate::new(429).set_body_string(r#"{"error":{"code":"insufficient_quota"}}"#);
+    let default = RetryPolicy::default();
     let cases = [
-        (RetryPolicy::default(), ResponseTemplate::new(500), 500),
-        (RetryPolicy::default(), ResponseTemplate::new(529), 529),
+        (
+            default.with_retried(RetryKind::ServerError, false),
+            ResponseTemplate::new(500),
+            500,
+        ),
+        (
+            default.with_retried(RetryKind::Overloaded, false),
+            ResponseTemplate::new(529),
+            529,
+        ),
         (RetryPolicy::none(), ResponseTemplate::new(429), 429),
-        (retry_everything(), quota, 429),
-        (retry_everything(), ResponseTemplate::new(400), 400),
-        (retry_everything(), ResponseTemplate::new(501), 501),
+        (default, quota, 429),
+        (default, ResponseTemplate::new(400), 400),
+        (default, ResponseTemplate::new(501), 501),
     ];
 
     for (policy, response, status) in cases {
@@ -188,21 +195,26 @@ async fn fails_at_once_on_statuses_the_policy_does_not_retry() {
 }
 
 #[tokio::test]
-async fn honors_retry_after_as_delta_seconds_or_http_date_within_the_cap() {
+async fn honors_retry_after_on_each_transient_status_within_the_cap() {
     // Arrange
     let cases = [
-        ("30", Duration::from_secs(30)),
-        ("Wed, 21 Oct 2026 07:28:45 GMT", Duration::from_secs(45)),
-        ("600", Duration::from_mins(1)),
-        ("Wed, 21 Oct 2026 09:00:00 GMT", Duration::from_mins(1)),
-        ("Wed, 21 Oct 2015 07:28:00 GMT", Duration::from_secs(1)),
+        (429, "30", Duration::from_secs(30)),
+        (
+            503,
+            "Wed, 21 Oct 2026 07:28:45 GMT",
+            Duration::from_secs(45),
+        ),
+        (529, "600", Duration::from_mins(1)),
+        (500, "Wed, 21 Oct 2026 09:00:00 GMT", Duration::from_mins(1)),
+        (502, "Wed, 21 Oct 2015 07:28:00 GMT", FIRST_BACKOFF),
+        (504, "0", FIRST_BACKOFF),
     ];
 
-    for (retry_after, expected) in cases {
+    for (status, retry_after, expected) in cases {
         let server = MockServer::start().await;
         respond(
             &server,
-            ResponseTemplate::new(429).insert_header("Retry-After", retry_after),
+            ResponseTemplate::new(status).insert_header("Retry-After", retry_after),
             1,
         )
         .await;
@@ -224,6 +236,7 @@ async fn honors_retry_after_as_delta_seconds_or_http_date_within_the_cap() {
 async fn jitter_spreads_the_backoff_but_never_shortens_a_retry_after() {
     // Arrange
     let cases = [
+        (Jitter::None, None, Duration::from_secs(1)),
         (Jitter::Equal, None, Duration::from_millis(750)),
         (Jitter::Full, None, Duration::from_millis(500)),
         (Jitter::Full, Some("3"), Duration::from_secs(3)),
@@ -262,7 +275,7 @@ async fn reports_the_last_status_once_attempts_are_exhausted() {
     )
     .await;
     let observer = Arc::new(RecordingObserver::default());
-    let policy = retry_everything().with_max_attempts(3);
+    let policy = RetryPolicy::default().with_max_attempts(3);
 
     // Act
     let error = instant_transport()
@@ -392,15 +405,105 @@ async fn reports_a_connection_retry_without_a_status() {
 
     // Assert
     assert!(matches!(error, TransportError::Transport(_)), "{error:?}");
+    let connection_retry = |attempt| RetryNotice {
+        after: FIRST_BACKOFF,
+        attempt,
+        kind: RetryKind::Connection,
+        status: None,
+    };
     assert_eq!(
         observer.notices(),
-        vec![RetryNotice {
-            after: Duration::from_secs(1),
-            attempt: 1,
-            kind: RetryKind::Connection,
-            status: None,
-        }]
+        vec![connection_retry(1), connection_retry(2)]
     );
+}
+
+#[tokio::test]
+async fn resends_only_streams_that_failed_transiently_without_timing_out() {
+    // Arrange
+    // Building the transport first installs the TLS provider a client needs.
+    let transport = instant_transport();
+    let silent = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+    let timed_out = reqwest::Client::new()
+        .post(format!(
+            "http://{}",
+            silent
+                .local_addr()
+                .expect("listener should have an address")
+        ))
+        .timeout(Duration::from_millis(1))
+        .send()
+        .await
+        .expect_err("a silent server should time the request out");
+    assert!(timed_out.is_timeout());
+    let failed = |status: Option<u16>, code: &str| TransportError::StreamFailed {
+        code: Some(code.to_string()),
+        message: None,
+        status: status.map(|status| reqwest::StatusCode::from_u16(status).expect("valid status")),
+    };
+    let closed = || TransportError::transport(StreamClosed);
+    let cases = [
+        (
+            RetryPolicy::default(),
+            closed(),
+            Some(RetryKind::Connection),
+        ),
+        (RetryPolicy::none(), closed(), None),
+        (
+            RetryPolicy::default(),
+            failed(Some(529), "overloaded_error"),
+            Some(RetryKind::Overloaded),
+        ),
+        (
+            RetryPolicy::default(),
+            failed(Some(500), "api_error"),
+            Some(RetryKind::ServerError),
+        ),
+        (
+            RetryPolicy::default(),
+            failed(Some(429), "insufficient_quota"),
+            None,
+        ),
+        (RetryPolicy::default(), failed(Some(400), "invalid"), None),
+        (RetryPolicy::default(), failed(None, "server_error"), None),
+        (
+            RetryPolicy::default(),
+            TransportError::reqwest(timed_out),
+            None,
+        ),
+        (
+            RetryPolicy::default(),
+            TransportError::transport(std::io::Error::other("unrelated")),
+            None,
+        ),
+        (
+            RetryPolicy::default(),
+            TransportError::ResponseBodyTooLarge,
+            None,
+        ),
+    ];
+
+    for (policy, failure, expected) in cases {
+        let observer = Arc::new(RecordingObserver::default());
+        let request = request_to("http://unused".to_string(), policy, &observer);
+
+        // Act
+        let resent = transport
+            .retry_stream(&request, &failure, &mut RetryCount::default())
+            .await;
+
+        // Assert
+        let kinds: Vec<_> = observer
+            .notices()
+            .iter()
+            .map(|notice| notice.kind)
+            .collect();
+        assert_eq!(resent, expected.is_some(), "{failure:?}");
+        assert_eq!(
+            kinds,
+            expected.into_iter().collect::<Vec<_>>(),
+            "{failure:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -414,10 +517,11 @@ async fn cancelling_during_a_backoff_stops_promptly() {
         .with_max_backoff(Duration::from_hours(1));
     let request = request(&server, policy, &observer);
     let transport = HttpTransport::new(REQUEST_TIMEOUT);
+    let mut retries = RetryCount::default();
 
     // Act
     let finished = tokio::select! {
-        result = transport.send(&request) => Some(result.map(drop)),
+        result = transport.send(&request, &mut retries) => Some(result.map(drop)),
         () = observer.reported.notified() => None,
     };
 
