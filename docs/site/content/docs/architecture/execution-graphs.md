@@ -105,72 +105,20 @@ because nothing else records whether that work was wanted. See
 [Task Worktree](@/docs/core-components/durable-components/task-worktree.md) for the
 record, its base rule, and each removal reason.
 
-Publishing a settled worktree's branch as a draft pull request goes as far as its push;
-nothing records the user's decision yet, so no worktree reaches it, and the forge's part
-is not built. `GitClient::push_commit_with_lease` pushes one exact commit under an
-explicit expected value to an address it is given; a push the remote rejects keeps the
-remote's own lines. It, `GitClient::remote_branch_head`, and
-`GitClient::fetch_branch_tip` run in a host-owned empty bare repository that names the
-address literally and uses the repository's objects, so nothing the repository
-configures takes part, such as a credential helper, a proxy, an address rewrite, or a
-remote helper; the user's global and system configuration still apply. They speak only
-HTTPS, SSH, and local paths, and no user name or token the address carries reaches an
-error. Their objects come from the common Git directory the host recorded for the
-session (`session.repository_common_dir`) from the project's stored path, never from the
-session folder, whose `.git` pointer an agent can redirect: when it makes the first node
-worktree, or, for an older session, the first time it checks one, after which the record
-stands. A session folder leading to another repository makes no node worktree. Git still
-follows a link at `objects` or `objects/info` and reads alternate object directories,
-and the host trusts none of them, so they refuse a store with any of those, and
-`GitClient::object_store_refusal` names it, or a worktree whose common Git directory is
-not the recorded one, for the publishing check. No alternate directory from the host's
-environment reaches them. `GitClient::remote_refusal` refuses a remote that is a mirror,
-has several addresses, pushes elsewhere, names a remote helper, or is at another kind of
-address. `GitClient::tracks_lfs_files` tells, by the attributes of the commit pushed,
-whether such a push would leave file content behind. `NodePublishCheck` names the first
-condition missing, in stages that go in one order, each reached only through the one
-before: an admitted forge (GitHub only in this version), a remote Git pushes to, consent
-for that remote and repository, a settled, clean worktree on its own branch whose commit
-messages from its base commit on are all in their cleaned form, whoever made them, and a
-published base; a stacked one waits while the pull request below it is not open on its
-pushed commit. A host stops at the first stage that holds a worktree back, so on a
-remote Agentty cannot publish to it never reads or asks for consent.
-`NodePublishStep::next` and `NodePushNext::after_remote_read` decide each step from the
-record, the local head, the push, and the remote's head, never begin over an unresolved
-intent, and accept a finished predecessor's unresolved intent only until the new
-generation pushed. `clean_forge_title` and `clean_forge_markdown` break HTML, images,
-definitions, quick actions, mentions, and references in the text itself. The store keeps
-one `node_pull_request` record per generation, moved by compare-and-set, and reads the
-latest generation or any earlier one. `NodePullRequestText::compose` puts host lines
-before the cleaned commit message. After a dispatch pass settles nodes of a graph with a
-worktree of its own, and at startup, `AppServices::check_node_publishing` goes through
-these stages for the session in a background run and keeps what it found in memory: the
-remote's configuration first, then the decision, then each worktree under its Env gate
-for reading, in its own folder. A worktree's history is read with
-`GitClient::read_commit_range`, from its base commit to its branch's head by their IDs,
-as the objects a push would send: the host hashes each commit and requires it to match
-its ID, and requires every parent to be in the range or the base, so no commit-graph,
-`shallow` file, graft, or replacement can hide a commit. A commit whose headers are not
-those Git writes, or whose message is empty, holds a NUL byte, or is not UTF-8, is
-unclean; a range of more than `MAX_RANGE_COMMITS` commits, a commit larger than
-`MAX_COMMIT_BYTES`, or history reaching below the base another way waits with its own
-wording. A worktree found ready keeps the base and head it was read at, and a later run
-does not read that history again while both are the same. A worktree found publishable
-is pushed in that same hold of its gate, once the session's stages, read again, still
-allow it at the address the worktree was compared with. A record already on its head
-reaches no remote. Otherwise its head must store no file through LFS, and the branch its
-pull request targets must be on the remote with a tip that reaches its base commit
-through objects the host hashed: an absent branch or one too far ahead waits, and a tip
-that does not reach the base is a problem. Its intent is then recorded, resolved against
-the remote branch, and pushed by ID under the lease of the last push. A problem is
-stored on the latest unfinished generation, a rejection with the remote's lines, and the
-same head is not pushed again after a rejection or after its branch was found holding
-someone else's commit. The push and its reads name the worktree's own address, which
-must be the session's, run no hook, and fix their own options; what the push publishes,
-such as workflow files, can still run on the forge. These checks hold against an agent
+A push names the exact remote value it expects rather than trusting
+`--force-with-lease`, whose expectation a background `git fetch` moves, so a push never
+overwrites work it did not see. Pushes and their remote reads run outside the
+repository's own configuration, because an agent can write it: a credential helper,
+proxy, address rewrite, or remote helper it set would otherwise run as the user or send
+the push elsewhere. For the same reason the host reads objects only from the Git
+directory it recorded for the session, never through the session folder's `.git`
+pointer, and hashes every commit it would publish itself instead of trusting a
+commit-graph, `shallow` file, graft, or replacement. These checks hold against an agent
 that can create any commit and file in its worktree. An agent that can write Git's own
 files or configuration can already run code as the user, so there they are defence in
-depth, not a guarantee.
+depth, not a guarantee. See
+[Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md) for
+the records, checks, and push that rest on it.
 
 ## Controlled Expansion
 

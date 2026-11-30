@@ -66,10 +66,10 @@ dependencies:
 Two bases left is `GraphContractError::MultipleBases`, and a writer outside the worktree
 that a dependency names must commit its work
 (`GraphContractError::UncommittedDependency`). Nodes amend the branch's one commit with
-commit hooks in their own runtime sandbox; the branch is never pushed. The commit
-message still goes through `clean_forge_commit_message` before Agentty's trailer, so the
-branch can later be published as the node's pull request; one that cleans to nothing
-reads `Update node` and the start of the worktree's id.
+commit hooks in their own runtime sandbox. The commit message goes through
+`clean_forge_commit_message` before Agentty's trailer, and one that cleans to nothing
+reads `Update node` and the start of the worktree's id. The branch is never pushed; see
+[Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md).
 
 ## Removal
 
