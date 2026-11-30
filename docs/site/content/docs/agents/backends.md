@@ -476,9 +476,10 @@ a key or sign-in is never chosen as the default.
   below a summary of the turn's edits, failures and recoveries, and explorations; a
   stopped or failed turn keeps that summary and its error notice.
 - Each model response is capped at 32,000 tokens, or 30% of the model's output limit
-  when that is larger, and never more than the context the prompt leaves, so a runaway
-  response stops in minutes. A turn cut short this way fails, and its error notice ends
-  with the last 512 characters the model wrote.
+  when that is larger, and never more than the model's output limit or the context the
+  prompt leaves, so a runaway response stops in minutes. `chatgpt/` plan models accept
+  no cap, so their responses run uncapped. A turn cut short this way fails, and its
+  error notice ends with the last 512 characters the model wrote.
 - Commit messages, titles, and focused reviews use the project's default models when
   their agent CLI is installed, otherwise the session's harness model.
 - History is stored per session under `~/.agentty/harness/` and removed with the
