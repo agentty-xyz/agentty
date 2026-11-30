@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use proc_macro2::TokenStream;
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Expr, ExprLit, Item, Lit, Meta, Token};
 
@@ -13,6 +14,8 @@ pub(crate) struct ModuleFile {
     pub(crate) name: String,
     /// The parsed file.
     pub(crate) file: syn::File,
+    /// The `cfg` conditions of the `mod` declarations that reach the file.
+    pub(crate) conditions: Vec<TokenStream>,
 }
 
 /// A file waiting to be read, and whether it resolves child modules as a
@@ -20,6 +23,7 @@ pub(crate) struct ModuleFile {
 struct Pending {
     name: String,
     mod_rs: bool,
+    conditions: Vec<TokenStream>,
 }
 
 /// Returns the files of the crate whose sources are in `src`, a directory
@@ -56,37 +60,65 @@ pub(crate) fn module_files(
         .map(|name| Pending {
             name: name.clone(),
             mod_rs: true,
+            conditions: Vec::new(),
         })
         .collect();
     pending.reverse();
     let mut reached = BTreeSet::new();
     let mut files = Vec::new();
-    while let Some(Pending { name, mod_rs }) = pending.pop() {
+    while let Some(Pending {
+        name,
+        mod_rs,
+        conditions,
+    }) = pending.pop()
+    {
         if !reached.insert(name.clone()) {
             continue;
         }
         let file = parse_rust(&read(&name)?, &name)?;
         let mut children = Vec::new();
-        declarations(&name, mod_rs, &file.items, &[], src, listed, &mut children)?;
+        let reach = Reach {
+            name: &name,
+            mod_rs,
+            src,
+            listed,
+        };
+        declarations(&reach, &file.items, &[], &conditions, &mut children)?;
         pending.extend(children.into_iter().rev());
-        files.push(ModuleFile { name, file });
+        files.push(ModuleFile {
+            name,
+            file,
+            conditions,
+        });
     }
 
     Ok(files)
 }
 
-/// Adds to `children` the file of each `mod` declaration among `items`,
-/// which sit in the inline modules `inline` of the file `name`, leaving out
-/// modules only tests compile.
-fn declarations(
-    name: &str,
+/// The file whose `mod` declarations are read, and what resolves them.
+struct Reach<'reach> {
+    name: &'reach str,
     mod_rs: bool,
+    src: &'reach str,
+    listed: &'reach BTreeSet<String>,
+}
+
+/// Adds to `children` the file of each `mod` declaration among `items`,
+/// which sit in the inline modules `inline` of the file `reach` names under
+/// the `cfg` conditions `outer`, leaving out modules only tests compile.
+fn declarations(
+    reach: &Reach<'_>,
     items: &[Item],
     inline: &[String],
-    src: &str,
-    listed: &BTreeSet<String>,
+    outer: &[TokenStream],
     children: &mut Vec<Pending>,
 ) -> Result<(), String> {
+    let Reach {
+        name,
+        mod_rs,
+        src,
+        listed,
+    } = *reach;
     let (directory, file) = name.rsplit_once('/').unwrap_or(("", name));
     let stem = file.trim_end_matches(".rs");
     let own = if mod_rs {
@@ -103,8 +135,10 @@ fn declarations(
         }
         let mut nested = inline.to_vec();
         nested.push(module.ident.to_string());
+        let mut inner = outer.to_vec();
+        inner.extend(conditions(&module.attrs));
         if let Some((_, items)) = &module.content {
-            declarations(name, mod_rs, items, &nested, src, listed, children)?;
+            declarations(reach, items, &nested, &inner, children)?;
             continue;
         }
         let base = [own.clone()]
@@ -153,6 +187,7 @@ fn declarations(
         children.push(Pending {
             name: path.clone(),
             mod_rs,
+            conditions: inner,
         });
     }
 
@@ -207,6 +242,15 @@ pub(crate) fn parse_rust(text: &str, name: &str) -> Result<syn::File, String> {
             start.column + 1
         )
     })
+}
+
+/// Returns the condition of each `cfg` attribute among `attributes`.
+pub(crate) fn conditions(attributes: &[Attribute]) -> impl Iterator<Item = TokenStream> + '_ {
+    attributes
+        .iter()
+        .filter(|attribute| attribute.path().is_ident("cfg"))
+        .filter_map(|attribute| attribute.meta.require_list().ok())
+        .map(|list| list.tokens.clone())
 }
 
 /// Returns whether `attributes` compile the item only for tests: a `cfg`

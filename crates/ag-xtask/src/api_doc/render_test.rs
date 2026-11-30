@@ -255,6 +255,15 @@ fn cells_escape_what_would_break_a_row_or_vanish_and_write_code_as_mdformat_does
             "See `A::B`, [`c`](https://example.com), [`D`][d], [`e",
         ),
         (
+            "Is [`Refused`](crate::ReviewRequestMergeOutcome::Refused), [`Y`][crate::Y], \
+             [`P`](@/docs/page.md), or [`Q`](page.md).",
+            "Is `Refused`, `Y`, [`P`](@/docs/page.md), or [`Q`](page.md).",
+        ),
+        (
+            "Within `1..=`[`crate::Limit::MAX`] and [`(`](",
+            "Within `1..=` `Limit::MAX` and `(`(",
+        ),
+        (
             "Parent of a \\<name> probe and \\<b>bold\\</b> and \\<script>alert(1)\\</script>.",
             "Parent of a \\<name> probe and \\<b>bold\\</b> and \\<script>alert(1)\\</script>.",
         ),
