@@ -15,7 +15,8 @@ mod telemetry_support;
 
 pub(crate) use adapter_common::{
     ReviewRequestMetadataEdit, ReviewRequestOperations, SyncReviewRequestMetadataConfig,
-    map_parse_error, normalize_provider_label, operation_failed, status_summary_parts,
+    is_branch_name, is_full_object_id, map_parse_error, normalize_provider_label, operation_failed,
+    status_summary_parts,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use client::MockReviewRequestClient;

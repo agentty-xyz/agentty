@@ -11,8 +11,9 @@ use super::{
     ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestMergeMode,
     ReviewRequestMergeOutcome, ReviewRequestMetadata, ReviewRequestMetadataEdit,
     ReviewRequestOperations, ReviewRequestState, ReviewRequestSummary,
-    SyncReviewRequestMetadataConfig, UpdateReviewRequestInput, map_parse_error,
-    normalize_provider_label, operation_failed, parse_remote_url, status_summary_parts, strip_port,
+    SyncReviewRequestMetadataConfig, UpdateReviewRequestInput, is_branch_name, is_full_object_id,
+    map_parse_error, normalize_provider_label, operation_failed, parse_remote_url,
+    status_summary_parts, strip_port,
 };
 
 /// Length of the abbreviated commit hashes shown in merge refusals.
@@ -1129,10 +1130,6 @@ impl ReviewRequestAdapter for GitHubReviewRequestAdapter {
         )
     }
 
-    fn reads_any_state(&self) -> bool {
-        true
-    }
-
     /// Lists the pull requests of `source_branch` in any state.
     fn find_all_authenticated_by_source_branch(
         &self,
@@ -1474,13 +1471,7 @@ impl GitHubPullRequestHeadResponse {
     fn into_head(self, remote: &ForgeRemote) -> Result<ReviewRequestHead, String> {
         let number = self.number;
         let refused = |what: &str| format!("GitHub pull request #{number} {what}");
-        let is_object_id = matches!(self.head.sha.len(), 40 | 64)
-            && self
-                .head
-                .sha
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        if !is_object_id {
+        if !is_full_object_id(&self.head.sha) {
             return Err(refused("names no full head commit"));
         }
         if !is_branch_name(&self.base.name) {
@@ -1503,24 +1494,6 @@ impl GitHubPullRequestHeadResponse {
             web_url: format!("{}/pull/{number}", remote.web_url),
         })
     }
-}
-
-/// Whether `name` is one Git accepts as a branch name and reads as nothing
-/// else, as `git check-ref-format --branch` decides: not empty, no leading
-/// `-`, `+`, `/`, or `.`, no `..`, `@{`, `//`, or ref syntax (`:^~?*[\\`),
-/// no whitespace or control character, and no trailing `/`, `.`, or `.lock`.
-fn is_branch_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "@"
-        && !name.starts_with(['-', '+', '/', '.'])
-        && !name.ends_with(['/', '.'])
-        && name.strip_suffix(".lock").is_none()
-        && !["..", "@{", "//", "/."]
-            .iter()
-            .any(|part| name.contains(part))
-        && !name.chars().any(|character| {
-            character.is_whitespace() || character.is_control() || ":^~?*[\\".contains(character)
-        })
 }
 
 /// The branch a REST pull request merges into, and its repository.

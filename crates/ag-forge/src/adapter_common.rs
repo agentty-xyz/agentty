@@ -461,6 +461,33 @@ impl ReviewRequestMetadataPlan {
     }
 }
 
+/// Whether `name` is one Git accepts as a branch name and reads as nothing
+/// else, as `git check-ref-format --branch` decides: not empty, no leading
+/// `-`, `+`, `/`, or `.`, no `..`, `@{`, `//`, or ref syntax (`:^~?*[\\`),
+/// no whitespace or control character, and no trailing `/`, `.`, or `.lock`.
+pub(crate) fn is_branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "@"
+        && !name.starts_with(['-', '+', '/', '.'])
+        && !name.ends_with(['/', '.'])
+        && name.strip_suffix(".lock").is_none()
+        && !["..", "@{", "//", "/."]
+            .iter()
+            .any(|part| name.contains(part))
+        && !name.chars().any(|character| {
+            character.is_whitespace() || character.is_control() || ":^~?*[\\".contains(character)
+        })
+}
+
+/// Whether `object_id` is a full lowercase Git object ID of 40 or 64
+/// hexadecimal characters.
+pub(crate) fn is_full_object_id(object_id: &str) -> bool {
+    matches!(object_id.len(), 40 | 64)
+        && object_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 #[cfg(test)]
 #[path = "adapter_common_test.rs"]
 mod tests;

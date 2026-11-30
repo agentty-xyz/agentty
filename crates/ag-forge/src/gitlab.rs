@@ -5,7 +5,6 @@ use std::sync::Arc;
 use serde::Deserialize;
 use url::{Url, form_urlencoded};
 
-use super::client::any_state_read_refused;
 use super::{
     CreateReviewRequestInput, ForgeCommand, ForgeCommandRunner, ForgeFuture, ForgeKind,
     ForgeRemote, MergeReviewRequestInput, ReviewCheckFailure, ReviewComment,
@@ -13,8 +12,8 @@ use super::{
     ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestMergeOutcome,
     ReviewRequestMetadata, ReviewRequestMetadataEdit, ReviewRequestOperations, ReviewRequestState,
     ReviewRequestSummary, SyncReviewRequestMetadataConfig, UpdateReviewRequestInput,
-    is_gitlab_host, map_parse_error, normalize_provider_label, parse_remote_url,
-    status_summary_parts, strip_port,
+    is_branch_name, is_full_object_id, is_gitlab_host, map_parse_error, normalize_provider_label,
+    parse_remote_url, status_summary_parts, strip_port,
 };
 
 /// Lowest GitLab project access level trusted to request changes: Developer.
@@ -97,6 +96,104 @@ impl GitLabReviewRequestAdapter {
                 "json".to_string(),
             ],
         )
+    }
+
+    /// Builds the `glab api` command listing one page of the merge requests
+    /// created last whose source branch is `source_branch`, in any state. The
+    /// answer also lists forks' merge requests into this project; the parser
+    /// drops them.
+    fn lookup_all_command(remote: &ForgeRemote, source_branch: &str) -> ForgeCommand {
+        let branch = form_urlencoded::byte_serialize(source_branch.as_bytes()).collect::<String>();
+
+        Self::gitlab_command(
+            remote,
+            "glab",
+            vec![
+                "api".to_string(),
+                "--hostname".to_string(),
+                remote.host.clone(),
+                format!(
+                    "/projects/{}/merge_requests?source_branch={branch}&state=all&\
+                     order_by=created_at&sort=desc&per_page={LIST_PAGE_SIZE}",
+                    Self::encoded_project_path(remote)
+                ),
+            ],
+        )
+    }
+
+    /// Builds the `glab api` command reading merge request `iid`.
+    fn head_command(remote: &ForgeRemote, iid: &str) -> ForgeCommand {
+        Self::gitlab_command(
+            remote,
+            "glab",
+            vec![
+                "api".to_string(),
+                "--hostname".to_string(),
+                remote.host.clone(),
+                format!(
+                    "/projects/{}/merge_requests/{iid}",
+                    Self::encoded_project_path(remote)
+                ),
+            ],
+        )
+    }
+
+    /// Parses a list of merge requests into the heads of those whose source
+    /// project is the target project, dropping a fork's entry before it is
+    /// read further.
+    fn parse_review_request_heads(
+        stdout: &str,
+        remote: &ForgeRemote,
+    ) -> Result<Vec<ReviewRequestHead>, String> {
+        let entries: Vec<serde_json::Value> = serde_json::from_str(stdout)
+            .map_err(|error| format!("invalid GitLab merge-request list response: {error}"))?;
+
+        let listed = entries.len();
+        let mut heads = Vec::new();
+        for entry in entries {
+            if GitLabMergeRequestHeadResponse::is_own_project(&entry)? {
+                heads.push(GitLabMergeRequestHeadResponse::read(entry)?.into_head(remote)?);
+            }
+        }
+        // GitLab filters by branch name only, so other projects' merge
+        // requests share the page: a full page that held some can hide an
+        // own one past it.
+        if listed == LIST_PAGE_SIZE && heads.len() < listed {
+            return Err(
+                "GitLab listed a full page in which forks' merge requests share this branch name, \
+                 so the project's own ones cannot be told apart"
+                    .to_string(),
+            );
+        }
+        heads.truncate(LISTED_MERGE_REQUESTS);
+
+        Ok(heads)
+    }
+
+    /// Parses one merge request into its head, refusing an answer about
+    /// another merge request than `iid` or one from another project.
+    fn parse_review_request_head(
+        stdout: &str,
+        remote: &ForgeRemote,
+        iid: &str,
+    ) -> Result<ReviewRequestHead, String> {
+        let entry: serde_json::Value = serde_json::from_str(stdout)
+            .map_err(|error| format!("invalid GitLab merge-request response: {error}"))?;
+        let is_own = GitLabMergeRequestHeadResponse::is_own_project(&entry)?;
+        let merge_request = GitLabMergeRequestHeadResponse::read(entry)?;
+        if merge_request.iid.to_string() != iid {
+            return Err(format!(
+                "GitLab answered for merge request !{} instead of !{iid}",
+                merge_request.iid
+            ));
+        }
+        if !is_own {
+            return Err(format!(
+                "GitLab merge request !{iid} comes from another project"
+            ));
+        }
+
+        merge_request.into_head(remote)
     }
 
     /// Parses one optional display id from a GitLab merge-request lookup
@@ -794,26 +891,53 @@ impl ReviewRequestAdapter for GitLabReviewRequestAdapter {
             .ensure_authenticated_future(remote.clone(), Self::auth_status_command)
     }
 
-    fn reads_any_state(&self) -> bool {
-        false
-    }
-
-    /// Refuses: this adapter does not read merge requests in any state yet.
+    /// Lists the merge requests of `source_branch` in any state.
     fn find_all_authenticated_by_source_branch(
         &self,
         remote: ForgeRemote,
-        _source_branch: String,
+        source_branch: String,
     ) -> ForgeFuture<Result<Vec<ReviewRequestHead>, ReviewRequestError>> {
-        Box::pin(async move { Err(any_state_read_refused(remote.forge_kind)) })
+        let operations = self.operations.clone();
+
+        Box::pin(async move {
+            let output = operations
+                .run_review_command(
+                    &remote,
+                    Self::lookup_all_command(&remote, &source_branch),
+                    "list merge requests",
+                )
+                .await?;
+
+            map_parse_error(
+                ForgeKind::GitLab,
+                Self::parse_review_request_heads(&output.stdout, &remote),
+            )
+        })
     }
 
-    /// Refuses: this adapter does not read merge requests in any state yet.
+    /// Reads one merge request in any state.
     fn authenticated_review_request_head(
         &self,
         remote: ForgeRemote,
-        _display_id: String,
+        display_id: String,
     ) -> ForgeFuture<Result<ReviewRequestHead, ReviewRequestError>> {
-        Box::pin(async move { Err(any_state_read_refused(remote.forge_kind)) })
+        let operations = self.operations.clone();
+
+        Box::pin(async move {
+            let iid = Self::parse_display_id(&display_id)?;
+            let output = operations
+                .run_review_command(
+                    &remote,
+                    Self::head_command(&remote, &iid),
+                    "read merge request",
+                )
+                .await?;
+
+            map_parse_error(
+                ForgeKind::GitLab,
+                Self::parse_review_request_head(&output.stdout, &remote, &iid),
+            )
+        })
     }
 
     /// Finds one existing merge request for `source_branch`.
@@ -1064,6 +1188,92 @@ impl ReviewRequestAdapter for GitLabReviewRequestAdapter {
     }
 }
 
+/// Merge requests one GitLab list page asks for, its maximum.
+const LIST_PAGE_SIZE: usize = 100;
+
+/// Merge requests of the project's own a list keeps, the newest.
+const LISTED_MERGE_REQUESTS: usize = 30;
+
+/// The fields of a REST merge request that [`ReviewRequestHead`] reads;
+/// only `merged_at` may be absent.
+#[derive(Deserialize)]
+struct GitLabMergeRequestHeadResponse {
+    draft: bool,
+    iid: u64,
+    merged_at: Option<String>,
+    sha: String,
+    state: String,
+    target_branch: String,
+    title: String,
+}
+
+impl GitLabMergeRequestHeadResponse {
+    /// Whether `entry` is a merge request of the project's own: an object
+    /// whose `target_project_id` is an integer and whose `source_project_id`
+    /// equals it. A null or other source project is a fork's.
+    ///
+    /// # Errors
+    /// Returns an error for an entry that is no object, or whose
+    /// `target_project_id` is not an integer or whose `source_project_id` is
+    /// neither an integer nor null.
+    fn is_own_project(entry: &serde_json::Value) -> Result<bool, String> {
+        let malformed = || "invalid GitLab merge-request response: no project ids".to_string();
+        let entry = entry.as_object().ok_or_else(malformed)?;
+        let target = entry
+            .get("target_project_id")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(malformed)?;
+        match entry.get("source_project_id") {
+            Some(serde_json::Value::Null) => Ok(false),
+            Some(source) => source
+                .as_u64()
+                .map(|source| source == target)
+                .ok_or_else(malformed),
+            None => Err(malformed()),
+        }
+    }
+
+    /// Reads one answer strictly: a missing or null required field fails,
+    /// naming the merge request when its `iid` is readable.
+    fn read(entry: serde_json::Value) -> Result<Self, String> {
+        let iid = entry.get("iid").and_then(serde_json::Value::as_u64);
+        serde_json::from_value(entry).map_err(|error| match iid {
+            Some(iid) => format!("invalid GitLab merge request !{iid}: {error}"),
+            None => format!("invalid GitLab merge-request response: {error}"),
+        })
+    }
+
+    /// Normalizes the merge request, composing its address from `remote`
+    /// and its iid.
+    fn into_head(self, remote: &ForgeRemote) -> Result<ReviewRequestHead, String> {
+        let iid = self.iid;
+        let refused = |what: &str| format!("GitLab merge request !{iid} {what}");
+        if !is_full_object_id(&self.sha) {
+            return Err(refused("names no full head commit"));
+        }
+        if !is_branch_name(&self.target_branch) {
+            return Err(refused("names a target branch Agentty does not use"));
+        }
+        // `locked` holds only while a merge runs, so it is still open.
+        let state = match (self.state.as_str(), self.merged_at.is_some()) {
+            ("merged", _) | ("closed", true) => ReviewRequestState::Merged,
+            ("opened" | "locked", _) => ReviewRequestState::Open,
+            ("closed", false) => ReviewRequestState::Closed,
+            _ => return Err(refused("has an unknown state")),
+        };
+
+        Ok(ReviewRequestHead {
+            display_id: format!("!{iid}"),
+            head_commit: self.sha,
+            is_draft: self.draft,
+            state,
+            target_branch: self.target_branch,
+            title: self.title,
+            web_url: format!("{}/-/merge_requests/{iid}", remote.web_url),
+        })
+    }
+}
+
 /// Minimal GitLab list payload used to find an existing merge request.
 #[derive(Deserialize)]
 struct GitLabLookupResponse {
@@ -1099,7 +1309,8 @@ impl GitLabViewResponse {
             return ReviewRequestState::Merged;
         }
 
-        if matches!(self.state.as_str(), "closed" | "locked") {
+        // `locked` holds only while a merge runs, so it is still open.
+        if self.state == "closed" {
             return ReviewRequestState::Closed;
         }
 

@@ -4,6 +4,8 @@
 mod attention_test;
 #[path = "gitlab_test/comment_test.rs"]
 mod comment_test;
+#[path = "gitlab_test/head_test.rs"]
+mod head_test;
 #[path = "gitlab_test/metadata_test.rs"]
 mod metadata_test;
 #[path = "gitlab_test/parse_test.rs"]
