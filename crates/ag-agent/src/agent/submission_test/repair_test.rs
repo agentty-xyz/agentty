@@ -234,54 +234,68 @@ async fn test_submit_one_shot_with_backend_recovers_wrapped_protocol_output() {
 
 #[tokio::test]
 /// Verifies one-shot execution recovers valid output when the initial
-/// parse fails but the protocol-repair retry returns valid protocol JSON.
+/// parse fails but the protocol-repair retry returns valid protocol JSON,
+/// and that the repair runs read-only, offline when the one-shot was.
 async fn test_submit_one_shot_with_backend_recovers_via_protocol_repair() {
-    // Arrange
-    let temp_directory = tempdir().expect("failed to create temp dir");
-    let call_counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let mut backend = MockAgentBackend::new();
-    backend.expect_build_command().times(2).returning({
-        let counter = std::sync::Arc::clone(&call_counter);
+    for (permission_mode, repair_mode) in [
+        (PermissionMode::AutoEdit, PermissionMode::ReadOnly),
+        (
+            PermissionMode::ReadOnlyOffline,
+            PermissionMode::ReadOnlyOffline,
+        ),
+    ] {
+        // Arrange
+        let temp_directory = tempdir().expect("failed to create temp dir");
+        let modes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut backend = MockAgentBackend::new();
+        backend.expect_build_command().times(2).returning({
+            let modes = std::sync::Arc::clone(&modes);
 
-        move |request| {
-            assert_eq!(request.speed_mode, SpeedMode::Fast);
-            let call_number = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            move |request| {
+                assert_eq!(request.speed_mode, SpeedMode::Fast);
+                let mut modes = modes.lock().expect("modes");
+                modes.push(request.permission_mode);
 
-            if call_number == 0 {
-                Ok(mock_shell_command("plain text", "", 0))
-            } else {
-                Ok(mock_shell_command(r#"{"answer":"Repaired title"}"#, "", 0))
+                if modes.len() == 1 {
+                    Ok(mock_shell_command("plain text", "", 0))
+                } else {
+                    Ok(mock_shell_command(r#"{"answer":"Repaired title"}"#, "", 0))
+                }
             }
-        }
-    });
+        });
 
-    // Act
-    let response = submit_one_shot_with_backend(
-        &backend,
-        OneShotRequest {
-            activity_tx: None,
-            attachments: Vec::new(),
-            execution_policy: ag_contracts::ExecutionPolicy::default(),
-            provider_call_budget: None,
-            harness: (AgentKind::Codex).to_string(),
-            child_pid: None,
-            folder: temp_directory.path().to_path_buf(),
-            model: model_fixture::CODEX_MODEL.as_str().to_string(),
-            permission_mode: PermissionMode::AutoEdit,
-            prompt: "Generate title".to_string(),
-            request_kind: AgentRequestKind::UtilityPrompt,
-            reasoning_level: ReasoningLevel::default(),
-            speed_mode: SpeedMode::Fast,
-        },
-    )
-    .await
-    .expect("repair retry should succeed");
+        // Act
+        let response = submit_one_shot_with_backend(
+            &backend,
+            OneShotRequest {
+                activity_tx: None,
+                attachments: Vec::new(),
+                execution_policy: ag_contracts::ExecutionPolicy::default(),
+                provider_call_budget: None,
+                harness: (AgentKind::Codex).to_string(),
+                child_pid: None,
+                folder: temp_directory.path().to_path_buf(),
+                model: model_fixture::CODEX_MODEL.as_str().to_string(),
+                permission_mode,
+                prompt: "Generate title".to_string(),
+                request_kind: AgentRequestKind::UtilityPrompt,
+                reasoning_level: ReasoningLevel::default(),
+                speed_mode: SpeedMode::Fast,
+            },
+        )
+        .await
+        .expect("repair retry should succeed");
 
-    // Assert
-    assert_eq!(
-        response.response.answers(),
-        vec!["Repaired title".to_string()]
-    );
+        // Assert
+        assert_eq!(
+            response.response.answers(),
+            vec!["Repaired title".to_string()]
+        );
+        assert_eq!(
+            *modes.lock().expect("modes"),
+            [permission_mode, repair_mode]
+        );
+    }
 }
 
 #[tokio::test]

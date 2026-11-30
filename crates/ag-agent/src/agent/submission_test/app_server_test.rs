@@ -183,7 +183,10 @@ async fn test_submit_one_shot_with_app_server_client_clears_pid_after_turn_failu
 
 #[tokio::test]
 async fn one_shot_app_server_repair_preserves_permissions_and_conversation() {
-    for permission_mode in PermissionMode::ALL {
+    for permission_mode in PermissionMode::ALL
+        .into_iter()
+        .chain([PermissionMode::ReadOnlyOffline])
+    {
         // Arrange
         let folder = tempdir().expect("workspace");
         let (activity_tx, mut activity_rx) = mpsc::unbounded_channel();

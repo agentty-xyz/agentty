@@ -582,7 +582,7 @@ async fn execute_cli_repair_turn(
         main_checkout_root: None,
         replay_transcript: None,
         model: &request.model,
-        permission_mode: ag_contracts::PermissionMode::ReadOnly,
+        permission_mode: request.permission_mode.for_repair(),
         agent_profile_prompt: None,
         agent_profile_update: request.agent_profile.update(),
         prompt: repair_prompt,

@@ -100,3 +100,26 @@ fn test_read_only_offline_is_read_only_and_offline_and_no_selector_offers_it() {
     assert_eq!(offline, [false, false]);
     assert!(!PermissionMode::ALL.contains(&permission_mode));
 }
+
+#[test]
+fn test_a_repair_never_edits_and_stays_offline_for_an_offline_turn() {
+    // Arrange
+    let permission_modes = [
+        PermissionMode::AutoEdit,
+        PermissionMode::ReadOnly,
+        PermissionMode::ReadOnlyOffline,
+    ];
+
+    // Act
+    let repair_modes = permission_modes.map(PermissionMode::for_repair);
+
+    // Assert
+    assert_eq!(
+        repair_modes,
+        [
+            PermissionMode::ReadOnly,
+            PermissionMode::ReadOnly,
+            PermissionMode::ReadOnlyOffline
+        ]
+    );
+}

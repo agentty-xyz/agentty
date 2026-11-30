@@ -106,7 +106,7 @@ async fn execute(
         client.submit(prepared, event_tx, cancellation.clone()),
         turn::relay_turn_events(
             context,
-            permission_mode != PermissionMode::ReadOnly,
+            !permission_mode.is_read_only(),
             relayed_rx,
             relay_tx
         ),
@@ -159,7 +159,7 @@ async fn execute(
     // effects.
     let implementation_succeeded = assignment.role == TaskAgentRole::Implementer
         && result.assistant_message.questions.is_empty();
-    if implementation_succeeded && permission_mode != PermissionMode::ReadOnly {
+    if implementation_succeeded && !permission_mode.is_read_only() {
         apply_implementation_effects(
             context,
             run_client,

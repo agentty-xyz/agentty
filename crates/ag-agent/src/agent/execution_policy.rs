@@ -29,7 +29,8 @@ pub(crate) fn validate(kind: AgentKind, policy: &ExecutionPolicy) -> Result<(), 
 }
 
 /// Translates Claude tool controls without weakening research permissions;
-/// an offline turn gets no web tool.
+/// an offline turn gets no web tool. Every mode is decided here, so a new
+/// one cannot fall through to the web tools.
 pub(super) fn apply_claude_tools(
     command: &mut std::process::Command,
     policy: &ToolPolicy,
@@ -37,12 +38,12 @@ pub(super) fn apply_claude_tools(
 ) {
     const READ_ONLY: &[&str] = &["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
     const OFFLINE: &[&str] = &["Read", "Glob", "Grep"];
-    if permission_mode.is_read_only() {
-        let allowed = if permission_mode.is_offline() {
-            OFFLINE
-        } else {
-            READ_ONLY
-        };
+    let read_only_tools = match permission_mode {
+        PermissionMode::AutoEdit => None,
+        PermissionMode::ReadOnly => Some(READ_ONLY),
+        PermissionMode::ReadOnlyOffline => Some(OFFLINE),
+    };
+    if let Some(allowed) = read_only_tools {
         let tools = match policy {
             ToolPolicy::AllowOnly(tools) => tools
                 .iter()

@@ -12,10 +12,12 @@ pub enum PermissionMode {
     /// Restricts the agent to repository inspection without filesystem writes
     /// or mutating command approvals.
     ReadOnly,
-    /// Restricts the agent as `ReadOnly` does, and keeps it off the web and
-    /// the network: no web search, no page fetch, no MCP server, and no
-    /// command network access. A turn nobody watches runs in it, so what it
-    /// reads cannot send the workspace anywhere. No selector offers it.
+    /// Restricts the agent as `ReadOnly` does, and asks the provider to keep
+    /// the agent's own tools off the web and the network: no web search, no
+    /// page fetch, no MCP server, and no command network access. Its model
+    /// requests still reach the provider, and graphs it directs run nodes of
+    /// their own permissions. A turn nobody watches runs in it. No selector
+    /// offers it.
     ReadOnlyOffline,
 }
 
@@ -51,6 +53,17 @@ impl PermissionMode {
     /// network.
     pub fn is_offline(self) -> bool {
         self == Self::ReadOnlyOffline
+    }
+
+    /// Returns the mode a protocol repair of a turn in this mode runs in: a
+    /// repair never edits, and the repair of an offline turn stays offline.
+    #[must_use]
+    pub fn for_repair(self) -> Self {
+        if self.is_offline() {
+            self
+        } else {
+            Self::ReadOnly
+        }
     }
 }
 

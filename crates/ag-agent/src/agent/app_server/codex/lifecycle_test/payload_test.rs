@@ -222,6 +222,16 @@ fn offline_payloads_disable_web_search_and_network_and_stay_read_only() {
             SpeedMode::default(),
             "thread-start-1",
         );
+        // An automatic turn resumes the session's thread.
+        let resume_payload = build_thread_resume_payload(
+            &folder,
+            "thread-resume-1",
+            "thread-1",
+            model_fixture::CODEX_MODEL.as_str(),
+            permission_mode,
+            ReasoningLevel::Medium,
+            SpeedMode::default(),
+        );
         let turn_payload = build_turn_start_payload(&CodexTurnStartPayloadInput {
             folder: &folder,
             model: model_fixture::CODEX_MODEL.as_str(),
@@ -237,6 +247,8 @@ fn offline_payloads_disable_web_search_and_network_and_stay_read_only() {
         (
             thread_payload.pointer("/params/sandbox").cloned(),
             thread_payload.pointer("/params/config/web_search").cloned(),
+            resume_payload.pointer("/params/sandbox").cloned(),
+            resume_payload.pointer("/params/config/web_search").cloned(),
             turn_payload.pointer("/params/sandboxPolicy").cloned(),
         )
     });
@@ -248,9 +260,13 @@ fn offline_payloads_disable_web_search_and_network_and_stay_read_only() {
             (
                 Some(serde_json::json!("read-only")),
                 Some(serde_json::json!("live")),
+                Some(serde_json::json!("read-only")),
+                Some(serde_json::json!("live")),
                 Some(serde_json::json!({"type": "readOnly", "networkAccess": true})),
             ),
             (
+                Some(serde_json::json!("read-only")),
+                Some(serde_json::json!("disabled")),
                 Some(serde_json::json!("read-only")),
                 Some(serde_json::json!("disabled")),
                 Some(serde_json::json!({"type": "readOnly", "networkAccess": false})),

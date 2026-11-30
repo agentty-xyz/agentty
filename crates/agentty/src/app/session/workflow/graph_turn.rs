@@ -26,7 +26,6 @@ use super::{StatusTransition, isolation, post_turn, session_document, turn};
 use crate::app::service::SessionRunFactory;
 use crate::app::session::SessionError;
 use crate::app::{platform_sync, spawn};
-use crate::domain::permission::PermissionMode;
 use crate::domain::session::Status;
 use crate::domain::session_message::{SessionMessage, SessionMessageKind, SessionTranscript};
 use crate::domain::session_usage::LiveUsageRun;
@@ -73,7 +72,7 @@ impl GraphTaskCommand {
     /// Whether this conversation may change the session worktree, whose
     /// diff its edits then refresh.
     fn edits_session_worktree(&self) -> bool {
-        self.request.permission_mode != PermissionMode::ReadOnly && self.task_worktree().is_none()
+        !self.request.permission_mode.is_read_only() && self.task_worktree().is_none()
     }
 
     /// The task worktree this conversation works in, if any.
@@ -328,7 +327,7 @@ async fn execute(
     let effects_succeeded = result.assistant_message.questions.is_empty();
     if dispatch.node.execution.post_processing == GraphPostProcessing::SessionWorkflow
         && effects_succeeded
-        && permission_mode != PermissionMode::ReadOnly
+        && !permission_mode.is_read_only()
     {
         apply_effects(
             context,

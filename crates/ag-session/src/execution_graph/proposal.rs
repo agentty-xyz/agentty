@@ -247,7 +247,7 @@ impl GraphProposalResolution<'_> {
             }
         };
         if workspace_access == GraphWorkspaceAccess::ExclusiveWrite
-            && (definition.read_only || self.permission == PermissionMode::ReadOnly)
+            && (definition.read_only || self.permission.is_read_only())
         {
             return Err("Graph proposal requests access beyond host or agent permissions".into());
         }
