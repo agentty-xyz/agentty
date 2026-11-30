@@ -1,15 +1,33 @@
 +++
 title = "Execution Graphs"
-description = "Validated graph snapshots, durable results, and exact handoffs."
+description = "Why execution graphs are validated snapshots with atomic admission, exact handoffs, and explicit recovery."
 weight = 8
 +++
 
-`ag-session` provides pure contracts for static execution graphs. `ag-store` persists
-their revisions, execution links, and exact result versions. `ag-worker` provides a
-deterministic static executor with atomic storage admission. Agentty adapts writing task
-conversations to its serial session workers, read-only task conversations to a lane
-beside them, and fresh utilities to the concurrent utility worker. Focused review and
-approved `/graph` proposals both run on this executor.
+`ag-session` provides pure contracts for execution graphs, `ag-store` persists their
+revisions, executions, and exact result versions, `ag-worker` runs them with atomic
+storage admission, and Agentty composes them with its sessions. Focused review and
+approved `/graph` proposals both run on them. This page keeps the design reasons; the
+facts live where each part is documented:
+
+- How the parts connect:
+  [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery).
+- Records, identity, and controls:
+  [Execution Graph](@/docs/core-components/durable-components/execution-graph.md).
+- Dispatch, lanes, and the driver:
+  [Graph Executor](@/docs/core-components/execution-components/graph-executor.md).
+- Limits and waits:
+  [Graph Resources](@/docs/core-components/execution-components/graph-resources.md).
+- Standalone worktrees:
+  [Task Worktree](@/docs/core-components/durable-components/task-worktree.md) and
+  [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md).
+- Shared notes:
+  [Session Document](@/docs/core-components/durable-components/session-document.md).
+- Orchestrated chat:
+  [Orchestrator](@/docs/core-components/execution-components/orchestrator.md) and
+  [Session Orchestration](@/docs/core-components/durable-components/session-orchestration.md).
+- What the user sees:
+  [Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
 
 ## Graph and Node Identity
 

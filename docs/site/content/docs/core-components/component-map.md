@@ -67,8 +67,73 @@ flowchart TD
   G -->|fresh node| R
   G -->|node captures| A[Agent Definition]
   T -->|role-aware task captures| A
+  E -->|standalone node kind| TW[Task Worktree]
+  G -->|settlements for the chat| SO[Session Orchestration]
+  TW -.->|draft pull requests| NP[Node Pull Request]
 ```
 
 A [session](@/docs/core-components/durable-components/session.md) is the owner of almost
 every other record. See
 [Durable Components](@/docs/core-components/durable-components/_index.md) for each one.
+
+## Graph Machinery
+
+```mermaid
+flowchart TD
+  U[User or session API]
+  subgraph CP[Control plane]
+    G[Command Gateway]
+  end
+  subgraph EX[Execution components]
+    O[Orchestrator]
+    X[Graph Driver and Executor]
+    GR[Graph Resources]
+    L[Worker lanes]
+  end
+  subgraph DC[Durable components]
+    P[(Proposal)]
+    EG[(Execution Graph)]
+    TW[(Task Worktree)]
+    SD[(Session Document)]
+    SO[(Session Orchestration)]
+    NP[(Node Pull Request)]
+  end
+  U -->|/graph and graph controls| G
+  O -->|node directives| G
+  O -->|start and expand| P
+  G -->|approves| P
+  P -->|publishes| EG
+  G -->|launch and resume| X
+  X -->|claims nodes| EG
+  X -->|slots and gates| GR
+  X -->|runs nodes on| L
+  X -->|reserves and creates| TW
+  L -->|read and add notes| SD
+  EG -.->|settlements| SO
+  SO -->|brief| O
+  TW -.->|records only| NP
+```
+
+A `/graph` request or an orchestrator directive enters through the gateway, an approved
+proposal publishes a graph, and its driver dispatches ready nodes under shared limits.
+Node pull request records exist, but nothing writes them yet.
+
+- **Control plane:** the
+  [Command Gateway](@/docs/core-components/control-plane/command-gateway.md) admits
+  graph controls from the terminal, the session API, and the orchestrator's allowlist.
+- **Execution components:** the
+  [Orchestrator](@/docs/core-components/execution-components/orchestrator.md) turns chat
+  into directives; the
+  [Graph Executor](@/docs/core-components/execution-components/graph-executor.md) and
+  its driver run nodes on worker lanes under
+  [Graph Resources](@/docs/core-components/execution-components/graph-resources.md).
+- **Durable components:** the
+  [Execution Graph](@/docs/core-components/durable-components/execution-graph.md) and
+  its proposal,
+  [Task Worktree](@/docs/core-components/durable-components/task-worktree.md),
+  [Session Document](@/docs/core-components/durable-components/session-document.md),
+  [Session Orchestration](@/docs/core-components/durable-components/session-orchestration.md),
+  and
+  [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md).
+
+See [Execution Graphs](@/docs/architecture/execution-graphs.md) for the design reasons.
