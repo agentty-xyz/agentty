@@ -902,12 +902,14 @@ fn azure_openai() -> Result<ModelClient, Box<dyn std::error::Error>> {
 ```
 
 `ProviderSpec::with_retry` sets the specification's `RetryPolicy`. The default, which
-every preset keeps, retries a `429` up to five times and one connection failure, waiting
-a backoff from one second doubled up to five, or a longer `Retry-After` (delta-seconds
-or an HTTP date, capped at sixty seconds). `with_retried` opts in server errors (`500`,
-`502`-`504`) and an overloaded `529`; other builder methods set the attempts, delays,
-caps, and `Jitter`. A spent quota and a timed-out request are never retried, and
-cancelling a run stops a pending wait.
+every preset keeps, retries a `429`, a server error (`500`, `502`-`504`), or an
+overloaded `529` up to five times and two connection failures, waiting a backoff from
+one second doubled up to five with equal jitter, or a longer `Retry-After`
+(delta-seconds or an HTTP date, capped at sixty seconds). A stream that drops before any
+output arrives is sent again; one that already streamed output never is. `with_retried`
+turns a kind off; other builder methods set the attempts, delays, caps, and `Jitter`. A
+spent quota and a timed-out request are never retried, and cancelling a run stops a
+pending wait.
 
 The provider name, here `azure_openai`, is what telemetry, persisted sessions, and
 provider errors record, and a built-in provider name keeps its built-in

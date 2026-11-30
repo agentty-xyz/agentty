@@ -572,18 +572,21 @@ async fn client_observes_classified_failure() {
         .await;
     let events = Arc::new(Mutex::new(Vec::new()));
     let observed_events = Arc::clone(&events);
-    let client = ModelClient::qwen(QwenConfig {
+    // Without retries, so the transient status is the final one.
+    let spec = provider::ProviderSpec::qwen(QwenConfig {
         api_key: "test-key".to_string(),
         base_url: server.uri(),
         model: "qwen-plus".to_string(),
     })
-    .expect("fixture configuration should be valid")
-    .with_lifecycle_observer(move |event| {
-        observed_events
-            .lock()
-            .expect("event recorder should not be poisoned")
-            .push(event);
-    });
+    .with_retry(provider::RetryPolicy::none());
+    let client = ModelClient::from_spec(spec)
+        .expect("fixture configuration should be valid")
+        .with_lifecycle_observer(move |event| {
+            observed_events
+                .lock()
+                .expect("event recorder should not be poisoned")
+                .push(event);
+        });
     let schema =
         OutputSchema::new(json!({ "type": "object" })).expect("fixture schema should be valid");
 

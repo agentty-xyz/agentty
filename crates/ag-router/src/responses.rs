@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::http::{
-    self, HttpTransport, ProviderRequest, SUCCESS_BODY_LIMIT_BYTES, TransportError,
+    self, HttpTransport, ProviderRequest, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError,
     deserialize_optional,
 };
 use crate::model::GeneratedResponse;
@@ -31,6 +31,14 @@ use crate::retry::RetryObserver;
 use crate::stream::{DeltaObserver, ResponseDelta, SseDecoder, StreamClosed};
 use crate::{input, model, schema as schema_contract, tool};
 
+/// Stream events announcing a response before any of its output; any other
+/// event counts as output, so a stream that dropped after it is not sent
+/// again.
+const PREAMBLE_EVENTS: [&str; 3] = [
+    "response.created",
+    "response.in_progress",
+    "response.queued",
+];
 /// Stream events whose `response` ends the stream.
 const TERMINAL_EVENTS: [&str; 3] = [
     "response.completed",
@@ -147,12 +155,38 @@ impl<'spec> ResponsesBackend<'spec> {
         headers
     }
 
+    /// Sends `request` and reads its streamed response, reporting deltas as
+    /// they arrive. A stream that fails before any output, such as by
+    /// dropping, is sent again as [`HttpTransport::retry_stream`] decides.
     async fn create(&self, request: &ProviderRequest) -> Result<ResponsesResponse, TransportError> {
-        let mut response = self.http.send(request).await?;
-        let mut events = EventStream::new(self.deltas.is_some());
+        let mut retries = RetryCount::default();
+        loop {
+            let mut response = self.http.send(request, &mut retries).await?;
+            let mut events = EventStream::new(self.deltas.is_some());
+            let read = self.read(&mut response, &mut events).await;
+            let before_output = !events.output_started;
+            match read {
+                Err(failure)
+                    if before_output
+                        && self
+                            .http
+                            .retry_stream(request, &failure, &mut retries)
+                            .await => {}
+                finished => return finished,
+            }
+        }
+    }
+
+    /// Reads `response` into `events` until its terminal event or its end,
+    /// reporting deltas as they arrive.
+    async fn read(
+        &self,
+        response: &mut reqwest::Response,
+        events: &mut EventStream,
+    ) -> Result<ResponsesResponse, TransportError> {
         while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
             let terminal = events.push(&chunk)?;
-            self.report(&mut events).await;
+            self.report(events).await;
             if let Some(response) = terminal {
                 return Ok(response);
             }
@@ -466,6 +500,8 @@ struct EventStream {
     /// Serialized bytes of the events behind `items`.
     items_bytes: usize,
     observed: bool,
+    /// An event other than the [`PREAMBLE_EVENTS`] arrived.
+    output_started: bool,
     /// Watches the answer text for a degenerate loop.
     repetition: RepetitionGuard,
 }
@@ -493,7 +529,7 @@ impl EventStream {
 
     /// Reads the event left when the stream closed, failing when the stream
     /// ended before its terminal event.
-    fn finish(mut self) -> Result<ResponsesResponse, TransportError> {
+    fn finish(&mut self) -> Result<ResponsesResponse, TransportError> {
         let data = std::mem::take(&mut self.events).finish()?;
         let response = match data {
             Some(data) => self.dispatch(&data)?,
@@ -509,6 +545,9 @@ impl EventStream {
         }
         let event =
             serde_json::from_str::<StreamEvent>(data).map_err(TransportError::InvalidResponse)?;
+        if !PREAMBLE_EVENTS.contains(&event.kind.as_str()) {
+            self.output_started = true;
+        }
         if event.kind == "response.output_text.delta"
             && let Some(text) = &event.delta
             && self.repetition.push(text)

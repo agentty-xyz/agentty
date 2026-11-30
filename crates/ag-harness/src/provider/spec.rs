@@ -221,8 +221,8 @@ pub enum RetryKind {
     ServerError,
     /// HTTP `529`, an overloaded provider.
     Overloaded,
-    /// The connection failed before any response; a timed-out request is
-    /// never retried.
+    /// The connection failed before any response, or a streamed response
+    /// dropped before any output; a timed-out request is never retried.
     Connection,
 }
 
@@ -269,15 +269,17 @@ impl Jitter {
 /// [`ProviderSpec::with_retry`]; each retry is reported to a streamed run as
 /// a [`crate::event::RunEventKind::Retrying`] event before its wait.
 ///
-/// The default, which every preset uses, retries a `429` without a
-/// spent-quota marker up to five times and one connection failure. Each
-/// retry waits an exponential backoff from one second, doubled per status
-/// retry and capped at five seconds, or the provider's `Retry-After`, as
-/// delta-seconds or an HTTP date capped at sixty seconds, whichever is
-/// longer. Server errors (`500`, `502`-`504`) and an overloaded `529` are
-/// opt-ins through [`Self::with_retried`]; a spent quota (`402`, or a `429`
-/// reporting one) and a timed-out request are never retried. Cancelling a
-/// run stops a pending wait.
+/// The default, which every preset uses, retries every [`RetryKind`]: a
+/// `429` without a spent-quota marker, a server error (`500`, `502`-`504`),
+/// or an overloaded `529` up to five times, and two connection failures,
+/// including a stream that drops before any output. Each retry waits an
+/// exponential backoff from one second, doubled per status retry, capped at
+/// five seconds, and spread by [`Jitter::Equal`], or the provider's
+/// `Retry-After`, as delta-seconds or an HTTP date capped at sixty seconds,
+/// whichever is longer. A spent quota (`402`, or a `429` reporting one) and
+/// a timed-out request are never retried, and a stream is never sent again
+/// once output arrived. [`Self::with_retried`] turns kinds off. Cancelling
+/// a run stops a pending wait.
 ///
 /// Unsuccessful statuses and connection failures have separate budgets: a
 /// model request sends at most [`Self::with_max_attempts`] requests

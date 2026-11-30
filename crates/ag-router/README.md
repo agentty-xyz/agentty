@@ -95,14 +95,17 @@ selection is explicit; routing does not retry a request on another provider.
 
 Each specification retries failed requests under its `RetryPolicy`
 (`ProviderSpec::with_retry`). The default, which every preset keeps, retries a `429`
-without a spent-quota marker up to five times and one connection failure, waiting an
-exponential backoff from one second capped at five, or the provider's `Retry-After`
-(delta-seconds or an HTTP date, capped at sixty seconds) when longer. `with_retried`
-opts in server errors (`500`, `502`-`504`, `RetryKind::ServerError`) and an overloaded
-`529` (`RetryKind::Overloaded`); the builder also sets the attempts, base delay, caps,
-and `Jitter`. A spent quota (`402`, or a `429` reporting one) and a timed-out request
-are never retried. `Router::execute_observed` reports each retry to a `RetryObserver`
-before its wait, and dropping the request future stops a pending wait.
+without a spent-quota marker, a server error (`500`, `502`-`504`), or an overloaded
+`529` up to five times, and two connection failures. Each retry waits an exponential
+backoff from one second capped at five, with equal jitter, or the provider's
+`Retry-After` (delta-seconds or an HTTP date, capped at sixty seconds) when longer. A
+stream that drops or closes before any output arrives, or reports a retried failure such
+as Anthropic's `overloaded_error` before its content, is sent again under the same
+budget; a stream is never sent again once output arrived. `with_retried` turns a
+`RetryKind` off, and the builder also sets the attempts, base delay, caps, and `Jitter`.
+A spent quota (`402`, or a `429` reporting one) and a timed-out request are never
+retried. `Router::execute_observed` reports each retry to a `RetryObserver` before its
+wait, and dropping the request future stops a pending wait.
 
 Requests of every protocol stream (`stream: true`). Chat Completions also asks for usage
 with `stream_options.include_usage`, which every preset keeps;

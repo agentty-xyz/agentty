@@ -121,7 +121,7 @@ fn finishes_with_a_terminal_event_missing_its_blank_line() {
 fn reports_streams_that_close_early_or_carry_invalid_events() {
     // Arrange
     let mut invalid = EventStream::default();
-    let closed = EventStream::default();
+    let mut closed = EventStream::default();
 
     // Act
     let invalid = invalid.push(b"data: {not json}\n\n");

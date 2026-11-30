@@ -166,7 +166,7 @@ async fn bounds_http_error_body() {
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .respond_with(
-            ResponseTemplate::new(500).set_body_string("x".repeat(ERROR_BODY_LIMIT_BYTES + 1)),
+            ResponseTemplate::new(400).set_body_string("x".repeat(ERROR_BODY_LIMIT_BYTES + 1)),
         )
         .mount(&server)
         .await;
@@ -183,7 +183,7 @@ async fn bounds_http_error_body() {
     assert_eq!(
         message,
         format!(
-            "model request failed: Kimi returned HTTP 500 Internal Server Error: {} ...",
+            "model request failed: Kimi returned HTTP 400 Bad Request: {} ...",
             "x".repeat(ERROR_BODY_LIMIT_BYTES)
         )
     );

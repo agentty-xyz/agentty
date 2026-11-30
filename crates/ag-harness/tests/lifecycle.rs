@@ -103,13 +103,17 @@ fn client(
     model: &str,
     recorder: EventRecorder,
 ) -> ag_harness::model::ModelClient {
-    ag_harness::model::ModelClient::qwen(ag_harness::provider::QwenConfig {
+    // Without retries, so a transient status is the final one.
+    let spec = ag_harness::provider::ProviderSpec::qwen(ag_harness::provider::QwenConfig {
         api_key: "SECRET_API_KEY".to_string(),
         base_url: server.uri(),
         model: model.to_string(),
     })
-    .expect("fixture configuration should be valid")
-    .with_lifecycle_observer(recorder)
+    .with_retry(ag_harness::provider::RetryPolicy::none());
+
+    ag_harness::model::ModelClient::from_spec(spec)
+        .expect("fixture configuration should be valid")
+        .with_lifecycle_observer(recorder)
 }
 
 fn request() -> ag_harness::model::ModelRequest {
