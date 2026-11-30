@@ -155,8 +155,11 @@ model, it stays stored; resume it with a matching harness.
 `Session::usage` sums the tokens and cost of every settled turn into `UsageTotals`. Each
 turn records its usage when admitted and as its model requests complete, so failed,
 limit-stopped, and interrupted turns keep the usage of their completed requests; a
-failed usage write stops the turn. Turns stored before usage was recorded take unpriced
-usage from their stored outcome when run with a host request ID, and otherwise count as
+failed usage write stops the turn. A request that fails with provider-reported usage,
+such as a response cut off at its output-token limit, counts like a completed one in the
+turn's usage, cost, and report; a custom `Model` reports it with
+`ModelError::with_metadata`. Turns stored before usage was recorded take unpriced usage
+from their stored outcome when run with a host request ID, and otherwise count as
 `unknown_turns`, never as zero.
 
 ## Custom tools

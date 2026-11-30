@@ -1,7 +1,7 @@
 //! CLI channel turn execution tests covering spawning, stdin delivery, exit
 //! and signal handling, error mapping, and progress forwarding.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 
 use super::support::{make_turn_request, stdin_capture_command};
 use crate::agent::cli::execution::{CliExecutionError, CliExecutionObserver, CliStdoutPayload};
-use crate::agent::{MockAgentBackend, create_backend};
+use crate::agent::{MockAgentBackend, claude_usage, create_backend};
 use crate::app_server::steering::TurnSteeringRegistry;
 use crate::channel::cli::{
     CliAgentChannel, CliTurnObserver, build_command_request, map_cli_turn_execution_error,
@@ -765,7 +765,8 @@ fn cli_turn_observer_forwards_live_usage_only_for_new_claude_responses() {
 
     for (kind, expected_inputs) in cases {
         let (sender, mut receiver) = mpsc::unbounded_channel();
-        let observer = CliTurnObserver::new(sender, kind, false).with_usage("claude-opus-5-5");
+        let observer = CliTurnObserver::new(sender, kind, false)
+            .with_usage("claude-opus-5-5", Path::new("/worktree"));
 
         // Act
         observe_line(&observer, response);
@@ -790,6 +791,13 @@ fn cli_turn_observer_forwards_live_usage_only_for_new_claude_responses() {
             assert_eq!(usage.models[0].model, "claude-opus-5-5");
             assert_eq!(usage.models[0].cache_read_tokens, Some(100));
             assert!(usage.models[0].cost.is_some());
+            // A failed turn stores its live usage, so it must also replace
+            // the checkpoint from before the turn: otherwise the next
+            // resumed turn's difference would count this process again.
+            assert_eq!(
+                usage.checkpoint,
+                Some(claude_usage::unknown_checkpoint(Path::new("/worktree")))
+            );
         }
     }
 }

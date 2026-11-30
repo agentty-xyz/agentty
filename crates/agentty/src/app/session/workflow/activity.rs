@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use ag_contracts::{ActivityEvent, ActivityStatus, OutputEvent, TurnNotice};
+use ag_contracts::{ActivityEvent, ActivityStatus, OutputEvent, TurnNotice, TurnUsage};
 use tokio::sync::mpsc;
 
 use super::timeline::LiveTurn;
@@ -28,6 +28,9 @@ pub(super) struct TurnActivity {
     /// Unix milliseconds when the turn's events started.
     started_at: Option<u64>,
     turn: LiveTurn,
+    /// The turn's latest cumulative usage its backend reported while it
+    /// ran, which a failed turn stores in place of a result's.
+    usage: Option<TurnUsage>,
 }
 
 impl TurnActivity {
@@ -136,6 +139,17 @@ impl TurnActivity {
     /// Returns the transcript notices the turn reported, in order.
     pub(super) fn notices(&self) -> &[String] {
         &self.notices
+    }
+
+    /// Keeps `usage`, the turn's cumulative usage so far.
+    pub(super) fn observe_usage(&mut self, usage: TurnUsage) {
+        self.usage = Some(usage);
+    }
+
+    /// Returns the turn's latest cumulative usage, or `None` when its
+    /// backend reported none while it ran.
+    pub(super) fn usage(&self) -> Option<&TurnUsage> {
+        self.usage.as_ref()
     }
 
     /// Settles calls lacking a terminal provider event when the stream

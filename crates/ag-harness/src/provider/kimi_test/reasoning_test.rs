@@ -349,5 +349,8 @@ async fn rejects_oversized_reasoning_content() {
         .expect_err("oversized reasoning content should fail");
 
     // Assert
-    assert!(matches!(error, model::ModelError::ResponseContentTooLarge));
+    assert!(matches!(
+        error.root_cause(),
+        model::ModelError::ResponseContentTooLarge
+    ));
 }

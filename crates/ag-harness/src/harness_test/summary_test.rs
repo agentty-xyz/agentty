@@ -589,6 +589,38 @@ async fn failed_summaries_fall_back_and_stop_after_the_limit() {
 }
 
 #[tokio::test]
+async fn summaries_cut_off_at_their_output_limit_still_count_their_usage() {
+    // Arrange
+    let usage = CompletionUsage::default()
+        .with_input_tokens(Some(900))
+        .with_output_tokens(Some(512));
+    let cut_off = || {
+        Err(ModelError::IncompleteResponse {
+            reason: "max_tokens".to_string(),
+        }
+        .with_metadata(CompletionMetadata::new("max_tokens").with_usage(Some(usage))))
+    };
+    let (model, requests) = SummarizingModel::new((0..4).map(|_| cut_off()).collect());
+    let harness = harness(model, ContextSummaryPolicy::Enabled);
+
+    // Act
+    let outcome = read_files(&harness).await;
+
+    // Assert
+    assert_eq!(summary_requests(&requests).len(), 2);
+    let report = outcome.report();
+    assert_eq!(report.context_summary_failures(), 2);
+    let summaries = report
+        .model_requests()
+        .iter()
+        .filter(|request| request.purpose() == ModelRequestPurpose::ContextSummary)
+        .map(|request| request.completion().and_then(CompletionMetadata::usage))
+        .collect::<Vec<_>>();
+    assert_eq!(summaries, [Some(&usage), Some(&usage)]);
+    assert_eq!(Usage::from_report(report).output, 1_024);
+}
+
+#[tokio::test]
 async fn summaries_that_do_not_fit_or_answer_with_a_tool_call_are_rejected() {
     // Arrange
     let oversized = json!({

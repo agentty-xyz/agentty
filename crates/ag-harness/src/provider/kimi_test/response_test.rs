@@ -204,7 +204,10 @@ async fn rejects_malformed_structured_output() {
         .expect_err("malformed JSON should fail");
 
     // Assert
-    assert!(matches!(error, model::ModelError::InvalidJson { .. }));
+    assert!(matches!(
+        error.root_cause(),
+        model::ModelError::InvalidJson { .. }
+    ));
 }
 
 #[tokio::test]
@@ -231,7 +234,7 @@ async fn rejects_structured_output_schema_violation() {
 
     // Assert
     assert!(matches!(
-        error,
+        error.root_cause(),
         model::ModelError::SchemaViolation { path, reason }
             if path == "/name" && reason.contains("string")
     ));
@@ -283,5 +286,8 @@ async fn rejects_successful_response_without_content() {
         .expect_err("missing response content should fail");
 
     // Assert
-    assert!(matches!(error, model::ModelError::InvalidResponse));
+    assert!(matches!(
+        error.root_cause(),
+        model::ModelError::InvalidResponse
+    ));
 }

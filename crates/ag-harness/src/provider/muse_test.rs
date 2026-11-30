@@ -477,7 +477,7 @@ async fn retains_local_schema_validation() {
 
     // Assert
     assert!(matches!(
-        error,
+        error.root_cause(),
         model::ModelError::SchemaViolation { path, reason }
             if path == "/name" && reason.contains("string")
     ));

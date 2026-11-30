@@ -581,7 +581,10 @@ permissions or required output.
 token usage; `Esc` closes it, and `j` / `k` or `PgUp` / `PgDn` scroll it when it is
 taller than the terminal. It reads only what Agentty recorded, plus each running turn's
 usage after every completed model request, refreshes when new usage is saved, and never
-calls a model.
+calls a model. A failed or stopped turn keeps the usage its agent reported before it
+ended, including a request cut off at its output limit. After a failed Claude Code turn,
+the next turn counts only its main conversation at list price, leaving out subagents, so
+the failed turn's usage is not counted twice.
 
 The panel sums the estimated cost, tokens, turns, and requests, shows the latest and
 largest context fill, and lists one row per model and purpose. Utility work such as

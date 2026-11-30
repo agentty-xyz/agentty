@@ -14,13 +14,14 @@ use crate::context::{
 use crate::context_budget_fixture::unbounded_context_budget;
 use crate::effect::Effects;
 use crate::engine::{
-    Engine, MAX_OUTPUT_CORRECTIONS, RepeatedReads, RoundShare, TurnBash, with_approved_arguments,
+    Engine, EngineFailure, MAX_OUTPUT_CORRECTIONS, RepeatedReads, RoundShare, TurnBash,
+    with_approved_arguments,
 };
 use crate::file_system::{FileSystem, LocalFileSystem};
 use crate::lifecycle::LifecycleEmitter;
 use crate::model::{
-    MockModel, Model, ModelCompletion, ModelError, ModelMessage, ModelRequest, ModelResponse,
-    ReasoningEffort,
+    CompletionMetadata, CompletionUsage, MockModel, Model, ModelCompletion, ModelError,
+    ModelMessage, ModelRequest, ModelResponse, ReasoningEffort,
 };
 use crate::request_option::OutputMode;
 use crate::sandbox::{SandboxUnavailableReason, SandboxWarning};
@@ -129,7 +130,9 @@ async fn a_sandbox_fallback_warning_reaches_the_turn_report() {
     .await;
 
     // Assert
-    let outcome = outcome.expect("scripted turn");
+    let outcome = outcome
+        .map_err(|failure| failure.error)
+        .expect("scripted turn");
     assert_eq!(outcome.report().sandbox_warning(), Some(&warning));
 }
 
@@ -139,15 +142,19 @@ async fn run_scripted(
     context_budget: ContextBudget,
     responses: Vec<Result<ModelResponse, ModelError>>,
 ) -> (Result<crate::TurnOutcome, TurnError>, Vec<ModelRequest>) {
-    run_scripted_with(context_budget, responses, TurnBash::default()).await
+    let (outcome, requests) =
+        run_scripted_with(context_budget, responses, TurnBash::default()).await;
+
+    (outcome.map_err(|failure| failure.error), requests)
 }
 
-/// Runs [`run_scripted`] with `bash` as the turn's resolved configuration.
+/// Runs [`run_scripted`] with `bash` as the turn's resolved configuration,
+/// keeping a failed turn's report.
 async fn run_scripted_with(
     context_budget: ContextBudget,
     responses: Vec<Result<ModelResponse, ModelError>>,
     bash: TurnBash,
-) -> (Result<crate::TurnOutcome, TurnError>, Vec<ModelRequest>) {
+) -> (Result<crate::TurnOutcome, EngineFailure>, Vec<ModelRequest>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&requests);
     let responses = Mutex::new(responses.into_iter());
@@ -198,8 +205,7 @@ async fn run_scripted_with(
     let outcome = engine
         .run(ModelRequest::new("reply", object_schema()), None, None)
         .await
-        .map(|finished| finished.outcome)
-        .map_err(|failure| failure.error);
+        .map(|finished| finished.outcome);
     let requests = requests.lock().expect("requests lock").clone();
 
     (outcome, requests)
@@ -317,6 +323,40 @@ async fn rejected_final_outputs_fail_the_turn_after_the_correction_limit() {
         Err(TurnError::Model(ModelError::InvalidJson { .. }))
     ));
     assert_eq!(requests.len(), MAX_OUTPUT_CORRECTIONS + 1);
+}
+
+#[tokio::test]
+async fn a_rejected_output_past_the_correction_limit_is_reported_rejected_with_its_usage() {
+    // Arrange
+    let usage = CompletionUsage::default()
+        .with_input_tokens(Some(40))
+        .with_output_tokens(Some(7));
+    let responses = (0..=MAX_OUTPUT_CORRECTIONS)
+        .map(|_| {
+            Err(invalid_json()
+                .with_metadata(CompletionMetadata::new("stop").with_usage(Some(usage))))
+        })
+        .collect();
+
+    // Act
+    let (outcome, _) =
+        run_scripted_with(unbounded_context_budget(), responses, TurnBash::default()).await;
+
+    // Assert
+    let failure = outcome.expect_err("the third rejected output fails the turn");
+    assert!(matches!(
+        failure.error,
+        TurnError::Model(ModelError::InvalidJson { .. })
+    ));
+    let report = failure.report.expect("failed turn report");
+    let reported = report.model_requests();
+    assert_eq!(reported.len(), MAX_OUTPUT_CORRECTIONS + 1);
+    assert!(reported.iter().all(ModelRequestActivity::rejected_output));
+    assert!(
+        reported.iter().all(
+            |request| request.completion().and_then(CompletionMetadata::usage) == Some(&usage)
+        )
+    );
 }
 
 #[tokio::test]

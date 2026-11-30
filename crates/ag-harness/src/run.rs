@@ -518,8 +518,11 @@ impl fmt::Debug for Unsettled {
 /// accordingly. A count a provider omitted adds zero; a request whose
 /// provider reported no input or output count is counted in
 /// `unreported_requests`, so totals with unreported requests are lower
-/// bounds. Requests the provider rejected as exceeding its context window,
-/// and a request in flight when the run was cancelled, are not counted.
+/// bounds. A failed request counts like an answered one when its provider
+/// reported usage with the failure, such as a response cut off at its
+/// output-token limit. A request that failed without a provider response,
+/// such as one rejected as exceeding the context window, and a request in
+/// flight when the run was cancelled, are not counted.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct Usage {

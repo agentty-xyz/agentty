@@ -319,6 +319,44 @@ async fn session_turn_answers_and_resumes_with_stored_history() {
     );
 }
 
+#[tokio::test]
+async fn session_turn_cut_off_at_its_output_limit_still_reports_its_usage() {
+    // Arrange
+    let server = MockServer::start().await;
+    let cut_off = ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{
+            "finish_reason": "length",
+            "message": {"content": "{\"answer\": \"unfinish"}
+        }],
+        "usage": {"prompt_tokens": 30, "completion_tokens": 4_096, "total_tokens": 4_126}
+    }));
+    respond(&server, "Long question", cut_off, 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, events) = run_turn(
+        &channel,
+        "session-cut-off",
+        turn_request(worktree.path(), MUSE_MODEL, "Long question"),
+    )
+    .await;
+
+    // Assert
+    let error = result.expect_err("a response cut off at its limit fails the turn");
+    assert!(error.contains("length"), "{error}");
+    let reported = events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::UsageUpdated(usage) => Some((usage.input_tokens(), usage.output_tokens())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reported, [(30, 4_096)]);
+}
+
 /// Returns every string inside the JSON `value`.
 fn json_strings(value: &Value) -> Vec<&str> {
     match value {

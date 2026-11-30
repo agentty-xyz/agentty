@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use ag_contracts::{AgentError, TurnResult, TurnUsage};
+use ag_contracts::{AgentError, TurnResult, TurnUsage, UsagePurpose};
 use ag_forge as forge;
 use ag_git::{CommitHookRunner, GitClient};
 use ag_protocol::{AgentResponse, ReviewCommentOutcome, ReviewCommentResolution};
@@ -339,6 +339,46 @@ pub(super) async fn apply_turn_result(
 
             Err(SessionError::Workflow(error_text))
         }
+    }
+}
+
+/// Stores the usage the backend of a turn that ended with `result`
+/// reported while it ran, such as that of a native harness request cut off
+/// at its output-token limit, when the turn failed or was interrupted, since
+/// no turn result carries it. A successful turn stores its result's usage
+/// with the rest of its result instead, and a failed turn whose backend
+/// reported none stores nothing. A store failure is logged, as the turn
+/// already failed.
+pub(super) async fn persist_failed_turn_usage(
+    db: &AppRepositories,
+    session_id: &SessionId,
+    activity: &super::activity::TurnActivity,
+    result: &Result<TurnResult, AgentError>,
+) {
+    let (Err(_), Some(usage)) = (result, activity.usage()) else {
+        return;
+    };
+    persist_unstored_usage(db, session_id, UsagePurpose::Turn, usage).await;
+}
+
+/// Stores `usage` under `purpose` for a turn that failed without storing
+/// its result. A store failure is logged, as the turn already failed.
+pub(super) async fn persist_unstored_usage(
+    db: &AppRepositories,
+    session_id: &SessionId,
+    purpose: UsagePurpose,
+    usage: &TurnUsage,
+) {
+    if let Err(error) = db
+        .usage()
+        .upsert_session_usage(session_id, purpose, usage)
+        .await
+    {
+        warn!(
+            session_id = %session_id,
+            error = %error,
+            "failed to persist the usage of a failed turn"
+        );
     }
 }
 

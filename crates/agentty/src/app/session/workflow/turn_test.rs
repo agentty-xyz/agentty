@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use ag_contracts::{
     ActivityEvent, ActivityKind, ActivityStatus, AgentDefinitionPrompt, AgentError,
     AgentRequestKind, MockAgentChannel, SandboxEscapeScope, SandboxEscapes, TurnEvent, TurnNotice,
-    TurnResult, TurnUsage, UsageCheckpoint,
+    TurnResult, TurnUsage, UsageCheckpoint, UsagePurpose, test_support,
 };
 use ag_git::{DiffStats, GitError, MockGitClient};
 use ag_protocol::AgentResponse;
@@ -18,10 +18,11 @@ use ag_worker::SessionRunClient;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use super::super::activity::TurnActivity;
 use super::super::worker::{SessionWorkerContext, TurnMetadata};
 use super::{
-    LiveUsage, MainCheckoutSnapshot, add_main_checkout_warning, consume_turn_events,
-    fresh_turn_cancel_token, live_transcript_source, load_session_response_style,
+    LiveUsage, MainCheckoutSnapshot, UsageOwner, add_main_checkout_warning, consume_turn_events,
+    finish_attempt, fresh_turn_cancel_token, live_transcript_source, load_session_response_style,
     load_title_reasoning_level, prepare_turn_request, relay_turn_events,
 };
 use crate::app::AppEvent;
@@ -29,6 +30,7 @@ use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
+use crate::app::session::SessionError;
 use crate::domain::agent::{
     AgentKind, AgentModel, AgentSelection, ReasoningLevel, ResponseStyle, SpeedMode,
 };
@@ -442,9 +444,11 @@ fn live_transcript_source_replays_the_shared_transcript() {
 }
 
 #[tokio::test]
+/// Verifies a failed main-checkout status check fails a turn whose backend
+/// succeeded and stores the result's usage, which no later step stores.
 async fn main_checkout_status_failure_after_the_turn_fails_the_turn() {
     // Arrange
-    let mut context = turn_test_context(AppRepositories::in_memory().await.expect("db"));
+    let (mut context, _) = persisted_turn_test_context().await;
     let mut git_client = MockGitClient::new();
     git_client
         .expect_tracked_worktree_status()
@@ -460,11 +464,17 @@ async fn main_checkout_status_failure_after_the_turn_fails_the_turn() {
         context_reset: false,
         harness_report: None,
         provider_conversation_id: None,
-        usage: TurnUsage::default(),
+        usage: test_support::token_usage("model", 2_000, 300),
     };
 
     // Act
     let result = add_main_checkout_warning(&context, Some(&snapshot), Ok(turn_result)).await;
+    let rows = context
+        .db
+        .usage()
+        .load_session_usage("worker")
+        .await
+        .expect("session usage");
 
     // Assert
     let error = result.expect_err("post-turn status failure");
@@ -472,6 +482,82 @@ async fn main_checkout_status_failure_after_the_turn_fails_the_turn() {
         matches!(&error, AgentError::Backend(message) if message.contains("status unavailable")),
         "{error}"
     );
+    let stored = rows
+        .iter()
+        .map(|row| (row.purpose.as_str(), row.input_tokens, row.output_tokens))
+        .collect::<Vec<_>>();
+    assert_eq!(stored, [("turn", 2_000, 300)]);
+}
+
+#[tokio::test]
+/// Verifies a task, graph, or rebase-assist turn that fails stores, under
+/// its purpose, the usage no later step stores: what its backend reported
+/// while it ran when the backend failed, or its result's usage when a check
+/// such as base-branch verification or cancellation failed after the
+/// backend succeeded. A turn that passes leaves its usage to its caller.
+async fn finished_attempts_store_the_usage_of_turns_that_fail() {
+    let completed = || TurnResult {
+        assistant_message: AgentResponse::plain("done"),
+        context_reset: false,
+        harness_report: None,
+        provider_conversation_id: None,
+        usage: test_support::token_usage("model", 2_000, 300),
+    };
+    let cases = [
+        (
+            "failed backend",
+            Err(AgentError::Backend(
+                "model response is incomplete: max_tokens".into(),
+            )),
+            Ok(()),
+            UsagePurpose::Turn,
+            vec![("turn", 1_000, 100)],
+        ),
+        (
+            "failed check",
+            Ok(completed()),
+            Err(SessionError::StoppedByUser("stopped".into())),
+            UsagePurpose::Rebase,
+            vec![("rebase", 2_000, 300)],
+        ),
+        (
+            "passed",
+            Ok(completed()),
+            Ok(()),
+            UsagePurpose::Turn,
+            Vec::new(),
+        ),
+    ];
+
+    for (name, backend_result, check_result, purpose, expected) in cases {
+        // Arrange
+        let (context, _) = persisted_turn_test_context().await;
+        let mut activity = TurnActivity::default();
+        activity.observe_usage(test_support::token_usage("model", 1_000, 100));
+        let owner = UsageOwner {
+            app_event_tx: &context.app_event_tx,
+            db: &context.db,
+            purpose,
+            session_id: &context.session_id,
+        };
+
+        // Act
+        let result = finish_attempt(owner, &activity, backend_result, async { check_result }).await;
+        let rows = context
+            .db
+            .usage()
+            .load_session_usage("worker")
+            .await
+            .expect("session usage");
+
+        // Assert
+        assert_eq!(result.is_ok(), expected.is_empty(), "{name}: {result:?}");
+        let stored = rows
+            .iter()
+            .map(|row| (row.purpose.as_str(), row.input_tokens, row.output_tokens))
+            .collect::<Vec<_>>();
+        assert_eq!(stored, expected, "{name}");
+    }
 }
 
 #[tokio::test]

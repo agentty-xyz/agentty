@@ -4,11 +4,12 @@
 //! [`TurnEvent`]s, and parses the final process output when the process exits.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
     AgentChannel, AgentError, AgentFuture, SessionRef, StartSessionRequest, TurnEvent, TurnRequest,
-    TurnResult,
+    TurnResult, UsageCheckpoint,
 };
 use ag_protocol::{
     AgentResponse, ProtocolRequestProfile, TurnPrompt, build_protocol_repair_prompt,
@@ -17,7 +18,7 @@ use ag_session::AgentKind;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::claude_usage::ClaudeUsageMeter;
+use crate::agent::claude_usage::{self, ClaudeUsageMeter};
 use crate::agent::cli::error;
 use crate::agent::cli::execution::{
     self, CliExecutionError, CliExecutionObserver, CliExitStatus, CliStdoutPayload,
@@ -96,6 +97,17 @@ impl Drop for CliTurnLease {
     }
 }
 
+/// Model, folder, and usage meter of a Claude Code turn whose live usage is
+/// forwarded.
+struct LiveClaudeUsage {
+    /// Unknown checkpoint of the folder the turn runs in.
+    checkpoint: UsageCheckpoint,
+    /// Usage meter folding the turn's stream events.
+    meter: Mutex<ClaudeUsageMeter>,
+    /// Model the turn requested.
+    model: String,
+}
+
 /// Bridges raw CLI execution observations into session turn events.
 struct CliTurnObserver {
     activity: Mutex<agent::activity::ActivityObserver>,
@@ -109,8 +121,10 @@ struct CliTurnObserver {
     /// [`TurnEvent::UsageUpdated`]; only Claude Code reports usage while a
     /// turn runs. Live updates carry the main-loop usage at list price, or
     /// no price while the run's billing is undetermined; the turn result
-    /// replaces it with Claude Code's own per-model figures.
-    usage: Option<(String, Mutex<ClaudeUsageMeter>)>,
+    /// replaces it with Claude Code's own per-model figures. Live updates
+    /// also carry the unknown checkpoint of the turn's folder, so a failed
+    /// turn that stores them does not leave a checkpoint from before it.
+    usage: Option<LiveClaudeUsage>,
 }
 
 impl CliTurnObserver {
@@ -128,10 +142,15 @@ impl CliTurnObserver {
         }
     }
 
-    /// Forwards the live usage of a Claude Code turn on `model`.
-    fn with_usage(mut self, model: &str) -> Self {
+    /// Forwards the live usage of a Claude Code turn on `model` run in
+    /// `folder`.
+    fn with_usage(mut self, model: &str, folder: &Path) -> Self {
         if self.kind == AgentKind::Claude {
-            self.usage = Some((model.to_string(), Mutex::default()));
+            self.usage = Some(LiveClaudeUsage {
+                checkpoint: claude_usage::unknown_checkpoint(folder),
+                meter: Mutex::default(),
+                model: model.to_string(),
+            });
         }
 
         self
@@ -140,19 +159,21 @@ impl CliTurnObserver {
     /// Folds one stdout event into the turn's usage and forwards the usage
     /// when the event reported some.
     fn forward_usage(&self, event: &serde_json::Value) {
-        let Some((model, meter)) = &self.usage else {
+        let Some(live) = &self.usage else {
             return;
         };
-        let mut meter = meter
+        let mut meter = live
+            .meter
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if meter.observe(event) {
             let mut usage = priced_turn_usage(
                 meter.usage(),
-                model,
+                &live.model,
                 self.kind,
                 meter.known_billing().unwrap_or_default(),
             );
+            usage.checkpoint = Some(live.checkpoint.clone());
             // A run without an API key may still turn out plan-billed once
             // its result names the provider, so until then its live usage
             // carries tokens without a figure that could flip from a charge
@@ -173,8 +194,8 @@ impl CliExecutionObserver for CliTurnObserver {
     }
 
     fn credentials_resolved(&self, uses_alternate_credentials: bool) {
-        if let Some((_, meter)) = &self.usage {
-            meter
+        if let Some(live) = &self.usage {
+            live.meter
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .set_alternate_credentials(uses_alternate_credentials);
@@ -289,8 +310,8 @@ impl AgentChannel for CliAgentChannel {
                 .map_err(|error| AgentError::Backend(error.to_string()))?;
                 let mut build_request = build_command_request(&req, &prompt_text);
                 build_request.replay_transcript = replay.text.as_deref();
-                let observer =
-                    CliTurnObserver::new(events.clone(), kind, true).with_usage(&req.model);
+                let observer = CliTurnObserver::new(events.clone(), kind, true)
+                    .with_usage(&req.model, &req.folder);
                 if let Some(budget) = &req.provider_call_budget {
                     budget
                         .consume()

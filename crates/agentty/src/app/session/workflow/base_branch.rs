@@ -13,7 +13,7 @@
 
 use std::path::Path;
 
-use ag_contracts::{AgentError, TurnResult};
+use ag_contracts::AgentError;
 use ag_git::GitClient;
 
 use crate::app::session::SessionError;
@@ -77,16 +77,18 @@ impl BaseBranchSnapshot {
 
     /// Fails a successful turn that moved or deleted the base `snapshot`
     /// recorded, so Agentty commits, reviews, and publishes nothing on top
-    /// of it; a turn without a snapshot passes unchanged.
+    /// of it; a turn without a snapshot passes unchanged. `turn_result` is
+    /// the turn's result, or `Ok(())` to check a turn whose result its
+    /// caller keeps.
     ///
     /// # Errors
     /// Returns the turn's own error, or a backend error naming the moved
     /// base and how to restore it.
-    pub(super) async fn verify(
+    pub(super) async fn verify<T>(
         snapshot: Option<&Self>,
         scope: &BaseBranchScope<'_>,
-        turn_result: Result<TurnResult, AgentError>,
-    ) -> Result<TurnResult, AgentError> {
+        turn_result: Result<T, AgentError>,
+    ) -> Result<T, AgentError> {
         let result = turn_result?;
         if let Some(moved) = Self::moved(snapshot, scope).await {
             return Err(AgentError::Backend(format!(
