@@ -335,6 +335,9 @@ worktree, prepares the backend, checks its isolation, marks it ready, and tells 
 session chat. Nodes in a task worktree run beside the session worker, never change the
 session's status or diff, and commit there as one evolving commit against the base
 commit, with commit hooks in their own runtime's sandbox; their branch is never pushed.
+That commit's message goes through `clean_forge_commit_message` before Agentty's trailer
+is added, since the branch is later published as the node's pull request; one that
+cleans to nothing reads `Update node` and the worktree's id.
 
 `SessionManager::remove_task_worktree` removes one worktree for a
 `TaskWorktreeRemovalReason`. It waits briefly for both Env gates, outside the cleanup

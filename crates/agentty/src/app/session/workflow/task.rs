@@ -215,6 +215,16 @@ pub(crate) enum SessionCommitMode<'a> {
     /// Adds one commit holding only the pending changes, used once the branch
     /// is published so remote history grows instead of being rewritten.
     FollowUp,
+    /// Creates or amends the single commit of a graph node's task worktree,
+    /// as [`Self::Evolving`] does, with a message cleaned of mentions and
+    /// issue references, since the branch is later published as the node's
+    /// pull request.
+    Node {
+        /// Commit the task worktree's branch started from.
+        base_commit: &'a str,
+        /// The task worktree's id, which a message cleaned to nothing names.
+        worktree_id: &'a str,
+    },
 }
 
 impl<'a> SessionCommitMode<'a> {
@@ -223,7 +233,11 @@ impl<'a> SessionCommitMode<'a> {
     /// only the changes pending on top of it.
     fn evidence_base(self) -> &'a str {
         match self {
-            Self::Evolving { base_branch } => base_branch,
+            Self::Evolving { base_branch }
+            | Self::Node {
+                base_commit: base_branch,
+                ..
+            } => base_branch,
             Self::FollowUp => "HEAD",
         }
     }
@@ -231,6 +245,14 @@ impl<'a> SessionCommitMode<'a> {
     /// Returns whether pending changes go into a new commit.
     fn is_follow_up(self) -> bool {
         self == Self::FollowUp
+    }
+
+    /// Returns the task worktree whose node commit this is, if it is one.
+    fn node_worktree(self) -> Option<&'a str> {
+        match self {
+            Self::Node { worktree_id, .. } => Some(worktree_id),
+            Self::Evolving { .. } | Self::FollowUp => None,
+        }
     }
 
     /// Commits all pending changes with `commit_message`, amending the
@@ -244,7 +266,11 @@ impl<'a> SessionCommitMode<'a> {
         hooks: Arc<dyn git::CommitHookRunner>,
     ) -> git::GitFuture<Result<(), git::GitError>> {
         match self {
-            Self::Evolving { base_branch } => git_client.commit_all_preserving_single_commit(
+            Self::Evolving { base_branch }
+            | Self::Node {
+                base_commit: base_branch,
+                ..
+            } => git_client.commit_all_preserving_single_commit(
                 folder,
                 base_branch.to_string(),
                 commit_message,
@@ -276,6 +302,8 @@ pub(crate) struct TaskWorktreeCommit<'a> {
     pub(crate) branch: &'a str,
     /// Graph node whose work the commit holds, which the notice names.
     pub(crate) node_id: &'a str,
+    /// The task worktree's id, which a message cleaned to nothing names.
+    pub(crate) worktree_id: &'a str,
 }
 
 /// Generated session commit details for one successful auto-commit run.
@@ -1011,8 +1039,9 @@ impl SessionTaskService {
             AutoCommitBase::Session => {
                 Self::session_commit_mode(&context.db, &context.id, &base_branch).await?
             }
-            AutoCommitBase::TaskWorktree(_) => SessionCommitMode::Evolving {
-                base_branch: &base_branch,
+            AutoCommitBase::TaskWorktree(commit) => SessionCommitMode::Node {
+                base_commit: &base_branch,
+                worktree_id: commit.worktree_id,
             },
         };
 
@@ -1324,7 +1353,7 @@ impl SessionTaskService {
                 &call_budget,
             ),
             run_client,
-            include_coauthored_by_agentty,
+            (include_coauthored_by_agentty, mode.node_worktree()),
             CommitPromptEvidence {
                 fallback: false,
                 follow_up,
@@ -1354,7 +1383,7 @@ impl SessionTaskService {
                         &call_budget,
                     ),
                     run_client,
-                    include_coauthored_by_agentty,
+                    (include_coauthored_by_agentty, mode.node_worktree()),
                     CommitPromptEvidence {
                         fallback: true,
                         follow_up,
@@ -1468,7 +1497,7 @@ impl SessionTaskService {
         diff: &str,
         message_context: (Option<&str>, &str, &ag_contracts::ProviderCallBudget),
         run_client: &dyn RunClient,
-        include_coauthored_by_agentty: bool,
+        (include_coauthored_by_agentty, node_worktree): (bool, Option<&str>),
         evidence: CommitPromptEvidence,
     ) -> Result<String, SessionError> {
         let (session_agent, reasoning_level, speed_mode) = agent_settings;
@@ -1544,6 +1573,23 @@ impl SessionTaskService {
             fallback_session_commit_message(current_commit_message)
         } else {
             trimmed_answer_text.to_string()
+        };
+        // A node's branch is published as a pull request later, so its
+        // commit carries no mention or issue reference. The host fallback is
+        // cleaned too, since a worktree id can spell a reference, and the
+        // trailer check runs on the cleaned text, which the host trailer
+        // follows byte for byte.
+        let validated_message = match node_worktree {
+            Some(worktree_id) => ag_session::clean_forge_commit_message(&validated_message)
+                .or_else(|| {
+                    ag_session::clean_forge_commit_message(&format!(
+                        "Update node {}",
+                        worktree_id.chars().take(8).collect::<String>()
+                    ))
+                })
+                // The host fallback always holds visible text.
+                .unwrap_or_default(),
+            None => validated_message,
         };
         validate_generated_commit_message(&validated_message)?;
 

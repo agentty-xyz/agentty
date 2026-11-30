@@ -6,7 +6,8 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    FORGE_MARKDOWN_MAX_CHARS, FORGE_TITLE_MAX_CHARS, clean_forge_markdown, clean_forge_title,
+    FORGE_MARKDOWN_MAX_CHARS, FORGE_TITLE_MAX_CHARS, clean_forge_commit_message,
+    clean_forge_markdown, clean_forge_title,
 };
 
 /// The cleaned body of `raw`, empty when nothing is left.
@@ -308,7 +309,11 @@ fn bodies_stop_at_their_bound_with_an_open_fence_closed_within_it() {
 }
 
 /// Every hostile string the reviews of the cleaners named.
-const HOSTILE: [&str; 40] = [
+const HOSTILE: [&str; 44] = [
+    "#https://12/issues/1",
+    "#www.12/pull/3",
+    "GH-https://12/issues/1",
+    "1https://forge.example/o/r/issues/5",
     "\\@alice",
     "@a@alice",
     "Fixes #1@alice",
@@ -512,6 +517,8 @@ fn hostile_input_costs_bounded_work() {
         "o/r#1".repeat(200_000),
         "#1".repeat(500_000),
         "]:".repeat(500_000),
+        format!("{}/issues/1", "www.".repeat(250_000)),
+        format!("{}/pull/1", "https://".repeat(125_000)),
     ];
 
     for raw in inputs {
@@ -528,4 +535,332 @@ fn hostile_input_costs_bounded_work() {
             &raw[..8]
         );
     }
+}
+
+#[test]
+fn a_commit_message_breaks_mentions_and_references_as_plain_text() {
+    // Arrange: Git renders no Markdown, so only references are broken.
+    let cases = [
+        ("Add the parser", "Add the parser"),
+        (
+            "Fix #12 for @alice\n\nCloses\n#13, see GH-14 and\nhttps://github.com/o/r/issues/15",
+            "Fix # 12 for @ alice\n\nCloses\n# 13, see GH- 14 and\ngithub.com/o/r/issues/15",
+        ),
+        (
+            "Use `cargo`\n\n# Heading kept\n<b>kept</b> ![kept](u)",
+            "Use 'cargo'\n\n# Heading kept\n<b>kept</b> ![kept](u)",
+        ),
+        (
+            "a\u{200b}b \r\n\r\n\r\n\tbody  \n\n\n\nmore\n\n",
+            "ab\n\n body\n\nmore",
+        ),
+        ("\u{200b}\n\nReal subject\nbody", "Real subject\n\nbody"),
+    ];
+
+    for (raw, expected) in cases {
+        // Act, Assert
+        assert_eq!(
+            clean_forge_commit_message(raw).as_deref(),
+            Some(expected),
+            "{raw:?}"
+        );
+    }
+}
+
+#[test]
+fn a_commit_message_with_nothing_left_says_so() {
+    // Arrange, Act, Assert
+    for raw in ["", "  \n\t\n", "\u{200b}\n\u{202e}"] {
+        assert_eq!(clean_forge_commit_message(raw), None, "{raw:?}");
+    }
+}
+
+/// One of the forge text cleaners.
+type Cleaner = fn(&str) -> Option<String>;
+
+/// Whether `text` still holds a mention, an issue reference, a `GH-`
+/// reference, or an issue URL with its scheme or `www.` where a forge would
+/// read it.
+fn holds_a_reference(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let characters = text.chars().collect::<Vec<_>>();
+    lower.char_indices().enumerate().any(|(index, (byte, _))| {
+        let next = characters.get(index + 1).copied();
+        let after_word = index > 0 && characters[index - 1].is_ascii_alphanumeric();
+        let after_letter = index > 0 && characters[index - 1].is_ascii_alphabetic();
+        let rest = &lower[byte..];
+        let token = rest
+            .split(|character: char| character.is_whitespace() || "<>()[]|`\"'".contains(character))
+            .next()
+            .unwrap_or_default();
+        let scheme = ["https://", "http://"]
+            .iter()
+            .find(|scheme| token.starts_with(**scheme))
+            .map_or(0, |scheme| scheme.len());
+        let prefix = scheme
+            + if token[scheme..].starts_with("www.") {
+                4
+            } else {
+                0
+            };
+        let issue_url = prefix > 0
+            && ["/issues/", "/pull/", "/pulls/", "/merge_requests/"]
+                .iter()
+                .any(|segment| {
+                    token[prefix..]
+                        .split(segment)
+                        .skip(1)
+                        .any(|after| after.starts_with(|first: char| first.is_ascii_digit()))
+                });
+        (characters[index] == '@' && next.is_some_and(|next| next.is_ascii_alphanumeric()))
+            || (characters[index] == '#' && next.is_some_and(|next| next.is_ascii_digit()))
+            || (!after_word
+                && rest.starts_with("gh-")
+                && rest[3..].starts_with(|first: char| first.is_ascii_digit()))
+            || (!after_letter && issue_url)
+    })
+}
+
+#[test]
+fn every_combination_of_reference_tokens_cleans_to_a_fixed_point_without_one() {
+    // Arrange: every sequence of four tokens a reference or an issue URL is
+    // made of, through every cleaner.
+    const TOKENS: [&str; 10] = [
+        "#", "GH-", "@", "1", "https://", "www.", "/issues/", " ", "\n", "x",
+    ];
+    let cleaners: [(&str, Cleaner); 3] = [
+        ("title", clean_forge_title),
+        ("markdown", clean_forge_markdown),
+        ("commit", clean_forge_commit_message),
+    ];
+    let mut inputs = Vec::new();
+    for first in TOKENS {
+        for second in TOKENS {
+            for third in TOKENS {
+                for fourth in TOKENS {
+                    inputs.push(format!("{first}{second}{third}{fourth}"));
+                }
+            }
+        }
+    }
+
+    for raw in &inputs {
+        for (name, clean) in cleaners {
+            // Act
+            let once = clean(raw).unwrap_or_default();
+            let twice = clean(&once).unwrap_or_default();
+
+            // Assert
+            assert_eq!(twice, once, "{name}: {raw:?}");
+            assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
+        }
+    }
+}
+
+#[test]
+fn a_cleaned_commit_message_is_bounded_and_cleans_to_itself() {
+    // Arrange: long subjects and bodies, and every hostile string.
+    let mut inputs = HOSTILE
+        .iter()
+        .map(|hostile| format!("Subject {hostile}\n\n{hostile}"))
+        .collect::<Vec<_>>();
+    inputs.push(format!(
+        "{}\n\n{}",
+        "s".repeat(FORGE_TITLE_MAX_CHARS * 2),
+        "body ".repeat(FORGE_MARKDOWN_MAX_CHARS)
+    ));
+    inputs.push(format!("Subject\n\n{}", "www.".repeat(4_000)));
+
+    for raw in inputs {
+        // Act
+        let once = clean_forge_commit_message(&raw).unwrap_or_default();
+        let twice = clean_forge_commit_message(&once).unwrap_or_default();
+
+        // Assert
+        assert_eq!(twice, once, "{raw:?}");
+        assert!(once.chars().count() <= FORGE_MARKDOWN_MAX_CHARS);
+        assert!(
+            once.lines()
+                .next()
+                .is_none_or(|subject| subject.chars().count() <= FORGE_TITLE_MAX_CHARS)
+        );
+        assert!(!holds_a_reference(&once), "{once:?}");
+    }
+}
+
+#[test]
+fn a_commit_message_at_its_bound_is_a_fixed_point() {
+    // Arrange: a subject and a body that fill the bound exactly.
+    let subject = "Subject";
+    let body = "b".repeat(FORGE_MARKDOWN_MAX_CHARS - subject.len() - 2);
+    let at_bound = format!("{subject}\n\n{body}");
+
+    // Act
+    let cleaned = clean_forge_commit_message(&at_bound);
+
+    // Assert
+    assert_eq!(cleaned.as_deref(), Some(at_bound.as_str()));
+}
+
+#[test]
+fn a_commit_message_cleans_as_its_first_input_characters_do() {
+    // Arrange: the cleaner reads a bounded prefix, so a megabyte costs what
+    // that prefix costs.
+    let raw = format!("Subject\n\n{}", "www.".repeat(250_000));
+    let prefix = raw
+        .chars()
+        .take(FORGE_MARKDOWN_MAX_CHARS * 4)
+        .collect::<String>();
+
+    // Act, Assert
+    assert_eq!(
+        clean_forge_commit_message(&raw),
+        clean_forge_commit_message(&prefix)
+    );
+}
+
+#[test]
+fn a_commit_subject_after_leading_whitespace_is_kept() {
+    // Arrange: more leading whitespace than a title reads.
+    let raw = format!("\u{200b}{}Real subject", " ".repeat(600));
+
+    // Act, Assert
+    assert_eq!(
+        clean_forge_commit_message(&raw).as_deref(),
+        Some("Real subject")
+    );
+}
+
+/// The pieces references, issue URLs, and markup are built from, which an
+/// earlier cleaning step could join by deleting what stands between them.
+const FRAGMENTS: [&str; 28] = [
+    "h",
+    "http",
+    "https",
+    "https:",
+    "https:/",
+    "://",
+    "//",
+    "/",
+    "www",
+    "www.",
+    ".",
+    "https://",
+    "https://www.",
+    "/issues/1",
+    "h.co",
+    "https://h.co/issues/1",
+    "www.h.co/pull/2",
+    "#",
+    "@",
+    "GH-",
+    "1",
+    " ",
+    "\n",
+    "\u{200b}",
+    "<b>",
+    "x",
+    "-",
+    "https://www.h.co/issues/3",
+];
+
+/// The whole issue URL with both a scheme and `www.`, into which a second
+/// insertion goes.
+const URL: &str = "https://www.h.co/issues/3";
+
+/// The pieces of a scheme, of `www.`, and of markup that a deletion could
+/// join, inserted into a whole issue URL before a scheme is inserted again.
+const JOINING: [&str; 7] = ["https:", "https:/", "://", "//", "www", "\u{200b}", "<b>"];
+
+/// `fragment` inserted into `into` at every character offset.
+fn inserted(into: &str, fragment: &str) -> Vec<String> {
+    let characters = into.chars().collect::<Vec<_>>();
+    (0..=characters.len())
+        .map(|offset| {
+            let mut built = characters[..offset].iter().collect::<String>();
+            built.push_str(fragment);
+            built.extend(&characters[offset..]);
+            built
+        })
+        .collect()
+}
+
+/// Every fragment inserted into every other at every offset.
+fn single_insertions() -> std::collections::BTreeSet<String> {
+    let mut inputs = std::collections::BTreeSet::new();
+    for into in FRAGMENTS {
+        for fragment in FRAGMENTS {
+            inputs.extend(inserted(into, fragment));
+        }
+    }
+
+    inputs
+}
+
+/// A scheme inserted at every offset of the whole issue URL after one
+/// joining piece was inserted at every offset of it: depth two.
+fn double_insertions() -> std::collections::BTreeSet<String> {
+    let mut inputs = std::collections::BTreeSet::new();
+    for piece in JOINING {
+        for built in inserted(URL, piece) {
+            inputs.extend(inserted(&built, "https://"));
+        }
+    }
+
+    inputs
+}
+
+/// Asserts that every cleaner cleans each of `inputs` to a fixed point that
+/// holds no reference.
+fn assert_all_settle(inputs: &std::collections::BTreeSet<String>) {
+    let cleaners: [(&str, Cleaner); 3] = [
+        ("title", clean_forge_title),
+        ("markdown", clean_forge_markdown),
+        ("commit", clean_forge_commit_message),
+    ];
+    for raw in inputs {
+        for (name, clean) in cleaners {
+            let once = clean(raw).unwrap_or_default();
+            let twice = clean(&once).unwrap_or_default();
+            assert_eq!(twice, once, "{name}: {raw:?}");
+            assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
+        }
+    }
+}
+
+#[test]
+fn a_fragment_inserted_into_another_cleans_to_a_fixed_point_without_a_reference() {
+    // Arrange: one fragment inside another at every offset.
+    let inputs = single_insertions();
+
+    // Act, Assert
+    assert_all_settle(&inputs);
+    assert_eq!(inputs.len(), 3_937, "case count");
+}
+
+#[test]
+fn a_scheme_inserted_into_a_joined_issue_url_cleans_to_a_fixed_point_without_one() {
+    // Arrange: depth two, a joining piece and then a scheme inside an issue
+    // URL with a scheme and `www.`.
+    let inputs = double_insertions();
+
+    // Act, Assert
+    assert_all_settle(&inputs);
+    assert_eq!(inputs.len(), 4_949, "case count");
+}
+
+#[test]
+fn a_prefix_split_around_another_cannot_assemble_an_issue_url() {
+    // Arrange: a scheme split around a removable one.
+    let raw = "see https:https:////github.com/o/r/issues/1";
+
+    // Act
+    let cleaned = clean_forge_markdown(raw).unwrap_or_default();
+
+    // Assert
+    assert_eq!(cleaned, "see https: //github.com/o/r/issues/1");
+    assert_eq!(
+        clean_forge_markdown(&cleaned).as_deref(),
+        Some(cleaned.as_str())
+    );
 }

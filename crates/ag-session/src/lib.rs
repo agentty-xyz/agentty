@@ -72,7 +72,8 @@ pub use execution_graph::{
     SessionGraphsRequest, WithdrawGraphNodeRequest,
 };
 pub use forge_text::{
-    FORGE_MARKDOWN_MAX_CHARS, FORGE_TITLE_MAX_CHARS, clean_forge_markdown, clean_forge_title,
+    FORGE_MARKDOWN_MAX_CHARS, FORGE_TITLE_MAX_CHARS, clean_forge_commit_message,
+    clean_forge_markdown, clean_forge_title,
 };
 pub use harness_model::{
     HarnessModelOption, HarnessModelStatus, MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost,

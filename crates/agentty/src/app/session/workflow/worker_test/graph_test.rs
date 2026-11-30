@@ -722,10 +722,18 @@ async fn assert_task_worktree_commit(has_base: bool) {
             .await
             .expect("ready");
     }
+    // The commit message cleans to nothing, so only the node's own fallback,
+    // named after the worktree's id, can be committed.
     let mut run_client = MockRunClient::new();
-    run_client.expect_submit().returning(|_| {
+    run_client.expect_submit().returning(|request| {
+        let answer = if request.request_kind == ag_contracts::AgentRequestKind::UtilityPrompt {
+            "\u{200b}"
+        } else {
+            "Add the API"
+        };
+
         Ok(ag_contracts::OneShotSubmission {
-            response: ag_protocol::AgentResponse::plain("Add the API"),
+            response: ag_protocol::AgentResponse::plain(answer),
             usage: ag_contracts::TurnUsage::default(),
         })
     });
@@ -799,8 +807,14 @@ fn task_worktree_git(
         .withf(|_, base| base == "base-commit")
         .returning(|_, _| Box::pin(async { Ok(false) }));
     let in_worktree = folder.to_path_buf();
+    let fallback = format!(
+        "Update node {}",
+        worktree.worktree_id.chars().take(8).collect::<String>()
+    );
     git.expect_commit_all_preserving_single_commit()
-        .withf(move |path, base, _, _, _| *path == in_worktree && base == "base-commit")
+        .withf(move |path, base, message, _, _| {
+            *path == in_worktree && base == "base-commit" && message.starts_with(&fallback)
+        })
         .times(commits)
         .returning(|path, _, _, _, hooks| {
             Box::pin(async move { hooks.run_pre_commit(path).await.map(|_| ()) })

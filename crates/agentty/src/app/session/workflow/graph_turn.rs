@@ -425,17 +425,19 @@ async fn apply_effects(
             Some((
                 task_worktree_base_commit(context, worktree).await?,
                 worktree.branch(),
+                worktree.worktree_id.as_str(),
             ))
         }
         None => None,
     };
     let (published_upstream_ref, policy) = match &base_commit {
-        Some((base_commit, branch)) => (
+        Some((base_commit, branch, worktree_id)) => (
             None,
             post_turn::TurnEffectPolicy::TaskWorktree(TaskWorktreeCommit {
                 base_commit,
                 branch,
                 node_id: &dispatch.node.id,
+                worktree_id,
             }),
         ),
         None => (
