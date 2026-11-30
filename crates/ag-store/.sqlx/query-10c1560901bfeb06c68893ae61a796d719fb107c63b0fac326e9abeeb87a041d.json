@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT\n    automatic_turn_count AS \"automatic_turn_count!: i64\",\n    enabled_at AS \"enabled_at!: i64\",\n    is_automatic_turn_cap_announced AS \"is_automatic_turn_cap_announced!: bool\",\n    is_automatic_turn_enabled AS \"is_automatic_turn_enabled!: bool\",\n    is_enabled AS \"is_enabled!: bool\",\n    provider_call_allotted_count AS \"provider_call_allotted_count!: i64\",\n    provider_call_pool_limit AS \"provider_call_pool_limit!: i64\"\nFROM session_orchestration\nWHERE session_id = ?\n",
+  "query": "\nSELECT\n    automatic_turn_count AS \"automatic_turn_count!: i64\",\n    enabled_at AS \"enabled_at!: i64\",\n    is_automatic_turn_stop_announced AS \"is_automatic_turn_stop_announced!: bool\",\n    is_automatic_turn_enabled AS \"is_automatic_turn_enabled!: bool\",\n    is_enabled AS \"is_enabled!: bool\",\n    provider_call_allotted_count AS \"provider_call_allotted_count!: i64\",\n    provider_call_pool_limit AS \"provider_call_pool_limit!: i64\"\nFROM session_orchestration\nWHERE session_id = ?\n",
   "describe": {
     "columns": [
       {
@@ -26,13 +26,13 @@
         }
       },
       {
-        "name": "is_automatic_turn_cap_announced!: bool",
+        "name": "is_automatic_turn_stop_announced!: bool",
         "ordinal": 2,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "session_orchestration",
-            "name": "is_automatic_turn_cap_announced"
+            "name": "is_automatic_turn_stop_announced"
           }
         }
       },
@@ -94,5 +94,5 @@
       false
     ]
   },
-  "hash": "e145290aa7a971d3a4b861afce74082ded2651f7fb6f0b0f5a25c9a908e44f5f"
+  "hash": "10c1560901bfeb06c68893ae61a796d719fb107c63b0fac326e9abeeb87a041d"
 }

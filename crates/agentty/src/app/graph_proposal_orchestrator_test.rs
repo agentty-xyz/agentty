@@ -708,7 +708,7 @@ async fn a_failed_launch_whose_record_cannot_be_amended_still_says_it_did_not_st
             Ok(Some(crate::infra::db::SessionOrchestration {
                 automatic_turn_count: 0,
                 enabled_at: 0,
-                is_automatic_turn_cap_announced: false,
+                is_automatic_turn_stop_announced: false,
                 is_automatic_turn_enabled: true,
                 is_enabled: true,
                 provider_call_allotted_count: 0,

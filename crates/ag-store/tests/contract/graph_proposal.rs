@@ -170,7 +170,7 @@ async fn the_first_approved_proposal_switches_orchestration_on_once() -> Result<
             switched_on.provider_call_pool_limit,
             switched_on.provider_call_allotted_count,
             switched_on.automatic_turn_count,
-            switched_on.is_automatic_turn_cap_announced,
+            switched_on.is_automatic_turn_stop_announced,
         ),
         (
             ag_store::SessionOrchestration::DEFAULT_PROVIDER_CALL_POOL,

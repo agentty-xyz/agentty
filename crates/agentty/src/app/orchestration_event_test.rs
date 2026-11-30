@@ -383,7 +383,7 @@ fn enabled_orchestration() -> ag_store::MockSessionOrchestrationRepository {
     let enabled = crate::infra::db::SessionOrchestration {
         automatic_turn_count: 0,
         enabled_at: 0,
-        is_automatic_turn_cap_announced: false,
+        is_automatic_turn_stop_announced: false,
         is_automatic_turn_enabled: true,
         is_enabled: true,
         provider_call_allotted_count: 0,

@@ -992,13 +992,10 @@ async fn settle_each(database: &Database, executions: &[&str]) -> Result<(), Box
     Ok(())
 }
 
-/// The automatic turns `session` ran in a row, and the calls it allotted.
+/// The automatic turns `session` counts in its row, and the calls it
+/// allotted.
 async fn counted(database: &Database) -> Result<(u64, u64), Box<dyn Error>> {
-    let orchestration = database
-        .session_orchestration()
-        .load_session_orchestration("session")
-        .await?
-        .ok_or("orchestrated")?;
+    let orchestration = orchestration_of(database).await?;
 
     Ok((
         orchestration.automatic_turn_count,
@@ -1006,12 +1003,30 @@ async fn counted(database: &Database) -> Result<(u64, u64), Box<dyn Error>> {
     ))
 }
 
+/// The orchestration state of `session`.
+async fn orchestration_of(database: &Database) -> Result<SessionOrchestration, Box<dyn Error>> {
+    Ok(database
+        .session_orchestration()
+        .load_session_orchestration("session")
+        .await?
+        .ok_or("orchestrated")?)
+}
+
 /// Claims the automatic turn `batch` of `session`.
 async fn claim(database: &Database, batch: &str) -> Result<AutomaticTurnClaim, Box<dyn Error>> {
     Ok(database
         .session_orchestration()
-        .claim_automatic_turn("session", batch, 16)
+        .claim_automatic_turn("session", batch)
         .await?)
+}
+
+/// The identities of the events the claim `claimed` holds.
+fn held(claimed: &AutomaticTurnClaim) -> Result<Vec<i64>, Box<dyn Error>> {
+    let AutomaticTurnClaim::Claimed { events, .. } = claimed else {
+        return Err("the automatic turn is claimed".into());
+    };
+
+    Ok(events.iter().map(|event| event.id).collect())
 }
 
 /// Persists the turn `record` of `session`.
@@ -1027,9 +1042,39 @@ async fn persist(
     Ok(())
 }
 
+/// The record of a turn of `batch` that shows `events` and sends `count`
+/// directives to apply.
+fn showing(batch: &str, count: u32, events: Vec<i64>) -> OrchestratorTurnRecord {
+    OrchestratorTurnRecord {
+        events,
+        ..pending(batch, count)
+    }
+}
+
+/// The identities of the events the user's next brief of `session` shows.
+async fn shown_to_user(database: &Database) -> Result<Vec<i64>, Box<dyn Error>> {
+    Ok(database
+        .session_orchestration()
+        .unclaimed_orchestration_events("session", 32)
+        .await?
+        .0
+        .iter()
+        .map(|event| event.id)
+        .collect())
+}
+
+/// An orchestrated `session` with settlements at `executions`.
+async fn orchestrated_with(executions: &[&str]) -> Result<Database, Box<dyn Error>> {
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    settle_each(&database, executions).await?;
+
+    Ok(database)
+}
+
 #[tokio::test]
-async fn an_automatic_turn_holds_its_events_from_the_claim_and_one_with_nothing_to_apply_stops_counting()
--> Result<(), Box<dyn Error>> {
+async fn an_automatic_turn_holds_its_events_from_the_claim() -> Result<(), Box<dyn Error>> {
     // Arrange
     let database = Database::open_in_memory().await?;
     seed(&database).await?;
@@ -1044,19 +1089,7 @@ async fn an_automatic_turn_holds_its_events_from_the_claim_and_one_with_nothing_
     let first = claim(&database, "auto-1").await?;
     let awaits_while_queued = orchestration.awaits_automatic_turn("session").await?;
     let while_queued = claim(&database, "auto-2").await?;
-    let held = orchestration
-        .automatic_turn_events("session", "auto-1")
-        .await?;
-    let (shown_to_user, _) = orchestration
-        .unclaimed_orchestration_events("session", 16)
-        .await?;
-    let after_claim = counted(&database).await?;
-    // It persists sending nothing to apply.
-    let mut quiet = pending("auto-1", 0);
-    quiet.events = held.iter().map(|event| event.id).collect();
-    persist(&database, quiet).await?;
-    let after_quiet = counted(&database).await?;
-    let held_after = orchestration
+    let held_events = orchestration
         .automatic_turn_events("session", "auto-1")
         .await?;
 
@@ -1071,13 +1104,131 @@ async fn an_automatic_turn_holds_its_events_from_the_claim_and_one_with_nothing_
     };
     assert_eq!(ordinal, 1);
     assert_eq!(events.len(), 2);
-    assert_eq!(held, events);
+    assert_eq!(held_events, events);
     assert_eq!(while_queued, AutomaticTurnClaim::Nothing);
-    assert_eq!(shown_to_user, []);
-    assert_eq!(after_claim, (1, SessionOrchestration::AUTOMATIC_TURN_CALLS));
+    assert_eq!(shown_to_user(&database).await?, Vec::<i64>::new());
+    assert_eq!(
+        counted(&database).await?,
+        (1, SessionOrchestration::AUTOMATIC_TURN_CALLS)
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_automatic_turn_that_sends_nothing_to_apply_stops_counting_and_keeps_its_calls()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&["x1", "x2"]).await?;
+    let claimed = claim(&database, "auto-1").await?;
+
+    // Act
+    persist(&database, showing("auto-1", 0, held(&claimed)?)).await?;
+
+    // Assert
     // Its calls stay allotted: the pool never takes calls back.
-    assert_eq!(after_quiet, (0, SessionOrchestration::AUTOMATIC_TURN_CALLS));
-    assert_eq!(held_after, []);
+    assert_eq!(
+        counted(&database).await?,
+        (0, SessionOrchestration::AUTOMATIC_TURN_CALLS)
+    );
+    assert_eq!(
+        database
+            .session_orchestration()
+            .automatic_turn_events("session", "auto-1")
+            .await?,
+        []
+    );
+    assert_eq!(shown_to_user(&database).await?, Vec::<i64>::new());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_finished_automatic_turn_gives_back_the_events_its_record_does_not_list()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&["x1", "x2"]).await?;
+    let claimed = claim(&database, "auto-1").await?;
+    let held_ids = held(&claimed)?;
+
+    // Act: its brief showed only the first.
+    persist(&database, showing("auto-1", 0, held_ids[..1].to_vec())).await?;
+
+    // Assert
+    assert_eq!(shown_to_user(&database).await?, held_ids[1..].to_vec());
+    assert!(
+        database
+            .session_orchestration()
+            .awaits_automatic_turn("session")
+            .await?
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_automatic_turn_holds_no_more_events_than_a_brief_lists() -> Result<(), Box<dyn Error>> {
+    // Arrange: one settlement more than a brief lists.
+    let executions = (0..=SessionOrchestration::AUTOMATIC_TURN_EVENTS)
+        .map(|index| format!("x{index}"))
+        .collect::<Vec<_>>();
+    let database =
+        orchestrated_with(&executions.iter().map(String::as_str).collect::<Vec<_>>()).await?;
+
+    // Act
+    let claimed = claim(&database, "auto-1").await?;
+    persist(&database, showing("auto-1", 0, held(&claimed)?)).await?;
+
+    // Assert: the rest starts the next turn.
+    assert_eq!(
+        held(&claimed)?.len(),
+        usize::try_from(SessionOrchestration::AUTOMATIC_TURN_EVENTS)?
+    );
+    assert_eq!(shown_to_user(&database).await?.len(), 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reset_before_a_quiet_turn_persists_leaves_the_count_at_zero()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: the user wrote while the automatic turn ran.
+    let database = orchestrated_with(&["x1"]).await?;
+    let claimed = claim(&database, "auto-1").await?;
+    database
+        .session_orchestration()
+        .reset_automatic_turns("session")
+        .await?;
+
+    // Act
+    persist(&database, showing("auto-1", 0, held(&claimed)?)).await?;
+
+    // Assert
+    assert_eq!(counted(&database).await?.0, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_user_turn_leaves_an_event_a_queued_automatic_turn_holds() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&["x1"]).await?;
+    let claimed = claim(&database, "auto-1").await?;
+
+    // Act: a user turn's record names the held event.
+    persist(&database, showing("user", 0, held(&claimed)?)).await?;
+
+    // Assert
+    assert_eq!(
+        database
+            .session_orchestration()
+            .automatic_turn_events("session", "auto-1")
+            .await?
+            .iter()
+            .map(|event| event.id)
+            .collect::<Vec<_>>(),
+        held(&claimed)?
+    );
 
     Ok(())
 }
@@ -1086,30 +1237,33 @@ async fn an_automatic_turn_holds_its_events_from_the_claim_and_one_with_nothing_
 async fn automatic_turns_stop_at_their_cap_say_so_once_and_restart_when_the_user_writes()
 -> Result<(), Box<dyn Error>> {
     // Arrange
-    let database = Database::open_in_memory().await?;
-    seed(&database).await?;
-    approve_new_graph(&database, "first", "research").await?;
+    let database = orchestrated_with(&[]).await?;
     let orchestration = database.session_orchestration();
     for turn in 1..=SessionOrchestration::AUTOMATIC_TURN_CAP {
         let batch = format!("auto-{turn}");
         settle_each(&database, &[batch.as_str()]).await?;
-        claim(&database, &batch).await?;
+        let claimed = claim(&database, &batch).await?;
         // A turn that sends a directive to apply keeps counting.
-        persist(&database, pending(&batch, 1)).await?;
+        persist(&database, showing(&batch, 1, held(&claimed)?)).await?;
     }
     settle_each(&database, &["late"]).await?;
 
     // Act
     let capped = claim(&database, "over").await?;
     let again = claim(&database, "over-again").await?;
+    let announced = orchestration_of(&database).await?;
     orchestration.reset_automatic_turns("session").await?;
-    let after_reset = claim(&database, "fresh").await?;
+    let after_reset = orchestration_of(&database).await?;
+    let fresh = claim(&database, "fresh").await?;
 
     // Assert
     assert_eq!(capped, AutomaticTurnClaim::CapReached { announce: true });
     assert_eq!(again, AutomaticTurnClaim::CapReached { announce: false });
+    assert!(announced.is_automatic_turn_stop_announced);
+    assert!(!after_reset.is_automatic_turn_stop_announced);
+    assert_eq!(after_reset.automatic_turn_count, 0);
     assert!(matches!(
-        after_reset,
+        fresh,
         AutomaticTurnClaim::Claimed { ordinal: 1, .. }
     ));
 
@@ -1117,13 +1271,51 @@ async fn automatic_turns_stop_at_their_cap_say_so_once_and_restart_when_the_user
 }
 
 #[tokio::test]
-async fn an_automatic_turn_needs_its_calls_in_the_pool_and_automatic_turns_on()
+async fn a_stop_announced_once_is_announced_again_once_automatic_turns_resumed()
 -> Result<(), Box<dyn Error>> {
+    // Arrange: the pool has 2 calls left.
+    let database = orchestrated_with(&["x0"]).await?;
+    sqlx::query(
+        "UPDATE session_orchestration SET provider_call_pool_limit = provider_call_allotted_count \
+         + 2",
+    )
+    .execute(database.pool())
+    .await?;
+    let short = claim(&database, "short").await?;
+    database
+        .session_orchestration()
+        .extend_session_call_pool("session", "raise", 100)
+        .await?;
+
+    // Act: turns resume and reach the cap.
+    let mut resumed = Vec::new();
+    for turn in 1..=SessionOrchestration::AUTOMATIC_TURN_CAP {
+        let batch = format!("auto-{turn}");
+        let claimed = claim(&database, &batch).await?;
+        resumed.push(matches!(claimed, AutomaticTurnClaim::Claimed { .. }));
+        persist(&database, showing(&batch, 1, held(&claimed)?)).await?;
+        settle_each(&database, &[batch.as_str()]).await?;
+    }
+    let capped = claim(&database, "over").await?;
+
+    // Assert
+    assert_eq!(
+        short,
+        AutomaticTurnClaim::PoolExhausted {
+            announce: true,
+            left: 2
+        }
+    );
+    assert_eq!(resumed, [true, true, true]);
+    assert_eq!(capped, AutomaticTurnClaim::CapReached { announce: true });
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_automatic_turn_needs_its_calls_in_the_pool() -> Result<(), Box<dyn Error>> {
     // Arrange
-    let database = Database::open_in_memory().await?;
-    seed(&database).await?;
-    approve_new_graph(&database, "first", "research").await?;
-    settle_each(&database, &["x1"]).await?;
+    let database = orchestrated_with(&["x1"]).await?;
     sqlx::query(
         "UPDATE session_orchestration SET provider_call_pool_limit = provider_call_allotted_count \
          + 2",
@@ -1134,13 +1326,6 @@ async fn an_automatic_turn_needs_its_calls_in_the_pool_and_automatic_turns_on()
     // Act
     let short = claim(&database, "short").await?;
     let again = claim(&database, "short-again").await?;
-    sqlx::query(
-        "UPDATE session_orchestration SET provider_call_pool_limit = 200, \
-         is_automatic_turn_enabled = 0",
-    )
-    .execute(database.pool())
-    .await?;
-    let off = claim(&database, "off").await?;
 
     // Assert
     assert_eq!(
@@ -1157,6 +1342,27 @@ async fn an_automatic_turn_needs_its_calls_in_the_pool_and_automatic_turns_on()
             left: 2
         }
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_session_with_automatic_turns_off_awaits_and_claims_none() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&["x1"]).await?;
+    sqlx::query("UPDATE session_orchestration SET is_automatic_turn_enabled = 0")
+        .execute(database.pool())
+        .await?;
+
+    // Act
+    let awaits = database
+        .session_orchestration()
+        .awaits_automatic_turn("session")
+        .await?;
+    let off = claim(&database, "off").await?;
+
+    // Assert
+    assert!(!awaits);
     assert_eq!(off, AutomaticTurnClaim::Nothing);
 
     Ok(())
@@ -1165,14 +1371,17 @@ async fn an_automatic_turn_needs_its_calls_in_the_pool_and_automatic_turns_on()
 #[tokio::test]
 async fn automatic_turns_that_change_nothing_never_reach_the_cap() -> Result<(), Box<dyn Error>> {
     // Arrange
-    let database = Database::open_in_memory().await?;
-    seed(&database).await?;
-    approve_new_graph(&database, "first", "research").await?;
+    let database = orchestrated_with(&[]).await?;
+    let mut claims = Vec::new();
     for turn in 1..=SessionOrchestration::AUTOMATIC_TURN_CAP {
         let batch = format!("quiet-{turn}");
         settle_each(&database, &[batch.as_str()]).await?;
-        claim(&database, &batch).await?;
-        persist(&database, pending(&batch, 0)).await?;
+        let claimed = claim(&database, &batch).await?;
+        claims.push(matches!(
+            claimed,
+            AutomaticTurnClaim::Claimed { ordinal: 1, .. }
+        ));
+        persist(&database, showing(&batch, 0, held(&claimed)?)).await?;
     }
     settle_each(&database, &["fourth"]).await?;
 
@@ -1180,16 +1389,21 @@ async fn automatic_turns_that_change_nothing_never_reach_the_cap() -> Result<(),
     let fourth = claim(&database, "fourth").await?;
 
     // Assert
+    assert_eq!(claims, [true, true, true]);
     assert!(matches!(
         fourth,
         AutomaticTurnClaim::Claimed { ordinal: 1, .. }
     ));
-    let orchestration = database
-        .session_orchestration()
-        .load_session_orchestration("session")
-        .await?
-        .ok_or("orchestrated")?;
-    assert!(!orchestration.is_automatic_turn_cap_announced);
+    assert_eq!(held(&fourth)?.len(), 1);
+    assert_eq!(
+        counted(&database).await?.1,
+        4 * SessionOrchestration::AUTOMATIC_TURN_CALLS
+    );
+    assert!(
+        !orchestration_of(&database)
+            .await?
+            .is_automatic_turn_stop_announced
+    );
 
     Ok(())
 }
