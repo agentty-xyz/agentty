@@ -32,6 +32,7 @@ impl AgentBackend for CodexBackend {
             request.model,
             request.execution_policy,
             request.tool_environment,
+            &[],
         ))
     }
 }

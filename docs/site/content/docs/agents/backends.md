@@ -46,16 +46,23 @@ account, plan, and usage pattern.
   `Grep`, `WebSearch`, and `WebFetch`. Antigravity denies shell commands and file
   writes.
 - **Automatic orchestrator turns**: a turn Agentty starts on graph events, without the
-  user, runs read-only and keeps its own tools off the web. Codex runs it with web
-  search disabled and without shell network access, but still loads its configured MCP
-  servers; Claude without `WebSearch`, `WebFetch`, or MCP servers; Antigravity with URL
-  reads, page visits, downloads, and MCP tools denied. The in-process harness gives
-  every read-only turn only its `read` tool. A protocol repair of the turn runs in the
-  same mode. Where a managed MCP configuration makes Claude refuse to start without its
-  servers, the turn fails at startup with Claude's reason in the chat and stays counted,
-  so such turns stop at the cap; the mode is never relaxed to start one. The turn's
-  model requests still reach the provider, and the nodes of the graphs it directs run
-  with their own permissions, network included.
+- **Automatic orchestrator turns**: a turn Agentty starts on graph events, without the
+  user, runs read-only and keeps its own tools off the web and the network. A protocol
+  repair of the turn runs in the same mode.
+  - Codex runs it with web search disabled, without shell network access, and with every
+    MCP server `codex mcp list --json` names switched off by name. When the servers
+    cannot be listed, the turn does not start and the chat says why. ChatGPT apps that a
+    ChatGPT sign-in enables are not switched off.
+  - Claude runs it with only `Read`, `Glob`, and `Grep`, and no MCP server. Hooks in the
+    user's Claude settings still run. Where a managed MCP configuration makes Claude
+    refuse to start without its servers, the turn fails at startup with Claude's reason
+    in the chat and stays counted, so such turns stop at the cap; the mode is never
+    relaxed to start one.
+  - Antigravity denies its commands, file writes, URL reads, page visits, downloads, and
+    MCP tools.
+  - The in-process harness gives every read-only turn only its `read` tool.
+  - On every backend the turn's model requests still reach the provider, and the nodes
+    of the graphs it directs run with their own permissions, network included.
 - Claude turns can always use `WebSearch` and `WebFetch` without a permission prompt,
   and Claude's file-edit tool cannot edit the main checkout. Treat fetched web content
   as untrusted, keep web-backed prompts specific, and review the diff before merging.

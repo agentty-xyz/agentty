@@ -288,6 +288,44 @@ async fn start_runtime_omits_agent_profile_from_the_process_command() {
 }
 
 #[tokio::test]
+async fn an_offline_runtime_whose_mcp_servers_cannot_be_listed_does_not_start() {
+    // Arrange: `codex mcp list` cannot run in a folder that is gone.
+    let runtime_parent = tempdir().expect("create runtime parent");
+    let request = AppServerTurnRequest {
+        execution_policy: ag_contracts::ExecutionPolicy::default(),
+        provider_call_budget: None,
+        folder: runtime_parent.path().join("missing-runtime"),
+        live_transcript: None,
+        main_checkout_root: None,
+        model: model_fixture::CODEX_MODEL.as_str().to_string(),
+        permission_mode: PermissionMode::ReadOnlyOffline,
+        agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
+        prompt: TurnPrompt::from("Direct the graphs"),
+        request_kind: ag_contracts::AgentRequestKind::SessionStart,
+        replay_transcript: None,
+        provider_conversation_id: None,
+        persisted_instruction_conversation_id: None,
+        reasoning_level: ReasoningLevel::High,
+        session_id: "session-1".to_string(),
+        speed_mode: SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
+    };
+
+    // Act
+    let result = start_runtime(&request).await;
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(error)
+            if error.to_string().contains(
+                "Codex did not start an offline turn, since its MCP servers could not be \
+                 switched off: `codex mcp list --json` could not start"
+            )
+    ));
+}
+
+#[tokio::test]
 async fn start_runtime_with_built_command_bootstraps_thread_start_with_the_requested_speed() {
     // Arrange
     let folder = tempdir().expect("create runtime folder");
