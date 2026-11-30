@@ -20,14 +20,15 @@ use super::{
     delete_branch_at, detect_git_info, diff, diff_changed_files, diff_stats, fetch_remote,
     find_git_repo_root, get_ahead_behind, get_ref_ahead_behind, has_commits_since,
     has_merge_conflicts, has_unmerged_paths, head_commit_message, head_hash, head_short_hash,
-    in_progress_operation, is_rebase_in_progress, is_worktree_clean, list_conflicted_files,
-    list_local_commit_titles, list_staged_conflict_marker_files, list_upstream_commit_titles,
-    main_checkout_working_tree, main_repo_root, prune_worktrees, pull_rebase, push_current_branch,
+    in_progress_operation, is_ancestor, is_rebase_in_progress, is_worktree_clean,
+    list_conflicted_files, list_local_commit_titles, list_staged_conflict_marker_files,
+    list_upstream_commit_titles, main_checkout_working_tree, main_repo_root, prune_worktrees,
+    pull_rebase, push_commit_with_lease, push_current_branch,
     push_current_branch_to_new_remote_branch, push_current_branch_to_remote_branch, rebase,
-    rebase_continue, rebase_start, ref_hash, remote_branch_exists, remove_worktree, repo_url,
-    run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync,
-    tracked_rule_ignored_directories, tracked_worktree_status, unlock_worktree, worktree_lock,
-    worktree_status,
+    rebase_continue, rebase_start, ref_hash, remote_branch_exists, remote_branch_head,
+    remote_refusal, remove_worktree, repo_url, run_pre_commit_hook, squash_merge,
+    squash_merge_diff, stage_all, sync, tracked_rule_ignored_directories, tracked_worktree_status,
+    unlock_worktree, worktree_lock, worktree_status,
 };
 
 /// Boxed async result used by [`GitClient`] trait methods.
@@ -527,6 +528,63 @@ pub trait GitClient: Send + Sync {
         remote_branch_name: String,
     ) -> GitFuture<Result<bool, GitError>>;
 
+    /// Pushes `commit`, by its object ID, to `refs/heads/<remote_branch>`
+    /// on `remote` only while that branch holds `expected`: absent when
+    /// `expected` is `None`, the named commit otherwise. A background fetch
+    /// never weakens the lease, since it names its expectation.
+    ///
+    /// # Errors
+    /// Returns an error for a commit or expectation that is no full object
+    /// ID, a name Git could read as an option or a refspec, and a push that
+    /// fails for any reason other than the lease.
+    fn push_commit_with_lease(
+        &self,
+        repo_path: PathBuf,
+        remote: String,
+        commit: String,
+        remote_branch: String,
+        expected: Option<String>,
+    ) -> GitFuture<Result<crate::CommitPushOutcome, GitError>>;
+
+    /// Returns the commit `refs/heads/<remote_branch>` holds on `remote` as
+    /// the remote answers now, or `None` when it does not exist there.
+    ///
+    /// # Errors
+    /// Returns an error for a name Git could read as an option and when the
+    /// remote cannot be read.
+    fn remote_branch_head(
+        &self,
+        repo_path: PathBuf,
+        remote: String,
+        remote_branch: String,
+    ) -> GitFuture<Result<Option<String>, GitError>>;
+
+    /// Returns why `remote` is not one the host pushes to, or `None` when it
+    /// is: a configured remote, not a mirror, whose push URL is its fetch
+    /// URL.
+    ///
+    /// # Errors
+    /// Returns an error for a name Git could read as an option and when Git
+    /// cannot read the remote's configuration.
+    fn remote_refusal(
+        &self,
+        repo_path: PathBuf,
+        remote: String,
+    ) -> GitFuture<Result<Option<crate::RemoteRefusal>, GitError>>;
+
+    /// Returns whether commit `ancestor` is `descendant` or one of its
+    /// ancestors in the local repository, which must have both.
+    ///
+    /// # Errors
+    /// Returns an error for a commit that is no full object ID and when Git
+    /// cannot decide, such as for a commit the repository does not have.
+    fn is_ancestor(
+        &self,
+        repo_path: PathBuf,
+        ancestor: String,
+        descendant: String,
+    ) -> GitFuture<Result<bool, GitError>>;
+
     /// Resolves the current upstream reference for `repo_path`.
     ///
     /// # Errors
@@ -985,6 +1043,45 @@ impl GitClient for RealGitClient {
             sync::push_current_branch_to_remote_branch_with_outcome(repo_path, remote_branch_name)
                 .await
         })
+    }
+
+    fn push_commit_with_lease(
+        &self,
+        repo_path: PathBuf,
+        remote: String,
+        commit: String,
+        remote_branch: String,
+        expected: Option<String>,
+    ) -> GitFuture<Result<crate::CommitPushOutcome, GitError>> {
+        Box::pin(async move {
+            push_commit_with_lease(repo_path, remote, commit, remote_branch, expected).await
+        })
+    }
+
+    fn remote_branch_head(
+        &self,
+        repo_path: PathBuf,
+        remote: String,
+        remote_branch: String,
+    ) -> GitFuture<Result<Option<String>, GitError>> {
+        Box::pin(async move { remote_branch_head(repo_path, remote, remote_branch).await })
+    }
+
+    fn is_ancestor(
+        &self,
+        repo_path: PathBuf,
+        ancestor: String,
+        descendant: String,
+    ) -> GitFuture<Result<bool, GitError>> {
+        Box::pin(async move { is_ancestor(repo_path, ancestor, descendant).await })
+    }
+
+    fn remote_refusal(
+        &self,
+        repo_path: PathBuf,
+        remote: String,
+    ) -> GitFuture<Result<Option<crate::RemoteRefusal>, GitError>> {
+        Box::pin(async move { remote_refusal(repo_path, remote).await })
     }
 
     fn remote_branch_exists(

@@ -1,0 +1,730 @@
+//! The draft pull requests the host opens for node worktrees, and each
+//! session's decision about publishing them.
+//!
+//! Every transition names the generation the caller read and is a
+//! compare-and-set on its stored state and commits, so a host that restarts
+//! between two steps finds where it stood and repeats no step, and a late
+//! answer about an earlier generation changes nothing: an intent replaces
+//! only the intent it read, a push is recorded only for the commit the host
+//! intended, a lookup is recorded only after the push, and a merged or
+//! closed generation is never opened again.
+
+use std::sync::Arc;
+
+use ag_session::{
+    ForgeKind, NodePullRequest, NodePullRequestState, SessionId, SessionNodePublish, TaskWorktreeId,
+};
+use async_trait::async_trait;
+use sqlx::SqlitePool;
+
+use crate::{DbError, TimestampSource};
+
+/// Characters a stored problem keeps at most.
+pub const NODE_PUBLISH_PROBLEM_MAX_CHARS: usize = 300;
+
+/// Characters a stored pull request title keeps at most.
+pub const NODE_PULL_REQUEST_TITLE_MAX_CHARS: usize = 256;
+
+/// Characters a stored pull request address keeps at most.
+pub const NODE_PULL_REQUEST_URL_MAX_CHARS: usize = 2_048;
+
+/// Characters a stored pull request identity, such as `#12`, keeps at most.
+pub const NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS: usize = 64;
+
+/// The host's decision to push one node worktree's commit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NodePublishIntent {
+    /// Worktree whose branch is published.
+    pub worktree: TaskWorktreeId,
+    /// The generation the intent is for: 1 for the first attempt at the
+    /// node, one more than a merged or closed one for the next.
+    pub generation: u32,
+    /// Graph of the worktree's owner node.
+    pub graph_id: String,
+    /// The worktree's top-level node.
+    pub node_id: String,
+    /// Remote the branch is pushed to.
+    pub remote_name: String,
+    /// Remote branch carrying the commit.
+    pub head_branch: String,
+    /// Branch the pull request asks to merge into.
+    pub base_branch: String,
+    /// Worktree whose pull request this one stacks on, if any.
+    pub base_worktree: Option<TaskWorktreeId>,
+    /// Commit the host decided to push.
+    pub intended_commit: String,
+}
+
+/// The pull request a lookup found, or a create opened, for a pushed node
+/// worktree.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NodePullRequestFound {
+    /// The forge's identity of the pull request, such as `#12`.
+    pub display_id: String,
+    /// Forge that hosts it.
+    pub forge_kind: ForgeKind,
+    /// Its address.
+    pub web_url: String,
+    /// Its title.
+    pub title: String,
+    /// Whether the forge shows it as a draft.
+    pub is_draft: bool,
+}
+
+/// Whether a transition applied.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NodePublishTransition {
+    /// The record moved.
+    Applied,
+    /// The latest generation was not where the transition starts, and
+    /// stays as it was: in this state, or missing.
+    Refused(Option<NodePullRequestState>),
+}
+
+/// Node pull request records and publish decisions.
+#[cfg_attr(any(test, feature = "test-utils"), mockall::automock)]
+#[async_trait]
+pub trait NodePullRequestRepository: Send + Sync {
+    /// Loads the latest generation of `worktree`'s record, if any.
+    async fn load_node_pull_request(
+        &self,
+        worktree: &TaskWorktreeId,
+    ) -> Result<Option<NodePullRequest>, DbError>;
+
+    /// Lists the latest generation of each worktree's record of
+    /// `session_id`, oldest first.
+    async fn list_node_pull_requests(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<NodePullRequest>, DbError>;
+
+    /// Records `intent`. With `previous_intent` `None`, it starts
+    /// `intent.generation` in `publishing`: generation 1 when no record
+    /// exists, or the one after a merged or closed latest generation, whose
+    /// `pushed_commit` it carries forward as what the remote branch is
+    /// expected to hold. Otherwise it records a new intended commit for that
+    /// generation while it is publishing, pushed, or open and still intends
+    /// `previous_intent`, which pushes it again in its state. Clears any
+    /// problem. Refuses everything else, such as an intent read before
+    /// another replaced it, or a merged or closed generation.
+    async fn begin_node_publish(
+        &self,
+        intent: &NodePublishIntent,
+        previous_intent: Option<String>,
+    ) -> Result<NodePublishTransition, DbError>;
+
+    /// Records that the remote branch of `worktree` holds `pushed_commit`,
+    /// only when `generation` is the one that intends exactly that commit:
+    /// it moves `publishing` to `pushed` and keeps `pushed` or `open`, and
+    /// clears any problem.
+    async fn record_node_pushed(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        pushed_commit: &str,
+    ) -> Result<NodePublishTransition, DbError>;
+
+    /// Records the pull request a lookup found, or a create opened, for
+    /// `generation` of `worktree`, moving `pushed` to `state`: `Open`, or
+    /// `Merged` or `Closed` for one a lookup found already finished, which
+    /// is then never opened again. Clears any problem.
+    ///
+    /// # Errors
+    /// Returns [`DbError::InvalidData`] for another `state` and for a found
+    /// pull request whose fields exceed their bounds.
+    async fn record_node_pull_request_found(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        found: &NodePullRequestFound,
+        state: NodePullRequestState,
+    ) -> Result<NodePublishTransition, DbError>;
+
+    /// Records that the forge merged or closed the open pull request of
+    /// `generation` of `worktree`, moving `open` to `state`, which must be
+    /// `Merged` or `Closed`.
+    ///
+    /// # Errors
+    /// Returns [`DbError::InvalidData`] for any other `state`.
+    async fn record_node_pull_request_finished(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        state: NodePullRequestState,
+    ) -> Result<NodePublishTransition, DbError>;
+
+    /// Stores `problem`, or clears it with `None`, on `generation` of
+    /// `worktree` in any state while it is the latest. Returns whether it
+    /// was stored.
+    ///
+    /// # Errors
+    /// Returns [`DbError::InvalidData`] for a problem longer than
+    /// [`NODE_PUBLISH_PROBLEM_MAX_CHARS`] characters.
+    async fn record_node_publish_problem(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        problem: Option<String>,
+    ) -> Result<bool, DbError>;
+
+    /// Loads what the user of `session_id` decided about publishing, if
+    /// they decided.
+    async fn load_session_node_publish(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<SessionNodePublish>, DbError>;
+
+    /// Stores the user's decision, replacing an earlier one.
+    async fn record_session_node_publish(
+        &self,
+        decision: &SessionNodePublish,
+    ) -> Result<(), DbError>;
+}
+
+/// `SQLite` implementation of [`NodePullRequestRepository`].
+pub(crate) struct SqliteNodePullRequestRepository {
+    pool: SqlitePool,
+    timestamp_source: Arc<dyn TimestampSource>,
+}
+
+impl SqliteNodePullRequestRepository {
+    /// Creates a node pull request repository backed by `pool`.
+    pub(crate) fn new(pool: SqlitePool, timestamp_source: Arc<dyn TimestampSource>) -> Self {
+        Self {
+            pool,
+            timestamp_source,
+        }
+    }
+
+    /// Applies an update that moved `rows` records, or reports where the
+    /// latest generation stands.
+    async fn transition(
+        &self,
+        worktree: &TaskWorktreeId,
+        rows: u64,
+    ) -> Result<NodePublishTransition, DbError> {
+        if rows == 1 {
+            return Ok(NodePublishTransition::Applied);
+        }
+
+        Ok(NodePublishTransition::Refused(
+            self.load_node_pull_request(worktree)
+                .await?
+                .map(|record| record.state),
+        ))
+    }
+
+    /// Starts `intent.generation` in `publishing`, carrying the previous
+    /// generation's pushed commit forward, when it is 1 with no record or
+    /// follows a merged or closed latest generation.
+    async fn insert_generation(&self, intent: &NodePublishIntent) -> Result<u64, DbError> {
+        check_intent(intent)?;
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = intent.worktree.session_id.as_str();
+        let worktree_id = intent.worktree.worktree_id.as_str();
+        let base_worktree_id = intent
+            .base_worktree
+            .as_ref()
+            .map(|base| base.worktree_id.as_str());
+        let generation = i64::from(intent.generation);
+        let rows = sqlx::query!(
+            r"
+INSERT INTO node_pull_request (
+    session_id, worktree_id, generation, graph_id, node_id, state, remote_name,
+    head_branch, base_branch, base_worktree_id, intended_commit, pushed_commit,
+    created_at, updated_at
+)
+SELECT ?, ?, ?, ?, ?, 'publishing', ?, ?, ?, ?, ?,
+    (
+        SELECT pushed_commit FROM node_pull_request
+        WHERE session_id = ? AND worktree_id = ? AND generation = ? - 1
+    ),
+    ?, ?
+WHERE COALESCE(
+    (SELECT MAX(generation) FROM node_pull_request WHERE session_id = ? AND worktree_id = ?),
+    0
+) = ? - 1
+    AND NOT EXISTS (
+        SELECT 1 FROM node_pull_request
+        WHERE session_id = ? AND worktree_id = ? AND state NOT IN ('merged', 'closed')
+    )
+",
+            session_id,
+            worktree_id,
+            generation,
+            intent.graph_id,
+            intent.node_id,
+            intent.remote_name,
+            intent.head_branch,
+            intent.base_branch,
+            base_worktree_id,
+            intent.intended_commit,
+            session_id,
+            worktree_id,
+            generation,
+            now,
+            now,
+            session_id,
+            worktree_id,
+            generation,
+            session_id,
+            worktree_id
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        Ok(rows)
+    }
+}
+
+/// Refuses an intent that stacks on another session's work.
+fn check_intent(intent: &NodePublishIntent) -> Result<(), DbError> {
+    if intent
+        .base_worktree
+        .as_ref()
+        .is_some_and(|base| base.session_id != intent.worktree.session_id)
+    {
+        return Err(invalid(
+            "a pull request stacks only on its own session's work",
+        ));
+    }
+
+    Ok(())
+}
+
+/// The state as the table stores it.
+fn state_str(state: NodePullRequestState) -> &'static str {
+    match state {
+        NodePullRequestState::Publishing => "publishing",
+        NodePullRequestState::Pushed => "pushed",
+        NodePullRequestState::Open => "open",
+        NodePullRequestState::Merged => "merged",
+        NodePullRequestState::Closed => "closed",
+    }
+}
+
+/// Reads a stored state.
+fn parse_state(state: &str) -> Result<NodePullRequestState, DbError> {
+    Ok(match state {
+        "publishing" => NodePullRequestState::Publishing,
+        "pushed" => NodePullRequestState::Pushed,
+        "open" => NodePullRequestState::Open,
+        "merged" => NodePullRequestState::Merged,
+        "closed" => NodePullRequestState::Closed,
+        _ => return Err(invalid("unknown state")),
+    })
+}
+
+fn invalid(reason: &str) -> DbError {
+    DbError::InvalidData {
+        entity: "node pull request",
+        reason: reason.to_string(),
+    }
+}
+
+/// Refuses `value` longer than `max_chars` characters, named `field`.
+fn check_bound(field: &str, value: &str, max_chars: usize) -> Result<(), DbError> {
+    if value.chars().count() > max_chars {
+        return Err(invalid(&format!(
+            "the {field} is longer than {max_chars} characters"
+        )));
+    }
+
+    Ok(())
+}
+
+/// One stored record's columns.
+struct NodePullRequestRow {
+    session_id: String,
+    worktree_id: String,
+    generation: i64,
+    graph_id: String,
+    node_id: String,
+    state: String,
+    problem: Option<String>,
+    remote_name: String,
+    head_branch: String,
+    base_branch: String,
+    base_worktree_id: Option<String>,
+    intended_commit: Option<String>,
+    pushed_commit: Option<String>,
+    display_id: Option<String>,
+    forge_kind: Option<String>,
+    web_url: Option<String>,
+    title: Option<String>,
+    status_summary: Option<String>,
+    is_draft: bool,
+    stack_number: Option<i64>,
+    last_refreshed_at: Option<i64>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+impl NodePullRequestRow {
+    fn into_record(self) -> Result<NodePullRequest, DbError> {
+        let session_id = SessionId::from(self.session_id.as_str());
+        // The table admits only known forges, positive stack numbers, and
+        // generations from 1.
+        let forge_kind = self
+            .forge_kind
+            .as_deref()
+            .and_then(|kind| kind.parse::<ForgeKind>().ok());
+        let stack_number = self.stack_number.map(i64::unsigned_abs);
+        let generation = u32::try_from(self.generation).unwrap_or(u32::MAX);
+
+        Ok(NodePullRequest {
+            worktree: TaskWorktreeId {
+                session_id: session_id.clone(),
+                worktree_id: self.worktree_id,
+            },
+            generation,
+            graph_id: self.graph_id,
+            node_id: self.node_id,
+            state: parse_state(&self.state)?,
+            problem: self.problem,
+            remote_name: self.remote_name,
+            head_branch: self.head_branch,
+            base_branch: self.base_branch,
+            base_worktree: self.base_worktree_id.map(|worktree_id| TaskWorktreeId {
+                session_id,
+                worktree_id,
+            }),
+            intended_commit: self.intended_commit,
+            pushed_commit: self.pushed_commit,
+            display_id: self.display_id,
+            forge_kind,
+            web_url: self.web_url,
+            title: self.title,
+            status_summary: self.status_summary,
+            is_draft: self.is_draft,
+            stack_number,
+            last_refreshed_at: self.last_refreshed_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+#[async_trait]
+impl NodePullRequestRepository for SqliteNodePullRequestRepository {
+    async fn load_node_pull_request(
+        &self,
+        worktree: &TaskWorktreeId,
+    ) -> Result<Option<NodePullRequest>, DbError> {
+        let session_id = worktree.session_id.as_str();
+        let row = sqlx::query_as!(
+            NodePullRequestRow,
+            r#"
+SELECT
+    session_id, worktree_id, generation, graph_id, node_id, state, problem,
+    remote_name, head_branch, base_branch, base_worktree_id, intended_commit,
+    pushed_commit, display_id, forge_kind, web_url, title, status_summary,
+    is_draft AS "is_draft!: bool", stack_number, last_refreshed_at,
+    created_at, updated_at
+FROM node_pull_request
+WHERE session_id = ? AND worktree_id = ?
+ORDER BY generation DESC
+LIMIT 1
+"#,
+            session_id,
+            worktree.worktree_id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(NodePullRequestRow::into_record).transpose()
+    }
+
+    async fn list_node_pull_requests(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<NodePullRequest>, DbError> {
+        sqlx::query_as!(
+            NodePullRequestRow,
+            r#"
+SELECT
+    session_id, worktree_id, generation, graph_id, node_id, state, problem,
+    remote_name, head_branch, base_branch, base_worktree_id, intended_commit,
+    pushed_commit, display_id, forge_kind, web_url, title, status_summary,
+    is_draft AS "is_draft!: bool", stack_number, last_refreshed_at,
+    created_at, updated_at
+FROM node_pull_request AS record
+WHERE session_id = ?
+    AND generation = (
+        SELECT MAX(generation) FROM node_pull_request AS later
+        WHERE later.session_id = record.session_id AND later.worktree_id = record.worktree_id
+    )
+ORDER BY created_at, worktree_id
+"#,
+            session_id
+        )
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(NodePullRequestRow::into_record)
+        .collect()
+    }
+
+    async fn begin_node_publish(
+        &self,
+        intent: &NodePublishIntent,
+        previous_intent: Option<String>,
+    ) -> Result<NodePublishTransition, DbError> {
+        let Some(previous_intent) = previous_intent else {
+            let rows = self.insert_generation(intent).await?;
+
+            return self.transition(&intent.worktree, rows).await;
+        };
+        check_intent(intent)?;
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = intent.worktree.session_id.as_str();
+        let base_worktree_id = intent
+            .base_worktree
+            .as_ref()
+            .map(|base| base.worktree_id.as_str());
+        let generation = i64::from(intent.generation);
+        let rows = sqlx::query!(
+            r"
+UPDATE node_pull_request
+SET remote_name = ?, head_branch = ?, base_branch = ?, base_worktree_id = ?,
+    intended_commit = ?, problem = NULL, updated_at = ?
+WHERE session_id = ? AND worktree_id = ? AND generation = ?
+    AND state IN ('publishing', 'pushed', 'open')
+    AND intended_commit = ?
+",
+            intent.remote_name,
+            intent.head_branch,
+            intent.base_branch,
+            base_worktree_id,
+            intent.intended_commit,
+            now,
+            session_id,
+            intent.worktree.worktree_id,
+            generation,
+            previous_intent
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        self.transition(&intent.worktree, rows).await
+    }
+
+    async fn record_node_pushed(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        pushed_commit: &str,
+    ) -> Result<NodePublishTransition, DbError> {
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = worktree.session_id.as_str();
+        let generation = i64::from(generation);
+        let rows = sqlx::query!(
+            r"
+UPDATE node_pull_request
+SET state = CASE WHEN state = 'publishing' THEN 'pushed' ELSE state END,
+    pushed_commit = ?, problem = NULL, updated_at = ?
+WHERE session_id = ? AND worktree_id = ? AND generation = ?
+    AND state IN ('publishing', 'pushed', 'open')
+    AND intended_commit = ?
+",
+            pushed_commit,
+            now,
+            session_id,
+            worktree.worktree_id,
+            generation,
+            pushed_commit
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        self.transition(worktree, rows).await
+    }
+
+    async fn record_node_pull_request_found(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        found: &NodePullRequestFound,
+        state: NodePullRequestState,
+    ) -> Result<NodePublishTransition, DbError> {
+        if !matches!(
+            state,
+            NodePullRequestState::Open
+                | NodePullRequestState::Merged
+                | NodePullRequestState::Closed
+        ) {
+            return Err(invalid("a found pull request is open, merged, or closed"));
+        }
+        check_bound("title", &found.title, NODE_PULL_REQUEST_TITLE_MAX_CHARS)?;
+        check_bound("address", &found.web_url, NODE_PULL_REQUEST_URL_MAX_CHARS)?;
+        check_bound(
+            "identity",
+            &found.display_id,
+            NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS,
+        )?;
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = worktree.session_id.as_str();
+        let forge_kind = found.forge_kind.as_str();
+        let state = state_str(state);
+        let generation = i64::from(generation);
+        let rows = sqlx::query!(
+            r"
+UPDATE node_pull_request
+SET state = ?, display_id = ?, forge_kind = ?, web_url = ?, title = ?,
+    is_draft = ?, problem = NULL, last_refreshed_at = ?, updated_at = ?
+WHERE session_id = ? AND worktree_id = ? AND generation = ?
+    AND state = 'pushed'
+",
+            state,
+            found.display_id,
+            forge_kind,
+            found.web_url,
+            found.title,
+            found.is_draft,
+            now,
+            now,
+            session_id,
+            worktree.worktree_id,
+            generation
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        self.transition(worktree, rows).await
+    }
+
+    async fn record_node_pull_request_finished(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        state: NodePullRequestState,
+    ) -> Result<NodePublishTransition, DbError> {
+        if !state.is_final() {
+            return Err(invalid("a pull request finishes merged or closed"));
+        }
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = worktree.session_id.as_str();
+        let state = state_str(state);
+        let generation = i64::from(generation);
+        let rows = sqlx::query!(
+            r"
+UPDATE node_pull_request
+SET state = ?, last_refreshed_at = ?, updated_at = ?
+WHERE session_id = ? AND worktree_id = ? AND generation = ?
+    AND state = 'open'
+",
+            state,
+            now,
+            now,
+            session_id,
+            worktree.worktree_id,
+            generation
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        self.transition(worktree, rows).await
+    }
+
+    async fn record_node_publish_problem(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        problem: Option<String>,
+    ) -> Result<bool, DbError> {
+        if let Some(problem) = &problem {
+            check_bound("problem", problem, NODE_PUBLISH_PROBLEM_MAX_CHARS)?;
+        }
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = worktree.session_id.as_str();
+        let generation = i64::from(generation);
+        let rows = sqlx::query!(
+            r"
+UPDATE node_pull_request
+SET problem = ?, updated_at = ?
+WHERE session_id = ? AND worktree_id = ?
+    AND generation = (
+        SELECT MAX(generation) FROM node_pull_request
+        WHERE session_id = ? AND worktree_id = ?
+    )
+    AND generation = ?
+",
+            problem,
+            now,
+            session_id,
+            worktree.worktree_id,
+            session_id,
+            worktree.worktree_id,
+            generation
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        Ok(rows == 1)
+    }
+
+    async fn load_session_node_publish(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<SessionNodePublish>, DbError> {
+        let row = sqlx::query!(
+            r#"
+SELECT
+    remote_name, repository_url, is_enabled AS "is_enabled!: bool",
+    decided_at AS "decided_at!: i64"
+FROM session_node_publish
+WHERE session_id = ?
+"#,
+            session_id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|row| SessionNodePublish {
+            session_id: SessionId::from(session_id),
+            remote_name: row.remote_name,
+            repository_url: row.repository_url,
+            is_enabled: row.is_enabled,
+            decided_at: row.decided_at,
+        }))
+    }
+
+    async fn record_session_node_publish(
+        &self,
+        decision: &SessionNodePublish,
+    ) -> Result<(), DbError> {
+        let session_id = decision.session_id.as_str();
+        sqlx::query!(
+            r"
+INSERT INTO session_node_publish (
+    session_id, remote_name, repository_url, is_enabled, decided_at
+)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT (session_id) DO UPDATE SET
+    remote_name = excluded.remote_name,
+    repository_url = excluded.repository_url,
+    is_enabled = excluded.is_enabled,
+    decided_at = excluded.decided_at
+",
+            session_id,
+            decision.remote_name,
+            decision.repository_url,
+            decision.is_enabled,
+            decision.decided_at
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "node_pull_request_test.rs"]
+mod tests;

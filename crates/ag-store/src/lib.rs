@@ -4,6 +4,7 @@ mod activity;
 mod connection;
 mod error;
 mod execution_graph;
+mod node_pull_request;
 mod operation;
 mod platform_task;
 mod project;
@@ -40,6 +41,13 @@ pub use execution_graph::{
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use execution_graph::{MockGraphProposalRepository, MockGraphRepository};
+#[cfg(any(test, feature = "test-utils"))]
+pub use node_pull_request::MockNodePullRequestRepository;
+pub use node_pull_request::{
+    NODE_PUBLISH_PROBLEM_MAX_CHARS, NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS,
+    NODE_PULL_REQUEST_TITLE_MAX_CHARS, NODE_PULL_REQUEST_URL_MAX_CHARS, NodePublishIntent,
+    NodePublishTransition, NodePullRequestFound, NodePullRequestRepository,
+};
 pub use operation::{OperationRepository, SessionOperationRow};
 pub use platform_task::{
     NewPlatformTask, PlatformTaskClaim, PlatformTaskName, PlatformTaskRepository, PlatformTaskRow,

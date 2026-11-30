@@ -11,9 +11,11 @@ mod discovery;
 mod env;
 mod error;
 mod execution_graph;
+mod forge_text;
 mod harness_model;
 mod message;
 mod model;
+mod node_pull_request;
 mod orchestration;
 mod project;
 mod question;
@@ -67,6 +69,9 @@ pub use execution_graph::{
     SessionGraphProposalPhase, SessionGraphRequirement, SessionGraphSummary, SessionGraphs,
     SessionGraphsRequest, WithdrawGraphNodeRequest,
 };
+pub use forge_text::{
+    FORGE_MARKDOWN_MAX_CHARS, FORGE_TITLE_MAX_CHARS, clean_forge_markdown, clean_forge_title,
+};
 pub use harness_model::{
     HarnessModelOption, HarnessModelStatus, MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost,
     default_harness_model,
@@ -80,6 +85,11 @@ pub use model::{
     ReviewRequestMergeOutcome, ReviewRequestState, ReviewRequestSummary, Session,
     SessionFocusedReview, SessionId, SessionListEntry, SessionListStats, SessionSettings,
     SessionStatus, SessionSummary, SpeedMode, activity_day_key_with_offset, session_branch,
+};
+pub use node_pull_request::{
+    NodePublishBase, NodePublishConsent, NodePublishFacts, NodePublishReadiness, NodePublishWait,
+    NodePublishWorktree, NodePullRequest, NodePullRequestState, NodePushRecovery,
+    SessionNodePublish,
 };
 pub use orchestration::{
     DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,

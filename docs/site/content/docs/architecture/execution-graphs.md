@@ -418,6 +418,32 @@ a single `-f` leaves nested repositories alone. Only paths Git reports removing 
 the chat hears each worktree's outcome, and a reclaim that removed anything measures the
 session again and wakes the graph drivers once.
 
+Publishing a settled worktree's branch as a draft pull request rests on pieces nothing
+calls yet, so nothing user-visible depends on them. `GitClient::push_commit_with_lease`
+pushes one exact commit with an explicit expected value of the remote branch, empty for
+a first push, never a bare `--force-with-lease`, whose expectation a background
+`git fetch` moves. It sends only that refspec, with no submodule, tag, signature, or
+configured push option, and `GitClient::remote_refusal` refuses a remote that is not
+configured, is a mirror, has several URLs, or pushes to another URL than it is read
+from. `remote_branch_head` reads the remote itself; `is_ancestor` answers from the local
+repository. `ExecutionGraph::worktree_settled` holds once, at the graph's own revision,
+the owner succeeded and no node of the worktree is pending, awaiting answers, queued, or
+running; `NodePublishReadiness::decide` names the first condition missing, consent
+counting only for the remote and repository the user allowed, and only GitHub remotes
+publish in this version; and `NodePushRecovery::after_lease_refusal` decides what a
+refused push means from the remote's head. `clean_forge_title` and
+`clean_forge_markdown` remove hidden characters, break HTML tags, images, link reference
+definitions, and line-leading `/` quick actions, turn diagram fences into code, close an
+open fence as best effort, and break every mention and issue reference in the text
+itself, as in `@ alice` and `Fixes # 12`, whatever words precede it; whether a forge
+then notifies nobody and closes no issue is still to be verified against a real forge.
+The store keeps one `node_pull_request` record per generation of a worktree, moving by
+compare-and-set on the generation the caller read from `publishing` through `pushed` to
+`open`, `merged`, or `closed`, with a new intent pushed again in place and a new attempt
+after a final record starting the next generation from the commit the last one left on
+the remote, and each session's decision, bound to its remote and repository, in
+`session_node_publish`.
+
 ## Controlled Expansion
 
 `GraphRepository::expand_graph` appends nodes as the next revision of a launched graph.

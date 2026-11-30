@@ -10,6 +10,8 @@ mod error;
 mod hook;
 /// Squash-merge workflows.
 mod merge;
+/// Pushes of one exact commit under an explicit lease.
+mod publish;
 /// Rebase and conflict workflows.
 mod rebase;
 /// Repository-level helpers and metadata operations.
@@ -42,6 +44,8 @@ pub use hook::MockCommitHookRunner;
 pub use hook::{CommitHookRunner, HookOutput, PRE_COMMIT_HOOK_COMMAND, PRE_COMMIT_HOOK_LABEL};
 pub use merge::SquashMergeOutcome;
 pub(crate) use merge::{has_merge_conflicts, squash_merge, squash_merge_diff};
+pub use publish::{CommitPushOutcome, RemoteRefusal};
+pub(crate) use publish::{is_ancestor, push_commit_with_lease, remote_branch_head, remote_refusal};
 pub use rebase::{InProgressGitOperation, RebaseStepResult};
 pub(crate) use rebase::{
     abort_rebase, has_unmerged_paths, in_progress_operation, is_rebase_in_progress,

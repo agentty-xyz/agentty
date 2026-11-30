@@ -5,6 +5,7 @@ mod execution_graph;
 mod graph_budget;
 mod graph_dispatch;
 mod graph_proposal;
+mod node_pull_request;
 mod repository;
 mod schema_naming;
 mod session_document;

@@ -1,0 +1,447 @@
+//! Node pull request states move only forward, a worktree is settled only
+//! once its work is done, and readiness names the first condition missing.
+
+use std::num::NonZeroU64;
+
+use super::{
+    NodePublishBase, NodePublishConsent, NodePublishFacts, NodePublishReadiness, NodePublishWait,
+    NodePublishWorktree, NodePullRequestState, NodePushRecovery, SessionNodePublish,
+};
+use crate::test_support::graph_node;
+use crate::{
+    EnvId, ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, ForgeKind,
+    GraphNodeProgress, GraphNodeStatus, SessionId, TaskWorktreeId,
+};
+
+#[test]
+fn states_move_only_forward_and_merged_or_closed_ones_stay() {
+    // Arrange
+    let states = [
+        NodePullRequestState::Publishing,
+        NodePullRequestState::Pushed,
+        NodePullRequestState::Open,
+        NodePullRequestState::Merged,
+        NodePullRequestState::Closed,
+    ];
+    let allowed = [
+        (
+            NodePullRequestState::Publishing,
+            NodePullRequestState::Publishing,
+        ),
+        (
+            NodePullRequestState::Publishing,
+            NodePullRequestState::Pushed,
+        ),
+        (NodePullRequestState::Pushed, NodePullRequestState::Pushed),
+        (NodePullRequestState::Pushed, NodePullRequestState::Open),
+        (NodePullRequestState::Pushed, NodePullRequestState::Merged),
+        (NodePullRequestState::Pushed, NodePullRequestState::Closed),
+        (NodePullRequestState::Open, NodePullRequestState::Open),
+        (NodePullRequestState::Open, NodePullRequestState::Merged),
+        (NodePullRequestState::Open, NodePullRequestState::Closed),
+    ];
+
+    for from in states {
+        for to in states {
+            // Act
+            let may = from.may_become(to);
+
+            // Assert
+            assert_eq!(may, allowed.contains(&(from, to)), "{from:?} to {to:?}");
+        }
+    }
+    assert_eq!(
+        states.map(NodePullRequestState::is_final),
+        [false, false, false, true, true]
+    );
+}
+
+/// The worktree `w` of session `s`.
+fn worktree() -> TaskWorktreeId {
+    TaskWorktreeId {
+        session_id: SessionId::from("s"),
+        worktree_id: "w".into(),
+    }
+}
+
+/// A graph with owner `api` in worktree `w`, its child `tests` there, and
+/// `docs` elsewhere, with each node's status in `statuses`.
+fn graph_with(statuses: &[(&str, GraphNodeStatus)]) -> (ExecutionGraph, ExecutionGraphProgress) {
+    let env = EnvId::TaskWorktree(worktree());
+    let mut api = graph_node("api", "s");
+    api.env_id = env.clone();
+    let mut tests = graph_node("tests", "s");
+    tests.env_id = env;
+    tests.parent_id = Some("api".into());
+    let docs = graph_node("docs", "s");
+    let graph = ExecutionGraph {
+        id: "g".into(),
+        nodes: vec![api, tests, docs],
+        revision: NonZeroU64::MIN,
+        session_id: SessionId::from("s"),
+    };
+    let progress = ExecutionGraphProgress {
+        graph_id: "g".into(),
+        nodes: statuses
+            .iter()
+            .map(|(node_id, status)| GraphNodeProgress {
+                blocked: Vec::new(),
+                executions: Vec::new(),
+                last_error: None,
+                node_id: (*node_id).into(),
+                questions: Vec::new(),
+                results: Vec::new(),
+                status: *status,
+            })
+            .collect(),
+        revision: NonZeroU64::MIN,
+        session_id: SessionId::from("s"),
+        status: ExecutionGraphStatus::Running,
+    };
+
+    (graph, progress)
+}
+
+#[test]
+fn a_worktree_is_settled_once_its_owner_succeeded_and_nothing_still_works_there() {
+    // Arrange: the child's status per case, with the owner succeeded and
+    // `docs`, elsewhere, still running.
+    let cases = [
+        (GraphNodeStatus::Succeeded, true),
+        (GraphNodeStatus::Failed, true),
+        (GraphNodeStatus::Cancelled, true),
+        (GraphNodeStatus::Withdrawn, true),
+        (GraphNodeStatus::Pending, false),
+        (GraphNodeStatus::AwaitingAnswers, false),
+        (GraphNodeStatus::Queued, false),
+        (GraphNodeStatus::Running, false),
+    ];
+
+    for (child, settled) in cases {
+        let (graph, progress) = graph_with(&[
+            ("api", GraphNodeStatus::Succeeded),
+            ("tests", child),
+            ("docs", GraphNodeStatus::Running),
+        ]);
+
+        // Act, Assert
+        assert_eq!(
+            graph.worktree_settled(&progress, &worktree()),
+            settled,
+            "{child:?}"
+        );
+    }
+}
+
+#[test]
+fn a_worktree_whose_owner_did_not_succeed_or_that_no_node_uses_is_not_settled() {
+    // Arrange
+    let (graph, failed_owner) = graph_with(&[
+        ("api", GraphNodeStatus::Failed),
+        ("tests", GraphNodeStatus::Succeeded),
+    ]);
+    let (_, unknown_child) = graph_with(&[("api", GraphNodeStatus::Succeeded)]);
+    let other = TaskWorktreeId {
+        session_id: SessionId::from("s"),
+        worktree_id: "unused".into(),
+    };
+
+    // Act, Assert
+    assert!(!graph.worktree_settled(&failed_owner, &worktree()));
+    assert!(
+        !graph.worktree_settled(&unknown_child, &worktree()),
+        "a node missing from progress holds it up"
+    );
+    assert!(!graph.worktree_settled(&failed_owner, &other));
+}
+
+/// Facts under which a worktree on trunk is ready.
+fn ready() -> NodePublishFacts {
+    NodePublishFacts {
+        consent: NodePublishConsent::Allowed,
+        forge: Some(ForgeKind::GitHub),
+        worktree: NodePublishWorktree::Publishable,
+        base: NodePublishBase::Trunk,
+    }
+}
+
+#[test]
+fn readiness_checks_consent_before_the_worktree() {
+    // Arrange: each worktree condition with consent, and consent missing
+    // or declined, which comes first.
+    let cases = [
+        (NodePublishWorktree::Publishable, None),
+        (
+            NodePublishWorktree::NotReady,
+            Some(NodePublishWait::WorktreeNotReady),
+        ),
+        (
+            NodePublishWorktree::StillWorking,
+            Some(NodePublishWait::NodesStillWork),
+        ),
+        (
+            NodePublishWorktree::Uncommitted,
+            Some(NodePublishWait::Uncommitted),
+        ),
+        (
+            NodePublishWorktree::OtherBranch,
+            Some(NodePublishWait::OtherBranch),
+        ),
+        (
+            NodePublishWorktree::NoCommits,
+            Some(NodePublishWait::NothingToPublish),
+        ),
+    ];
+
+    for (worktree, wait) in cases {
+        let facts = NodePublishFacts {
+            worktree,
+            ..ready()
+        };
+
+        // Act
+        let allowed = NodePublishReadiness::decide(facts);
+        let undecided = NodePublishReadiness::decide(NodePublishFacts {
+            consent: NodePublishConsent::Undecided,
+            ..facts
+        });
+        let declined = NodePublishReadiness::decide(NodePublishFacts {
+            consent: NodePublishConsent::Declined,
+            ..facts
+        });
+
+        // Assert
+        assert_eq!(
+            allowed,
+            wait.map_or(NodePublishReadiness::Ready, NodePublishReadiness::Wait),
+            "{worktree:?}"
+        );
+        assert_eq!(
+            undecided,
+            NodePublishReadiness::Wait(NodePublishWait::AwaitingConsent)
+        );
+        assert_eq!(
+            declined,
+            NodePublishReadiness::Wait(NodePublishWait::Declined)
+        );
+    }
+}
+
+#[test]
+fn readiness_checks_the_base_after_the_worktree() {
+    // Arrange
+    let dependency = |state, on_pushed_commit| NodePublishBase::Dependency {
+        state,
+        on_pushed_commit,
+    };
+    let cases = [
+        (NodePublishBase::Trunk, None),
+        (
+            NodePublishBase::SessionBranch { published: false },
+            Some(NodePublishWait::SessionNotPublished),
+        ),
+        (NodePublishBase::SessionBranch { published: true }, None),
+        (dependency(None, false), Some(NodePublishWait::BaseNotOpen)),
+        (
+            dependency(Some(NodePullRequestState::Publishing), true),
+            Some(NodePublishWait::BaseNotOpen),
+        ),
+        (
+            dependency(Some(NodePullRequestState::Pushed), true),
+            Some(NodePublishWait::BaseNotOpen),
+        ),
+        (
+            dependency(Some(NodePullRequestState::Merged), true),
+            Some(NodePublishWait::BaseNotOpen),
+        ),
+        (
+            dependency(Some(NodePullRequestState::Closed), true),
+            Some(NodePublishWait::BaseNotOpen),
+        ),
+        (
+            dependency(Some(NodePullRequestState::Open), false),
+            Some(NodePublishWait::NeedsRestack),
+        ),
+        (dependency(Some(NodePullRequestState::Open), true), None),
+    ];
+
+    for (base, wait) in cases {
+        let facts = NodePublishFacts { base, ..ready() };
+
+        // Act
+        let readiness = NodePublishReadiness::decide(facts);
+        let still_working = NodePublishReadiness::decide(NodePublishFacts {
+            worktree: NodePublishWorktree::StillWorking,
+            ..facts
+        });
+
+        // Assert
+        assert_eq!(
+            readiness,
+            wait.map_or(NodePublishReadiness::Ready, NodePublishReadiness::Wait),
+            "{base:?}"
+        );
+        assert_eq!(
+            still_working,
+            NodePublishReadiness::Wait(NodePublishWait::NodesStillWork)
+        );
+    }
+}
+
+#[test]
+fn every_wait_has_distinct_host_wording() {
+    // Arrange
+    let waits = [
+        NodePublishWait::AwaitingConsent,
+        NodePublishWait::Declined,
+        NodePublishWait::NotConsented,
+        NodePublishWait::ForgeNotSupported,
+        NodePublishWait::WorktreeNotReady,
+        NodePublishWait::NodesStillWork,
+        NodePublishWait::Uncommitted,
+        NodePublishWait::OtherBranch,
+        NodePublishWait::NothingToPublish,
+        NodePublishWait::SessionNotPublished,
+        NodePublishWait::BaseNotOpen,
+        NodePublishWait::NeedsRestack,
+    ];
+
+    // Act
+    let mut wordings = waits.map(NodePublishWait::wording).to_vec();
+    wordings.sort_unstable();
+    wordings.dedup();
+
+    // Assert
+    assert_eq!(wordings.len(), waits.len());
+}
+
+#[test]
+fn consent_covers_only_the_remote_and_repository_the_user_saw() {
+    // Arrange
+    let decision = |is_enabled| SessionNodePublish {
+        session_id: SessionId::from("s"),
+        remote_name: "origin".into(),
+        repository_url: "https://github.com/owner/repo".into(),
+        is_enabled,
+        decided_at: 1,
+    };
+    let allowed = decision(true);
+    let declined = decision(false);
+    let cases = [
+        (
+            None,
+            "origin",
+            "https://github.com/owner/repo",
+            NodePublishConsent::Undecided,
+        ),
+        (
+            Some(&declined),
+            "origin",
+            "https://github.com/owner/repo",
+            NodePublishConsent::Declined,
+        ),
+        (
+            Some(&allowed),
+            "origin",
+            "https://github.com/owner/repo",
+            NodePublishConsent::Allowed,
+        ),
+        (
+            Some(&allowed),
+            "fork",
+            "https://github.com/owner/repo",
+            NodePublishConsent::OtherRemote,
+        ),
+        (
+            Some(&allowed),
+            "origin",
+            "https://github.com/other/repo",
+            NodePublishConsent::OtherRemote,
+        ),
+    ];
+
+    for (decision, remote, repository, expected) in cases {
+        // Act
+        let consent = NodePublishConsent::of(decision, remote, repository);
+
+        // Assert
+        assert_eq!(consent, expected, "{remote} {repository}");
+    }
+    assert_eq!(
+        NodePublishReadiness::decide(NodePublishFacts {
+            consent: NodePublishConsent::OtherRemote,
+            ..ready()
+        }),
+        NodePublishReadiness::Wait(NodePublishWait::NotConsented)
+    );
+}
+
+#[test]
+fn progress_of_another_revision_or_graph_settles_nothing() {
+    // Arrange: an expansion appended a fixer at revision 2.
+    let (graph, mut progress) = graph_with(&[
+        ("api", GraphNodeStatus::Succeeded),
+        ("tests", GraphNodeStatus::Succeeded),
+    ]);
+    let settled = graph.worktree_settled(&progress, &worktree());
+    progress.revision = NonZeroU64::new(2).expect("revision");
+    let other_revision = graph.worktree_settled(&progress, &worktree());
+    progress.revision = NonZeroU64::MIN;
+    progress.graph_id = "other".into();
+    let other_graph = graph.worktree_settled(&progress, &worktree());
+
+    // Assert
+    assert!(settled);
+    assert!(!other_revision);
+    assert!(!other_graph);
+}
+
+#[test]
+fn a_lease_refusal_is_resolved_by_what_the_remote_holds() {
+    // Arrange
+    let intended = "1".repeat(40);
+    let other = "2".repeat(40);
+
+    // Act, Assert
+    assert_eq!(
+        NodePushRecovery::after_lease_refusal(&intended, Some(&intended)),
+        NodePushRecovery::AlreadyPushed
+    );
+    assert_eq!(
+        NodePushRecovery::after_lease_refusal(&intended, None),
+        NodePushRecovery::PushAgain
+    );
+    assert_eq!(
+        NodePushRecovery::after_lease_refusal(&intended, Some(&other)),
+        NodePushRecovery::Foreign
+    );
+}
+
+#[test]
+fn only_a_github_remote_publishes_and_consent_comes_first() {
+    // Arrange
+    let cases = [
+        (Some(ForgeKind::GitLab), NodePublishConsent::Allowed),
+        (None, NodePublishConsent::Allowed),
+        (None, NodePublishConsent::Undecided),
+    ];
+
+    // Act
+    let readiness = cases.map(|(forge, consent)| {
+        NodePublishReadiness::decide(NodePublishFacts {
+            consent,
+            forge,
+            ..ready()
+        })
+    });
+
+    // Assert
+    assert_eq!(
+        readiness,
+        [
+            NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
+            NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
+            NodePublishReadiness::Wait(NodePublishWait::AwaitingConsent),
+        ]
+    );
+}
