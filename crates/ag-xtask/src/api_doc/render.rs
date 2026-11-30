@@ -1,5 +1,6 @@
 //! Markdown tables rendered from a committed JSON Schema: the fields of an
-//! object and the values of an enum, each with its description.
+//! object, the values of an enum or tagged union, and the requests of a
+//! union tagged by their method, each with its description.
 
 use serde_json::Value;
 
@@ -17,47 +18,96 @@ const UNSUPPORTED: [&str; 6] = [
     "contains",
 ];
 
+/// One property of an object schema: its name, its schema, and whether it
+/// is required.
+type Property<'schema> = (String, &'schema Value, bool);
+
+/// One value of an enum or union: the value, the schema describing it, and
+/// the fields of its branch besides the tag.
+type Variant<'schema> = (String, &'schema Value, Vec<Property<'schema>>);
+
 /// Renders the table `renderer` describes for `target`, a definition of
-/// `schema` or, when `None`, the schema itself.
+/// `schema` or, when `None`, the schema itself, leaving out the rows named
+/// in `omit`.
 ///
 /// # Errors
 /// Returns an error for an unknown renderer or definition, a target of
-/// the wrong shape, a type a cell cannot show, or a table without rows.
+/// the wrong shape, a type a cell cannot show, a table without rows, or an
+/// `omit` entry naming no row.
 pub(super) fn render(
     renderer: &str,
     schema: &Value,
     target: Option<&str>,
+    omit: &[String],
 ) -> Result<String, String> {
     let node = match target {
         Some(name) => definition(schema, name)?,
         None => schema,
     };
     let name = target.unwrap_or("the schema");
-    let (header, rows): (&[&str], Vec<Vec<String>>) = match renderer {
+    let (header, rows): (&[&str], Vec<(String, Vec<String>)>) = match renderer {
         "fields" => (
             &["Field", "Type", "Required", "Description"],
             properties(schema, node, name)?
                 .into_iter()
                 .map(|(field, property, required)| {
-                    Ok(vec![
+                    let row = vec![
                         code(&field)?,
                         type_name(schema, property)
                             .map_err(|error| format!("`{field}`: {error}"))?,
                         if required { "yes" } else { "no" }.to_string(),
                         description(property),
-                    ])
+                    ];
+
+                    Ok((field, row))
                 })
                 .collect::<Result<_, String>>()?,
         ),
         "variants" => (
-            &["Value", "Description"],
-            variants(node, name)?
+            &["Value", "Fields", "Description"],
+            variants(schema, node, name)?
                 .into_iter()
-                .map(|(value, branch)| Ok(vec![code(&value)?, description(branch)]))
+                .map(|(value, branch, fields)| {
+                    let row = vec![code(&value)?, names(&fields)?, description(branch)];
+
+                    Ok((value, row))
+                })
+                .collect::<Result<_, String>>()?,
+        ),
+        "requests" => (
+            &["Method", "Required", "Optional", "Description"],
+            variants(schema, node, name)?
+                .into_iter()
+                .map(|(method, branch, fields)| {
+                    let (required, optional): (Vec<_>, Vec<_>) =
+                        fields.into_iter().partition(|(_, _, required)| *required);
+                    let row = vec![
+                        code(&method)?,
+                        names(&required)?,
+                        names(&optional)?,
+                        description(branch),
+                    ];
+
+                    Ok((method, row))
+                })
                 .collect::<Result<_, String>>()?,
         ),
         _ => return Err(format!("unknown renderer `{renderer}`")),
     };
+    let unknown: Vec<&String> = omit
+        .iter()
+        .filter(|omitted| !rows.iter().any(|(key, _)| key == *omitted))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "`omit` names {unknown:?}, which {name} does not have"
+        ));
+    }
+    let rows: Vec<Vec<String>> = rows
+        .into_iter()
+        .filter(|(key, _)| !omit.contains(key))
+        .map(|(_, row)| row)
+        .collect();
     if rows.is_empty() {
         return Err(format!("{name} renders no rows"));
     }
@@ -101,7 +151,7 @@ fn properties<'schema>(
     schema: &'schema Value,
     node: &'schema Value,
     name: &str,
-) -> Result<Vec<(String, &'schema Value, bool)>, String> {
+) -> Result<Vec<Property<'schema>>, String> {
     if let Some(keyword) = ["allOf", "oneOf", "anyOf", "patternProperties"]
         .into_iter()
         .find(|keyword| node.get(keyword).is_some())
@@ -117,7 +167,7 @@ fn properties<'schema>(
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let mut properties: Vec<(String, &Value, bool)> = node
+    let mut properties: Vec<Property<'schema>> = node
         .get("properties")
         .and_then(Value::as_object)
         .into_iter()
@@ -144,17 +194,19 @@ fn properties<'schema>(
     Ok(properties)
 }
 
-/// Returns the values of `node` with the schema describing each: a string
-/// `enum`, whose values have no description of their own, or the `oneOf` or
-/// `anyOf` branches, each a constant.
+/// Returns the values of `node` with the schema describing each and its
+/// other fields: a string `enum`, whose values have no description of their
+/// own, or the `oneOf` or `anyOf` branches, each a constant or an object
+/// tagged by its first constant property.
 fn variants<'schema>(
+    schema: &'schema Value,
     node: &'schema Value,
     name: &str,
-) -> Result<Vec<(String, &'schema Value)>, String> {
+) -> Result<Vec<Variant<'schema>>, String> {
     if let Some(values) = node.get("enum").and_then(Value::as_array) {
         return Ok(values
             .iter()
-            .map(|value| (literal(value), &Value::Null))
+            .map(|value| (literal(value), &Value::Null, Vec::new()))
             .collect());
     }
     let branches = node
@@ -166,10 +218,17 @@ fn variants<'schema>(
     branches
         .iter()
         .map(|branch| {
-            branch
-                .get("const")
-                .map(|value| (literal(value), branch))
-                .ok_or_else(|| format!("a branch of {name} has no constant value"))
+            if let Some(value) = branch.get("const") {
+                return Ok((literal(value), branch, Vec::new()));
+            }
+            let mut fields = properties(schema, branch, name)?;
+            let tag = fields
+                .iter()
+                .position(|(_, property, _)| property.get("const").is_some())
+                .ok_or_else(|| format!("a branch of {name} has no constant value"))?;
+            let (_, property, _) = fields.remove(tag);
+
+            Ok((literal(&property["const"]), branch, fields))
         })
         .collect()
 }
@@ -285,6 +344,15 @@ fn description(node: &Value) -> String {
     escape(&unlink(
         &paragraph.split_whitespace().collect::<Vec<_>>().join(" "),
     ))
+}
+
+/// Joins the names of `fields` as code spans.
+fn names(fields: &[Property<'_>]) -> Result<String, String> {
+    Ok(fields
+        .iter()
+        .map(|(name, _, _)| code(name))
+        .collect::<Result<Vec<_>, _>>()?
+        .join(", "))
 }
 
 /// Returns a code span showing `text` exactly, written as `mdformat` writes

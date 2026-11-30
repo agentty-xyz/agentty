@@ -175,6 +175,7 @@ impl ApiDocs<'_> {
             &block.renderer,
             &sources[&block.source],
             block.target.as_deref(),
+            &block.omit,
         )
     }
 

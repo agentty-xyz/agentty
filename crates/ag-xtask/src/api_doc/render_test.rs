@@ -1,9 +1,14 @@
-//! Rendering of value tables from JSON Schemas, including the committed
-//! schemas the reference pages read.
+//! Rendering of field, value, and request tables from JSON Schemas,
+//! including the committed schemas the reference pages read.
 
 use serde_json::{Value, json};
 
-use super::{code, render};
+use super::{code, render as render_omitting};
+
+/// Renders the whole table `renderer` describes for `target`.
+fn render(renderer: &str, schema: &Value, target: Option<&str>) -> Result<String, String> {
+    render_omitting(renderer, schema, target, &[])
+}
 
 /// Session-turn transport schema a Claude or native harness turn is given.
 const SESSION_TURN: &str =
@@ -361,4 +366,141 @@ fn committed_schemas_render_directive_and_response_fields() {
     assert_eq!(row(&directive, "graph")[2..4], ["string or null", "yes"]);
     assert_eq!(row(&response, "answer")[2..4], ["string", "yes"]);
     assert_eq!(row(&response, "notes")[2..4], ["array of string", "no"]);
+}
+
+/// Returns a schema with a tagged union and a union of requests.
+fn union_schema() -> Value {
+    json!({
+        "$defs": {
+            "Base": {
+                "properties": {"session_id": {"type": "string"}, "note": {"type": "string"}},
+                "required": ["session_id"]
+            },
+            "Gate": {
+                "anyOf": [
+                    {"properties": {"kind": {"const": "ran"}}, "description": "It ran."},
+                    {
+                        "properties": {"kind": {"const": "checked"}, "output": {"type": "string"}},
+                        "description": "It was checked."
+                    },
+                    {
+                        "properties": {"kind": {"const": "pinned"}, "version": {"const": 2}},
+                        "description": "It is pinned."
+                    }
+                ]
+            },
+            "Request": {
+                "oneOf": [
+                    {
+                        "$ref": "#/$defs/Base",
+                        "properties": {"method": {"const": "open"}},
+                        "required": ["method"],
+                        "description": "Opens.\n\nRefuses an unknown session."
+                    },
+                    {"properties": {"method": {"const": "list"}}}
+                ]
+            }
+        }
+    })
+}
+
+#[test]
+fn tagged_variants_name_their_fields_and_requests_split_them_by_presence() {
+    // Arrange
+    let schema = union_schema();
+
+    // Act
+    let gates = render("variants", &schema, Some("Gate"));
+    let requests = render("requests", &schema, Some("Request"));
+
+    // Assert
+    assert_eq!(
+        gates.as_deref(),
+        Ok(
+            "| Value     | Fields    | Description     |\n| --------- | --------- | \
+             --------------- |\n| `ran`     |           | It ran.         |\n| `checked` | \
+             `output`  | It was checked. |\n| `pinned`  | `version` | It is pinned.   |"
+        )
+    );
+    assert_eq!(
+        requests.as_deref(),
+        Ok(
+            "| Method | Required     | Optional | Description |\n| ------ | ------------ | \
+             -------- | ----------- |\n| `open` | `session_id` | `note`   | Opens.      |\n| \
+             `list` |              |          |             |"
+        )
+    );
+}
+
+#[test]
+fn omit_leaves_out_rows_and_rejects_rows_that_do_not_exist() {
+    // Arrange
+    let schema = union_schema();
+    let omit = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+
+    // Act
+    let kept = render_omitting("requests", &schema, Some("Request"), &omit(&["list"]));
+    let unknown = render_omitting("requests", &schema, Some("Request"), &omit(&["close"]));
+    let everything = render_omitting(
+        "variants",
+        &schema,
+        Some("Gate"),
+        &omit(&["ran", "checked", "pinned"]),
+    );
+
+    // Assert
+    assert!(
+        kept.as_deref().is_ok_and(|table| !table.contains("`list`")),
+        "{kept:?}"
+    );
+    assert_eq!(
+        unknown,
+        Err("`omit` names [\"close\"], which Request does not have".to_string())
+    );
+    assert_eq!(everything, Err("Gate renders no rows".to_string()));
+}
+
+#[test]
+fn a_tag_or_field_no_code_span_can_show_fails() {
+    // Arrange
+    let blank_method = json!({"oneOf": [{"properties": {"method": {"const": ""}}}]});
+    let blank_field = json!({"oneOf": [{"properties": {"kind": {"const": "a"}, "": {}}}]});
+
+    // Act
+    let request = render("requests", &blank_method, None);
+    let variant = render("variants", &blank_field, None);
+
+    // Assert
+    let refused = Err("\"\" cannot be shown as code in a table cell".to_string());
+    assert_eq!((request, variant), (refused.clone(), refused));
+}
+
+#[test]
+fn committed_schemas_render_proposal_gates_and_remote_requests() {
+    // Arrange
+    let proposal = serde_json::from_str::<Value>(GRAPH_PROPOSAL).expect("committed schema");
+    let remote = serde_json::from_str::<Value>(REMOTE_PROTOCOL).expect("committed schema");
+
+    // Act
+    let gates =
+        render("variants", &proposal, Some("GraphProposalGate")).expect("proposal gates render");
+    let requests =
+        render("requests", &remote, Some("RemoteRequest")).expect("remote requests render");
+
+    // Assert
+    let row = |table: &str, key: &str| -> Vec<String> {
+        table
+            .lines()
+            .find(|line| line.starts_with(&format!("| `{key}`")))
+            .expect("the value is a row")
+            .split('|')
+            .map(|cell| cell.trim().to_string())
+            .collect()
+    };
+    assert_eq!(row(&gates, "result_validated")[2], "`output_name`");
+    assert!(
+        row(&requests, "act_on_session_graph")[2].contains("`session_id`"),
+        "{requests}"
+    );
+    assert!(row(&requests, "answer_questions")[3].contains("`graph_question_target`"));
 }
