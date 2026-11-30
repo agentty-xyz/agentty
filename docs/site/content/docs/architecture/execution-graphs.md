@@ -75,33 +75,16 @@ snapshots and expansion records of graphs without children keep their stored byt
 
 ## Execution Requirements
 
-`GraphContext::TaskConversation` reserves a distinct task per node; its attempts keep
-that task's isolated history and use existing task-attempt operations.
-`GraphContext::Fresh` starts an independent utility context per run and uses the
-existing utility-run record. Neither path adds an execution status. Each running node
-holds a session-status lease, so the session shows `InProgress` until the dispatch pass
-that ran it settles; the lease's recovery operation never blocks graph claims.
-
-Workspace access is explicit:
-
-- `SharedRead` is read-only; multiple readers may share an Env.
-- `BackgroundRead` is a read-only fresh utility that may also overlap ordinary session
-  work, such as turns and sync, but never graph writers. Use it only when observing a
-  changing workspace is acceptable.
-- `ExclusiveWrite` serializes against every other operation in that Env. It cannot relax
-  host permission ceilings, definition restrictions, or worker policy.
-
-These rules apply within one Env; work in different Envs never conflicts. Session work
-that is not a graph node, such as chat turns, sync, merges, publication, and session
-utilities, holds the session worktree. An operation of kind `orchestrator_turn`, an
-orchestrated session's read-only chat turn, is a `SharedRead` reader of the session
-worktree instead: readers overlap it, and only a writer there waits for it.
-
-A shared budget ID names a host-owned provider-call budget that covers retries and
-protocol repairs. The executor resolves it to one shared counter, reserves the first
-provider call before durable admission, and refunds unused reservations. A node with no
-available call stays unclaimed. All model work still follows the
+Each node states its workspace access because the host cannot infer what a turn will
+touch: readers share an Env so independent reading overlaps, `BackgroundRead` lets a
+review observe a changing workspace instead of waiting for session work, and
+`ExclusiveWrite` keeps edits from interleaving. A node's execution stays an existing
+task attempt or utility run, so graphs add no second execution status to reconcile, and
+all model work follows the
 [execution boundary](@/docs/core-components/execution-components/execution-boundary.md).
+See
+[Graph Resources](@/docs/core-components/execution-components/graph-resources.md#workspace-access)
+for the rules.
 
 ## Gates and Exact Handoffs
 
@@ -140,159 +123,25 @@ removes its graph records.
 
 ## Static Dispatch
 
-`GraphExecutor::run_ready` drains ready nodes in declaration order, running compatible
-branches concurrently and reevaluating joins after settlement. `GraphDispatchRepository`
-checks the current revision, gates, conflicts in the node's Env, and exact inputs in the
-same transaction that creates the operation-backed task attempt or utility run.
-Competing admissions return the original receipt without dispatching again, including
-after a restart.
-
-The host's `GraphEnvResolver` places each node. After reserving the node's first
-provider call, the executor asks the resolver where the node would run, without any
-durable effect, and passes that location to the claim; a fresh utility run records it. A
-node whose Env cannot be offered stays unclaimed and returns its call until the host
-wakes its drivers. A live executor prepares the Env at most once per claim before the
-runner starts, and a failed or panicking preparation fails the execution like a runner
-error. The executor passes the location through without inspecting it. Agentty's
-resolver places every node in its session worktree.
-
-The executor intersects the host ceiling with definition permissions and keeps worker
-policy and capacity ceilings. Hosts share one `GraphResources` lease pool with other
-work in those Envs, and the database also excludes conflicting active work in the same
-Env across graphs. Session adapters publish active ownership before waiting for Env
-access, so concurrent sync queues behind the turn. Leases are held through ordered
-effects and settlement; each settled node releases its capacity and Env lease and wakes
-only the drivers waiting for them. Dropping a driver leaves admitted work owned through
-cleanup, and runner panics follow the same durable failure path as returned errors.
-
-Successful settlement saves the complete schema-valid response. Question-free outputs
-receive validation evidence; user acceptance and task completion remain separate
-actions. `run_ready` scans again whenever one of its admitted nodes settles, after that
-node returned its leases, a capacity, writer slot, or Env it waited for frees, or the
-host asks through `GraphExecutor::rescan`, so a dependent or a waiting writer starts
-while its peers still run; a node task that ended without a claim starts no scan. A call
-returns only after a scan that admitted nothing while nothing it admitted still runs and
-nothing settled or asked for a rescan during that scan. An executor with a wave limit
-instead settles each wave of at most that many nodes before the next. A failure, or a
-canceled run scope, starts nothing more: the executor leaves the writer queue, and the
-call returns once every admitted node settled, the first failure included.
-`GraphExecutor::run_ready_pass` returns the receipts with that failure.
-
-The driver follows a running call, which lasts as long as its longest turn. It forwards
-each gate change, such as a freed worktree or an accepted output, and each disk rescan
-tick as one rescan, and when one of the call's nodes settles it reconciles and tidies
-the session's worktrees and says in chat that an output awaits approval, each from a
-tracked task beside the call; an announcement reads a node another one is still settling
-as running. A disk wait is announced once per wait, which ends only between calls, and a
-failed call that was asked for a rescan is followed by another. A worktree removal takes
-the worktree's Env gates through `GraphResources::write_environment` only when it may
-inspect or delete the worktree: a stopped owner's worktree that unstarted nodes still
-need stays without them, and releasing them wakes the executors that found the Env
-taken. The permission and parked-status check still gates only the next call.
-
-A run turns terminal before settlement stores its response. Hosts therefore report a
-node as running while its live executor still settles it, sampling
-`GraphExecutor::unsettled_executions` before reading progress. A finished run without a
-response that no live executor owns, such as after a restart or a failed store, is
-failed and needs an explicit retry.
-
-A fresh node may coordinate several child utility calls through
-`RunWorker::coordinate_recorded`. The node holds no utility slot, so its children never
-queue behind it, and it settles only after every child finishes cleanup, keeping its Env
-lease until then.
-
-Explicitly launched graphs admit fresh nodes only as shared readers, routing writers
-through task conversations. Each task node starts an isolated conversation, which also
-reads the [session document](#session-document); its responses, provider continuation,
-and usage persist before effects, and failed effects cannot publish a validated output
-or session notes. Ordinary chat history and pending questions remain separate.
-
-Writing task nodes in the session worktree run on the session's serial worker, so their
-effects stay ordered with chat turns, sync, and publication; nodes in a
-[standalone worktree](#standalone-worktrees) touch none of that and run beside it.
-Read-only task nodes run beside it too, so independent readers overlap each other
-instead of queuing. Their shared Env lease still excludes writers and ordinary session
-work, which holds the Env exclusively. A reader leaves session status to its node's
-graph lease, so it neither waits for nor hides a pending chat question. Stopping the
-session cancels running readers too.
-
-`SessionService::start_execution_graph` saves and starts a static graph in a prepared
-session. Named provider-call limits are fixed at first launch and every charge and
-refund is written to a durable ledger, so no relaunch refills spent calls. Only
-`extend_execution_graph_budget` adds calls: it records one idempotent extension per
-action ID, refuses canceled or completed graphs, and credits a retained driver's live
-budget after the record commits. Launch limits stay unchanged, so a proposal graph still
-relaunches against its approved limits. Acceptance uses `accept_execution_graph_result`
-with an exact validated reference. Graph writers in the session worktree exclude
-ordinary session work, merges, and focused-review readers.
+Admission is one store transaction that rechecks the revision, gates, conflicting work
+in the node's Env, and exact inputs, and creates the execution: any gap between checking
+and recording would let two drivers, or a driver and a withdrawal, both act on one node.
+A competing or repeated admission returns the original receipt, also after a restart.
+Nothing replays on its own, because a run that may have started may already have applied
+effects; an explicit retry creates a new execution. The executor passes the node's Env
+location through without inspecting it, so a new kind of Env changes the resolver, the
+store, and the runners, never the executor. See
+[Graph Executor](@/docs/core-components/execution-components/graph-executor.md) for each
+step and lane.
 
 ## Resource Limits
 
-Every `ExclusiveWrite` node also takes a slot of a writer pool that
-`GraphResources::with_writers` sizes and every executor sharing those resources counts,
-whatever its graph, session, or Env; readers take none. The executor asks for the slot
-through `GraphDispatchRepository::claim_gated`, whose storage adapter asks a
-`GraphAdmissionGate` inside the claim transaction once every dependency, Env, and
-existing-execution check has passed, so a settled, blocked, or budget-exhausted node
-never takes one. A writer the pool refuses stays unclaimed, as a node with a spent
-budget does, and its executor lists it in `GraphExecutor::resource_waits` as
-`GraphBlockedReason::WriterCapacity` with the slots in use.
-
-Refused executors queue in arrival order: while any of them waits, only the first may
-take a free slot, so a session running a chain of writers cannot starve another
-session's waiting writer. Returning a slot, or growing the pool, wakes the first waiter
-through `GraphExecutor::capacity_released`, and taking a slot wakes the next while slots
-remain. An executor keeps its place only while it will scan again on that wakeup: after
-a scan that reached every node and was refused a slot, whether it then awaits its
-running nodes, which it does while also following the pool's wakeup, or returns `Ok` for
-the host's next call. A scan that was not refused, a scan cut short by dispatch capacity
-or the wave limit, a scan of a wave executor that admitted a node, and every early
-return give the place up. Each scan ends by dropping the waits of the nodes it reached
-without a refusal; a node a scan cut short never reached, also when a failed claim
-stopped it, keeps the wait an earlier scan recorded. The host calls
-`GraphExecutor::leave_writer_queue` when a driver parks, for example while its session
-waits for an answer, and when it stops. Shrinking the pool stops no running writer; no
-writer starts until fewer run than the new size. A slot is held from admission through
-settlement, also when the driver that admitted the node is dropped.
-
-Each admitted writer's run carries a build job cap of the host's cores divided by the
-pool size, at least one, as `GraphRunRequest::build_jobs`. Agentty turns it into
-`TurnRequest::tool_environment` with `ToolEnvironment::with_build_jobs`, resolved
-against the user's environment, and every adapter hands it to the tool commands of its
-backend; see [Build Job Caps](@/docs/agents/backends.md#build-job-caps).
-`GraphUtilityRunner` runs fresh utilities, whose requests carry no tool environment, and
-Agentty admits fresh nodes only as readers.
-
-Agentty sizes the pool from the global `Graph Writers` setting, at most the graph
-dispatch capacity of eight, at startup and whenever it changes. Its live driver report
-projects each recorded wait into the progress of a pending node that waits for no
-dependency. The terminal and remote devices show it as text.
-
-A writer's claim asks one gate, once: the store hands it a `GraphClaimDemand`, whose
-`new_env` carries a `GraphEnvDemand` with the largest measured worktree of the project
-and the number of its worktrees being created or not yet measured when the claim would
-reserve a task worktree. The executor's gate first asks
-`GraphEnvResolver::admit_new_env`, whose default admits, and only then the writer pool,
-so the order is count in the store, then disk on the host, then the writer slot, and a
-node waiting for a worktree or for disk never joins the writer queue. Agentty's resolver
-samples `FsClient::available_space` of the worktree volume in `locate`, when the
-worktree does not exist yet, and answers with `DiskSpaceFloor::admit`: the
-`Free Disk Floor` setting or twice the largest sibling, whichever is more, plus the
-largest sibling, or, while none is measured, the floor or the default floor, whichever
-is less, so only a floor below the default lowers it and a floor of zero reserves
-nothing, for each worktree not measured yet, so nodes that become ready together are not
-all admitted on one reading. A failed sample admits. A refusal deletes nothing: it
-records `GraphBlockedReason::DiskSpace` with the bytes free and needed and the
-unmeasured count as a resource wait, the driver says once in chat where to free space,
-and it places the node again every minute while it lasts, with no Git command or size
-walk. A node refused a worktree or disk space registers no wakeup: a node settling, a
-worktree being freed, which wakes every driver, or that minute's rescan places it again,
-and nothing else does; the driver forwards the other two to a call that still runs other
-nodes. A refusal that counted unmeasured worktrees asks the sizer to measure the
-project's ready ones (`list_unmeasured_task_worktree_sessions`), as startup does for
-every project, so the rescan reads their sizes; a folder that is gone measures as empty.
-`WorktreeLimit` and `DiskSpace` make the graph `Blocked` and release the session's
-automatic review hold, as an exhausted budget does.
+A writer's claim checks the worktree count in the store, then free disk on the host,
+then a writer slot. The count is exact only inside the claim transaction, and a node
+that waits for a worktree or for room must not hold a slot or a place in the writer
+queue, where it would hold back other sessions' writers. A refusal deletes nothing;
+freeing space is the user's choice. See
+[Graph Resources](@/docs/core-components/execution-components/graph-resources.md).
 
 ## Standalone Worktrees
 

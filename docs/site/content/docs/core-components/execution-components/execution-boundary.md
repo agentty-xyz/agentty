@@ -32,6 +32,12 @@ flowchart TD
   [LLM](@/docs/core-components/execution-components/harness.md#llm) behind it, and
   [observed activity](@/docs/core-components/execution-components/harness.md#observed-activity).
 
+Execution graph nodes take the same path:
+[Graph Executor](@/docs/core-components/execution-components/graph-executor.md) admits
+them under the limits of
+[Graph Resources](@/docs/core-components/execution-components/graph-resources.md) and
+hands each to a Run Worker lane.
+
 ## Crates
 
 | Component          | Crates                         | Responsibility                                    |

@@ -15,3 +15,7 @@ Execution components run model work on behalf of application workflows.
   composition, dispatch, and provider lifecycle.
 - [Harness](@/docs/core-components/execution-components/harness.md): the agent loop, the
   LLM behind it, and observed activity.
+- [Graph Executor](@/docs/core-components/execution-components/graph-executor.md): how a
+  ready graph node is claimed, placed, run on a worker lane, and settled.
+- [Graph Resources](@/docs/core-components/execution-components/graph-resources.md): the
+  shared limits a graph node must pass to start, and what each wait means.

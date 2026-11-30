@@ -63,7 +63,9 @@ flowchart LR
 - A graph's purpose label is kept beside its snapshots, so labeling never changes a
   stored snapshot or expansion record.
 - Provider-call limits are fixed at first launch and spending is recorded, so a restart
-  never replenishes spent calls. Only an explicit, recorded extension adds calls.
+  never replenishes spent calls. Only an explicit extension adds calls, recorded once
+  per action ID and refused for canceled and completed graphs; launch limits stay as
+  approved.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md) for the full contract
 and [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals) for

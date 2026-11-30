@@ -32,9 +32,10 @@ messages and commands.
 The scheduler grants capacity only. The
 [Run Worker](@/docs/core-components/execution-components/run-worker.md) owns utility
 capacity, kept separate so a session can await a nested utility without waiting behind
-itself, and enforces provider-call budgets. Its graph executor chooses which
-[execution graph](@/docs/architecture/execution-graphs.md#static-dispatch) nodes are
-ready to run.
+itself, and enforces provider-call budgets. Its
+[Graph Executor](@/docs/core-components/execution-components/graph-executor.md) chooses
+which execution graph nodes are ready to run, under the limits of
+[Graph Resources](@/docs/core-components/execution-components/graph-resources.md).
 
 ## Restart
 
