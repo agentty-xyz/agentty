@@ -103,7 +103,12 @@ such as `crates/ag-remote/schema/remote_protocol.json`. To add one:
 1. Run `cargo run -q --locked -p ag-xtask -- api-docs`, then the `mdformat` hook, and
    commit the result.
 
-`variants` lists the values of an `enum`, or of a `oneOf` or `anyOf` of constants.
+`fields` lists the properties of an object with their type and whether they are
+required, including those of a definition it references. `variants` lists the values of
+an `enum`, or of a `oneOf` or `anyOf` of constants. A row's description is the first
+paragraph of the schema's `description`, and a column that is empty in every row is left
+out. A shape a cell cannot show, such as `allOf`, `not`, a union with an inline object,
+or a reference that does not resolve, fails instead of rendering a guess.
 
 When the `check-api-docs` hook fails, a table no longer renders the same as its source:
 run the same command and commit what it writes. Never edit between the markers: a hand

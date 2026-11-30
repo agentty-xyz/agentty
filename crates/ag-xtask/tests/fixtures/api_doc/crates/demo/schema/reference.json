@@ -1,5 +1,14 @@
 {
   "title": "Reference",
+  "type": "object",
+  "properties": {
+    "probe": {
+      "$ref": "#/$defs/Probe"
+    }
+  },
+  "required": [
+    "probe"
+  ],
   "$defs": {
     "Kind": {
       "description": "Kind of a probe.",
@@ -27,6 +36,78 @@
         "fast",
         "slow",
         "off"
+      ]
+    },
+    "Probe": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the `a|b` probe, see [`Probe::NAME`] and [the guide](https://example.com/guide).\n\nA second paragraph that a table leaves out."
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "How many probes\nrun; this second line joins the first."
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Limits by name, already escaped as \\<name> and \\<b>bold\\</b>."
+        },
+        "children": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Probe"
+          },
+          "description": "Child probes, or none."
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Probe"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Probe slots, each filled or empty."
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Probe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Parent of a <name> probe, matched as `<name>`, or a | pipe."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tags, each a word, such as ``tick`s`` or `` padded ``."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
       ]
     }
   }

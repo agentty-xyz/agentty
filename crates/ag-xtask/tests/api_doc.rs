@@ -134,7 +134,7 @@ fn check_fails_on_a_hand_edit_naming_the_page_block_and_command() {
     let stdout = String::from_utf8_lossy(&checked.stdout);
     assert!(
         stdout.contains(
-            "docs/site/content/reference.md:11: block `variants \
+            "docs/site/content/reference.md:38: block `variants \
              crates/demo/schema/reference.json#Kind` is stale or was edited by hand; run `cargo \
              run -q --locked -p ag-xtask -- api-docs`."
         ),

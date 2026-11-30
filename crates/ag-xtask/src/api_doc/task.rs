@@ -205,10 +205,21 @@ fn opted_in_page(page: &str) -> Result<bool, String> {
         == Some(true))
 }
 
-/// Returns the Markdown events of `text`, so two tables that render alike
-/// compare equal whatever padding or code-span spacing `mdformat` chose.
+/// Returns the Markdown events of `text` with adjacent text merged, so two
+/// tables that render alike compare equal whatever padding, escapes, or
+/// code-span spacing `mdformat` chose.
 fn rendered(text: &str) -> Vec<Event<'_>> {
-    Parser::new_ext(text, MarkdownOptions::ENABLE_TABLES).collect()
+    let mut events: Vec<Event<'_>> = Vec::new();
+    for event in Parser::new_ext(text, MarkdownOptions::ENABLE_TABLES) {
+        match (events.last_mut(), event) {
+            (Some(Event::Text(previous)), Event::Text(next)) => {
+                *previous = format!("{previous}{next}").into();
+            }
+            (_, event) => events.push(event),
+        }
+    }
+
+    events
 }
 
 /// Host adapter; generation and check decisions remain in [`ApiDocs`].
