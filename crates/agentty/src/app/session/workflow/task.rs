@@ -2121,6 +2121,19 @@ fn validate_generated_commit_message(commit_message: &str) -> Result<(), Session
     Ok(())
 }
 
+/// Returns whether `message`, the full message of a node worktree commit,
+/// is one the host could have committed: in its cleaned form, alone or
+/// followed by a blank line and Agentty's trailer.
+pub(super) fn is_clean_node_commit_message(message: &str) -> bool {
+    let message = message.trim_end();
+    let cleaned_part = message
+        .strip_suffix(SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER)
+        .and_then(|rest| rest.strip_suffix("\n\n"))
+        .unwrap_or(message);
+
+    ag_session::clean_forge_commit_message(cleaned_part).as_deref() == Some(cleaned_part)
+}
+
 /// Appends the Agentty coauthor trailer when the project setting enables it.
 fn append_agentty_coauthor_trailer(
     commit_message: &str,

@@ -441,7 +441,19 @@ one `node_pull_request` record per generation, moved by compare-and-set.
 a dispatch pass settles nodes of a graph with a worktree of its own, and at startup,
 `AppServices::check_node_publishing` goes through these stages for the session in a
 background run and keeps what it found in memory: the remote's configuration first, then
-the decision.
+the decision, then each worktree under its Env gate for reading, in its own folder. A
+worktree's history is read with `GitClient::read_commit_range`, from its base commit to
+its branch's head by their IDs, as the objects a push would send: the host hashes each
+commit and requires it to match its ID, and requires every parent to be in the range or
+the base, so no commit-graph, `shallow` file, graft, or replacement can hide a commit. A
+commit whose headers are not those Git writes, or whose message is empty, holds a NUL
+byte, or is not UTF-8, is unclean; a range of more than `MAX_RANGE_COMMITS` commits, a
+commit larger than `MAX_COMMIT_BYTES`, or history reaching below the base another way
+waits with its own wording. A worktree found ready keeps the base and head it was read
+at, and a later run does not read that history again while both are the same. These
+checks hold against an agent that can create any commit and file in its worktree. An
+agent that can write Git's own files or configuration can already run code as the user,
+so there they are defence in depth, not a guarantee.
 
 ## Controlled Expansion
 

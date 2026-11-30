@@ -1,39 +1,102 @@
 //! What the host finds before publishing the node worktrees of a session,
 //! through the stages of [`ag_session::NodePublishCheck`]: the remote's
-//! configuration and forge, then the user's decision.
+//! configuration and forge, the user's decision, each worktree, and what
+//! its pull request starts from.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use ag_session::{
-    NodePublishCheck, NodePublishConsent, NodePublishConsented, NodePublishProblem,
-    NodePublishWait, NodeRemoteRefusal,
+    EnvId, NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
+    NodePublishProblem, NodePublishReadiness, NodePublishWait, NodePublishWorktree,
+    NodeRemoteRefusal, TaskWorktreeBase, TaskWorktreeId,
 };
 
 use super::session_folder;
-use crate::app::node_pull_request::{NodePublishStatus, SessionNodePublishStatus};
+use super::task::is_clean_node_commit_message;
+use crate::app::execution_graph::EnvironmentLease;
+use crate::app::node_pull_request::{
+    NodePublishFound, NodePublishStatus, SessionNodePublishStatus,
+};
 use crate::app::{AppServices, SessionError, SessionManager};
+use crate::infra::db::{TaskWorktreeRow, TaskWorktreeState};
 
 /// The remote node branches are pushed to.
 pub(super) const NODE_PUBLISH_REMOTE: &str = "origin";
 
 impl SessionManager {
     /// Finds whether the node worktrees of `session_id` may be published. A
-    /// read that fails is a wait that says so, never an earlier status.
+    /// read that fails is a wait that says so, never an earlier status; a
+    /// worktree `previous` found ready at the head it still has keeps its
+    /// history read.
     pub(crate) async fn find_node_publish_status(
         services: &AppServices,
         session_id: &str,
-    ) -> SessionNodePublishStatus {
-        match Self::session_publish_stage(services, session_id).await {
-            Ok(Ok(_consented)) => SessionNodePublishStatus::Worktrees(HashMap::new()),
-            Ok(Err(held)) => SessionNodePublishStatus::Session(held),
-            Err(error) => {
-                tracing::warn!(session_id, %error, "Reading a session to publish failed");
+        previous: &SessionNodePublishStatus,
+    ) -> NodePublishFound {
+        let mut found = NodePublishFound {
+            busy: Vec::new(),
+            status: SessionNodePublishStatus::default(),
+        };
+        let stage = match Self::session_publish_stage(services, session_id).await {
+            Ok(Ok(stage)) => Ok(stage),
+            Ok(Err(held)) => Err(held),
+            Err(error) => Err(read_failed(&error, session_id)),
+        };
+        let (consented, repo_url) = match stage {
+            Ok(stage) => stage,
+            Err(held) => {
+                found.status = SessionNodePublishStatus::Session(held);
 
-                SessionNodePublishStatus::Session(NodePublishStatus::Wait(
-                    NodePublishWait::ReadFailed,
-                ))
+                return found;
+            }
+        };
+        let rows = match services
+            .db()
+            .task_worktrees()
+            .list_task_worktrees(session_id)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                found.status =
+                    SessionNodePublishStatus::Session(read_failed(&error.into(), session_id));
+
+                return found;
+            }
+        };
+        let earlier = match previous {
+            SessionNodePublishStatus::Worktrees(earlier) => Some(earlier),
+            SessionNodePublishStatus::Session(_) => None,
+        };
+        let mut statuses = HashMap::new();
+        for row in rows.iter().filter(|row| row.owner.is_some()) {
+            let read_range = earlier
+                .and_then(|earlier| earlier.get(&row.id))
+                .and_then(|status| match status {
+                    NodePublishStatus::Ready { base, head } => Some((base.as_str(), head.as_str())),
+                    NodePublishStatus::Wait(_) | NodePublishStatus::Problem(_) => None,
+                });
+            let worktree = WorktreeRead {
+                consented,
+                read_range,
+                repo_url: &repo_url,
+                row,
+            };
+            let status = match Self::worktree_publish_status(services, &worktree).await {
+                Ok(status) => status,
+                Err(error) => Some(read_failed(&error, session_id)),
+            };
+            if let Some(NodePublishStatus::Wait(NodePublishWait::WorktreeBusy)) = status {
+                found.busy.push(EnvId::TaskWorktree(row.id.clone()));
+            }
+            if let Some(status) = status {
+                statuses.insert(row.id.clone(), status);
             }
         }
+        found.status = SessionNodePublishStatus::Worktrees(statuses);
+
+        found
     }
 
     /// Goes through the session's stages: the remote must be configured,
@@ -42,7 +105,7 @@ impl SessionManager {
     async fn session_publish_stage(
         services: &AppServices,
         session_id: &str,
-    ) -> Result<Result<NodePublishConsented, NodePublishStatus>, SessionError> {
+    ) -> Result<Result<(NodePublishConsented, String), NodePublishStatus>, SessionError> {
         let folder = session_folder(services.base_path(), session_id);
         let git_client = services.git_client();
         let refusal = git_client
@@ -54,9 +117,10 @@ impl SessionManager {
                 NodePublishProblem::RemoteNotConfigured,
             )));
         }
+        let repo_url = git_client.repo_url(folder).await?;
         let remote = services
             .review_request_client()
-            .detect_remote(git_client.repo_url(folder).await?)
+            .detect_remote(repo_url.clone())
             .ok();
         let on_forge =
             match NodePublishCheck::forge(remote.as_ref().map(|remote| remote.forge_kind)) {
@@ -76,8 +140,210 @@ impl SessionManager {
         let consent =
             NodePublishConsent::of(decision.as_ref(), NODE_PUBLISH_REMOTE, &repository_url);
 
-        Ok(on_remote.consent(consent).map_err(NodePublishStatus::Wait))
+        Ok(on_remote
+            .consent(consent)
+            .map(|consented| (consented, repo_url))
+            .map_err(NodePublishStatus::Wait))
     }
+
+    /// Returns the status of the node worktree `read.row`, `None` when its
+    /// graph is gone. Graph and progress are read at one revision, and the
+    /// worktree under its Env gate.
+    async fn worktree_publish_status(
+        services: &AppServices,
+        read: &WorktreeRead<'_>,
+    ) -> Result<Option<NodePublishStatus>, SessionError> {
+        let row = read.row;
+        let waiting_on = |worktree| {
+            Ok(read
+                .consented
+                .worktree(worktree)
+                .err()
+                .map(NodePublishStatus::Wait))
+        };
+        let (Some(owner), Some(base_commit), TaskWorktreeState::Ready) =
+            (&row.owner, &row.base_commit, row.state)
+        else {
+            return waiting_on(NodePublishWorktree::NotReady);
+        };
+        let graphs = services.db().graphs();
+        let Some(progress) = graphs.progress(&owner.graph_id).await? else {
+            return Ok(None);
+        };
+        let Some(graph) = graphs
+            .load_graph(&owner.graph_id, Some(progress.revision))
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !graph.worktree_settled(&progress, &row.id) {
+            return waiting_on(NodePublishWorktree::StillWorking);
+        }
+        let folder = Self::task_worktree_folder(services.base_path(), &row.id);
+        let env = EnvId::TaskWorktree(row.id.clone());
+        let Ok(gate) = services.graph_resources.environment(&env).try_read_owned() else {
+            return waiting_on(NodePublishWorktree::Busy);
+        };
+        let lease = EnvironmentLease::reader(gate, services.graph_wake.clone());
+        let facts = Self::node_worktree_facts(services, read, folder.clone(), base_commit).await?;
+        drop(lease);
+        let (worktree, head) = facts;
+        let (checked, head) = match (read.consented.worktree(worktree), head) {
+            (Ok(checked), Some(head)) => (checked, head),
+            (checked, _) => return Ok(checked.err().map(NodePublishStatus::Wait)),
+        };
+        let base = graph
+            .task_worktree_base(&row.id)
+            .map_err(|error| SessionError::Workflow(format!("{error:?}")))?;
+        let base = Self::node_base_facts(services, (&base, &row.id), folder, base_commit).await?;
+
+        Ok(Some(match checked.base(base) {
+            NodePublishReadiness::Ready => NodePublishStatus::Ready {
+                base: base_commit.clone(),
+                head,
+            },
+            NodePublishReadiness::Wait(wait) => NodePublishStatus::Wait(wait),
+        }))
+    }
+
+    /// Reads the worktree in `folder` under its Env gate, in the order of
+    /// [`NodePublishWorktree`], and returns what it found with the head it
+    /// read once publishable. The history is read by object IDs, from
+    /// `base_commit` to the branch's head, unless the last run found that
+    /// range ready.
+    async fn node_worktree_facts(
+        services: &AppServices,
+        read: &WorktreeRead<'_>,
+        folder: PathBuf,
+        base_commit: &str,
+    ) -> Result<(NodePublishWorktree, Option<String>), SessionError> {
+        let git_client = services.git_client();
+        let refusal = git_client
+            .remote_refusal(folder.clone(), NODE_PUBLISH_REMOTE.to_string())
+            .await?;
+        if refusal.is_some() || git_client.repo_url(folder.clone()).await? != read.repo_url {
+            return Ok((NodePublishWorktree::OtherRemote, None));
+        }
+        if !git_client.is_worktree_clean(folder.clone()).await? {
+            return Ok((NodePublishWorktree::Uncommitted, None));
+        }
+        let head = git_client
+            .ref_hash(
+                folder.clone(),
+                format!("refs/heads/{}", read.row.id.branch()),
+            )
+            .await?;
+        if git_client.head_hash(folder.clone()).await? != head {
+            return Ok((NodePublishWorktree::OtherBranch, None));
+        }
+        if git_client.is_shallow_repository(folder.clone()).await? {
+            return Ok((NodePublishWorktree::Shallow, None));
+        }
+        // A shallow file written after this check cannot shorten the read:
+        // it takes each commit's parents from objects it hashed itself. The
+        // check gives a shallow repository its own wording.
+        if read.read_range == Some((base_commit, head.as_str())) {
+            return Ok((NodePublishWorktree::Publishable, Some(head)));
+        }
+        let messages = match git_client
+            .read_commit_range(folder, base_commit.to_string(), head.clone())
+            .await?
+        {
+            ag_git::CommitRange::Commits(messages) => messages,
+            ag_git::CommitRange::TooManyCommits => {
+                return Ok((NodePublishWorktree::TooManyCommits, None));
+            }
+            ag_git::CommitRange::CommitTooLarge => {
+                return Ok((NodePublishWorktree::CommitTooLarge, None));
+            }
+            ag_git::CommitRange::ReachesBelowBase => {
+                return Ok((NodePublishWorktree::ReachesBelowBase, None));
+            }
+        };
+        if messages.is_empty() {
+            return Ok((NodePublishWorktree::NoCommits, None));
+        }
+        let clean = messages.iter().all(|message| match message {
+            ag_git::CommitMessage::Text(text) => is_clean_node_commit_message(text),
+            ag_git::CommitMessage::Opaque => false,
+        });
+        if !clean {
+            return Ok((NodePublishWorktree::UncleanCommitMessage, None));
+        }
+
+        Ok((NodePublishWorktree::Publishable, Some(head)))
+    }
+
+    /// Reads what the pull request of `worktree`, on `base`, starts from.
+    async fn node_base_facts(
+        services: &AppServices,
+        (base, worktree): (&TaskWorktreeBase, &TaskWorktreeId),
+        folder: PathBuf,
+        base_commit: &str,
+    ) -> Result<NodePublishBase, SessionError> {
+        match base {
+            TaskWorktreeBase::BaseBranch => Ok(NodePublishBase::Trunk),
+            TaskWorktreeBase::SessionBranch => {
+                let published = services
+                    .db()
+                    .sessions()
+                    .load_session_published_commit(worktree.session_id.as_str())
+                    .await?;
+                // Decided from the commit the host recorded pushing, walked
+                // through objects it hashed itself, never from Git's own
+                // ancestry answer, which local files can change.
+                let holds_base = match published.clone() {
+                    Some(published) => {
+                        services
+                            .git_client()
+                            .commit_reaches(folder, base_commit.to_string(), published)
+                            .await?
+                            == ag_git::CommitReach::Reaches
+                    }
+                    None => false,
+                };
+
+                Ok(NodePublishBase::SessionBranch {
+                    published: published.is_some(),
+                    holds_base,
+                })
+            }
+            TaskWorktreeBase::TaskWorktree(dependency) => {
+                let record = services
+                    .db()
+                    .node_pull_requests()
+                    .load_node_pull_request(dependency)
+                    .await?;
+
+                Ok(NodePublishBase::Dependency {
+                    on_pushed_commit: record
+                        .as_ref()
+                        .is_some_and(|record| record.pushed_commit.as_deref() == Some(base_commit)),
+                    state: record.map(|record| record.state),
+                })
+            }
+        }
+    }
+}
+
+/// One node worktree to read, with what the session's stages found.
+struct WorktreeRead<'run> {
+    /// The session's decision allows publishing.
+    consented: NodePublishConsented,
+    /// The base and head of the range the last run found ready, whose
+    /// history needs no new read while the worktree is at both.
+    read_range: Option<(&'run str, &'run str)>,
+    /// The address of `origin` in the session's folder.
+    repo_url: &'run str,
+    /// Its record.
+    row: &'run TaskWorktreeRow,
+}
+
+/// The wait for a read that failed with `error`, which is logged.
+fn read_failed(error: &SessionError, session_id: &str) -> NodePublishStatus {
+    tracing::warn!(session_id, %error, "Reading what publishing a node worktree needs failed");
+
+    NodePublishStatus::Wait(NodePublishWait::ReadFailed)
 }
 
 /// The publishing refusal `refusal` stands for.

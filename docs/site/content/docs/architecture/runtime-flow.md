@@ -453,7 +453,9 @@ prepends it, fenced as reference data, beside the response style.
 
 The node worktree publishing check runs once per session at a time; a request while it
 runs makes it go once more. A read it needs that fails is a wait saying so, never an
-earlier status. It keeps what it found in memory and pushes nothing.
+earlier status. A worktree whose Env gate a host step holds waits, and a separate task
+checks the session again once the step lets go. It keeps what it found in memory and
+pushes nothing.
 
 All model-backed tasks use `RunClient` or `SessionRunClient`. Commit hooks, which need
 no model, run through `SessionCommandClient` from `RuntimeConfig::session_commands`

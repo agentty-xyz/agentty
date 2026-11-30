@@ -240,8 +240,9 @@ impl NodePublishConsent {
 
 /// What the host found about one node worktree itself, checking in this
 /// order and stopping at the first that does not hold: its record is ready,
-/// [`ExecutionGraph::worktree_settled`] holds, it is clean with no Git
-/// operation in progress, it checks out its own branch, its branch holds
+/// [`ExecutionGraph::worktree_settled`] holds, no host step holds it, its
+/// folder pushes to the remote the session's decision covers, it is clean,
+/// it checks out its own branch, its history is whole, its branch holds
 /// commits since its base commit, and each of their messages is in its
 /// cleaned form.
 ///
@@ -258,7 +259,21 @@ pub enum NodePublishWorktree {
     NotReady,
     /// Its owner has not succeeded, or nodes still work there.
     StillWorking,
-    /// It holds uncommitted changes or a Git operation in progress.
+    /// A host step holds it.
+    Busy,
+    /// Its folder's remote is not the one the session's decision covers,
+    /// or Git would not push to it.
+    OtherRemote,
+    /// Its repository is shallow, so its history read can end early.
+    Shallow,
+    /// Its branch holds more commits than the host reads.
+    TooManyCommits,
+    /// A commit on its branch is larger than the host reads.
+    CommitTooLarge,
+    /// A commit on its branch names a parent that is neither on the branch
+    /// nor its base commit.
+    ReachesBelowBase,
+    /// It holds uncommitted changes.
     Uncommitted,
     /// It checks out another branch than its own.
     OtherBranch,
@@ -309,6 +324,19 @@ pub enum NodePublishWait {
     NeedsRestack,
     /// A read the decision needs failed; the next check reads again.
     ReadFailed,
+    /// A host step holds its worktree; the check reads it once that ends.
+    WorktreeBusy,
+    /// Its repository is shallow, so Agentty cannot read all it would
+    /// publish.
+    ShallowHistory,
+    /// Its branch holds more commits than Agentty checks before publishing.
+    TooManyCommits,
+    /// A commit on its branch is larger than Agentty checks before
+    /// publishing.
+    CommitTooLarge,
+    /// Its history reaches below the commit it started from another way,
+    /// such as through a merge.
+    ReachesBelowBase,
 }
 
 impl NodePublishWait {
@@ -341,6 +369,19 @@ impl NodePublishWait {
             Self::NeedsRestack => "needs to be rebased onto the work it builds on",
             Self::ReadFailed => {
                 "Agentty could not read what publishing needs and tries again later"
+            }
+            Self::WorktreeBusy => "waits for Agentty to finish another step in its worktree",
+            Self::ShallowHistory => {
+                "its repository is shallow, so Agentty cannot read all it would publish"
+            }
+            Self::TooManyCommits => {
+                "its branch holds more commits than Agentty checks before publishing"
+            }
+            Self::CommitTooLarge => {
+                "a commit on its branch is larger than Agentty checks before publishing"
+            }
+            Self::ReachesBelowBase => {
+                "its history reaches below the commit it started from another way"
             }
         }
     }
@@ -455,6 +496,12 @@ impl NodePublishConsented {
             }
             NodePublishWorktree::NotReady => NodePublishWait::WorktreeNotReady,
             NodePublishWorktree::StillWorking => NodePublishWait::NodesStillWork,
+            NodePublishWorktree::Busy => NodePublishWait::WorktreeBusy,
+            NodePublishWorktree::OtherRemote => NodePublishWait::NotConsented,
+            NodePublishWorktree::Shallow => NodePublishWait::ShallowHistory,
+            NodePublishWorktree::TooManyCommits => NodePublishWait::TooManyCommits,
+            NodePublishWorktree::CommitTooLarge => NodePublishWait::CommitTooLarge,
+            NodePublishWorktree::ReachesBelowBase => NodePublishWait::ReachesBelowBase,
             NodePublishWorktree::Uncommitted => NodePublishWait::Uncommitted,
             NodePublishWorktree::OtherBranch => NodePublishWait::OtherBranch,
             NodePublishWorktree::NoCommits => NodePublishWait::NothingToPublish,

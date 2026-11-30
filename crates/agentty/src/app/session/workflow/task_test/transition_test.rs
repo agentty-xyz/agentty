@@ -16,6 +16,7 @@ use super::super::{
     COMMIT_MESSAGE_MAX_PROVIDER_CALLS, CommitPromptEvidence,
     SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER, SessionCommitMode, SessionTaskService,
     append_agentty_coauthor_trailer, compact_commit_error_for_assist, cumulative_commit_message,
+    is_clean_node_commit_message,
 };
 use super::support::{commit_fallback_transcript, insert_review_session, one_shot_submission};
 use crate::app::AppEvent;
@@ -1445,4 +1446,32 @@ async fn a_node_commit_amends_its_one_commit_against_the_base_commit() {
     // Assert
     assert_eq!(outcome.commit_message, "Fix # 12");
     assert!(!outcome.is_follow_up);
+}
+
+#[test]
+fn a_node_commit_message_is_clean_only_in_the_form_the_host_commits() {
+    // Arrange: at the cleaner's bound, only the trailer's removal keeps the
+    // message whole.
+    let trailer = SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER;
+    let at_bound = format!("Add api\n\n{}", "x".repeat(4_000 - "Add api\n\n".len()));
+    let cases = [
+        ("Add api".to_string(), true),
+        (format!("Add api\n\n{trailer}"), true),
+        (format!("{at_bound}\n\n{trailer}"), true),
+        (format!("Add api\n\n{trailer}\n\nSee the notes"), true),
+        (format!("Fix #12\n\n{trailer}"), false),
+        (format!("Add api\n{trailer}"), false),
+        (format!("{at_bound}y"), false),
+        (String::new(), false),
+        // The trailer alone is harmless text in its own cleaned form.
+        (trailer.to_string(), true),
+    ];
+
+    for (message, clean) in cases {
+        // Act
+        let judged = is_clean_node_commit_message(&message);
+
+        // Assert
+        assert_eq!(judged, clean, "{:?}", &message[..message.len().min(40)]);
+    }
 }

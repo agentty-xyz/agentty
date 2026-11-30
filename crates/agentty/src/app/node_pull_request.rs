@@ -15,6 +15,14 @@ use crate::domain::session::SessionId;
 /// worktree of a session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum NodePublishStatus {
+    /// It may be published at `head`, the history from `base` to it having
+    /// been read.
+    Ready {
+        /// The commit the worktree started from, where the read began.
+        base: String,
+        /// The head commit whose history was read.
+        head: String,
+    },
     /// It waits for this.
     Wait(NodePublishWait),
     /// The host cannot publish it for this reason.
@@ -35,6 +43,14 @@ impl Default for SessionNodePublishStatus {
     fn default() -> Self {
         Self::Worktrees(HashMap::new())
     }
+}
+
+/// What one run found, and the Envs whose gate a host step held.
+pub(crate) struct NodePublishFound {
+    /// Envs of worktrees that wait for their gate, read again once it frees.
+    pub(crate) busy: Vec<EnvId>,
+    /// What the session's worktrees stand at now.
+    pub(crate) status: SessionNodePublishStatus,
 }
 
 /// One session's run and what the last run found.
@@ -124,7 +140,14 @@ impl AppServices {
                     session_id: &session_id,
                     statuses: Some(&services.node_publish_statuses),
                 };
-                let found = SessionManager::find_node_publish_status(&services, &session_id).await;
+                let NodePublishFound {
+                    busy,
+                    status: found,
+                } = SessionManager::find_node_publish_status(&services, &session_id, &previous)
+                    .await;
+                for env in busy {
+                    services.check_node_publishing_once_free(&session_id, env);
+                }
                 if found != previous {
                     SessionTaskService::emit_session_updated(
                         &services.event_sender(),
@@ -137,6 +160,23 @@ impl AppServices {
                     return;
                 }
             }
+        }));
+    }
+
+    /// Checks `session_id` again once a host step lets go of `env`, in a
+    /// tracked task of its own, so the run that found the gate taken ends.
+    fn check_node_publishing_once_free(&self, session_id: &str, env: EnvId) {
+        let services = self.clone();
+        let session_id = session_id.to_string();
+        self.track_cleanup_task(spawn::spawn_detached(async move {
+            drop(
+                services
+                    .graph_resources
+                    .environment(&env)
+                    .read_owned()
+                    .await,
+            );
+            services.check_node_publishing(&session_id);
         }));
     }
 
