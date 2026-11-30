@@ -13,10 +13,10 @@ use ag_session::{
     GraphProposalState, GraphProposalVersionOutcome, directive_proposal,
 };
 use ag_store::{
-    AutomaticTurnClaim, Database, NewOrchestrationEvent, NewOrchestratorDirective,
-    OrchestrationEventKind, OrchestratorDirectiveKey, OrchestratorDirectiveState,
-    OrchestratorTurnRecord, PoolAllotment, PoolGrant, ReportedOrchestratorDirective,
-    SessionOrchestration, SessionTurnMetadata,
+    AutomaticTurnClaim, AutomaticTurnRelease, Database, NewOrchestrationEvent,
+    NewOrchestratorDirective, OrchestrationEventKind, OrchestratorDirectiveKey,
+    OrchestratorDirectiveState, OrchestratorTurnRecord, PoolAllotment, PoolGrant,
+    ReportedOrchestratorDirective, SessionOrchestration, SessionTurnMetadata,
 };
 
 use super::graph_proposal::{approve_new_graph, seed};
@@ -1404,6 +1404,256 @@ async fn automatic_turns_that_change_nothing_never_reach_the_cap() -> Result<(),
             .await?
             .is_automatic_turn_stop_announced
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_released_automatic_turn_leaves_its_events_to_the_next_user_turn_only()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    settle_each(&database, &["x1"]).await?;
+    let orchestration = database.session_orchestration();
+    claim(&database, "auto-1").await?;
+
+    // Act
+    let released = orchestration
+        .release_automatic_turn("session", "auto-1", AutomaticTurnRelease::Abandoned)
+        .await?;
+    let again = orchestration
+        .release_automatic_turn("session", "auto-1", AutomaticTurnRelease::Abandoned)
+        .await?;
+    let retriggered = claim(&database, "auto-2").await?;
+    let (shown, total) = orchestration
+        .unclaimed_orchestration_events("session", 16)
+        .await?;
+    let mut user = pending("user", 0);
+    user.events = shown.iter().map(|event| event.id).collect();
+    persist(&database, user).await?;
+    let (left, _) = orchestration
+        .unclaimed_orchestration_events("session", 16)
+        .await?;
+    // A restart releases what it left queued.
+    settle_each(&database, &["x2"]).await?;
+    claim(&database, "auto-3").await?;
+    let restarted = orchestration.release_unfinished_automatic_turns().await?;
+    let nothing_left = orchestration.release_unfinished_automatic_turns().await?;
+
+    // Assert
+    assert!(released);
+    assert!(!again);
+    assert_eq!(retriggered, AutomaticTurnClaim::Nothing);
+    assert_eq!((shown.len(), total), (1, 1));
+    assert_eq!(left, []);
+    assert_eq!((restarted, nothing_left), (1, 0));
+    assert_eq!(counted(&database).await?.0, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_whose_directives_were_all_refused_stops_counting_and_one_that_applied_keeps_it()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: two finished automatic turns, each with a directive to apply.
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    let orchestration = database.session_orchestration();
+    for (batch, applied) in [("refused", false), ("applied", true)] {
+        settle_each(&database, &[batch]).await?;
+        claim(&database, batch).await?;
+        persist(&database, pending(batch, 1)).await?;
+        orchestration
+            .settle_orchestrator_directive(
+                &key(batch, 0),
+                OrchestratorDirectiveState::Pending,
+                if applied {
+                    OrchestratorDirectiveState::Applied
+                } else {
+                    OrchestratorDirectiveState::Refused
+                },
+                "settled",
+            )
+            .await?;
+    }
+
+    // Act
+    let refused = orchestration
+        .settle_automatic_turn("session", "refused")
+        .await?;
+    let applied = orchestration
+        .settle_automatic_turn("session", "applied")
+        .await?;
+    let again = orchestration
+        .settle_automatic_turn("session", "refused")
+        .await?;
+
+    // Assert
+    assert!(refused);
+    assert!(!applied);
+    assert!(!again);
+    assert_eq!(
+        counted(&database).await?,
+        (1, 2 * SessionOrchestration::AUTOMATIC_TURN_CALLS)
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_automatic_turn_stays_counted_and_an_abandoned_one_does_not()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&["x1"]).await?;
+    let orchestration = database.session_orchestration();
+    claim(&database, "failed").await?;
+
+    // Act
+    orchestration
+        .release_automatic_turn("session", "failed", AutomaticTurnRelease::Failed)
+        .await?;
+    let after_failure = counted(&database).await?.0;
+    settle_each(&database, &["x2"]).await?;
+    claim(&database, "stopped").await?;
+    orchestration
+        .release_automatic_turn("session", "stopped", AutomaticTurnRelease::Abandoned)
+        .await?;
+    let after_stop = counted(&database).await?.0;
+
+    // Assert: both hand their events to the user's next brief.
+    assert_eq!(after_failure, 1);
+    assert_eq!(after_stop, 1);
+    assert_eq!(shown_to_user(&database).await?.len(), 2);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_counted_before_a_reset_gives_nothing_back_to_the_new_row()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: the user writes while T1 runs, and T2 starts before T1's
+    // directive is applied.
+    let database = orchestrated_with(&["x1"]).await?;
+    let orchestration = database.session_orchestration();
+    let first = claim(&database, "t1").await?;
+    orchestration.reset_automatic_turns("session").await?;
+    persist(&database, showing("t1", 1, held(&first)?)).await?;
+    settle_each(&database, &["x2"]).await?;
+    claim(&database, "t2").await?;
+
+    // Act: T1's directive is refused when applied.
+    orchestration
+        .settle_orchestrator_directive(
+            &key("t1", 0),
+            OrchestratorDirectiveState::Pending,
+            OrchestratorDirectiveState::Refused,
+            "refused",
+        )
+        .await?;
+    let gave_back = orchestration.settle_automatic_turn("session", "t1").await?;
+
+    // Assert
+    assert!(!gave_back);
+    assert_eq!(counted(&database).await?.0, 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_released_after_a_reset_leaves_the_count_at_zero() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&["x1"]).await?;
+    let orchestration = database.session_orchestration();
+    claim(&database, "auto-1").await?;
+    orchestration.reset_automatic_turns("session").await?;
+
+    // Act
+    let released = orchestration
+        .release_automatic_turn("session", "auto-1", AutomaticTurnRelease::Abandoned)
+        .await?;
+
+    // Assert
+    assert!(released);
+    assert_eq!(counted(&database).await?.0, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claim_takes_only_fresh_events_beside_released_ones() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&["x1"]).await?;
+    let orchestration = database.session_orchestration();
+    let released = claim(&database, "auto-1").await?;
+    orchestration
+        .release_automatic_turn("session", "auto-1", AutomaticTurnRelease::Abandoned)
+        .await?;
+    settle_each(&database, &["x2"]).await?;
+
+    // Act
+    let fresh = claim(&database, "auto-2").await?;
+
+    // Assert
+    let released_ids = held(&released)?;
+    let fresh_ids = held(&fresh)?;
+    assert_eq!(fresh_ids.len(), 1);
+    assert!(!fresh_ids.contains(&released_ids[0]));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_confirmed_directive_keeps_its_automatic_turn_counted() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&["x1"]).await?;
+    let orchestration = database.session_orchestration();
+    claim(&database, "auto-1").await?;
+    persist(&database, showing("auto-1", 1, Vec::new())).await?;
+    for (from, to) in [
+        (
+            OrchestratorDirectiveState::Pending,
+            OrchestratorDirectiveState::AwaitingConfirmation,
+        ),
+        (
+            OrchestratorDirectiveState::AwaitingConfirmation,
+            OrchestratorDirectiveState::Confirmed,
+        ),
+    ] {
+        orchestration
+            .settle_orchestrator_directive(&key("auto-1", 0), from, to, "confirmed")
+            .await?;
+    }
+
+    // Act
+    let gave_back = orchestration
+        .settle_automatic_turn("session", "auto-1")
+        .await?;
+
+    // Assert
+    assert!(!gave_back);
+    assert_eq!(counted(&database).await?.0, 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_queued_automatic_turn_is_not_settled() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&["x1"]).await?;
+    claim(&database, "auto-1").await?;
+
+    // Act
+    let gave_back = database
+        .session_orchestration()
+        .settle_automatic_turn("session", "auto-1")
+        .await?;
+
+    // Assert
+    assert!(!gave_back);
+    assert_eq!(counted(&database).await?.0, 1);
 
     Ok(())
 }

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration_event\nSET claimed_batch_id = ?, claimed_at = ?\nWHERE id = ? AND session_id = ? AND (\n    claimed_batch_id IS NULL\n    OR claimed_batch_id IN (\n        SELECT batch_id\n        FROM session_orchestration_automatic_turn\n        WHERE session_id = ? AND state = 'released'\n    )\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "a7cf2dc61b5283e98403baf1a9d5432a90d1504882d639e7189c5578cd5df880"
+}
