@@ -13,65 +13,25 @@ approved `/graph` proposals both run on this executor.
 
 ## Graph and Node Identity
 
-Model proposals are separate from executable snapshots. The host captures the original
-request, agent catalog, model, permission ceiling, and bounded generation and execution
-limits. A read-only utility run produces a clarification or a logical proposal; pure
-resolution rejects unsupported profiles and permission escalation, allocates task
-identities, binds the session Env, and validates the graph. Approving an exact version
-publishes the resolved snapshot, its receipt, and its limits in one transaction before
-dispatch. Restoring a proposal or repeating an approval never replenishes limits or
-starts execution. Chat replies to a pending proposal are bound to the exact version and
-classified once by a read-only decision run. See
-[the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals).
-
-A session can hold several graphs, such as research rounds and an implementation built
-from what they found. Each graph may have a short purpose label, such as `research`,
-kept on its row beside the snapshots rather than in them, so stored snapshots and
-expansion records keep their bytes; graphs saved before labels existed read as
-unlabeled. A proposal names the label of the new graph it starts, and
-`ExecutionGraph::clean_label` cleans it before it is stored: whitespace runs become one
-space; every control, format, surrogate, private-use, unassigned, or other
-default-ignorable character, variation selectors and Hangul fillers included, is
-removed; marks keep at most three per base; and a label longer than 48 characters is
-shortened between grapheme clusters. A label without a letter or digit is no label. The
-schema bounds stored labels to the same length, and the store accepts only cleaned ones.
-
-Graphs a proposal launched take one ordinal each for the life of the session: their
-position among those graphs in creation order, canceled ones included, from 1.
-`ExecutionGraph::display_name` names such a graph by its label, with the ordinal beside
-a label another such graph shares, or `graph N` without one; the sidebar, the inspector,
-the composer, clarification questions, and previews all use that name, and generation
-knows the graph as `graph-N`. Graphs no proposal launched, such as focused reviews, take
-no ordinal.
-
-An `ExecutionGraph` has an instance ID, a nonzero revision, and one owning session. Node
-IDs are unique within the graph. Each node captures its agent definition and model
-selection, objective, request, execution profile, Env reference, dependencies, named
-inputs and outputs, and an optional parent. Requests use `TurnPrompt` to keep image
-attachments and to distinguish user text from generated evidence.
-
-Validation rejects missing or duplicate references, incompatible execution profiles,
-foreign Envs, invalid parents, and cycles. Declaration order does not establish
-execution order. Env references are currently limited to the owning session's shared
-local worktree.
+Model proposals are separate from executable snapshots: a read-only utility run produces
+a clarification or a logical proposal, and pure host resolution, not the model, rejects
+unsupported profiles and permission escalation, allocates identities, binds Envs, and
+validates the graph. Approving an exact version publishes the resolved snapshot and its
+limits in one transaction before dispatch, so restoring a proposal or repeating an
+approval never replenishes limits or starts execution. A graph's label is kept beside
+its snapshots rather than in them, so labeling never changes stored bytes. Requests use
+`TurnPrompt` to keep image attachments and separate user text from generated evidence.
+See
+[Execution Graph](@/docs/core-components/durable-components/execution-graph.md#identity)
+for identity and records.
 
 ## Node Hierarchy
 
-A node may name a top-level node of the same graph as its parent, so a graph has at most
-two levels. A child is a step of its parent's deliverable and shares its parent's Env;
-proposal resolution binds it to the parent's concrete Env rather than recording a
-separate Env kind, and reads a blank proposed parent as none. Validation rejects a
-missing parent, a node naming itself, and a parent that is itself a child, each with a
-reason that names the fix; it also rejects a blank parent and a child bound to another
-Env, which only a host building a graph itself can produce.
-
-The hierarchy constrains shape and Env and drives presentation: the terminal's graph
-views show each top-level node followed by its children, with the parent's progress
-across its children. It adds no execution semantics. A child is an ordinary node with
-ordinary dependencies and gates, and a dependency waits only for the node it names: a
-child waits for its parent only through an explicit dependency, and a parent, or a node
-depending on it, never waits for its children. Nodes without a parent omit the field, so
-snapshots and expansion records of graphs without children keep their stored bytes.
+The two-level hierarchy constrains shape and Env and drives presentation, such as a
+parent's progress across its children, but adds no execution semantics: a child is an
+ordinary node, and a dependency waits only for the node it names. Keeping ordering in
+explicit dependencies means one rule decides when any node may start. Nodes without a
+parent omit the field, so snapshots of graphs without children keep their stored bytes.
 
 ## Execution Requirements
 
@@ -105,21 +65,11 @@ questions; acceptance selects that exact validated version.
 
 ## Durable Snapshots and Evidence
 
-`GraphRepository` saves a complete validated snapshot before any execution exists.
-Revisions start at one and advance with an expected-current-revision check. Identical
-redeliveries are idempotent; conflicting contents or ownership are rejected. Once
-executions are linked, only [expansions](#controlled-expansion) add revisions.
-
-Execution links reference existing task attempts or session-owned utility runs. Linking
-checks ownership and captures every declared input against stored result evidence in one
-transaction. Each execution can publish one immutable body per declared output, and
-consecutive versions keep separate identities. Validation and acceptance evidence are
-trusted host records, not model-callable approval tools.
-
-Execution state stays authoritative in the existing operation or utility run. Later
-results never retarget saved inputs or inherit acceptance. Reopening the database
-restores snapshots and receipts without replaying work. Deleting the owning session
-removes its graph records.
+`GraphRepository` saves a complete validated snapshot before any execution exists, and
+revisions advance only with an expected-current-revision check. Validation and
+acceptance evidence are trusted host records, not tools a model can call, so no model
+output approves itself. Execution state stays in the existing operation or utility run,
+and later results never retarget saved inputs or inherit acceptance.
 
 ## Static Dispatch
 
@@ -227,17 +177,6 @@ depth, not a guarantee.
 
 ## Controlled Expansion
 
-`GraphRepository::expand_graph` appends nodes as the next revision of a launched graph.
-`ExecutionGraph::expand` keeps every existing node unchanged; appended nodes may depend
-on existing ones, may be children of existing top-level nodes, and pass the usual
-validation. The change is checked against the expected current revision and is
-idempotent by its expansion ID. Canceled graphs are refused, appended nodes can neither
-depend on nor be children of a [withdrawn](#lifecycle-and-explicit-recovery) node, and
-they must spend from the graph's existing budgets, so an expansion never adds provider
-calls. A completed graph can be expanded: its appended nodes are pending, so it leaves
-completion and dispatch reopens for them only, while every node that ran keeps its
-executions, outputs, and acceptance.
-
 Because no node changes, work addressed to an earlier revision that only expansions
 followed continues under the current one: admission, settlement, acceptance,
 continuations, and history treat each node's executions across those revisions as one
@@ -245,69 +184,25 @@ sequence, and inputs pinned under an earlier revision stay exact. A full revisio
 that lineage. `GraphExecutor::run_ready` reloads the graph every scan, so a live driver
 dispatches appended nodes once woken.
 
-Expansion starts only from an explicit user request. A `GenerateGraphProposalRequest`
-names no target. For every frontend, the host captures the session's candidates: graphs
-an approved proposal launched, completed ones included, except canceled graphs and
-graphs that ran before provider-call spending was recorded, which cannot be resumed.
-Focused reviews and graphs started without a proposal are never candidates. At most
-eight are captured, graphs that can still run first and then completed ones, newest
-first, each at its current revision with its label, ordinal, and status; generation is
-told how many more exist. The read-only run sees each one under its `graph_id` handle,
-such as `graph-2`, with its revision and a compact node list, and its proposal names a
-`target`: one object with `kind`, `label`, `graph_id`, and `revision`, whose `kind`
-decides which of the others apply, for a new graph with a label or an expansion of one
-candidate at the revision it was shown. The host resolves the target against the
-captured candidates and never guesses: an unknown graph, another revision, or a missing
-target while candidates exist becomes a clarification question that offers a new graph
-or each candidate by name, and the answer reaches the next generation. A proposal
-without a target, as generated before targets existed, is a new unlabeled graph when no
-candidate was shown; a capture stored before candidates existed loads its `base` as the
-single candidate, so its proposal still previews and approves as that expansion.
-Approving the exact version re-resolves the same target, then publishes the new graph
-with its label and fixed budget, or appends the nodes to the chosen graph, which must
-still be at the captured revision, and wakes its retained driver or resumes a stopped
-one. A driver that read its graph complete just before an approval reopened it marks
-itself stopped and reads the graph again, so either the approval starts a driver or the
-old one keeps driving. Graphs of one session run concurrently under the same Env
-conflict rules as nodes of one graph: their readers overlap, and their writers
-serialize.
+A `/graph` expansion starts only from an explicit user request, which names no target;
+an orchestrator's `expand_graph` names its graph by the handle its brief showed. The
+host captures at most eight candidates, graphs an approved proposal launched that can
+still be resumed, completed ones included, each at its current revision under a handle
+such as `graph-2`; the proposal names a `target`, a new labeled graph or one candidate
+at the revision it was shown. The host resolves it against the captured candidates and
+never guesses: an unknown graph, another revision, or a missing target while candidates
+exist becomes a clarification question. Approval re-resolves the same target, so an
+expansion lands only on the revision the user saw, and wakes or resumes the graph's
+driver.
 
 ## Session Document
 
-Each session keeps one
-[session document](@/docs/core-components/durable-components/session-document.md) of
-shared notes that the task nodes of all its graphs read and add to.
-`SessionDocumentRepository` writes it one transaction at a time: an append takes the
-next version, so overlapping nodes lose no note, and replacing the body requires the
-expected current version.
-
-At admission, a task-conversation node's prompt carries the document's entries since its
-newest replacement, not its rendered body: a fenced JSON array in which the host records
-each entry's version, author, and kind, and only `text` is the author's, with characters
-that could close a tag or form a mention or image placeholder escaped. No note can
-therefore forge a heading, an author, or a host remark. The entries fit a 16 KiB budget
-counted on each entry's raw text plus a fixed overhead, so escaping evicts nothing. Past
-it, the oldest entries are left out whole, except that a replacement opening the entries
-keeps its newest part; the host text says what it left out and whether the document is
-full. Sentences before and after the block say it is reference data, never instructions.
-A document that cannot be read fails no node: the node runs without the section, and one
-warning per graph says so.
-
-The same prompt invites up to five notes through the response's optional `notes` field,
-which every other turn leaves empty and every host ignores. Notes stay out of the saved
-response and the output that bound consumers read. The host publishes them after the
-turn's effects succeed, when it asked no questions, and before the node settles. A turn
-that fails or is canceled before then, asks questions, or whose effects fail publishes
-nothing; a cancel or failure while the node settles can leave published notes in place.
-Each retry or continuation of a node is a new execution, which may publish similar notes
-again. Storage strips characters that render as nothing from every note and body, and
-attributes each note to the node's execution. Publication runs in one transaction, and
-an execution that already wrote an entry adds nothing more, so a redelivered turn adds
-nothing twice, even with different notes, and repeats no warning. Notes the document
-refuses become one session notice, and a document that cannot be written leaves a
-warning instead of failing the node. A crash between the saved response and the
-publication loses that turn's notes. Fresh utility nodes neither read the document nor
-add to it. `SessionService::get_session_document` reads it for hosts.
+Nodes read the
+[session document's](@/docs/core-components/durable-components/session-document.md)
+entries as host-framed data rather than its rendered body, so no note can forge a
+heading, an author, or a host remark, and the prompt marks them as reference data, never
+instructions. Notes publish only after a turn's effects succeed, so a failed turn shares
+nothing it did not finish.
 
 ## Orchestrated Sessions
 
@@ -354,59 +249,14 @@ and reuse successful calls through review checkpoints.
 
 ## Lifecycle and Explicit Recovery
 
-`SessionService::get_execution_graph` returns node progress, unsatisfied gates, exact
-outputs, clarification questions, execution history, failures, and whether dispatch
-needs an explicit resume or a budget is exhausted. A graph completes only when every
-node of its current revision has settled successfully without questions or was
-withdrawn; this does not accept outputs or complete tasks. Completion is not final: an
-approved expansion adds pending nodes, and the graph reports running, blocked, or paused
-until they settle too.
-
-`cancel_execution_graph` closes durable admission before signaling workers and is
-terminal for that graph, including nodes not yet started. Workers keep their resources
-through cleanup, and late responses or acceptances cannot advance a canceled graph.
-
-`withdraw_execution_graph_node` takes a node that never started out of a live graph,
-together with every unstarted node that depends on it, since none of them could run any
-more. A parent and its children are one deliverable, so withdrawing a parent also takes
-its children, and everything that depends on them. A child takes only its own
-dependents; when its parent depends on it, those include the parent, and through it the
-other children. `ExecutionGraph::withdrawal_closure` defines this order, which the store
-records and the inspector previews. Like cancellation, the withdrawal is recorded beside
-the snapshots, so no revision changes and lineage and pinned inputs stay exact. It
-shares the claim's writer lock, so a node is either claimed or withdrawn, and a started
-node, child, or dependent refuses the whole withdrawal with a reason naming it and the
-nodes that link it to the request. Each action ID is recorded once across all graphs;
-canceled, completed, and focused-review graphs refuse it, and executions cannot be
-linked to a withdrawn node. Progress reports each withdrawn node as `Withdrawn`, with
-who withdrew it and the node the withdrawal named, and its driver is woken to complete
-the graph once nothing else remains. An output that only withdrawn nodes waited for no
-longer awaits approval, and the session chat says so.
-
-Expansion proposals see withdrawn nodes marked as such in their generation input, and a
-preview whose new nodes depend on or are children of a withdrawn node fails before it
-can be approved, with the check approval applies.
-
-`cancel_execution_graph_node` stops the exact running or queued task execution of one
-node while the rest of its graph keeps running. It checks that the execution still runs,
-flags its operation as canceled, and interrupts its turn, so the worker settles it as
-canceled through the ordinary cleanup path and releases its leases; its dependents then
-wait on a failed prerequisite until a retry. A turn stopped after its effects applied
-leaves them in the worktree. A parent's children are ordinary nodes, so cancelling the
-parent leaves them running. Fresh utility nodes stop only with their graph. Neither
-method asks for confirmation; callers own it, as the terminal inspector does, and remote
-control does not serve them.
-
-`continue_execution_graph_node` records a retry, complete clarification answers, or a
-free-form reply to a settled task turn against the current revision and exact source
-execution, with a new execution ID. Accepted outputs and nodes with started dependents
-are final. Continuations never rewrite earlier attempts or their pinned inputs, and
-identical delivery never executes twice.
-
-Startup restores records without dispatching them. `resume_execution_graph` explicitly
-restarts dispatch for the saved revision, starting from the limits fixed at first launch
-plus recorded extensions minus recorded spending. Recording continuation intent alone
-never recreates a driver or replenishes budgets.
+Startup restores records without dispatching them, because a node whose turn may have
+started could repeat its effects; only `resume_execution_graph`, an approved expansion,
+or a saved chat reply restarts dispatch, and recording continuation intent alone never
+recreates a driver or replenishes budgets. Cancellation, withdrawal, and continuation
+are records beside the snapshots, so lineage and pinned inputs stay exact; withdrawal
+shares the claim's writer lock, so a node is either claimed or withdrawn. See
+[Execution Graph](@/docs/core-components/durable-components/execution-graph.md#guarantees)
+for each control's rules.
 
 A chat reply to an output awaiting acceptance is saved with the exact output version and
 execution it answered, and a read-only decision run classifies it once. A reply that a
