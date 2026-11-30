@@ -66,7 +66,11 @@ async fn test_process_queued_message_auto_pushes_after_last_published_branch_fol
     let (mut context, db, queue_handle, base_dir) =
         queue_test_context(mock_channel, queued, Status::InProgress).await;
     db.sessions()
-        .update_session_published_upstream_ref("sess1", Some("origin/wt/session-id".to_string()))
+        .record_session_published_push(
+            "sess1",
+            "origin/wt/session-id",
+            "1111111111111111111111111111111111111111",
+        )
         .await
         .expect("failed to persist published upstream ref");
 

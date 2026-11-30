@@ -380,9 +380,10 @@ pub(super) async fn insert_published_rebase_session_with_review_request(db: &App
         .await
         .expect("failed to insert session");
     db.sessions()
-        .update_session_published_upstream_ref(
+        .record_session_published_push(
             "sess-rebase",
-            Some("origin/wt/sess-rebase".to_string()),
+            "origin/wt/sess-rebase",
+            "1111111111111111111111111111111111111111",
         )
         .await
         .expect("failed to set published upstream ref");

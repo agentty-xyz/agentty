@@ -316,7 +316,11 @@ async fn test_handle_auto_commit_adds_follow_up_commit_to_published_branch() {
         .expect("failed to set session title");
     database
         .sessions()
-        .update_session_published_upstream_ref("session-id", Some("origin/wt/session".to_string()))
+        .record_session_published_push(
+            "session-id",
+            "origin/wt/session",
+            "1111111111111111111111111111111111111111",
+        )
         .await
         .expect("failed to publish session branch");
     let (app_event_tx, _app_event_rx) = mpsc::unbounded_channel();

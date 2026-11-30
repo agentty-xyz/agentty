@@ -155,59 +155,6 @@ async fn test_session_instruction_conversation_id_round_trip_and_clear() {
 }
 
 #[tokio::test]
-async fn test_session_published_upstream_ref_round_trip_and_clear() {
-    // Arrange
-    let database = Database::in_memory()
-        .await
-        .expect("failed to open in-memory db");
-    let project_id = database
-        .projects()
-        .upsert_project("/tmp/project", None)
-        .await
-        .expect("failed to upsert project");
-    database
-        .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
-        .await
-        .expect("failed to insert session");
-
-    // Act
-    database
-        .sessions()
-        .update_session_published_upstream_ref("session-a", Some("origin/wt/session-a".to_string()))
-        .await
-        .expect("failed to persist session published upstream ref");
-    let persisted_row = database
-        .sessions()
-        .load_sessions()
-        .await
-        .expect("failed to load sessions")
-        .into_iter()
-        .find(|row| row.id == "session-a")
-        .expect("missing persisted session row");
-    database
-        .sessions()
-        .update_session_published_upstream_ref("session-a", None)
-        .await
-        .expect("failed to clear session published upstream ref");
-    let cleared_row = database
-        .sessions()
-        .load_sessions()
-        .await
-        .expect("failed to load sessions after clearing")
-        .into_iter()
-        .find(|row| row.id == "session-a")
-        .expect("missing cleared session row");
-
-    // Assert
-    assert_eq!(
-        persisted_row.published_upstream_ref.as_deref(),
-        Some("origin/wt/session-a")
-    );
-    assert_eq!(cleared_row.published_upstream_ref, None);
-}
-
-#[tokio::test]
 async fn test_load_session_published_upstream_ref_returns_stored_value() {
     // Arrange
     let database = Database::in_memory()
@@ -225,9 +172,10 @@ async fn test_load_session_published_upstream_ref_returns_stored_value() {
         .expect("failed to insert session");
     database
         .sessions()
-        .update_session_published_upstream_ref(
+        .record_session_published_push(
             "session-load",
-            Some("origin/wt/session-load".to_string()),
+            "origin/wt/session-load",
+            "1111111111111111111111111111111111111111",
         )
         .await
         .expect("failed to set published upstream ref");

@@ -1633,7 +1633,11 @@ async fn linked_review_request_db() -> AppRepositories {
     let db = AppRepositories::in_memory().await.expect("db should open");
     insert_session(&db).await;
     db.sessions()
-        .update_session_published_upstream_ref("session-id", Some("origin/wt/session-id".into()))
+        .record_session_published_push(
+            "session-id",
+            "origin/wt/session-id",
+            "1111111111111111111111111111111111111111",
+        )
         .await
         .expect("published branch");
     link_open_review_request(&db, "#42").await;

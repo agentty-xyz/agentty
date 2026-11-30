@@ -191,9 +191,10 @@ async fn seed_fork_snapshot_source_linkage(database: &AppRepositories) {
         .expect("failed to update questions");
     database
         .sessions()
-        .update_session_published_upstream_ref(
+        .record_session_published_push(
             "source-session",
-            Some("origin/wt/source-session".to_string()),
+            "origin/wt/source-session",
+            "1111111111111111111111111111111111111111",
         )
         .await
         .expect("failed to update published upstream ref");

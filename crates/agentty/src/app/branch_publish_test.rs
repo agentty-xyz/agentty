@@ -40,7 +40,11 @@ async fn manual_review_request_refresh_reconciles_both_forges_and_propagates_fai
     ] {
         let db = review_session_database().await;
         db.sessions()
-            .update_session_published_upstream_ref("session-id", Some("origin/review/topic".into()))
+            .record_session_published_push(
+                "session-id",
+                "origin/review/topic",
+                "1111111111111111111111111111111111111111",
+            )
             .await
             .expect("published branch");
         let summary = forge::ReviewRequestSummary {
@@ -239,7 +243,11 @@ async fn review_request_creation_propagates_generation_and_commit_failures() {
     for failure in ["head", "missing", "empty", "generation", "diff", "fetch"] {
         let db = review_session_database().await;
         db.sessions()
-            .update_session_published_upstream_ref("session-id", Some("origin/review/topic".into()))
+            .record_session_published_push(
+                "session-id",
+                "origin/review/topic",
+                "1111111111111111111111111111111111111111",
+            )
             .await
             .expect("published branch");
         let session = BranchPublishTaskSession {
@@ -541,7 +549,11 @@ async fn review_request_forge_and_persistence_failures_abort_publication() {
         let (database, pool) = review_session_database_with_pool().await;
         database
             .sessions()
-            .update_session_published_upstream_ref("session-id", Some("origin/review/topic".into()))
+            .record_session_published_push(
+                "session-id",
+                "origin/review/topic",
+                "1111111111111111111111111111111111111111",
+            )
             .await
             .expect("published branch");
         if failure == "persist" {
@@ -1360,7 +1372,7 @@ async fn push_blocks_when_custom_remote_branch_already_exists() {
 }
 
 #[tokio::test]
-async fn push_to_a_branch_without_a_recorded_commit_never_forces() {
+async fn push_to_a_branch_without_a_recorded_commit_expects_nothing_recorded() {
     // Arrange
     let database = AppRepositories::in_memory().await.expect("db should open");
     let project_id = database
@@ -1421,7 +1433,7 @@ async fn push_to_a_branch_without_a_recorded_commit_never_forces() {
 }
 
 #[tokio::test]
-async fn first_push_of_the_default_session_branch_never_forces() {
+async fn first_push_of_the_default_session_branch_expects_nothing_recorded() {
     // Arrange
     let database = AppRepositories::in_memory().await.expect("db should open");
     let project_id = database
@@ -2150,7 +2162,7 @@ async fn a_moved_branch_is_only_fast_forwarded_or_recreated_never_overwritten() 
 }
 
 #[tokio::test]
-async fn a_branch_with_no_record_of_this_session_is_never_forced() {
+async fn a_branch_with_no_record_of_this_session_is_not_overwritten() {
     // Arrange: a branch published before commits were recorded, and a
     // remote branch name other than the published one.
     let cases = [
@@ -2164,15 +2176,15 @@ async fn a_branch_with_no_record_of_this_session_is_never_forced() {
         (
             Some("feature/other"),
             SessionBranchPush::Moved { remote_head: None },
-            "has commits this session did not push: it holds nothing",
+            "has commits this session did not push: it holds no commit Agentty can see",
         ),
     ];
 
     for (remote_branch_name, answer, refusal) in cases {
-        let database = review_session_database().await;
-        database
-            .sessions()
-            .update_session_published_upstream_ref("session-id", Some(published_branch()))
+        let (database, pool) = review_session_database_with_pool().await;
+        sqlx::query("UPDATE session SET published_upstream_ref = ? WHERE id = 'session-id'")
+            .bind(published_branch())
+            .execute(&pool)
             .await
             .expect("published branch");
         let mock_git_client = session_push_client(vec![(SessionPushExpectation::Unknown, answer)]);

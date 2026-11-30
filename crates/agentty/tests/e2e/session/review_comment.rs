@@ -678,9 +678,10 @@ async fn seed_review_publication_spies(env: &BuilderEnv) -> E2eResult {
     common::open_database(env)
         .await?
         .sessions()
-        .update_session_published_upstream_ref(
+        .record_session_published_push(
             "review-shortcut-0001",
-            Some("origin/wt/review-s".to_string()),
+            "origin/wt/review-s",
+            "1111111111111111111111111111111111111111",
         )
         .await?;
     let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())

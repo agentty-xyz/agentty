@@ -1330,9 +1330,10 @@ pub(crate) async fn push_session_branch(
     .await
 }
 /// Whether the reflog of the branch checked out at `repo_path` shows that
-/// it once had `commit` as its tip, so a remote branch holding it holds
-/// only this checkout's work. A detached `HEAD`, or a reflog that is
-/// missing or expired, shows nothing.
+/// it once had `commit` as its tip and has moved away from it, the test
+/// Git's `--force-if-includes` applies: a push over a remote branch holding
+/// it replaces only a commit this branch already had, whoever made it. A
+/// detached `HEAD`, or a reflog that is missing or expired, shows nothing.
 ///
 /// # Errors
 /// Returns an error when Git cannot be started.
@@ -1403,6 +1404,10 @@ async fn push_session_branch_with_runner(
     expectation: SessionPushExpectation,
     command_runner: &dyn AsyncGitCommandRunner,
 ) -> Result<SessionBranchPush, GitError> {
+    crate::publish::check_name("remote branch", &remote_branch_name)?;
+    if let SessionPushExpectation::Commit(expected) = &expectation {
+        crate::publish::check_object_id(expected)?;
+    }
     let remote_name = current_branch_remote_name(&repo_path, command_runner)
         .await?
         .unwrap_or_else(|| "origin".to_string());
@@ -1424,12 +1429,13 @@ async fn push_session_branch_with_runner(
         "Failed to resolve `HEAD` hash",
     )?;
     // The remote is the branch's own, so its configuration is the user's
-    // choice: read it as the push would, without the host publish checks.
+    // choice: read the branch where the push goes, without the host
+    // publish checks.
     let remote_head = || {
-        crate::publish::listed_branch_head(
-            repo_path.clone(),
-            remote_name.clone(),
-            remote_branch_name.clone(),
+        push_side_head(
+            &repo_path,
+            &remote_name,
+            &remote_branch_name,
             command_runner,
         )
     };
@@ -1437,10 +1443,11 @@ async fn push_session_branch_with_runner(
         SessionPushExpectation::Absent => Some(String::new()),
         SessionPushExpectation::Commit(expected) => Some(expected.clone()),
         SessionPushExpectation::Unknown => match remote_head().await? {
-            None => Some(String::new()),
-            Some(head) => once_held(&repo_path, &head, command_runner)
+            PushSideHead::Read(None) => Some(String::new()),
+            PushSideHead::Read(Some(head)) => once_held(&repo_path, &head, command_runner)
                 .await?
                 .then_some(head),
+            PushSideHead::SeveralUrls => None,
         },
     };
     let mut arguments = vec!["push".to_string(), "--porcelain".to_string()];
@@ -1470,13 +1477,13 @@ async fn push_session_branch_with_runner(
         Some(('=', "[up to date]")) => Ok(pushed(false)),
         Some((' ' | '+' | '*', _)) if output.success() => Ok(pushed(true)),
         Some(('!', "[rejected] (stale info)")) if lease.is_some() => Ok(SessionBranchPush::Moved {
-            remote_head: remote_head().await?,
+            remote_head: remote_head().await?.head(),
         }),
         Some(('!', "[rejected] (non-fast-forward)" | "[rejected] (fetch first)"))
             if lease.is_none() =>
         {
             Ok(SessionBranchPush::Diverged {
-                remote_head: remote_head().await?,
+                remote_head: remote_head().await?.head(),
             })
         }
         _ => Err(GitError::CommandFailed {
@@ -1487,6 +1494,104 @@ async fn push_session_branch_with_runner(
             ),
         }),
     }
+}
+
+/// What a remote branch holds where a push to its remote goes.
+#[derive(Debug, Eq, PartialEq)]
+enum PushSideHead {
+    /// The remote's one push URL answered: the branch's commit, or `None`
+    /// when it is absent there.
+    Read(Option<String>),
+    /// The remote has several push URLs, so no one answer says what a push
+    /// overwrites.
+    SeveralUrls,
+}
+
+impl PushSideHead {
+    /// The commit read, `None` when the branch is absent or was not read.
+    fn head(self) -> Option<String> {
+        match self {
+            Self::Read(head) => head,
+            Self::SeveralUrls => None,
+        }
+    }
+}
+
+/// Reads `refs/heads/<remote_branch_name>` from the push URL of
+/// `remote_name`, which `pushurl` or `pushInsteadOf` may make differ from the
+/// URL it fetches from. The URL may hold a credential, so it goes only to
+/// Git's arguments: every error names the remote, and Git's message has the
+/// URL replaced by the remote's name.
+///
+/// # Errors
+/// Returns an error when Git cannot name the push URL or read the branch
+/// there, or names no full object ID.
+async fn push_side_head(
+    repo_path: &std::path::Path,
+    remote_name: &str,
+    remote_branch_name: &str,
+    command_runner: &dyn AsyncGitCommandRunner,
+) -> Result<PushSideHead, GitError> {
+    let failed = |action: &str, detail: String| GitError::CommandFailed {
+        command: format!("git ls-remote {remote_name}"),
+        stderr: format!("Git could not {action} of remote `{remote_name}`: {detail}"),
+    };
+    let urls = command_runner
+        .run(AsyncGitCommand::new(
+            repo_path.to_path_buf(),
+            vec![
+                "remote".to_string(),
+                "get-url".to_string(),
+                "--push".to_string(),
+                "--all".to_string(),
+                remote_name.to_string(),
+            ],
+        ))
+        .await?;
+    if !urls.success() {
+        return Err(failed(
+            "name the push URL",
+            command_output_detail(&urls.stdout, &urls.stderr),
+        ));
+    }
+    let urls = String::from_utf8_lossy(&urls.stdout).into_owned();
+    let [url] = urls
+        .lines()
+        .filter(|url| !url.is_empty())
+        .collect::<Vec<_>>()[..]
+    else {
+        return Ok(PushSideHead::SeveralUrls);
+    };
+    let destination = format!("refs/heads/{remote_branch_name}");
+    let listed = command_runner
+        .run(AsyncGitCommand::new(
+            repo_path.to_path_buf(),
+            vec![
+                "ls-remote".to_string(),
+                "--heads".to_string(),
+                url.to_string(),
+                destination.clone(),
+            ],
+        ))
+        .await?;
+    if !listed.success() {
+        return Err(failed(
+            "read the branch at the push URL",
+            command_output_detail(&listed.stdout, &listed.stderr).replace(url, remote_name),
+        ));
+    }
+    let head = String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .find_map(|line| {
+            line.split_once('\t')
+                .filter(|(_, reference)| *reference == destination)
+                .map(|(commit, _)| commit.to_string())
+        });
+    if let Some(head) = &head {
+        crate::publish::check_object_id(head)?;
+    }
+
+    Ok(PushSideHead::Read(head))
 }
 
 /// Checks a remote branch through an injected asynchronous command boundary.

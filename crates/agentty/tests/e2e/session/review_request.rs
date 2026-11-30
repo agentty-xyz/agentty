@@ -218,9 +218,10 @@ async fn seed_session_with_published_branch_push_notice(
         let database = common::open_database(env).await?;
         database
             .sessions()
-            .update_session_published_upstream_ref(
+            .record_session_published_push(
                 session_id,
-                Some("origin/wt/published-push".to_string()),
+                "origin/wt/published-push",
+                "1111111111111111111111111111111111111111",
             )
             .await?;
         database
@@ -1241,9 +1242,10 @@ async fn seed_pushed_branch_review_request_publish(
     let database = common::open_database(env).await?;
     database
         .sessions()
-        .update_session_published_upstream_ref(
+        .record_session_published_push(
             "review-shortcut-0001",
-            Some("origin/wt/review-s".to_string()),
+            "origin/wt/review-s",
+            "1111111111111111111111111111111111111111",
         )
         .await?;
 

@@ -588,14 +588,6 @@ pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
         speed_mode: SpeedMode,
     ) -> Result<(), DbError>;
 
-    /// Updates the persisted upstream reference for a published session
-    /// branch and forgets the commit recorded for the previous one.
-    async fn update_session_published_upstream_ref(
-        &self,
-        id: &str,
-        published_upstream_ref: Option<String>,
-    ) -> Result<(), DbError>;
-
     /// Records a successful push: the remote branch `published_upstream_ref`
     /// names now holds `published_commit`, which the session's next push
     /// expects there.
@@ -2205,31 +2197,6 @@ SET speed_mode = ?,
 WHERE id = ?
             "#,
             speed_mode.as_str(),
-            now,
-            id
-        )
-        .execute(&self.0)
-        .await?;
-
-        Ok(())
-    }
-
-    async fn update_session_published_upstream_ref(
-        &self,
-        id: &str,
-        published_upstream_ref: Option<String>,
-    ) -> Result<(), DbError> {
-        let now = self.now();
-
-        sqlx::query!(
-            r"
-UPDATE session
-SET published_upstream_ref = ?,
-    published_commit = NULL,
-    updated_at = ?
-WHERE id = ?
-",
-            published_upstream_ref.as_deref(),
             now,
             id
         )

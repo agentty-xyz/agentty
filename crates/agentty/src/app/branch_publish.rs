@@ -822,7 +822,7 @@ fn push_failure(
 /// gone.
 fn remote_head_label(remote_head: Option<&str>) -> String {
     remote_head.map_or_else(
-        || "nothing".to_string(),
+        || "no commit Agentty can see".to_string(),
         |head| format!("commit `{}`", head.chars().take(7).collect::<String>()),
     )
 }

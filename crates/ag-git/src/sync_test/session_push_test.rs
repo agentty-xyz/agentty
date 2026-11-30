@@ -24,11 +24,17 @@ const BRANCH: &str = "wt/session1";
 struct Remote {
     local: PathBuf,
     other: PathBuf,
-    _directory: TempDir,
+    directory: TempDir,
 }
 
 impl Remote {
     fn new() -> Self {
+        Self::with_reflogs(true)
+    }
+
+    /// A remote whose session checkout keeps a branch reflog, or never
+    /// writes one when `reflogs` is false.
+    fn with_reflogs(reflogs: bool) -> Self {
         let directory = tempdir().expect("directory");
         let origin = directory.path().join("origin.git");
         let local = directory.path().join("local");
@@ -36,6 +42,9 @@ impl Remote {
         std::fs::create_dir_all(&local).expect("local");
         git(directory.path(), &["init", "-q", "--bare", "origin.git"]);
         git(&local, &["init", "-q", "-b", "main"]);
+        if !reflogs {
+            git(&local, &["config", "core.logAllRefUpdates", "false"]);
+        }
         configure(&local);
         commit(&local, "base");
         git(&local, &["remote", "add", "origin", path(&origin)]);
@@ -46,7 +55,7 @@ impl Remote {
         Self {
             local,
             other,
-            _directory: directory,
+            directory,
         }
     }
 
@@ -177,15 +186,27 @@ async fn a_commit_someone_else_pushed_survives_a_background_fetch() {
 }
 
 #[tokio::test]
-async fn the_session_replaces_its_own_last_push_after_amending_or_rebasing() {
+async fn the_session_replaces_its_own_last_push_after_amending() {
     // Arrange
     let remote = Remote::new();
     let first = remote.commit("ours");
     remote.push(SessionPushExpectation::Absent).await;
     let amended = remote.amend();
 
-    // Act: an amend, then a rebase onto a moved `main`.
+    // Act
     let after_amend = remote.push(SessionPushExpectation::Commit(first)).await;
+
+    // Assert
+    assert_eq!(after_amend, pushed(true, &amended));
+    assert_eq!(remote.remote_head(), amended);
+}
+
+#[tokio::test]
+async fn the_session_replaces_its_own_last_push_after_rebasing() {
+    // Arrange: `main` moved and the session rebased onto it.
+    let remote = Remote::new();
+    let first = remote.commit("ours");
+    remote.push(SessionPushExpectation::Absent).await;
     git(&remote.other, &["fetch", "-q", "origin"]);
     git(
         &remote.other,
@@ -196,12 +217,11 @@ async fn the_session_replaces_its_own_last_push_after_amending_or_rebasing() {
     git(&remote.local, &["fetch", "-q", "origin"]);
     git(&remote.local, &["rebase", "-q", "origin/main"]);
     let rebased = output(&remote.local, &["rev-parse", "HEAD"]);
-    let after_rebase = remote
-        .push(SessionPushExpectation::Commit(amended.clone()))
-        .await;
+
+    // Act
+    let after_rebase = remote.push(SessionPushExpectation::Commit(first)).await;
 
     // Assert
-    assert_eq!(after_amend, pushed(true, &amended));
     assert_eq!(after_rebase, pushed(true, &rebased));
     assert_eq!(remote.remote_head(), rebased);
 }
@@ -226,28 +246,60 @@ async fn a_first_push_onto_an_existing_branch_is_refused() {
     assert_eq!(remote.remote_head(), theirs);
 }
 
-#[tokio::test]
-async fn a_session_without_a_record_never_forces() {
-    // Arrange: a branch the session pushed before it kept records, which
-    // someone else then extended, and one it extends itself.
+/// A session that pushed `ours` before it kept records, then committed on
+/// top of it; returns the remote and the new commit.
+fn extended_after_an_unrecorded_push() -> (Remote, String) {
     let remote = Remote::new();
     remote.commit("ours");
     git(
         &remote.local,
         &["push", "-q", "origin", &format!("HEAD:refs/heads/{BRANCH}")],
     );
-    let behind = remote.commit("ours again");
+    let ahead = remote.commit("ours again");
+
+    (remote, ahead)
+}
+
+#[tokio::test]
+async fn a_session_without_a_record_fast_forwards_its_branch() {
+    // Arrange
+    let (remote, ahead) = extended_after_an_unrecorded_push();
 
     // Act
     let fast_forward = remote.push(SessionPushExpectation::Unknown).await;
+
+    // Assert
+    assert_eq!(fast_forward, pushed(true, &ahead));
+    assert_eq!(remote.remote_head(), ahead);
+}
+
+#[tokio::test]
+async fn a_session_without_a_record_reports_a_branch_already_holding_its_head() {
+    // Arrange
+    let (remote, ahead) = extended_after_an_unrecorded_push();
+    git(
+        &remote.local,
+        &["push", "-q", "origin", &format!("HEAD:refs/heads/{BRANCH}")],
+    );
+
+    // Act
     let already_there = remote.push(SessionPushExpectation::Unknown).await;
+
+    // Assert
+    assert_eq!(already_there, pushed(false, &ahead));
+}
+
+#[tokio::test]
+async fn a_session_without_a_record_leaves_someone_elses_commit_in_place() {
+    // Arrange: someone else extended the branch, and the session amended.
+    let (remote, _) = extended_after_an_unrecorded_push();
     let theirs = remote.push_from_other();
     remote.amend();
+
+    // Act
     let diverged = remote.push(SessionPushExpectation::Unknown).await;
 
     // Assert
-    assert_eq!(fast_forward, pushed(true, &behind));
-    assert_eq!(already_there, pushed(false, &behind));
     assert_eq!(
         diverged,
         SessionBranchPush::Diverged {
@@ -443,9 +495,13 @@ async fn an_expired_reflog_proves_nothing_and_nothing_is_replaced() {
 #[tokio::test]
 async fn a_missing_reflog_proves_nothing_and_nothing_is_replaced() {
     // Arrange
-    let (remote, _) = rebased_after_an_unrecorded_push(|remote| {
-        std::fs::remove_file(remote.local.join(".git/logs/refs/heads/main")).expect("reflog");
-    });
+    let remote = Remote::with_reflogs(false);
+    remote.commit("ours");
+    git(
+        &remote.local,
+        &["push", "-q", "origin", &format!("HEAD:refs/heads/{BRANCH}")],
+    );
+    remote.amend();
     let before = remote.remote_head();
 
     // Act
@@ -474,6 +530,10 @@ async fn a_checkout_on_no_branch_has_no_reflog_and_pushes_without_force() {
             "rev-parse",
             async_git_output(0, format!("{}\n", "a".repeat(40)), ""),
         ),
+        (
+            "remote",
+            async_git_output(0, "https://example.com/r.git\n", ""),
+        ),
         ("ls-remote", async_git_output(0, listed.clone(), "")),
         ("symbolic-ref", async_git_output(1, "", "")),
         (
@@ -483,6 +543,10 @@ async fn a_checkout_on_no_branch_has_no_reflog_and_pushes_without_force() {
                 format!("!\tHEAD:refs/heads/{BRANCH}\t[rejected] (non-fast-forward)\n"),
                 "",
             ),
+        ),
+        (
+            "remote",
+            async_git_output(0, "https://example.com/r.git\n", ""),
         ),
         ("ls-remote", async_git_output(0, listed, "")),
     ];
@@ -518,4 +582,178 @@ async fn a_checkout_on_no_branch_has_no_reflog_and_pushes_without_force() {
             remote_head: Some(remote_head)
         }
     );
+}
+
+#[tokio::test]
+async fn a_branch_pushed_to_the_push_url_is_read_and_replaced_there() {
+    // Arrange: `origin` fetches from one repository and pushes to another,
+    // where the session pushed before it kept records.
+    let remote = Remote::new();
+    let fork = remote.directory.path().join("fork.git");
+    git(
+        remote.directory.path(),
+        &["init", "-q", "--bare", "fork.git"],
+    );
+    git(
+        &remote.local,
+        &["remote", "set-url", "--push", "origin", path(&fork)],
+    );
+    remote.commit("ours");
+    git(
+        &remote.local,
+        &["push", "-q", "origin", &format!("HEAD:refs/heads/{BRANCH}")],
+    );
+    let rebased = remote.amend();
+
+    // Act
+    let pushed_now = remote.push(SessionPushExpectation::Unknown).await;
+
+    // Assert
+    assert_eq!(pushed_now, pushed(true, &rebased));
+    assert_eq!(
+        output(&fork, &["rev-parse", &format!("refs/heads/{BRANCH}")]),
+        rebased
+    );
+    assert_eq!(remote.remote_head(), "", "the fetch side was never written");
+}
+
+/// A runner answering, in order, each Git subcommand with its output; every
+/// other argument is free.
+fn sequenced_runner(
+    answers: Vec<(&'static str, crate::repo::AsyncGitCommandOutput)>,
+) -> MockAsyncGitCommandRunner {
+    let mut runner = MockAsyncGitCommandRunner::new();
+    let mut sequence = mockall::Sequence::new();
+    for (command, answer) in answers {
+        runner
+            .expect_run()
+            .with(function(move |run: &AsyncGitCommand| {
+                run.arguments.first().is_some_and(|first| first == command)
+                    && !run
+                        .arguments
+                        .iter()
+                        .any(|argument| argument.starts_with("--force-with-lease"))
+            }))
+            .once()
+            .in_sequence(&mut sequence)
+            .return_once(move |_| Box::pin(async move { Ok(answer) }));
+    }
+
+    runner
+}
+
+/// The commands before a session push reads its remote: the branch's remote
+/// and `HEAD`.
+fn before_the_read() -> Vec<(&'static str, crate::repo::AsyncGitCommandOutput)> {
+    vec![
+        ("rev-parse", async_git_output(0, "main\n", "")),
+        ("config", async_git_output(1, "", "")),
+        (
+            "rev-parse",
+            async_git_output(0, format!("{}\n", "a".repeat(40)), ""),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_remote_with_several_push_urls_is_never_forced() {
+    // Arrange: two push URLs; the push without force is refused.
+    let urls = "https://example.com/a.git\nhttps://example.com/b.git\n";
+    let mut answers = before_the_read();
+    answers.extend([
+        ("remote", async_git_output(0, urls, "")),
+        (
+            "push",
+            async_git_output(
+                1,
+                format!("!\tHEAD:refs/heads/{BRANCH}\t[rejected] (fetch first)\n"),
+                "",
+            ),
+        ),
+        ("remote", async_git_output(0, urls, "")),
+    ]);
+    let runner = sequenced_runner(answers);
+
+    // Act
+    let pushed = push_session_branch_with_runner(
+        PathBuf::from("repo"),
+        BRANCH.to_string(),
+        SessionPushExpectation::Unknown,
+        &runner,
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        pushed.expect("push runs"),
+        SessionBranchPush::Diverged { remote_head: None }
+    );
+}
+
+#[tokio::test]
+async fn a_failed_read_of_the_push_url_names_the_remote_not_the_url() {
+    // Arrange: the push URL carries a credential that Git repeats.
+    let url = "https://user:secret@example.com/r.git";
+    let read_fails = {
+        let mut answers = before_the_read();
+        answers.extend([
+            ("remote", async_git_output(0, format!("{url}\n"), "")),
+            (
+                "ls-remote",
+                async_git_output(128, "", format!("fatal: unable to access '{url}'")),
+            ),
+        ]);
+        answers
+    };
+    let url_fails = {
+        let mut answers = before_the_read();
+        answers.push(("remote", async_git_output(2, "", "error: No such remote")));
+        answers
+    };
+
+    for answers in [read_fails, url_fails] {
+        let runner = sequenced_runner(answers);
+
+        // Act
+        let pushed = push_session_branch_with_runner(
+            PathBuf::from("repo"),
+            BRANCH.to_string(),
+            SessionPushExpectation::Unknown,
+            &runner,
+        )
+        .await;
+
+        // Assert
+        let error = pushed.expect_err("read fails").to_string();
+        assert!(error.contains("remote `origin`"), "{error}");
+        assert!(!error.contains("secret"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn an_expected_commit_or_branch_name_git_could_misread_is_refused() {
+    // Arrange: nothing may run.
+    let runner = MockAsyncGitCommandRunner::new();
+    let cases = [
+        (
+            BRANCH,
+            SessionPushExpectation::Commit("abc1234".to_string()),
+        ),
+        ("-delete", SessionPushExpectation::Absent),
+        ("a..b", SessionPushExpectation::Unknown),
+    ];
+
+    for (branch, expectation) in cases {
+        // Act
+        let pushed = push_session_branch_with_runner(
+            PathBuf::from("repo"),
+            branch.to_string(),
+            expectation,
+            &runner,
+        )
+        .await;
+
+        // Assert
+        assert!(matches!(pushed, Err(GitError::OutputParse(_))), "{branch}");
+    }
 }

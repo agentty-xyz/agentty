@@ -214,9 +214,10 @@ async fn seed_published_session_output_chronology(
         let database = common::open_database(env).await?;
         database
             .sessions()
-            .update_session_published_upstream_ref(
+            .record_session_published_push(
                 session_id,
-                Some("origin/wt/review-s".to_string()),
+                "origin/wt/review-s",
+                "1111111111111111111111111111111111111111",
             )
             .await?;
         database
