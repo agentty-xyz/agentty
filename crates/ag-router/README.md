@@ -191,7 +191,9 @@ call, which the completion leaves out of the answer. Unless
 `cache_control: {"type": "ephemeral"}` breakpoint, so a request repeating an earlier
 prefix reads it from the prompt cache. Usage counts cache reads and writes as input and
 reports the writes. A `max_tokens`, `pause_turn`, or `refusal` stop is an incomplete
-response, a `model_context_window_exceeded` stop or a "prompt is too long" `400` is a
+response; one that stopped at the output bound keeps the bounded tail of the last
+content it generated, here and for the other protocols, so a runaway response can be
+diagnosed. A `model_context_window_exceeded` stop or a "prompt is too long" `400` is a
 context overflow, and an HTTP `529` keeps its status for the caller's overload handling.
 A stream `error` event fails as the HTTP status its type stands for, such as `529` for
 `overloaded_error`. One that arrives before any content is retried as the policy retries

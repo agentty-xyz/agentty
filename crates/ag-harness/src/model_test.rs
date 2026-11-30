@@ -44,6 +44,12 @@ use crate::provider::{
     self, CHATGPT_GPT_6_SOL, ChatGptConfig, GPT_6_LUNA, KIMI_K3, KimiConfig, MuseConfig,
     OpenAiConfig, QWEN3_8_FLASH, QwenConfig,
 };
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+use crate::provider::{AnthropicConfig, CLAUDE_OPUS_5_5, OpenAiCompatibleConfig};
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 use crate::request_option::{GenerationParams, OutputMode};
 use crate::schema_contract::{OutputSchema, OutputValidationError};
@@ -310,6 +316,93 @@ fn clients_reject_output_bounds_their_provider_rejects() {
     assert!(matches!(error, ModelError::UnsupportedGeneration { .. }));
     assert_eq!(error.error_type(), ModelErrorType::UnsupportedOutput);
     assert!(accepted.is_ok());
+}
+
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[test]
+fn clients_send_the_sized_bound_to_every_provider_that_accepts_one() {
+    // Arrange
+    let base_url = "https://provider.test/v1".to_string();
+    let anthropic = ModelClient::anthropic(AnthropicConfig {
+        api_key: "key".to_string(),
+        base_url: base_url.clone(),
+        model: CLAUDE_OPUS_5_5.to_string(),
+    });
+    let kimi = ModelClient::kimi(KimiConfig {
+        api_key: "key".to_string(),
+        base_url: base_url.clone(),
+        model: KIMI_K3.to_string(),
+    });
+    let muse = ModelClient::muse(MuseConfig {
+        api_key: "key".to_string(),
+        base_url: base_url.clone(),
+        model: "muse-spark-1.3".to_string(),
+    });
+    let qwen = ModelClient::qwen(QwenConfig {
+        api_key: "key".to_string(),
+        base_url: base_url.clone(),
+        model: QWEN3_8_FLASH.to_string(),
+    });
+    let openai = ModelClient::openai(OpenAiConfig {
+        api_key: "key".to_string(),
+        base_url: base_url.clone(),
+        model: GPT_6_LUNA.to_string(),
+    });
+    let ollama = ModelClient::openai_compatible(OpenAiCompatibleConfig {
+        api_key: None,
+        base_url: base_url.clone(),
+        model: "qwen3:8b".to_string(),
+    });
+    let chatgpt = ModelClient::chatgpt(ChatGptConfig {
+        auth_file: PathBuf::from("auth.json"),
+        base_url,
+        model: CHATGPT_GPT_6_SOL.to_string(),
+    });
+    let sized = NonZeroU32::new(20_000).expect("nonzero tokens");
+    let bounded = NonZeroU32::new(512).expect("nonzero tokens");
+    let request =
+        ModelRequest::new("Who wrote it?", OutputMode::Text).with_sized_output_tokens(sized);
+    let host_bounded = request
+        .clone()
+        .with_generation(GenerationParams::default().with_max_output_tokens(bounded));
+    let cases = [
+        ("anthropic", anthropic, Some(sized)),
+        ("kimi", kimi, Some(sized)),
+        ("muse", muse, Some(sized)),
+        ("qwen", qwen, Some(sized)),
+        ("openai", openai, Some(sized)),
+        ("openai-compatible", ollama, Some(sized)),
+        ("chatgpt", chatgpt, None),
+    ];
+
+    for (provider, client, expected) in cases {
+        let client = client.expect("valid model identity");
+
+        // Act
+        let routed = client.to_router_request(&request).expect("request routes");
+        let unsized_request = client
+            .to_router_request(&ModelRequest::new("Who wrote it?", OutputMode::Text))
+            .expect("request routes");
+        let host_routed = client
+            .to_router_request(&host_bounded)
+            .expect("request routes");
+
+        // Assert
+        assert_eq!(routed.options.max_output_tokens, expected, "{provider}");
+        assert_eq!(
+            unsized_request.options.max_output_tokens, None,
+            "{provider}"
+        );
+        assert_eq!(
+            host_routed.options.max_output_tokens,
+            Some(bounded),
+            "{provider}: a generation bound wins"
+        );
+    }
 }
 
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
@@ -1009,15 +1102,25 @@ fn invalid_response_error_has_user_facing_message() {
 }
 
 #[test]
-fn incomplete_response_error_includes_reason() {
+fn incomplete_response_error_includes_reason_and_tail() {
     // Arrange and Act
     let message = ModelError::IncompleteResponse {
         reason: "length".to_string(),
+        tail: None,
+    }
+    .to_string();
+    let with_tail = ModelError::IncompleteResponse {
+        reason: "max_tokens".to_string(),
+        tail: Some("...loop loop".to_string()),
     }
     .to_string();
 
     // Assert
     assert_eq!(message, "model response is incomplete: length");
+    assert_eq!(
+        with_tail,
+        "model response is incomplete: max_tokens; it ended with \"...loop loop\""
+    );
 }
 
 #[test]
@@ -1060,6 +1163,7 @@ fn classifies_model_errors_with_stable_telemetry_values() {
         (
             ModelError::IncompleteResponse {
                 reason: "length".to_string(),
+                tail: None,
             },
             ModelErrorType::InvalidResponse,
         ),

@@ -262,7 +262,7 @@ fn final_answers_must_match_the_requests_output_mode() {
 
     for (request, response, valid) in cases {
         // Act
-        let result = Engine::validate_output(request, &response);
+        let result = Engine::validate_output(request.output(), &response);
 
         // Assert
         assert_eq!(result.is_ok(), valid, "{response:?}");

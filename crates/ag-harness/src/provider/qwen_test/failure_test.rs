@@ -20,7 +20,7 @@ async fn rejects_structured_response_stopped_for_length() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "choices": [{
                 "finish_reason": "length",
-                "message": {"content": r#"{"name":"Ada"}"#}
+                "message": {"content": "ab".repeat(400)}
             }]
         })))
         .mount(&server)
@@ -34,10 +34,17 @@ async fn rejects_structured_response_stopped_for_length() {
         .expect_err("truncated response should fail");
 
     // Assert
+    let expected_tail = format!("...{}", "ab".repeat(256));
     assert!(matches!(
         error.root_cause(),
-        model::ModelError::IncompleteResponse { reason } if reason == "length"
+        model::ModelError::IncompleteResponse { reason, tail: Some(tail) }
+            if reason == "length" && *tail == expected_tail
     ));
+    assert!(
+        error
+            .to_string()
+            .ends_with(&format!("length; it ended with \"{expected_tail}\""))
+    );
 }
 
 #[tokio::test]
@@ -66,7 +73,7 @@ async fn bounds_incomplete_response_reason() {
     // Assert
     assert!(matches!(
         error.root_cause(),
-        model::ModelError::IncompleteResponse { reason }
+        model::ModelError::IncompleteResponse { reason, tail: None }
             if *reason == schema_contract::bounded_diagnostic(finish_reason)
     ));
 }

@@ -17,7 +17,7 @@ use prost::Message as _;
 use serde_json::json;
 use testty::session::PtySessionBuilder;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
-use wiremock::matchers::{bearer_token, body_json, body_string_contains, header, method, path};
+use wiremock::matchers::{bearer_token, body_string_contains, header, method, path};
 use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
 
 const READ_ONLY_SYSTEM_PROMPT: &str = concat!(
@@ -53,9 +53,39 @@ const READ_WRITE_SYSTEM_PROMPT: &str = concat!(
     "command execution are unavailable."
 );
 
+/// Removes the output-token bound the harness sizes for every Chat
+/// Completions request from `body`, returning whether it carried exactly one
+/// positive bound, in `max_tokens` or `max_completion_tokens`.
+fn take_output_bound(body: &mut serde_json::Value) -> bool {
+    let Some(fields) = body.as_object_mut() else {
+        return false;
+    };
+    let bounds: Vec<_> = ["max_tokens", "max_completion_tokens"]
+        .into_iter()
+        .filter_map(|field| fields.remove(field))
+        .collect();
+
+    matches!(bounds.as_slice(), [bound] if bound.as_u64().is_some_and(|tokens| tokens > 0))
+}
+
+/// Matches a request whose body equals the wrapped value plus its sized
+/// output-token bound.
+struct BoundedBody(serde_json::Value);
+
+impl Match for BoundedBody {
+    fn matches(&self, request: &Request) -> bool {
+        let Ok(mut body) = request.body_json::<serde_json::Value>() else {
+            return false;
+        };
+
+        take_output_bound(&mut body) && body == self.0
+    }
+}
+
 /// Matches a session request whose body equals the wrapped value plus the
-/// `prompt_cache_key` that Muse and Kimi receive for every session turn and
-/// the streaming fields of every Chat Completions request.
+/// `prompt_cache_key` that Muse and Kimi receive for every session turn, its
+/// sized output-token bound, and the streaming fields of every Chat
+/// Completions request.
 struct SessionBody(serde_json::Value);
 
 impl Match for SessionBody {
@@ -63,6 +93,7 @@ impl Match for SessionBody {
         let Ok(mut body) = request.body_json::<serde_json::Value>() else {
             return false;
         };
+        let bounded = take_output_bound(&mut body);
         let Some(fields) = body.as_object_mut() else {
             return false;
         };
@@ -70,7 +101,8 @@ impl Match for SessionBody {
         let streamed = fields.remove("stream") == Some(json!(true))
             && fields.remove("stream_options") == Some(json!({"include_usage": true}));
 
-        streamed
+        bounded
+            && streamed
             && key
                 .as_ref()
                 .and_then(serde_json::Value::as_str)
@@ -327,7 +359,7 @@ async fn qwen_3_8_uses_graded_reasoning_effort() {
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .and(bearer_token("test-key"))
-        .and(body_json(json!({
+        .and(BoundedBody(json!({
             "stream": true,
             "stream_options": {"include_usage": true},
             "messages": [
@@ -554,6 +586,7 @@ async fn provider_flags_select_alternate_wire_formats() {
             provider == ModelProvider::Kimi,
             "{provider} cache key"
         );
+        assert!(take_output_bound(&mut body), "{provider} output bound");
         assert_eq!(body, expected_request);
     }
 }
@@ -707,7 +740,7 @@ async fn anthropic_provider_sends_a_messages_request_and_resumes() {
         .expect("provider request should contain JSON");
     assert_eq!(body["model"], "claude-opus-5-5");
     assert_eq!(body["stream"], true);
-    assert_eq!(body["max_tokens"], 128_000);
+    assert_eq!(body["max_tokens"], 38_400);
     // Claude states the schema in its prompt instead of constraining decoding.
     assert_eq!(body["output_config"].get("format"), None);
     assert!(body["system"].as_array().is_some_and(|system| {

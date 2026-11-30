@@ -35,6 +35,7 @@
 //! the caller cleared to save context or another provider's reasoning, is
 //! omitted.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use reqwest::StatusCode;
@@ -449,8 +450,13 @@ impl<'spec> AnthropicBackend<'spec> {
         let stop_reason = response.stop_reason.clone().unwrap_or_default();
         let content = DecodedContent::read(response.content.iter().flatten(), output_tool);
         let failure = match stop_reason.as_str() {
-            "max_tokens" | "pause_turn" => Some(model::ModelError::IncompleteResponse {
+            "max_tokens" => Some(model::ModelError::IncompleteResponse {
                 reason: stop_reason.clone(),
+                tail: response_tail(response.content.iter().flatten()),
+            }),
+            "pause_turn" => Some(model::ModelError::IncompleteResponse {
+                reason: stop_reason.clone(),
+                tail: None,
             }),
             "model_context_window_exceeded" => Some(model::ModelError::classified_request(
                 ModelErrorType::ContextOverflow,
@@ -462,6 +468,7 @@ impl<'spec> AnthropicBackend<'spec> {
             )),
             "refusal" => Some(model::ModelError::IncompleteResponse {
                 reason: schema_contract::bounded_diagnostic(response.refusal_reason()),
+                tail: None,
             }),
             _ => None,
         };
@@ -473,6 +480,26 @@ impl<'spec> AnthropicBackend<'spec> {
 
         content.into_response(response)
     }
+}
+
+/// Returns the bounded tail of the last of `blocks` that generated content:
+/// its text, its thinking, or a call's input, which a response cut short
+/// mid-call carries as the partial JSON it streamed.
+fn response_tail<'a>(blocks: impl DoubleEndedIterator<Item = &'a Value>) -> Option<String> {
+    blocks.rev().find_map(|block| {
+        let content = match block.get("input") {
+            Some(Value::String(partial)) => Cow::Borrowed(partial.as_str()),
+            Some(input) => Cow::Owned(input.to_string()),
+            None => Cow::Borrowed(
+                ["text", "thinking"]
+                    .into_iter()
+                    .find_map(|field| block.get(field).and_then(Value::as_str))
+                    .unwrap_or_default(),
+            ),
+        };
+
+        schema_contract::response_tail(&content)
+    })
 }
 
 /// Returns the readable view of reasoning content holding Anthropic
@@ -857,16 +884,19 @@ impl MessageStream {
     }
 
     /// Returns the accumulated message, failing when the stream closed
-    /// before `message_stop` or a call's streamed input is not JSON.
+    /// before `message_stop` or a call's streamed input is not JSON. The
+    /// output-token bound may cut a call's input short, so a message that
+    /// stopped at it keeps such input as the partial JSON it streamed.
     fn finish(mut self) -> Result<MessagesResponse, TransportError> {
         if !self.stopped {
             return Err(TransportError::transport(StreamClosed));
         }
         self.blocks.sort_by_key(|block| block.index);
+        let truncated = self.response.stop_reason.as_deref() == Some("max_tokens");
         let content = self
             .blocks
             .into_iter()
-            .map(StreamedBlock::into_block)
+            .map(|block| block.into_block(truncated))
             .collect::<Result<Vec<_>, _>>()?;
         self.response.content = Some(content);
 
@@ -1052,8 +1082,9 @@ struct StreamedBlock {
 impl StreamedBlock {
     /// Returns the block as an unstreamed response carries it: each
     /// streamed text appended to the field it started with, and a call's
-    /// streamed input parsed in place of its empty start.
-    fn into_block(self) -> Result<Value, TransportError> {
+    /// streamed input parsed in place of its empty start, or kept as the
+    /// string it streamed when `truncated` cut that input short.
+    fn into_block(self, truncated: bool) -> Result<Value, TransportError> {
         let mut block = self.block;
         if let Some(fields) = block.as_object_mut() {
             for (field, fragment) in [
@@ -1071,8 +1102,11 @@ impl StreamedBlock {
                 }
             }
             if !self.input.is_empty() {
-                let input = serde_json::from_str::<Value>(&self.input)
-                    .map_err(TransportError::InvalidResponse)?;
+                let input = match serde_json::from_str::<Value>(&self.input) {
+                    Ok(input) => input,
+                    Err(_) if truncated => Value::String(self.input),
+                    Err(error) => return Err(TransportError::InvalidResponse(error)),
+                };
                 fields.insert("input".to_string(), input);
             }
         }

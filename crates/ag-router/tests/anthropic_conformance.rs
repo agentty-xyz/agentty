@@ -742,7 +742,7 @@ async fn maps_stop_reasons_to_failures() -> Result<(), Box<dyn Error>> {
     // Assert
     assert!(matches!(
         refused.root_cause(),
-        ModelError::IncompleteResponse { reason }
+        ModelError::IncompleteResponse { reason, tail: None }
             if reason == "refusal: cyber: The request was declined."
     ));
     assert_eq!(
@@ -753,8 +753,14 @@ async fn maps_stop_reasons_to_failures() -> Result<(), Box<dyn Error>> {
     );
     assert!(matches!(
         incomplete.root_cause(),
-        ModelError::IncompleteResponse { reason } if reason == "max_tokens"
+        ModelError::IncompleteResponse { reason, tail: Some(tail) }
+            if reason == "max_tokens" && tail == "{\"na"
     ));
+    assert!(
+        incomplete
+            .to_string()
+            .contains("max_tokens; it ended with \"{\\\"na\"")
+    );
     assert_eq!(overflow.error_class(), ErrorClass::ContextOverflow);
     assert!(overflow.to_string().contains("Claude Gateway"));
     assert!(

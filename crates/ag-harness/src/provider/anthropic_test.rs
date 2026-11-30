@@ -135,13 +135,15 @@ fn client_declares_the_cataloged_profile_and_accepts_a_blank_key() {
 }
 
 #[tokio::test]
-async fn unbounded_requests_send_the_cataloged_output_limit() {
+async fn unbounded_requests_send_the_capped_cataloged_output_limit() {
     // Arrange
     let server = messages_server().await;
     let base_url = format!("{}/v1", server.uri());
     let cataloged = client(CLAUDE_OPUS_5_5, &base_url);
     let unlisted = client("claude-unlisted", &base_url);
-    let bounded = ModelRequest::new("Find the name", name_schema()).with_generation(
+    let sized = ModelRequest::new("Find the name", name_schema())
+        .with_sized_output_tokens(NonZeroU32::new(20_000).expect("nonzero"));
+    let bounded = sized.clone().with_generation(
         GenerationParams::default()
             .with_max_output_tokens(NonZeroU32::new(4_096).expect("nonzero")),
     );
@@ -153,6 +155,7 @@ async fn unbounded_requests_send_the_cataloged_output_limit() {
             ModelRequest::new("Find the name", name_schema()),
         ),
         (&unlisted, ModelRequest::new("Find the name", name_schema())),
+        (&cataloged, sized),
         (&cataloged, bounded),
     ] {
         client
@@ -164,7 +167,7 @@ async fn unbounded_requests_send_the_cataloged_output_limit() {
     // Assert
     assert_eq!(
         sent_max_tokens(&server).await,
-        [json!(128_000), json!(16_000), json!(4_096)]
+        [json!(38_400), json!(16_000), json!(20_000), json!(4_096)]
     );
 }
 

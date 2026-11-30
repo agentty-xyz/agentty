@@ -19,10 +19,17 @@ macro_rules! define_model_response_error {
             #[error("model returned no response content")]
             InvalidResponse,
             /// Provider response ended before completion.
-            #[error("model response is incomplete: {reason}")]
+            #[error(
+                "model response is incomplete: {reason}{}",
+                .tail.as_ref().map_or_else(String::new, |tail| format!("; it ended with {tail:?}"))
+            )]
             IncompleteResponse {
                 /// Provider finish reason.
                 reason: String,
+                /// Bounded last part of a response the output-token bound cut
+                /// short, kept to diagnose a runaway response; `None` for
+                /// other stops or a response with no content.
+                tail: Option<String>,
             },
             /// Response body exceeded its bound.
             #[error("model response body exceeds the size limit")]

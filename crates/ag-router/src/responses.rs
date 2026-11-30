@@ -276,15 +276,56 @@ impl<'spec> ResponsesBackend<'spec> {
                     .as_ref()
                     .and_then(|details| details.reason.as_deref())
                     .unwrap_or(status);
+                let tail = (reason == "max_output_tokens")
+                    .then(|| Self::response_tail(&response))
+                    .flatten();
                 let reason = schema_contract::bounded_diagnostic(reason);
                 let metadata = response.metadata(reason.clone());
 
                 GeneratedResponse::failed(
-                    model::ModelError::IncompleteResponse { reason },
+                    model::ModelError::IncompleteResponse { reason, tail },
                     metadata,
                 )
             }
         }
+    }
+
+    /// Returns the bounded tail of the last output item of `response` that
+    /// generated content: a message's text, a call's arguments, or the
+    /// summary or text of its reasoning.
+    fn response_tail(response: &ResponsesResponse) -> Option<String> {
+        response.output.iter().flatten().rev().find_map(|item| {
+            let content = match item.get("type").and_then(Value::as_str) {
+                Some("function_call") => item
+                    .get("arguments")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                Some("message") => Self::item_text(item, "content", "output_text"),
+                Some("reasoning") => {
+                    let text = Self::item_text(item, "content", "reasoning_text");
+                    if text.trim().is_empty() {
+                        Self::item_text(item, "summary", "summary_text")
+                    } else {
+                        text
+                    }
+                }
+                _ => String::new(),
+            };
+
+            schema_contract::response_tail(&content)
+        })
+    }
+
+    /// Joins the `text` of the `kind` parts in `item`'s `field` array.
+    fn item_text(item: &Value, field: &str, kind: &str) -> String {
+        item.get(field)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|part| part.get("type").and_then(Value::as_str) == Some(kind))
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect()
     }
 
     /// Classifies a response that failed after streaming began, such as an
@@ -357,6 +398,7 @@ impl<'spec> ResponsesBackend<'spec> {
             let error = match refusal {
                 Some(refusal) => model::ModelError::IncompleteResponse {
                     reason: schema_contract::bounded_diagnostic(format!("refusal: {refusal}")),
+                    tail: None,
                 },
                 None => model::ModelError::InvalidResponse,
             };

@@ -1478,6 +1478,7 @@ pub ag_harness::model::ModelError::DuplicateToolCallId
 pub ag_harness::model::ModelError::DuplicateToolCallId::id: alloc::string::String
 pub ag_harness::model::ModelError::IncompleteResponse
 pub ag_harness::model::ModelError::IncompleteResponse::reason: alloc::string::String
+pub ag_harness::model::ModelError::IncompleteResponse::tail: core::option::Option<alloc::string::String>
 pub ag_harness::model::ModelError::InvalidJson
 pub ag_harness::model::ModelError::InvalidJson::reason: alloc::string::String
 pub ag_harness::model::ModelError::InvalidResponse
@@ -1845,6 +1846,7 @@ pub fn ag_harness::model::ModelRequest::output(&self) -> &ag_harness::OutputMode
 pub fn ag_harness::model::ModelRequest::prefix_schema(&self) -> core::option::Option<&ag_router::schema::OutputSchema>
 pub fn ag_harness::model::ModelRequest::prompt(&self) -> &str
 pub fn ag_harness::model::ModelRequest::schema(&self) -> core::option::Option<&ag_router::schema::OutputSchema>
+pub fn ag_harness::model::ModelRequest::sized_output_tokens(&self) -> core::option::Option<core::num::nonzero::NonZeroU32>
 pub fn ag_harness::model::ModelRequest::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelRequest::tools(&self) -> &[ag_harness::tool::ToolDefinition]
 pub fn ag_harness::model::ModelRequest::with_model_reasoning_effort(self, ag_harness::model::ReasoningEffort) -> Self
@@ -3714,6 +3716,7 @@ pub ag_harness::ModelError::DuplicateToolCallId
 pub ag_harness::ModelError::DuplicateToolCallId::id: alloc::string::String
 pub ag_harness::ModelError::IncompleteResponse
 pub ag_harness::ModelError::IncompleteResponse::reason: alloc::string::String
+pub ag_harness::ModelError::IncompleteResponse::tail: core::option::Option<alloc::string::String>
 pub ag_harness::ModelError::InvalidJson
 pub ag_harness::ModelError::InvalidJson::reason: alloc::string::String
 pub ag_harness::ModelError::InvalidResponse

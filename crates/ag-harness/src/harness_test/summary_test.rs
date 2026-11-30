@@ -617,6 +617,7 @@ async fn summaries_cut_off_at_their_output_limit_still_count_their_usage() {
     let cut_off = || {
         Err(ModelError::IncompleteResponse {
             reason: "max_tokens".to_string(),
+            tail: None,
         }
         .with_metadata(CompletionMetadata::new("max_tokens").with_usage(Some(usage))))
     };
@@ -1611,6 +1612,70 @@ async fn summary_requests_reserve_the_summary_models_estimate_from_the_run_ledge
         request.calibrated_weight() == Some(estimate.input_tokens)
             && estimate.input_tokens != request.estimated_weight()
     }));
+    // Each request is sized to the output limit of the model answering it;
+    // the run's output cap still applies to the turn model's requests.
+    assert!(
+        smart_requests
+            .lock()
+            .expect("requests lock")
+            .iter()
+            .all(|request| {
+                request.generation().max_output_tokens == Some(max_output)
+                    && request.sized_output_tokens() == NonZeroU32::new(333)
+            })
+    );
+    assert!(
+        cheap_requests
+            .lock()
+            .expect("requests lock")
+            .iter()
+            .all(|request| {
+                request.generation().max_output_tokens.is_none()
+                    && request.sized_output_tokens() == NonZeroU32::new(777)
+            })
+    );
+}
+
+#[tokio::test]
+async fn turn_requests_bound_output_to_the_context_their_prompt_leaves() {
+    // Arrange
+    let (smart, smart_requests) = SummarizingModel::new(Vec::new());
+    let (cheap, _cheap_requests) = SummarizingModel::new(Vec::new());
+    let (harness, _) = cataloged_harness(summary_catalog(
+        (smart, smart_spec()),
+        (cheap, cheap_spec(false, None)),
+    ));
+
+    // Act
+    let outcome = harness
+        .run(RunRequest::new("read every file").output(object_schema()))
+        .await;
+
+    // Assert
+    assert!(outcome.result.is_ok());
+    let turns: Vec<_> = outcome
+        .report
+        .model_requests()
+        .iter()
+        .filter(|request| request.purpose() != ModelRequestPurpose::ContextSummary)
+        .collect();
+    let smart_requests = smart_requests.lock().expect("requests lock");
+    assert_eq!(turns.len(), smart_requests.len());
+    for (activity, request) in turns.iter().zip(smart_requests.iter()) {
+        let input = activity
+            .calibrated_weight()
+            .unwrap_or(activity.estimated_weight());
+        let room = BUDGET
+            .saturating_sub(input)
+            .saturating_sub(1_024)
+            .max(1_024);
+        assert_eq!(
+            request
+                .sized_output_tokens()
+                .map(|bound| u64::from(bound.get())),
+            Some(room)
+        );
+    }
 }
 
 #[tokio::test]

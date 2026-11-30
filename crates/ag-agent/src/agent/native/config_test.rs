@@ -920,9 +920,17 @@ fn registrations_declare_revision_profiles_and_capabilities() {
         let spec = registration.catalog_spec().expect("catalog entry");
         assert_eq!(spec.id().as_str(), selection.key());
         assert_eq!(
-            (spec.pricing(), spec.max_output(), spec.max_concurrency()),
-            (None, None, None),
-            "runs stay unpriced and unmetered"
+            (spec.pricing(), spec.max_concurrency()),
+            (None, None),
+            "runs stay unpriced and uncapped"
+        );
+        // The catalog's output limit sizes each request's output bound.
+        assert_eq!(
+            spec.max_output(),
+            selection
+                .catalog_spec()
+                .and_then(|catalog| catalog.max_output()),
+            "{model}"
         );
         assert_eq!(registration.capabilities().profile, expected, "{model}");
         assert!(registration.capabilities().tool_calls, "{model}");

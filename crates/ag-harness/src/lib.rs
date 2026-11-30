@@ -193,6 +193,7 @@ mod memory_store;
 pub mod model;
 mod model_profile;
 mod model_registry;
+mod output_bound;
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",

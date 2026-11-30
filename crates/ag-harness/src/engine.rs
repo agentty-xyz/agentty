@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::num::NonZeroU32;
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -40,7 +41,7 @@ use crate::model::{
 use crate::read::ReadTool;
 use crate::repetition::{self, RepeatedCalls, Repetition};
 use crate::repository::Repository;
-use crate::request_option::StructuredOutputMode;
+use crate::request_option::{OutputMode, StructuredOutputMode};
 use crate::reservation::WriteJournal;
 use crate::round_summary::RoundSummaryJob;
 use crate::run::Usage;
@@ -61,7 +62,7 @@ use crate::turn::{
 };
 use crate::usage::{Cost, TurnUsage};
 use crate::write::WriteTool;
-use crate::{compaction, context, instruction, schema_contract};
+use crate::{compaction, context, instruction, output_bound, schema_contract};
 
 /// Final outputs a turn may have rejected for invalid JSON, a schema
 /// violation, or repeating itself and re-requested with corrective feedback
@@ -1293,8 +1294,11 @@ impl Engine<'_> {
             budget: self.budget,
             reservation: Some(reservation),
         };
+        let sized = request.clone().with_sized_output_tokens(
+            answerer.output_bound(Self::calibrated_tokens(estimated_weight, calibration)),
+        );
         let completed = self
-            .complete_model_request(answerer, request, model_request_index, turn_id, streamed)
+            .complete_model_request(answerer, sized, model_request_index, turn_id, streamed)
             .await;
         drop(permit);
         let activity = match &completed {
@@ -1322,11 +1326,7 @@ impl Engine<'_> {
         estimated_weight: u64,
         calibration: Calibration,
     ) -> Estimate {
-        let tokens = |weight: u64| {
-            calibration
-                .envelope()
-                .map_or(weight, |envelope| envelope.tokens(weight))
-        };
+        let tokens = |weight: u64| Self::calibrated_tokens(weight, calibration);
         let input = tokens(estimated_weight);
         // A summary model's request carries none of the turn's generation
         // settings.
@@ -1356,6 +1356,14 @@ impl Engine<'_> {
         estimate.with_cost(Cost::of(&usage, pricing))
     }
 
+    /// Returns the provider tokens `weight` stands for under `calibration`,
+    /// or the weight itself before any usage report.
+    fn calibrated_tokens(weight: u64, calibration: Calibration) -> u64 {
+        calibration
+            .envelope()
+            .map_or(weight, |envelope| envelope.tokens(weight))
+    }
+
     /// Sends `request` to `answerer`'s model, reporting it to the lifecycle
     /// under that model's metadata, prices, and context window and its
     /// streamed deltas into `streamed`, and
@@ -1363,7 +1371,7 @@ impl Engine<'_> {
     async fn complete_model_request(
         &self,
         answerer: Answerer<'_>,
-        request: &ModelRequest,
+        request: ModelRequest,
         model_request_index: u64,
         turn_id: Option<LifecycleId>,
         streamed: Option<&Arc<StreamedItems>>,
@@ -1380,10 +1388,11 @@ impl Engine<'_> {
                 turn_id,
             )
             .map(|lifecycle| lifecycle.with_model_spec(answerer.pricing, answerer.context_window));
+        let output = request.output().clone();
         let operation = event::with_request_events(
             self.events.clone(),
             streamed.cloned(),
-            model.complete(request.clone()),
+            model.complete(request),
         );
         let completion = match model_lifecycle.as_ref() {
             Some(model_lifecycle) => model_lifecycle.scope(operation).await,
@@ -1407,7 +1416,7 @@ impl Engine<'_> {
                 ));
             }
         };
-        if let Err(error) = Self::validate_output(request, &response) {
+        if let Err(error) = Self::validate_output(&output, &response) {
             if let Some(model_lifecycle) = model_lifecycle {
                 model_lifecycle.failed(error.error_type(), error.http_status());
             }
@@ -1432,11 +1441,11 @@ impl Engine<'_> {
         Ok((response, activity, reasoning_content))
     }
 
-    /// Validates a final answer against the request's output mode:
+    /// Validates a final answer against the request's `output` mode:
     /// structured output against its schema, text as nonblank and bounded.
     /// An answer in the other mode is invalid; tool calls pass.
-    fn validate_output(request: &ModelRequest, response: &ModelResponse) -> Result<(), ModelError> {
-        match (request.schema(), response) {
+    fn validate_output(output: &OutputMode, response: &ModelResponse) -> Result<(), ModelError> {
+        match (output.schema(), response) {
             (Some(schema), ModelResponse::Output(output)) => schema
                 .validate_value(output)
                 .map_err(ModelError::from_validation),
@@ -1585,6 +1594,14 @@ struct Answerer<'a> {
 }
 
 impl Answerer<'_> {
+    /// Returns the output-token bound of a request to this model whose
+    /// prompt holds about `input_tokens` tokens. No built-in provider sends
+    /// a thinking budget: Claude thinks adaptively within the bound, and
+    /// the others take a reasoning effort.
+    fn output_bound(&self, input_tokens: u64) -> NonZeroU32 {
+        output_bound::request_output_bound(self.max_output, self.context_window, input_tokens, None)
+    }
+
     /// Returns whether `request` fits this model's calibrated budget.
     fn fits(&self, request: &ModelRequest) -> bool {
         let (budget, _) = self

@@ -13,8 +13,9 @@ use crate::schema_contract::OutputSchema;
 use crate::{model, tool};
 
 /// Matches a durable-session request whose body equals the wrapped value
-/// plus the session's `prompt_cache_key` and the streaming fields of every
-/// Chat Completions request.
+/// plus the session's `prompt_cache_key`, the output-token bound every
+/// harness turn sizes, and the streaming fields of every Chat Completions
+/// request.
 #[cfg(feature = "sqlite")]
 pub(super) struct SessionBody(pub(super) Value);
 
@@ -28,10 +29,16 @@ impl Match for SessionBody {
             return false;
         };
         let key = fields.remove("prompt_cache_key");
+        let bounded = fields
+            .remove("max_tokens")
+            .as_ref()
+            .and_then(Value::as_u64)
+            .is_some_and(|tokens| tokens > 0);
         let streamed = fields.remove("stream") == Some(json!(true))
             && fields.remove("stream_options") == Some(json!({"include_usage": true}));
 
-        streamed
+        bounded
+            && streamed
             && key
                 .as_ref()
                 .and_then(Value::as_str)

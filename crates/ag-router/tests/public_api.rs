@@ -934,7 +934,8 @@ async fn rejects_terminal_incomplete_and_unsupported_tool_call_completions()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
     let lookup = json!({"name": "lookup", "arguments": "{}"});
-    let cases: [(&str, Value, ErrorPredicate); 6] = [
+    let partial_call = json!({"name": "write", "arguments": "{\"content\":\"aaa"});
+    let cases: [(&str, Value, ErrorPredicate); 9] = [
         (
             "stop",
             json!({"content": "done", "tool_calls": [tool_call("function", &lookup)]}),
@@ -945,9 +946,32 @@ async fn rejects_terminal_incomplete_and_unsupported_tool_call_completions()
         }),
         (
             "length",
-            json!({"content": "partial"}),
-            |error| matches!(error, ModelError::IncompleteResponse { reason } if reason == "length"),
+            json!({"content": "partial", "reasoning_content": "plan"}),
+            |error| {
+                matches!(error, ModelError::IncompleteResponse { reason, tail: Some(tail) }
+                    if reason == "length" && tail == "partial")
+            },
         ),
+        (
+            "length",
+            json!({"content": " ", "reasoning_content": "think think"}),
+            |error| {
+                matches!(error, ModelError::IncompleteResponse { tail: Some(tail), .. }
+                    if tail == "think think")
+            },
+        ),
+        (
+            "length",
+            json!({"content": "Writing.", "tool_calls": [tool_call("function", &partial_call)]}),
+            |error| {
+                matches!(error, ModelError::IncompleteResponse { tail: Some(tail), .. }
+                    if tail == "{\"content\":\"aaa")
+            },
+        ),
+        ("content_filter", json!({"content": "partial"}), |error| {
+            matches!(error, ModelError::IncompleteResponse { reason, tail: None }
+                    if reason == "content_filter")
+        }),
         (
             "tool_calls",
             json!({"content": null, "tool_calls": [tool_call("custom", &lookup)]}),

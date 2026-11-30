@@ -10,6 +10,8 @@ use serde_json::Value;
 use thiserror::Error;
 
 const DIAGNOSTIC_LIMIT_CHARS: usize = 512;
+/// Characters [`response_tail`] keeps from the end of a response.
+const RESPONSE_TAIL_LIMIT_CHARS: usize = 512;
 const REGEX_DFA_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 const REGEX_SIZE_LIMIT_BYTES: usize = 256 * 1024;
 const SCHEMA_LIMIT_BYTES: usize = 256 * 1024;
@@ -242,6 +244,26 @@ pub fn bounded_diagnostic(reason: impl fmt::Display) -> String {
     }
 
     summary
+}
+
+/// Returns the last [`RESPONSE_TAIL_LIMIT_CHARS`] characters of the content
+/// a response generated, led by `...` when longer, or `None` when it is
+/// blank.
+pub(crate) fn response_tail(content: &str) -> Option<String> {
+    if content.trim().is_empty() {
+        return None;
+    }
+    let start = content
+        .char_indices()
+        .rev()
+        .nth(RESPONSE_TAIL_LIMIT_CHARS - 1)
+        .map_or(0, |(index, _)| index);
+
+    Some(if start == 0 {
+        content.to_string()
+    } else {
+        format!("...{}", &content[start..])
+    })
 }
 
 #[cfg(test)]

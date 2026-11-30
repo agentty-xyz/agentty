@@ -20,6 +20,7 @@ fn exit_reporting_sanitizes_errors_and_preserves_success() {
     let error = CliError::Run(RunError::from(TurnError::Model(
         ModelError::IncompleteResponse {
             reason: "stop\u{1b}]52;c;Y2xpcGJvYXJk\u{7}".to_string(),
+            tail: Some("loop\u{1b}]52;c;Y2xpcGJvYXJk\u{7}".to_string()),
         },
     )));
 

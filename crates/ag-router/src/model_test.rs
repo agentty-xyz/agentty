@@ -206,8 +206,16 @@ fn shared_response_errors_preserve_their_messages() {
         (
             ModelError::IncompleteResponse {
                 reason: "length".into(),
+                tail: None,
             },
             "model response is incomplete: length",
+        ),
+        (
+            ModelError::IncompleteResponse {
+                reason: "length".into(),
+                tail: Some("...again and \"again\"\n".into()),
+            },
+            "model response is incomplete: length; it ended with \"...again and \\\"again\\\"\\n\"",
         ),
         (
             ModelError::ResponseBodyTooLarge,

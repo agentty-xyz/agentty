@@ -243,6 +243,7 @@ pub ag_router::ModelError::DuplicateToolCallId
 pub ag_router::ModelError::DuplicateToolCallId::id: alloc::string::String
 pub ag_router::ModelError::IncompleteResponse
 pub ag_router::ModelError::IncompleteResponse::reason: alloc::string::String
+pub ag_router::ModelError::IncompleteResponse::tail: core::option::Option<alloc::string::String>
 pub ag_router::ModelError::InvalidJson
 pub ag_router::ModelError::InvalidJson::reason: alloc::string::String
 pub ag_router::ModelError::InvalidModelId

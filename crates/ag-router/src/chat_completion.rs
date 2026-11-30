@@ -174,11 +174,20 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 tool_calls,
                 metadata,
             )),
-            _ => {
-                let reason = schema_contract::bounded_diagnostic(metadata.finish_reason());
+            finish_reason => {
+                let tail = (finish_reason == "length")
+                    .then(|| {
+                        Self::response_tail(
+                            content.as_deref(),
+                            reasoning_content.as_deref(),
+                            &tool_calls,
+                        )
+                    })
+                    .flatten();
+                let reason = schema_contract::bounded_diagnostic(finish_reason);
 
                 Ok(GeneratedResponse::failed(
-                    model::ModelError::IncompleteResponse { reason },
+                    model::ModelError::IncompleteResponse { reason, tail },
                     metadata,
                 ))
             }
@@ -496,6 +505,25 @@ impl<'spec> ChatCompletionBackend<'spec> {
             Ok(calls) => GeneratedResponse::tool_calls(calls, metadata),
             Err(error) => GeneratedResponse::failed(error, metadata),
         }
+    }
+
+    /// Returns the bounded tail of what a response generated last: the
+    /// arguments of its last call, else its content, else its reasoning.
+    fn response_tail(
+        content: Option<&str>,
+        reasoning_content: Option<&str>,
+        tool_calls: &[ChatCompletionToolCall],
+    ) -> Option<String> {
+        let arguments = tool_calls.last().and_then(|call| {
+            call.function
+                .get("arguments")
+                .and_then(Value::as_str)
+                .and_then(schema_contract::response_tail)
+        });
+
+        arguments
+            .or_else(|| content.and_then(schema_contract::response_tail))
+            .or_else(|| reasoning_content.and_then(schema_contract::response_tail))
     }
 
     fn decode_tool_call_parts(
