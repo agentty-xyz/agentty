@@ -1,15 +1,16 @@
-//! The status brief that a user chat turn of an orchestrated session reads,
-//! and the scope of targets that turn's graph directives may name.
+//! The status brief that a user chat turn or an automatic turn of an
+//! orchestrated session reads, and the scope of targets that turn's graph
+//! directives may name.
 //!
 //! A session orchestrates its graphs once the approval of its first graph
 //! proposal switched orchestration on. Each user chat turn of such a
-//! session then carries a brief, built at turn start from this session's
-//! own graphs only: the graphs a new graph request may extend, with their
-//! nodes as the inspector projects them, what waits for a reply, the
-//! session document's newest entries, the agent catalog, and the shared
-//! limits. Every string from a node, a note, a question, an error, or a
-//! repository agent is untrusted; the adapter that renders the brief
-//! strips hidden characters and escapes it. The scope keeps exactly the
+//! session then carries a brief, and so does each automatic turn, built at
+//! turn start from this session's own graphs only: the graphs a new graph
+//! request may extend, with their nodes as the inspector projects them, what
+//! waits for a reply, the session document's newest entries, the agent catalog,
+//! and the shared limits. Every string from a node, a note, a question, an
+//! error, or a repository agent is untrusted; the adapter that renders the
+//! brief strips hidden characters and escapes it. The scope keeps exactly the
 //! handles and identifiers the bounded brief lists, so a directive can name
 //! nothing the turn was not shown.
 
@@ -35,6 +36,7 @@ use ag_worker::GraphWriterUse;
 use async_trait::async_trait;
 
 use crate::app::AppServices;
+use crate::app::automatic_turn::AUTOMATIC_DIRECTIVE_KINDS;
 use crate::app::graph_reply::PendingGraphReply;
 use crate::app::graph_snapshot::SessionGraphSnapshot;
 use crate::app::orchestration_event::brief_event;
@@ -58,7 +60,7 @@ pub(crate) const APPLIED_DIRECTIVE_KINDS: &[GraphDirectiveKind] = &[
     GraphDirectiveKind::ExtendBudget,
 ];
 
-/// Builds the brief of a user chat turn, for the session worker.
+/// Builds the brief of an orchestrator turn, for the session worker.
 #[async_trait]
 pub(crate) trait OrchestratorBriefSource: Send + Sync {
     /// Returns the brief and its scope for a user chat turn of
@@ -70,6 +72,27 @@ pub(crate) trait OrchestratorBriefSource: Send + Sync {
         session_id: &SessionId,
         folder: &Path,
     ) -> Option<OrchestratorTurn>;
+
+    /// Returns the brief and its scope for the automatic turn `batch_id`
+    /// of `session_id`: it lists the events the turn holds and offers only
+    /// the directives an automatic turn may send. `None` as for a user
+    /// turn.
+    async fn automatic_turn(
+        &self,
+        session_id: &SessionId,
+        folder: &Path,
+        batch_id: &str,
+    ) -> Option<OrchestratorTurn>;
+}
+
+/// Which events a brief lists.
+#[derive(Clone, Copy)]
+enum BriefEvents<'a> {
+    /// The events no turn claimed, or that an automatic turn released, for
+    /// a user turn, which claims them when it persists.
+    Unclaimed,
+    /// The events the automatic turn of this batch holds.
+    Held(&'a str),
 }
 
 /// A brief and the scope of the turn that reads it.
@@ -104,6 +127,10 @@ pub(crate) struct OrchestratorScope {
     pub(crate) reported: Vec<ReportedOrchestratorDirective>,
     /// Settlement events the brief showed, which the turn claims.
     pub(crate) events: Vec<i64>,
+    /// The batch of an automatic turn, chosen when it was queued: its
+    /// events carry it from then on, and its directives carry it too.
+    /// `None` for a user turn, whose batch is chosen when it persists.
+    pub(crate) automatic_batch: Option<String>,
 }
 
 /// The message of a user's turn a forwarding answer may send, until a
@@ -126,11 +153,11 @@ impl ForwardableMessage {
     }
 }
 
-/// What a session worker's user chat turns need when the session
-/// orchestrates its graphs.
+/// What a session worker's user chat turns and automatic turns need when
+/// the session orchestrates its graphs.
 #[derive(Clone)]
 pub(crate) struct TurnOrchestration {
-    /// Builds the status brief of a user chat turn.
+    /// Builds the status brief of a user chat turn or an automatic turn.
     pub(crate) briefs: Arc<dyn OrchestratorBriefSource>,
     /// Counts the prompts steered into the session's running turns, so a
     /// turn can tell that a later message reached it.
@@ -418,6 +445,7 @@ impl OrchestratorScope {
             kinds: brief.directive_kinds.clone(),
             reported,
             events: Vec::new(),
+            automatic_batch: None,
         }
     }
 }
@@ -426,6 +454,9 @@ impl OrchestratorScope {
 pub(crate) struct BriefSources {
     /// Agents of the session's catalog.
     pub(crate) agents: Vec<AgentDefinitionSummary>,
+    /// The batch of the automatic turn the brief is for; `None` for a user
+    /// turn.
+    pub(crate) automatic_batch: Option<String>,
     /// Cancels that wait for the user's confirmation, as waiting items.
     pub(crate) confirmations: Vec<OrchestratorBriefWaitingItem>,
     /// Newest entries of the session document, oldest first.
@@ -505,7 +536,11 @@ impl BriefSources {
                     id: agent.id,
                 })
                 .collect(),
-            directive_kinds: APPLIED_DIRECTIVE_KINDS.to_vec(),
+            directive_kinds: if self.automatic_batch.is_some() {
+                AUTOMATIC_DIRECTIVE_KINDS.to_vec()
+            } else {
+                APPLIED_DIRECTIVE_KINDS.to_vec()
+            },
             graphs: self.graphs.into_iter().map(brief_graph).collect(),
             is_partial: self.is_partial,
             limits: OrchestratorBriefLimits {
@@ -554,6 +589,7 @@ impl BriefSources {
         let mut scope = OrchestratorScope::of(&brief, scoped, &targets, self.reported);
         // The turn claims exactly the events the bounded brief lists.
         scope.events = event_ids.into_iter().take(brief.events.len()).collect();
+        scope.automatic_batch = self.automatic_batch;
 
         OrchestratorTurn { brief, scope }
     }
@@ -565,6 +601,30 @@ impl OrchestratorBriefSource for AppServices {
         &self,
         session_id: &SessionId,
         folder: &Path,
+    ) -> Option<OrchestratorTurn> {
+        self.turn_of(session_id, folder, BriefEvents::Unclaimed)
+            .await
+    }
+
+    async fn automatic_turn(
+        &self,
+        session_id: &SessionId,
+        folder: &Path,
+        batch_id: &str,
+    ) -> Option<OrchestratorTurn> {
+        self.turn_of(session_id, folder, BriefEvents::Held(batch_id))
+            .await
+    }
+}
+
+impl AppServices {
+    /// The brief and scope of an orchestrator turn of `session_id` that
+    /// lists `events`.
+    async fn turn_of(
+        &self,
+        session_id: &SessionId,
+        folder: &Path,
+        events: BriefEvents<'_>,
     ) -> Option<OrchestratorTurn> {
         // Whether the session orchestrates comes from its row alone, never
         // from a brief having been built: when the read-only orchestrator
@@ -583,7 +643,10 @@ impl OrchestratorBriefSource for AppServices {
                 return None;
             }
         };
-        match self.brief_sources(session_id, folder, orchestration).await {
+        match self
+            .brief_sources(session_id, folder, orchestration, events)
+            .await
+        {
             Ok(sources) => Some(sources.into_turn()),
             Err(error) => {
                 tracing::warn!(%error, "orchestrator status could not be read");
@@ -605,6 +668,7 @@ impl AppServices {
         session_id: &SessionId,
         folder: &Path,
         orchestration: SessionOrchestration,
+        listed: BriefEvents<'_>,
     ) -> Result<BriefSources, String> {
         // One projection of every graph serves the candidates and the
         // waiting items, so the two cannot disagree.
@@ -660,12 +724,7 @@ impl AppServices {
                 .list_task_worktrees(session_id)
                 .await?
                 .len();
-            let events = directives
-                .unclaimed_orchestration_events(
-                    session_id,
-                    u32::try_from(OrchestratorBrief::MAX_EVENTS).unwrap_or(u32::MAX),
-                )
-                .await?;
+            let events = self.listed_events(session_id, listed).await?;
 
             Ok::<_, DbError>((graphs, entries, worktrees, (unreported, awaiting), events))
         }
@@ -687,6 +746,10 @@ impl AppServices {
 
         Ok(BriefSources {
             agents,
+            automatic_batch: match listed {
+                BriefEvents::Unclaimed => None,
+                BriefEvents::Held(batch_id) => Some(batch_id.to_string()),
+            },
             confirmations: awaiting.iter().map(confirmation_item).collect(),
             entries,
             events,
@@ -711,6 +774,34 @@ impl AppServices {
 }
 
 impl AppServices {
+    /// The events of `session_id` a brief lists, as `listed` says, oldest
+    /// first, with how many it could list in all.
+    async fn listed_events(
+        &self,
+        session_id: &SessionId,
+        listed: BriefEvents<'_>,
+    ) -> Result<(Vec<OrchestrationEventRecord>, u64), DbError> {
+        let directives = self.db().session_orchestration();
+        match listed {
+            BriefEvents::Unclaimed => {
+                directives
+                    .unclaimed_orchestration_events(
+                        session_id,
+                        u32::try_from(OrchestratorBrief::MAX_EVENTS).unwrap_or(u32::MAX),
+                    )
+                    .await
+            }
+            BriefEvents::Held(batch_id) => {
+                let held = directives
+                    .automatic_turn_events(session_id, batch_id)
+                    .await?;
+                let count = as_count(held.len());
+
+                Ok((held, count))
+            }
+        }
+    }
+
     /// The brief events of `records`, each naming its graph by the handle
     /// its ordinal gives, or by its name when it has none.
     async fn brief_events(

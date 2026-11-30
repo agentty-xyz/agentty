@@ -27,6 +27,7 @@ use super::worker::{
 };
 use super::{SessionTaskService, StatusTransition, published_branch};
 use crate::app::assist::AssistContext;
+use crate::app::automatic_turn::release_automatic_turn;
 use crate::app::graph_activity::GraphActivityRegistry;
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, TurnAppliedState};
@@ -36,7 +37,8 @@ use crate::domain::session::{QueuedMessage, SessionFollowUpTask, SessionId, Stat
 use crate::domain::session_message::{SessionMessageKind, SessionTranscript};
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::infra::db::{
-    AppRepositories, NewSessionReviewCommentResolution, OrchestratorTurnRecord, SessionTurnMetadata,
+    AppRepositories, AutomaticTurnRelease, NewSessionReviewCommentResolution,
+    OrchestratorTurnRecord, SessionTurnMetadata,
 };
 use crate::infra::fs::FsClient;
 
@@ -312,7 +314,50 @@ impl TurnPersistence<'_> {
 ///
 /// [`BranchEffects::Withheld`] persists a successful response, including its
 /// questions, without auto-commit, review-comment replies, or auto-push.
+/// An automatic orchestrator turn always runs with its effects withheld.
 pub(super) async fn apply_turn_result(
+    context: &PostTurnContext,
+    turn_metadata: TurnMetadata,
+    turn_result: Result<TurnResult, AgentError>,
+    activity: &super::activity::TurnActivity,
+    branch_effects: BranchEffects,
+) -> Result<Status, SessionError> {
+    let automatic_batch = turn_metadata.automatic_batch().map(str::to_string);
+    let branch_effects = super::turn::branch_effects_of(&turn_metadata, branch_effects);
+    let result = apply_turn_outcome(
+        context,
+        turn_metadata,
+        turn_result,
+        activity,
+        branch_effects,
+    )
+    .await;
+    // An automatic turn that did not persist never runs again: its events
+    // go to the user's next turn. One that failed stays counted, so failing
+    // turns stop at the cap; one the user stopped does not.
+    if let (Err(error), Some(batch_id)) = (&result, &automatic_batch) {
+        let release = if matches!(error, SessionError::StoppedByUser(_)) {
+            AutomaticTurnRelease::Abandoned
+        } else {
+            AutomaticTurnRelease::Failed
+        };
+        release_automatic_turn(
+            &context.db,
+            &context.transcript,
+            &context.app_event_tx,
+            &context.session_update_versions,
+            (&context.session_id, batch_id),
+            release,
+        )
+        .await;
+    }
+
+    result
+}
+
+/// Applies a turn's result: persists a successful one, and reports a
+/// stopped or failed one.
+async fn apply_turn_outcome(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
     turn_result: Result<TurnResult, AgentError>,
@@ -899,7 +944,12 @@ async fn check_orchestrator_directives(
     };
     let recorded = scope.record_directives(&assistant_message.graph_directives);
     append_refused_directives_notice(context, recorded.notice.as_deref()).await;
-    let batch_id = Uuid::new_v4().to_string();
+    // An automatic turn's batch was chosen when it was queued, and its
+    // events already carry it.
+    let batch_id = scope
+        .automatic_batch
+        .clone()
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     let pending_batch = recorded.has_pending().then(|| batch_id.clone());
 
     (

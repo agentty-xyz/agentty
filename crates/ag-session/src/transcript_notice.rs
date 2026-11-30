@@ -15,6 +15,9 @@ pub enum TranscriptNotice {
     Apply,
     /// Automatic focused-review addressing status.
     AutoAddress,
+    /// An orchestrator turn the host started without the user, such as one
+    /// that ended before it finished.
+    AutomaticTurn,
     /// Automatic published-branch push result.
     BranchPush,
     /// Automatic published-branch push failure.
@@ -94,6 +97,7 @@ impl TranscriptNotice {
         match self {
             Self::Apply => "[Apply]",
             Self::AutoAddress => "[Auto Address]",
+            Self::AutomaticTurn => "[Automatic Turn]",
             Self::BranchPush => "[Branch Push]",
             Self::BranchPushError => "[Branch Push Error]",
             Self::Commit => "[Commit]",

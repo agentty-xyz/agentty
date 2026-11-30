@@ -26,8 +26,9 @@ use super::post_turn::PostTurnContext;
 use super::sandbox::SandboxNoticeTarget;
 use super::worker::{SessionWorkerContext, SessionWorkerService, TurnMetadata};
 use super::{SessionTaskService, StatusTransition, isolation, post_turn};
+use crate::app::automatic_turn::release_automatic_turn;
 use crate::app::cargo_cache::Announcement;
-use crate::app::orchestrator_brief::ForwardableMessage;
+use crate::app::orchestrator_brief::{ForwardableMessage, OrchestratorTurn};
 use crate::app::service::HarnessModels;
 use crate::app::session::SessionError;
 use crate::app::{AppEvent, SessionManager, platform_sync, setting, spawn};
@@ -40,7 +41,9 @@ use crate::domain::setting::SettingName;
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::clock::{self, Clock};
-use crate::infra::db::{AppRepositories, LEGACY_SESSION_AGENT_CLEAR_MARKER};
+use crate::infra::db::{
+    AppRepositories, AutomaticTurnRelease, LEGACY_SESSION_AGENT_CLEAR_MARKER, SessionOrchestration,
+};
 
 /// Maximum ready turn events folded into one progress app-event emission.
 ///
@@ -203,6 +206,9 @@ pub(super) async fn run_channel_turn(
     replay_transcript: Option<String>,
     mut prompt: TurnPrompt,
 ) -> Result<(), SessionError> {
+    let Some(automatic) = start_automatic_turn(context, &turn_metadata).await else {
+        return Ok(());
+    };
     // Discard stale cancellations, then keep the new token for this turn.
     let turn_cancel_token = fresh_turn_cancel_token(context)?;
     let run_scope = ag_worker::RunScope {
@@ -232,14 +238,7 @@ pub(super) async fn run_channel_turn(
             }
         };
 
-    // Background work: it never delays or fails the turn.
-    let _cargo_cache_refresh = context.cargo_cache.warm(
-        &context.app_event_tx,
-        &context.session_id,
-        turn_metadata.session_agent.kind(),
-        &workspace.env,
-        Announcement::Notices,
-    );
+    let _cargo_cache_refresh = warm_cargo_cache(context, &turn_metadata, &workspace.env);
     let mut prepared = prepare_turn_request(
         context,
         &turn_metadata,
@@ -249,20 +248,24 @@ pub(super) async fn run_channel_turn(
         &workspace.env,
     )
     .await;
-    attach_orchestrator_brief(context, &mut turn_metadata, &mut prepared.request).await;
+    attach_orchestrator_brief(
+        context,
+        &mut turn_metadata,
+        &mut prepared.request,
+        automatic,
+    )
+    .await;
     let (event_tx, relayed_rx) = mpsc::unbounded_channel::<TurnEvent>();
     let (relay_tx, event_rx) = mpsc::unbounded_channel::<TurnEvent>();
     let (live_usage, consume_events) =
         turn_event_consumer(context, event_rx, LiveUsageRun::SessionTurn);
     let consumer = spawn::spawn_traced(consume_events);
 
-    spawn_request_title_generation(
-        RequestTitleInput::from_worker(
-            context,
-            Arc::clone(&run_client),
-            &prompt.text,
-            turn_metadata.session_agent,
-        ),
+    title_request(
+        context,
+        &run_client,
+        &prompt,
+        &turn_metadata,
         prepared.session_project_id,
     )
     .await;
@@ -291,13 +294,14 @@ pub(super) async fn run_channel_turn(
     let finalizer = post_turn::TurnFinalizerContext::from_worker(context);
     let result = Span::child("postprocess")
         .run(
-            post_turn::apply_turn_result(
+            // Boxed, so the turn's future stays small enough to hold.
+            Box::pin(post_turn::apply_turn_result(
                 &post_turn_context,
                 turn_metadata,
                 turn_result,
                 &activity,
                 branch_effects,
-            ),
+            )),
             |error| match error {
                 SessionError::StoppedByUser(_) => Outcome::Canceled,
                 _ => Outcome::Failed,
@@ -386,7 +390,11 @@ async fn prepare_turn_workspace(
                     Ok(PreparedTurnWorkspace { base_branch, env, snapshot })
                 }, |_: &SessionError| Outcome::Failed)
                 .await?;
-            SessionWorkerService::prepare_review_comment_turn(context, turn_metadata, prompt).await?;
+            // An automatic turn takes up no review work the user left.
+            if turn_metadata.automatic_batch().is_none() {
+                SessionWorkerService::prepare_review_comment_turn(context, turn_metadata, prompt)
+                    .await?;
+            }
 
             Ok(workspace)
         } => result,
@@ -478,7 +486,7 @@ async fn prepare_turn_request(
             let sandbox_escapes = take_sandbox_escapes(
                 &context.db,
                 &context.session_id,
-                turn_metadata.session_agent.kind(),
+                turn_metadata,
                 &request_kind,
             )
             .await;
@@ -511,18 +519,85 @@ async fn prepare_turn_request(
         .await
 }
 
+/// How a turn starts as far as automatic turns go: the brief an automatic
+/// turn runs on, `None` inside for any other turn, or `None` for an
+/// automatic turn that was released instead.
+type AutomaticStart = Option<Option<Box<OrchestratorTurn>>>;
+
+/// Builds the brief an automatic turn of `turn_metadata` runs on, before
+/// the turn changes anything about its session: `Some(Some(brief))` for an
+/// automatic turn that runs, and `Some(None)` for every other turn. An
+/// automatic turn runs only on its brief and never over the user's
+/// questions: when the session asks the user, or the brief cannot be built,
+/// as when its store cannot be read or the session stopped orchestrating
+/// since the turn was queued, the turn is released, so its events go to the
+/// user's next turn, and this returns `None`. The work is boxed, so the
+/// brief's reads add nothing to the state of every turn's future.
+fn start_automatic_turn<'a>(
+    context: &'a SessionWorkerContext,
+    turn_metadata: &'a TurnMetadata,
+) -> Pin<Box<dyn Future<Output = AutomaticStart> + Send + 'a>> {
+    Box::pin(async move {
+        let Some(batch_id) = turn_metadata.automatic_batch() else {
+            return Some(None);
+        };
+        let asks_the_user = *context
+            .status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            == Status::Question;
+        let turn = if asks_the_user {
+            None
+        } else {
+            context
+                .orchestration
+                .briefs
+                .automatic_turn(&context.session_id, &context.folder, batch_id)
+                .await
+        };
+        if let Some(turn) = turn {
+            return Some(Some(Box::new(turn)));
+        }
+        release_automatic_turn(
+            &context.db,
+            &context.transcript,
+            &context.app_event_tx,
+            &context.session_update_versions,
+            (&context.session_id, batch_id),
+            AutomaticTurnRelease::Abandoned,
+        )
+        .await;
+
+        None
+    })
+}
+
 /// Gives a user chat turn of a session that orchestrates its graphs the
 /// session's status brief, built now so it shows the graphs as they are
 /// when the turn starts, and keeps the scope of what the brief lists for
-/// the turn's directives. Generated turns, review-thread turns, and turns
-/// of other sessions run without one. The work is boxed, so the brief's
-/// reads add nothing to the state of every turn's future.
+/// the turn's directives. An automatic turn gets `automatic`, the brief of
+/// the events it holds, runs restricted, and stays marked as automatic
+/// whatever scope its brief gives. Other generated turns, review-thread
+/// turns, and turns of other sessions run without one. The work is boxed,
+/// so the brief's reads add nothing to the state of every turn's future.
 fn attach_orchestrator_brief<'a>(
     context: &'a SessionWorkerContext,
     turn_metadata: &'a mut TurnMetadata,
     request: &'a mut TurnRequest,
+    automatic: Option<Box<OrchestratorTurn>>,
 ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
+        // `start_automatic_turn` gives every automatic turn that runs its
+        // brief, and releases the rest before they reach this.
+        if let Some(turn) = automatic {
+            restrict_automatic_turn(request);
+            let mut scope = turn.scope;
+            scope.automatic_batch = turn_metadata.automatic_batch().map(str::to_string);
+            request.orchestrator_brief = Some(Box::new(turn.brief));
+            turn_metadata.orchestrator = Some(Box::new(scope));
+
+            return;
+        }
         if !turn_metadata.is_user_chat_turn() {
             return;
         }
@@ -548,19 +623,93 @@ fn attach_orchestrator_brief<'a>(
     })
 }
 
-/// Returns whether the model of a turn of `request_kind` by `agent_kind`
-/// may ask to run commands outside the sandbox, with the exact commands the
-/// session's user approved, and uses up the approvals that serve only this
-/// turn. Only interactive harness session turns ask, because the user
-/// approves through the session's questions; an unreadable approval list
-/// still lets the turn ask.
+/// Titles the session's request from the prompt of a turn of
+/// `turn_metadata` in the background. The host wrote an automatic turn's
+/// prompt, so it never titles the session.
+async fn title_request(
+    context: &SessionWorkerContext,
+    run_client: &Arc<dyn RunClient>,
+    prompt: &TurnPrompt,
+    turn_metadata: &TurnMetadata,
+    session_project_id: Option<i64>,
+) {
+    if turn_metadata.automatic_batch().is_some() {
+        return;
+    }
+    spawn_request_title_generation(
+        RequestTitleInput::from_worker(
+            context,
+            Arc::clone(run_client),
+            &prompt.text,
+            turn_metadata.session_agent,
+        ),
+        session_project_id,
+    )
+    .await;
+}
+
+/// Warms the session's cargo cache for a turn of `turn_metadata` in `env`,
+/// in the background, so it never delays or fails the turn. An automatic
+/// turn builds nothing, so it warms nothing.
+fn warm_cargo_cache(
+    context: &SessionWorkerContext,
+    turn_metadata: &TurnMetadata,
+    env: &ResolvedEnv,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if turn_metadata.automatic_batch().is_some() {
+        return None;
+    }
+
+    context.cargo_cache.warm(
+        &context.app_event_tx,
+        &context.session_id,
+        turn_metadata.session_agent.kind(),
+        env,
+        Announcement::Notices,
+    )
+}
+
+/// The branch effects a turn of `turn_metadata` may run: none for an
+/// automatic turn, which never commits or pushes, and `effects` for every
+/// other turn.
+pub(super) fn branch_effects_of(
+    turn_metadata: &TurnMetadata,
+    effects: post_turn::BranchEffects,
+) -> post_turn::BranchEffects {
+    if turn_metadata.automatic_batch().is_some() {
+        post_turn::BranchEffects::Withheld
+    } else {
+        effects
+    }
+}
+
+/// Makes `request` an automatic turn's: it may read the workspace but never
+/// edit it, and it makes at most three provider attempts, the calls it
+/// allotted from the pool, so a turn nobody asked for can only direct
+/// graphs.
+pub(super) fn restrict_automatic_turn(request: &mut TurnRequest) {
+    request.permission_mode = PermissionMode::ReadOnly;
+    request.provider_call_budget = Some(ag_contracts::ProviderCallBudget::new(
+        usize::try_from(SessionOrchestration::AUTOMATIC_TURN_CALLS).unwrap_or(usize::MAX),
+    ));
+}
+
+/// Returns whether the model of a turn of `turn_metadata` and
+/// `request_kind` may ask to run commands outside the sandbox, with the
+/// exact commands the session's user approved, and uses up the approvals
+/// that serve only this turn. Only interactive harness session turns the
+/// user is part of ask, because the user approves through the session's
+/// questions: an automatic turn neither asks nor uses up what the user
+/// approved for their next turn. An unreadable approval list still lets
+/// the turn ask.
 async fn take_sandbox_escapes(
     db: &AppRepositories,
     session_id: &str,
-    agent_kind: AgentKind,
+    turn_metadata: &TurnMetadata,
     request_kind: &AgentRequestKind,
 ) -> SandboxEscapes {
-    if agent_kind != AgentKind::Harness
+    if turn_metadata.session_agent.kind() != AgentKind::Harness
+        || turn_metadata.automatic_batch().is_some()
         || request_kind.protocol_profile() != ProtocolRequestProfile::SessionTurn
     {
         return SandboxEscapes::Unavailable;

@@ -1238,7 +1238,7 @@ async fn abandoned_graph_commands_notify_their_waiting_executor() {
     assert!(!command.can_run_while_question());
     cancellation.cancel();
     assert!(command.can_run_while_question());
-    SessionWorkerService::complete_skipped_session_command(&context, &command.command);
+    SessionWorkerService::complete_skipped_session_command(&context, &command.command).await;
     completion.finish(Err("duplicate completion".into()));
 
     // Assert

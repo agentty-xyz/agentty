@@ -1083,9 +1083,13 @@ async fn a_graph_that_ran_before_its_session_orchestrated_announces_nothing_old(
     // Arrange: `research` ran under a version without orchestration, so
     // the session has neither its orchestration nor its events.
     let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    // The completed graph's notices are all shown first, and the
+    // orchestration goes before its events, so a late reconcile records
+    // and announces nothing into the state the next statements replace.
+    wait_for_transcript(&app, "[Graph] `research` completed.").await;
     for statement in [
-        "DELETE FROM session_orchestration_event",
         "DELETE FROM session_orchestration",
+        "DELETE FROM session_orchestration_event",
         "UPDATE execution_graph_execution SET created_at = 1",
     ] {
         sqlx::query(statement)
@@ -1149,4 +1153,42 @@ async fn a_graph_that_ran_before_its_session_orchestrated_announces_nothing_old(
             ),
         ]
     );
+}
+
+#[tokio::test]
+async fn an_automatic_turns_brief_lists_the_events_it_holds_and_offers_only_its_directives() {
+    // Arrange: `research` completed, so two settlements are unclaimed.
+    let (app, directory, _pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    let session = SessionId::from("sess");
+    app.services
+        .db()
+        .session_orchestration()
+        .claim_automatic_turn("sess", "auto")
+        .await
+        .expect("claim");
+
+    // Act
+    let automatic = app
+        .services
+        .automatic_turn(&session, directory.path(), "auto")
+        .await
+        .expect("orchestrated");
+    let user = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await
+        .expect("orchestrated");
+
+    // Assert
+    assert_eq!(automatic.brief.events.len(), 2);
+    assert_eq!(automatic.scope.events.len(), 2);
+    assert_eq!(
+        automatic.brief.directive_kinds,
+        crate::app::automatic_turn::AUTOMATIC_DIRECTIVE_KINDS
+    );
+    assert_eq!(automatic.scope.automatic_batch.as_deref(), Some("auto"));
+    // The user's next brief does not show what the automatic turn holds.
+    assert_eq!(user.brief.events, []);
+    assert_eq!(user.scope.automatic_batch, None);
 }

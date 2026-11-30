@@ -31,6 +31,7 @@ use super::steering::{QueuedMessageSteering, SteeringDeliveries};
 use super::task::SessionTranscriptMessageAppend;
 use super::{SessionTaskService, graph_turn, isolation, session_folder, task_turn, turn};
 use crate::analytics::{TurnOutcome, TurnSelection};
+use crate::app::automatic_turn::release_automatic_turn;
 use crate::app::branch_publish::{
     BranchPublishTaskContext, BranchPublishTaskSession, review_request_from_publish_result,
     run_branch_publish_action,
@@ -51,7 +52,8 @@ use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::transient_message::{GeneratedTurnLabels, GeneratedTurnUpdate};
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{
-    AppRepositories, GRAPH_NODE_ACTIVITY_OPERATION_KIND, OperationRepository, SessionOperationRow,
+    AppRepositories, AutomaticTurnRelease, GRAPH_NODE_ACTIVITY_OPERATION_KIND, OperationRepository,
+    SessionOperationRow,
 };
 use crate::infra::fs::FsClient;
 
@@ -96,9 +98,11 @@ pub(super) struct TurnMetadata {
     /// answer may send to a graph node: a new or queued message, or a shown
     /// message from a device, but not answers to questions.
     pub(super) forwards_prompt: bool,
-    /// What the turn's graph directives may name, set at turn start when a
-    /// user chat turn of an orchestrated session carries a status brief;
-    /// `None` for every other turn, whose directives the host ignores.
+    /// What the turn's graph directives may name: set at turn start when a
+    /// user chat turn of an orchestrated session carries a status brief,
+    /// and carried from when it is queued by an automatic turn, which marks
+    /// its batch; `None` for every other turn, whose directives the host
+    /// ignores.
     pub(super) orchestrator: Option<Box<OrchestratorScope>>,
     /// Published-upstream reference captured when the turn was queued,
     /// consumed after turn completion by the auto-push workflow.
@@ -116,6 +120,12 @@ impl TurnMetadata {
     /// read its status brief.
     pub(super) fn is_user_chat_turn(&self) -> bool {
         self.is_user_message
+    }
+
+    /// The batch of an automatic orchestrator turn, which it carries from
+    /// when it was queued; `None` for every other turn.
+    pub(super) fn automatic_batch(&self) -> Option<&str> {
+        self.orchestrator.as_deref()?.automatic_batch.as_deref()
     }
 }
 
@@ -410,18 +420,22 @@ impl SessionWorkerHost {
     /// Returns whether `work` is a chat turn on the session's own
     /// conversation, the only turn queued prompts can be steered into.
     fn is_chat_turn(work: &ScheduledSessionWork) -> bool {
-        matches!(
-            work,
-            ScheduledSessionWork::Message(_)
-                | ScheduledSessionWork::Command(ScheduledSessionCommand {
-                    command: SessionCommand::Run {
-                        request_kind: AgentRequestKind::SessionStart
-                            | AgentRequestKind::SessionResume,
+        match work {
+            ScheduledSessionWork::Message(_) => true,
+            // A message never joins an automatic turn: it waits behind it
+            // and runs as the user's own turn.
+            ScheduledSessionWork::Command(ScheduledSessionCommand {
+                command:
+                    SessionCommand::Run {
+                        request_kind:
+                            AgentRequestKind::SessionStart | AgentRequestKind::SessionResume,
+                        turn_metadata,
                         ..
                     },
-                    ..
-                })
-        )
+                ..
+            }) => turn_metadata.automatic_batch().is_none(),
+            ScheduledSessionWork::Command(_) => false,
+        }
     }
 
     /// Ends the traces of this session's prompts that left the queue.
@@ -611,7 +625,8 @@ impl ag_worker::WorkerHost for SessionWorkerHost {
                 SessionWorkerService::complete_skipped_session_command(
                     &self.context,
                     &command.command,
-                );
+                )
+                .await;
             }
             ScheduledSessionWork::Message(message) => {
                 self.message_traces
@@ -668,8 +683,8 @@ pub(super) struct SessionWorkerContext {
     /// Harness models a Fast default naming one needs ready before title
     /// and auto-commit utility prompts use it.
     pub(super) harness_models: HarnessModels,
-    /// What a user chat turn needs when the session orchestrates its
-    /// graphs.
+    /// What a user chat turn or an automatic turn needs when the session
+    /// orchestrates its graphs.
     pub(super) orchestration: TurnOrchestration,
     /// In-memory queue of prompts staged while the session is `InProgress`.
     ///
@@ -1823,7 +1838,7 @@ impl SessionWorkerService {
             Self::should_skip_worker_command(context, &operation_id).await
         };
         if should_skip {
-            Self::complete_skipped_session_command(context, &command);
+            Self::complete_skipped_session_command(context, &command).await;
 
             return None;
         }
@@ -2062,7 +2077,23 @@ impl SessionWorkerService {
 
     /// Resolves external observers when a queued command is canceled or
     /// otherwise finishes before worker execution begins.
-    fn complete_skipped_session_command(context: &SessionWorkerContext, command: &SessionCommand) {
+    async fn complete_skipped_session_command(
+        context: &SessionWorkerContext,
+        command: &SessionCommand,
+    ) {
+        if let SessionCommand::Run { turn_metadata, .. } = command
+            && let Some(batch_id) = turn_metadata.automatic_batch()
+        {
+            release_automatic_turn(
+                &context.db,
+                &context.transcript,
+                &context.app_event_tx,
+                &context.session_update_versions,
+                (&context.session_id, batch_id),
+                AutomaticTurnRelease::Abandoned,
+            )
+            .await;
+        }
         if let SessionCommand::RunGraphTask(task) = command {
             task.completion
                 .finish(Err("Graph task was canceled or already settled before \
