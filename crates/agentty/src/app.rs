@@ -34,6 +34,7 @@ mod link_copy;
 mod merge_queue;
 mod message_admission;
 mod orchestration_event;
+mod orchestration_reconcile;
 pub(crate) mod orchestrator;
 pub(crate) mod orchestrator_brief;
 pub(crate) mod platform;

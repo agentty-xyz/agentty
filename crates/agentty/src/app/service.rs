@@ -45,6 +45,9 @@ pub struct AppServices {
     pub(super) graph_drivers: crate::app::execution_graph::GraphDrivers,
     pub(super) graph_resources: Arc<ag_worker::GraphResources>,
     pub(super) graph_wake: tokio::sync::watch::Sender<u64>,
+    /// Settlement reconciles in flight per orchestrated session.
+    pub(super) orchestration_reconciles:
+        crate::app::orchestration_reconcile::OrchestrationReconciles,
     /// Graph outputs whose chat reply is waiting for its background decision.
     pub(super) output_reply_decisions: super::graph_reply_decision::ReplyDecisions,
     /// Confirmed cancels and reported outcomes of task worktree removal.
@@ -145,6 +148,8 @@ impl AppServices {
             graph_wake: tokio::sync::watch::channel(0).0,
             graph_budget_writers: crate::app::graph_budget::GraphBudgetWriters::default(),
             graph_drivers: Arc::default(),
+            orchestration_reconciles:
+                crate::app::orchestration_reconcile::OrchestrationReconciles::default(),
             output_reply_decisions: Arc::default(),
             task_worktree_ledger: crate::app::session::TaskWorktreeLedger::default(),
             task_worktree_space: crate::app::session::TaskWorktreeSpace::default(),
