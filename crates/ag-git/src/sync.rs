@@ -24,7 +24,7 @@ use super::repo::{
     AsyncGitCommand, AsyncGitCommandOutput, AsyncGitCommandRunner, ProcessAsyncGitCommandRunner,
     command_output_detail, run_git_command, run_git_command_output_sync,
     run_git_command_output_with_env_sync, run_git_command_sync, run_git_command_with_runner,
-    spawn_blocking_in_context,
+    run_history_git_command, spawn_blocking_in_context,
 };
 use crate::ThreadSleeper;
 
@@ -308,7 +308,7 @@ pub(crate) async fn head_short_hash(repo_path: PathBuf) -> Result<String, GitErr
 /// Returns a [`GitError`] if resolving `HEAD` fails.
 pub(crate) async fn head_hash(repo_path: PathBuf) -> Result<String, GitError> {
     let error_context = "Failed to resolve HEAD hash";
-    let output = run_git_command(
+    let output = run_history_git_command(
         repo_path,
         vec!["rev-parse".to_string(), "HEAD".to_string()],
         error_context.to_string(),
@@ -331,7 +331,7 @@ pub(crate) async fn head_hash(repo_path: PathBuf) -> Result<String, GitError> {
 /// Returns a [`GitError`] if the reference cannot be resolved to a commit.
 pub(crate) async fn ref_hash(repo_path: PathBuf, reference: String) -> Result<String, GitError> {
     let error_context = format!("Failed to resolve `{reference}` hash");
-    let output = run_git_command(
+    let output = run_history_git_command(
         repo_path,
         vec![
             "rev-parse".to_string(),
@@ -918,7 +918,7 @@ pub(crate) async fn is_worktree_clean(repo_path: PathBuf) -> Result<bool, GitErr
 /// # Errors
 /// Returns a [`GitError`] if the status command cannot be executed.
 pub(crate) async fn worktree_status(repo_path: PathBuf) -> Result<String, GitError> {
-    run_git_command(
+    run_history_git_command(
         repo_path,
         vec![
             "status".to_string(),
@@ -1825,7 +1825,7 @@ pub(crate) async fn has_commits_since(
     spawn_blocking_in_context(move || -> Result<bool, GitError> {
         let rev_list_output = run_git_command_sync(
             &repo_path,
-            &["rev-list", "--count", &format!("{base_branch}..HEAD")],
+            &["rev-list", "--count", &format!("{base_branch}..HEAD"), "--"],
             "Failed to count commits since base branch",
         )?;
         let commit_count = parse_commit_count(&rev_list_output, &base_branch)?;
@@ -1851,6 +1851,7 @@ pub(crate) async fn commit_messages_since(
             "--reverse".to_string(),
             "--format=%B%x00".to_string(),
             format!("{base_branch}..HEAD"),
+            "--".to_string(),
         ],
         "Git log failed".to_string(),
     )

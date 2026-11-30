@@ -6,6 +6,8 @@ mod client;
 mod diff;
 /// Typed error types for git infrastructure operations.
 mod error;
+/// Verified reads of a range of commits.
+mod history;
 /// Commit hooks run outside the host Git process.
 mod hook;
 /// Squash-merge workflows.
@@ -39,13 +41,19 @@ pub use client::{GitClient, GitFuture, RealGitClient};
 pub use diff::{DiffFile, hunk_starts};
 /// Re-exported typed error for git infrastructure operations.
 pub use error::GitError;
+pub use history::{
+    CommitMessage, CommitRange, CommitReach, MAX_COMMIT_BYTES, MAX_RANGE_COMMITS, MAX_REACH_COMMITS,
+};
+pub(crate) use history::{commit_reaches, read_commit_range};
 #[cfg(any(test, feature = "test-utils"))]
 pub use hook::MockCommitHookRunner;
 pub use hook::{CommitHookRunner, HookOutput, PRE_COMMIT_HOOK_COMMAND, PRE_COMMIT_HOOK_LABEL};
 pub use merge::SquashMergeOutcome;
 pub(crate) use merge::{has_merge_conflicts, squash_merge, squash_merge_diff};
 pub use publish::{CommitPushOutcome, RemoteRefusal};
-pub(crate) use publish::{is_ancestor, push_commit_with_lease, remote_branch_head, remote_refusal};
+pub(crate) use publish::{
+    is_ancestor, is_shallow_repository, push_commit_with_lease, remote_branch_head, remote_refusal,
+};
 pub use rebase::{InProgressGitOperation, RebaseStepResult};
 pub(crate) use rebase::{
     abort_rebase, has_unmerged_paths, in_progress_operation, is_rebase_in_progress,

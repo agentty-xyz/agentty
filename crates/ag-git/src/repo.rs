@@ -9,6 +9,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 use ag_telemetry::{Context, Outcome, Span, TraceContextExt};
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command as AsyncCommand;
 use tokio::task::{JoinError, spawn_blocking};
 use tokio::time;
@@ -100,6 +101,12 @@ pub(super) struct AsyncGitCommand {
     pub(super) environment: Vec<(String, String)>,
     /// Repository or worktree used as the process working directory.
     pub(super) repo_path: PathBuf,
+    /// Bytes written to the process's standard input, which is empty
+    /// without them.
+    pub(super) stdin: Option<Vec<u8>>,
+    /// Bytes of standard output the host reads at most; past them the
+    /// process is stopped and the command fails.
+    pub(super) max_stdout: Option<usize>,
 }
 
 impl AsyncGitCommand {
@@ -109,7 +116,24 @@ impl AsyncGitCommand {
             arguments,
             environment: Vec::new(),
             repo_path,
+            stdin: None,
+            max_stdout: None,
         }
+    }
+
+    /// Stops the process and fails the command past `max_stdout` bytes of
+    /// standard output.
+    pub(super) fn with_max_stdout(mut self, max_stdout: usize) -> Self {
+        self.max_stdout = Some(max_stdout);
+
+        self
+    }
+
+    /// Writes `stdin` to the process's standard input.
+    pub(super) fn with_stdin(mut self, stdin: Vec<u8>) -> Self {
+        self.stdin = Some(stdin);
+
+        self
     }
 
     /// Applies environment overrides to this command.
@@ -387,6 +411,29 @@ pub(super) async fn run_git_command(
     .await
 }
 
+/// Runs a git command in `repo_path` as [`run_git_command`] does, reading
+/// history without a commit-graph file and fetching no missing object,
+/// which would run what the repository configures.
+///
+/// # Errors
+/// Returns what [`run_git_command`] returns.
+pub(super) async fn run_history_git_command(
+    repo_path: PathBuf,
+    args: Vec<String>,
+    error_context: String,
+) -> Result<String, GitError> {
+    let mut arguments = vec!["-c".to_string(), "core.commitGraph=false".to_string()];
+    arguments.extend(args);
+
+    run_git_command_with_runner(
+        AsyncGitCommand::new(repo_path, arguments)
+            .with_environment(vec![("GIT_NO_LAZY_FETCH".to_string(), "1".to_string())]),
+        &error_context,
+        &ProcessAsyncGitCommandRunner,
+    )
+    .await
+}
+
 /// Runs one asynchronous git command through an injected runner.
 pub(super) async fn run_git_command_with_runner(
     command: AsyncGitCommand,
@@ -483,6 +530,54 @@ impl GitCommandSpan {
     }
 }
 
+/// Reads `child`'s standard output and error to their ends and waits for
+/// it; past `max_stdout` bytes of standard output it stops the child and
+/// fails, so an answer larger than the host reads is never held.
+async fn read_output(
+    mut child: tokio::process::Child,
+    max_stdout: Option<usize>,
+) -> std::io::Result<Output> {
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    while stdout.is_some() || stderr.is_some() {
+        tokio::select! {
+            read = read_some(&mut stdout, &mut out) => read?,
+            read = read_some(&mut stderr, &mut err) => read?,
+        }
+        if max_stdout.is_some_and(|max_stdout| out.len() > max_stdout) {
+            child.start_kill()?;
+            child.wait().await?;
+
+            return Err(std::io::Error::other(
+                "Git answered with more output than the host reads",
+            ));
+        }
+    }
+
+    Ok(Output {
+        status: child.wait().await?,
+        stdout: out,
+        stderr: err,
+    })
+}
+
+/// Reads what `pipe` has into `into`, closing it at its end; a closed pipe
+/// never answers.
+async fn read_some(
+    pipe: &mut Option<impl tokio::io::AsyncRead + Unpin>,
+    into: &mut Vec<u8>,
+) -> std::io::Result<()> {
+    let Some(open) = pipe else {
+        return std::future::pending().await;
+    };
+    if tokio::io::AsyncReadExt::read_buf(open, into).await? == 0 {
+        *pipe = None;
+    }
+
+    Ok(())
+}
+
 /// Runs a cancellable git subprocess with an explicit runtime bound.
 async fn run_git_command_with_timeout(
     command: AsyncGitCommand,
@@ -494,14 +589,37 @@ async fn run_git_command_with_timeout(
     process
         .args(&command.arguments)
         .current_dir(&command.repo_path)
-        .stdin(Stdio::null())
+        .stdin(if command.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     apply_non_interactive_environment_async(&mut process, &command.arguments);
     for (key, value) in &command.environment {
         process.env(key, value);
     }
+    let stdin = command.stdin;
+    let max_stdout = command.max_stdout;
+    let run = async move {
+        let mut child = process.spawn()?;
+        let input = child.stdin.take();
+        // Written beside the read of the output, so neither pipe can fill
+        // while the other waits.
+        let write = async move {
+            if let (Some(mut input), Some(stdin)) = (input, stdin) {
+                // Git may stop reading early; its exit status says why.
+                let _ = input.write_all(&stdin).await;
+            }
+        };
+        let ((), output) = tokio::join!(write, read_output(child, max_stdout));
 
-    let output = match time::timeout(timeout, process.output()).await {
+        output
+    };
+
+    let output = match time::timeout(timeout, run).await {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
             span.failed(false);
@@ -782,10 +900,14 @@ fn disables_hooks<'argument>(arguments: impl IntoIterator<Item = &'argument str>
 /// locks it, and a prune in between deletes the record and fails the new
 /// session's checkout; Git's default maintenance strategy prunes from Git
 /// 2.54. Agentty prunes the records of the worktrees it removes itself.
-const HOST_GIT_CONFIGURATION: [(&str, &str); 3] = [
+///
+/// The host's commits store their messages in UTF-8 with no `encoding`
+/// header, which the check of a history before it is published refuses.
+const HOST_GIT_CONFIGURATION: [(&str, &str); 4] = [
     ("submodule.recurse", "false"),
     ("commit.status", "false"),
     ("maintenance.worktree-prune.auto", "0"),
+    ("i18n.commitEncoding", "UTF-8"),
 ];
 
 /// Makes Git read the history the objects record, ignoring `refs/replace`

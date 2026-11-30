@@ -8,8 +8,8 @@ use std::process::Command;
 use tempfile::{TempDir, tempdir};
 
 use super::{
-    CommitPushOutcome, RemoteRefusal, is_ancestor, push_commit_with_lease,
-    push_commit_with_lease_with_runner, remote_branch_head, remote_refusal,
+    CommitPushOutcome, RemoteRefusal, is_ancestor, is_shallow_repository, parse_shallow_answer,
+    push_commit_with_lease, push_commit_with_lease_with_runner, remote_branch_head, remote_refusal,
 };
 use crate::repo::{AsyncGitCommand, AsyncGitCommandOutput, MockAsyncGitCommandRunner};
 use crate::{GitClient, GitError, RealGitClient};
@@ -662,4 +662,36 @@ async fn only_the_exact_status_of_the_destination_is_an_outcome() {
             "{stdout}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_repository_is_shallow_once_it_names_a_shallow_commit() {
+    // Arrange
+    let remote = Remote::new();
+    let head = output(&remote.local, &["rev-parse", "HEAD"]);
+    let whole = is_shallow_repository(remote.local.clone()).await;
+    std::fs::write(remote.local.join(".git/shallow"), format!("{head}\n")).expect("shallow");
+
+    // Act
+    let shallow = is_shallow_repository(remote.local.clone()).await;
+
+    // Assert
+    assert!(matches!(whole, Ok(false)));
+    assert!(matches!(shallow, Ok(true)));
+}
+
+#[test]
+fn only_true_or_false_answers_whether_a_repository_is_shallow() {
+    // Arrange
+    let answers = ["true\n", "false\n", "maybe\n"];
+
+    // Act
+    let parsed = answers.map(parse_shallow_answer);
+
+    // Assert
+    assert!(matches!(parsed[0], Ok(true)));
+    assert!(matches!(parsed[1], Ok(false)));
+    assert!(
+        matches!(&parsed[2], Err(GitError::OutputParse(message)) if message.contains("`maybe`"))
+    );
 }

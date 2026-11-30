@@ -16,18 +16,19 @@ use super::sync::{
 use super::{
     abort_rebase, branch_checked_out_elsewhere, branch_tracking_statuses,
     check_pre_commit_hook_ready, clean_ignored, commit_all, commit_all_preserving_single_commit,
-    commit_messages_since, create_worktree, current_upstream_reference, delete_branch,
-    delete_branch_at, detect_git_info, diff, diff_changed_files, diff_stats, fetch_remote,
-    find_git_repo_root, get_ahead_behind, get_ref_ahead_behind, has_commits_since,
+    commit_messages_since, commit_reaches, create_worktree, current_upstream_reference,
+    delete_branch, delete_branch_at, detect_git_info, diff, diff_changed_files, diff_stats,
+    fetch_remote, find_git_repo_root, get_ahead_behind, get_ref_ahead_behind, has_commits_since,
     has_merge_conflicts, has_unmerged_paths, head_commit_message, head_hash, head_short_hash,
-    in_progress_operation, is_ancestor, is_rebase_in_progress, is_worktree_clean,
-    list_conflicted_files, list_local_commit_titles, list_staged_conflict_marker_files,
-    list_upstream_commit_titles, main_checkout_working_tree, main_repo_root, prune_worktrees,
-    pull_rebase, push_commit_with_lease, push_current_branch, push_session_branch, rebase,
-    rebase_continue, rebase_start, ref_hash, remote_branch_exists, remote_branch_head,
-    remote_refusal, remove_worktree, repo_url, run_pre_commit_hook, squash_merge,
-    squash_merge_diff, stage_all, sync, tracked_rule_ignored_directories, tracked_worktree_status,
-    unlock_worktree, worktree_lock, worktree_status,
+    in_progress_operation, is_ancestor, is_rebase_in_progress, is_shallow_repository,
+    is_worktree_clean, list_conflicted_files, list_local_commit_titles,
+    list_staged_conflict_marker_files, list_upstream_commit_titles, main_checkout_working_tree,
+    main_repo_root, prune_worktrees, pull_rebase, push_commit_with_lease, push_current_branch,
+    push_session_branch, read_commit_range, rebase, rebase_continue, rebase_start, ref_hash,
+    remote_branch_exists, remote_branch_head, remote_refusal, remove_worktree, repo_url,
+    run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync,
+    tracked_rule_ignored_directories, tracked_worktree_status, unlock_worktree, worktree_lock,
+    worktree_status,
 };
 
 /// Boxed async result used by [`GitClient`] trait methods.
@@ -566,6 +567,43 @@ pub trait GitClient: Send + Sync {
         descendant: String,
     ) -> GitFuture<Result<bool, GitError>>;
 
+    /// Reads the commits `head` reaches and `base` does not, as the objects
+    /// a push would send, verified by the host: each object hashes to its
+    /// ID and the set is closed under its parents down to `base`. See
+    /// [`crate::CommitRange`] for what it can find.
+    ///
+    /// # Errors
+    /// Returns an error for a commit that is no full object ID, when Git
+    /// cannot list or read the range, and for an object whose bytes do not
+    /// hash to its ID.
+    fn read_commit_range(
+        &self,
+        repo_path: PathBuf,
+        base: String,
+        head: String,
+    ) -> GitFuture<Result<crate::CommitRange, GitError>>;
+
+    /// Returns whether `head` reaches `base` through its parents, read from
+    /// commit objects the host hashed itself. See [`crate::CommitReach`].
+    ///
+    /// # Errors
+    /// Returns an error for a commit that is no full object ID, when Git
+    /// cannot list or read the commits, and for an object whose bytes do not
+    /// hash to its ID.
+    fn commit_reaches(
+        &self,
+        repo_path: PathBuf,
+        base: String,
+        head: String,
+    ) -> GitFuture<Result<crate::CommitReach, GitError>>;
+
+    /// Returns whether `repo_path` is shallow, so history read there can end
+    /// before the commits it names.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot tell.
+    fn is_shallow_repository(&self, repo_path: PathBuf) -> GitFuture<Result<bool, GitError>>;
+
     /// Resolves the current upstream reference for `repo_path`.
     ///
     /// # Errors
@@ -1035,6 +1073,28 @@ impl GitClient for RealGitClient {
         descendant: String,
     ) -> GitFuture<Result<bool, GitError>> {
         Box::pin(async move { is_ancestor(repo_path, ancestor, descendant).await })
+    }
+
+    fn read_commit_range(
+        &self,
+        repo_path: PathBuf,
+        base: String,
+        head: String,
+    ) -> GitFuture<Result<crate::CommitRange, GitError>> {
+        Box::pin(async move { read_commit_range(repo_path, base, head).await })
+    }
+
+    fn is_shallow_repository(&self, repo_path: PathBuf) -> GitFuture<Result<bool, GitError>> {
+        Box::pin(async move { is_shallow_repository(repo_path).await })
+    }
+
+    fn commit_reaches(
+        &self,
+        repo_path: PathBuf,
+        base: String,
+        head: String,
+    ) -> GitFuture<Result<crate::CommitReach, GitError>> {
+        Box::pin(async move { commit_reaches(repo_path, base, head).await })
     }
 
     fn remote_refusal(
