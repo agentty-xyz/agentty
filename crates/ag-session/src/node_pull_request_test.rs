@@ -4,13 +4,14 @@
 use std::num::NonZeroU64;
 
 use super::{
-    NodePublishBase, NodePublishConsent, NodePublishFacts, NodePublishReadiness, NodePublishWait,
+    NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishReadiness, NodePublishWait,
     NodePublishWorktree, NodePullRequestState, SessionNodePublish,
 };
 use crate::test_support::graph_node;
 use crate::{
     EnvId, ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, ForgeKind,
-    GraphNodeProgress, GraphNodeStatus, SessionId, TaskWorktreeId,
+    GraphNodeProgress, GraphNodeStatus, NodePublishProblem, NodeRemoteRefusal, SessionId,
+    TaskWorktreeId,
 };
 
 #[test]
@@ -155,6 +156,15 @@ fn a_worktree_whose_owner_did_not_succeed_or_that_no_node_uses_is_not_settled() 
     assert!(!graph.worktree_settled(&failed_owner, &other));
 }
 
+/// What a host reads for one worktree whose remote Git pushes to.
+#[derive(Clone, Copy, Debug)]
+struct NodePublishFacts {
+    consent: NodePublishConsent,
+    forge: Option<ForgeKind>,
+    worktree: NodePublishWorktree,
+    base: NodePublishBase,
+}
+
 /// Facts under which a worktree on trunk is ready.
 fn ready() -> NodePublishFacts {
     NodePublishFacts {
@@ -162,6 +172,22 @@ fn ready() -> NodePublishFacts {
         forge: Some(ForgeKind::GitHub),
         worktree: NodePublishWorktree::Publishable,
         base: NodePublishBase::Trunk,
+    }
+}
+
+/// Runs the stages over `facts` as a host does, stopping at the first wait.
+fn decide(facts: NodePublishFacts) -> NodePublishReadiness {
+    let stages = NodePublishCheck::forge(facts.forge).and_then(|on_forge| {
+        on_forge
+            .remote(None)
+            .expect("no refusal was given")
+            .consent(facts.consent)
+            .and_then(|consented| consented.worktree(facts.worktree))
+    });
+
+    match stages {
+        Ok(checked) => checked.base(facts.base),
+        Err(wait) => NodePublishReadiness::Wait(wait),
     }
 }
 
@@ -204,12 +230,12 @@ fn readiness_checks_consent_before_the_worktree() {
         };
 
         // Act
-        let allowed = NodePublishReadiness::decide(facts);
-        let undecided = NodePublishReadiness::decide(NodePublishFacts {
+        let allowed = decide(facts);
+        let undecided = decide(NodePublishFacts {
             consent: NodePublishConsent::Undecided,
             ..facts
         });
-        let declined = NodePublishReadiness::decide(NodePublishFacts {
+        let declined = decide(NodePublishFacts {
             consent: NodePublishConsent::Declined,
             ..facts
         });
@@ -293,8 +319,8 @@ fn readiness_checks_the_base_after_the_worktree() {
         let facts = NodePublishFacts { base, ..ready() };
 
         // Act
-        let readiness = NodePublishReadiness::decide(facts);
-        let still_working = NodePublishReadiness::decide(NodePublishFacts {
+        let readiness = decide(facts);
+        let still_working = decide(NodePublishFacts {
             worktree: NodePublishWorktree::StillWorking,
             ..facts
         });
@@ -395,7 +421,7 @@ fn consent_covers_only_the_remote_and_repository_the_user_saw() {
         assert_eq!(consent, expected, "{remote} {repository}");
     }
     assert_eq!(
-        NodePublishReadiness::decide(NodePublishFacts {
+        decide(NodePublishFacts {
             consent: NodePublishConsent::OtherRemote,
             ..ready()
         }),
@@ -424,17 +450,19 @@ fn progress_of_another_revision_or_graph_settles_nothing() {
 }
 
 #[test]
-fn only_a_github_remote_publishes_and_consent_comes_first() {
+fn only_a_github_remote_publishes_and_the_forge_comes_before_consent() {
     // Arrange
     let cases = [
         (Some(ForgeKind::GitLab), NodePublishConsent::Allowed),
         (None, NodePublishConsent::Allowed),
         (None, NodePublishConsent::Undecided),
+        (Some(ForgeKind::GitLab), NodePublishConsent::Declined),
+        (Some(ForgeKind::GitHub), NodePublishConsent::Undecided),
     ];
 
     // Act
     let readiness = cases.map(|(forge, consent)| {
-        NodePublishReadiness::decide(NodePublishFacts {
+        decide(NodePublishFacts {
             consent,
             forge,
             ..ready()
@@ -447,7 +475,38 @@ fn only_a_github_remote_publishes_and_consent_comes_first() {
         [
             NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
             NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
+            NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
+            NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
             NodePublishReadiness::Wait(NodePublishWait::AwaitingConsent),
         ]
     );
+}
+
+#[test]
+fn a_remote_git_refuses_to_push_to_holds_back_before_any_decision() {
+    // Arrange
+    let refusals = [
+        (
+            NodeRemoteRefusal::NotConfigured,
+            NodePublishProblem::RemoteNotConfigured,
+        ),
+        (
+            NodeRemoteRefusal::PushUrlDiffers,
+            NodePublishProblem::PushUrlDiffers,
+        ),
+        (
+            NodeRemoteRefusal::SeveralUrls,
+            NodePublishProblem::SeveralUrls,
+        ),
+        (NodeRemoteRefusal::Mirror, NodePublishProblem::Mirror),
+    ];
+
+    for (refusal, problem) in refusals {
+        // Act
+        let held = NodePublishCheck::forge(Some(ForgeKind::GitHub))
+            .map(|on_forge| on_forge.remote(Some(refusal)).map(|_| ()));
+
+        // Assert
+        assert_eq!(held, Ok(Err(problem)), "{refusal:?}");
+    }
 }

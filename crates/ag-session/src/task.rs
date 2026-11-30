@@ -62,10 +62,12 @@ pub struct Task {
 }
 
 impl Task {
-    /// Returns the shared environment used by this task and all its attempts.
+    /// Returns the session's shared environment, its own worktree, named by
+    /// the session that owns this task.
     ///
-    /// The immutable, persisted session ownership is the environment binding;
-    /// no second record or independently mutable workspace assignment exists.
+    /// It is not where every attempt works: a graph node's attempt works in
+    /// the Env its [`crate::GraphNode::env_id`] names, which can be a task
+    /// worktree of its own.
     pub fn env_id(&self) -> EnvId {
         EnvId::SessionWorktree(self.session_id.clone())
     }

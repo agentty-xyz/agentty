@@ -45,7 +45,11 @@ pub struct TaskAgentContext {
 }
 
 impl TaskAgentContext {
-    /// Returns the session-owned environment shared by this context's attempts.
+    /// Returns the session's shared environment, its own worktree.
+    ///
+    /// A graph node's attempts in this context work in the Env its
+    /// [`crate::GraphNode::env_id`] names instead, which can be a task
+    /// worktree of its own.
     pub fn env_id(&self) -> EnvId {
         EnvId::SessionWorktree(self.session_id.clone())
     }
