@@ -145,7 +145,7 @@ fn header_title(view: &GraphView) -> String {
             |progress| format!("{:?}", progress.status)
         ),
         view.worktree_use(),
-        view.call_pool_use(),
+        view.orchestrator_header(),
     )
 }
 
@@ -405,6 +405,7 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
         {
             actions.push(PROPOSAL_REPLY_HINT);
         }
+        push_orchestrator_hint(view, &mut actions);
         return actions;
     }
     if view.can_accept() {
@@ -448,8 +449,19 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
     if view.can_offer_reclaim() {
         actions.push("f free disk space");
     }
+    push_orchestrator_hint(view, &mut actions);
 
     actions
+}
+
+/// Adds the hint of `O`, which switches the session's orchestrator, when
+/// the session orchestrates its graphs.
+fn push_orchestrator_hint(view: &GraphView, actions: &mut Vec<&'static str>) {
+    match view.is_orchestrating {
+        Some(true) => actions.push("O switch orchestrator off"),
+        Some(false) => actions.push("O switch orchestrator on"),
+        None => {}
+    }
 }
 
 fn details(view: &GraphView) -> String {

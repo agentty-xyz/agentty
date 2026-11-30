@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT OR IGNORE INTO session_orchestration_event\n    (session_id, kind, graph_id, node_id, execution, excerpt, notice, is_announced, created_at)\nSELECT ?, ?, ?, ?, ?, ?, ?, ?, ?\nFROM session_orchestration o\nWHERE o.session_id = ? AND o.is_enabled = 1 AND EXISTS (\n    SELECT 1\n    FROM execution_graph_execution e\n    WHERE e.execution_graph_id = ?\n        AND (? = '' OR e.node_id = ?)\n        AND e.created_at >= o.enabled_at\n        AND COALESCE(\n            (SELECT run.finished_at FROM agent_run run WHERE run.id = e.agent_run_id),\n            (\n                SELECT operation.finished_at\n                FROM task_attempt attempt\n                JOIN session_operation operation ON operation.id = attempt.session_operation_id\n                WHERE attempt.id = e.task_attempt_id\n            ),\n            o.switched_on_at\n        ) >= o.switched_on_at\n        AND (? = '' OR e.id = (\n            SELECT MAX(latest.id)\n            FROM execution_graph_execution latest\n            WHERE latest.execution_graph_id = e.execution_graph_id\n                AND latest.node_id = e.node_id\n        ))\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "3e502ee9650abb6bbbfab91eaf2c268e929b3f41538613c2e18b851fb9c259e4"
+}

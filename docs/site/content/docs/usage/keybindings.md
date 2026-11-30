@@ -238,6 +238,7 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `b`                              | Add provider calls to a spent budget, or raise the chat's call pool when none is selected |
 | `x`                              | Confirm cancellation of the whole graph                                                   |
 | `f`                              | List ignored worktree directories to free                                                 |
+| `O`                              | Switch the session's orchestrator, and its automatic turns, off or on                     |
 | `Enter`                          | Submit graph input                                                                        |
 | `Ctrl+r`                         | Refresh and reconcile a rejected draft                                                    |
 | `PageUp` / `PageDown` in input   | Scroll the editor notice                                                                  |

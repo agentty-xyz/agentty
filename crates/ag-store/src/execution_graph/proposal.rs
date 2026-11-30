@@ -297,9 +297,11 @@ impl SqliteGraphRepository {
         // The session's first approved proposal switches orchestration on;
         // later approvals find the row and change nothing.
         sqlx::query(
-            "INSERT OR IGNORE INTO session_orchestration (session_id, enabled_at) VALUES (?, ?)",
+            "INSERT OR IGNORE INTO session_orchestration (session_id, enabled_at, switched_on_at) \
+             VALUES (?, ?, ?)",
         )
         .bind(state.input.session_id.as_str())
+        .bind(now)
         .bind(now)
         .execute(&mut *connection)
         .await?;

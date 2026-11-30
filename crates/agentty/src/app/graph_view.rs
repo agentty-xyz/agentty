@@ -12,8 +12,8 @@ use ag_session::{
 use uuid::Uuid;
 
 use super::command_gateway::{
-    CommandDelivery, CommandInitiator, DiscardTaskWorktreeRequest, SessionCallPoolExtension,
-    SessionCommand, SessionMutation,
+    CommandDelivery, CommandInitiator, DiscardTaskWorktreeRequest, OrchestrationSwitch,
+    SessionCallPoolExtension, SessionCommand, SessionMutation,
 };
 use super::{App, SessionManager};
 use crate::app::session::RECLAIM_MIN_BYTES;
@@ -55,8 +55,8 @@ impl App {
             .await?;
         view.task_worktrees =
             SessionManager::task_worktree_usage(&self.services, &view.restore.session_id).await;
-        view.orchestrator_calls =
-            Self::orchestrator_call_use(self.services.db(), &view.restore.session_id).await;
+        (view.orchestrator_calls, view.is_orchestrating) =
+            Self::orchestrator_state(self.services.db(), &view.restore.session_id).await;
         view.selects_first_node = false;
         view.selected_output = view
             .selected_output
@@ -126,22 +126,35 @@ impl App {
         }
     }
 
-    /// Returns the provider calls the orchestrator of `session_id` allotted
-    /// and its pool, or `None` when the session does not orchestrate its
-    /// graphs or its state cannot be read, since the count is informational.
-    async fn orchestrator_call_use(db: &AppRepositories, session_id: &str) -> Option<(u64, u64)> {
-        db.session_orchestration()
+    /// Returns what the graph view shows of the orchestrator of
+    /// `session_id`: the provider calls it allotted and its pool, or `None`
+    /// when it is off or its state cannot be read, since the count is
+    /// informational; and whether it is on, or `None` when the session never
+    /// orchestrated, so `O` has nothing to switch.
+    async fn orchestrator_state(
+        db: &AppRepositories,
+        session_id: &str,
+    ) -> (Option<(u64, u64)>, Option<bool>) {
+        let orchestration = db
+            .session_orchestration()
             .load_session_orchestration(session_id)
             .await
             .ok()
-            .flatten()
+            .flatten();
+        let calls = orchestration
+            .as_ref()
             .filter(|orchestration| orchestration.is_enabled)
             .map(|orchestration| {
                 (
                     orchestration.provider_call_allotted_count,
                     orchestration.provider_call_pool_limit,
                 )
-            })
+            });
+
+        (
+            calls,
+            orchestration.map(|orchestration| orchestration.is_enabled),
+        )
     }
 
     /// Starts measuring, off the key handler, what freeing disk space in
@@ -360,6 +373,27 @@ impl App {
             CommandInitiator::SessionView,
             CommandDelivery::Admission {
                 request,
+                response_tx: None,
+            },
+        ))
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    /// Switches the orchestrator of `view`'s session, and its automatic
+    /// turns with it, on or off, whatever graph or proposal the view shows.
+    pub(crate) async fn switch_orchestrator(
+        &mut self,
+        view: &GraphView,
+        is_enabled: bool,
+    ) -> Result<(), String> {
+        self.admit_session_command(SessionCommand::new(
+            CommandInitiator::SessionView,
+            CommandDelivery::Admission {
+                request: SessionMutation::SetOrchestration(OrchestrationSwitch {
+                    is_enabled,
+                    session_id: view.restore.session_id.clone(),
+                }),
                 response_tx: None,
             },
         ))

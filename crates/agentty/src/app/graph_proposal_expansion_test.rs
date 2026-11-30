@@ -392,7 +392,7 @@ async fn inspector_call_pool_use(app: &App) -> String {
     );
     app.load_graph_view(&mut view).await.expect("inspector");
 
-    view.call_pool_use()
+    view.orchestrator_header()
 }
 
 /// The brief of `sess` once its graphs can no longer be read.

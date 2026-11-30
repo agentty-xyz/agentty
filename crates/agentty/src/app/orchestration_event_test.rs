@@ -388,6 +388,7 @@ fn enabled_orchestration() -> ag_store::MockSessionOrchestrationRepository {
         is_enabled: true,
         provider_call_allotted_count: 0,
         provider_call_pool_limit: 200,
+        switched_on_at: 0,
     };
     let mut repository = ag_store::MockSessionOrchestrationRepository::new();
     repository

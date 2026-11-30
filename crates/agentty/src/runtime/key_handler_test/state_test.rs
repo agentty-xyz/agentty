@@ -970,3 +970,72 @@ async fn test_handle_key_event_submits_completed_diff_comments() {
     assert!(matches!(app.mode, AppMode::Diff { .. }));
     assert!(app.needs_redraw());
 }
+
+#[tokio::test]
+async fn o_in_the_graph_view_switches_the_orchestrator_and_says_why_it_could_not() {
+    // Arrange: an orchestrated session's graph view.
+    let (mut app, _directory) = crate::app::orchestrator::tests::orchestrated_app(None).await;
+    let mut view = crate::presentation::execution_graph::GraphView::new(ConfirmationViewMode {
+        scroll_offset: None,
+        session_id: "sess".into(),
+    });
+    app.load_graph_view(&mut view).await.expect("view");
+    app.mode = AppMode::ExecutionGraph(Box::new(view));
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("terminal");
+    let presentation = PresentationState::default();
+    let press_o = KeyEvent::new(KeyCode::Char('O'), KeyModifiers::SHIFT);
+
+    let shown = |app: &crate::app::App| match &app.mode {
+        AppMode::ExecutionGraph(view) => (view.is_orchestrating, view.notice.clone()),
+        _ => (None, String::new()),
+    };
+
+    // Act: switch it off and on, then off again, and fail to switch it on.
+    let mut switched = Vec::new();
+    for _ in 0..3 {
+        handle_key_event(&mut app, &presentation, &mut terminal, press_o)
+            .await
+            .expect("switched");
+        switched.push(shown(&app));
+    }
+    let off = crate::infra::db::SessionOrchestration {
+        automatic_turn_count: 0,
+        enabled_at: 0,
+        is_automatic_turn_stop_announced: false,
+        is_automatic_turn_enabled: false,
+        is_enabled: false,
+        provider_call_allotted_count: 0,
+        provider_call_pool_limit: 200,
+        switched_on_at: 0,
+    };
+    let mut refusing = ag_store::MockSessionOrchestrationRepository::new();
+    refusing
+        .expect_load_session_orchestration()
+        .returning(move |_| Ok(Some(off.clone())));
+    refusing
+        .expect_set_session_orchestration_enabled()
+        .returning(|_, _| {
+            Err(ag_store::DbError::InvalidData {
+                entity: "session orchestration",
+                reason: "unavailable".into(),
+            })
+        });
+    app.services
+        .set_session_orchestration_repository(std::sync::Arc::new(refusing));
+    handle_key_event(&mut app, &presentation, &mut terminal, press_o)
+        .await
+        .expect("refused");
+
+    // Assert
+    assert_eq!(
+        switched,
+        [
+            (Some(false), "Orchestrator off".to_string()),
+            (Some(true), "Orchestrator on".to_string()),
+            (Some(false), "Orchestrator off".to_string()),
+        ]
+    );
+    assert!(matches!(&app.mode, AppMode::ExecutionGraph(view)
+        if view.is_orchestrating == Some(false) && view.notice.contains("unavailable")));
+}

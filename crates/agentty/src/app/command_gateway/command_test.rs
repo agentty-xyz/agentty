@@ -68,6 +68,7 @@ fn remote_control_is_served_exactly_the_mutations_the_owner_approved() {
         (resume_execution_graph(), RemoteScope::NotServed),
         (extend_execution_graph_budget(), RemoteScope::NotServed),
         (extend_session_call_pool(), RemoteScope::NotServed),
+        (set_orchestration(), RemoteScope::NotServed),
         (continue_execution_graph_node(), RemoteScope::NotServed),
         (start_execution_graph(), RemoteScope::NotServed),
         (accept_execution_graph_result(), RemoteScope::NotServed),
@@ -221,6 +222,7 @@ fn every_mutation() -> Vec<SessionMutation> {
         resume_execution_graph(),
         extend_execution_graph_budget(),
         extend_session_call_pool(),
+        set_orchestration(),
         continue_execution_graph_node(),
         start_execution_graph(),
         accept_execution_graph_result(),
@@ -236,7 +238,7 @@ fn every_mutation() -> Vec<SessionMutation> {
 }
 
 /// Number of [`SessionMutation`] shapes [`variant_number`] tells apart.
-const MUTATION_VARIANTS: usize = 29;
+const MUTATION_VARIANTS: usize = 30;
 
 /// Numbers each mutation shape. A new variant fails to compile here until
 /// it is numbered; keep [`MUTATION_VARIANTS`] one past the highest number,
@@ -277,6 +279,7 @@ fn variant_number(mutation: &SessionMutation) -> usize {
         SessionMutation::CancelExecutionGraphNode { .. } => 26,
         SessionMutation::DiscardTaskWorktree { .. } => 27,
         SessionMutation::ExtendSessionCallPool(_) => 28,
+        SessionMutation::SetOrchestration(_) => 29,
     }
 }
 
@@ -601,6 +604,13 @@ fn extend_session_call_pool() -> SessionMutation {
     SessionMutation::ExtendSessionCallPool(super::SessionCallPoolExtension {
         action_id: "pool".into(),
         additional_calls: 1,
+        session_id: "sess".into(),
+    })
+}
+
+fn set_orchestration() -> SessionMutation {
+    SessionMutation::SetOrchestration(super::OrchestrationSwitch {
+        is_enabled: false,
         session_id: "sess".into(),
     })
 }

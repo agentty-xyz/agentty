@@ -2419,10 +2419,13 @@ async fn seed_orchestrated_graph(
     // The app runs on the pinned clock, so the session orchestrates from
     // its time, as an approval in the app would. Automatic turns stay off
     // unless a scenario is about them.
-    sqlx::query("UPDATE session_orchestration SET enabled_at = ?, is_automatic_turn_enabled = 0")
-        .bind(common::PINNED_CLOCK_UNIX_SECONDS)
-        .execute(database.pool())
-        .await?;
+    sqlx::query(
+        "UPDATE session_orchestration SET enabled_at = ?1, switched_on_at = ?1, \
+         is_automatic_turn_enabled = 0",
+    )
+    .bind(common::PINNED_CLOCK_UNIX_SECONDS)
+    .execute(database.pool())
+    .await?;
 
     Ok(())
 }
@@ -3039,6 +3042,59 @@ async fn an_automatic_turn_acts_on_a_failure_and_stops_once_nothing_remains() ->
                     assert!(settled.contains("2 of 3, started by 2 settled events"));
                     assert!(!settled.contains("3 of 3"));
                     assert!(!settled.contains("Send a message to continue"));
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// The graph view's `O` switches the session's orchestrator off, which the
+/// chat says, and on again.
+#[tokio::test]
+async fn o_switches_the_orchestrator_off_and_on() -> E2eResult {
+    // Arrange
+    FeatureTest::new("o_switches_the_orchestrator_off_and_on")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_worktree_session(env)))
+        .run(
+            |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("O switch orchestrator off", 5000)
+                    .write_text("O")
+                    .wait_for_text("O switch orchestrator on", 5000)
+                    .capture_labeled("off", "The inspector offers switching it back on")
+                    .press_key("q")
+                    .wait_for_text("The orchestrator is off", 5000)
+                    .capture_labeled("notice", "The chat says the orchestrator is off")
+                    .press_key("w")
+                    .wait_for_text("O switch orchestrator on", 5000)
+                    .write_text("O")
+                    .wait_for_text("O switch orchestrator off", 5000)
+                    .press_key("q")
+                    .wait_for_text("The orchestrator is on", 5000)
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let off = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(off.cols(), off.rows());
+                    assertion::assert_text_in_region(&off, "O switch orchestrator on", &full);
+                    assertion::assert_text_in_region(&off, "| Orchestrator off", &full);
+                    let notice = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(notice.cols(), notice.rows());
+                    assertion::assert_text_in_region(
+                        &notice,
+                        "The orchestrator is off: your messages carry no graph",
+                        &full,
+                    );
                 })
             },
         )

@@ -939,6 +939,20 @@ on; send a message to continue. When the pool has fewer than 3 calls left, it sa
 once; press `b` in the graph view to raise the pool, and once what settled is more than
 an hour old, raising the pool says so and leaves it for your next message.
 
+Press `O` in the graph view to switch the session's orchestrator off, and again to
+switch it on; the chat says which with a `[Graph]` notice, and while it is off the graph
+view's header shows `Orchestrator off`. While it is off, your messages carry no status
+of the graphs and no automatic turn starts. The graph actions of a turn that finishes
+while it is off are not applied, even when the turn started before you switched it off,
+and the chat says so. Actions still waiting, including a cancel waiting for your
+confirmation, are dropped, and the off notice says how many. The chat stops announcing
+nodes and graphs that succeed or fail. Running graphs keep running, and `/graph` still
+works without switching it back on. A message you type answers the first node question
+or output that waits, as in a session without an orchestrator; it reaches the chat's
+model only when nothing waits. Switching it on again shows what had settled before you
+switched it off, never what settled while it was off, and work still running then is
+announced and followed up when it settles.
+
 ### Several Graphs in a Session
 
 A session can hold several graphs, such as one or more research rounds and then an

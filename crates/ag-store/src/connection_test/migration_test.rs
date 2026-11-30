@@ -2219,3 +2219,46 @@ VALUES ('session-a', 'writer', 'graph', 'api', 'main', 'commit', 12, 'ready', 5,
     assert_eq!(kept, (12, 0));
     assert!(invalid.is_err());
 }
+
+#[tokio::test]
+async fn switched_on_at_migration_starts_each_orchestrator_at_its_first_orchestration() {
+    // Arrange
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .expect("pool");
+    let before_switch = MIGRATOR
+        .iter()
+        .filter(|migration| migration.version < 145)
+        .cloned()
+        .collect::<Vec<_>>();
+    Migrator::with_migrations(before_switch)
+        .run(&pool)
+        .await
+        .expect("earlier migrations");
+    sqlx::raw_sql(
+        r"
+INSERT INTO project (id, path) VALUES (1, 'project');
+INSERT INTO session (id, model, base_branch, status, project_id)
+VALUES ('session-a', 'gpt-5.6-sol', 'main', 'Review', 1);
+INSERT INTO session_orchestration (session_id, enabled_at) VALUES ('session-a', 42);
+",
+    )
+    .execute(&pool)
+    .await
+    .expect("orchestrated session");
+
+    // Act
+    MIGRATOR.run(&pool).await.expect("migrated");
+    let kept = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT enabled_at, switched_on_at FROM session_orchestration WHERE session_id = \
+         'session-a'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("kept row");
+
+    // Assert
+    assert_eq!(kept, (42, 42));
+}

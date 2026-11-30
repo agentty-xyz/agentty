@@ -837,3 +837,34 @@ fn the_controls_offer_raising_the_chat_call_pool_when_no_budget_is_spent() {
         .collect();
     assert!(rendered.contains("b raise chat call pool"));
 }
+
+#[test]
+fn the_controls_offer_switching_the_orchestrator_the_other_way_and_the_header_shows_it_off() {
+    // Arrange
+    let rendered = |is_orchestrating| {
+        let mut view = graph_view();
+        view.is_orchestrating = is_orchestrating;
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).expect("terminal");
+        terminal
+            .draw(|frame| render(frame, frame.area(), &view, &MarkdownRenderCache::default()))
+            .expect("render");
+
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect::<String>()
+    };
+
+    // Act
+    let shown = [Some(true), Some(false), None].map(rendered);
+
+    // Assert: the header says when it is off.
+    assert!(shown[0].contains("O switch orchestrator off"));
+    assert!(!shown[0].contains("Orchestrator off"));
+    assert!(shown[1].contains("O switch orchestrator on"));
+    assert!(shown[1].contains("| Orchestrator off"));
+    assert!(!shown[2].contains("orchestrator"));
+}

@@ -315,6 +315,44 @@ async fn a_reply_reaches_only_the_item_the_composer_named() {
 }
 
 #[tokio::test]
+async fn while_its_orchestrator_is_off_a_message_answers_the_first_waiting_item() {
+    // Arrange: two questions wait in an orchestrated session, whose
+    // orchestrator the user switches off after the first message.
+    let (repository, counts, _) = two_questions();
+    let (mut app, _directory) = app_with(repository).await;
+    let is_on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let reading = Arc::clone(&is_on);
+    let mut orchestration = ag_store::MockSessionOrchestrationRepository::new();
+    orchestration
+        .expect_load_session_orchestration()
+        .returning(move |_| {
+            Ok(Some(ag_store::SessionOrchestration {
+                automatic_turn_count: 0,
+                enabled_at: 0,
+                is_automatic_turn_stop_announced: false,
+                is_automatic_turn_enabled: true,
+                is_enabled: reading.load(Ordering::SeqCst),
+                provider_call_allotted_count: 0,
+                provider_call_pool_limit: 200,
+                switched_on_at: 0,
+            }))
+        });
+    app.services
+        .set_session_orchestration_repository(Arc::new(orchestration));
+
+    // Act
+    let while_on = reply(&mut app, GraphReplyBinding::Next).await;
+    is_on.store(false, Ordering::SeqCst);
+    let while_off = reply(&mut app, GraphReplyBinding::Next).await;
+
+    // Assert: on, the message reaches the chat's model; off, it answers
+    // the question that arose first.
+    assert_eq!(while_on, None);
+    assert_eq!(while_off, Some(GraphReplyOutcome::Accepted));
+    assert_eq!(received(&counts), [1, 0]);
+}
+
+#[tokio::test]
 async fn a_composer_that_named_nothing_keeps_ordinary_routing_when_nothing_waits() {
     // Arrange
     let mut repository = MockGraphRepository::new();

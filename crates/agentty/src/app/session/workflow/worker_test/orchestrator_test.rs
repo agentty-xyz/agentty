@@ -217,6 +217,23 @@ async fn run_forwarding_turn(turn_metadata: TurnMetadata, steers: bool) -> Direc
     .await
 }
 
+/// The store of `sess1`, whose orchestrator is on when `is_on`, and off,
+/// as the user switched it, otherwise.
+async fn orchestrated_session(is_on: bool) -> (AppRepositories, sqlx::SqlitePool) {
+    let (db, pool) = AppRepositories::in_memory_with_pool().await.expect("db");
+    insert_in_progress_test_session(&db).await;
+    sqlx::query(
+        "INSERT INTO session_orchestration (session_id, enabled_at, is_enabled) VALUES ('sess1', \
+         0, ?)",
+    )
+    .bind(is_on)
+    .execute(&pool)
+    .await
+    .expect("an orchestrated session");
+
+    (db, pool)
+}
+
 /// Runs one turn of `turn_metadata` in a session whose briefs come from
 /// `briefs`, whose provider returns `directives`, with a prompt steered
 /// into it when `steers`, and returns what the turn left.
@@ -226,8 +243,7 @@ async fn run_turn(
     directives: Vec<serde_json::Value>,
     steers: bool,
 ) -> DirectingTurn {
-    let db = AppRepositories::in_memory().await.expect("db");
-    insert_in_progress_test_session(&db).await;
+    let (db, _pool) = orchestrated_session(true).await;
 
     Box::pin(run_turn_in(
         db,
@@ -487,6 +503,49 @@ async fn a_user_chat_turn_reads_the_brief_and_its_directives_are_refused_with_a_
     assert!(turn.signaled);
 }
 
+/// The batch, position, and reason of each refused directive of `sess1`.
+async fn refusals(db: &AppRepositories) -> Vec<(String, u32, String)> {
+    db.session_orchestration()
+        .orchestrator_directives("sess1", OrchestratorDirectiveState::Refused)
+        .await
+        .expect("directives")
+        .into_iter()
+        .map(|record| (record.key.batch_id, record.key.position, record.detail))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_user_chat_turn_that_persists_after_the_orchestrator_went_off_applies_nothing() {
+    // Arrange: the turn read its brief while the orchestrator was on, and
+    // the user switched it off while the turn ran.
+    let (db, _pool) = orchestrated_session(false).await;
+    let repositories = db.clone();
+    let user = TurnMetadata {
+        is_user_message: true,
+        ..default_turn_metadata()
+    };
+
+    // Act
+    let (turn, _) = Box::pin(run_turn_in(
+        db,
+        user,
+        Arc::new(OneGraph),
+        TurnCase::answering(vec![resume()]),
+        false,
+    ))
+    .await;
+
+    // Assert: nothing waits to be applied; the app says so as it applies
+    // the batch.
+    assert!(turn.briefed);
+    assert_eq!(turn.pending, 0);
+    assert!(turn.signaled);
+    let refused = refusals(&repositories).await;
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].1, 0);
+    assert_eq!(refused[0].2, ag_store::ORCHESTRATOR_OFF_REFUSAL);
+}
+
 #[tokio::test]
 async fn a_generated_turn_reads_no_brief_and_its_directives_are_dropped_unseen() {
     // Arrange
@@ -681,8 +740,9 @@ fn resume() -> serde_json::Value {
 }
 
 /// The release notice of an automatic turn.
-const RELEASED: &str = "[Automatic Turn] The automatic turn ended before it finished. Your next \
-                        message's status shows the settlements it held.";
+const RELEASED: &str = "[Automatic Turn] The automatic turn ended before it finished. The \
+                        settlements it held show in your next message's status while the \
+                        orchestrator is on.";
 
 #[tokio::test]
 async fn an_automatic_turn_runs_read_only_on_its_own_brief_and_records_under_its_batch() {
@@ -714,6 +774,48 @@ async fn an_automatic_turn_runs_read_only_on_its_own_brief_and_records_under_its
     assert_eq!(run.claimed_by.as_deref(), Some("auto"));
     assert_eq!(run.user_events, 0);
     assert!(!run.transcript.contains("[Automatic Turn]"));
+}
+
+#[tokio::test]
+async fn an_automatic_turn_that_persists_after_the_orchestrator_went_off_applies_nothing() {
+    // Arrange: the turn was claimed and read its brief while the
+    // orchestrator was on, and the user switched it off while it ran.
+    let (db, pool) = claimed_automatic_session().await;
+    sqlx::query("UPDATE session_orchestration SET is_enabled = 0, is_automatic_turn_enabled = 0")
+        .execute(&pool)
+        .await
+        .expect("switched off");
+    let repositories = db.clone();
+
+    // Act
+    let (turn, _) = Box::pin(run_turn_in(
+        db,
+        automatic_metadata(),
+        Arc::new(OneGraph),
+        TurnCase::answering(vec![resume()]),
+        false,
+    ))
+    .await;
+
+    // Assert: it finished, applied nothing, and no longer counts.
+    assert_eq!(turn.pending, 0);
+    assert_eq!(automatic_state(&pool).await, "finished");
+    assert_eq!(
+        refusals(&repositories).await,
+        [(
+            "auto".to_string(),
+            0,
+            ag_store::ORCHESTRATOR_OFF_REFUSAL.to_string()
+        )]
+    );
+    let counted = repositories
+        .session_orchestration()
+        .load_session_orchestration("sess1")
+        .await
+        .expect("orchestration")
+        .expect("orchestrated")
+        .automatic_turn_count;
+    assert_eq!(counted, 0);
 }
 
 #[tokio::test]

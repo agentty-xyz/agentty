@@ -26,6 +26,9 @@ pub struct GraphView {
     pub(crate) editor: Option<GraphEditor>,
     /// Current persisted graph definitions in creation order.
     pub(crate) graphs: Vec<ExecutionGraph>,
+    /// Whether the session's orchestrator is on, or `None` when the session
+    /// never orchestrated its graphs, so `O` has nothing to switch.
+    pub(crate) is_orchestrating: Option<bool>,
     /// Selects the proposal instead of a launched execution graph.
     pub(crate) is_proposal_selected: bool,
     /// The ready worktree the selected node owns, which `d` can discard
@@ -83,6 +86,7 @@ impl GraphView {
         Self {
             editor: None,
             graphs: Vec::new(),
+            is_orchestrating: None,
             is_proposal_selected: true,
             kept_worktree: None,
             labels: BTreeMap::new(),
@@ -128,13 +132,15 @@ impl GraphView {
         format!(" | Worktrees {used}/{TASK_WORKTREE_LIMIT}{space}")
     }
 
-    /// The header's use of the orchestrator's provider-call pool, such as
-    /// ` | Calls 48/200`, once the session orchestrates its graphs.
-    pub(crate) fn call_pool_use(&self) -> String {
-        self.orchestrator_calls
-            .map_or_else(String::new, |(used, limit)| {
-                format!(" | Calls {used}/{limit}")
-            })
+    /// The header's account of the session's orchestrator: its use of the
+    /// provider-call pool, such as ` | Calls 48/200`, while it is on, and
+    /// ` | Orchestrator off` while it is off.
+    pub(crate) fn orchestrator_header(&self) -> String {
+        match (self.is_orchestrating, self.orchestrator_calls) {
+            (Some(false), _) => " | Orchestrator off".to_string(),
+            (_, Some((used, limit))) => format!(" | Calls {used}/{limit}"),
+            _ => String::new(),
+        }
     }
 
     /// How every view names the selected graph, as [`GraphNames`] does.

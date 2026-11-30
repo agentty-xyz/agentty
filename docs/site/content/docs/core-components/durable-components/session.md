@@ -33,7 +33,9 @@ flowchart LR
 [session document](@/docs/core-components/durable-components/session-document.md);
 deleting the session deletes them. It also owns the
 [Env](@/docs/core-components/durable-components/env.md) its turns execute in, including
-provisioning, branch operations, and cleanup.
+provisioning, branch operations, and cleanup. Once a session's chat orchestrates its
+graphs, the session also holds whether its orchestrator, and its automatic turns, are
+on; the user switches both from the graph view.
 
 ## Continuity
 

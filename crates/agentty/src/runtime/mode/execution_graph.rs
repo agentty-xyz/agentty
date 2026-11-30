@@ -15,6 +15,10 @@ use crate::presentation::execution_graph::{
 use crate::presentation::session_document::SessionDocumentRestore;
 use crate::runtime::EventResult;
 
+/// What `O` says in a session that never orchestrated its graphs.
+const NO_ORCHESTRATOR: &str =
+    "No orchestrator to switch: a session gets one when it approves its first graph proposal";
+
 pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
     let AppMode::ExecutionGraph(mut view) = std::mem::replace(&mut app.mode, AppMode::List) else {
         return EventResult::Continue;
@@ -70,6 +74,15 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
                 };
             }
         }
+        GraphKeyAction::SwitchOrchestrator(is_enabled) => {
+            let result = app.switch_orchestrator(&view, is_enabled).await;
+            let refresh = app.load_graph_view(&mut view).await;
+            view.notice = match (result, refresh) {
+                (Err(error), _) | (_, Err(error)) => error,
+                _ if is_enabled => "Orchestrator on".into(),
+                _ => "Orchestrator off".into(),
+            };
+        }
         GraphKeyAction::OfferReclaim => app.start_reclaim_offer(&mut view),
         GraphKeyAction::OpenDocument => {
             app.open_session_document(SessionDocumentRestore::Graph(view))
@@ -101,6 +114,8 @@ enum GraphKeyAction {
     Reconcile,
     Refresh,
     Submit(GraphViewAction),
+    /// Switches the session's orchestrator on (`true`) or off.
+    SwitchOrchestrator(bool),
 }
 
 /// An admitted action whose notice names the node it acted on.
@@ -249,6 +264,15 @@ fn resolve_key(view: &mut GraphView, key: KeyEvent) -> GraphKeyAction {
         }
         KeyCode::Char('s') if view.can_resume() => {
             return GraphKeyAction::Submit(GraphViewAction::Resume);
+        }
+        KeyCode::Char('O') => {
+            let Some(is_orchestrating) = view.is_orchestrating else {
+                view.notice = NO_ORCHESTRATOR.into();
+
+                return GraphKeyAction::None;
+            };
+
+            return GraphKeyAction::SwitchOrchestrator(!is_orchestrating);
         }
         KeyCode::Char('f') if view.can_offer_reclaim() => return GraphKeyAction::OfferReclaim,
         _ => {}

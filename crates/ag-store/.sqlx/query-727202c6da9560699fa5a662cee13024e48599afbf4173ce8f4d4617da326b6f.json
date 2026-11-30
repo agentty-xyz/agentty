@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration\nSET is_enabled = ?1,\n    is_automatic_turn_enabled = ?1,\n    switched_on_at = CASE WHEN ?1 = 1 THEN ?2 ELSE switched_on_at END\nWHERE session_id = ?3 AND is_enabled != ?1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "727202c6da9560699fa5a662cee13024e48599afbf4173ce8f4d4617da326b6f"
+}
