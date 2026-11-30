@@ -1237,7 +1237,13 @@ pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::turn_id: core
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::model: core::option::Option<ag_harness::model::ModelMetadata>
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::model_call_id: ag_harness::lifecycle::LifecycleId
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::request_index: u64
+pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::structured_output: core::option::Option<ag_harness::StructuredOutputMode>
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::turn_id: core::option::Option<ag_harness::lifecycle::LifecycleId>
+#[non_exhaustive] pub ag_harness::lifecycle::LifecycleEventKind::StructuredOutputFellBack
+pub ag_harness::lifecycle::LifecycleEventKind::StructuredOutputFellBack::from: ag_harness::StructuredOutputMode
+pub ag_harness::lifecycle::LifecycleEventKind::StructuredOutputFellBack::reason: ag_harness::turn::StructuredOutputFallbackReason
+pub ag_harness::lifecycle::LifecycleEventKind::StructuredOutputFellBack::to: ag_harness::StructuredOutputMode
+pub ag_harness::lifecycle::LifecycleEventKind::StructuredOutputFellBack::turn_id: core::option::Option<ag_harness::lifecycle::LifecycleId>
 #[non_exhaustive] pub ag_harness::lifecycle::LifecycleEventKind::ToolCallsRepeated
 pub ag_harness::lifecycle::LifecycleEventKind::ToolCallsRepeated::repeats: usize
 pub ag_harness::lifecycle::LifecycleEventKind::ToolCallsRepeated::stopped: bool
@@ -1480,6 +1486,7 @@ pub ag_harness::model::ModelError::InvalidToolArguments::reason: alloc::string::
 pub ag_harness::model::ModelError::InvalidToolCallId
 pub ag_harness::model::ModelError::MissingToolCall
 pub ag_harness::model::ModelError::MultipleToolCalls
+pub ag_harness::model::ModelError::RepetitiveOutput
 pub ag_harness::model::ModelError::Request(alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>)
 pub ag_harness::model::ModelError::ResponseBodyTooLarge
 pub ag_harness::model::ModelError::ResponseContentTooLarge
@@ -1743,6 +1750,7 @@ pub fn ag_harness::model::ModelClient::openai(ag_harness::provider::OpenAiConfig
 pub fn ag_harness::model::ModelClient::openai_compatible(ag_harness::provider::OpenAiCompatibleConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::qwen(ag_harness::provider::QwenConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::with_lifecycle_observer(self, impl ag_harness::lifecycle::LifecycleObserver + 'static) -> Self
+pub fn ag_harness::model::ModelClient::with_structured_output(self, ag_harness::StructuredOutputMode) -> core::result::Result<Self, ag_harness::provider::ProviderSpecError>
 impl ag_harness::model::Model for ag_harness::model::ModelClient
 pub fn ag_harness::model::ModelClient::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_harness::model::ModelClient::keeps_prefix_across_schemas(&self) -> bool
@@ -1750,6 +1758,8 @@ pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<a
 pub fn ag_harness::model::ModelClient::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::model::ModelClient::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::model::ModelClient::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::model::ModelClient::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
+pub fn ag_harness::model::ModelClient::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelClient::supports_text_output(&self) -> bool
 pub fn ag_harness::model::ModelClient::validate_generation(&self, &ag_harness::GenerationParams) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::model::ModelClient::validate_input(&self, &ag_harness::TurnInput) -> core::result::Result<(), ag_harness::model::ModelError>
@@ -1835,6 +1845,7 @@ pub fn ag_harness::model::ModelRequest::output(&self) -> &ag_harness::OutputMode
 pub fn ag_harness::model::ModelRequest::prefix_schema(&self) -> core::option::Option<&ag_router::schema::OutputSchema>
 pub fn ag_harness::model::ModelRequest::prompt(&self) -> &str
 pub fn ag_harness::model::ModelRequest::schema(&self) -> core::option::Option<&ag_router::schema::OutputSchema>
+pub fn ag_harness::model::ModelRequest::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelRequest::tools(&self) -> &[ag_harness::tool::ToolDefinition]
 pub fn ag_harness::model::ModelRequest::with_model_reasoning_effort(self, ag_harness::model::ReasoningEffort) -> Self
 pub fn ag_harness::model::ModelRequest::with_tool(self, ag_harness::tool::ToolDefinition) -> Self
@@ -1861,6 +1872,8 @@ pub fn ag_harness::model::Model::metadata(&self) -> core::option::Option<ag_harn
 pub fn ag_harness::model::Model::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::model::Model::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::model::Model::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::model::Model::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
+pub fn ag_harness::model::Model::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::Model::supports_text_output(&self) -> bool
 pub fn ag_harness::model::Model::validate_generation(&self, &ag_harness::GenerationParams) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::model::Model::validate_input(&self, &ag_harness::TurnInput) -> core::result::Result<(), ag_harness::model::ModelError>
@@ -1872,6 +1885,8 @@ pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<a
 pub fn ag_harness::model::ModelClient::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::model::ModelClient::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::model::ModelClient::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::model::ModelClient::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
+pub fn ag_harness::model::ModelClient::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelClient::supports_text_output(&self) -> bool
 pub fn ag_harness::model::ModelClient::validate_generation(&self, &ag_harness::GenerationParams) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::model::ModelClient::validate_input(&self, &ag_harness::TurnInput) -> core::result::Result<(), ag_harness::model::ModelError>
@@ -2099,16 +2114,23 @@ impl core::marker::StructuralPartialEq for ag_harness::provider::RetryKind
 pub ag_harness::provider::StructuredOutputMode::ForcedTool
 pub ag_harness::provider::StructuredOutputMode::JsonObject
 pub ag_harness::provider::StructuredOutputMode::JsonSchema
+pub ag_harness::provider::StructuredOutputMode::Prompt
 pub ag_harness::provider::StructuredOutputMode::SchemaPrompt
-impl core::clone::Clone for ag_harness::provider::StructuredOutputMode
-pub fn ag_harness::provider::StructuredOutputMode::clone(&self) -> Self
-impl core::cmp::Eq for ag_harness::provider::StructuredOutputMode
-impl core::cmp::PartialEq for ag_harness::provider::StructuredOutputMode
-pub fn ag_harness::provider::StructuredOutputMode::eq(&self, &Self) -> bool
-impl core::fmt::Debug for ag_harness::provider::StructuredOutputMode
-pub fn ag_harness::provider::StructuredOutputMode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for ag_harness::provider::StructuredOutputMode
-impl core::marker::StructuralPartialEq for ag_harness::provider::StructuredOutputMode
+impl ag_harness::StructuredOutputMode
+pub const fn ag_harness::StructuredOutputMode::as_str(self) -> &'static str
+impl core::clone::Clone for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::StructuredOutputMode
+impl core::cmp::PartialEq for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_harness::StructuredOutputMode
+impl core::marker::StructuralPartialEq for ag_harness::StructuredOutputMode
+impl serde_core::ser::Serialize for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub enum ag_harness::provider::WireProtocol
 pub ag_harness::provider::WireProtocol::AnthropicMessages
 pub ag_harness::provider::WireProtocol::ChatCompletions
@@ -2231,7 +2253,7 @@ pub fn ag_harness::provider::ProviderSpec::with_reasoning_family(self, ag_harnes
 pub fn ag_harness::provider::ProviderSpec::with_reasoning_text_replay(self, bool) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_response_format_with_tools(self, bool) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_retry(self, ag_harness::provider::RetryPolicy) -> Self
-pub fn ag_harness::provider::ProviderSpec::with_structured_output(self, ag_harness::provider::StructuredOutputMode) -> Self
+pub fn ag_harness::provider::ProviderSpec::with_structured_output(self, ag_harness::StructuredOutputMode) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_tool_result_name(self, bool) -> Self
 impl core::clone::Clone for ag_harness::provider::ProviderSpec
 pub fn ag_harness::provider::ProviderSpec::clone(&self) -> Self
@@ -3178,6 +3200,24 @@ impl core::fmt::Debug for ag_harness::turn::SettlementPhase
 pub fn ag_harness::turn::SettlementPhase::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ag_harness::turn::SettlementPhase
 impl core::marker::StructuralPartialEq for ag_harness::turn::SettlementPhase
+#[non_exhaustive] pub enum ag_harness::turn::StructuredOutputFallbackReason
+pub ag_harness::turn::StructuredOutputFallbackReason::InvalidOutput
+pub ag_harness::turn::StructuredOutputFallbackReason::RepetitiveOutput
+impl ag_harness::turn::StructuredOutputFallbackReason
+pub const fn ag_harness::turn::StructuredOutputFallbackReason::as_str(self) -> &'static str
+impl core::clone::Clone for ag_harness::turn::StructuredOutputFallbackReason
+pub fn ag_harness::turn::StructuredOutputFallbackReason::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::turn::StructuredOutputFallbackReason
+impl core::cmp::PartialEq for ag_harness::turn::StructuredOutputFallbackReason
+pub fn ag_harness::turn::StructuredOutputFallbackReason::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::turn::StructuredOutputFallbackReason
+pub fn ag_harness::turn::StructuredOutputFallbackReason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_harness::turn::StructuredOutputFallbackReason
+impl core::marker::StructuralPartialEq for ag_harness::turn::StructuredOutputFallbackReason
+impl serde_core::ser::Serialize for ag_harness::turn::StructuredOutputFallbackReason
+pub fn ag_harness::turn::StructuredOutputFallbackReason::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for ag_harness::turn::StructuredOutputFallbackReason
+pub fn ag_harness::turn::StructuredOutputFallbackReason::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub enum ag_harness::turn::ToolActivity
 #[non_exhaustive] pub ag_harness::turn::ToolActivity::Bash
 pub ag_harness::turn::ToolActivity::Bash::duration: core::time::Duration
@@ -3380,6 +3420,7 @@ pub fn ag_harness::turn::ModelRequestActivity::model(&self) -> core::option::Opt
 pub fn ag_harness::turn::ModelRequestActivity::purpose(&self) -> ag_harness::turn::ModelRequestPurpose
 pub fn ag_harness::turn::ModelRequestActivity::rejected_output(&self) -> bool
 pub fn ag_harness::turn::ModelRequestActivity::response_type(&self) -> ag_harness::lifecycle::ModelResponseType
+pub fn ag_harness::turn::ModelRequestActivity::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::turn::ModelRequestActivity::unreduced_weight(&self) -> u64
 impl core::clone::Clone for ag_harness::turn::ModelRequestActivity
 pub fn ag_harness::turn::ModelRequestActivity::clone(&self) -> Self
@@ -3421,6 +3462,24 @@ impl core::fmt::Debug for ag_harness::turn::SettlementError
 pub fn ag_harness::turn::SettlementError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for ag_harness::turn::SettlementError
 pub fn ag_harness::turn::SettlementError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ag_harness::turn::StructuredOutputFallback
+impl ag_harness::turn::StructuredOutputFallback
+pub fn ag_harness::turn::StructuredOutputFallback::from(self) -> ag_harness::StructuredOutputMode
+pub fn ag_harness::turn::StructuredOutputFallback::reason(self) -> ag_harness::turn::StructuredOutputFallbackReason
+pub fn ag_harness::turn::StructuredOutputFallback::to(self) -> ag_harness::StructuredOutputMode
+impl core::clone::Clone for ag_harness::turn::StructuredOutputFallback
+pub fn ag_harness::turn::StructuredOutputFallback::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::turn::StructuredOutputFallback
+impl core::cmp::PartialEq for ag_harness::turn::StructuredOutputFallback
+pub fn ag_harness::turn::StructuredOutputFallback::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::turn::StructuredOutputFallback
+pub fn ag_harness::turn::StructuredOutputFallback::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_harness::turn::StructuredOutputFallback
+impl core::marker::StructuralPartialEq for ag_harness::turn::StructuredOutputFallback
+impl serde_core::ser::Serialize for ag_harness::turn::StructuredOutputFallback
+pub fn ag_harness::turn::StructuredOutputFallback::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for ag_harness::turn::StructuredOutputFallback
+pub fn ag_harness::turn::StructuredOutputFallback::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 pub struct ag_harness::turn::TurnControl
 impl ag_harness::TurnControl
 pub fn ag_harness::TurnControl::cancel(&self)
@@ -3480,6 +3539,7 @@ pub fn ag_harness::turn::TurnReport::model_requests(&self) -> &[ag_harness::turn
 pub fn ag_harness::turn::TurnReport::output_corrections(&self) -> usize
 pub fn ag_harness::turn::TurnReport::repetition_nudges(&self) -> usize
 pub fn ag_harness::turn::TurnReport::sandbox_warning(&self) -> core::option::Option<&ag_harness::sandbox::SandboxWarning>
+pub fn ag_harness::turn::TurnReport::structured_output_fallbacks(&self) -> &[ag_harness::turn::StructuredOutputFallback]
 pub fn ag_harness::turn::TurnReport::tool_calls(&self) -> &[ag_harness::turn::ToolActivity]
 impl core::clone::Clone for ag_harness::turn::TurnReport
 pub fn ag_harness::turn::TurnReport::clone(&self) -> Self
@@ -3662,6 +3722,7 @@ pub ag_harness::ModelError::InvalidToolArguments::reason: alloc::string::String
 pub ag_harness::ModelError::InvalidToolCallId
 pub ag_harness::ModelError::MissingToolCall
 pub ag_harness::ModelError::MultipleToolCalls
+pub ag_harness::ModelError::RepetitiveOutput
 pub ag_harness::ModelError::Request(alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>)
 pub ag_harness::ModelError::ResponseBodyTooLarge
 pub ag_harness::ModelError::ResponseContentTooLarge
@@ -3924,6 +3985,27 @@ impl core::fmt::Debug for ag_harness::SessionError
 pub fn ag_harness::SessionError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for ag_harness::SessionError
 pub fn ag_harness::SessionError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ag_harness::StructuredOutputMode
+pub ag_harness::StructuredOutputMode::ForcedTool
+pub ag_harness::StructuredOutputMode::JsonObject
+pub ag_harness::StructuredOutputMode::JsonSchema
+pub ag_harness::StructuredOutputMode::Prompt
+pub ag_harness::StructuredOutputMode::SchemaPrompt
+impl ag_harness::StructuredOutputMode
+pub const fn ag_harness::StructuredOutputMode::as_str(self) -> &'static str
+impl core::clone::Clone for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::StructuredOutputMode
+impl core::cmp::PartialEq for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_harness::StructuredOutputMode
+impl core::marker::StructuralPartialEq for ag_harness::StructuredOutputMode
+impl serde_core::ser::Serialize for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for ag_harness::StructuredOutputMode
+pub fn ag_harness::StructuredOutputMode::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub enum ag_harness::TurnError
 #[non_exhaustive] pub ag_harness::TurnError::ApprovalTimeout
 pub ag_harness::TurnError::ApprovalTimeout::timeout: core::time::Duration
@@ -4614,6 +4696,7 @@ pub fn ag_harness::turn::TurnReport::model_requests(&self) -> &[ag_harness::turn
 pub fn ag_harness::turn::TurnReport::output_corrections(&self) -> usize
 pub fn ag_harness::turn::TurnReport::repetition_nudges(&self) -> usize
 pub fn ag_harness::turn::TurnReport::sandbox_warning(&self) -> core::option::Option<&ag_harness::sandbox::SandboxWarning>
+pub fn ag_harness::turn::TurnReport::structured_output_fallbacks(&self) -> &[ag_harness::turn::StructuredOutputFallback]
 pub fn ag_harness::turn::TurnReport::tool_calls(&self) -> &[ag_harness::turn::ToolActivity]
 impl core::clone::Clone for ag_harness::turn::TurnReport
 pub fn ag_harness::turn::TurnReport::clone(&self) -> Self
@@ -4708,6 +4791,8 @@ pub fn ag_harness::Model::metadata(&self) -> core::option::Option<ag_harness::mo
 pub fn ag_harness::Model::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::Model::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::Model::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::Model::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
+pub fn ag_harness::Model::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::Model::supports_text_output(&self) -> bool
 pub fn ag_harness::Model::validate_generation(&self, &ag_harness::GenerationParams) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::Model::validate_input(&self, &ag_harness::TurnInput) -> core::result::Result<(), ag_harness::model::ModelError>
@@ -4719,6 +4804,8 @@ pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<a
 pub fn ag_harness::model::ModelClient::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::model::ModelClient::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::model::ModelClient::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::model::ModelClient::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
+pub fn ag_harness::model::ModelClient::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelClient::supports_text_output(&self) -> bool
 pub fn ag_harness::model::ModelClient::validate_generation(&self, &ag_harness::GenerationParams) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::model::ModelClient::validate_input(&self, &ag_harness::TurnInput) -> core::result::Result<(), ag_harness::model::ModelError>

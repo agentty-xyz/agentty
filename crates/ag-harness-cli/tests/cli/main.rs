@@ -708,7 +708,15 @@ async fn anthropic_provider_sends_a_messages_request_and_resumes() {
     assert_eq!(body["model"], "claude-opus-5-5");
     assert_eq!(body["stream"], true);
     assert_eq!(body["max_tokens"], 128_000);
-    assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+    // Claude states the schema in its prompt instead of constraining decoding.
+    assert_eq!(body["output_config"].get("format"), None);
+    assert!(body["system"].as_array().is_some_and(|system| {
+        system.iter().any(|block| {
+            block["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("reply with only a JSON object"))
+        })
+    }));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

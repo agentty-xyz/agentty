@@ -482,6 +482,12 @@ content.
 - Image support is opt-in per model and validated before any provider request.
 - Every turn requires an `OutputSchema`. The harness validates the terminal response
   locally and returns typed errors instead of falling back to unstructured text.
+- Claude models state the schema in the prompt rather than constraining decoding, which
+  can loop inside long JSON strings. The router stops any streamed answer that starts
+  repeating itself. Rejected answers get two corrections; a model with a fallback
+  structured-output mode then gets one last attempt in it, or switches at once when a
+  constrained answer repeated itself, and the turn report records each request's mode
+  and the switch.
 
 ## Observability
 

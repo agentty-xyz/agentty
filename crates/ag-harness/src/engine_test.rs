@@ -23,10 +23,12 @@ use crate::model::{
     CompletionMetadata, CompletionUsage, MockModel, Model, ModelCompletion, ModelError,
     ModelMessage, ModelRequest, ModelResponse, ReasoningEffort,
 };
-use crate::request_option::OutputMode;
+use crate::request_option::{OutputMode, StructuredOutputMode};
 use crate::sandbox::{SandboxUnavailableReason, SandboxWarning};
 use crate::tool::{ReadArguments, ToolCall, ToolDefinition};
-use crate::turn::{ModelRequestActivity, TurnError};
+use crate::turn::{
+    ModelRequestActivity, StructuredOutputFallback, StructuredOutputFallbackReason, TurnError,
+};
 use crate::{OutputSchema, TurnOptions};
 
 fn object_schema() -> OutputSchema {
@@ -155,11 +157,26 @@ async fn run_scripted_with(
     responses: Vec<Result<ModelResponse, ModelError>>,
     bash: TurnBash,
 ) -> (Result<crate::TurnOutcome, EngineFailure>, Vec<ModelRequest>) {
+    run_scripted_in_modes(context_budget, responses, bash, (None, None)).await
+}
+
+/// Runs [`run_scripted_with`] for a model whose structured-output mode and
+/// fallback are `modes`.
+async fn run_scripted_in_modes(
+    context_budget: ContextBudget,
+    responses: Vec<Result<ModelResponse, ModelError>>,
+    bash: TurnBash,
+    (mode, fallback): (Option<StructuredOutputMode>, Option<StructuredOutputMode>),
+) -> (Result<crate::TurnOutcome, EngineFailure>, Vec<ModelRequest>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&requests);
     let responses = Mutex::new(responses.into_iter());
     let mut model = MockModel::new();
     model.expect_metadata().return_const(None);
+    model.expect_structured_output().return_const(mode);
+    model
+        .expect_structured_output_fallback()
+        .return_const(fallback);
     model.expect_complete().returning(move |request| {
         recorded.lock().expect("requests lock").push(request);
         responses
@@ -323,6 +340,165 @@ async fn rejected_final_outputs_fail_the_turn_after_the_correction_limit() {
         Err(TurnError::Model(ModelError::InvalidJson { .. }))
     ));
     assert_eq!(requests.len(), MAX_OUTPUT_CORRECTIONS + 1);
+}
+
+/// Runs a scripted turn for a model asking for prompted output with native
+/// output as its fallback.
+async fn run_prompted(
+    responses: Vec<Result<ModelResponse, ModelError>>,
+) -> (Result<crate::TurnOutcome, TurnError>, Vec<ModelRequest>) {
+    let (outcome, requests) = run_scripted_in_modes(
+        unbounded_context_budget(),
+        responses,
+        TurnBash::default(),
+        (
+            Some(StructuredOutputMode::Prompt),
+            Some(StructuredOutputMode::JsonSchema),
+        ),
+    )
+    .await;
+
+    (outcome.map_err(|failure| failure.error), requests)
+}
+
+/// Returns the structured-output mode each reported request asked for.
+fn reported_modes(outcome: &crate::TurnOutcome) -> Vec<Option<StructuredOutputMode>> {
+    outcome
+        .report()
+        .model_requests()
+        .iter()
+        .map(ModelRequestActivity::structured_output)
+        .collect()
+}
+
+#[tokio::test]
+async fn prompted_answers_still_invalid_after_the_corrections_get_one_native_attempt() {
+    // Arrange
+    let mut responses: Vec<_> = (0..=MAX_OUTPUT_CORRECTIONS)
+        .map(|_| Err(invalid_json()))
+        .collect();
+    responses.push(Ok(ModelResponse::Output(json!({"answer": "ok"}))));
+
+    // Act
+    let (outcome, requests) = run_prompted(responses).await;
+
+    // Assert
+    let outcome = outcome.expect("the native attempt should be accepted");
+    assert_eq!(
+        outcome.report().output_corrections(),
+        MAX_OUTPUT_CORRECTIONS
+    );
+    assert_eq!(
+        outcome.report().structured_output_fallbacks(),
+        [StructuredOutputFallback::new(
+            StructuredOutputMode::Prompt,
+            StructuredOutputMode::JsonSchema,
+            StructuredOutputFallbackReason::InvalidOutput,
+        )]
+    );
+    let prompt = Some(StructuredOutputMode::Prompt);
+    assert_eq!(
+        reported_modes(&outcome),
+        [
+            prompt,
+            prompt,
+            prompt,
+            Some(StructuredOutputMode::JsonSchema)
+        ]
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .map(ModelRequest::structured_output)
+            .collect::<Vec<_>>(),
+        [None, None, None, Some(StructuredOutputMode::JsonSchema)]
+    );
+}
+
+#[tokio::test]
+async fn the_fallback_mode_gets_one_attempt_only() {
+    // Arrange
+    let responses = (0..=MAX_OUTPUT_CORRECTIONS + 1)
+        .map(|_| Err(invalid_json()))
+        .collect();
+
+    // Act
+    let (outcome, requests) = run_prompted(responses).await;
+
+    // Assert
+    assert!(matches!(
+        outcome,
+        Err(TurnError::Model(ModelError::InvalidJson { .. }))
+    ));
+    assert_eq!(requests.len(), MAX_OUTPUT_CORRECTIONS + 2);
+}
+
+#[tokio::test]
+async fn a_repeating_native_answer_switches_to_the_prompt_at_once() {
+    // Arrange
+    let responses = vec![
+        Err(ModelError::RepetitiveOutput),
+        Ok(ModelResponse::Output(json!({"answer": "ok"}))),
+    ];
+
+    // Act
+    let (outcome, requests) = run_scripted_in_modes(
+        unbounded_context_budget(),
+        responses,
+        TurnBash::default(),
+        (
+            Some(StructuredOutputMode::JsonSchema),
+            Some(StructuredOutputMode::Prompt),
+        ),
+    )
+    .await;
+
+    // Assert
+    let outcome = outcome
+        .map_err(|failure| failure.error)
+        .expect("the prompted answer should be accepted");
+    assert_eq!(outcome.report().output_corrections(), 0);
+    assert_eq!(
+        outcome.report().structured_output_fallbacks(),
+        [StructuredOutputFallback::new(
+            StructuredOutputMode::JsonSchema,
+            StructuredOutputMode::Prompt,
+            StructuredOutputFallbackReason::RepetitiveOutput,
+        )]
+    );
+    assert_eq!(
+        reported_modes(&outcome),
+        [
+            Some(StructuredOutputMode::JsonSchema),
+            Some(StructuredOutputMode::Prompt)
+        ]
+    );
+    assert_eq!(
+        requests[1].structured_output(),
+        Some(StructuredOutputMode::Prompt)
+    );
+    assert!(requests[1].messages().iter().any(|message| matches!(
+        message,
+        ModelMessage::User(text) if text.contains("started repeating the same text")
+    )));
+}
+
+#[tokio::test]
+async fn a_repeating_prompted_answer_is_corrected_before_any_fallback() {
+    // Arrange
+    let responses = vec![
+        Err(ModelError::RepetitiveOutput),
+        Ok(ModelResponse::Output(json!({"answer": "ok"}))),
+    ];
+
+    // Act
+    let (outcome, requests) = run_prompted(responses).await;
+
+    // Assert
+    let outcome = outcome.expect("the corrected answer should be accepted");
+    assert_eq!(outcome.report().output_corrections(), 1);
+    assert_eq!(outcome.report().structured_output_fallbacks(), []);
+    assert_eq!(requests[1].structured_output(), None);
 }
 
 #[tokio::test]

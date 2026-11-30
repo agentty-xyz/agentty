@@ -169,6 +169,7 @@ pub(crate) fn options(
         prefix_schema: None,
         prompt_cache_key: cache_key.then(|| "session-1".to_string()),
         reasoning_effort: effort,
+        structured_output: None,
     }
 }
 

@@ -14,7 +14,8 @@ use super::{
 };
 use crate::compaction::summary_schema;
 use crate::model::{HeuristicContextEstimator, Model, ModelClient, ModelRequest};
-use crate::request_option::GenerationParams;
+use crate::provider::ProviderSpecError;
+use crate::request_option::{GenerationParams, StructuredOutputMode};
 use crate::schema_contract::OutputSchema;
 use crate::store_fixture::image_input;
 
@@ -168,6 +169,69 @@ async fn unbounded_requests_send_the_cataloged_output_limit() {
 }
 
 #[tokio::test]
+async fn client_states_the_schema_in_the_prompt_with_native_output_as_its_fallback() {
+    // Arrange
+    let server = messages_server().await;
+    let base_url = format!("{}/v1", server.uri());
+    let prompted = client(CLAUDE_OPUS_5_5, &base_url);
+    let native = client(CLAUDE_OPUS_5_5, &base_url)
+        .with_structured_output(StructuredOutputMode::JsonSchema)
+        .expect("Claude models take native output");
+    let unexpressible = client(CLAUDE_OPUS_5_5, &base_url)
+        .with_structured_output(StructuredOutputMode::JsonObject)
+        .err();
+    let mut falling_back = ModelRequest::new("Find the name", name_schema());
+    falling_back.set_structured_output(StructuredOutputMode::JsonSchema);
+
+    // Act
+    prompted
+        .complete(ModelRequest::new("Find the name", name_schema()))
+        .await
+        .expect("the prompted answer should be accepted");
+    prompted
+        .complete(falling_back)
+        .await
+        .expect("the native answer should be accepted");
+
+    // Assert
+    assert_eq!(
+        Model::structured_output(&prompted),
+        Some(StructuredOutputMode::Prompt)
+    );
+    assert_eq!(
+        Model::structured_output_fallback(&prompted),
+        Some(StructuredOutputMode::JsonSchema)
+    );
+    assert_eq!(
+        Model::structured_output(&native),
+        Some(StructuredOutputMode::JsonSchema)
+    );
+    assert_eq!(
+        Model::structured_output_fallback(&native),
+        Some(StructuredOutputMode::Prompt)
+    );
+    assert!(matches!(
+        unexpressible,
+        Some(ProviderSpecError::Invalid { reason }) if reason.contains("structured-output mode")
+    ));
+    let requests = server.received_requests().await.expect("recording");
+    let bodies: Vec<Value> = requests
+        .iter()
+        .map(|request| request.body_json().expect("JSON request body"))
+        .collect();
+    assert!(bodies[0].get("output_config").is_none());
+    assert!(
+        bodies[0]["system"][0]["text"]
+            .as_str()
+            .is_some_and(|text| text.ends_with(&name_schema().value().to_string()))
+    );
+    assert_eq!(
+        bodies[1]["output_config"]["format"]["schema"],
+        *name_schema().value()
+    );
+}
+
+#[tokio::test]
 async fn summary_schema_sends_only_keywords_claude_accepts() {
     // Arrange
     let server = MockServer::start().await;
@@ -185,7 +249,9 @@ async fn summary_schema_sends_only_keywords_claude_accepts() {
         })))
         .mount(&server)
         .await;
-    let client = client(CLAUDE_HAIKU_5_5, &format!("{}/v1", server.uri()));
+    let client = client(CLAUDE_HAIKU_5_5, &format!("{}/v1", server.uri()))
+        .with_structured_output(StructuredOutputMode::JsonSchema)
+        .expect("Claude models take native output");
     let schema = summary_schema().expect("summary schema");
 
     // Act

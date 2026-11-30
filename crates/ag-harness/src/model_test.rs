@@ -98,6 +98,9 @@ async fn response_only_model_returns_completion_without_metadata() {
 
     // Assert
     assert!(model_metadata.is_none());
+    assert_eq!(Model::structured_output(&model), None);
+    assert_eq!(Model::structured_output_fallback(&model), None);
+    assert_eq!(test_request().structured_output(), None);
     assert_eq!(
         completion.response().output(),
         Some(&json!({ "name": "Ada" }))
@@ -1068,6 +1071,7 @@ fn classifies_model_errors_with_stable_telemetry_values() {
             ModelError::ResponseContentTooLarge,
             ModelErrorType::ResponseTooLarge,
         ),
+        (ModelError::RepetitiveOutput, ModelErrorType::InvalidOutput),
         (
             ModelError::UnsupportedOutputSchema {
                 reason: "object required".to_string(),
@@ -1524,8 +1528,10 @@ fn maps_router_request_and_duplicate_call_errors() {
     let duplicate = ModelClient::from_router_error(ag_router::ModelError::DuplicateToolCallId {
         id: "call-1".to_string(),
     });
+    let repetitive = ModelClient::from_router_error(ag_router::ModelError::RepetitiveOutput);
 
     // Assert
+    assert!(matches!(repetitive, ModelError::RepetitiveOutput));
     assert_eq!(request.error_type(), ModelErrorType::Request);
     assert!(matches!(duplicate, ModelError::DuplicateToolCallId { id } if id == "call-1"));
 }

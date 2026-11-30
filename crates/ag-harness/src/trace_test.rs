@@ -41,12 +41,13 @@ use crate::model::{
 };
 use crate::recovery::HostTurnRecord;
 use crate::repository::Repository;
+use crate::request_option::StructuredOutputMode;
 use crate::schema_contract::OutputSchema;
 use crate::session::{LoadedSession, NewSession, SessionError, StoreIdentity, TurnOwner};
 use crate::store::{HistoryProjection, ModelSwitch, Reservation, StoreBackend, TurnAdmission};
 use crate::telemetry;
 use crate::tool::{ReadArguments, ToolCall, ToolSet};
-use crate::turn::{TurnError, TurnOutcome};
+use crate::turn::{StructuredOutputFallbackReason, TurnError, TurnOutcome};
 use crate::usage::Cost;
 use crate::write_journal::{WriteRecord, WriteStatus};
 
@@ -143,7 +144,7 @@ fn project_successes(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
     let successful_turn = emitter.start_turn().expect("observer should enable turns");
     let successful_turn_id = successful_turn.id();
     emitter
-        .start_model_request(Some(metadata.clone()), 0, Some(successful_turn_id))
+        .start_model_request(Some(metadata.clone()), 0, None, Some(successful_turn_id))
         .expect("observer should enable model calls")
         .with_model_spec(Some(Pricing::built_in(1_000_000, 2_000_000)), Some(200_000))
         .completed(Some(full_completion()), ModelResponseType::ToolCall);
@@ -169,6 +170,7 @@ fn project_successes(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
                     .expect("fixture metadata should be valid"),
             ),
             0,
+            None,
             Some(first_interleaved_turn_id),
         )
         .expect("observer should enable model calls")
@@ -180,6 +182,7 @@ fn project_successes(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
                     .expect("fixture metadata should be valid"),
             ),
             0,
+            None,
             Some(second_interleaved_turn_id),
         )
         .expect("observer should enable model calls")
@@ -210,13 +213,13 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
     let failed_turn = emitter.start_turn().expect("observer should enable turns");
     let failed_turn_id = failed_turn.id();
     emitter
-        .start_model_request(Some(metadata.clone()), 0, Some(failed_turn_id))
+        .start_model_request(Some(metadata.clone()), 0, None, Some(failed_turn_id))
         .expect("observer should enable model calls")
         .failed(ModelErrorType::ContextOverflow, Some(400));
     emitter.context_overflow_retried(1, 900, 600, Some(failed_turn_id));
     emitter.context_overflow_retried(1, 900, 600, None);
     emitter
-        .start_model_request(Some(metadata.clone()), 1, Some(failed_turn_id))
+        .start_model_request(Some(metadata.clone()), 1, None, Some(failed_turn_id))
         .expect("observer should enable model calls")
         .failed(ModelErrorType::Transport, None);
     failed_turn.failed(
@@ -225,10 +228,10 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
     );
 
     emitter
-        .start_model_request(Some(metadata.clone()), 0, None)
+        .start_model_request(Some(metadata.clone()), 0, None, None)
         .expect("observer should enable standalone calls");
     emitter
-        .start_model_request(Some(metadata.clone()), 0, None)
+        .start_model_request(Some(metadata.clone()), 0, None, None)
         .expect("observer should enable standalone calls")
         .failed(ModelErrorType::Provider, Some(429));
 
@@ -261,11 +264,11 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
     drop(cancelled_turn);
 
     emitter
-        .start_model_request(Some(metadata.clone()), 0, None)
+        .start_model_request(Some(metadata.clone()), 0, None, None)
         .expect("observer should enable standalone calls")
         .completed(None, ModelResponseType::Output);
     emitter
-        .start_model_request(None, 0, None)
+        .start_model_request(None, 0, None, None)
         .expect("observer should enable unknown model calls")
         .completed(None, ModelResponseType::Output);
 
@@ -297,7 +300,7 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
 
 fn project_optional_metadata(emitter: &LifecycleEmitter, metadata: ModelMetadata) {
     emitter
-        .start_model_request(Some(metadata.clone()), 0, None)
+        .start_model_request(Some(metadata.clone()), 0, None, None)
         .expect("observer should enable standalone calls")
         .completed(
             Some(
@@ -307,7 +310,7 @@ fn project_optional_metadata(emitter: &LifecycleEmitter, metadata: ModelMetadata
             ModelResponseType::Output,
         );
     emitter
-        .start_model_request(Some(metadata), 0, None)
+        .start_model_request(Some(metadata), 0, None, None)
         .expect("observer should enable standalone calls")
         .completed(
             Some(CompletionMetadata::new("stop").with_usage(Some(
@@ -570,19 +573,19 @@ async fn context_summaries_group_their_model_requests_under_a_compaction_span() 
         .start_context_summary(ContextSummaryTrigger::Proactive, Some(turn_id))
         .expect("observer should enable summaries");
     emitter
-        .start_model_request(Some(metadata.clone()), 1, Some(turn_id))
+        .start_model_request(Some(metadata.clone()), 1, None, Some(turn_id))
         .expect("observer should enable model calls")
         .completed(None, ModelResponseType::Output);
     summary.completed(3);
     emitter
-        .start_model_request(Some(metadata.clone()), 2, Some(turn_id))
+        .start_model_request(Some(metadata.clone()), 2, None, Some(turn_id))
         .expect("observer should enable model calls")
         .completed(None, ModelResponseType::Output);
     let unowned = emitter
         .start_context_summary(ContextSummaryTrigger::ContextOverflow, None)
         .expect("observer should enable summaries");
     emitter
-        .start_model_request(Some(metadata), 0, None)
+        .start_model_request(Some(metadata), 0, None, None)
         .expect("observer should enable model calls")
         .completed(None, ModelResponseType::Output);
     unowned.failed(ContextSummaryErrorType::Rejected);
@@ -963,6 +966,90 @@ async fn records_repeated_tool_calls_as_turn_span_events() {
     provider.shutdown().expect("test provider should shut down");
 }
 
+#[tokio::test]
+async fn records_structured_output_modes_and_fallbacks_on_their_spans() {
+    // Arrange
+    let _trace_provider_guard = TRACE_PROVIDER_LOCK.lock().await;
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    global::set_tracer_provider(provider.clone());
+    let emitter = LifecycleEmitter::new(LifecycleTraceObserver::new());
+    let metadata = ModelMetadata::new("test_provider", "test-model").expect("valid metadata");
+    let turn = emitter.start_turn().expect("observer should enable turns");
+    let turn_id = turn.id();
+
+    // Act
+    emitter
+        .start_model_request(
+            Some(metadata),
+            0,
+            Some(StructuredOutputMode::JsonSchema),
+            Some(turn_id),
+        )
+        .expect("observer should enable model calls")
+        .failed(ModelErrorType::InvalidOutput, None);
+    for turn_id in [Some(turn_id), None] {
+        emitter.structured_output_fell_back(
+            StructuredOutputMode::JsonSchema,
+            StructuredOutputMode::Prompt,
+            StructuredOutputFallbackReason::RepetitiveOutput,
+            turn_id,
+        );
+    }
+    turn.completed();
+    provider
+        .force_flush()
+        .expect("finished spans should flush to memory");
+    let spans = exporter
+        .get_finished_spans()
+        .expect("finished spans should be readable");
+
+    // Assert
+    let model_span = find_span(&spans, "chat test-model", Some("invalid_output"));
+    assert_eq!(
+        attributes(model_span).get(telemetry::ATTRIBUTE_STRUCTURED_OUTPUT_MODE),
+        Some(&"json_schema".to_string())
+    );
+    let turn_span = find_span(&spans, telemetry::OPERATION_INVOKE_AGENT, None);
+    let events: Vec<_> = turn_span
+        .events
+        .iter()
+        .map(|event| {
+            let attributes = event
+                .attributes
+                .iter()
+                .map(|attribute| (attribute.key.as_str(), attribute.value.to_string()))
+                .collect::<BTreeMap<_, _>>();
+
+            (event.name.to_string(), attributes)
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [(
+            telemetry::EVENT_STRUCTURED_OUTPUT_FALLBACK.to_string(),
+            BTreeMap::from([
+                (
+                    telemetry::ATTRIBUTE_STRUCTURED_OUTPUT_FALLBACK_FROM,
+                    "json_schema".to_string()
+                ),
+                (
+                    telemetry::ATTRIBUTE_STRUCTURED_OUTPUT_FALLBACK_REASON,
+                    "repetitive_output".to_string()
+                ),
+                (
+                    telemetry::ATTRIBUTE_STRUCTURED_OUTPUT_FALLBACK_TO,
+                    "prompt".to_string()
+                ),
+            ]),
+        )]
+    );
+
+    provider.shutdown().expect("test provider should shut down");
+}
+
 #[test]
 fn repeated_tool_calls_without_a_turn_span_are_ignored() {
     // Arrange
@@ -1155,7 +1242,7 @@ fn missing_correlations_do_not_create_partial_spans() {
     // Act
     state.start_tool(missing_id, missing_id);
     state.start_tool(missing_id, missing_id);
-    state.start_model(missing_id, Some(&metadata), Some(missing_id));
+    state.start_model(missing_id, Some(&metadata), None, Some(missing_id));
     finish_span(
         None,
         Some(telemetry::ERROR_TOOL_EXECUTION.to_string()),

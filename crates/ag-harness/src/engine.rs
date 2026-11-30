@@ -40,6 +40,7 @@ use crate::model::{
 use crate::read::ReadTool;
 use crate::repetition::{self, RepeatedCalls, Repetition};
 use crate::repository::Repository;
+use crate::request_option::StructuredOutputMode;
 use crate::reservation::WriteJournal;
 use crate::round_summary::RoundSummaryJob;
 use crate::run::Usage;
@@ -54,17 +55,24 @@ use crate::tool_handler::{
     ToolOutput,
 };
 use crate::turn::{
-    ContextActivity, HostToolOutcome, ModelRequestActivity, ModelRequestPurpose, ToolActivity,
-    TurnError, TurnOptions, TurnOutcome, TurnReport, sanitize_report_text,
-    sanitized_completion_metadata,
+    ContextActivity, HostToolOutcome, ModelRequestActivity, ModelRequestPurpose,
+    StructuredOutputFallback, StructuredOutputFallbackReason, ToolActivity, TurnError, TurnOptions,
+    TurnOutcome, TurnReport, sanitize_report_text, sanitized_completion_metadata,
 };
 use crate::usage::{Cost, TurnUsage};
 use crate::write::WriteTool;
 use crate::{compaction, context, instruction, schema_contract};
 
-/// Final outputs a turn may have rejected for invalid JSON or a schema
-/// violation and re-requested with corrective feedback before failing.
+/// Final outputs a turn may have rejected for invalid JSON, a schema
+/// violation, or repeating itself and re-requested with corrective feedback
+/// before failing, or before one last attempt in the model's fallback
+/// structured-output mode.
 pub(crate) const MAX_OUTPUT_CORRECTIONS: usize = 2;
+
+/// Request-only feedback after a response stopped for repeating itself.
+const REPETITIVE_OUTPUT_FEEDBACK: &str = "[harness] Your previous response was stopped because it \
+                                          started repeating the same text. Give your answer once, \
+                                          without filler or repeated lines.";
 
 /// Consecutive tool-call responses in which every call has malformed
 /// arguments that fail a turn; each earlier one is journaled and its calls
@@ -340,7 +348,7 @@ impl Engine<'_> {
                 Ok(completed) => completed,
                 Err(failure) => {
                     self.publish_discarded(open).await;
-                    self.recover(failure, &mut request, state, &sent)?;
+                    self.recover(failure, (&mut request, turn_id), state, &sent)?;
 
                     continue;
                 }
@@ -466,30 +474,55 @@ impl Engine<'_> {
     }
 
     /// Lets the turn send its next request after `failure`, or fails it. An
-    /// invalid final output is re-requested with request-only feedback;
-    /// neither it nor the feedback is journaled, so replayed history keeps
-    /// only completed exchanges. A request the provider rejected as
-    /// exceeding its context window is refitted under a lower calibrated
-    /// ceiling and re-sent; the rejection fails the turn only once the
-    /// recoveries are spent or the refit cannot shrink it. Any other failed
-    /// request whose provider reported usage, such as one cut off at its
-    /// output-token limit, is recorded like an answered one, so its usage
-    /// counts toward the turn's usage, cost, and report; an invalid output
-    /// past the correction limit is still reported as rejected.
+    /// invalid final output, or a response stopped for repeating itself, is
+    /// re-requested with request-only feedback; neither it nor the feedback
+    /// is journaled, so replayed history keeps only completed exchanges.
+    /// Once the corrections are spent, or at once for a natively constrained
+    /// answer that repeated itself, the turn's requests switch to the
+    /// model's fallback structured-output mode instead, at most once per
+    /// turn (see [`Self::structured_output_fallback`]). A request the
+    /// provider rejected as exceeding its context window is refitted under
+    /// a lower calibrated ceiling and re-sent; the rejection fails the turn
+    /// only once the recoveries are spent or the refit cannot shrink it. Any
+    /// other failed request whose provider reported usage, such as one cut
+    /// off at its output-token limit, is recorded like an answered one, so
+    /// its usage counts toward the turn's usage, cost, and report; a
+    /// rejected output past the recoveries is still reported as rejected.
     fn recover(
         &self,
         failure: RequestFailure,
-        request: &mut ModelRequest,
+        (request, turn_id): (&mut ModelRequest, Option<LifecycleId>),
         state: &mut TurnState,
         sent: &SentRequest,
     ) -> Result<(), TurnError> {
         let RequestFailure { error, activity } = failure;
         let rejected_output = matches!(
             error,
-            ModelError::InvalidJson { .. } | ModelError::SchemaViolation { .. }
+            ModelError::InvalidJson { .. }
+                | ModelError::SchemaViolation { .. }
+                | ModelError::RepetitiveOutput
         );
-        if rejected_output && state.output_corrections < MAX_OUTPUT_CORRECTIONS {
-            state.output_corrections += 1;
+        let fallback = if rejected_output {
+            self.structured_output_fallback(request, state, &error)
+        } else {
+            None
+        };
+        if fallback.is_some()
+            || (rejected_output && state.output_corrections < MAX_OUTPUT_CORRECTIONS)
+        {
+            match fallback {
+                Some(fallback) => {
+                    request.set_structured_output(fallback.to());
+                    self.lifecycle.structured_output_fell_back(
+                        fallback.from(),
+                        fallback.to(),
+                        fallback.reason(),
+                        turn_id,
+                    );
+                    state.structured_output_fallbacks.push(fallback);
+                }
+                None => state.output_corrections += 1,
+            }
             request.record_feedback(output_feedback(&error));
             self.record_turn_request(state, activity.rejected(), sent);
 
@@ -511,6 +544,35 @@ impl Engine<'_> {
         }
 
         Err(error.into())
+    }
+
+    /// Returns the switch of `request` to the model's fallback
+    /// structured-output mode that the rejected answer `error` calls for:
+    /// at once when a natively constrained answer repeated itself, and
+    /// otherwise once the output corrections are spent; `None` without a
+    /// schema or a fallback, or once the turn switched before.
+    fn structured_output_fallback(
+        &self,
+        request: &ModelRequest,
+        state: &TurnState,
+        error: &ModelError,
+    ) -> Option<StructuredOutputFallback> {
+        if !state.structured_output_fallbacks.is_empty() {
+            return None;
+        }
+        let from = request.effective_structured_output(self.model.as_ref())?;
+        let to = self.model.structured_output_fallback()?;
+        let reason = if matches!(error, ModelError::RepetitiveOutput)
+            && from == StructuredOutputMode::JsonSchema
+        {
+            StructuredOutputFallbackReason::RepetitiveOutput
+        } else if state.output_corrections == MAX_OUTPUT_CORRECTIONS {
+            StructuredOutputFallbackReason::InvalidOutput
+        } else {
+            return None;
+        };
+
+        Some(StructuredOutputFallback::new(from, to, reason))
     }
 
     /// Reports an answered request of the turn's own conversation with how
@@ -841,17 +903,21 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Sends the job's summary request, re-requesting an invalid output, or
-    /// tool calls in answer to a request that continues the turn with its
-    /// tools, with corrective feedback at most [`MAX_OUTPUT_CORRECTIONS`]
-    /// times, and returns a summary that satisfies the summary schema, fits
-    /// the job's size limit, and is smaller than its source. Every answered
-    /// request is reported with [`ModelRequestPurpose::ContextSummary`] and
-    /// calibrates later estimates of the model that answered it: the
-    /// summary model when one is set and the request, grown by any
-    /// correction, still fits its budget, or else the turn's own model.
-    /// That model's estimate reserves the request from the budget ledger,
-    /// its concurrency cap meters it, and its prices give it its cost.
+    /// Sends the job's summary request, re-requesting an invalid output, a
+    /// response stopped for repeating itself, or tool calls in answer to a
+    /// request that continues the turn with its tools, with corrective
+    /// feedback at most [`MAX_OUTPUT_CORRECTIONS`] times, and returns a
+    /// summary that satisfies the summary schema, fits the job's size
+    /// limit, and is smaller than its source. Unlike the turn's own answers,
+    /// a summary never switches structured-output mode: its answering model
+    /// can change between corrections, and a failed summary only falls back
+    /// to removing rounds. Every answered request is reported with
+    /// [`ModelRequestPurpose::ContextSummary`] and calibrates later
+    /// estimates of the model that answered it: the summary model when one
+    /// is set and the request, grown by any correction, still fits its
+    /// budget, or else the turn's own model. That model's estimate reserves
+    /// the request from the budget ledger, its concurrency cap meters it,
+    /// and its prices give it its cost.
     async fn request_summary(
         &self,
         job: &RoundSummaryJob,
@@ -888,7 +954,9 @@ impl Engine<'_> {
                 Ok(completed) => completed,
                 Err(RequestFailure {
                     error:
-                        error @ (ModelError::InvalidJson { .. } | ModelError::SchemaViolation { .. }),
+                        error @ (ModelError::InvalidJson { .. }
+                        | ModelError::SchemaViolation { .. }
+                        | ModelError::RepetitiveOutput),
                     activity,
                 }) => {
                     model_requests.push(Self::accepted_request(
@@ -1302,9 +1370,15 @@ impl Engine<'_> {
     ) -> Result<CompletedRequest, RequestFailure> {
         let started_at = Instant::now();
         let model = answerer.model;
+        let structured_output = request.effective_structured_output(model.as_ref());
         let model_lifecycle = self
             .lifecycle
-            .start_model_request(model.metadata(), model_request_index, turn_id)
+            .start_model_request(
+                model.metadata(),
+                model_request_index,
+                structured_output,
+                turn_id,
+            )
             .map(|lifecycle| lifecycle.with_model_spec(answerer.pricing, answerer.context_window));
         let operation = event::with_request_events(
             self.events.clone(),
@@ -1326,7 +1400,11 @@ impl Engine<'_> {
                 // with.
                 let (error, completion) = error.into_parts();
 
-                return Err(RequestFailure::new(error, completion.as_ref(), started_at));
+                return Err(RequestFailure::new(
+                    error,
+                    completion.as_ref(),
+                    (started_at, structured_output),
+                ));
             }
         };
         if let Err(error) = Self::validate_output(request, &response) {
@@ -1334,14 +1412,19 @@ impl Engine<'_> {
                 model_lifecycle.failed(error.error_type(), error.http_status());
             }
 
-            return Err(RequestFailure::new(error, completion.as_ref(), started_at));
+            return Err(RequestFailure::new(
+                error,
+                completion.as_ref(),
+                (started_at, structured_output),
+            ));
         }
         let response_type = response.response_type();
         let activity = ModelRequestActivity::new(
             completion.as_ref().map(sanitized_completion_metadata),
             started_at.elapsed(),
             response_type,
-        );
+        )
+        .with_structured_output(structured_output);
         if let Some(model_lifecycle) = model_lifecycle {
             model_lifecycle.completed(completion, response_type);
         }
@@ -1601,16 +1684,20 @@ struct RequestFailure {
 }
 
 impl RequestFailure {
+    /// Describes a request started at `started_at` that asked for
+    /// `structured_output` and failed with `error`, after the provider
+    /// answered with `completion` when it did.
     fn new(
         error: ModelError,
         completion: Option<&CompletionMetadata>,
-        started_at: Instant,
+        (started_at, structured_output): (Instant, Option<StructuredOutputMode>),
     ) -> Self {
         let activity = ModelRequestActivity::new(
             completion.map(sanitized_completion_metadata),
             started_at.elapsed(),
             ModelResponseType::Output,
-        );
+        )
+        .with_structured_output(structured_output);
 
         Self {
             error,
@@ -1685,6 +1772,9 @@ struct TurnState {
     running_tools: bool,
     /// Why the turn's `bash` runs without the native sandbox it selected.
     sandbox_warning: Option<SandboxWarning>,
+    /// The turn's switch to its model's fallback structured-output mode,
+    /// if it made one.
+    structured_output_fallbacks: Vec<StructuredOutputFallback>,
 }
 
 impl TurnState {
@@ -1704,6 +1794,7 @@ impl TurnState {
             overflow: OverflowRecovery::default(),
             running_tools: false,
             sandbox_warning: None,
+            structured_output_fallbacks: Vec::new(),
         }
     }
 
@@ -1737,6 +1828,7 @@ impl TurnState {
         .with_context_overflow_recoveries(self.overflow.recoveries)
         .with_context_summary_failures(self.context_fit.summary_failures())
         .with_sandbox_warning(self.sandbox_warning.clone())
+        .with_structured_output_fallbacks(std::mem::take(&mut self.structured_output_fallbacks))
     }
 
     /// Records the already published `prior` requests ahead of the turn's
@@ -2416,8 +2508,13 @@ fn malformed_call(call: &ToolCall, tools: &Tools) -> Option<(String, String)> {
         .map(|reason| (call.name().to_string(), reason))
 }
 
-/// Renders the bounded feedback that re-requests a rejected final output.
+/// Renders the bounded feedback that re-requests a rejected final output,
+/// or a response stopped for repeating itself.
 fn output_feedback(error: &ModelError) -> String {
+    if matches!(error, ModelError::RepetitiveOutput) {
+        return REPETITIVE_OUTPUT_FEEDBACK.to_string();
+    }
+
     format!(
         "[harness] Your previous final response was rejected ({}). Respond with only a single \
          JSON value that matches the output schema, with no prose or Markdown around it.",

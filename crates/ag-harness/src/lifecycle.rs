@@ -24,12 +24,13 @@ use crate::catalog::Pricing;
 use crate::error::ErrorKind;
 use crate::limit::LimitKind;
 use crate::model::{CompletionMetadata, ModelErrorType, ModelMetadata};
+use crate::request_option::StructuredOutputMode;
 use crate::run::Usage;
 #[cfg(feature = "otel")]
 pub use crate::telemetry::LifecycleMetrics;
 #[cfg(feature = "otel")]
 pub use crate::trace::LifecycleTraceObserver;
-use crate::turn::TurnReport;
+use crate::turn::{StructuredOutputFallbackReason, TurnReport};
 use crate::usage::Cost;
 
 /// Stream-local identifier that correlates lifecycle events for one operation.
@@ -104,6 +105,9 @@ pub enum LifecycleEventKind {
         model: Option<ModelMetadata>,
         /// Zero-based model-call position within a turn.
         request_index: u64,
+        /// How the request asks for output matching its schema, or `None`
+        /// without a schema or a declared mode.
+        structured_output: Option<StructuredOutputMode>,
         /// Owning turn, or `None` for a standalone model request.
         turn_id: Option<LifecycleId>,
     },
@@ -160,6 +164,21 @@ pub enum LifecycleEventKind {
         rejected_weight: u64,
         /// Estimated weight, without reserved output, of the reduced request.
         retry_weight: u64,
+        /// Owning turn, or `None` for a standalone request.
+        turn_id: Option<LifecycleId>,
+    },
+    /// A turn switched its requests to their model's fallback
+    /// structured-output mode after an answer in its own mode failed. The
+    /// failed request was reported as [`Self::ModelRequestFailed`]; this
+    /// event precedes the next request's [`Self::ModelRequestStarted`].
+    #[non_exhaustive]
+    StructuredOutputFellBack {
+        /// The mode whose answer failed.
+        from: StructuredOutputMode,
+        /// Why the turn switched.
+        reason: StructuredOutputFallbackReason,
+        /// The mode of the turn's later requests.
+        to: StructuredOutputMode,
         /// Owning turn, or `None` for a standalone request.
         turn_id: Option<LifecycleId>,
     },
@@ -690,10 +709,28 @@ impl LifecycleEmitter {
         });
     }
 
+    /// Emits that the turn `turn_id` switched its requests from the
+    /// structured-output mode `from` to `to` for `reason`.
+    pub(crate) fn structured_output_fell_back(
+        &self,
+        from: StructuredOutputMode,
+        to: StructuredOutputMode,
+        reason: StructuredOutputFallbackReason,
+        turn_id: Option<LifecycleId>,
+    ) {
+        self.emit(LifecycleEventKind::StructuredOutputFellBack {
+            from,
+            reason,
+            to,
+            turn_id,
+        });
+    }
+
     pub(crate) fn start_model_request(
         &self,
         model: Option<ModelMetadata>,
         request_index: u64,
+        structured_output: Option<StructuredOutputMode>,
         turn_id: Option<LifecycleId>,
     ) -> Option<ModelRequestLifecycle> {
         let model_call_id = self.next_id()?;
@@ -701,6 +738,7 @@ impl LifecycleEmitter {
             model_call_id,
             model,
             request_index,
+            structured_output,
             turn_id,
         });
 

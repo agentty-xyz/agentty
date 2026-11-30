@@ -24,7 +24,7 @@ use crate::lifecycle::{ModelResponseType, ToolUnavailableReason, TurnErrorType};
 use crate::limit::{LimitKind, RunLimits};
 use crate::model::{CompletionMetadata, ModelError};
 use crate::read::ReadError;
-use crate::request_option::{GenerationParams, OutputMode};
+use crate::request_option::{GenerationParams, OutputMode, StructuredOutputMode};
 use crate::sandbox::SandboxWarning;
 use crate::schema_contract::OutputSchema;
 use crate::tool::{ReadAction, ToolSet};
@@ -228,6 +228,10 @@ pub struct TurnReport {
     /// turns that ran sandboxed, so their records stay unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sandbox_warning: Option<Box<SandboxWarning>>,
+    /// Absent from reports recorded before this field existed and from
+    /// turns that kept their model's structured-output mode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    structured_output_fallbacks: Vec<StructuredOutputFallback>,
     tool_calls: Vec<ToolActivity>,
 }
 
@@ -306,6 +310,16 @@ impl TurnReport {
         self.sandbox_warning.as_deref()
     }
 
+    /// Returns each switch of the turn's requests to their model's fallback
+    /// structured-output mode ([`crate::Model::structured_output_fallback`]),
+    /// at most one per turn; every later request, including the one that
+    /// answered, carries the new mode in
+    /// [`ModelRequestActivity::structured_output`]. Reports recorded before
+    /// this field existed report none.
+    pub fn structured_output_fallbacks(&self) -> &[StructuredOutputFallback] {
+        &self.structured_output_fallbacks
+    }
+
     /// Returns successful repository tool activity without file contents.
     pub fn tool_calls(&self) -> &[ToolActivity] {
         &self.tool_calls
@@ -326,6 +340,7 @@ impl TurnReport {
             context_overflow_recoveries: 0,
             context_summary_failures: 0,
             sandbox_warning: None,
+            structured_output_fallbacks: Vec::new(),
             tool_calls,
         }
     }
@@ -363,6 +378,73 @@ impl TurnReport {
         self.sandbox_warning = sandbox_warning.map(Box::new);
 
         self
+    }
+
+    pub(crate) fn with_structured_output_fallbacks(
+        mut self,
+        fallbacks: Vec<StructuredOutputFallback>,
+    ) -> Self {
+        self.structured_output_fallbacks = fallbacks;
+
+        self
+    }
+}
+
+/// One switch of a turn's requests from their model's structured-output
+/// mode to its fallback, after answers in the first mode failed.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct StructuredOutputFallback {
+    from: StructuredOutputMode,
+    reason: StructuredOutputFallbackReason,
+    to: StructuredOutputMode,
+}
+
+impl StructuredOutputFallback {
+    /// Returns the mode whose answers failed.
+    pub fn from(self) -> StructuredOutputMode {
+        self.from
+    }
+
+    /// Returns why the turn switched.
+    pub fn reason(self) -> StructuredOutputFallbackReason {
+        self.reason
+    }
+
+    /// Returns the mode of the turn's later requests.
+    pub fn to(self) -> StructuredOutputMode {
+        self.to
+    }
+
+    pub(crate) fn new(
+        from: StructuredOutputMode,
+        to: StructuredOutputMode,
+        reason: StructuredOutputFallbackReason,
+    ) -> Self {
+        Self { from, reason, to }
+    }
+}
+
+/// Why a turn switched to its model's fallback structured-output mode.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum StructuredOutputFallbackReason {
+    /// The final answer still failed validation after every output
+    /// correction, so the turn made one last attempt in the fallback mode.
+    InvalidOutput,
+    /// A natively constrained answer started repeating itself and was
+    /// stopped ([`ModelError::RepetitiveOutput`]), so the turn finished
+    /// without the constraint at once.
+    RepetitiveOutput,
+}
+
+impl StructuredOutputFallbackReason {
+    /// Returns the stable name of the reason, as telemetry records it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidOutput => "invalid_output",
+            Self::RepetitiveOutput => "repetitive_output",
+        }
     }
 }
 
@@ -430,6 +512,8 @@ pub struct ModelRequestActivity {
     #[serde(default)]
     rejected_output: bool,
     response_type: ModelResponseType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    structured_output: Option<StructuredOutputMode>,
     #[serde(default)]
     unreduced_weight: u64,
 }
@@ -511,6 +595,15 @@ impl ModelRequestActivity {
         self.response_type
     }
 
+    /// Returns how the request asked for output matching its schema, so the
+    /// mode that produced the turn's answer is its last request's; `None`
+    /// for a request without a schema, for a model that does not declare
+    /// its mode ([`crate::Model::structured_output`]), and for reports
+    /// recorded before this field existed.
+    pub fn structured_output(&self) -> Option<StructuredOutputMode> {
+        self.structured_output
+    }
+
     /// Returns what the request would have weighed with no context
     /// reduction, without reserved output; [`Self::estimated_weight`] is
     /// what it weighed as sent. Zero for summary requests and for reports
@@ -536,8 +629,18 @@ impl ModelRequestActivity {
             purpose: ModelRequestPurpose::Turn,
             rejected_output: false,
             response_type,
+            structured_output: None,
             unreduced_weight: 0,
         }
+    }
+
+    pub(crate) fn with_structured_output(
+        mut self,
+        structured_output: Option<StructuredOutputMode>,
+    ) -> Self {
+        self.structured_output = structured_output;
+
+        self
     }
 
     /// Records the capacity the request was fitted into and its weight

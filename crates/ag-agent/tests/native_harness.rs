@@ -1874,7 +1874,15 @@ async fn claude_turn_streams_messages_and_replays_signed_thinking_with_tool_resu
         assert_eq!(body["stream"], true);
         assert_eq!(body["max_tokens"], 128_000);
         assert_eq!(body["output_config"]["effort"], "low");
-        assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+        // Claude states the schema in its prompt instead of constraining
+        // decoding, which loops inside long JSON strings.
+        assert_eq!(body["output_config"].get("format"), None);
+        let system = body["system"].as_array().expect("system blocks");
+        assert!(system.last().is_some_and(|block| {
+            block["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("reply with only a JSON object"))
+        }));
         // Claude Opus 5.5 checks thinking bindings only for newer accounts,
         // so an unchanged history leaves the binding to the account.
         assert_eq!(body["thinking"].get("block_binding"), None);

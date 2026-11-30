@@ -20,6 +20,7 @@ pub mod preset;
 mod provider;
 mod provider_spec;
 mod reasoning;
+mod repetition;
 mod response_error;
 mod responses;
 mod retry;

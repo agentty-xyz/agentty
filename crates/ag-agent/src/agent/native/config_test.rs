@@ -21,7 +21,7 @@ use ag_harness::model::{
 use ag_harness::provider::{AnthropicConfig, CostTier, ModelConfiguration, ModelProvider};
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::{MemoryStore, SessionStore, SqliteStore};
-use ag_harness::{Harness, HarnessBuildError, Model};
+use ag_harness::{Harness, HarnessBuildError, Model, StructuredOutputMode};
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::{AgentModel, HarnessModelOption, HarnessModelStatus, ModelCost, ServedModel};
 use serde_json::{Value, json};
@@ -1875,7 +1875,9 @@ async fn protocol_schemas_send_only_keywords_claude_accepts() {
             base_url: format!("{}/v1", server.uri()),
             model: "claude-haiku-5-5".to_string(),
         })
-        .expect("client");
+        .expect("client")
+        .with_structured_output(StructuredOutputMode::JsonSchema)
+        .expect("Claude models take native output");
         let schema = output_schema(profile).expect("schema");
 
         // Act

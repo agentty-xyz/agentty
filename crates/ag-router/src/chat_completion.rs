@@ -23,6 +23,7 @@ use crate::provider_spec::{
     InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, StreamUsage,
     StructuredOutputMode, ThinkingOptions,
 };
+use crate::repetition::RepetitionGuard;
 use crate::retry::RetryObserver;
 use crate::stream::{self, DeltaObserver, EventReader, ResponseDelta, SseDecoder, StreamClosed};
 use crate::{input, model, schema as schema_contract, tool};
@@ -201,7 +202,8 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 StructuredOutputMode::SchemaPrompt => TOOL_AWARE_STRUCTURED_OUTPUT_INSTRUCTION,
                 StructuredOutputMode::JsonObject
                 | StructuredOutputMode::JsonSchema
-                | StructuredOutputMode::ForcedTool => STRUCTURED_OUTPUT_INSTRUCTION,
+                | StructuredOutputMode::ForcedTool
+                | StructuredOutputMode::Prompt => STRUCTURED_OUTPUT_INSTRUCTION,
             };
             messages.push(ChatCompletionMessagePayload::Text {
                 content: format!("{instruction}{}", schema.value()),
@@ -381,10 +383,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 json_schema: None,
                 kind: "json_object",
             },
-            // The router rejects a forced tool for this protocol.
+            // The router rejects a forced tool and prompt-only output for
+            // this protocol.
             StructuredOutputMode::JsonSchema
             | StructuredOutputMode::SchemaPrompt
-            | StructuredOutputMode::ForcedTool => ResponseFormat {
+            | StructuredOutputMode::ForcedTool
+            | StructuredOutputMode::Prompt => ResponseFormat {
                 json_schema: Some(JsonSchemaResponseFormat {
                     name: format.name(),
                     schema: format.schema().value(),
@@ -592,6 +596,8 @@ struct ChunkStream {
     model: Option<String>,
     observed: bool,
     reasoning_content: Option<String>,
+    /// Watches the answer text for a degenerate loop.
+    repetition: RepetitionGuard,
     system_fingerprint: Option<String>,
     usage: Option<ChatCompletionUsage>,
 }
@@ -737,6 +743,9 @@ impl EventReader for ChunkStream {
         };
         if let Some(text) = delta.content.filter(|text| !text.is_empty()) {
             self.grow(text.len())?;
+            if self.repetition.push(&text) {
+                return Err(TransportError::RepetitiveOutput);
+            }
             self.content.get_or_insert_default().push_str(&text);
             self.report(ResponseDelta::Text(text));
         }

@@ -26,6 +26,7 @@ use crate::http::{
 use crate::model::GeneratedResponse;
 use crate::provider_spec::{ProviderSpec, ReasoningMapping, SESSION_ID_HEADER, SessionHeader};
 use crate::reasoning::ReasoningView;
+use crate::repetition::RepetitionGuard;
 use crate::retry::RetryObserver;
 use crate::stream::{DeltaObserver, ResponseDelta, SseDecoder, StreamClosed};
 use crate::{input, model, schema as schema_contract, tool};
@@ -465,6 +466,8 @@ struct EventStream {
     /// Serialized bytes of the events behind `items`.
     items_bytes: usize,
     observed: bool,
+    /// Watches the answer text for a degenerate loop.
+    repetition: RepetitionGuard,
 }
 
 impl EventStream {
@@ -506,6 +509,12 @@ impl EventStream {
         }
         let event =
             serde_json::from_str::<StreamEvent>(data).map_err(TransportError::InvalidResponse)?;
+        if event.kind == "response.output_text.delta"
+            && let Some(text) = &event.delta
+            && self.repetition.push(text)
+        {
+            return Err(TransportError::RepetitiveOutput);
+        }
         if self.observed {
             self.read_delta(&event);
         }

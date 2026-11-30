@@ -120,6 +120,90 @@ impl GenerationParams {
     }
 }
 
+/// How a provider is asked for output matching the request's JSON Schema;
+/// every mode validates the answer locally afterwards. Turn reports record
+/// the mode of each request with a schema and every switch to a model's
+/// fallback mode.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum StructuredOutputMode {
+    /// Constrain output natively: the `json_schema` response format, or the
+    /// Anthropic Messages `output_config.format`. The only mode the Responses
+    /// API supports.
+    JsonSchema,
+    /// Advertise a `structured_output` tool whose input schema is the output
+    /// schema, and read its input as the answer (Anthropic Messages only).
+    /// Under [`crate::provider::ReasoningMapping::None`], for a model that
+    /// does not think by default, a request without tools forces that tool
+    /// and one with tools requires some tool call. A model with a reasoning
+    /// mapping may think, which forbids forcing a tool, so it chooses freely
+    /// and a text answer is read too. For models without native structured
+    /// output or with schemas native output rejects.
+    ForcedTool,
+    /// State the schema in a leading system message and request the
+    /// `json_object` response format.
+    JsonObject,
+    /// State the schema in a leading system message, worded to invite tool
+    /// calls first, and constrain requests without tools by the
+    /// `json_schema` response format.
+    SchemaPrompt,
+    /// State the schema in the system prompt and send no wire constraint
+    /// (Anthropic Messages only, where it is the default, with native
+    /// [`Self::JsonSchema`] as its fallback). Constrained decoding can trap
+    /// a model in a loop inside a long JSON string until its output bound,
+    /// as Claude Opus 5.5 does; a prompted answer stops when the model does.
+    Prompt,
+}
+
+impl StructuredOutputMode {
+    /// Returns the stable name of the mode, such as `json_schema` or
+    /// `prompt`, as telemetry records it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::JsonSchema => "json_schema",
+            Self::ForcedTool => "forced_tool",
+            Self::JsonObject => "json_object",
+            Self::SchemaPrompt => "schema_prompt",
+            Self::Prompt => "prompt",
+        }
+    }
+
+    /// Converts to the routed structured-output mode.
+    #[cfg(any(
+        feature = "providers-anthropic",
+        feature = "providers-compat",
+        feature = "providers-openai"
+    ))]
+    pub(crate) const fn to_router(self) -> ag_router::StructuredOutputMode {
+        match self {
+            Self::ForcedTool => ag_router::StructuredOutputMode::ForcedTool,
+            Self::JsonSchema => ag_router::StructuredOutputMode::JsonSchema,
+            Self::JsonObject => ag_router::StructuredOutputMode::JsonObject,
+            Self::SchemaPrompt => ag_router::StructuredOutputMode::SchemaPrompt,
+            Self::Prompt => ag_router::StructuredOutputMode::Prompt,
+        }
+    }
+
+    /// Converts from a routed structured-output mode. The router's modes
+    /// are non-exhaustive; a mode added there is mapped here in the same
+    /// change, and until then reads as [`Self::Prompt`].
+    #[cfg(any(
+        feature = "providers-anthropic",
+        feature = "providers-compat",
+        feature = "providers-openai"
+    ))]
+    pub(crate) const fn from_router(mode: ag_router::StructuredOutputMode) -> Self {
+        match mode {
+            ag_router::StructuredOutputMode::ForcedTool => Self::ForcedTool,
+            ag_router::StructuredOutputMode::JsonSchema => Self::JsonSchema,
+            ag_router::StructuredOutputMode::JsonObject => Self::JsonObject,
+            ag_router::StructuredOutputMode::SchemaPrompt => Self::SchemaPrompt,
+            _ => Self::Prompt,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "request_option_test.rs"]
 mod tests;

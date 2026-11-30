@@ -92,7 +92,7 @@ fn starts_from_a_conservative_policy_per_protocol() {
 }
 
 #[test]
-fn starts_anthropic_messages_with_native_output_and_a_replaceable_version() {
+fn starts_anthropic_messages_with_prompted_output_and_a_replaceable_version() {
     // Arrange
     let bound = NonZeroU32::new(4_096).expect("nonzero");
 
@@ -105,9 +105,10 @@ fn starts_anthropic_messages_with_native_output_and_a_replaceable_version() {
     let headers = bounded.request_headers(None).expect("valid headers");
 
     // Assert
+    assert_eq!(anthropic.structured_output(), StructuredOutputMode::Prompt);
     assert_eq!(
-        anthropic.structured_output,
-        StructuredOutputMode::JsonSchema
+        anthropic.structured_output_fallback(),
+        Some(StructuredOutputMode::JsonSchema)
     );
     assert_eq!(
         anthropic.reasoning,
@@ -542,6 +543,128 @@ fn validates_schema_input_and_output_bound() {
         Err(ModelError::UnsupportedGeneration { .. })
     ));
     assert!(responses().validate_generation(&bound(16)).is_ok());
+}
+
+#[test]
+fn offers_prompt_only_output_through_anthropic_messages_only() {
+    // Arrange
+    let invalid = [
+        (
+            chat().with_structured_output(StructuredOutputMode::Prompt),
+            "the ChatCompletions protocol cannot express prompt-only structured output",
+        ),
+        (
+            responses().with_structured_output(StructuredOutputMode::Prompt),
+            "the Responses protocol cannot express a structured-output mode",
+        ),
+    ];
+
+    // Act / Assert
+    assert_rejects(invalid);
+    assert!(
+        anthropic()
+            .with_structured_output(StructuredOutputMode::Prompt)
+            .validate()
+            .is_ok()
+    );
+}
+
+#[test]
+fn pairs_prompted_and_native_anthropic_output_as_each_other_s_fallback() {
+    // Arrange
+    let native = anthropic().with_structured_output(StructuredOutputMode::JsonSchema);
+    let forced_tool = anthropic().with_structured_output(StructuredOutputMode::ForcedTool);
+
+    // Act
+    let fallbacks = [
+        anthropic().structured_output_fallback(),
+        native.structured_output_fallback(),
+        forced_tool.structured_output_fallback(),
+        chat().structured_output_fallback(),
+        responses().structured_output_fallback(),
+    ];
+
+    // Assert
+    assert_eq!(
+        fallbacks,
+        [
+            Some(StructuredOutputMode::JsonSchema),
+            Some(StructuredOutputMode::Prompt),
+            None,
+            None,
+            None,
+        ]
+    );
+}
+
+#[test]
+fn lets_a_request_choose_only_the_mode_or_its_fallback() {
+    // Arrange
+    let choosing = |mode| GenerationOptions {
+        structured_output: Some(mode),
+        ..GenerationOptions::default()
+    };
+    let native = choosing(StructuredOutputMode::JsonSchema);
+    let prompted = choosing(StructuredOutputMode::Prompt);
+    let forced_tool = choosing(StructuredOutputMode::ForcedTool);
+
+    // Act
+    let refused = anthropic()
+        .with_display_name("Gateway")
+        .validate_generation(&forced_tool);
+
+    // Assert
+    assert!(anthropic().validate_generation(&native).is_ok());
+    assert!(anthropic().validate_generation(&prompted).is_ok());
+    assert!(
+        chat()
+            .validate_generation(&choosing(StructuredOutputMode::SchemaPrompt))
+            .is_ok()
+    );
+    assert!(matches!(
+        refused,
+        Err(ModelError::UnsupportedGeneration { reason })
+            if reason == "Gateway does not offer `forced_tool` structured output"
+    ));
+    assert!(matches!(
+        chat().validate_generation(&prompted),
+        Err(ModelError::UnsupportedGeneration { .. })
+    ));
+    assert_eq!(
+        anthropic().request_structured_output(&native),
+        StructuredOutputMode::JsonSchema
+    );
+    assert_eq!(
+        anthropic().request_structured_output(&GenerationOptions::default()),
+        StructuredOutputMode::Prompt
+    );
+}
+
+#[test]
+fn names_every_structured_output_mode() {
+    // Arrange
+    let modes = [
+        StructuredOutputMode::JsonSchema,
+        StructuredOutputMode::ForcedTool,
+        StructuredOutputMode::JsonObject,
+        StructuredOutputMode::SchemaPrompt,
+        StructuredOutputMode::Prompt,
+    ];
+
+    // Act
+    let names = modes.map(StructuredOutputMode::as_str);
+
+    // Assert
+    assert_eq!(
+        names,
+        [
+            "json_schema",
+            "forced_tool",
+            "json_object",
+            "schema_prompt",
+            "prompt"
+        ]
+    );
 }
 
 #[test]

@@ -20,6 +20,7 @@ use super::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
 use super::{KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig};
 use crate::model::{ModelMetadataError, ReasoningEffort, ReasoningFamily};
+pub use crate::request_option::StructuredOutputMode;
 use crate::telemetry;
 
 /// Routing prefix of every host-defined specification; each client routes
@@ -104,45 +105,6 @@ impl Auth {
             Self::Credential(source) => {
                 ag_router::Auth::Credential(Arc::new(RoutedCredential(source)))
             }
-        }
-    }
-}
-
-/// How a provider is asked for output matching the request's JSON Schema;
-/// every mode validates the answer locally afterwards.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum StructuredOutputMode {
-    /// Constrain output natively: the `json_schema` response format, or the
-    /// Anthropic Messages `output_config.format`. The only mode the Responses
-    /// API supports.
-    JsonSchema,
-    /// Advertise a `structured_output` tool whose input schema is the output
-    /// schema, and read its input as the answer (Anthropic Messages only).
-    /// Under [`ReasoningMapping::None`], for a model that does not think by
-    /// default, a request without tools forces that tool and one with tools
-    /// requires some tool call. A model with a reasoning mapping may think,
-    /// which forbids forcing a tool, so it chooses freely and a text answer
-    /// is read too. For models without native structured output or with
-    /// schemas native output rejects.
-    ForcedTool,
-    /// State the schema in a leading system message and request the
-    /// `json_object` response format.
-    JsonObject,
-    /// State the schema in a leading system message, worded to invite tool
-    /// calls first, and constrain requests without tools by the
-    /// `json_schema` response format.
-    SchemaPrompt,
-}
-
-impl StructuredOutputMode {
-    /// Converts to the routed structured-output mode.
-    const fn to_router(self) -> ag_router::StructuredOutputMode {
-        match self {
-            Self::ForcedTool => ag_router::StructuredOutputMode::ForcedTool,
-            Self::JsonSchema => ag_router::StructuredOutputMode::JsonSchema,
-            Self::JsonObject => ag_router::StructuredOutputMode::JsonObject,
-            Self::SchemaPrompt => ag_router::StructuredOutputMode::SchemaPrompt,
         }
     }
 }

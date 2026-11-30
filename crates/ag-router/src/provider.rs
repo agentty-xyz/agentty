@@ -10,7 +10,7 @@ use crate::http::HttpTransport;
 use crate::model::{
     Completion, GeneratedResponse, GenerationOptions, ModelError, ModelErrorType, ModelRequest,
 };
-use crate::provider_spec::{Auth, ProviderSpec, WireProtocol};
+use crate::provider_spec::{Auth, ProviderSpec, StructuredOutputMode, WireProtocol};
 use crate::responses::ResponsesBackend;
 use crate::retry::RetryObserver;
 use crate::stream::{self, DeltaObserver};
@@ -113,6 +113,30 @@ impl Router {
     /// Returns a routing error for an unknown or unconfigured model.
     pub fn keeps_prefix_across_schemas(&self, model: &str) -> Result<bool, ModelError> {
         Ok(self.route(model)?.0.keeps_prefix_across_schemas())
+    }
+
+    /// Returns how the selected model is asked for structured output unless
+    /// a request chooses another mode in
+    /// [`crate::GenerationOptions::structured_output`].
+    ///
+    /// # Errors
+    /// Returns a routing error for an unknown or unconfigured model.
+    pub fn structured_output(&self, model: &str) -> Result<StructuredOutputMode, ModelError> {
+        Ok(self.route(model)?.0.structured_output())
+    }
+
+    /// Returns the structured-output mode a request to the selected model
+    /// may choose when answers in its own mode keep failing (see
+    /// [`ProviderSpec::structured_output_fallback`]), or `None` when it has
+    /// none.
+    ///
+    /// # Errors
+    /// Returns a routing error for an unknown or unconfigured model.
+    pub fn structured_output_fallback(
+        &self,
+        model: &str,
+    ) -> Result<Option<StructuredOutputMode>, ModelError> {
+        Ok(self.route(model)?.0.structured_output_fallback())
     }
 
     /// Returns whether the selected model's replayed assistant messages

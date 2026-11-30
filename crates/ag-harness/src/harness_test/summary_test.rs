@@ -535,6 +535,26 @@ async fn invalid_summaries_are_corrected_like_final_outputs() {
 }
 
 #[tokio::test]
+async fn repetitive_summaries_are_corrected_like_final_outputs() {
+    // Arrange
+    let (model, requests) = SummarizingModel::new(vec![Err(ModelError::RepetitiveOutput)]);
+    let harness = harness(model, ContextSummaryPolicy::Enabled);
+
+    // Act
+    let outcome = read_files(&harness).await;
+
+    // Assert
+    let summaries = summary_requests(&requests);
+    assert!(summaries.len() >= 2);
+    assert!(carries(
+        &summaries[1],
+        "[harness] Your previous response was stopped because it started repeating"
+    ));
+    assert!(carries(&last_turn_request(&requests), "cobalt-41"));
+    assert_eq!(outcome.report().context_summary_failures(), 0);
+}
+
+#[tokio::test]
 async fn summaries_still_invalid_after_corrections_fail_as_invalid_output() {
     // Arrange
     let invalid = || Ok(ModelResponse::Output(json!({"context": "missing fields"})));

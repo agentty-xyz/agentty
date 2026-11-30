@@ -5,8 +5,56 @@ use std::num::NonZeroU32;
 use serde_json::json;
 
 use crate::model::{MockModel, ModelError, ModelErrorType};
-use crate::request_option::{GenerationParams, OutputMode};
+use crate::request_option::{GenerationParams, OutputMode, StructuredOutputMode};
 use crate::schema_contract::OutputSchema;
+
+/// Every structured-output mode.
+const MODES: [StructuredOutputMode; 5] = [
+    StructuredOutputMode::JsonSchema,
+    StructuredOutputMode::ForcedTool,
+    StructuredOutputMode::JsonObject,
+    StructuredOutputMode::SchemaPrompt,
+    StructuredOutputMode::Prompt,
+];
+
+#[test]
+fn structured_output_modes_have_stable_names() {
+    // Act
+    let names = MODES.map(StructuredOutputMode::as_str);
+    let encoded = serde_json::to_value(MODES).expect("encoded modes");
+
+    // Assert
+    assert_eq!(
+        names,
+        [
+            "json_schema",
+            "forced_tool",
+            "json_object",
+            "schema_prompt",
+            "prompt"
+        ]
+    );
+    assert_eq!(encoded, json!(names));
+}
+
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[test]
+fn structured_output_modes_round_trip_through_the_router() {
+    // Act
+    let routed = MODES.map(StructuredOutputMode::to_router);
+    let returned = routed.map(StructuredOutputMode::from_router);
+
+    // Assert
+    assert_eq!(returned, MODES);
+    assert_eq!(
+        routed.map(ag_router::StructuredOutputMode::as_str),
+        MODES.map(StructuredOutputMode::as_str)
+    );
+}
 
 /// Returns a model that supports text output when `text` is set and
 /// rejects every schema.

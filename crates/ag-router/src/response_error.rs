@@ -46,6 +46,11 @@ macro_rules! define_model_response_error {
                 /// Model limitation.
                 reason: String,
             },
+            /// The streamed answer started repeating one short unit over a
+            /// long stretch, so it was stopped before it finished, rather
+            /// than left to run until its output-token bound.
+            #[error("model output started repeating itself and was stopped")]
+            RepetitiveOutput,
             /// Response content exceeded its bound.
             #[error("model response content exceeds the size limit")]
             ResponseContentTooLarge,
