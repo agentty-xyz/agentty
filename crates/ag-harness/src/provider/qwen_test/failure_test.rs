@@ -35,7 +35,7 @@ async fn rejects_structured_response_stopped_for_length() {
 
     // Assert
     assert!(matches!(
-        error,
+        error.root_cause(),
         model::ModelError::IncompleteResponse { reason } if reason == "length"
     ));
 }
@@ -65,9 +65,9 @@ async fn bounds_incomplete_response_reason() {
 
     // Assert
     assert!(matches!(
-        error,
+        error.root_cause(),
         model::ModelError::IncompleteResponse { reason }
-            if reason == schema_contract::bounded_diagnostic(finish_reason)
+            if *reason == schema_contract::bounded_diagnostic(finish_reason)
     ));
 }
 
@@ -118,7 +118,10 @@ async fn rejects_oversized_response_content() {
         .expect_err("oversized response content should fail");
 
     // Assert
-    assert!(matches!(error, model::ModelError::ResponseContentTooLarge));
+    assert!(matches!(
+        error.root_cause(),
+        model::ModelError::ResponseContentTooLarge
+    ));
 }
 
 #[tokio::test]

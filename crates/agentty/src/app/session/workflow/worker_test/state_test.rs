@@ -718,6 +718,64 @@ async fn test_run_channel_turn_saves_the_summary_before_a_failed_turn_notice() {
 }
 
 #[tokio::test]
+/// Verifies a stopped or failed turn stores the latest cumulative usage its
+/// backend reported, such as a request cut off at its output-token limit,
+/// since no turn result carries it.
+async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
+    for stopped in [true, false] {
+        // Arrange
+        let mut channel = MockAgentChannel::new();
+        channel
+            .expect_run_turn()
+            .once()
+            .returning(move |_session_id, _req, events| {
+                Box::pin(async move {
+                    for usage in [
+                        ag_contracts::test_support::token_usage("model", 1_000, 100),
+                        ag_contracts::test_support::token_usage("model", 2_000, 4_196),
+                    ] {
+                        events
+                            .send(TurnEvent::UsageUpdated(usage))
+                            .expect("turn event");
+                    }
+
+                    Err(if stopped {
+                        AgentError::InterruptedByUser("stopped".to_string())
+                    } else {
+                        AgentError::Backend("model response is incomplete: max_tokens".to_string())
+                    })
+                })
+            });
+        let (context, db, _queued_messages, _directory) =
+            queue_test_context(channel, VecDeque::new(), Status::InProgress).await;
+
+        // Act
+        let result = run_channel_turn(
+            &context,
+            auto_commit_run_client(),
+            default_turn_metadata(),
+            AgentRequestKind::SessionStart,
+            None,
+            "test prompt".into(),
+        )
+        .await;
+        let rows = db
+            .usage()
+            .load_session_usage(context.session_id.as_str())
+            .await
+            .expect("session usage");
+
+        // Assert
+        assert!(result.is_err(), "{result:?}");
+        let stored = rows
+            .iter()
+            .map(|row| (row.model.as_str(), row.input_tokens, row.output_tokens))
+            .collect::<Vec<_>>();
+        assert_eq!(stored, [("model", 2_000, 4_196)], "{stopped}");
+    }
+}
+
+#[tokio::test]
 /// Verifies compaction notices, including one that arrives inside a burst of
 /// progress events, are saved once, in order, before the turn's answer.
 async fn test_run_channel_turn_saves_compaction_notices_before_the_answer() {

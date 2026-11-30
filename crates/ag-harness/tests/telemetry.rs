@@ -1418,11 +1418,11 @@ async fn records_client_metrics_after_late_provider_installation_for_all_outcome
     // Assert
     assert!(matches!(failure, ag_harness::ModelError::Request(_)));
     assert!(matches!(
-        invalid_output,
+        invalid_output.root_cause(),
         ag_harness::ModelError::SchemaViolation { .. }
     ));
     assert!(matches!(
-        incomplete,
+        incomplete.root_cause(),
         ag_harness::ModelError::IncompleteResponse { .. }
     ));
     assert!(cancellation.is_cancelled());

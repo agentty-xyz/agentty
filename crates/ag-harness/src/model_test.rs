@@ -28,6 +28,7 @@ use super::{
     ModelMessage, ModelMetadata, ModelMetadataError, ModelRequest, ModelResponse, ProviderStatus,
     ReasoningEffort,
 };
+use crate::error::ErrorKind;
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 use crate::event::{EventSink, RunId};
 #[cfg(all(
@@ -513,6 +514,42 @@ fn custom_models_report_classified_failures() {
         overflow.to_string(),
         "model request failed: input exceeds the window"
     );
+}
+
+#[test]
+fn failures_keep_the_metadata_of_the_response_they_failed_with() {
+    // Arrange
+    let usage = CompletionUsage::default()
+        .with_input_tokens(Some(1_000))
+        .with_output_tokens(Some(4_096));
+    let error = ModelError::provider(529, None, io::Error::other("overloaded"))
+        .with_metadata(CompletionMetadata::new("stale"))
+        .with_metadata(CompletionMetadata::new("max_tokens").with_usage(Some(usage)));
+
+    // Act
+    let classification = (error.error_type(), error.kind(), error.http_status());
+    let message = error.to_string();
+    let root_message = error.root_cause().to_string();
+    let reported = error.metadata().cloned();
+    let (root, metadata) = error.into_parts();
+
+    // Assert
+    assert_eq!(
+        classification,
+        (ModelErrorType::Provider, ErrorKind::Overloaded, Some(529))
+    );
+    assert_eq!(message, root_message);
+    assert_eq!(reported, metadata);
+    assert_eq!(
+        metadata.as_ref().map(CompletionMetadata::finish_reason),
+        Some("max_tokens")
+    );
+    assert_eq!(
+        metadata.as_ref().and_then(CompletionMetadata::usage),
+        Some(&usage)
+    );
+    assert!(root.metadata().is_none());
+    assert!(matches!(root, ModelError::Request(_)));
 }
 
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]

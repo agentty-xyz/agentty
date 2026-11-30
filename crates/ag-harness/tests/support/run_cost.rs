@@ -1,9 +1,11 @@
 //! Run cost in micro-USD and per-turn usage: request costs that sum to the
 //! run's cost, catalog list prices and host overrides, unpriced and switched
-//! models, session totals that survive a SQLite resume, older turns read from
-//! their stored outcome.
+//! models, requests that fail with provider-reported usage, session totals
+//! that survive a SQLite resume, older turns read from their stored outcome.
 
 use std::error::Error;
+#[cfg(feature = "providers-anthropic")]
+use std::fmt::Write as _;
 use std::future::poll_fn;
 #[cfg(feature = "sqlite")]
 use std::num::NonZeroU32;
@@ -11,12 +13,16 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use ag_harness::catalog::{ModelSpec, Pricing, PricingSource};
+#[cfg(feature = "providers-anthropic")]
+use ag_harness::model::ModelClient;
 use ag_harness::model::{
     CompletionMetadata, CompletionUsage, ModelCapabilities, ModelCompletion, ModelMessage,
     ModelRegistry, ModelRequest, ModelResponse,
 };
 #[cfg(feature = "providers-openai")]
 use ag_harness::provider::{GPT_6_LUNA, ModelProvider};
+#[cfg(feature = "providers-anthropic")]
+use ag_harness::provider::{ProviderSpec, WireProtocol};
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::MemoryStore;
 use ag_harness::tool::ToolCall;
@@ -33,6 +39,10 @@ use futures_core::Stream;
 use serde_json::json;
 #[cfg(feature = "sqlite")]
 use tempfile::tempdir;
+#[cfg(feature = "providers-anthropic")]
+use wiremock::matchers::method;
+#[cfg(feature = "providers-anthropic")]
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::context_budget_fixture::unbounded_context_budget;
 use crate::model_profile_fixture::unbounded_model_profile;
@@ -184,6 +194,103 @@ async fn priced_run_streams_request_costs_that_sum_to_its_recorded_cost()
     );
     assert_eq!(priced(totals.cost), run_cost);
     assert_eq!(totals.usage, outcome.usage);
+
+    Ok(())
+}
+
+/// Starts an Anthropic Messages server that streams a response cut off at
+/// its output-token limit after 1,000 input and 4,096 output tokens.
+#[cfg(feature = "providers-anthropic")]
+async fn max_tokens_server() -> MockServer {
+    let server = MockServer::start().await;
+    let events = [
+        json!({"type": "message_start", "message": {"id": "msg_1", "model": "claude",
+            "content": [], "usage": {"input_tokens": 1_000, "output_tokens": 1}}}),
+        json!({"type": "content_block_start", "index": 0,
+            "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "text_delta", "text": "{\"answer\": \"unfinish"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"},
+            "usage": {"output_tokens": 4_096}}),
+        json!({"type": "message_stop"}),
+    ];
+    let mut body = String::new();
+    for event in events {
+        let kind = event["type"].as_str().unwrap_or_default();
+        let _ = write!(body, "event: {kind}\ndata: {event}\n\n");
+    }
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+        .mount(&server)
+        .await;
+
+    server
+}
+
+#[cfg(feature = "providers-anthropic")]
+#[tokio::test]
+async fn requests_cut_off_at_max_tokens_keep_their_usage_and_cost() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = max_tokens_server().await;
+    let spec = ProviderSpec::new(
+        "claude-gateway",
+        WireProtocol::AnthropicMessages,
+        format!("{}/v1", server.uri()),
+    )
+    .for_model("claude");
+    let catalog = ModelCatalog::builder()
+        .model(
+            ModelSpec::new(PRICED)
+                .with_profile(unbounded_model_profile())
+                .with_pricing(host_pricing()),
+            Arc::new(ModelClient::from_spec(spec)?),
+        )
+        .assign(Role::SMART, [PRICED])
+        .build()?;
+    let harness = Harness::builder()
+        .catalog(Arc::new(catalog))
+        .build()?
+        .store(Arc::new(MemoryStore::new()));
+    let session = harness
+        .session("cut-off", answer_schema()?)
+        .create()
+        .await?;
+
+    // Act
+    let (events, outcome) = streamed(session.run(RunRequest::new("plain"))).await;
+    let transcript = session.transcript(TurnRange::All).await?;
+    let totals = session.usage().await?;
+
+    // Assert
+    let error = outcome.result.as_ref().err().ok_or("the run must fail")?;
+    assert!(error.to_string().contains("max_tokens"), "{error}");
+    assert_eq!((outcome.usage.input, outcome.usage.output), (1_000, 4_096));
+    assert_eq!(outcome.usage.unreported_requests, 0);
+    // 1,000 input tokens at $3 and 4,096 output tokens at $15 per million.
+    let cost = Some((3_000 + 61_440, PricingSource::Host));
+    assert_eq!(priced(outcome.cost), cost);
+    let [request] = outcome.report.model_requests() else {
+        return Err("the report must list the failed request".into());
+    };
+    assert_eq!(
+        request.completion().map(CompletionMetadata::finish_reason),
+        Some("max_tokens")
+    );
+    let streamed_usage: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            RunEventKind::ModelRequestCompleted { cost, usage, .. } => {
+                Some((priced(*cost), *usage))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(streamed_usage, [(cost, outcome.usage)]);
+    assert_eq!(transcript[0].usage, Some(outcome.usage));
+    assert_eq!(priced(transcript[0].cost), cost);
+    assert_eq!(totals.usage, outcome.usage);
+    assert_eq!(priced(totals.cost), cost);
 
     Ok(())
 }

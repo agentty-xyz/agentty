@@ -86,20 +86,20 @@ impl Model for ProbedModel {
         let span = Context::current();
         let digests = request.messages().iter().map(digest).collect();
         let completion = Model::complete(&self.inner, request).await;
-        // The turn report records answered requests and rejected outputs.
-        let reported = match &completion {
-            Ok(_) => true,
-            Err(error) => matches!(
-                error,
-                ModelError::InvalidJson { .. } | ModelError::SchemaViolation { .. }
+        // The turn report records answered requests, rejected outputs, and
+        // failures the provider reported usage with.
+        let (reported, metadata) = match &completion {
+            Ok(completion) => (true, completion.metadata().cloned()),
+            Err(error) => (
+                error.metadata().is_some()
+                    || matches!(
+                        error.root_cause(),
+                        ModelError::InvalidJson { .. } | ModelError::SchemaViolation { .. }
+                    ),
+                error.metadata().cloned(),
             ),
         };
         if reported {
-            let metadata = completion
-                .as_ref()
-                .ok()
-                .and_then(ModelCompletion::metadata)
-                .cloned();
             let mut sent = self.sent.0.lock().unwrap_or_else(PoisonError::into_inner);
             sent.digests.push(digests);
             sent.spans.push(RequestSpan::returned(span, metadata));

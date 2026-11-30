@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ag_contracts::OneShotError;
+use ag_contracts::{AgentError, OneShotError};
 use ag_forge as forge;
 use ag_git::{GitError, MockCommitHookRunner, MockGitClient};
 use ag_protocol::{ReviewCommentOutcome, ReviewCommentResolution};
@@ -14,9 +14,10 @@ use ag_worker::MockRunClient;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use super::super::activity::TurnActivity;
 use super::super::worker::TurnMetadata;
 use super::{
-    PostTurnContext, TURN_ERROR_NOTICE_MAX_CHARS, TurnEffectPolicy,
+    PostTurnContext, TURN_ERROR_NOTICE_MAX_CHARS, TurnEffectPolicy, persist_failed_turn_usage,
     prepare_review_comment_resolutions, run_auto_commit, start_published_branch_auto_push,
     truncate_turn_error_notice, validate_review_comment_outcomes,
 };
@@ -709,6 +710,33 @@ async fn stopped_review_does_not_wait_for_publish_lock() {
     assert!(matches!(result, Err(SessionError::StoppedByUser(_))));
     assert!(context.branch_operation_lock.try_lock().is_err());
     drop(guard);
+}
+
+#[tokio::test]
+/// Verifies failed-turn usage the store refuses, here for a session it does
+/// not hold, is logged instead of failing the already failed turn.
+async fn failed_turn_usage_the_store_refuses_is_logged() {
+    // Arrange
+    let db = AppRepositories::in_memory().await.expect("db");
+    let mut activity = TurnActivity::default();
+    activity.observe_usage(ag_contracts::test_support::token_usage("model", 10, 1));
+    let failed = Err(AgentError::Backend("failed".to_string()));
+    enable_tracing_log_fallback();
+
+    // Act
+    persist_failed_turn_usage(&db, &"missing".into(), &activity, &failed).await;
+
+    // Assert
+    let rows = db
+        .usage()
+        .load_session_usage("missing")
+        .await
+        .expect("session usage");
+    let stored = rows
+        .iter()
+        .map(|row| row.model.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(stored, Vec::<&str>::new());
 }
 
 /// Seeds an ordinary session for review-operation persistence tests.

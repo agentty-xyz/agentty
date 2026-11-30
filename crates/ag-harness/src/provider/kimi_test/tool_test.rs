@@ -133,5 +133,8 @@ async fn rejects_oversized_read_arguments() {
         .expect_err("oversized read arguments should fail");
 
     // Assert
-    assert!(matches!(error, model::ModelError::ResponseContentTooLarge));
+    assert!(matches!(
+        error.root_cause(),
+        model::ModelError::ResponseContentTooLarge
+    ));
 }

@@ -397,9 +397,7 @@ impl ModelClient {
                 .start_model_request(Some(self.metadata.clone()), 0, None)
         };
         let operation = async {
-            let routed = self
-                .to_router_request(&request)
-                .map_err(|error| (error, None))?;
+            let routed = self.to_router_request(&request)?;
             let executed = match event::request_events() {
                 Some(event::RequestEvents { sink, streamed }) => {
                     let deltas = DeltaEvents {
@@ -416,10 +414,7 @@ impl ModelClient {
                 }
                 None => self.router.execute(routed).await,
             };
-            executed.map_err(|error| {
-                let metadata = error.metadata().cloned();
-                (Self::from_router_error(error), metadata)
-            })
+            executed.map_err(Self::from_router_error)
         };
         let generated = match lifecycle.as_ref() {
             Some(lifecycle) => lifecycle.scope(operation).await,
@@ -434,12 +429,12 @@ impl ModelClient {
                 };
                 (Self::from_router_completion(completion), Some(metadata))
             }
-            Err((error, metadata)) => (Err(error), metadata),
+            Err(error) => (Err(error), None),
         };
 
         match &result {
             Ok(_) => metrics.completed(metadata.as_ref()),
-            Err(error) => metrics.failed(error, metadata.as_ref()),
+            Err(error) => metrics.failed(error, error.metadata()),
         }
 
         if let Some(lifecycle) = lifecycle {
@@ -662,7 +657,9 @@ impl ModelClient {
             retry_after: error.retry_after(),
         };
         match error {
-            ag_router::ModelError::WithMetadata { source, .. } => Self::from_router_error(*source),
+            ag_router::ModelError::WithMetadata { metadata, source } => {
+                Self::from_router_error(*source).with_metadata(*metadata)
+            }
             ag_router::ModelError::InvalidResponse => ModelError::InvalidResponse,
             ag_router::ModelError::IncompleteResponse { reason } => {
                 ModelError::IncompleteResponse { reason }
@@ -1592,6 +1589,19 @@ ag_router::define_model_response_error! {
     /// Failure returned while completing a model request.
     #[non_exhaustive]
     pub enum ModelError {
+        /// A failure the provider reported with a decoded response, such as
+        /// one cut off at its output-token limit, and that response's
+        /// metadata, whose usage the provider bills like an answered
+        /// request's. Built-in providers attach it; custom [`Model`]s attach
+        /// it with [`ModelError::with_metadata`].
+        #[error("{source}")]
+        WithMetadata {
+            /// Metadata of the failed response, including its usage.
+            metadata: Box<CompletionMetadata>,
+            /// The classified failure.
+            #[source]
+            source: Box<ModelError>,
+        },
         /// The provider returned more than the single supported call.
         #[error("model returned multiple tool calls")]
         MultipleToolCalls,
@@ -1656,6 +1666,34 @@ impl ModelError {
         )
     }
 
+    /// Attaches the `metadata` of the response the provider failed with,
+    /// replacing any metadata already attached, so the harness counts the
+    /// failed request's usage toward the turn's usage, cost, and report.
+    #[must_use]
+    pub fn with_metadata(self, metadata: CompletionMetadata) -> Self {
+        Self::WithMetadata {
+            metadata: Box::new(metadata),
+            source: Box::new(self.into_parts().0),
+        }
+    }
+
+    /// Returns the metadata of the response the provider failed with, when
+    /// it reported one.
+    pub fn metadata(&self) -> Option<&CompletionMetadata> {
+        match self {
+            Self::WithMetadata { metadata, .. } => Some(metadata),
+            _ => None,
+        }
+    }
+
+    /// Returns the classified failure without its response metadata.
+    pub fn root_cause(&self) -> &Self {
+        match self {
+            Self::WithMetadata { source, .. } => source.root_cause(),
+            error => error,
+        }
+    }
+
     /// Returns whether the provider rejected the request because its input
     /// exceeds the model's context window.
     pub fn is_context_overflow(&self) -> bool {
@@ -1665,6 +1703,7 @@ impl ModelError {
     /// Returns a stable, low-cardinality classification for this failure.
     pub fn error_type(&self) -> ModelErrorType {
         match self {
+            Self::WithMetadata { source, .. } => source.error_type(),
             Self::Request(source) => source
                 .downcast_ref::<ClassifiedRequestError>()
                 .map_or(ModelErrorType::Request, |error| error.error_type),
@@ -1743,6 +1782,14 @@ impl ModelError {
             .is_some_and(|status| status.quota_exceeded)
     }
 
+    /// Separates the classified failure from its response metadata.
+    pub(crate) fn into_parts(self) -> (Self, Option<CompletionMetadata>) {
+        match self {
+            Self::WithMetadata { metadata, source } => (source.into_parts().0, Some(*metadata)),
+            error => (error, None),
+        }
+    }
+
     pub(crate) fn classified_request(
         error_type: ModelErrorType,
         status: ProviderStatus,
@@ -1774,6 +1821,7 @@ impl ModelError {
 
     fn provider_status(&self) -> Option<&ProviderStatus> {
         match self {
+            Self::WithMetadata { source, .. } => source.provider_status(),
             Self::Request(source) => source
                 .downcast_ref::<ClassifiedRequestError>()
                 .map(|error| &error.status),

@@ -462,6 +462,18 @@ pub(crate) fn turn_usage<'a>(
     usage
 }
 
+/// Returns the checkpoint of a Claude Code process in `folder` whose totals
+/// are not known yet, as while its turn runs.
+///
+/// Live usage carries it so that a failed turn, whose live usage is stored
+/// as the turn's usage, also replaces the session's checkpoint. The turn
+/// that continues the conversation is then charged its main-loop usage
+/// instead of a difference from the totals before the failed process, which
+/// would count that process's usage a second time.
+pub(crate) fn unknown_checkpoint(folder: &Path) -> UsageCheckpoint {
+    UsageCheckpoint::new(folder, UNKNOWN_CHECKPOINT)
+}
+
 /// Returns each model's share of one process's `totals`, or `None` when it
 /// cannot be trusted. Models without new work are left out.
 fn run_share(

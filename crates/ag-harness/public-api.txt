@@ -1499,6 +1499,9 @@ pub ag_harness::model::ModelError::UnsupportedToolName
 pub ag_harness::model::ModelError::UnsupportedToolName::name: alloc::string::String
 pub ag_harness::model::ModelError::UnsupportedToolType
 pub ag_harness::model::ModelError::UnsupportedToolType::kind: alloc::string::String
+pub ag_harness::model::ModelError::WithMetadata
+pub ag_harness::model::ModelError::WithMetadata::metadata: alloc::boxed::Box<ag_router::model::CompletionMetadata>
+pub ag_harness::model::ModelError::WithMetadata::source: alloc::boxed::Box<ag_harness::model::ModelError>
 impl ag_harness::model::ModelError
 pub fn ag_harness::model::ModelError::context_overflow(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::error_type(&self) -> ag_harness::model::ModelErrorType
@@ -1506,10 +1509,13 @@ pub fn ag_harness::model::ModelError::http_status(&self) -> core::option::Option
 pub fn ag_harness::model::ModelError::is_context_overflow(&self) -> bool
 pub fn ag_harness::model::ModelError::is_quota_exceeded(&self) -> bool
 pub fn ag_harness::model::ModelError::kind(&self) -> ag_harness::ErrorKind
+pub fn ag_harness::model::ModelError::metadata(&self) -> core::option::Option<&ag_router::model::CompletionMetadata>
 pub fn ag_harness::model::ModelError::provider(u16, core::option::Option<core::time::Duration>, impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::quota_exceeded(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::request(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::retry_after(&self) -> core::option::Option<core::time::Duration>
+pub fn ag_harness::model::ModelError::root_cause(&self) -> &Self
+pub fn ag_harness::model::ModelError::with_metadata(self, ag_router::model::CompletionMetadata) -> Self
 impl core::convert::From<ag_harness::model::ModelError> for ag_harness::RunError
 pub fn ag_harness::RunError::from(ag_harness::model::ModelError) -> Self
 impl core::convert::From<ag_harness::model::ModelError> for ag_harness::turn::TurnError
@@ -3675,6 +3681,9 @@ pub ag_harness::ModelError::UnsupportedToolName
 pub ag_harness::ModelError::UnsupportedToolName::name: alloc::string::String
 pub ag_harness::ModelError::UnsupportedToolType
 pub ag_harness::ModelError::UnsupportedToolType::kind: alloc::string::String
+pub ag_harness::ModelError::WithMetadata
+pub ag_harness::ModelError::WithMetadata::metadata: alloc::boxed::Box<ag_router::model::CompletionMetadata>
+pub ag_harness::ModelError::WithMetadata::source: alloc::boxed::Box<ag_harness::model::ModelError>
 impl ag_harness::model::ModelError
 pub fn ag_harness::model::ModelError::context_overflow(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::error_type(&self) -> ag_harness::model::ModelErrorType
@@ -3682,10 +3691,13 @@ pub fn ag_harness::model::ModelError::http_status(&self) -> core::option::Option
 pub fn ag_harness::model::ModelError::is_context_overflow(&self) -> bool
 pub fn ag_harness::model::ModelError::is_quota_exceeded(&self) -> bool
 pub fn ag_harness::model::ModelError::kind(&self) -> ag_harness::ErrorKind
+pub fn ag_harness::model::ModelError::metadata(&self) -> core::option::Option<&ag_router::model::CompletionMetadata>
 pub fn ag_harness::model::ModelError::provider(u16, core::option::Option<core::time::Duration>, impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::quota_exceeded(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::request(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::retry_after(&self) -> core::option::Option<core::time::Duration>
+pub fn ag_harness::model::ModelError::root_cause(&self) -> &Self
+pub fn ag_harness::model::ModelError::with_metadata(self, ag_router::model::CompletionMetadata) -> Self
 impl core::convert::From<ag_harness::model::ModelError> for ag_harness::RunError
 pub fn ag_harness::RunError::from(ag_harness::model::ModelError) -> Self
 impl core::convert::From<ag_harness::model::ModelError> for ag_harness::turn::TurnError

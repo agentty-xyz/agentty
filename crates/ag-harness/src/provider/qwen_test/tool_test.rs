@@ -109,7 +109,7 @@ async fn rejects_terminal_response_with_tool_calls() {
 
     // Assert
     assert!(matches!(
-        error,
+        error.root_cause(),
         model::ModelError::TerminalResponseWithToolCalls
     ));
 }

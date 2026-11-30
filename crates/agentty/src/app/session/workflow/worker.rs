@@ -968,16 +968,23 @@ impl SessionWorkerRebaseAssistClient {
             sandbox_notices.relay(relayed_rx, relay_tx),
         );
         let activity = consumer.await.unwrap_or_default();
-        activity.clear_live(&self.app_event_tx, &self.session_id);
-        let turn_result =
-            BaseBranchSnapshot::verify(base_branch.as_ref(), &base_branch_scope, turn_result)
+        let owner = turn::UsageOwner {
+            app_event_tx: &self.app_event_tx,
+            db: &self.db,
+            purpose: ag_contracts::UsagePurpose::Rebase,
+            session_id: &self.session_id,
+        };
+        let turn_result = turn::finish_attempt(owner, &activity, turn_result, async {
+            BaseBranchSnapshot::verify(base_branch.as_ref(), &base_branch_scope, Ok(()))
                 .await
-                .map_err(turn::session_error_from_agent_error)?;
+                .map_err(turn::session_error_from_agent_error)
+        })
+        .await?;
 
         self.append_assist_answer(&turn_result.assistant_message)
             .await;
-        // `live_usage` ends when this returns: after the assist's usage is
-        // stored, or earlier without it.
+        // `live_usage` ends when this returns, after the assist's usage is
+        // stored with its result or as that of a failed turn.
         self.persist_assist_turn_metadata(&turn_result).await?;
 
         Ok(())

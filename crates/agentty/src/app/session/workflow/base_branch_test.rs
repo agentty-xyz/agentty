@@ -33,7 +33,7 @@ async fn harness_turns_that_move_or_delete_the_base_fail_before_publishing() {
     let failed = BaseBranchSnapshot::verify(
         Some(&snapshot),
         &scope,
-        Err(AgentError::Backend("provider".to_string())),
+        Err::<TurnResult, _>(AgentError::Backend("provider".to_string())),
     )
     .await;
     let deleted = BaseBranchSnapshot::verify(Some(&snapshot), &scope, Ok(completed_turn())).await;

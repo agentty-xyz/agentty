@@ -284,12 +284,12 @@ async fn execute(
     }
     let cleanup = client.shutdown().await;
     let activity = consumer.await.unwrap_or_default();
-    activity.clear_live(&context.app_event_tx, &context.session_id);
-    let result = BaseBranchSnapshot::verify(base_branch.as_ref(), &base_branch_scope, result)
-        .await
-        .map_err(turn::session_error_from_agent_error)?;
-    cleanup.map_err(turn::session_error_from_agent_error)?;
-    check_cancellation(&task.cancellation)?;
+    let result = turn::finish_attempt(turn::UsageOwner::turn(context), &activity, result, async {
+        turn::verify_attempt(base_branch.as_ref(), &base_branch_scope, cleanup).await?;
+
+        check_cancellation(&task.cancellation)
+    })
+    .await?;
     // Notes reach other nodes only through the session document, so the
     // saved response and the output bound consumers read leave them out.
     // Nodes never orchestrate: the run worker already drops their graph

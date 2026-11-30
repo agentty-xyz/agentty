@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use ag_contracts::{
     AgentDefinitionPrompt, AgentError, AgentRequestKind, HostCacheSharing, LiveTranscript,
     SandboxEscapes, TaskMilestone, TurnContinuation, TurnEvent, TurnRequest, TurnResult,
+    UsagePurpose,
 };
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::ResolvedEnv;
@@ -284,7 +285,9 @@ pub(super) async fn run_channel_turn(
         append_transcript_notice(context, notice).await;
     }
 
-    let (turn_result, branch_effects) = workspace.verify_after_turn(context, turn_result).await;
+    let (turn_result, branch_effects) = workspace
+        .verify_after_turn(context, &activity, turn_result)
+        .await;
     let finalizer = post_turn::TurnFinalizerContext::from_worker(context);
     let result = Span::child("postprocess")
         .run(
@@ -322,11 +325,24 @@ struct PreparedTurnWorkspace {
 impl PreparedTurnWorkspace {
     /// Warns about main-checkout changes after a turn and returns whether its
     /// commit and publish effects may run, given the base it recorded.
+    ///
+    /// A turn that fails here stores its usage, as only a successful turn
+    /// stores its result's usage later: what its backend reported while it
+    /// ran in `activity` when the backend failed, or the result's usage when
+    /// the main-checkout check failed after the backend succeeded.
     async fn verify_after_turn(
         &self,
         context: &SessionWorkerContext,
+        activity: &super::activity::TurnActivity,
         turn_result: Result<TurnResult, AgentError>,
     ) -> (Result<TurnResult, AgentError>, post_turn::BranchEffects) {
+        post_turn::persist_failed_turn_usage(
+            &context.db,
+            &context.session_id,
+            activity,
+            &turn_result,
+        )
+        .await;
         let turn_result =
             add_main_checkout_warning(context, self.snapshot.as_ref(), turn_result).await;
         let branch_effects =
@@ -686,6 +702,82 @@ pub(super) async fn run_turn_with_cancellation(
     result
 }
 
+/// Session a task, graph, or rebase-assist turn belongs to: where
+/// [`finish_attempt`] stores its usage and clears its live timeline.
+pub(super) struct UsageOwner<'a> {
+    /// Channel receiving the cleared live timeline.
+    pub(super) app_event_tx: &'a mpsc::UnboundedSender<AppEvent>,
+    /// Store receiving the turn's usage.
+    pub(super) db: &'a AppRepositories,
+    /// Work the turn's usage is recorded under.
+    pub(super) purpose: UsagePurpose,
+    /// Session the turn belongs to.
+    pub(super) session_id: &'a SessionId,
+}
+
+impl<'a> UsageOwner<'a> {
+    /// Returns the owner of a task or graph turn of `context`'s session.
+    pub(super) fn turn(context: &'a SessionWorkerContext) -> Self {
+        Self {
+            app_event_tx: &context.app_event_tx,
+            db: &context.db,
+            purpose: UsagePurpose::Turn,
+            session_id: &context.session_id,
+        }
+    }
+}
+
+/// Ends the live timeline of a task, graph, or rebase-assist turn whose
+/// backend returned `result`, then runs `checks`, such as base-branch
+/// verification and cancellation, which can still fail a turn whose backend
+/// succeeded.
+///
+/// Only a turn that passes stores its result's usage later, so a failed
+/// turn stores its usage here: what its backend reported while it ran when
+/// the backend failed, which no result carries, or the result's usage when
+/// a check failed.
+///
+/// # Errors
+/// Returns the backend's error as a session error, or the first failed
+/// check's error.
+pub(super) async fn finish_attempt(
+    owner: UsageOwner<'_>,
+    activity: &super::activity::TurnActivity,
+    result: Result<TurnResult, AgentError>,
+    checks: impl Future<Output = Result<(), SessionError>>,
+) -> Result<TurnResult, SessionError> {
+    if let (Err(_), Some(usage)) = (&result, activity.usage()) {
+        post_turn::persist_unstored_usage(owner.db, owner.session_id, owner.purpose, usage).await;
+    }
+    activity.clear_live(owner.app_event_tx, owner.session_id);
+    let result = result.map_err(session_error_from_agent_error)?;
+    if let Err(error) = checks.await {
+        post_turn::persist_unstored_usage(owner.db, owner.session_id, owner.purpose, &result.usage)
+            .await;
+
+        return Err(error);
+    }
+
+    Ok(result)
+}
+
+/// Fails a task or graph turn whose backend succeeded when the turn moved
+/// its base branch, as [`BaseBranchSnapshot::verify`] checks, or when its
+/// client's `cleanup` failed.
+///
+/// # Errors
+/// Returns the moved base or the cleanup failure as a session error.
+pub(super) async fn verify_attempt(
+    base_branch: Option<&BaseBranchSnapshot>,
+    scope: &BaseBranchScope<'_>,
+    cleanup: Result<(), AgentError>,
+) -> Result<(), SessionError> {
+    BaseBranchSnapshot::verify(base_branch, scope, Ok(()))
+        .await
+        .and(cleanup)
+        .map_err(session_error_from_agent_error)
+}
+
 /// Converts channel-layer turn failures into session workflow errors.
 pub(super) fn session_error_from_agent_error(error: AgentError) -> SessionError {
     match error {
@@ -814,7 +906,8 @@ pub(super) fn turn_event_consumer(
 ///   and keeps the latest message as the turn's fallback progress.
 /// - [`TurnEvent::PidUpdate`]: writes the new PID into `child_pid`.
 /// - [`TurnEvent::UsageUpdated`]: publishes the turn's cumulative live usage
-///   through `live_usage`; the final usage is persisted from the turn's result.
+///   through `live_usage` and keeps it on the activity; the final usage is
+///   persisted from the turn's result, or a failed turn's from the activity.
 /// - [`TurnEvent::Failed`]: reserved; ignored here because completion is
 ///   signalled by `run_turn`'s return value.
 ///
@@ -895,7 +988,10 @@ impl TurnEventConsumer<'_> {
             }
             TurnEvent::Notice(notice) => activity.observe_notice(&notice),
             TurnEvent::PidUpdate(pid) => set_child_pid(self.child_pid, pid),
-            TurnEvent::UsageUpdated(usage) => self.live_usage.publish(usage),
+            TurnEvent::UsageUpdated(usage) => {
+                activity.observe_usage(usage.clone());
+                self.live_usage.publish(usage);
+            }
             TurnEvent::ThoughtDelta(_) | TurnEvent::Failed(_) => {
                 // Completion arrives with run_turn's return value.
             }
@@ -968,6 +1064,8 @@ fn set_child_pid(child_pid: &Mutex<Option<u32>>, pid: Option<u32>) {
 ///
 /// When no main checkout was captured (bare shared repository), the provider
 /// result passes through unchanged because there is no main checkout to guard.
+/// When the status check fails, the turn fails and stores its result's usage,
+/// which no later step stores.
 async fn add_main_checkout_warning(
     context: &SessionWorkerContext,
     main_checkout_snapshot: Option<&MainCheckoutSnapshot>,
@@ -984,7 +1082,17 @@ async fn add_main_checkout_warning(
             Ok(result)
         }
         Ok(None) => Ok(result),
-        Err(error) => Err(AgentError::Backend(error.to_string())),
+        Err(error) => {
+            post_turn::persist_unstored_usage(
+                &context.db,
+                &context.session_id,
+                UsagePurpose::Turn,
+                &result.usage,
+            )
+            .await;
+
+            Err(AgentError::Backend(error.to_string()))
+        }
     }
 }
 

@@ -471,7 +471,11 @@ impl Engine<'_> {
     /// only completed exchanges. A request the provider rejected as
     /// exceeding its context window is refitted under a lower calibrated
     /// ceiling and re-sent; the rejection fails the turn only once the
-    /// recoveries are spent or the refit cannot shrink it.
+    /// recoveries are spent or the refit cannot shrink it. Any other failed
+    /// request whose provider reported usage, such as one cut off at its
+    /// output-token limit, is recorded like an answered one, so its usage
+    /// counts toward the turn's usage, cost, and report; an invalid output
+    /// past the correction limit is still reported as rejected.
     fn recover(
         &self,
         failure: RequestFailure,
@@ -479,23 +483,34 @@ impl Engine<'_> {
         state: &mut TurnState,
         sent: &SentRequest,
     ) -> Result<(), TurnError> {
-        match failure {
-            RequestFailure {
-                error: error @ (ModelError::InvalidJson { .. } | ModelError::SchemaViolation { .. }),
-                activity,
-            } if state.output_corrections < MAX_OUTPUT_CORRECTIONS => {
-                state.output_corrections += 1;
-                request.record_feedback(output_feedback(&error));
-                self.record_turn_request(state, activity.rejected(), sent);
+        let RequestFailure { error, activity } = failure;
+        let rejected_output = matches!(
+            error,
+            ModelError::InvalidJson { .. } | ModelError::SchemaViolation { .. }
+        );
+        if rejected_output && state.output_corrections < MAX_OUTPUT_CORRECTIONS {
+            state.output_corrections += 1;
+            request.record_feedback(output_feedback(&error));
+            self.record_turn_request(state, activity.rejected(), sent);
 
-                Ok(())
-            }
-            RequestFailure { error, .. } if error.is_context_overflow() => state
+            return Ok(());
+        }
+        if activity.completion().is_some() {
+            let activity = if rejected_output {
+                activity.rejected()
+            } else {
+                *activity
+            };
+            self.record_turn_request(state, activity, sent);
+        }
+        if error.is_context_overflow() {
+            return state
                 .overflow
                 .reject(self.context_calibration, error, sent.estimated_weight)
-                .map_err(TurnError::from),
-            RequestFailure { error, .. } => Err(error.into()),
+                .map_err(TurnError::from);
         }
+
+        Err(error.into())
     }
 
     /// Reports an answered request of the turn's own conversation with how
@@ -892,7 +907,20 @@ impl Engine<'_> {
 
                     continue;
                 }
-                Err(_) => return Err(ContextSummaryErrorType::Model.into()),
+                Err(RequestFailure { activity, .. }) => {
+                    // A failure whose provider reported usage still costs
+                    // what it reported.
+                    if activity.completion().is_some() {
+                        model_requests.push(Self::accepted_request(
+                            answerer,
+                            activity.with_purpose(ModelRequestPurpose::ContextSummary),
+                            estimated_weight,
+                            calibration,
+                        ));
+                    }
+
+                    return Err(ContextSummaryErrorType::Model.into());
+                }
             };
             model_requests.push(Self::accepted_request(
                 answerer,
@@ -1293,8 +1321,12 @@ impl Engine<'_> {
                 if let Some(model_lifecycle) = model_lifecycle {
                     model_lifecycle.failed(error.error_type(), error.http_status());
                 }
+                // A failure the provider answered keeps that response's
+                // metadata, whose usage the request is charged and reported
+                // with.
+                let (error, completion) = error.into_parts();
 
-                return Err(RequestFailure::new(error, None, started_at));
+                return Err(RequestFailure::new(error, completion.as_ref(), started_at));
             }
         };
         if let Err(error) = Self::validate_output(request, &response) {

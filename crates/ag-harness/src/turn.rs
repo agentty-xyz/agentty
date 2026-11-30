@@ -250,7 +250,9 @@ impl TurnReport {
     /// Returns one entry for every provider request whose response the turn
     /// accepted, including requests that summarized earlier tool rounds
     /// ([`ModelRequestPurpose::ContextSummary`]); rejected final outputs are
-    /// counted by [`Self::output_corrections`].
+    /// counted by [`Self::output_corrections`]. A request that failed with
+    /// provider-reported usage, such as a response cut off at its
+    /// output-token limit, is listed too, so its usage and cost count.
     pub fn model_requests(&self) -> &[ModelRequestActivity] {
         &self.model_requests
     }
