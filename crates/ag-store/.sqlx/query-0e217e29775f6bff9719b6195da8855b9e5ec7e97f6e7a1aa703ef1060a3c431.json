@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE session_orchestration SET is_automatic_turn_cap_announced = 1 WHERE session_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "0e217e29775f6bff9719b6195da8855b9e5ec7e97f6e7a1aa703ef1060a3c431"
+}

@@ -384,6 +384,7 @@ fn enabled_orchestration() -> ag_store::MockSessionOrchestrationRepository {
         automatic_turn_count: 0,
         enabled_at: 0,
         is_automatic_turn_cap_announced: false,
+        is_automatic_turn_enabled: true,
         is_enabled: true,
         provider_call_allotted_count: 0,
         provider_call_pool_limit: 200,

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO session_orchestration_automatic_turn (batch_id, session_id, state, created_at)\nVALUES (?, ?, 'queued', ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "9a735757f3ff3e2a7e29c3eba8d86190e8a8bf049c3464308e9d8413d06e7177"
+}

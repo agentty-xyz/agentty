@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT\n    automatic_turn_count AS \"automatic_turn_count!: i64\",\n    enabled_at AS \"enabled_at!: i64\",\n    is_automatic_turn_cap_announced AS \"is_automatic_turn_cap_announced!: bool\",\n    is_enabled AS \"is_enabled!: bool\",\n    provider_call_allotted_count AS \"provider_call_allotted_count!: i64\",\n    provider_call_pool_limit AS \"provider_call_pool_limit!: i64\"\nFROM session_orchestration\nWHERE session_id = ?\n",
+  "query": "\nSELECT\n    automatic_turn_count AS \"automatic_turn_count!: i64\",\n    enabled_at AS \"enabled_at!: i64\",\n    is_automatic_turn_cap_announced AS \"is_automatic_turn_cap_announced!: bool\",\n    is_automatic_turn_enabled AS \"is_automatic_turn_enabled!: bool\",\n    is_enabled AS \"is_enabled!: bool\",\n    provider_call_allotted_count AS \"provider_call_allotted_count!: i64\",\n    provider_call_pool_limit AS \"provider_call_pool_limit!: i64\"\nFROM session_orchestration\nWHERE session_id = ?\n",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,19 @@
         }
       },
       {
-        "name": "is_enabled!: bool",
+        "name": "is_automatic_turn_enabled!: bool",
         "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration",
+            "name": "is_automatic_turn_enabled"
+          }
+        }
+      },
+      {
+        "name": "is_enabled!: bool",
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "provider_call_allotted_count!: i64",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "provider_call_pool_limit!: i64",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -79,8 +90,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "a176548de67ad85b73c25f80f32ba29cfeb60bacccea4ce12b5bcf67eb7037b4"
+  "hash": "e145290aa7a971d3a4b861afce74082ded2651f7fb6f0b0f5a25c9a908e44f5f"
 }

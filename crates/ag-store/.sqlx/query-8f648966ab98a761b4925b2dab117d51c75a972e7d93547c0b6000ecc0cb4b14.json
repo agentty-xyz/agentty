@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration\nSET automatic_turn_count = automatic_turn_count + 1\nWHERE session_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "8f648966ab98a761b4925b2dab117d51c75a972e7d93547c0b6000ecc0cb4b14"
+}
