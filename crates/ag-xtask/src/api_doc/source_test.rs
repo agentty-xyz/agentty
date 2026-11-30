@@ -504,7 +504,7 @@ fn returns_show_the_success_type_and_errors_the_error_type_with_lists_kept_reada
     assert_eq!(
         row(&table, "read")[..3],
         [
-            "`read<'a, T: Into<String> + ?Sized> where T: Clone,`",
+            "`read<'a, T: Into<String> + ?Sized> where T: Clone`",
             "`&'a self`; `value: &'a T`",
             "`Vec<&'a [u8]>`",
         ]
@@ -553,5 +553,72 @@ fn results_whose_errors_cannot_be_told_or_are_not_documented_fail() {
             undocumented(5),
             undocumented(7),
         ]
+    );
+}
+
+/// Requests of every shape a parameter can name.
+const REQUESTS: &str = r"
+pub struct Service;
+pub struct OpenRequest {
+    pub id: u8,
+    pub note: Option<String>,
+    secret: u8,
+}
+pub struct OnlyRequest {
+    pub id: u8,
+}
+pub struct SealedRequest {
+    secret: u8,
+}
+pub struct EmptyRequest;
+pub struct BracedRequest {}
+pub struct TupleRequest(pub u8);
+pub enum EnumRequest {}
+impl Service {
+    pub fn open(
+        &self,
+        request: crate::OpenRequest,
+        borrowed: &OnlyRequest,
+        maybe: Option<SealedRequest>,
+        empty: EmptyRequest,
+        braced: BracedRequest,
+        mut count: usize,
+    ) {
+    }
+
+    pub fn others<TRequest>(
+        &self,
+        tuple: TupleRequest,
+        variant: EnumRequest,
+        foreign: http::Request<Vec<u8>>,
+        missing: GoneRequest,
+        generic: TRequest,
+        bare: Option,
+    ) {
+    }
+}
+";
+
+#[test]
+fn request_parameters_list_their_fields_or_say_they_are_not_expanded() {
+    // Arrange
+    let files = parsed(&[("crates/a/src/lib.rs", REQUESTS)]);
+
+    // Act
+    let table = render(&block("Service"), &files).expect("methods render");
+
+    // Assert
+    assert_eq!(
+        row(&table, "open")[1],
+        "`&self`; `request: OpenRequest` with `id: u8`, `note: Option<String>` and 1 private; \
+         `borrowed: &OnlyRequest` with `id: u8`; `maybe: Option<SealedRequest>` with 1 private; \
+         `empty: EmptyRequest`; `braced: BracedRequest`; `count: usize`"
+    );
+    assert_eq!(
+        row(&table, "others")[1],
+        "`&self`; `tuple: TupleRequest` (fields not expanded); `variant: EnumRequest` (fields not \
+         expanded); `foreign: http::Request<Vec<u8>>` (fields not expanded); `missing: \
+         GoneRequest` (fields not expanded); `generic: TRequest` (fields not expanded); `bare: \
+         Option`"
     );
 }
