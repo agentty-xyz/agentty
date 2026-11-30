@@ -224,6 +224,39 @@ fn check_accepts_layout_changes_and_rejects_every_change_of_meaning() {
 }
 
 #[test]
+fn check_accepts_mdformat_escapes_and_rejects_swapped_columns_and_plain_code() {
+    // Arrange
+    let schema = r#"{"oneOf": [{"const": "a", "description": "Sees [b] *c*."}]}"#;
+    let table =
+        "\n\n| Value | Description   |\n| ----- | ------------- |\n| `a`   | Sees [b] *c*. |\n\n";
+    let bodies = [
+        table.to_string(),
+        table.replace("Sees [b] *c*. ", "Sees \\[b\\] *c*."),
+        table.replace("Sees [b] *c*. ", "Sees [b] _c_.  "),
+        table.replace("| Value | Description   |", "| Description   | Value |"),
+        table.replace("| `a`   | Sees [b] *c*. |", "| Sees [b] *c*. | `a`   |"),
+        table.replace("`a`", "a  "),
+        table.replace("*c*", "c  "),
+    ];
+    let checked = |body: &str| {
+        let host =
+            MemoryHost::with_pages(&[("page.md", page("variants crates/a/schema/one.json", body))]);
+        host.files.borrow_mut().insert(
+            Path::new(ROOT).join("crates/a/schema/one.json"),
+            schema.to_string(),
+        );
+
+        host.run(true).is_ok()
+    };
+
+    // Act
+    let results: Vec<bool> = bodies.iter().map(|body| checked(body)).collect();
+
+    // Assert
+    assert_eq!(results, [true, true, true, false, false, false, false]);
+}
+
+#[test]
 fn every_block_and_source_failure_is_reported_with_its_page_and_line() {
     // Arrange
     let host = MemoryHost::with_pages(&[
