@@ -28,4 +28,7 @@ graph components among them fit together.
 - [Graph Chat API](@/docs/core-components/execution-components/graph-chat-api.md): the
   directives, brief, events, and routes between a session's chat and its graphs.
 - [Graph Node API](@/docs/core-components/execution-components/graph-node-api.md): what
-  a graph node receives and returns, the graph functions, and remote messages.
+  a graph node receives in its prompt and settings, and what of its response the host
+  reads.
+- [Graph Service API](@/docs/core-components/execution-components/graph-service-api.md):
+  the `SessionService` methods, store traits, and remote messages that drive graphs.

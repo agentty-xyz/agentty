@@ -1,15 +1,18 @@
 +++
 title = "Graph Chat API"
-description = "Reference for how a session's chat reaches its execution graphs: graph directives, the orchestrator brief, settlement events, and the other routes in."
-weight = 7
+description = "Reference for how a session's chat reaches its execution graphs: graph directives, the orchestrator brief, settlement events, and /graph requests."
+weight = 8
 +++
 
 This page is the field-level reference for what crosses between a session's chat and its
 [execution graphs](@/docs/core-components/durable-components/execution-graph.md). The
-[Orchestrator](@/docs/core-components/execution-components/orchestrator.md) page
-explains the behaviour;
+[Orchestrator](@/docs/core-components/execution-components/orchestrator.md) and
+[Graph Proposals and Replies](@/docs/core-components/execution-components/graph-proposals.md)
+pages explain the flow;
 [Graph Node API](@/docs/core-components/execution-components/graph-node-api.md) covers
-what a node receives and returns, and the functions callers use.
+nodes, and
+[Graph Service API](@/docs/core-components/execution-components/graph-service-api.md)
+the functions and remote messages.
 
 ## Round Trip
 
@@ -22,43 +25,52 @@ sequenceDiagram
   U->>H: chat message
   H->>C: prompt with orchestrator-status brief
   C->>H: response with graph_directives
-  H->>H: record pending or refused, then apply
-  H->>N: dispatch the started or resumed node
+  H->>U: [Graph Refused] notice for refused entries
+  H->>H: apply pending directives
+  H->>U: [Graph] or [Graph Refused] notice per directive
+  H->>N: dispatch a started or resumed node
   N->>H: response, settled
-  H->>U: [Graph] notice in chat
+  H->>U: [Graph] notice
   U->>H: next chat message
-  H->>C: brief with the settled event and outcomes
+  H->>C: brief with the event and outcomes
 ```
+
+A `cancel_node` directive adds a confirmation in the terminal before the apply step;
+only `start_graph`, `expand_graph`, `answer_node`, and `resume_graph` lead to a
+dispatch. An
+[automatic turn](@/docs/core-components/execution-components/orchestrator.md#automatic-turns)
+takes the place of the chat message when the host starts one on unclaimed events.
 
 ## Graph Directives
 
-A session turn returns `graph_directives` in its `AgentResponse`. The host reads them
-only from a turn whose request carried a brief; every other turn's are dropped. Every
-key is always present: those the `kind` does not use are `null`, and `nodes` is `[]`.
+A session turn's `AgentResponse` carries `graph_directives`. The host reads them only
+from the live result of a turn whose request carried a brief and drops them from every
+other turn. `null` reads as none, and a value that is not an array as one invalid entry.
 
-| Field                                             | Type    | Meaning and bounds                                                                  |
-| ------------------------------------------------- | ------- | ----------------------------------------------------------------------------------- |
-| `kind`                                            | enum    | One of the eight kinds below                                                        |
-| `graph`                                           | string  | A `handle` the brief lists, such as `graph-2`; `null` only for `start_graph`        |
-| `node`                                            | string  | An `id` the brief lists for that graph, for the four node kinds                     |
-| `label`                                           | string  | For `start_graph`: needs a letter or digit, cleaned to 48 characters                |
-| `nodes`                                           | array   | For `start_graph` and `expand_graph`: 1 to 8 directive nodes; more makes it invalid |
-| `text`                                            | string  | For `answer_node`: 1 to 2048 bytes once cleaned; `null` forwards the user's message |
-| `calls`                                           | integer | For `extend_budget`: 1 to 100                                                       |
-| Each directive node has these keys, all required: |         |                                                                                     |
+| Field   | Type              | Required | Used by                                                        | Bounds and meaning                                                      |
+| ------- | ----------------- | -------- | -------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `kind`  | string            | Yes      | all                                                            | One of the eight kinds below                                            |
+| `graph` | string or `null`  | Yes      | all but `start_graph`                                          | A `handle` the brief lists, such as `graph-2`; `null` for `start_graph` |
+| `node`  | string or `null`  | Yes      | `withdraw_node`, `cancel_node`, `answer_node`, `accept_output` | An `id` the brief lists for that graph                                  |
+| `label` | string or `null`  | Yes      | `start_graph`                                                  | Needs a letter or digit; cleaned to 48 characters                       |
+| `nodes` | array             | Yes      | `start_graph`, `expand_graph`                                  | 1 to 8 directive nodes; more makes the entry invalid; `[]` otherwise    |
+| `text`  | string or `null`  | Yes      | `answer_node`                                                  | 1 to 2048 bytes once cleaned; `null` forwards the user's message        |
+| `calls` | integer or `null` | Yes      | `extend_budget`                                                | 1 to 100                                                                |
 
-| Field                     | Type            | Bounds and meaning                                                                                              |
-| ------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------- |
-| `id`                      | string          | 1 to 32 lowercase letters, digits, and hyphens, starting with a letter or digit; unique in the graph            |
-| `agent_id`                | string          | An `id` from the brief's `agents`                                                                               |
-| `task`                    | string          | 1 to 4096 bytes; becomes the node's objective                                                                   |
-| `depends_on`              | array of string | Nodes of this directive or, for `expand_graph`, listed nodes; each read as an input named after it              |
-| `parent_id`               | string or null  | A top-level node of this directive or a listed one                                                              |
-| `writes`                  | boolean         | `true` makes an `ExclusiveWrite` node with `SessionWorkflow` post-processing; `false` a `SharedRead` reader     |
-| `shares_session_worktree` | boolean         | Read but overridden: every writer works in the session worktree (`ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE`) |
+A key a kind does not use is `null`, or `[]` for `nodes`. Each directive node:
+
+| Field                     | Type             | Required | Used by    | Bounds and meaning                                                                                                                           |
+| ------------------------- | ---------------- | -------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                      | string           | Yes      | every node | 1 to 32 lowercase letters, digits, and hyphens, starting with a letter or digit; unique in the graph                                         |
+| `agent_id`                | string           | Yes      | every node | An `id` from the brief's `agents`                                                                                                            |
+| `task`                    | string           | Yes      | every node | 1 to 4096 bytes; becomes the node's objective                                                                                                |
+| `depends_on`              | array of string  | Yes      | every node | No duplicates; nodes of this directive or, for `expand_graph`, listed nodes with exactly one output; each is read as an input named after it |
+| `parent_id`               | string or `null` | Yes      | every node | A top-level node of this directive or a listed one, not itself; blank reads as `null`                                                        |
+| `writes`                  | boolean          | Yes      | every node | `true` makes an `ExclusiveWrite` node with `SessionWorkflow` post-processing, `false` a `SharedRead` reader                                  |
+| `shares_session_worktree` | boolean          | Yes      | every node | Read but overridden: every writer works in the session worktree (`ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE`)                              |
 
 Every directive node is a task conversation answering with a session turn and produces
-one output, `result`.
+one output, `result`. The fixture of `crates/ag-protocol/tests/orchestrator.rs`:
 
 ```json
 {
@@ -73,70 +85,123 @@ one output, `result`.
 
 ### Kinds
 
-| Kind            | Host applies it through                                                                              | Refused when, besides an unknown graph or node                                                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start_graph`   | An `orchestrator:` proposal approved in one step, with a budget of the pool's calls left, at most 48 | `graph` is set; a node is invalid; the session's graphs would hold over 32 unsettled nodes; the pool has fewer calls than nodes; the user's own proposal is generating or waiting |
-| `expand_graph`  | The same, appended at the revision the brief showed                                                  | A second expansion of the graph in the response; the graph changed or can take no more work; it was canceled                                                                      |
-| `withdraw_node` | Command Gateway, `WithdrawExecutionGraphNode`                                                        | The node started                                                                                                                                                                  |
-| `cancel_node`   | The user's confirmation, then the gateway                                                            | The node is not queued or running; the user is already asked                                                                                                                      |
-| `answer_node`   | Command Gateway, `ContinueExecutionGraphNode` with `OrchestratorReply`                               | The node does not wait for an answer; the text is empty or too long; nothing to forward                                                                                           |
-| `accept_output` | Command Gateway, `AcceptExecutionGraphResult`                                                        | The turn does not answer the user's own message; no output, or several, wait                                                                                                      |
-| `resume_graph`  | Command Gateway, `ResumeExecutionGraph`                                                              | The graph is not paused                                                                                                                                                           |
-| `extend_budget` | A store transaction allotting from the pool                                                          | `calls` out of range; the graph completed or was canceled; no single budget; the pool is short                                                                                    |
+| Kind            | Fields                  | Applied through                                                                                                          | Asks the user |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `start_graph`   | `label`, `nodes`        | An `orchestrator:` proposal approved in one step; budget of the pool's calls left, at most 48, allotted from the pool    | No            |
+| `expand_graph`  | `graph`, `nodes`        | The same kind of proposal, appended at the shown revision; spends the graph's own budget and takes nothing from the pool | No            |
+| `withdraw_node` | `graph`, `node`         | Command Gateway, `WithdrawExecutionGraphNode`                                                                            | No            |
+| `cancel_node`   | `graph`, `node`         | Command Gateway, `CancelExecutionGraphNode`, after the user confirms                                                     | Yes           |
+| `answer_node`   | `graph`, `node`, `text` | Command Gateway, `ContinueExecutionGraphNode`: `OrchestratorReply` for a written `text`, `Reply` when `text` is `null`   | No            |
+| `accept_output` | `graph`, `node`         | Command Gateway, `AcceptExecutionGraphResult`                                                                            | No            |
+| `resume_graph`  | `graph`                 | Command Gateway, `ResumeExecutionGraph`                                                                                  | No            |
+| `extend_budget` | `graph`, `calls`        | A store transaction allotting from the session's pool                                                                    | No            |
 
-`cancel_node` is the only destructive kind, and it always waits for the user. A response
-may carry at most 8 directives, at most 2 of them `start_graph` or `expand_graph`; the
-host refuses the rest. An entry that does not parse becomes one invalid item
-(`malformed`, `not_an_object`, or `too_many_nodes`) and is refused alone.
+The worker reads at most 8 directives of a response, at most 2 of them `start_graph` or
+`expand_graph`, and one `expand_graph` per graph. When the host applies a batch, node
+and graph directives go first, in order, and structural ones last.
 
-The chat hears refusals at two points, each as a `[Graph Refused]` notice:
+### Refusals
 
-- **When the turn is saved:** "The host refused N of this turn's M graph directive(s):",
-  then one line per reason, `- <count> × \`<kind>\`:
-  <reason>`, with the reasons of `DirectiveRefusal::reason`and`DirectiveNodeRefusal::reason\`,
-  such as "the node started, so it can only be canceled". An invalid entry reads "a
-  malformed directive" or "a directive with more than 8 nodes", and entries past the
-  bound "N more past the limit of 8 per response".
-- **When the host applies it:** "\`<kind>\` on <target>: <detail>", for the checks the
-  table lists that need current state, such as the pool or the unsettled-node bound.
+A directive is checked when its turn is saved and again when the host applies it.
 
-An applied directive writes a `[Graph]` notice with its detail. Every outcome reaches
-the next brief's `outcomes`.
+| Kind                          | When    | Reason, as the chat reads it                                                                                                                                                                           |
+| ----------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| any                           | Saved   | "it names a graph the status did not list"; "it names a node the status did not list"                                                                                                                  |
+| any                           | Saved   | "a malformed directive"; "a directive with more than 8 nodes"; "N more past the limit of 8 per response"                                                                                               |
+| any                           | Saved   | "the host does not apply this kind of directive yet", for a kind the turn's rules do not offer, such as `cancel_node` in an automatic turn                                                             |
+| any                           | Saved   | "the orchestrator was switched off", for each directive that would be pending, in a turn that persists while it is off                                                                                 |
+| any                           | Applied | "the application restarted before it applied this directive"                                                                                                                                           |
+| any                           | Applied | "the orchestrator was switched off", for every directive still pending or awaiting confirmation when the user switches it off                                                                          |
+| `start_graph`, `expand_graph` | Saved   | "at most 2 `start_graph` or `expand_graph` directives fit in one response"; "it names an agent the status did not list"; "the message is longer than a graph's request may be"; a node refusal below   |
+| `start_graph`, `expand_graph` | Applied | "the session's graphs have N nodes still to run or settle, and at most 32 may, so N more fit"; "the session cannot run graphs while it is …"; "a proposal of the user's awaits their approval"         |
+| `start_graph`                 | Saved   | "a new graph names no existing graph"                                                                                                                                                                  |
+| `start_graph`                 | Applied | "the session's pool has N calls left, and a new graph needs at least one per node; raise it from the graph view"                                                                                       |
+| `expand_graph`                | Saved   | "one `expand_graph` per graph fits in one response"; "the graph completed or was canceled"                                                                                                             |
+| `expand_graph`                | Applied | "the graph can no longer take more work"; "the graph changed since the chat saw it"                                                                                                                    |
+| `withdraw_node`               | Saved   | "the node started, so it can only be canceled"                                                                                                                                                         |
+| `withdraw_node`               | Applied | The store's reason when a child or dependent of the node started                                                                                                                                       |
+| `cancel_node`                 | Saved   | "the node is neither queued nor running"                                                                                                                                                               |
+| `cancel_node`                 | Applied | "the user is already asked to confirm this cancel"; "the node is no longer running"; after the confirmation, the gateway's error; a cancel whose execution ended first closes as refused               |
+| `answer_node`                 | Saved   | "the node does not wait for an answer"; "its answer is empty or longer than 2048 bytes"; "only a message the user wrote in this turn, unchanged, can be forwarded; write the answer in `text` instead" |
+| `answer_node`                 | Applied | "the node no longer waits for this answer"                                                                                                                                                             |
+| `accept_output`               | Saved   | "no output of the node waits for acceptance"; "several outputs of the node wait; accept them from the graph view"; "only a turn answering your own message may do this"                                |
+| `accept_output`               | Applied | "the output no longer waits for acceptance"                                                                                                                                                            |
+| `resume_graph`                | Saved   | "the graph is not paused"                                                                                                                                                                              |
+| `resume_graph`                | Applied | "the graph is no longer paused at the revision the chat saw"                                                                                                                                           |
+| `extend_budget`               | Saved   | "it asks for a number of calls outside 1 to 100"; "the graph completed or was canceled"; "the graph has no single budget to extend"                                                                    |
+| `extend_budget`               | Applied | "the session's pool has N calls left; raise it from the graph view"                                                                                                                                    |
+
+The node refusals of `start_graph` and `expand_graph` are: "it adds no nodes"; "every
+node needs a `task` of 1 to 4096 bytes"; "node ids are 1 to 32 lowercase letters,
+digits, and hyphens, starting with a letter or digit"; "node ids must be unique within
+the graph, including the nodes it already has"; "a node lists the same dependency
+twice"; "`depends_on` may name only nodes of the same directive or, for `expand_graph`,
+nodes the status listed for that graph"; "`parent_id` may name only a top-level node of
+the same directive or, for `expand_graph`, one the status listed for that graph"; "a
+dependency names a listed node that has no single result to read"; "a new graph needs a
+`label` with a letter or digit"; and "it names an agent the status did not list".
+
+When a turn is saved, the chat gets one `[Graph Refused]` notice: "The host refused N of
+this turn's M graph directive(s):", then one line `- <count> × <reason>` per reason,
+each reason prefixed with its kind in code. Each applied directive gets a `[Graph]`
+notice with its detail, or a `[Graph Refused]` notice of the form
+`` `<kind>` on <target>: <detail> ``. The next brief's `outcomes` shows the newest 8
+outcomes not yet reported; older ones count as reported without being shown. A batch
+whose session's orchestrator reads off when the host applies it gets one
+`[Graph Refused]` notice instead: "The orchestrator is off, so the graph directives of
+the turn that just finished were not applied."
 
 ## Orchestrator Brief
 
 The brief is one JSON object in an `orchestrator-status` block of the chat turn's
-prompt, with the rules of each directive kind the host applies. Fields marked *node*
-carry text a node, tool, or person wrote; the rest is host text. The host strips hidden
-characters from every string and escapes it.
+prompt, preceded by the rules of the directive kinds the host applies on that turn.
+`OrchestratorBrief::directive_kinds` and `is_host_started` choose those rules and stay
+out of the object. Every string in the object is untrusted for the turn that reads it;
+the host strips hidden characters from each and escapes it. The "Written by" column says
+where each string comes from.
 
-| Field                               | Type                                    | Bounds and meaning                                                                                                                      |
-| ----------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `agents`                            | array of `{id, description}`            | At most 16; `id` 64 characters, `description` 200                                                                                       |
-| `graphs`                            | array of graphs                         | At most 8, oldest dropped first and counted in `omitted_graphs`                                                                         |
-| `limits`                            | object                                  | `calls_allotted_by_chat`, `worktrees`, and `writers` as `{limit, used}`, and `writers_waiting`                                          |
-| `notes`                             | array of `{author, text}` (*node*)      | Newest session document entries; 3 KiB of text in all                                                                                   |
-| `outcomes`                          | array                                   | At most 8: `{detail, graph, kind, node, state}`, `state` one of `applied`, `awaiting_confirmation`, `declined`, `refused`               |
-| `waiting`                           | array of `{graph, kind, node, text}`    | At most 8, counted in `omitted_waiting`; `kind` one of `confirmation`, `output`, `proposal`, `question`; `text` 500 characters (*node*) |
-| `events`                            | array of `{excerpt, graph, kind, node}` | Only when present; at most 16, counted in `omitted_events`; see below                                                                   |
-| `is_partial`                        | boolean                                 | Only when `true`: a graph changed while the host read it                                                                                |
-| `omitted_graphs`, `omitted_waiting` | integer                                 | Always present                                                                                                                          |
+| Field             | Type                         | Present         | Bounds and meaning                                                                         | Written by                                       |
+| ----------------- | ---------------------------- | --------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| `agents`          | array of `{description, id}` | Always          | At most 16; `id` 64 characters, `description` 200                                          | Agent definitions, which a repository can supply |
+| `graphs`          | array of graphs              | Always          | The graphs a new graph request may extend, at most 8, oldest dropped first                 | See below                                        |
+| `limits`          | object                       | Always          | `calls_allotted_by_chat`, `worktrees`, and `writers` as `{limit, used}`; `writers_waiting` | Host                                             |
+| `notes`           | array of `{author, text}`    | Always          | Newest session document entries with text, 3 KiB of text in all                            | `author` host, `text` its author                 |
+| `outcomes`        | array of outcomes            | Always          | At most 8                                                                                  | Host                                             |
+| `waiting`         | array of waiting items       | Always          | At most 8                                                                                  | See below                                        |
+| `events`          | array of events              | When not empty  | At most 16                                                                                 | See below                                        |
+| `omitted_events`  | integer                      | When above zero | Events left out                                                                            | Host                                             |
+| `omitted_graphs`  | integer                      | Always          | Graphs left out                                                                            | Host                                             |
+| `omitted_waiting` | integer                      | Always          | Waiting items left out                                                                     | Host                                             |
+| `is_partial`      | boolean                      | When `true`     | A graph changed while the host read it                                                     | Host                                             |
 
-A graph is `{calls_left, handle, name, nodes, omitted_nodes, revision, status}` with at
-most 16 nodes; a settled graph lists only each node's `id` and `status`. A node is
-`{id, status}` plus, when known, `agent`, `environment`, `parent`, `error` (200
-characters, *node*), and `waiting` (300 characters). The whole object is held to 12 KiB
-by shortening event excerpts, then dropping notes, agent descriptions, settled graphs'
-nodes, and the oldest graphs, then shortening waiting texts.
+| Object       | Fields                                                                          | Values and writers                                                                                                                                                                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Graph        | `calls_left`, `handle`, `name`, `nodes`, `omitted_nodes`, `revision`, `status`  | `handle` is `graph-N`; `name` is the graph's label, written by the model or user, or `graph N`; `status` is `running`, `blocked`, `paused`, `completed`, `failed`, or `cancelled`; at most 16 nodes, and a settled graph lists only each node's `id` and `status`                                                                |
+| Node         | `id`, `status`; when known `agent`, `environment`, `parent`, `error`, `waiting` | `status` is `pending`, `queued`, `running`, `awaiting_answers`, `succeeded`, `failed`, `cancelled`, or `withdrawn`; `environment` is `session worktree` or `own worktree`; `error` is the node's, 200 characters, with credential-like words withheld and home paths shortened to `~`; `waiting` is host wording, 300 characters |
+| Outcome      | `detail`, `graph`, `kind`, `node`, `state`                                      | `state` is `applied`, `awaiting_confirmation`, `declined`, or `refused`; `graph`, `kind`, and `node` are `null` when unknown, `kind` for an invalid entry                                                                                                                                                                        |
+| Waiting item | `graph`, `kind`, `node`, `text`                                                 | `kind` is `confirmation`, `output`, `proposal`, or `question`; `graph` and `node` are `null` for a proposal; `text`, 500 characters, is the node's questions for `question` and a host sentence otherwise                                                                                                                        |
+| Event        | `excerpt`, `graph`, `kind`, `node`                                              | `kind` is `node_succeeded`, `node_failed`, `node_asked`, or `graph_settled`; `graph` is a handle; `node` is `null` for `graph_settled`; `excerpt` is the node's answer, error, or questions, at most 1024 bytes and an equal share of 4 KiB, empty for a completed graph                                                         |
+
+The whole object is held to 12 KiB by halving event excerpts, never below a short start,
+then dropping notes, agent descriptions, settled graphs' nodes, and the oldest graphs,
+then shortening waiting texts; limits, waiting items, events, and outcomes stay.
+`limits.calls_allotted_by_chat` counts the calls the chat allotted to graphs it started
+or extended, not calls graphs spend from budgets the user approved. The example below is
+assembled from the values of `crates/agentty/src/app/orchestrator_brief_test.rs`:
 
 ```json
 {
-  "agents": [],
+  "agents": [{"description": "Plans work.", "id": "planner"}],
+  "events": [{"excerpt": "Build failed", "graph": "graph-1", "kind": "node_failed", "node": "first"}],
   "graphs": [{
     "calls_left": 12, "handle": "graph-1", "name": "research",
     "nodes": [{
-      "agent": "planner", "environment": "session worktree",
-      "error": "Build failed", "id": "first", "status": "failed"
+      "agent": "planner", "environment": "session worktree", "error": "Build failed",
+      "id": "first", "status": "failed"
+    }, {
+      "agent": "planner", "environment": "own worktree", "id": "second", "parent": "first",
+      "status": "pending",
+      "waiting": "Waiting for a worktree (10 of 10 in use); Waiting for build capacity (2 of 2 writers running)"
     }],
     "omitted_nodes": 0, "revision": 1, "status": "blocked"
   }],
@@ -146,41 +211,52 @@ nodes, and the oldest graphs, then shortening waiting texts.
     "writers": {"limit": 2, "used": 2},
     "writers_waiting": 2
   },
-  "notes": [], "omitted_graphs": 1, "omitted_waiting": 0, "outcomes": [], "waiting": []
+  "notes": [{"author": "node first of graph-1", "text": "The cache lives in src/cache.rs."}],
+  "omitted_graphs": 1, "omitted_waiting": 0,
+  "outcomes": [{"detail": "Resumed `graph-1`.", "graph": "graph-1", "kind": "resume_graph", "node": null, "state": "applied"}],
+  "waiting": [{"graph": null, "kind": "proposal", "node": null, "text": "Graph proposal v1 waits for the user's approval."}]
 }
 ```
 
-## Settlement Events and Notices
+## Settlement Notices
 
-An event is `{excerpt, graph, kind, node}`. `kind` is `node_succeeded`, `node_failed`,
-`node_asked`, or `graph_settled`; `node` is `null` for `graph_settled`. `excerpt` is
-what the node answered, why it failed, or what it asks (*node*), at most 1024 bytes and
-an equal share of 4 KiB across the brief's events, and empty for a completed graph.
+Events are recorded only for graphs a proposal launched; a canceled or withdrawn node
+records none. The notice names the graph by its display name, the event by its handle.
 
-| Settlement                | Chat notice                                                                        |
-| ------------------------- | ---------------------------------------------------------------------------------- |
-| A node succeeded          | `[Graph]` "`<node>` of `<graph>` succeeded.", unless its output waits for approval |
-| A node failed             | `[Graph]` "`<node>` of `<graph>` failed: <error>", the error cut to 200 characters |
-| A node asked              | The node's own question notice                                                     |
-| An output awaits approval | The output approval notice                                                         |
-| A graph completed         | None; the next brief lists the event                                               |
+| Settlement                | Chat notice                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| A node succeeded          | `` [Graph] `<node>` of `<graph>` succeeded. ``, unless its output waits for approval |
+| A node failed             | `` [Graph] `<node>` of `<graph>` failed: <error> ``, the error cut to 200 characters |
+| A node asked              | The node's own question notice                                                       |
+| An output awaits approval | The output approval notice                                                           |
+| A graph completed         | `` [Graph] `<graph>` completed. ``                                                   |
 
-## Other Routes In
+## `/graph` Requests and Other Routes In
 
-| Route                        | How it reaches graphs                                                                                                                                                                                                        |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/graph` request             | `SessionService::generate_graph_proposal` with `GenerateGraphProposalRequest {id, request, session_id}`; the proposal run answers with a `GraphProposalResponse`, and only an approval of its exact version launches a graph |
-| Reply to a pending proposal  | Answers to a clarification go to that version; any other reply is classified once by a read-only decision run as `Approve`, `Revise`, or `Cancel`                                                                            |
-| Answer to a node's questions | `ContinueExecutionGraphNode` with `GraphNodeContinuation::Answer`                                                                                                                                                            |
-| Reply to an output           | Classified once into accept or revise; revise reaches the node as `GraphNodeContinuation::Reply`                                                                                                                             |
-| Orchestrated chat message    | Reaches the orchestrator unless `n` moved it to a waiting item                                                                                                                                                               |
+| Route                          | How it reaches graphs                                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `/graph` request               | A generation run answers with a `GraphProposalResponse`; only approving its exact version launches a graph    |
+| Reply to a pending proposal    | Answers to a clarification go to that version; any other reply is decided as `Approve`, `Revise`, or `Cancel` |
+| Answer to a node's questions   | `ContinueExecutionGraphNode` with `GraphNodeContinuation::Reply`, the answers as one message                  |
+| Reply to an output             | Decided as accept, or revise as `GraphNodeContinuation::Reply`                                                |
+| Terminal message, orchestrated | Reaches the orchestrator unless `n` moved it to a waiting item                                                |
+| Session API or remote message  | Answers a waiting item first and never reaches the orchestrator while one waits                               |
 
-A `GraphProposalResponse` is
-`{"outcome": {"kind": "clarification", "questions": [...]}}` with 1 to 5 questions, or
-`{"outcome": {"kind": "proposal", "proposal": {"nodes": [...], "target": {...}}}}`. Each
-proposal node has `agent_id`, `dependencies` (`node_id` and a `gate` of kind
-`execution_succeeded`, `result_validated`, or `result_accepted`), `execution`
-(`context`, `post_processing`, `response_profile`, `workspace_access`), `id`, `inputs`,
-`objective`, `outputs`, and optional `environment` (`shared` or `standalone`) and
-`parent_id`. The `target` is `{graph_id, kind, label, revision}` with `kind` `new_graph`
-or `expansion`. A proposal holds at most 16 nodes, 32 edges, and 65,536 bytes.
+A `GraphProposalResponse` is `{"outcome": …}`, where `outcome` has `kind`
+`clarification` with `questions` (1 to 5 `{text, options}`), or `kind` `proposal` with
+`proposal`:
+
+| Field                              | Type                                             | Values and meaning                                                                                                  |
+| ---------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `proposal.nodes`                   | array, at least 1                                | At most 16 nodes and 32 edges; the response at most 65,536 bytes                                                    |
+| `proposal.target`                  | object                                           | `{graph_id, kind, label, revision}`; `kind` `new_graph` with `label`, or `expansion` with `graph_id` and `revision` |
+| node `id`, `agent_id`, `objective` | string                                           | A local identifier, an agent from the catalog, and the desired outcome                                              |
+| node `dependencies`                | array of `{gate, node_id}`                       | `gate.kind` is `execution_succeeded`, or `result_validated` or `result_accepted` with `output_name`                 |
+| node `execution.context`           | string                                           | `fresh` or `task_conversation`                                                                                      |
+| node `execution.post_processing`   | string                                           | `none` or `session_workflow`                                                                                        |
+| node `execution.response_profile`  | string                                           | `SessionTurn`, `UtilityPrompt`, `FocusedReview`, `ReviewMetadata`, or `GraphProposal`                               |
+| node `execution.workspace_access`  | string                                           | `shared_read`, `exclusive_write`, or `background_read`, which resolution refuses                                    |
+| node `inputs`                      | array of `{name, output_name, producer_node_id}` | Named handoffs from a producer's output                                                                             |
+| node `outputs`                     | array of `{name, schema}`                        | `schema` matches the response profile                                                                               |
+| node `environment`                 | `shared`, `standalone`, or absent                | Absent or `shared` is the session worktree; ignored on a child                                                      |
+| node `parent_id`                   | string or absent                                 | A top-level node of this proposal or the extended graph                                                             |

@@ -51,55 +51,25 @@ flowchart TD
 ## Brief and Scope
 
 The brief reads only this session's state, projecting each graph's progress once and
-saying it is partial when a graph changed meanwhile. It lists the graphs a new graph
-request may extend, each node's agent, status, parent, environment, error, and waits,
-the items waiting for a reply, the session document's newest entries, the agent catalog,
-outcomes of earlier directives, unclaimed events, and pool, worktree, and writer use.
-
-| Part          | Bound                            |
-| ------------- | -------------------------------- |
-| Graphs        | 8, of up to 16 nodes each        |
-| Waiting items | 8                                |
-| Notes         | 3 KiB                            |
-| Events        | 16, their excerpts sharing 4 KiB |
-| Whole brief   | 12 KiB                           |
-
-Over the whole bound it drops notes, then agent descriptions, then nodes of settled
-graphs, then the oldest graphs; limits and waiting items stay. Each event's excerpt gets
-an equal share of 4 KiB, halved for the brief's size but never below a short start.
-Every string is cleaned, bounded, and escaped; a node error has home-directory paths
-shortened and credential-like words withheld, and a worktree conflict is worded without
-internal graph identities. `limits.calls_allotted_by_chat` counts the calls the chat
-allotted to graphs it started or extended, not calls graphs spend from budgets the user
-approved. The turn's `OrchestratorScope` keeps exactly the handles and identifiers the
-bounded brief lists, so a directive can name nothing the turn was not shown.
+saying it is partial when a graph changed meanwhile, and is held to fixed bounds. The
+turn's `OrchestratorScope` keeps exactly the handles and identifiers the bounded brief
+lists, so a directive can name nothing the turn was not shown. A worktree conflict is
+worded without internal graph identities. Every field and bound is in the
+[Graph Chat API](@/docs/core-components/execution-components/graph-chat-api.md#orchestrator-brief).
 
 ## Directives
 
-The worker reads at most 8 directives of a response, at most 2 of them structural and
-one expansion per graph. It resolves each against the scope into the exact execution,
-output version, or revision the brief showed and records it `pending` or `refused` in
-the transaction that persists the turn. The reducer then applies the pending ones of
-that batch only, each under an action identity from its batch and position, after
-checking its target is still the one the turn saw.
+The worker resolves each directive against the scope into the exact execution, output
+version, or revision the brief showed and records it `pending` or `refused` in the
+transaction that persists the turn. The reducer then applies the pending ones of that
+batch only, each under an action identity from its batch and position, after checking
+its target is still the one the turn saw.
 
-| Directive       | Applied through                             | Rule                                                                            |
-| --------------- | ------------------------------------------- | ------------------------------------------------------------------------------- |
-| `start_graph`   | A proposal written and approved in one step | Up to 8 nodes, budgeted from the pool                                           |
-| `expand_graph`  | The same, at the revision the brief showed  | Up to 8 nodes                                                                   |
-| `withdraw_node` | Command Gateway                             | Node never started                                                              |
-| `cancel_node`   | The user's confirmation, then the gateway   | Waits as `awaiting_confirmation` for that exact execution                       |
-| `answer_node`   | Command Gateway, as a node continuation     | A written answer, or the user's message unchanged                               |
-| `accept_output` | Command Gateway                             | One output waits                                                                |
-| `resume_graph`  | Command Gateway                             | Graph paused                                                                    |
-| `extend_budget` | A store transaction allotting from the pool | 1 to 100 calls; a graph with one budget that neither completed nor was canceled |
-
-- A structural directive becomes task-conversation nodes in a proposal whose identity
-  starts with `orchestrator:`, which every surface of the user's pending proposal skips.
-  It is refused when the session's graphs would hold more than 32 unsettled nodes, a new
-  graph would get less than a call per node from the pool (up to 48), the session is in
-  a state a `/graph` approval refuses, or the user's own proposal is generating or
-  waiting.
+- A structural directive, `start_graph` or `expand_graph`, becomes task-conversation
+  nodes in a proposal whose identity starts with `orchestrator:`, which every surface of
+  the user's pending proposal skips, and launches as an approved proposal does.
+- A `cancel_node` waits as `awaiting_confirmation` until the user confirms that exact
+  execution in the terminal.
 - Each node of a structural directive reads the user's message as its shared request
   while nothing was steered into the turn after it, and a neutral host sentence
   otherwise.
@@ -111,11 +81,11 @@ checking its target is still the one the turn saw.
   nothing to forward.
 - An extension refuses a completed graph as the gateway's budget mutation does, and a
   grant tells paired devices to refetch.
-- Every writer a directive adds works in the session worktree
-  (`ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE`).
 
 Each outcome is a `[Graph]` or `[Graph Refused]` notice in chat, and the next brief
-reports it. The
+reports it; the
+[Graph Chat API](@/docs/core-components/execution-components/graph-chat-api.md#graph-directives)
+lists every kind, field, route, and refusal. The
 [Command Gateway](@/docs/core-components/control-plane/command-gateway.md) admits only
 its allowlist from the orchestrator initiator; the store transactions of structural
 directives and extensions guard the rest.

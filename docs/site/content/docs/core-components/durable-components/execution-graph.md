@@ -111,7 +111,7 @@ flowchart TD
 - Deleting the owning session removes its graph records.
 
 Hosts act on these records through `SessionService`; see
-[Graph Node API](@/docs/core-components/execution-components/graph-node-api.md#functions)
+[Graph Service API](@/docs/core-components/execution-components/graph-service-api.md#sessionservice)
 for each method.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md) for the design reasons
