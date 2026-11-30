@@ -314,6 +314,7 @@ impl TurnPersistence<'_> {
 ///
 /// [`BranchEffects::Withheld`] persists a successful response, including its
 /// questions, without auto-commit, review-comment replies, or auto-push.
+/// An automatic orchestrator turn always runs with its effects withheld.
 pub(super) async fn apply_turn_result(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
@@ -322,6 +323,7 @@ pub(super) async fn apply_turn_result(
     branch_effects: BranchEffects,
 ) -> Result<Status, SessionError> {
     let automatic_batch = turn_metadata.automatic_batch().map(str::to_string);
+    let branch_effects = super::turn::branch_effects_of(&turn_metadata, branch_effects);
     let result = apply_turn_outcome(
         context,
         turn_metadata,

@@ -291,7 +291,6 @@ pub(super) async fn run_channel_turn(
     let (turn_result, branch_effects) = workspace
         .verify_after_turn(context, &activity, turn_result)
         .await;
-    let branch_effects = branch_effects_of(&turn_metadata, branch_effects);
     let finalizer = post_turn::TurnFinalizerContext::from_worker(context);
     let result = Span::child("postprocess")
         .run(
