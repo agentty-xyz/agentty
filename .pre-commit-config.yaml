@@ -686,3 +686,10 @@ repos:
         language: system
         always_run: true
         pass_filenames: false
+      - id: check-api-docs
+        name: API reference tables
+        description: Check that the tables between `api-docs` markers in the documentation pages that set `[extra] api_reference = true` render the same as their committed JSON Schema sources; `cargo run -q --locked -p ag-xtask -- api-docs` rewrites them.
+        entry: cargo run -q --locked -p ag-xtask -- api-docs --check
+        language: system
+        files: ^(crates/.*\.json|crates/ag-xtask/src/.*\.rs|docs/site/content/.*\.md)$
+        pass_filenames: false
