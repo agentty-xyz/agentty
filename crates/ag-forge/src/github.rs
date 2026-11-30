@@ -8,11 +8,11 @@ use super::{
     CreateReviewRequestInput, ForgeCommand, ForgeCommandRunner, ForgeFuture, ForgeKind,
     ForgeRemote, MergeReviewRequestInput, ReviewCheckFailure, ReviewComment,
     ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewCommentThread, ReviewRequestAdapter,
-    ReviewRequestAttention, ReviewRequestError, ReviewRequestMergeMode, ReviewRequestMergeOutcome,
-    ReviewRequestMetadata, ReviewRequestMetadataEdit, ReviewRequestOperations, ReviewRequestState,
-    ReviewRequestSummary, SyncReviewRequestMetadataConfig, UpdateReviewRequestInput,
-    map_parse_error, normalize_provider_label, operation_failed, parse_remote_url,
-    status_summary_parts, strip_port,
+    ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestMergeMode,
+    ReviewRequestMergeOutcome, ReviewRequestMetadata, ReviewRequestMetadataEdit,
+    ReviewRequestOperations, ReviewRequestState, ReviewRequestSummary,
+    SyncReviewRequestMetadataConfig, UpdateReviewRequestInput, map_parse_error,
+    normalize_provider_label, operation_failed, parse_remote_url, status_summary_parts, strip_port,
 };
 
 /// Length of the abbreviated commit hashes shown in merge refusals.
@@ -171,6 +171,25 @@ impl GitHubReviewRequestAdapter {
     /// Builds the `gh api` lookup command for open pull requests matching
     /// `source_branch`.
     fn lookup_command(remote: &ForgeRemote, source_branch: &str) -> ForgeCommand {
+        Self::branch_pulls_command(remote, source_branch, "open", 1)
+    }
+
+    /// Builds the `gh api` command listing the 30 pull requests created last
+    /// whose head is `source_branch` of the remote's own repository, in any
+    /// state.
+    fn lookup_all_command(remote: &ForgeRemote, source_branch: &str) -> ForgeCommand {
+        Self::branch_pulls_command(remote, source_branch, "all", 30)
+    }
+
+    /// Builds the `gh api` command listing up to `per_page` pull requests in
+    /// `state` whose head is `owner:source_branch`, newest first. The owner
+    /// keeps a fork's branch of the same name out.
+    fn branch_pulls_command(
+        remote: &ForgeRemote,
+        source_branch: &str,
+        state: &str,
+        per_page: u8,
+    ) -> ForgeCommand {
         Self::github_command(
             remote,
             vec![
@@ -183,15 +202,66 @@ impl GitHubReviewRequestAdapter {
                 "-f".to_string(),
                 format!("head={}:{}", remote.namespace, source_branch),
                 "-f".to_string(),
-                "state=open".to_string(),
+                format!("state={state}"),
                 "-f".to_string(),
                 "sort=created".to_string(),
                 "-f".to_string(),
                 "direction=desc".to_string(),
                 "-f".to_string(),
-                "per_page=1".to_string(),
+                format!("per_page={per_page}"),
             ],
         )
+    }
+
+    /// Builds the `gh api` command reading pull request `number`.
+    fn head_command(remote: &ForgeRemote, number: &str) -> ForgeCommand {
+        Self::github_command(
+            remote,
+            vec![
+                "api".to_string(),
+                "--hostname".to_string(),
+                remote.host.clone(),
+                "--method".to_string(),
+                "GET".to_string(),
+                format!(
+                    "repos/{}/{}/pulls/{number}",
+                    remote.namespace, remote.project
+                ),
+            ],
+        )
+    }
+
+    /// Parses a list of pull requests into their heads.
+    fn parse_review_request_heads(
+        stdout: &str,
+        remote: &ForgeRemote,
+    ) -> Result<Vec<ReviewRequestHead>, String> {
+        let pull_requests: Vec<GitHubPullRequestHeadResponse> = serde_json::from_str(stdout)
+            .map_err(|error| format!("invalid GitHub pull-request list response: {error}"))?;
+
+        pull_requests
+            .into_iter()
+            .map(|pull_request| pull_request.into_head(remote))
+            .collect()
+    }
+
+    /// Parses one pull request into its head, refusing an answer about
+    /// another pull request than `number`.
+    fn parse_review_request_head(
+        stdout: &str,
+        remote: &ForgeRemote,
+        number: &str,
+    ) -> Result<ReviewRequestHead, String> {
+        let pull_request: GitHubPullRequestHeadResponse = serde_json::from_str(stdout)
+            .map_err(|error| format!("invalid GitHub pull-request response: {error}"))?;
+        if pull_request.number.to_string() != number {
+            return Err(format!(
+                "GitHub answered for pull request #{} instead of #{number}",
+                pull_request.number
+            ));
+        }
+
+        pull_request.into_head(remote)
     }
 
     /// Parses one optional display id from a GitHub pull-request lookup
@@ -1050,6 +1120,55 @@ impl ReviewRequestAdapter for GitHubReviewRequestAdapter {
         )
     }
 
+    /// Lists the pull requests of `source_branch` in any state.
+    fn find_all_authenticated_by_source_branch(
+        &self,
+        remote: ForgeRemote,
+        source_branch: String,
+    ) -> ForgeFuture<Result<Vec<ReviewRequestHead>, ReviewRequestError>> {
+        let operations = self.operations.clone();
+
+        Box::pin(async move {
+            let output = operations
+                .run_review_command(
+                    &remote,
+                    Self::lookup_all_command(&remote, &source_branch),
+                    "list pull requests",
+                )
+                .await?;
+
+            map_parse_error(
+                ForgeKind::GitHub,
+                Self::parse_review_request_heads(&output.stdout, &remote),
+            )
+        })
+    }
+
+    /// Reads one pull request in any state.
+    fn authenticated_review_request_head(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestHead, ReviewRequestError>> {
+        let operations = self.operations.clone();
+
+        Box::pin(async move {
+            let number = Self::parse_display_id(&display_id)?;
+            let output = operations
+                .run_review_command(
+                    &remote,
+                    Self::head_command(&remote, &number),
+                    "read pull request",
+                )
+                .await?;
+
+            map_parse_error(
+                ForgeKind::GitHub,
+                Self::parse_review_request_head(&output.stdout, &remote, &number),
+            )
+        })
+    }
+
     /// Creates one new draft pull request from `input`.
     fn create_authenticated_review_request(
         &self,
@@ -1311,6 +1430,71 @@ impl ReviewRequestAdapter for GitHubReviewRequestAdapter {
 #[derive(Deserialize)]
 struct GitHubLookupResponse {
     number: u64,
+}
+
+/// The fields of a REST pull request a node pull request needs.
+#[derive(Deserialize)]
+struct GitHubPullRequestHeadResponse {
+    base: GitHubBaseRef,
+    draft: bool,
+    head: GitHubHeadRef,
+    merged_at: Option<String>,
+    number: u64,
+    state: String,
+    title: String,
+}
+
+/// The branch a REST pull request merges into.
+#[derive(Deserialize)]
+struct GitHubBaseRef {
+    #[serde(rename = "ref")]
+    name: String,
+}
+
+/// The commit a REST pull request shows.
+#[derive(Deserialize)]
+struct GitHubHeadRef {
+    sha: String,
+}
+
+impl GitHubPullRequestHeadResponse {
+    /// Normalizes the pull request, composing its address from `remote` and
+    /// its number.
+    fn into_head(self, remote: &ForgeRemote) -> Result<ReviewRequestHead, String> {
+        let is_object_id = matches!(self.head.sha.len(), 40 | 64)
+            && self
+                .head
+                .sha
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if !is_object_id {
+            return Err(format!(
+                "GitHub pull request #{} names no full head commit",
+                self.number
+            ));
+        }
+        let state = match (self.state.as_str(), self.merged_at.is_some()) {
+            ("open", _) => ReviewRequestState::Open,
+            ("closed", true) => ReviewRequestState::Merged,
+            ("closed", false) => ReviewRequestState::Closed,
+            _ => {
+                return Err(format!(
+                    "GitHub pull request #{} has an unknown state",
+                    self.number
+                ));
+            }
+        };
+
+        Ok(ReviewRequestHead {
+            display_id: format!("#{}", self.number),
+            head_commit: self.head.sha,
+            is_draft: self.draft,
+            state,
+            target_branch: self.base.name,
+            title: self.title,
+            web_url: format!("{}/pull/{}", remote.web_url, self.number),
+        })
+    }
 }
 
 /// GraphQL response envelope for review-threads queries.

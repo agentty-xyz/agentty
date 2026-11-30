@@ -31,9 +31,9 @@ pub use model::{
     AGENTTY_REVIEW_REPLY_MARKER_PREFIX, CreateReviewRequestInput, ForgeFuture, ForgeKind,
     ForgeRemote, MergeReviewRequestInput, ReviewCheckFailure, ReviewComment,
     ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewCommentThread, ReviewRequestAttention,
-    ReviewRequestError, ReviewRequestMergeMode, ReviewRequestMergeOutcome, ReviewRequestMetadata,
-    ReviewRequestMetadataFieldUpdate, ReviewRequestState, ReviewRequestSummary,
-    UpdateReviewRequestInput, is_gitlab_host,
+    ReviewRequestError, ReviewRequestHead, ReviewRequestMergeMode, ReviewRequestMergeOutcome,
+    ReviewRequestMetadata, ReviewRequestMetadataFieldUpdate, ReviewRequestState,
+    ReviewRequestSummary, UpdateReviewRequestInput, is_gitlab_host,
 };
 pub use remote::{detect_remote, remote_repository_path};
 pub(crate) use remote::{parse_remote_url, strip_port};

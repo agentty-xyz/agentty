@@ -9,11 +9,16 @@ use super::{
     CreateReviewRequestInput, ForgeCommand, ForgeCommandRunner, ForgeFuture, ForgeKind,
     ForgeRemote, MergeReviewRequestInput, ReviewCheckFailure, ReviewComment,
     ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewCommentThread, ReviewRequestAdapter,
-    ReviewRequestAttention, ReviewRequestError, ReviewRequestMergeOutcome, ReviewRequestMetadata,
-    ReviewRequestMetadataEdit, ReviewRequestOperations, ReviewRequestState, ReviewRequestSummary,
-    SyncReviewRequestMetadataConfig, UpdateReviewRequestInput, is_gitlab_host, map_parse_error,
-    normalize_provider_label, parse_remote_url, status_summary_parts, strip_port,
+    ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestMergeOutcome,
+    ReviewRequestMetadata, ReviewRequestMetadataEdit, ReviewRequestOperations, ReviewRequestState,
+    ReviewRequestSummary, SyncReviewRequestMetadataConfig, UpdateReviewRequestInput,
+    is_gitlab_host, map_parse_error, normalize_provider_label, operation_failed, parse_remote_url,
+    status_summary_parts, strip_port,
 };
+
+/// Why GitLab refuses the reads of node pull requests.
+const NODE_PULL_REQUESTS_ON_GITHUB_ONLY: &str =
+    "node pull requests are available for GitHub remotes only";
 
 /// Lowest GitLab project access level trusted to request changes: Developer.
 const TRUSTED_ACCESS_LEVEL: u32 = 30;
@@ -810,6 +815,34 @@ impl ReviewRequestAdapter for GitLabReviewRequestAdapter {
                 adapter.refresh_authenticated_review_request(remote, display_id)
             },
         )
+    }
+
+    /// Refuses: node pull requests are read only from GitHub.
+    fn find_all_authenticated_by_source_branch(
+        &self,
+        _remote: ForgeRemote,
+        _source_branch: String,
+    ) -> ForgeFuture<Result<Vec<ReviewRequestHead>, ReviewRequestError>> {
+        Box::pin(async {
+            Err(operation_failed(
+                ForgeKind::GitLab,
+                NODE_PULL_REQUESTS_ON_GITHUB_ONLY,
+            ))
+        })
+    }
+
+    /// Refuses: node pull requests are read only from GitHub.
+    fn authenticated_review_request_head(
+        &self,
+        _remote: ForgeRemote,
+        _display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestHead, ReviewRequestError>> {
+        Box::pin(async {
+            Err(operation_failed(
+                ForgeKind::GitLab,
+                NODE_PULL_REQUESTS_ON_GITHUB_ONLY,
+            ))
+        })
     }
 
     /// Creates one new draft merge request from `input`.

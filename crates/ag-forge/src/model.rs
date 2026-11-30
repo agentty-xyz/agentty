@@ -166,6 +166,27 @@ pub struct ReviewRequestSummary {
     pub web_url: String,
 }
 
+/// One pull request of a branch, as the forge reports it, with its head
+/// commit; read for node pull requests.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewRequestHead {
+    /// Provider display id such as GitHub `#123`.
+    pub display_id: String,
+    /// Full lowercase object ID of the commit the pull request shows.
+    pub head_commit: String,
+    /// Whether the forge shows it as a draft.
+    pub is_draft: bool,
+    /// Its normalized lifecycle state.
+    pub state: ReviewRequestState,
+    /// Branch it asks to merge into.
+    pub target_branch: String,
+    /// Its title, as the forge holds it; untrusted text.
+    pub title: String,
+    /// Its address, composed by the adapter from the remote and the number,
+    /// never taken from the forge.
+    pub web_url: String,
+}
+
 impl ReviewRequestSummary {
     /// Status-summary component persisted for a GitHub PR whose checks pass
     /// and that the viewer may merge by bypassing branch protections: either

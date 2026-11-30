@@ -858,3 +858,113 @@ fn gitlab_view_json() -> String {
     }"#
     .to_string()
 }
+
+#[tokio::test]
+async fn reading_pull_requests_in_any_state_authenticates_first_and_stops_on_failure() {
+    // Arrange: `gh auth status` fails, so no API command may run.
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .times(2)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "gh",
+                &["auth", "status", "--hostname", "github.com"],
+            )
+        })
+        .returning(|_| {
+            Box::pin(async {
+                Ok(failure_output(
+                    "You are not logged into any GitHub hosts. Run `gh auth login`.".to_string(),
+                ))
+            })
+        });
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let listed = client
+        .find_all_by_source_branch(github_remote(), "wt/a1b2c3d4".to_string())
+        .await;
+    let read = client
+        .review_request_head(github_remote(), "#12".to_string())
+        .await;
+
+    // Assert
+    assert!(
+        matches!(
+            listed,
+            Err(ReviewRequestError::AuthenticationRequired { .. })
+        ),
+        "{listed:?}"
+    );
+    assert!(
+        matches!(read, Err(ReviewRequestError::AuthenticationRequired { .. })),
+        "{read:?}"
+    );
+}
+
+#[tokio::test]
+async fn reading_pull_requests_in_any_state_routes_to_github_after_authentication() {
+    // Arrange
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    for answer in ["[]", "not json"] {
+        command_runner
+            .expect_run()
+            .once()
+            .in_sequence(&mut sequence)
+            .withf(|command| command.arguments[..2] == ["auth", "status"])
+            .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+        command_runner
+            .expect_run()
+            .once()
+            .in_sequence(&mut sequence)
+            .withf(|command| command.arguments[0] == "api")
+            .return_once(move |_| Box::pin(async move { Ok(success_output(answer.to_string())) }));
+    }
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let listed = client
+        .find_all_by_source_branch(github_remote(), "wt/a1b2c3d4".to_string())
+        .await;
+    let read = client
+        .review_request_head(github_remote(), "#12".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(listed, Ok(Vec::new()));
+    assert!(
+        matches!(read, Err(ReviewRequestError::OperationFailed { .. })),
+        "{read:?}"
+    );
+}
+
+#[tokio::test]
+async fn gitlab_refuses_reading_pull_requests_in_any_state() {
+    // Arrange
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .times(2)
+        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+    let refusal = ReviewRequestError::OperationFailed {
+        forge_kind: ForgeKind::GitLab,
+        message: "node pull requests are available for GitHub remotes only".to_string(),
+    };
+
+    // Act
+    let listed = client
+        .find_all_by_source_branch(gitlab_remote(), "wt/a1b2c3d4".to_string())
+        .await;
+    let read = client
+        .review_request_head(gitlab_remote(), "!12".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(listed, Err(refusal.clone()));
+    assert_eq!(read, Err(refusal));
+}

@@ -4,6 +4,8 @@
 mod attention_test;
 #[path = "github_test/comment_test.rs"]
 mod comment_test;
+#[path = "github_test/head_test.rs"]
+mod head_test;
 #[path = "github_test/merge_test.rs"]
 mod merge_test;
 #[path = "github_test/metadata_test.rs"]
