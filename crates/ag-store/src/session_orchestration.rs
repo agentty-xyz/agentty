@@ -461,9 +461,10 @@ pub trait SessionOrchestrationRepository: Send + Sync {
     /// [`SessionOrchestration::AUTOMATIC_TURN_CAP`] counted turns in a row,
     /// and has [`SessionOrchestration::AUTOMATIC_TURN_CALLS`] calls left in
     /// its pool, it counts the turn, allots its calls, clears the stop
-    /// announcement, and claims at most
-    /// [`SessionOrchestration::AUTOMATIC_TURN_EVENTS`] of the oldest
-    /// unclaimed events for it.
+    /// announcement, and claims the newest
+    /// [`SessionOrchestration::AUTOMATIC_TURN_EVENTS`] unclaimed events for
+    /// it, oldest first, so the event that started the turn is among them;
+    /// older ones stay for the next turn or the user's next brief.
     ///
     /// The caller claims only while no user turn of the session is in
     /// flight: that turn's brief may already list an event the claim
@@ -1480,10 +1481,14 @@ SELECT
     graph_id AS "graph_id!: String",
     node_id AS "node_id!: String",
     excerpt AS "excerpt!: String"
-FROM session_orchestration_event
-WHERE session_id = ? AND claimed_batch_id IS NULL
+FROM (
+    SELECT id, kind, graph_id, node_id, excerpt
+    FROM session_orchestration_event
+    WHERE session_id = ? AND claimed_batch_id IS NULL
+    ORDER BY id DESC
+    LIMIT ?
+)
 ORDER BY id
-LIMIT ?
 "#,
             session_id,
             limit

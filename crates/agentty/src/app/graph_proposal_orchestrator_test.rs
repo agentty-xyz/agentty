@@ -1737,3 +1737,58 @@ async fn raising_the_pool_starts_the_automatic_turn_its_notice_promised() {
     assert_eq!(automatic_turns().await, 1);
     stop(&app).await;
 }
+
+#[tokio::test]
+async fn raising_the_pool_after_the_settled_work_aged_says_it_waits_for_the_user() {
+    // Arrange: the pool notice was said, and the settlements then aged past
+    // the hour.
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    sqlx::query(
+        "UPDATE session_orchestration SET provider_call_pool_limit = provider_call_allotted_count \
+         + 2",
+    )
+    .execute(&pool)
+    .await
+    .expect("a nearly spent pool");
+    start_automatic(&mut app).await;
+    sqlx::query("UPDATE session_orchestration_event SET created_at = 1")
+        .execute(&pool)
+        .await
+        .expect("old settlements");
+
+    // Act
+    app.admit_session_command(crate::app::command_gateway::SessionCommand::new(
+        crate::app::command_gateway::CommandInitiator::SessionView,
+        crate::app::command_gateway::CommandDelivery::Admission {
+            request: crate::app::command_gateway::SessionMutation::ExtendSessionCallPool(
+                crate::app::command_gateway::SessionCallPoolExtension {
+                    action_id: "raise".into(),
+                    additional_calls: 50,
+                    session_id: "sess".into(),
+                },
+            ),
+            response_tx: None,
+        },
+    ))
+    .await
+    .expect("the raise is admitted");
+    start_automatic(&mut app).await;
+    let automatic_turns: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_orchestration_automatic_turn")
+            .fetch_one(&pool)
+            .await
+            .expect("automatic turns");
+
+    // Assert
+    assert_eq!(automatic_turns, 0);
+    assert_eq!(
+        transcript(&app)
+            .matches(
+                "[Automatic Turn] The pool is raised, but the settled graph work is more than an \
+                 hour old"
+            )
+            .count(),
+        1
+    );
+}

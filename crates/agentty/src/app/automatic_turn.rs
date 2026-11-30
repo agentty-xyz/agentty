@@ -494,6 +494,44 @@ impl App {
         );
     }
 
+    /// Says, after the user raised the pool a stop notice pointed to, that
+    /// the settled work it waited for is too old to start an automatic turn
+    /// and waits for the user's next message instead.
+    pub(crate) async fn say_when_settled_work_waits_for_the_user(&self, session_id: &SessionId) {
+        let repository = self.services.db().session_orchestration();
+        let announced = repository
+            .load_session_orchestration(session_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|orchestration| {
+                orchestration.is_enabled
+                    && orchestration.is_automatic_turn_enabled
+                    && orchestration.is_automatic_turn_stop_announced
+            });
+        if !announced {
+            return;
+        }
+        // Settled work is waiting, yet none of it is young enough to start
+        // a turn.
+        let (Ok(false), Ok((_, 1..))) = (
+            repository.awaits_automatic_turn(session_id).await,
+            repository
+                .unclaimed_orchestration_events(session_id, 1)
+                .await,
+        ) else {
+            return;
+        };
+        self.append_output_for_session(
+            session_id,
+            &TranscriptNotice::AutomaticTurn.format(
+                "The pool is raised, but the settled graph work is more than an hour old, so no \
+                 automatic turn starts. Your next message's status shows it.",
+            ),
+        )
+        .await;
+    }
+
     /// Has the reducer look at every session of every loaded page once the
     /// app runs, so events no turn claimed before a quit start a turn in a
     /// quiescent session; events older than

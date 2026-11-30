@@ -404,6 +404,8 @@ impl App {
             &self.services.session_update_versions(),
             &extension.session_id,
         );
+        self.say_when_settled_work_waits_for_the_user(&extension.session_id)
+            .await;
 
         Ok(())
     }

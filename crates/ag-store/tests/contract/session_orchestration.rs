@@ -1176,16 +1176,21 @@ async fn an_automatic_turn_holds_no_more_events_than_a_brief_lists() -> Result<(
     let database =
         orchestrated_with(&executions.iter().map(String::as_str).collect::<Vec<_>>()).await?;
 
+    let oldest = shown_to_user(&database).await?[0];
+
     // Act
     let claimed = claim(&database, "auto-1").await?;
-    persist(&database, showing("auto-1", 0, held(&claimed)?)).await?;
+    let held_events = held(&claimed)?;
+    persist(&database, showing("auto-1", 0, held_events.clone())).await?;
 
-    // Assert: the rest starts the next turn.
+    // Assert: the newest, oldest first; the oldest one stays for the user.
     assert_eq!(
-        held(&claimed)?.len(),
+        held_events.len(),
         usize::try_from(SessionOrchestration::AUTOMATIC_TURN_EVENTS)?
     );
-    assert_eq!(shown_to_user(&database).await?.len(), 1);
+    assert!(held_events.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(!held_events.contains(&oldest));
+    assert_eq!(shown_to_user(&database).await?, [oldest]);
 
     Ok(())
 }

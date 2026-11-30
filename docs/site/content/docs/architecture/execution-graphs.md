@@ -629,12 +629,15 @@ short start; the turn claims exactly the events it lists when it persists, in
 kind this version does not know is skipped and stays unclaimed. A user turn also shows
 and claims the events of an automatic turn that ended before it finished.
 
-The app starts an automatic orchestrator turn in a session that has unclaimed events
-once the whole session is quiescent. It looks whenever the app reports the session
-updated, which includes when a turn of the session ends, when the user cancels a
-proposal or a graph or withdraws a node, and when the session's last settlement
-reconcile in flight ends having recorded events or after a look found it reconciling. A
-look whose read fails looks again 10 seconds later. Quiescent means all of these hold:
+The app starts an automatic orchestrator turn in a session that has an unclaimed event
+younger than an hour once the whole session is quiescent; older events wait for the
+user's next brief. When the app starts it looks once at every session of every loaded
+page, so events no turn claimed before a quit start a turn if they are that young. It
+looks whenever the app reports the session updated, which includes when a turn of the
+session ends, when the user cancels a proposal or a graph or withdraws a node, and when
+the session's last settlement reconcile in flight ends having recorded events or after a
+look found it reconciling. A look whose read fails looks again 10 seconds later.
+Quiescent means all of these hold:
 
 - the session is in review or watching;
 - its worker neither runs nor holds work, no message is queued, and no chat turn's
@@ -653,8 +656,9 @@ A failed node or graph counts as quiescent, and so does a pending node with a re
 brief reports and only a directive or the user lifts, whatever else it waits for: a
 spent budget, the worktree limit, an unmet dependency, or a withdrawal. One store
 transaction then queues the turn under a new batch, counts it, allots its 3 calls from
-the pool, and claims up to 16 of the oldest unclaimed events for it through
-`claimed_batch_id`, as many as a brief lists, recorded in
+the pool, and claims the 16 newest unclaimed events for it, as many as a brief lists,
+through `claimed_batch_id`, oldest first, so the event that started it is among them;
+older ones stay for the next turn or the user's brief. The turn is recorded in
 `session_orchestration_automatic_turn`. The turn's brief lists exactly those events and
 offers only `start_graph`, `expand_graph`, `resume_graph`, and `extend_budget`, and the
 brief's rules say the host started it and that it can only direct graphs. Its prompt is
