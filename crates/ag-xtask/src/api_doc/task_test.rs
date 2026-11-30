@@ -137,7 +137,7 @@ fn write_fills_stale_blocks_and_leaves_blocks_that_render_alike() {
     // Assert
     assert_eq!(
         written.as_deref(),
-        Ok("API reference tables generated (2 blocks on 2 pages).")
+        Ok("API reference tables generated (2 blocks and 0 bound numbers on 2 pages).")
     );
     assert_eq!(
         host.page("empty.md"),
@@ -149,7 +149,7 @@ fn write_fills_stale_blocks_and_leaves_blocks_that_render_alike() {
     );
     assert_eq!(
         checked.as_deref(),
-        Ok("API reference tables are current (2 blocks on 2 pages).")
+        Ok("API reference tables are current (2 blocks and 0 bound numbers on 2 pages).")
     );
 }
 
@@ -472,7 +472,7 @@ fn methods_blocks_read_the_module_tree_of_the_crate_once() {
     // Assert
     assert_eq!(
         written.as_deref(),
-        Ok("API reference tables generated (2 blocks on 1 pages).")
+        Ok("API reference tables generated (2 blocks and 0 bound numbers on 1 pages).")
     );
     let page = host.page("methods.md");
     assert_eq!(page.matches("| `open` ").count(), 2, "{page}");
@@ -559,4 +559,158 @@ fn rust_sources_that_cannot_be_read_fail_their_block() {
         "{errors:?}"
     );
     assert_eq!(errors[3], "Failed to list crates/a/src: listing denied");
+}
+
+/// Returns a host with `limits.rs` and one page whose front matter lists
+/// `constants` and whose body is `body`.
+fn number_host(constants: &str, body: &str) -> MemoryHost {
+    let front = OPTED_IN.replace(
+        "api_reference = true",
+        &format!("api_reference = true\napi_constants = {constants}"),
+    );
+    let host = MemoryHost::with_pages(&[("numbers.md", format!("{front}\n{body}\n"))]);
+    host.files.borrow_mut().insert(
+        Path::new(ROOT).join("crates/a/src/limits.rs"),
+        "pub struct Limits;\nimpl Limits {\n    const MAX: usize = 2 * 1024;\n    const BAD: \
+         usize = f();\n}"
+            .to_string(),
+    );
+
+    host
+}
+
+/// Constant files of [`number_host`] pages that resolve.
+const LISTED: &str = r#"["crates/a/src/limits.rs"]"#;
+
+#[test]
+fn bound_numbers_follow_their_constants_and_report_when_stale() {
+    // Arrange
+    let current = number_host(
+        LISTED,
+        "At most 2<!--=Limits::MAX:KiB--> KiB or 2,048<!--=Limits::MAX-->.",
+    );
+    let stale = number_host(
+        LISTED,
+        "At most 4<!--=Limits::MAX:KiB--> KiB or 1,024<!--=Limits::MAX-->.",
+    );
+
+    // Act
+    let checked = stale.run(true);
+    let written = stale.run(false);
+    let unchanged = current.run(true);
+
+    // Assert
+    let message = |written: &str, value: &str, unit: &str| {
+        format!(
+            "docs/site/content/numbers.md:8: {written} should be {value}, the value of \
+             `Limits::MAX`{unit}; run `cargo run -q --locked -p ag-xtask -- api-docs`"
+        )
+    };
+    assert_eq!(
+        checked,
+        Err([
+            message("4", "2", " (2048 bytes, written in KiB)"),
+            message("1,024", "2,048", "")
+        ]
+        .join("\n"))
+    );
+    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(stale.page("numbers.md"), current.page("numbers.md"));
+    assert_eq!(
+        unchanged.as_deref(),
+        Ok("API reference tables are current (0 blocks and 2 bound numbers on 1 pages).")
+    );
+}
+
+#[test]
+fn a_number_inside_a_generated_block_is_left_to_the_block() {
+    // Arrange
+    let body = format!(
+        "<!-- api-docs:begin variants crates/a/schema/kind.json#Kind {NOTE} \
+         -->\n8<!--=Limits::MAX-->\n<!-- api-docs:end -->"
+    );
+    let host = number_host(LISTED, &body);
+
+    // Act
+    let written = host.run(false);
+
+    // Assert
+    assert!(written.is_ok(), "{written:?}");
+    assert!(
+        host.page("numbers.md")
+            .contains(&format!("{NOTE} -->{TABLE}<!--")),
+        "{}",
+        host.page("numbers.md")
+    );
+}
+
+#[test]
+fn numbers_report_bad_constant_lists_markers_and_constants() {
+    // Arrange
+    let hosts = [
+        number_host(
+            r#"["../limits.rs", "crates/a/src/missing.rs"]"#,
+            "One 2<!--=Limits::MAX:KiB--> KiB.",
+        ),
+        number_host(LISTED, "Broken 1,00<!--=Limits::MAX-->."),
+        number_host(
+            LISTED,
+            "Gone 8<!--=Limits::GONE--> and 9<!--=Limits::BAD-->.",
+        ),
+    ];
+
+    // Act
+    let errors = hosts.map(|host| host.run(true).expect_err("the page fails"));
+
+    // Assert
+    assert_eq!(
+        errors[0].lines().take(2).collect::<Vec<_>>()[0],
+        "docs/site/content/numbers.md: `api_constants` names ../limits.rs, which is not a Rust \
+         file relative to the repository root"
+    );
+    assert!(
+        errors[0]
+            .contains("docs/site/content/numbers.md: Failed to read repo/crates/a/src/missing.rs:"),
+        "{}",
+        errors[0]
+    );
+    assert!(
+        errors[1].starts_with(
+            "docs/site/content/numbers.md:8: `1,00<!--=Limits::MAX-->` needs a number"
+        ),
+        "{}",
+        errors[1]
+    );
+    assert_eq!(
+        errors[2],
+        "docs/site/content/numbers.md:8: `Limits::GONE` is not a constant of \
+         crates/a/src/limits.rs, the page's `api_constants` files; rename the marker to the \
+         constant's current name, list the file that defines it, or write `<!--=-->` to leave the \
+         number unbound\ndocs/site/content/numbers.md:8: `Limits::BAD` in crates/a/src/limits.rs: \
+         `f()` is not an integer literal, another constant, `+`, `-`, `*`, `<<`, or parentheses"
+    );
+}
+
+#[test]
+fn a_bound_number_on_a_page_that_does_not_opt_in_fails_the_run() {
+    // Arrange
+    let host = MemoryHost::with_pages(&[(
+        "plain.md",
+        "+++\ntitle = \"A\"\n[extra]\napi_constants = [\"crates/a/src/limits.rs\"]\n+++\n\nAt \
+         most 9<!--=MAX--> nodes, 3<!-- =MAX--> more.\n"
+            .to_string(),
+    )]);
+
+    // Act
+    let error = host.run(true);
+
+    // Assert
+    let message = "bound number marker `<!--=` on a page whose front matter does not start with \
+                   `+++` and set `api_reference = true` under `[extra]`";
+    assert_eq!(
+        error,
+        Err(format!(
+            "docs/site/content/plain.md:7: {message}\ndocs/site/content/plain.md:7: {message}"
+        ))
+    );
 }

@@ -163,6 +163,43 @@ Known limits:
 - Zola template syntax in a description, such as a shortcode call in double braces,
   breaks the site build, which no pull request check runs today.
 
+On the same pages, a number can follow a Rust constant: write the comment `<!--=Name-->`
+right after its digits, with no space, as in `8<!--=GraphDirective::MAX_NODES--> nodes`.
+
+- `Name` is `CONSTANT` at the top level of one of the files that `api_constants` under
+  `[extra]` lists, `Type::CONSTANT` in an inherent `impl` block in the listed file that
+  defines `Type`, or `Type::default().field` in the struct literal that `impl Default`
+  returns there.
+- A definition may use integer literals, `+`, `-`, `*`, `<<`, parentheses, and other
+  constants named as the compiler resolves them: a bare name only as a top-level
+  constant of the same file, `Self::NAME`, or `Type::NAME` of a type one listed file
+  defines. A constant imported with `use`, a `crate::` path, a generic parameter, a
+  local item, and anything else fails instead of reading a constant of the same name.
+- `:KiB`, `:MiB`, or `:GiB` after the name divides the value, which must be a whole
+  number of that unit, and the unit must follow the comment:
+  `2<!--=Brief::NOTES_MAX_BYTES:KiB--> KiB`. These three are the only units.
+- A number written with thousands separators, such as `65,536`, keeps them when it is
+  rewritten. `mdformat` never wraps the digits apart from the comment, and a line break
+  between the comment and the unit is allowed in a paragraph, a list, and a block quote.
+- `api-docs` rewrites a number that no longer equals its constant, and the hook fails on
+  it; on a constant that is renamed or removed, naming the files searched; on one it
+  cannot read; on a marker without a whole number right before it, such as `1.8`; and on
+  a marker it does not read: one inside raw HTML, at the start of a line, written
+  `<!-- =Name-->` or `<!--Name-->`, or on a page that does not opt in. `<!--=-->` marks
+  a number as deliberately not bound. The summary line counts the bound numbers.
+
+What a bound number does not guarantee:
+
+- The words beside the number are not checked: only the unit a marker names is, and
+  never against what the constant means. "At most", ranges, and plurals are the
+  sentence's.
+- Only top-level constants of the listed files are read: not a constant in an inline
+  module, a `static`, or a trait constant, which fail as unreadable.
+- `cfg` is not evaluated: a constant only tests compile is refused, and two constants of
+  one name under other conditions fail as defined more than once.
+- A number in a code span, a code fence, or raw HTML is not bound; a `Duration`, a
+  decimal unit, or milliseconds shown as seconds cannot be bound.
+
 ## Add a Feature Entry
 
 The `/features/` page lists every `.md` file in `content/features/`: the `features.html`

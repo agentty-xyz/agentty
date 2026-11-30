@@ -196,7 +196,7 @@ fn begin_block(marker: &str, line: usize, body_start: usize) -> Result<Block, St
 }
 
 /// Returns the line of the byte `offset` of `page`, counted from one.
-fn line_of(page: &str, offset: usize) -> usize {
+pub(super) fn line_of(page: &str, offset: usize) -> usize {
     page[..offset].matches('\n').count() + 1
 }
 

@@ -495,7 +495,7 @@ fn parameter(parameter: &PatType, generics: &Generics, items: &[Located<'_>]) ->
 }
 
 /// Returns the name of the type a path type ends in.
-fn type_name(kind: &Type) -> Option<String> {
+pub(super) fn type_name(kind: &Type) -> Option<String> {
     match kind {
         Type::Path(path) => path
             .path

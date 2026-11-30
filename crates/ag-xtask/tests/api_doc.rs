@@ -134,12 +134,48 @@ fn check_fails_on_a_hand_edit_naming_the_page_block_and_command() {
     let stdout = String::from_utf8_lossy(&checked.stdout);
     assert!(
         stdout.contains(
-            "docs/site/content/reference.md:38: block `variants \
+            "docs/site/content/reference.md:48: block `variants \
              crates/demo/schema/reference.json#Kind` is stale or was edited by hand; run `cargo \
              run -q --locked -p ag-xtask -- api-docs`."
         ),
         "{stdout}"
     );
+}
+
+#[test]
+fn check_fails_on_a_stale_number_and_write_restores_it() {
+    // Arrange
+    let directory = fixture().expect("fixture");
+    let committed = fs::read_to_string(fixture_root().join(PAGE)).expect("committed page");
+    let edited = committed.replacen(
+        "8<!--=Limits::MAX_PROBES-->",
+        "6<!--=Limits::MAX_PROBES-->",
+        1,
+    );
+    fs::write(directory.path().join(PAGE), &edited).expect("edited page");
+
+    // Act
+    let checked = api_docs(directory.path(), &["--check"]).expect("check runs");
+    let written = api_docs(directory.path(), &[]).expect("write runs");
+
+    // Assert
+    assert_ne!(edited, committed);
+    assert!(!checked.status.success());
+    let stdout = String::from_utf8_lossy(&checked.stdout);
+    assert!(
+        stdout.contains(
+            "docs/site/content/reference.md:9: 6 should be 8, the value of `Limits::MAX_PROBES`; \
+             run `cargo run -q --locked -p ag-xtask -- api-docs`"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        written.status.success(),
+        "{}",
+        String::from_utf8_lossy(&written.stdout)
+    );
+    let page = fs::read_to_string(directory.path().join(PAGE)).expect("page");
+    assert_eq!(page, committed);
 }
 
 #[test]
