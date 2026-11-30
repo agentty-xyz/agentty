@@ -9,11 +9,11 @@ A task worktree is a worktree and branch of a
 worktree, where a standalone
 [execution graph](@/docs/core-components/durable-components/execution-graph.md) node and
 its children work. Its record names the node that reserved it, where it starts, how far
-creation or removal got, and what it takes on disk, so a restart knows what to recreate,
-keep, or finish removing. [Env](@/docs/core-components/durable-components/env.md) covers
-its identity and names.
+creation or removal got, and what it takes on disk, so after a restart the host knows
+what to discard, keep, or finish removing.
+[Env](@/docs/core-components/durable-components/env.md) covers its identity and names.
 
-## Connections
+## Lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -22,7 +22,8 @@ stateDiagram-v2
   creating --> removing: interrupted
   ready --> removing: retired
   removing --> ready: put back
-  removing --> [*]: folder and branch gone
+  removing --> creating: put back, no checkout
+  removing --> [*]: record deleted
 ```
 
 ## Record
@@ -35,35 +36,40 @@ stateDiagram-v2
 | State       | `creating`, `ready`, or `removing`                                        |
 | Size        | Last measured bytes, a lower bound when the walk stopped early            |
 
-A `creating` worktree may be partly made and is created again; a `removing` one is never
-used until its removal ends or is put back.
+A `creating` worktree may be partly made and is created again when its owner is retried;
+a `removing` one is never used until its removal ends or is put back.
 
 ## Reservation
 
 - A top-level `ExclusiveWrite` node asks for one with `"environment": "standalone"`; its
   children share it. Each worktree has one top-level node, a writer with
   `SessionWorkflow` post-processing, since only its commit puts its work on the branch.
-- The owner's claim checks the limit and reserves the record as `creating` in its own
-  transaction. A session keeps at most `TASK_WORKTREE_LIMIT` (10), counting ones being
-  created or removed. Children wait until it is `ready`, and a record another node owns,
-  or whose names it shares, leaves the node waiting with `WorktreeConflict`.
+- The owner's claim checks the limit and reserves the record as `creating` in the
+  claim's transaction. A session keeps at most `TASK_WORKTREE_LIMIT` (10), counting ones
+  being created or removed. Children wait until it is `ready`, and a record another node
+  owns, or whose names it shares, leaves the node waiting with `WorktreeConflict`.
 - `prepare` creates it under the worktree cleanup lane and a session status lease. It
   refuses a branch of its name that does not point at the recorded base commit, and
   tells the session chat once the worktree is ready.
 
 ## Base
 
-`ExecutionGraph::task_worktree_base` takes the base from the owner's direct
-dependencies: a node in another task worktree brings that branch, so worktrees stack; a
-writer in the session worktree brings the session branch; readers bring nothing. A
-branch another one already starts from adds nothing, and with none left the worktree
-starts from the session's base branch; two left is `GraphContractError::MultipleBases`.
-A child may depend only on work its branch contains, and a writer that such a dependency
-names outside the worktree must commit its work
-(`GraphContractError::UncommittedDependency`).
+`ExecutionGraph::task_worktree_base` picks the base from the owner's direct
+dependencies:
 
-The branch holds one evolving commit against the base commit, which a continued owner or
-a child amends, with commit hooks in the node's own runtime sandbox. It is never pushed.
+| Dependency                       | Base                                           |
+| -------------------------------- | ---------------------------------------------- |
+| A node in another task worktree  | That worktree's branch, so the worktrees stack |
+| A writer in the session worktree | The session branch                             |
+| None of these                    | The session's base branch                      |
+
+Two bases left is `GraphContractError::MultipleBases`, and a writer outside the worktree
+that a dependency names must commit its work
+(`GraphContractError::UncommittedDependency`). Nodes amend the branch's one commit with
+commit hooks in their own runtime sandbox; the branch is never pushed. The commit
+message still goes through `clean_forge_commit_message` before Agentty's trailer, so the
+branch can later be published as the node's pull request; one that cleans to nothing
+reads `Update node` and the start of the worktree's id.
 
 ## Removal
 
@@ -78,11 +84,13 @@ claim either precedes the removal or finds the worktree being removed.
 | `Unfinished`    | A removal was cut off; work found puts it back                       | No                | No            |
 | `Interrupted`   | Its creation failed or was cut off                                   | Yes               | No            |
 | `Ownerless`     | Its record predates graph owners                                     | No                | No            |
-| `OwnerCanceled` | The user confirmed canceling its owner or graph                      | Yes               | No            |
+| `OwnerCanceled` | The user confirmed canceling its owner or graph, in this run         | Yes               | No            |
 | `OwnerStopped`  | Its owner ended any other way                                        | No                | No            |
 | `SessionEnded`  | The session merged, was archived, or was canceled without confirming | No                | No            |
 | `Discarded`     | The user pressed `d`                                                 | When typed        | When typed    |
 
+- The cancel confirmation is kept in memory only, so after a restart a canceled owner's
+  worktree keeps its changes.
 - A stopped owner's worktree also stays while an unstarted node still works in it or
   starts from its branch.
 - Removal deletes a real folder without following links in it, and deletes the branch
@@ -99,9 +107,8 @@ claim either precedes the removal or finds the worktree being removed.
 
 After nodes settle, a background walk measures each ready worktree with its nodes'
 attempt directories, stopping at 250,000 entries per directory, and harness directories
-of superseded attempts go. Freeing space always asks: `f` lists the ignored directories
-a tracked `.gitignore` names in parked worktrees, and only those go once the user types
-`reclaim`. See [the graph inspector](@/docs/usage/workflow.md#execution-graph-inspector)
-for `d` and `f`, and
+of superseded attempts go. Freeing space always asks the user; see
+[the graph inspector](@/docs/usage/workflow.md#execution-graph-inspector) for `d` and
+`f`, and
 [Graph Resources](@/docs/core-components/execution-components/graph-resources.md) for
 the limit and disk waits.

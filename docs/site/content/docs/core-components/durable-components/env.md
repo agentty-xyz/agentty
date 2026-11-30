@@ -35,16 +35,9 @@ kinds. A task worktree has its own branch, `wt/<session>-<worktree>`, and a dire
 the same name beside the session worktree. Both use the first eight characters of each
 ID, so a session cannot reserve two worktree IDs that share that prefix.
 `TaskWorktreeId::for_node` derives a graph node's worktree ID from a hash of its graph
-and node identities, so no model- or user-written text reaches a branch or directory
-name. Graph validation also refuses any other ID that is not 1 to 64 ASCII letters,
-digits, or `-`, as a graph started through the session API could name one.
-
-## Task Worktree Records
-
-Unlike the session Env, each task worktree has a saved record of its owner, base, state,
-and size; see
-[Task Worktree](@/docs/core-components/durable-components/task-worktree.md) for the
-record, its limit, and removal.
+and node identities. Graph validation also refuses any other ID that is not 1 to 64
+ASCII letters, digits, or `-`, as a graph started through the session API could name
+one.
 
 ## Resolution
 
@@ -61,9 +54,9 @@ apart from the main checkout.
 The session owns provisioning, branch operations, and cleanup. Task completion does not
 remove the workspace, and attempts in the session worktree remain serialized through the
 session worker; attempts in a task worktree run beside it and commit only on the
-worktree's branch, which is never pushed. An Env does not select an agent, create a
-separate conversation, or grant permissions. Execution graph nodes share an Env as
-readers or hold it exclusively as writers; see
+worktree's branch. An Env does not select an agent, create a separate conversation, or
+grant permissions. Execution graph nodes share an Env as readers or hold it exclusively
+as writers; see
 [Graph Resources](@/docs/core-components/execution-components/graph-resources.md#workspace-access).
 
 Deleting or canceling a session settles its task worktrees as
