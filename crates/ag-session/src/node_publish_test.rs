@@ -1,0 +1,453 @@
+//! Every step of publishing a node worktree, as table tests: the record
+//! against the local head, each push outcome, each remote head after a
+//! read, and the choice among a branch's pull requests.
+
+use ag_forge::{ReviewRequestHead, ReviewRequestState, ReviewRequestState as Found};
+
+use super::{
+    NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice, NodePushNext,
+    NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason, NodeRemoteRefusal,
+};
+use crate::{
+    NodePullRequest, NodePullRequestState, NodePullRequestState as Record, TaskWorktreeId,
+};
+
+const LOCAL: &str = "1111111111111111111111111111111111111111";
+const INTENT: &str = "2222222222222222222222222222222222222222";
+const PUSHED: &str = "3333333333333333333333333333333333333333";
+const OTHER: &str = "4444444444444444444444444444444444444444";
+const PREV: &str = "5555555555555555555555555555555555555555";
+
+/// A record of `generation` in `state` with its intent and pushed commit.
+fn record(
+    generation: u32,
+    state: NodePullRequestState,
+    intended: Option<&str>,
+    pushed: Option<&str>,
+) -> NodePullRequest {
+    NodePullRequest {
+        worktree: TaskWorktreeId {
+            session_id: "s".into(),
+            worktree_id: "w".into(),
+        },
+        generation,
+        graph_id: "g".into(),
+        node_id: "n".into(),
+        state,
+        problem: None,
+        remote_name: "upstream".into(),
+        head_branch: "wt/s-w".into(),
+        base_branch: "main".into(),
+        base_worktree: None,
+        intended_commit: intended.map(str::to_string),
+        pushed_commit: pushed.map(str::to_string),
+        display_id: None,
+        forge_kind: None,
+        web_url: None,
+        title: None,
+        status_summary: None,
+        is_draft: true,
+        stack_number: None,
+        last_refreshed_at: None,
+        created_at: 1,
+        updated_at: 1,
+    }
+}
+
+fn begin(generation: u32, previous_intent: Option<&str>) -> NodePublishStep {
+    NodePublishStep::Begin {
+        generation,
+        previous_intent: previous_intent.map(str::to_string),
+    }
+}
+
+fn resolve(intended: &str) -> NodePublishStep {
+    NodePublishStep::ResolveIntent {
+        intended: intended.to_string(),
+    }
+}
+
+#[test]
+fn each_row_of_the_publisher_order_gives_its_step() {
+    // Arrange: the record against the local head LOCAL.
+    let cases = [
+        (None, begin(1, None)),
+        (
+            Some(record(1, Record::Merged, Some(LOCAL), Some(LOCAL))),
+            NodePublishStep::Nothing,
+        ),
+        (
+            Some(record(1, Record::Merged, Some(LOCAL), Some(PUSHED))),
+            NodePublishStep::Nothing,
+        ),
+        (
+            Some(record(1, Record::Closed, Some(PUSHED), Some(PUSHED))),
+            begin(2, None),
+        ),
+        (
+            Some(record(2, Record::Merged, Some(INTENT), Some(PUSHED))),
+            begin(3, None),
+        ),
+        (
+            Some(record(1, Record::Publishing, Some(INTENT), None)),
+            resolve(INTENT),
+        ),
+        (
+            Some(record(2, Record::Publishing, Some(INTENT), Some(PUSHED))),
+            resolve(INTENT),
+        ),
+        (
+            Some(record(1, Record::Pushed, Some(INTENT), Some(PUSHED))),
+            resolve(INTENT),
+        ),
+        (
+            Some(record(1, Record::Open, Some(INTENT), Some(PUSHED))),
+            resolve(INTENT),
+        ),
+        (
+            Some(record(1, Record::Pushed, Some(LOCAL), Some(LOCAL))),
+            NodePublishStep::FindPullRequest,
+        ),
+        (
+            Some(record(1, Record::Open, Some(LOCAL), Some(LOCAL))),
+            NodePublishStep::Nothing,
+        ),
+        (
+            Some(record(1, Record::Pushed, Some(PUSHED), Some(PUSHED))),
+            begin(1, Some(PUSHED)),
+        ),
+        (
+            Some(record(3, Record::Open, Some(PUSHED), Some(PUSHED))),
+            NodePublishStep::RefreshPullRequest,
+        ),
+        (
+            Some(record(1, Record::Pushed, None, Some(PUSHED))),
+            NodePublishStep::Nothing,
+        ),
+    ];
+
+    for (record, expected) in cases {
+        // Act
+        let step = NodePublishStep::next(record.as_ref(), LOCAL);
+
+        // Assert
+        assert_eq!(step, expected, "{record:?}");
+    }
+}
+
+#[test]
+fn an_unresolved_intent_is_never_replaced() {
+    // Arrange: whatever the local head, an intent that differs from the
+    // pushed commit is resolved against the remote first.
+    for local_head in [LOCAL, INTENT, PUSHED] {
+        let record = record(1, Record::Open, Some(INTENT), Some(PUSHED));
+
+        // Act
+        let step = NodePublishStep::next(Some(&record), local_head);
+
+        // Assert
+        assert_eq!(step, resolve(INTENT), "{local_head}");
+    }
+}
+
+#[test]
+fn an_open_record_is_refreshed_before_a_new_commit_is_pushed_to_it() {
+    // Arrange: the record is open on PUSHED and the node moved to LOCAL.
+    let open = record(1, Record::Open, Some(PUSHED), Some(PUSHED));
+    let cases = [
+        (Found::Open, begin(1, Some(PUSHED))),
+        (Found::Merged, NodePublishStep::Nothing),
+        (Found::Closed, NodePublishStep::Nothing),
+    ];
+
+    for (state, expected) in cases {
+        // Act
+        let step = NodePublishStep::after_refresh(&open, LOCAL, state);
+
+        // Assert
+        assert_eq!(step, expected, "{state:?}");
+    }
+    let finished = record(1, Record::Closed, Some(PUSHED), Some(PUSHED));
+    assert_eq!(
+        NodePublishStep::next(Some(&finished), LOCAL),
+        begin(2, None),
+        "once recorded finished, the next generation begins"
+    );
+    assert_eq!(
+        NodePublishStep::after_refresh(&open, PUSHED, Found::Open),
+        NodePublishStep::Nothing
+    );
+}
+
+#[test]
+fn each_push_outcome_gives_its_next_step() {
+    // Arrange
+    let cases = [
+        (NodePushOutcome::Pushed, NodePushNext::RecordPushed),
+        (NodePushOutcome::AlreadyThere, NodePushNext::RecordPushed),
+        (
+            NodePushOutcome::LeaseRefused,
+            NodePushNext::ReadRemote(NodeRemoteReadReason::LeaseRefused { retried: false }),
+        ),
+        (
+            NodePushOutcome::Failed {
+                needs_sign_in: true,
+            },
+            NodePushNext::ReadRemote(NodeRemoteReadReason::PushFailed {
+                needs_sign_in: true,
+            }),
+        ),
+        (
+            NodePushOutcome::RemoteRefused(NodeRemoteRefusal::NotConfigured),
+            NodePushNext::Stop(NodePublishProblem::RemoteNotConfigured),
+        ),
+        (
+            NodePushOutcome::RemoteRefused(NodeRemoteRefusal::PushUrlDiffers),
+            NodePushNext::Stop(NodePublishProblem::PushUrlDiffers),
+        ),
+        (
+            NodePushOutcome::RemoteRefused(NodeRemoteRefusal::SeveralUrls),
+            NodePushNext::Stop(NodePublishProblem::SeveralUrls),
+        ),
+        (
+            NodePushOutcome::RemoteRefused(NodeRemoteRefusal::Mirror),
+            NodePushNext::Stop(NodePublishProblem::Mirror),
+        ),
+    ];
+
+    for (outcome, expected) in cases {
+        // Act, Assert
+        assert_eq!(NodePushNext::after_push(outcome), expected, "{outcome:?}");
+    }
+}
+
+/// A read of the remote holding `remote_head` while publishing `INTENT`
+/// under a lease on `PUSHED`, for `reason`.
+fn read(
+    remote_head: Option<&'static str>,
+    reason: NodeRemoteReadReason,
+) -> NodeRemoteRead<'static> {
+    NodeRemoteRead {
+        expected: Some(PUSHED),
+        intent_present: true,
+        intended: INTENT,
+        predecessor: None,
+        reason,
+        remote_head,
+    }
+}
+
+fn push(expected: Option<&str>) -> NodePushNext {
+    NodePushNext::Push {
+        expected: expected.map(str::to_string),
+    }
+}
+
+const BEFORE: NodeRemoteReadReason = NodeRemoteReadReason::BeforePush;
+const REFUSED: NodeRemoteReadReason = NodeRemoteReadReason::LeaseRefused { retried: false };
+const RETRIED: NodeRemoteReadReason = NodeRemoteReadReason::LeaseRefused { retried: true };
+
+const fn failed(needs_sign_in: bool) -> NodeRemoteReadReason {
+    NodeRemoteReadReason::PushFailed { needs_sign_in }
+}
+
+#[test]
+fn a_remote_read_resolves_an_intent_before_or_after_a_push() {
+    // Arrange
+    let foreign = NodePushNext::Stop(NodePublishProblem::ForeignRemoteBranch);
+    let cases = [
+        (read(Some(INTENT), BEFORE), NodePushNext::RecordPushed),
+        (read(Some(PUSHED), BEFORE), push(Some(PUSHED))),
+        (read(None, BEFORE), push(Some(PUSHED))),
+        (
+            NodeRemoteRead {
+                expected: None,
+                ..read(None, BEFORE)
+            },
+            push(None),
+        ),
+        (
+            NodeRemoteRead {
+                intent_present: false,
+                ..read(Some(PUSHED), BEFORE)
+            },
+            NodePushNext::ReplaceIntent,
+        ),
+        (
+            NodeRemoteRead {
+                intent_present: false,
+                ..read(Some(INTENT), BEFORE)
+            },
+            NodePushNext::RecordPushed,
+        ),
+        (read(Some(INTENT), REFUSED), NodePushNext::RecordPushed),
+        (read(None, REFUSED), push(None)),
+        (read(Some(PUSHED), REFUSED), push(Some(PUSHED))),
+        (read(Some(OTHER), REFUSED), foreign.clone()),
+        (read(None, RETRIED), foreign),
+        (read(Some(INTENT), RETRIED), NodePushNext::RecordPushed),
+        (read(Some(INTENT), failed(true)), NodePushNext::RecordPushed),
+        (
+            read(Some(PUSHED), failed(true)),
+            NodePushNext::Stop(NodePublishProblem::SignInNeeded),
+        ),
+        (
+            read(None, failed(false)),
+            NodePushNext::Stop(NodePublishProblem::PushFailed),
+        ),
+    ];
+
+    for (read, expected) in cases {
+        // Act, Assert
+        assert_eq!(NodePushNext::after_remote_read(read), expected, "{read:?}");
+    }
+}
+
+#[test]
+fn a_next_generation_takes_its_predecessors_unresolved_intent_only_until_it_pushed() {
+    // Arrange: generation 1 finished while its re-push of PREV was
+    // unresolved over its pushed PUSHED; generation 2 publishes LOCAL.
+    let predecessor = Some(NodePredecessor {
+        intended: PREV,
+        pushed: Some(PUSHED),
+    });
+    let refused = |expected, remote_head| NodeRemoteRead {
+        expected,
+        intent_present: true,
+        intended: LOCAL,
+        predecessor,
+        reason: REFUSED,
+        remote_head,
+    };
+    let foreign = NodePushNext::Stop(NodePublishProblem::ForeignRemoteBranch);
+    let cases = [
+        (refused(Some(PUSHED), Some(PREV)), push(Some(PREV))),
+        (refused(Some(PUSHED), Some(PUSHED)), push(Some(PUSHED))),
+        (refused(Some(PUSHED), Some(OTHER)), foreign.clone()),
+        (refused(Some(PUSHED), None), push(None)),
+        (refused(Some(PUSHED), Some(&PREV[..12])), foreign.clone()),
+        // Generation 2 recorded its own push of OTHER; a reset to PREV is
+        // someone else's now.
+        (refused(Some(OTHER), Some(PREV)), foreign),
+    ];
+
+    for (read, expected) in cases {
+        // Act, Assert
+        assert_eq!(NodePushNext::after_remote_read(read), expected, "{read:?}");
+    }
+}
+
+/// A pull request `display_id` of the branch in `state` into `target`.
+fn found(display_id: &str, state: ReviewRequestState, target: &str) -> ReviewRequestHead {
+    ReviewRequestHead {
+        display_id: display_id.to_string(),
+        head_commit: LOCAL.to_string(),
+        is_draft: true,
+        state,
+        target_branch: target.to_string(),
+        title: "t".to_string(),
+        web_url: format!("https://forge.example/r/{}", &display_id[1..]),
+    }
+}
+
+#[test]
+fn the_pull_request_of_this_generation_is_adopted_recorded_or_created() {
+    // Arrange: newest first, into `main` unless named, with an earlier
+    // generation's #12.
+    let earlier = vec!["#12".to_string()];
+    let cases = [
+        (
+            vec![found("#12", Found::Merged, "main")],
+            NodePullRequestChoice::Create,
+        ),
+        (
+            vec![found("#12", Found::Open, "main")],
+            NodePullRequestChoice::Adopt(found("#12", Found::Open, "main")),
+        ),
+        (
+            vec![
+                found("#14", Found::Closed, "main"),
+                found("#13", Found::Open, "main"),
+                found("#12", Found::Merged, "main"),
+            ],
+            NodePullRequestChoice::Adopt(found("#13", Found::Open, "main")),
+        ),
+        (
+            vec![
+                found("#14", Found::Closed, "main"),
+                found("#12", Found::Merged, "main"),
+            ],
+            NodePullRequestChoice::Finished(found("#14", Found::Closed, "main")),
+        ),
+        (
+            vec![
+                found("#16", Found::Open, "release"),
+                found("#15", Found::Open, "main"),
+            ],
+            NodePullRequestChoice::Adopt(found("#15", Found::Open, "main")),
+        ),
+        (
+            vec![found("#16", Found::Open, "release")],
+            NodePullRequestChoice::Create,
+        ),
+        (
+            vec![found("#17", Found::Merged, "release")],
+            NodePullRequestChoice::Create,
+        ),
+        (Vec::new(), NodePullRequestChoice::Create),
+    ];
+
+    for (pull_requests, expected) in cases {
+        // Act
+        let choice = NodePullRequestChoice::choose(&pull_requests, "main", &earlier);
+
+        // Assert
+        assert_eq!(choice, expected, "{pull_requests:?}");
+    }
+}
+
+#[test]
+fn every_problem_is_worded_briefly_by_the_host_and_names_no_forge() {
+    // Arrange
+    let problems = [
+        NodePublishProblem::RemoteNotConfigured,
+        NodePublishProblem::PushUrlDiffers,
+        NodePublishProblem::SeveralUrls,
+        NodePublishProblem::Mirror,
+        NodePublishProblem::BaseBranchMissing,
+        NodePublishProblem::BaseCommitNotOnRemote,
+        NodePublishProblem::ForeignRemoteBranch,
+        NodePublishProblem::RemoteReadFailed,
+        NodePublishProblem::SignInNeeded,
+        NodePublishProblem::PushFailed,
+        NodePublishProblem::ForgeCallFailed,
+        NodePublishProblem::UsesGitLfs,
+        NodePublishProblem::LostStoreRace,
+    ];
+
+    // Act
+    let mut wordings = problems.map(|problem| problem.wording("upstream")).to_vec();
+
+    // Assert
+    for wording in &wordings {
+        assert!(
+            !wording.is_empty() && wording.chars().count() <= 300,
+            "{wording}"
+        );
+        for forge_word in ["GitHub", "GitLab", "gh ", "glab", "#", "/pull/", "origin"] {
+            assert!(!wording.contains(forge_word), "{wording}");
+        }
+    }
+    assert!(
+        problems[..4]
+            .iter()
+            .all(|problem| problem.wording("upstream").contains("`upstream`"))
+    );
+    wordings.sort_unstable();
+    wordings.dedup();
+    assert_eq!(
+        wordings.len(),
+        problems.len(),
+        "each problem has its own wording"
+    );
+}

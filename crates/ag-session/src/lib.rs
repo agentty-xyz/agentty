@@ -15,6 +15,7 @@ mod forge_text;
 mod harness_model;
 mod message;
 mod model;
+mod node_publish;
 mod node_pull_request;
 mod orchestration;
 mod project;
@@ -86,10 +87,13 @@ pub use model::{
     SessionFocusedReview, SessionId, SessionListEntry, SessionListStats, SessionSettings,
     SessionStatus, SessionSummary, SpeedMode, activity_day_key_with_offset, session_branch,
 };
+pub use node_publish::{
+    NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice, NodePushNext,
+    NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason, NodeRemoteRefusal,
+};
 pub use node_pull_request::{
     NodePublishBase, NodePublishConsent, NodePublishFacts, NodePublishReadiness, NodePublishWait,
-    NodePublishWorktree, NodePullRequest, NodePullRequestState, NodePushRecovery,
-    SessionNodePublish,
+    NodePublishWorktree, NodePullRequest, NodePullRequestState, SessionNodePublish,
 };
 pub use orchestration::{
     DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,
