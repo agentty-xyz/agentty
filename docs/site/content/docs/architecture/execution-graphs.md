@@ -665,16 +665,19 @@ meanwhile waits behind it instead of being steered into it. The nodes of the gra
 starts or extends run with their own permissions, network included.
 
 The turn's directives carry its batch, and when it finishes it gives back the held
-events its record does not list. A turn that sent none no longer counts; its calls stay
-allotted, since the pool never takes calls back. A turn that fails, is stopped, or is
-skipped, and one a restart left queued, is released: a notice says so, its events never
-start another automatic turn, and the next user turn's brief shows them. A failed turn
-stays counted, so failing turns stop at the cap; a stopped, skipped, or restarted one
-gives its count back. A turn is never queued for a session in `Question`, and one that
-finds its session there, or cannot build its brief, is released before it runs. Three
-counted turns in a row, or a pool with fewer than 3 calls left, stop automatic turns. A
-message the user writes to the chat, queued or not, or their answers to its questions,
-start a new row; a reply to a node's waiting item does not.
+events its record does not list. A turn that applied none, because it sent none or the
+host refused them all, no longer counts; its calls stay allotted, since the pool never
+takes calls back. A turn that fails, is stopped, or is skipped, and one a restart left
+queued, is released: a notice says so, its events never start another automatic turn,
+and the next user turn's brief shows them. A failed turn stays counted, so failing turns
+stop at the cap; a stopped, skipped, or restarted one gives its count back. A turn is
+never queued for a session in `Question`, and one that finds its session there, or
+cannot build its brief, is released before it runs. A `[Automatic Turn]` notice names
+each turn's place in the row and the settlements that started it. Three counted turns in
+a row, or a pool with fewer than 3 calls left, stop automatic turns with one notice
+until a message the user writes to the chat, queued or not, or their answers to its
+questions, start a new row; a reply to a node's waiting item does not. Raising the pool
+in the graph view looks at the session again, so the turn the notice promises starts.
 
 Unattended provider calls stay bounded: at most 3 provider attempts per automatic turn,
 at most 3 counted automatic turns per message the user writes, and every claim takes 3

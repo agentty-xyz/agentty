@@ -703,6 +703,9 @@ async fn a_failed_launch_whose_record_cannot_be_amended_still_says_it_did_not_st
         .expect_orchestrator_directives()
         .returning(move |_, _| Ok(vec![pending.clone()]));
     orchestration
+        .expect_settle_automatic_turn()
+        .returning(|_, _| Ok(false));
+    orchestration
         .expect_load_session_orchestration()
         .returning(|_| {
             Ok(Some(crate::infra::db::SessionOrchestration {
@@ -1262,6 +1265,16 @@ async fn an_automatic_turn_waits_for_quiescence_holds_its_events_and_a_failed_on
     // Assert
     assert!(!while_proposed.contains("[Automatic Turn]"));
     assert_eq!(held, 2);
+    let shown = transcript(&app);
+    assert_eq!(
+        shown
+            .matches(
+                "[Automatic Turn] 1 of 3, started by 2 settled events: `inspect` of `research` \
+                 succeeded; `research` completed"
+            )
+            .count(),
+        1
+    );
     assert_eq!(released.len(), 2);
     // The released events never start another automatic turn.
     assert_eq!(
@@ -1543,4 +1556,121 @@ async fn a_cancel_or_withdrawal_that_leaves_a_session_quiet_has_it_looked_at_aga
 
     // Assert
     assert_eq!(looked, [true, true, true]);
+}
+
+#[tokio::test]
+async fn only_an_automatic_turn_that_applied_a_directive_counts_toward_the_cap() {
+    // Arrange
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    for batch in ["quiet", "refused", "applied"] {
+        sqlx::query(
+            "INSERT INTO session_orchestration_event (session_id, kind, graph_id, execution, \
+             is_announced, created_at) VALUES ('sess', 'node_failed', 'graph', ?, 1, 1)",
+        )
+        .bind(batch)
+        .execute(&pool)
+        .await
+        .expect("a settlement");
+    }
+
+    // Act: one turn sends nothing, one a directive the host refuses, one a
+    // directive the host applies.
+    let mut counts = Vec::new();
+    for (batch, actions) in [
+        ("quiet", Vec::new()),
+        ("refused", vec![expand("proposal:base:1", &["late"], 7)]),
+        ("applied", vec![start(&["impl"])]),
+    ] {
+        app.services
+            .db()
+            .session_orchestration()
+            .claim_automatic_turn("sess", batch)
+            .await
+            .expect("claim");
+        apply(&mut app, batch, actions).await;
+        counts.push(automatic_count(&app).await.0);
+    }
+
+    // Assert
+    assert_eq!(counts, [0, 0, 1]);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn automatic_turns_stop_at_their_cap_or_pool_say_so_once_and_a_message_restarts_them() {
+    // Arrange: three automatic turns that applied a directive ran.
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    sqlx::query("UPDATE session_orchestration SET automatic_turn_count = 3")
+        .execute(&pool)
+        .await
+        .expect("three counted turns");
+
+    // Act
+    start_automatic(&mut app).await;
+    // A fourth settlement after the cap starts nothing and says nothing.
+    sqlx::query(
+        "INSERT INTO session_orchestration_event (session_id, kind, graph_id, execution, \
+         is_announced, created_at) VALUES ('sess', 'node_failed', 'graph', 'late', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("a fourth settlement");
+    start_automatic(&mut app).await;
+    let capped = automatic_count(&app).await;
+    app.execute_message_plan(
+        &SessionId::from("sess"),
+        crate::domain::turn_prompt::TurnPrompt::from_text("Carry on".to_string()),
+        crate::app::message_admission::MessagePlan::Resume,
+    )
+    .await
+    .expect("the user's message");
+    let after_message = automatic_count(&app).await;
+
+    // Assert
+    let transcript = transcript(&app);
+    assert_eq!(
+        transcript
+            .matches(
+                "[Automatic Turn] The orchestrator has settled graph work it has not acted on, \
+                 and ran 3 automatic turns in a row. Send a message to continue."
+            )
+            .count(),
+        1
+    );
+    assert!(!transcript.contains("started by"));
+    assert_eq!(capped, (3, true));
+    assert_eq!(after_message, (0, false));
+}
+
+#[tokio::test]
+async fn an_automatic_turn_the_pool_cannot_pay_for_is_said_once() {
+    // Arrange
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    sqlx::query(
+        "UPDATE session_orchestration SET provider_call_pool_limit = provider_call_allotted_count \
+         + 2",
+    )
+    .execute(&pool)
+    .await
+    .expect("a nearly spent pool");
+
+    // Act
+    start_automatic(&mut app).await;
+    start_automatic(&mut app).await;
+
+    // Assert
+    let transcript = transcript(&app);
+    assert_eq!(
+        transcript
+            .matches(
+                "[Automatic Turn] The orchestrator has settled graph work it has not acted on, \
+                 but its pool has 2 calls left and an automatic turn needs 3."
+            )
+            .count(),
+        1
+    );
+    assert_eq!(unclaimed(&app).await.len(), 2);
 }

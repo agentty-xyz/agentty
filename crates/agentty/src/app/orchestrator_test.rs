@@ -1372,6 +1372,9 @@ async fn failed_orchestration_reads_and_writes_change_nothing() {
     let (mut failing_app, _failing_directory) = orchestrated_app(None).await;
     let mut failing = ag_store::MockSessionOrchestrationRepository::new();
     failing
+        .expect_settle_automatic_turn()
+        .returning(|_, _| Ok(false));
+    failing
         .expect_refuse_unsettled_orchestrator_directives()
         .returning(|_| Err(unavailable()));
     failing
@@ -1386,6 +1389,9 @@ async fn failed_orchestration_reads_and_writes_change_nothing() {
         OrchestratorDirectiveState::Pending,
     );
     let mut settling = ag_store::MockSessionOrchestrationRepository::new();
+    settling
+        .expect_settle_automatic_turn()
+        .returning(|_, _| Ok(false));
     settling
         .expect_orchestrator_directives()
         .returning(move |_, _| Ok(vec![unread.clone()]));
@@ -1643,6 +1649,9 @@ async fn an_unreadable_orchestration_state_fails_the_chat_refresh() {
     let (mut app, _directory) = orchestrated_app(None).await;
     let mut failing = ag_store::MockSessionOrchestrationRepository::new();
     failing
+        .expect_settle_automatic_turn()
+        .returning(|_, _| Ok(false));
+    failing
         .expect_load_session_orchestration()
         .returning(|_| Err(unavailable()));
     app.services
@@ -1691,6 +1700,10 @@ async fn a_cancel_is_refused_when_its_asked_cancels_cannot_be_read() {
         OrchestratorDirectiveState::Pending,
     );
     let mut repository = ag_store::MockSessionOrchestrationRepository::new();
+    // Settling the batch's automatic turn fails too, and is only logged.
+    repository
+        .expect_settle_automatic_turn()
+        .returning(|_, _| Err(unavailable()));
     repository
         .expect_orchestrator_directives()
         .returning(move |_, state| match state {
@@ -1732,6 +1745,9 @@ async fn a_moot_cancel_is_closed_once_even_when_its_record_cannot_be_written() {
         progress.lock().expect("progress").nodes[0].status = GraphNodeStatus::Succeeded;
         let (mut app, _directory) = orchestrated_app(Some(repository)).await;
         let mut orchestration = ag_store::MockSessionOrchestrationRepository::new();
+        orchestration
+            .expect_settle_automatic_turn()
+            .returning(|_, _| Ok(false));
         let record = awaiting.clone();
         orchestration
             .expect_orchestrator_directives()

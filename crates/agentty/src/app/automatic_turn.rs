@@ -24,6 +24,7 @@ use askama::Template;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::app::orchestration_event::settlement_label;
 use crate::app::service::{AppServices, SessionUpdateVersionMap};
 use crate::app::session::SessionTaskService;
 use crate::app::{App, AppEvent};
@@ -33,8 +34,8 @@ use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::transient_message::GeneratedTurnLabels;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{
-    AppRepositories, AutomaticTurnClaim, AutomaticTurnRelease, DbError, OrchestratorDirectiveState,
-    SessionOrchestration,
+    AppRepositories, AutomaticTurnClaim, AutomaticTurnRelease, DbError, OrchestrationEventRecord,
+    OrchestratorDirectiveState, SessionOrchestration,
 };
 use crate::presentation::execution_graph::outputs_awaiting_acceptance;
 
@@ -55,6 +56,9 @@ const LOOK_AGAIN_AFTER_FAILED_READ: std::time::Duration = std::time::Duration::f
 /// The operation kinds of a session's chat turns, the user's and automatic
 /// ones.
 const TURN_OPERATION_KINDS: &[&str] = &["reply", "start_prompt"];
+
+/// Settlements a start notice names before it counts the rest.
+const NOTICE_EVENTS: usize = 3;
 
 /// The labels an automatic turn shows while it waits and runs.
 pub(crate) fn automatic_turn_labels() -> GeneratedTurnLabels {
@@ -329,7 +333,8 @@ impl App {
         }
     }
 
-    /// Starts an automatic turn in `session_id` when it may.
+    /// Starts an automatic turn in `session_id` when it may, or says once
+    /// why automatic turns stopped.
     async fn start_automatic_turn(&mut self, session_id: &SessionId) {
         let Some(session) = self.sessions.session_for_id(session_id) else {
             return;
@@ -375,8 +380,35 @@ impl App {
         let batch_id = Uuid::new_v4().to_string();
         let claim = repository.claim_automatic_turn(session_id, &batch_id).await;
         match claim {
-            Ok(AutomaticTurnClaim::Claimed { ordinal, .. }) => {
-                self.run_automatic_turn(session_id, batch_id, ordinal).await;
+            Ok(AutomaticTurnClaim::Claimed { events, ordinal }) => {
+                self.run_automatic_turn(session_id, batch_id, &events, ordinal)
+                    .await;
+            }
+            Ok(AutomaticTurnClaim::CapReached { announce: true }) => {
+                self.append_output_for_session(
+                    session_id,
+                    &TranscriptNotice::AutomaticTurn.format(format!(
+                        "The orchestrator has settled graph work it has not acted on, and ran {} \
+                         automatic turns in a row. Send a message to continue.",
+                        SessionOrchestration::AUTOMATIC_TURN_CAP
+                    )),
+                )
+                .await;
+            }
+            Ok(AutomaticTurnClaim::PoolExhausted {
+                announce: true,
+                left,
+            }) => {
+                self.append_output_for_session(
+                    session_id,
+                    &TranscriptNotice::AutomaticTurn.format(format!(
+                        "The orchestrator has settled graph work it has not acted on, but its \
+                         pool has {left} calls left and an automatic turn needs {}. Press `b` in \
+                         the graph view to raise the pool, or send a message.",
+                        SessionOrchestration::AUTOMATIC_TURN_CALLS
+                    )),
+                )
+                .await;
             }
             Ok(_) => {}
             Err(error) => {
@@ -399,10 +431,36 @@ impl App {
         });
     }
 
-    /// Queues the claimed automatic turn `batch_id` of `session_id`, the
-    /// `ordinal`th in a row; one that cannot be queued is abandoned, giving
-    /// its count back and its events to the user's next turn.
-    async fn run_automatic_turn(&mut self, session_id: &SessionId, batch_id: String, ordinal: u64) {
+    /// Says which settlements start the claimed automatic turn `batch_id`
+    /// of `session_id`, the `ordinal`th in a row, then queues it; one that
+    /// cannot be queued is abandoned, giving its count back and its events
+    /// to the user's next turn.
+    async fn run_automatic_turn(
+        &mut self,
+        session_id: &SessionId,
+        batch_id: String,
+        events: &[OrchestrationEventRecord],
+        ordinal: u64,
+    ) {
+        let mut reasons = Vec::new();
+        for event in events.iter().take(NOTICE_EVENTS) {
+            let graph = self.services.graph_name(session_id, &event.graph_id).await;
+            reasons.push(settlement_label(event, &graph));
+        }
+        if events.len() > NOTICE_EVENTS {
+            reasons.push(format!("{} more", events.len() - NOTICE_EVENTS));
+        }
+        let noun = if events.len() == 1 { "event" } else { "events" };
+        self.append_output_for_session(
+            session_id,
+            &TranscriptNotice::AutomaticTurn.format(format!(
+                "{ordinal} of {}, started by {} settled {noun}: {}",
+                SessionOrchestration::AUTOMATIC_TURN_CAP,
+                events.len(),
+                reasons.join("; ")
+            )),
+        )
+        .await;
         let prompt = TurnPrompt::from_text(automatic_turn_prompt(ordinal));
         let queued = self
             .sessions

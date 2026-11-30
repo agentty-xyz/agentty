@@ -924,12 +924,16 @@ failure with its error; a node's question, or an output awaiting your approval, 
 its own notice instead, and a canceled or withdrawn node shows none. Work that ran
 before the session's chat began to orchestrate its graphs is never announced. Your next
 message's status tells the model what settled since then. Once nothing in the session
-runs or waits for you, an automatic turn acts on what settled on its own. An automatic
-turn never edits files, commits, pushes, or uses the web; it can only direct graphs:
-start or extend one, resume one, or raise a budget within the pool. The nodes of a graph
-it starts edit, commit, and push as any node does. Canceling, withdrawing, answering,
-and accepting outputs stay with you. Stop one with the same key as any turn; a message
-you send meanwhile waits behind it.
+runs or waits for you, an automatic turn acts on what settled on its own, shown as
+`[Automatic Turn] 1 of 3, started by 2 settled events: …`. An automatic turn never edits
+files, commits, pushes, or uses the web; it can only direct graphs: start or extend one,
+resume one, or raise a budget within the pool. The nodes of a graph it starts edit,
+commit, and push as any node does. Canceling, withdrawing, answering, and accepting
+outputs stay with you. Stop one with the same key as any turn; a message you send
+meanwhile waits behind it. After three automatic turns in a row that changed something,
+the chat says once that the orchestrator has settled work it has not acted on; send a
+message to continue. When the pool has fewer than 3 calls left, it says so once; press
+`b` in the graph view to raise the pool.
 
 ### Several Graphs in a Session
 
