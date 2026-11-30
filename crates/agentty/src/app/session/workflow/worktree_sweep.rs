@@ -6,7 +6,9 @@
 //! startup reconciles the worktree base against the archived session rows
 //! captured before the app handles any event. It also reconciles the task
 //! worktrees of every session that keeps one, which discards creations a
-//! crash cut short and finishes, or puts back, removals one cut off.
+//! crash cut short and finishes, or puts back, removals one cut off, and
+//! then checks whether the node worktrees of each session that did not end
+//! may be published.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -121,6 +123,9 @@ impl ArchivedWorktreeSweep {
                 Ok(Some(row)) if is_archived(&row)
             );
             SessionManager::reconcile_task_worktrees(services, session_id, ended).await;
+            if !ended {
+                services.check_node_publishing(session_id);
+            }
         }
     }
 

@@ -1542,6 +1542,7 @@ impl AppServices {
             Ok(()) if !receipts.is_empty() => {
                 self.reconcile_graph_worktrees(graph);
                 self.tidy_graph_space(graph);
+                self.check_graph_node_publishing(graph);
                 // Settlement stores results after the worker's own status
                 // updates; refresh session views that project them.
                 SessionTaskService::emit_session_updated(

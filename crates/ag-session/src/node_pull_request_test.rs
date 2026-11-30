@@ -357,6 +357,7 @@ fn every_wait_has_distinct_host_wording() {
         NodePublishWait::BaseClosed,
         NodePublishWait::UncleanCommitMessage,
         NodePublishWait::NeedsRestack,
+        NodePublishWait::ReadFailed,
     ];
 
     // Act

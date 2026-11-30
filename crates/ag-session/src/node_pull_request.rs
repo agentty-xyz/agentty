@@ -307,6 +307,8 @@ pub enum NodePublishWait {
     /// The worktree it stacks on was pushed again, or its pull request
     /// merged, since this one started: it needs a rebase.
     NeedsRestack,
+    /// A read the decision needs failed; the next check reads again.
+    ReadFailed,
 }
 
 impl NodePublishWait {
@@ -337,6 +339,9 @@ impl NodePublishWait {
                 "a commit message on its branch is not safe to publish as written"
             }
             Self::NeedsRestack => "needs to be rebased onto the work it builds on",
+            Self::ReadFailed => {
+                "Agentty could not read what publishing needs and tries again later"
+            }
         }
     }
 }

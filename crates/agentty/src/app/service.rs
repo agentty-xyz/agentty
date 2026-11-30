@@ -45,6 +45,8 @@ pub struct AppServices {
     pub(super) graph_drivers: crate::app::execution_graph::GraphDrivers,
     pub(super) graph_resources: Arc<ag_worker::GraphResources>,
     pub(super) graph_wake: tokio::sync::watch::Sender<u64>,
+    /// Publishing runs per session and what they found.
+    pub(super) node_publish_statuses: crate::app::node_pull_request::NodePublishStatuses,
     /// Settlement reconciles in flight per orchestrated session.
     pub(super) orchestration_reconciles:
         crate::app::orchestration_reconcile::OrchestrationReconciles,
@@ -148,6 +150,7 @@ impl AppServices {
             graph_wake: tokio::sync::watch::channel(0).0,
             graph_budget_writers: crate::app::graph_budget::GraphBudgetWriters::default(),
             graph_drivers: Arc::default(),
+            node_publish_statuses: crate::app::node_pull_request::NodePublishStatuses::default(),
             orchestration_reconciles:
                 crate::app::orchestration_reconcile::OrchestrationReconciles::default(),
             output_reply_decisions: Arc::default(),
