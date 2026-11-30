@@ -221,19 +221,6 @@ async fn seed_queued_writers_graph(env: &BuilderEnv, gate: &ReleaseGate) -> E2eR
             .launch_graph(&graph, &BTreeMap::from([("calls".into(), 1)]))
             .await?;
     }
-    // The session list sorts by `updated_at`, which seeding stamps with the
-    // wall clock in whole seconds, so two seeds that straddle a second list
-    // the holder first and `j` would open the queued session. Pin the order
-    // the scenario navigates: the queued session above the holder.
-    let (_, holder_updated_at) = database
-        .sessions()
-        .load_session_timestamps(HOLDER_SESSION)
-        .await?
-        .ok_or("Holder session missing")?;
-    database
-        .sessions()
-        .update_session_updated_at(SESSION, holder_updated_at + 1)
-        .await?;
     let hold_first = gate.shell_wait();
     let script = format!(
         r#"#!/bin/sh

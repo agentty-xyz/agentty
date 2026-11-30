@@ -871,12 +871,6 @@ async fn focused_review_survives_rejected_sync() -> E2eResult {
 async fn seed_sessions_with_persisted_focused_reviews(
     env: &BuilderEnv,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // The session list orders by `updated_at DESC, created_at DESC, id`, and
-    // both timestamps have one-second resolution. Seed `second-review-0001`
-    // first so `review-shortcut-0001` is row 0 under either outcome: when both
-    // seeds land in the same second the `id` tiebreak selects it, and when a
-    // second boundary falls between them its newer `updated_at` selects it.
-    // Seeding in the other order makes row 0 depend on that boundary.
     common::seed_session(
         env,
         SessionSeed::regular(
