@@ -16,6 +16,8 @@ pub(super) struct Block {
     pub(super) body: Range<usize>,
     /// Line of the begin marker, counted from one.
     pub(super) line: usize,
+    /// Rows the table leaves out.
+    pub(super) omit: Vec<String>,
     /// Renderer that writes the table.
     pub(super) renderer: String,
     /// Committed JSON file the table is rendered from, relative to the
@@ -153,7 +155,7 @@ pub(super) fn blocks(page: &str) -> Result<Vec<Block>, Vec<String>> {
     Ok(blocks)
 }
 
-/// Parses `begin <renderer> <file>[#<definition>] NOTE`.
+/// Parses `begin <renderer> <file>[#<definition>] [omit=<rows>] NOTE`.
 fn begin_block(marker: &str, line: usize, body_start: usize) -> Result<Block, String> {
     let words = marker
         .strip_prefix("begin ")
@@ -164,8 +166,12 @@ fn begin_block(marker: &str, line: usize, body_start: usize) -> Result<Block, St
     let (Some(renderer), Some(source)) = (words.next(), words.next()) else {
         return Err("a begin marker names a renderer and a source".to_string());
     };
-    if let Some(extra) = words.next() {
-        return Err(format!("unexpected `{extra}` after the source"));
+    let mut omit = Vec::new();
+    for option in words {
+        let rows = option
+            .strip_prefix("omit=")
+            .ok_or_else(|| format!("unknown option `{option}`"))?;
+        omit.extend(rows.split(',').map(ToString::to_string));
     }
     let (source, target) = match source.split_once('#') {
         Some((source, target)) => (source, Some(target.to_string())),
@@ -175,6 +181,7 @@ fn begin_block(marker: &str, line: usize, body_start: usize) -> Result<Block, St
     Ok(Block {
         body: body_start..body_start,
         line,
+        omit,
         renderer: renderer.to_string(),
         source: source.to_string(),
         target,

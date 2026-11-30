@@ -57,6 +57,28 @@ Text outside the blocks is never touched.
 
 <!-- api-docs:end -->
 
+## Shapes
+
+<!-- api-docs:begin variants crates/demo/schema/reference.json#Shape (generated: edit the source, not this table) -->
+
+| Value    | Fields   | Description |
+| -------- | -------- | ----------- |
+| `circle` | `radius` | A circle.   |
+| `dot`    |          | A dot.      |
+
+<!-- api-docs:end -->
+
+## Requests
+
+<!-- api-docs:begin requests crates/demo/schema/reference.json#Request omit=reset (generated: edit the source, not this table) -->
+
+| Method  | Required     | Optional | Description       |
+| ------- | ------------ | -------- | ----------------- |
+| `open`  | `session_id` | `note`   | Opens a session.  |
+| `close` | `id`         | `force`  | Closes a session. |
+
+<!-- api-docs:end -->
+
 ```markdown
 <!-- api-docs:begin variants crates/demo/schema/missing.json (generated: edit the source, not this table) -->
 ```

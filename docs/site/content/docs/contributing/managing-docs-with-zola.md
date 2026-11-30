@@ -98,14 +98,18 @@ such as `crates/ag-remote/schema/remote_protocol.json`. To add one:
 1. Write a begin marker and `<!-- api-docs:end -->` with nothing between them, each on a
    line of its own at the top level of the page, not in a list or a quote, and not
    touching a hand-written table. The begin marker names the renderer and the source,
-   relative to the repository root, with an optional definition of its `$defs`:
-   `<!-- api-docs:begin variants crates/ag-protocol/schema/session_turn.minimum_protocol_keys.json#GraphDirectiveKind (generated: edit the source, not this table) -->`.
+   relative to the repository root, with an optional definition of its `$defs` and an
+   optional `omit=` list of rows to leave out, which fails when it names a row the
+   source does not have:
+   `<!-- api-docs:begin requests crates/ag-remote/schema/remote_protocol.json#RemoteRequest omit=list_sessions (generated: edit the source, not this table) -->`.
 1. Run `cargo run -q --locked -p ag-xtask -- api-docs`, then the `mdformat` hook, and
    commit the result.
 
 `fields` lists the properties of an object with their type and whether they are
 required, including those of a definition it references. `variants` lists the values of
-an `enum`, or of a `oneOf` or `anyOf` of constants. A row's description is the first
+an `enum`, or of a `oneOf` or `anyOf` of constants or of objects tagged by their first
+constant property, with their other fields. `requests` lists such a tagged union as
+requests: the method, its required and optional fields. A row's description is the first
 paragraph of the schema's `description`, and a column that is empty in every row is left
 out. A shape a cell cannot show, such as `allOf`, `not`, a union with an inline object,
 or a reference that does not resolve, fails instead of rendering a guess.

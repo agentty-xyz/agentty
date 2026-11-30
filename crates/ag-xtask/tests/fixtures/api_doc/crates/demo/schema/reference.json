@@ -10,6 +10,25 @@
     "probe"
   ],
   "$defs": {
+    "Base": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "description": "Session the request names."
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note."
+        }
+      },
+      "required": [
+        "session_id"
+      ]
+    },
     "Kind": {
       "description": "Kind of a probe.",
       "oneOf": [
@@ -108,6 +127,94 @@
       "required": [
         "kind",
         "name"
+      ]
+    },
+    "Request": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Base",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "open"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "description": "Opens a session.\n\nAgentty refuses a session it does not know."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "close"
+            },
+            "force": {
+              "type": "boolean",
+              "description": "Whether to close a busy session."
+            },
+            "id": {
+              "type": "string",
+              "description": "Session to close."
+            }
+          },
+          "required": [
+            "method",
+            "id"
+          ],
+          "description": "Closes a session."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "reset"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "description": "Resets every session."
+        }
+      ]
+    },
+    "Shape": {
+      "description": "Shape of a drawing.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "circle"
+            },
+            "radius": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "radius"
+          ],
+          "description": "A circle."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dot"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A dot."
+        }
       ]
     }
   }

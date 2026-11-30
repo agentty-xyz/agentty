@@ -9,12 +9,12 @@ fn begin(words: &str) -> String {
 }
 
 #[test]
-fn blocks_name_their_renderer_source_target_and_text() {
+fn blocks_name_their_renderer_source_target_omissions_and_text() {
     // Arrange
     let page = format!(
         "# Page\n\n{}\n\n| a |\n\n<!-- api-docs:end -->\n\n{}\n<!-- api-docs:end \
          -->\n\n```\n{}\n```\n<!-- other comment -->\n",
-        begin("fields crates/a.json#Item"),
+        begin("fields crates/a.json#Item omit=x,y"),
         begin("variants crates/b.json"),
         begin("fields ignored.json"),
     );
@@ -32,6 +32,7 @@ fn blocks_name_their_renderer_source_target_and_text() {
         Block {
             body: first_body..first_body + "\n\n| a |\n\n".len(),
             line: 3,
+            omit: vec!["x".to_string(), "y".to_string()],
             renderer: "fields".to_string(),
             source: "crates/a.json".to_string(),
             target: Some("Item".to_string()),
@@ -93,7 +94,7 @@ fn malformed_begin_markers_are_reported() {
             vec!["1: unknown marker `table fields a.json`".to_string()],
             vec![format!("1: a begin marker ends with `{NOTE}`")],
             vec!["1: a begin marker names a renderer and a source".to_string()],
-            vec!["1: unexpected `only=x` after the source".to_string()],
+            vec!["1: unknown option `only=x`".to_string()],
         ]
     );
 }
