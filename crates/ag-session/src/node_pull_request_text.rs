@@ -2,8 +2,11 @@
 //! then the cleaned commit message, and nothing after it, so no fence or
 //! link definition in model text can swallow or redirect a host line.
 //!
-//! Composition holds no cleaning rules of its own: it is handed the
-//! cleaners, which decide what is safe on the forge.
+//! Composition is handed the cleaners, which decide what of the model's
+//! text is safe on the forge. Its one rule of its own touches host text
+//! only: a space after any `@`, `~`, `%`, `&`, or `$` that starts a word in
+//! the host lines, so a base branch's name or the worktree's id references
+//! nothing.
 
 use crate::{FORGE_MARKDOWN_MAX_CHARS, TaskWorktreeId, clean_forge_markdown, clean_forge_title};
 
@@ -11,7 +14,10 @@ use crate::{FORGE_MARKDOWN_MAX_CHARS, TaskWorktreeId, clean_forge_markdown, clea
 const WORKTREE_ID_CHARS: usize = 8;
 
 /// The cleaners composition is handed, one for the title and one for the
-/// body, each returning `None` when nothing is left.
+/// body, each returning `None` when nothing is left. The title cleaner also
+/// cleans the base branch's name inside a code span, so it must return one
+/// line with no backtick; the body cleaner must return `None` for empty
+/// input and stay within [`FORGE_MARKDOWN_MAX_CHARS`].
 #[derive(Clone, Copy, Debug)]
 pub struct NodeTextCleaners {
     /// Cleans one line of title text.
@@ -33,12 +39,6 @@ impl NodeTextCleaners {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NodePullRequestBaseLine(BaseLine);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum BaseLine {
-    Branch(String),
-    StackedOn(String),
-}
-
 impl NodePullRequestBaseLine {
     /// A review request into the branch `name`.
     #[must_use]
@@ -59,6 +59,13 @@ impl NodePullRequestBaseLine {
     }
 }
 
+/// What a base line holds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum BaseLine {
+    Branch(String),
+    StackedOn(String),
+}
+
 /// The title and body the host opens a node's draft review request with.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NodePullRequestText {
@@ -71,8 +78,8 @@ pub struct NodePullRequestText {
 
 impl NodePullRequestText {
     /// Composes the text for `worktree` from `commit_message`, its first
-    /// line the title and its rest the body, with `base` as the second host
-    /// line, cleaning model text with `cleaners`.
+    /// line that is not blank the title and its rest the body, with `base`
+    /// as the second host line, cleaning model text with `cleaners`.
     ///
     /// The title falls back to `Agentty node <worktree>` when the first line
     /// cleans to nothing. The host lines name no forge, start with no `/`,
@@ -90,7 +97,9 @@ impl NodePullRequestText {
             .chars()
             .take(WORKTREE_ID_CHARS)
             .collect::<String>();
-        let message = commit_message.unwrap_or_default();
+        let message = commit_message
+            .unwrap_or_default()
+            .trim_start_matches(['\n', '\r', ' ']);
         let (subject, rest) = message.split_once('\n').unwrap_or((message, ""));
         let title = (cleaners.title)(subject).unwrap_or_else(|| format!("Agentty node {short_id}"));
         let base_line = match &base.0 {
@@ -117,11 +126,14 @@ impl NodePullRequestText {
 
 /// `rest` cleaned to at most `room` characters, cleaning a shorter cut
 /// again when the cleaned text is too long, so the cleaner closes what the
-/// cut opened.
+/// cut opened, and `None` once nothing is left to cut.
 fn model_body(rest: &str, room: usize, cleaners: NodeTextCleaners) -> Option<String> {
     let mut cleaned = (cleaners.body)(rest)?;
     let mut keep = room;
     while cleaned.chars().count() > room {
+        if keep == 0 {
+            return None;
+        }
         keep = keep.saturating_sub(16);
         let cut = cleaned.chars().take(keep).collect::<String>();
         cleaned = (cleaners.body)(&cut)?;

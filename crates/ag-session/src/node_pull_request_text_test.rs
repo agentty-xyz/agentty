@@ -59,19 +59,26 @@ fn no_message_or_one_that_cleans_to_nothing_falls_back_to_host_text() {
 
 #[test]
 fn model_text_cannot_alter_the_host_lines() {
-    // Arrange: an unclosed fence, a link definition, a heading, a quick
-    // action, and HTML in the model's body.
-    let message = "Title\n~~~\n[x]: https://e.example\n# Heading\n/close\n<!-- -->";
+    // Arrange: each hostile construct alone, outside any fence.
+    let cases = [
+        ("~~~", "~~~\n~~~"),
+        ("[x]: https://e.example", "[x]\\: https://e.example"),
+        ("# Heading", "# Heading"),
+        ("/close", "\\/close"),
+        ("<!-- hidden -->", "< !-- hidden -->"),
+    ];
 
-    // Act
-    let text = compose(Some(message), &main_branch());
+    for (rest, model) in cases {
+        // Act
+        let text = compose(Some(&format!("Title\n{rest}")), &main_branch());
 
-    // Assert
-    let mut lines = text.body.lines();
-    assert_eq!(lines.next(), Some(HOST_LINE));
-    assert_eq!(lines.next(), Some("Base: `main`."));
-    assert_eq!(lines.next(), Some(""));
-    assert!(text.body.ends_with("\n~~~"), "{}", text.body);
+        // Assert
+        assert_eq!(
+            text.body,
+            format!("{HOST_LINE}\nBase: `main`.\n\n{model}"),
+            "{rest:?}"
+        );
+    }
 }
 
 #[test]
@@ -104,9 +111,17 @@ fn a_base_branch_named_like_a_reference_reads_as_plain_text() {
     // name that cleans to nothing.
     let cases = [
         ("@alice", "Base: `@ alice`."),
+        ("@_bot", "Base: `@ _bot`."),
+        ("@élan", "Base: `@ élan`."),
         ("fix-#12", "Base: `fix-# 12`."),
-        ("a%milestone$1&epic~x", "Base: `a% milestone$ 1& epic~ x`."),
+        ("a%milestone", "Base: `a% milestone`."),
+        ("a$1", "Base: `a$ 1`."),
+        ("a&epic", "Base: `a& epic`."),
+        ("a~x", "Base: `a~ x`."),
         ("tick`s", "Base: `tick's`."),
+        ("main\n/close", "Base: `main /close`."),
+        ("/leading", "Base: `/leading`."),
+        ("a\r\nb", "Base: `a b`."),
         ("\u{200b}", "Base: `?`."),
     ];
 
@@ -143,7 +158,10 @@ fn composing_the_composed_model_part_again_changes_nothing() {
 
 #[test]
 fn the_bounds_hold_with_the_host_lines_added() {
-    // Arrange: a long title, and a long body that ends inside a fence.
+    // Arrange: a long title, a body that ends inside a fence, and bodies of
+    // exactly the room left after the host lines and one more character.
+    let host = format!("{HOST_LINE}\nBase: `main`.");
+    let room = FORGE_MARKDOWN_MAX_CHARS - host.chars().count() - 2;
     let message = format!(
         "{}\n```\n{}",
         "t".repeat(FORGE_TITLE_MAX_CHARS * 2),
@@ -151,13 +169,46 @@ fn the_bounds_hold_with_the_host_lines_added() {
     );
 
     // Act
-    let text = compose(Some(&message), &NodePullRequestBaseLine::branch("main"));
+    let text = compose(Some(&message), &main_branch());
+    let exact = compose(Some(&format!("T\n{}", "x".repeat(room))), &main_branch());
+    let over = compose(
+        Some(&format!("T\n{}", "x".repeat(room + 1))),
+        &main_branch(),
+    );
 
     // Assert
     assert!(text.title.chars().count() <= FORGE_TITLE_MAX_CHARS);
     assert!(text.body.chars().count() <= FORGE_MARKDOWN_MAX_CHARS);
     assert!(text.body.starts_with(HOST_LINE));
     assert!(text.body.ends_with("\n```"), "the fence is still closed");
+    assert_eq!(exact.body.chars().count(), FORGE_MARKDOWN_MAX_CHARS);
+    assert!(over.body.chars().count() < FORGE_MARKDOWN_MAX_CHARS);
+}
+
+#[test]
+fn a_cleaner_that_never_shrinks_ends_with_the_host_lines_only() {
+    // Arrange: a body cleaner that ignores its bound.
+    let unbounded = NodeTextCleaners {
+        title: NodeTextCleaners::FORGE.title,
+        body: |_| Some("x".repeat(FORGE_MARKDOWN_MAX_CHARS + 1)),
+    };
+
+    // Act
+    let text =
+        NodePullRequestText::compose(&worktree(), Some("T\nbody"), &main_branch(), unbounded);
+
+    // Assert
+    assert_eq!(text.body, format!("{HOST_LINE}\nBase: `main`."));
+}
+
+#[test]
+fn the_title_is_the_first_line_that_is_not_blank() {
+    // Arrange, Act
+    let text = compose(Some("\n\n  \nReal subject\nbody"), &main_branch());
+
+    // Assert
+    assert_eq!(text.title, "Real subject");
+    assert!(text.body.ends_with("\n\nbody"), "{}", text.body);
 }
 
 #[test]
