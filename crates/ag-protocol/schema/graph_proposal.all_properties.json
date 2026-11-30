@@ -1,0 +1,474 @@
+{
+  "$defs": {
+    "GraphProposalOutcome": {
+      "description": "Mutually exclusive outcomes of proposal generation.",
+      "anyOf": [
+        {
+          "description": "Ask only for information required to propose a complete graph.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "clarification"
+            },
+            "questions": {
+              "description": "Nonempty ordered questions; no partial graph accompanies them.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/QuestionItem"
+              },
+              "minItems": 1,
+              "maxItems": 5
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "questions"
+          ]
+        },
+        {
+          "description": "Supply the complete graph for host validation and inspection.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "proposal"
+            },
+            "proposal": {
+              "$ref": "#/$defs/GraphProposal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposal"
+          ]
+        }
+      ]
+    },
+    "QuestionItem": {
+      "title": "QuestionItem",
+      "description": "One clarification question emitted by the assistant protocol payload. Keep each item focused to one actionable decision.",
+      "type": "object",
+      "properties": {
+        "options": {
+          "title": "options",
+          "description": "Predefined answer choices the user can select from. Keep this list focused to 1-3 likely answers, put the recommended choice first, and omit deferral or non-answer choices. Defaults to an empty list when omitted.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "text": {
+          "title": "text",
+          "description": "Human-readable markdown text for this question. Ask one specific actionable question instead of bundling multiple decisions into one item.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "GraphProposal": {
+      "description": "Complete logical graph, without runtime identities or acceptance evidence.",
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "description": "Nonempty nodes whose references are local to this proposal.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphProposalNode"
+          },
+          "minItems": 1
+        },
+        "target": {
+          "$ref": "#/$defs/GraphProposalTarget"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nodes",
+        "target"
+      ]
+    },
+    "GraphProposalNode": {
+      "description": "One proposed invocation of an available agent definition.",
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "description": "Exact identifier from the host-supplied available agent catalog.",
+          "type": "string"
+        },
+        "dependencies": {
+          "description": "All prerequisites required before this node may run.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphProposalDependency"
+          }
+        },
+        "environment": {
+          "description": "Workspace of a top-level node: null or \"shared\" for the session's shared workspace, or \"standalone\" for a separate worktree whose work stays on its own branch, only for work the request asks to keep on separate branches or in separate pull requests. A child always works in its parent's workspace.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GraphProposalEnvironment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "execution": {
+          "$ref": "#/$defs/GraphProposalExecution"
+        },
+        "id": {
+          "description": "Logical identifier unique within this proposal, not a runtime ID.",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "Named handoffs from declared outputs on prerequisite nodes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphProposalInput"
+          }
+        },
+        "objective": {
+          "description": "Desired outcome, separate from the referenced agent's instructions.",
+          "type": "string"
+        },
+        "outputs": {
+          "description": "Named outputs containing the complete response under its schema.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphProposalOutput"
+          }
+        },
+        "parent_id": {
+          "description": "ID of the top-level node, in this proposal or the extended graph, that this node is a child of: a step of the same deliverable that shares its parent's workspace. Null for a top-level node. Children cannot have children. A parent adds no ordering: a child that runs after its parent depends on it, a parent does not wait for its children, and depending on a parent does not wait for them, so a node that needs a child's work depends on that child.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "agent_id",
+        "dependencies",
+        "execution",
+        "id",
+        "inputs",
+        "objective",
+        "outputs",
+        "environment",
+        "parent_id"
+      ]
+    },
+    "GraphProposalDependency": {
+      "description": "Logical prerequisite; evidence satisfying it must come from the host.",
+      "type": "object",
+      "properties": {
+        "gate": {
+          "$ref": "#/$defs/GraphProposalGate"
+        },
+        "node_id": {
+          "description": "Producing node's logical identifier in this proposal.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "gate",
+        "node_id"
+      ]
+    },
+    "GraphProposalGate": {
+      "description": "Host-established condition needed before a dependent node runs.",
+      "anyOf": [
+        {
+          "description": "Successful execution including ordered host effects and no questions.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "execution_succeeded"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Successful, question-free execution with a validated named output.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "result_validated"
+            },
+            "output_name": {
+              "description": "Declared output on the prerequisite node.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "output_name"
+          ]
+        },
+        {
+          "description": "Explicit host-recorded acceptance of an exact validated output version.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "result_accepted"
+            },
+            "output_name": {
+              "description": "Declared output on the prerequisite node.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "output_name"
+          ]
+        }
+      ]
+    },
+    "GraphProposalEnvironment": {
+      "description": "Workspace a proposed top-level node asks to work in, without naming it:\nthe host derives the worktree, its branch, and its directory.",
+      "anyOf": [
+        {
+          "description": "The session's shared worktree.",
+          "type": "string",
+          "const": "shared"
+        },
+        {
+          "description": "A separate worktree of the session, on its own branch.",
+          "type": "string",
+          "const": "standalone"
+        }
+      ]
+    },
+    "GraphProposalExecution": {
+      "description": "Execution requirements that contain no model, Env, task, or budget IDs.",
+      "type": "object",
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/GraphProposalContext"
+        },
+        "post_processing": {
+          "$ref": "#/$defs/GraphProposalPostProcessing"
+        },
+        "response_profile": {
+          "$ref": "#/$defs/ProtocolRequestProfile"
+        },
+        "workspace_access": {
+          "$ref": "#/$defs/GraphProposalWorkspaceAccess"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "context",
+        "post_processing",
+        "response_profile",
+        "workspace_access"
+      ]
+    },
+    "GraphProposalContext": {
+      "description": "Context lifetime requested without a host-owned task identity.",
+      "anyOf": [
+        {
+          "description": "Isolated utility with a fresh context for each execution.",
+          "type": "string",
+          "const": "fresh"
+        },
+        {
+          "description": "Isolated, resumable task context allocated by the host.",
+          "type": "string",
+          "const": "task_conversation"
+        }
+      ]
+    },
+    "GraphProposalPostProcessing": {
+      "description": "Requested host post-processing, independent of model tools.",
+      "anyOf": [
+        {
+          "description": "No mutating host effects.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "Ordered session effects, if authorized by the host.",
+          "type": "string",
+          "const": "session_workflow"
+        }
+      ]
+    },
+    "ProtocolRequestProfile": {
+      "description": "Protocol-owned request family preserved across prompt submission and repair\nretries.\n\nSession turns use [`AgentResponse`]. Isolated utilities, reviews, and\nmetadata reconciliation have narrow wire schemas and normalize into\n`AgentResponse` only after request-specific validation.",
+      "anyOf": [
+        {
+          "description": "Isolated focused review with a direct structured review response.",
+          "type": "string",
+          "const": "FocusedReview"
+        },
+        {
+          "description": "Initial graph proposal or clarification, before host resolution.",
+          "type": "string",
+          "const": "GraphProposal"
+        },
+        {
+          "description": "Direct review-request title and description reconciliation.",
+          "type": "string",
+          "const": "ReviewMetadata"
+        },
+        {
+          "description": "Interactive session turn.",
+          "type": "string",
+          "const": "SessionTurn"
+        },
+        {
+          "description": "Isolated utility prompt.",
+          "type": "string",
+          "const": "UtilityPrompt"
+        }
+      ]
+    },
+    "GraphProposalWorkspaceAccess": {
+      "description": "Resource requirements within the session Env, never a permission grant.",
+      "anyOf": [
+        {
+          "description": "Share read-only access with other graph readers.",
+          "type": "string",
+          "const": "shared_read"
+        },
+        {
+          "description": "Fresh read-only utility that tolerates concurrent ordinary host work.",
+          "type": "string",
+          "const": "background_read"
+        },
+        {
+          "description": "Serialize against all other Env work; writes still require permission.",
+          "type": "string",
+          "const": "exclusive_write"
+        }
+      ]
+    },
+    "GraphProposalInput": {
+      "description": "Named input referencing a producer's output, without an execution identity.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Slot name unique on the consumer.",
+          "type": "string"
+        },
+        "output_name": {
+          "description": "Declared output name on the producer.",
+          "type": "string"
+        },
+        "producer_node_id": {
+          "description": "Logical producer node, protected by a matching result dependency gate.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "output_name",
+        "producer_node_id"
+      ]
+    },
+    "GraphProposalOutput": {
+      "description": "Named complete response; it does not assert validation or acceptance.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Output name unique on the producer.",
+          "type": "string"
+        },
+        "schema": {
+          "$ref": "#/$defs/ProtocolRequestProfile"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "schema"
+      ]
+    },
+    "GraphProposalTarget": {
+      "description": "Where a proposal's nodes go, as one flat object whose keys are always\npresent: `kind` says which of the others apply, and those that do not\nare null. The host checks the choice against the graphs it supplied and\nnever guesses another one.",
+      "type": "object",
+      "properties": {
+        "graph_id": {
+          "description": "The supplied graph's `graph_id`, exactly as given, for an expansion;\nnull for a new graph.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/GraphProposalTargetKind"
+        },
+        "label": {
+          "description": "Short purpose label shown beside a new graph, such as `research`;\nnull for an expansion.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "The supplied graph's `revision`, exactly as given, for an expansion;\nnull for a new graph.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "graph_id",
+        "kind",
+        "label",
+        "revision"
+      ]
+    },
+    "GraphProposalTargetKind": {
+      "description": "Which kind of place a proposal's nodes go.",
+      "anyOf": [
+        {
+          "description": "Start a new graph for a separate deliverable or a new round of work.",
+          "type": "string",
+          "const": "new_graph"
+        },
+        {
+          "description": "Append the nodes to one supplied existing graph, for more work toward\nthe same deliverable.",
+          "type": "string",
+          "const": "expansion"
+        }
+      ]
+    }
+  },
+  "title": "GraphProposalResponse",
+  "description": "Direct structured response to an initial graph-generation request.\n\nThe object wrapper keeps the transport schema rooted at an object. A\nproposal describes requirements only: it grants no execution authority.",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "$ref": "#/$defs/GraphProposalOutcome"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "outcome"
+  ]
+}

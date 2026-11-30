@@ -1,5 +1,6 @@
 //! Protocol JSON Schema generation tests for prompt and transport schemas,
-//! required keys, and metadata.
+//! required keys, and metadata, and the copies of the session-turn and
+//! graph-proposal schemas committed under `crates/ag-protocol/schema/`.
 
 use serde_json::Value;
 
@@ -7,8 +8,21 @@ use crate::model::{ProtocolRequestProfile, questions_field_description};
 use crate::schema::{
     SchemaRequiredPolicy, agent_response_json_schema, agent_response_output_schema,
     focused_review_json_schema, inject_additional_properties_false, inject_dynamic_schema_guidance,
-    inject_minimum_required_protocol_key, normalize_required_for_codex, protocol_output_schema,
+    inject_minimum_required_protocol_key, normalize_required_for_codex, protocol_json_schema_json,
+    protocol_output_schema,
 };
+
+/// Directory of the committed schemas, relative to the repository root.
+const COMMITTED_DIRECTORY: &str = "crates/ag-protocol/schema";
+/// Environment variable that makes the drift check rewrite the committed
+/// schemas.
+const UPDATE_VARIABLE: &str = "AGENTTY_PROTOCOL_SCHEMA_UPDATE";
+/// Command that regenerates the committed schemas.
+const REGENERATE: &str =
+    "AGENTTY_PROTOCOL_SCHEMA_UPDATE=1 cargo test --locked -p ag-protocol --lib schema::tests";
+/// Unchanged lines shown before and after the changed lines of a stale
+/// schema.
+const DIFF_CONTEXT_LINES: usize = 3;
 
 #[test]
 /// Builds a schema object with required top-level response fields.
@@ -675,4 +689,223 @@ fn utility_schemas_require_only_task_fields_on_every_transport() {
             assert_eq!(schema["additionalProperties"], false);
         }
     }
+}
+
+#[test]
+fn committed_schemas_match_the_generated_schemas() {
+    // Arrange
+    let schemas = committed_schemas();
+
+    // Act
+    let stale: Vec<String> = schemas
+        .iter()
+        .filter(|schema| schema.committed != schema.generated)
+        .map(|schema| {
+            format!(
+                "{COMMITTED_DIRECTORY}/{} is stale:\n{}",
+                schema.name,
+                line_diff(schema.committed, &schema.generated)
+            )
+        })
+        .collect();
+
+    // Assert
+    if std::env::var(UPDATE_VARIABLE).is_ok_and(|update| update == "1") {
+        let crate_root = env!("CARGO_MANIFEST_DIR");
+        for schema in &schemas {
+            std::fs::write(
+                format!("{crate_root}/schema/{}", schema.name),
+                &schema.generated,
+            )
+            .expect("the schema should be written");
+        }
+
+        return;
+    }
+    assert!(
+        stale.is_empty(),
+        "{}\n\nA committed schema no longer matches the generated one. Regenerate the files with \
+         `{REGENERATE}` and review the diff. A changed `*.all_properties.json` or \
+         `*.minimum_protocol_keys.json` file changes what a model is given, which is a prompt \
+         change that `skills/evaluate-prompts/SKILL.md` covers. A changed \
+         `session_turn.prompt.json` changes the instruction fingerprint, so every persistent \
+         provider conversation receives its full instructions again, once.",
+        stale.join("\n\n")
+    );
+}
+
+/// One committed copy of a generated schema.
+struct CommittedSchema {
+    /// The text committed under [`COMMITTED_DIRECTORY`].
+    committed: &'static str,
+    /// The committed text generated from the current types and transforms.
+    generated: String,
+    /// File name under [`COMMITTED_DIRECTORY`].
+    name: &'static str,
+}
+
+impl CommittedSchema {
+    /// Pairs the committed copy of a transport schema, the schema a model is
+    /// given, with the current one, pretty-printed. A transport sends the
+    /// compact encoding of the same value, which the committed text
+    /// determines byte for byte.
+    fn transport(
+        name: &'static str,
+        committed: &'static str,
+        profile: ProtocolRequestProfile,
+        policy: SchemaRequiredPolicy,
+    ) -> Self {
+        let schema = protocol_output_schema(profile, policy);
+        let generated = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&schema).expect("the schema should encode")
+        );
+
+        Self {
+            committed,
+            generated,
+            name,
+        }
+    }
+
+    /// Pairs the committed copy of a prompt-facing schema with the current
+    /// one, plus the final newline. It is what the public envelope API embeds
+    /// in `PromptSchema` mode, which no provider selects today, so no model
+    /// is shown it. The session turn's copy is an input of the instruction
+    /// fingerprint, and nothing pins the fingerprint's value: any byte change
+    /// here sends the full instructions again, once, to every persistent
+    /// provider conversation.
+    fn prompt(
+        name: &'static str,
+        committed: &'static str,
+        profile: ProtocolRequestProfile,
+    ) -> Self {
+        Self {
+            committed,
+            generated: format!("{}\n", protocol_json_schema_json(profile)),
+            name,
+        }
+    }
+}
+
+/// Returns every committed schema beside its current text: the transport
+/// schema of the session turn, which user chat turns and graph task nodes
+/// share, and of the graph proposal under each [`SchemaRequiredPolicy`],
+/// and the session turn's prompt-facing schema.
+///
+/// Not covered: Anthropic's native JSON mode sends `ag-router`'s
+/// `wire_schema` of the transport schema, which moves unsupported keywords
+/// such as `format`, `minimum`, and `maxItems` into descriptions, so a
+/// change there moves none of these files; so do the instruction sentences
+/// a router puts before the schema, whatever the provider command-line
+/// tools do with it, and the utility, focused-review, and review-metadata
+/// profiles, which graph utility and review nodes use.
+///
+/// This list is the only inventory of [`COMMITTED_DIRECTORY`]: readers name
+/// these files, never every file in the directory, so a file dropped from
+/// the list is not read as current.
+fn committed_schemas() -> [CommittedSchema; 5] {
+    [
+        CommittedSchema::transport(
+            "session_turn.all_properties.json",
+            include_str!("../schema/session_turn.all_properties.json"),
+            ProtocolRequestProfile::SessionTurn,
+            SchemaRequiredPolicy::AllProperties,
+        ),
+        CommittedSchema::transport(
+            "session_turn.minimum_protocol_keys.json",
+            include_str!("../schema/session_turn.minimum_protocol_keys.json"),
+            ProtocolRequestProfile::SessionTurn,
+            SchemaRequiredPolicy::MinimumProtocolKeys,
+        ),
+        CommittedSchema::prompt(
+            "session_turn.prompt.json",
+            include_str!("../schema/session_turn.prompt.json"),
+            ProtocolRequestProfile::SessionTurn,
+        ),
+        CommittedSchema::transport(
+            "graph_proposal.all_properties.json",
+            include_str!("../schema/graph_proposal.all_properties.json"),
+            ProtocolRequestProfile::GraphProposal,
+            SchemaRequiredPolicy::AllProperties,
+        ),
+        CommittedSchema::transport(
+            "graph_proposal.minimum_protocol_keys.json",
+            include_str!("../schema/graph_proposal.minimum_protocol_keys.json"),
+            ProtocolRequestProfile::GraphProposal,
+            SchemaRequiredPolicy::MinimumProtocolKeys,
+        ),
+    ]
+}
+
+/// Renders the lines that differ between `committed` and `generated` as one
+/// unified hunk with [`DIFF_CONTEXT_LINES`] unchanged lines on each side.
+fn line_diff(committed: &str, generated: &str) -> String {
+    let old_lines: Vec<&str> = committed.lines().collect();
+    let new_lines: Vec<&str> = generated.lines().collect();
+    let prefix = old_lines
+        .iter()
+        .zip(&new_lines)
+        .take_while(|(old, new)| old == new)
+        .count();
+    let suffix = old_lines[prefix..]
+        .iter()
+        .rev()
+        .zip(new_lines[prefix..].iter().rev())
+        .take_while(|(old, new)| old == new)
+        .count();
+    let old_end = old_lines.len() - suffix;
+    let new_end = new_lines.len() - suffix;
+    if old_end == prefix && new_end == prefix {
+        return "only line endings or the final newline differ".to_string();
+    }
+    let start = prefix.saturating_sub(DIFF_CONTEXT_LINES);
+    let trailing = suffix.min(DIFF_CONTEXT_LINES);
+    let mut hunk = vec![format!(
+        "@@ -{},{} +{},{} @@",
+        start + 1,
+        old_end + trailing - start,
+        start + 1,
+        new_end + trailing - start
+    )];
+    hunk.extend(
+        old_lines[start..prefix]
+            .iter()
+            .map(|line| format!(" {line}")),
+    );
+    hunk.extend(
+        old_lines[prefix..old_end]
+            .iter()
+            .map(|line| format!("-{line}")),
+    );
+    hunk.extend(
+        new_lines[prefix..new_end]
+            .iter()
+            .map(|line| format!("+{line}")),
+    );
+    hunk.extend(
+        old_lines[old_end..old_end + trailing]
+            .iter()
+            .map(|line| format!(" {line}")),
+    );
+
+    hunk.join("\n")
+}
+
+#[test]
+fn line_diff_shows_changed_lines_with_context() {
+    // Arrange
+    let committed = "a\nb\nc\nd\ne\nf\ng\nh\ni\n";
+    let generated = "a\nb\nc\nd\nE\nf\ng\nh\ni\n";
+
+    // Act
+    let diff = line_diff(committed, generated);
+    let newline_only = line_diff("a\nb\n", "a\r\nb");
+
+    // Assert
+    assert_eq!(diff, "@@ -2,7 +2,7 @@\n b\n c\n d\n-e\n+E\n f\n g\n h");
+    assert_eq!(
+        newline_only,
+        "only line endings or the final newline differ"
+    );
 }
