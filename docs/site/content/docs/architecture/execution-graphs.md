@@ -4,30 +4,12 @@ description = "Why execution graphs are validated snapshots with atomic admissio
 weight = 8
 +++
 
-`ag-session` provides pure contracts for execution graphs, `ag-store` persists their
-revisions, executions, and exact result versions, `ag-worker` runs them with atomic
-storage admission, and Agentty composes them with its sessions. Focused review and
-approved `/graph` proposals both run on them. This page keeps the design reasons; the
-facts live where each part is documented:
-
-- How the parts connect:
-  [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery).
-- Records, identity, and controls:
-  [Execution Graph](@/docs/core-components/durable-components/execution-graph.md).
-- Dispatch, lanes, and the driver:
-  [Graph Executor](@/docs/core-components/execution-components/graph-executor.md).
-- Limits and waits:
-  [Graph Resources](@/docs/core-components/execution-components/graph-resources.md).
-- Standalone worktrees:
-  [Task Worktree](@/docs/core-components/durable-components/task-worktree.md) and
-  [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md).
-- Shared notes:
-  [Session Document](@/docs/core-components/durable-components/session-document.md).
-- Orchestrated chat:
-  [Orchestrator](@/docs/core-components/execution-components/orchestrator.md) and
-  [Session Orchestration](@/docs/core-components/durable-components/session-orchestration.md).
-- What the user sees:
-  [Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
+This page keeps the design reasons and invariants behind execution graphs, and the gate,
+handoff, and focused-review contracts that have no component page of their own. The
+other facts live on the component pages that
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) lists, the
+crate split in the [Module Map](@/docs/architecture/module-map.md), and what the user
+sees in [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals).
 
 ## Graph and Node Identity
 

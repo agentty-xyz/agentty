@@ -141,3 +141,5 @@ and system configuration still apply.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md#standalone-worktrees) for
 why pushes name the exact remote value and run outside the repository's configuration.
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components fit together.

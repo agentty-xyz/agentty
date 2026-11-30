@@ -221,3 +221,6 @@ brief.
   calls left, stop automatic turns with one notice until a message the user writes to
   the chat, queued or not, or their answers to its questions, start a new row; a reply
   to a node's waiting item does not.
+
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components fit together.

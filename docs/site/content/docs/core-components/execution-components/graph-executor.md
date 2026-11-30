@@ -112,3 +112,5 @@ restart or a failed store, stays failed until an explicit retry.
 See [Run Worker](@/docs/core-components/execution-components/run-worker.md) for budgets
 and [Execution Graphs](@/docs/architecture/execution-graphs.md#static-dispatch) for the
 design reasons.
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components fit together.

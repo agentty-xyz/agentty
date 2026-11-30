@@ -6,6 +6,8 @@ sort_by = "weight"
 +++
 
 Execution components run model work on behalf of application workflows.
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components among them fit together.
 
 - [Execution Boundary](@/docs/core-components/execution-components/execution-boundary.md):
   the mandatory path, its crates, and the dependency rule.
