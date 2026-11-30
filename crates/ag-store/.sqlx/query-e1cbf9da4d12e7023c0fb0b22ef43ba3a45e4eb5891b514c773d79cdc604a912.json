@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT\n    EXISTS (\n        SELECT 1\n        FROM session_orchestration_directive\n        WHERE batch_id = ? AND session_id = ? AND state IN ('applied', 'confirmed')\n    ) AS \"is_applied!: bool\",\n    EXISTS (\n        SELECT 1\n        FROM session_orchestration_automatic_turn\n        WHERE batch_id = ? AND session_id = ? AND state = 'finished'\n    ) AS \"is_finished!: bool\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "is_applied!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "is_finished!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e1cbf9da4d12e7023c0fb0b22ef43ba3a45e4eb5891b514c773d79cdc604a912"
+}

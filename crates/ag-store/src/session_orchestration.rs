@@ -79,6 +79,17 @@ pub enum AutomaticTurnClaim {
     },
 }
 
+/// Why an automatic turn that never persisted is released.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AutomaticTurnRelease {
+    /// It failed: it stays counted, so a provider that fails every
+    /// automatic turn stops them at the cap until the user writes.
+    Failed,
+    /// It was stopped, skipped, found nothing it could act on, or a
+    /// restart ended it: it no longer counts.
+    Abandoned,
+}
+
 /// Where one recorded orchestrator directive stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OrchestratorDirectiveState {
@@ -417,10 +428,11 @@ pub trait SessionOrchestrationRepository: Send + Sync {
         message: &str,
     ) -> Result<bool, DbError>;
 
-    /// Lists, oldest first, at most `limit` events of `session_id` no
-    /// orchestrator turn claimed, with how many unclaimed ones exist in all.
-    /// A row of a kind this version does not know is left out, with a
-    /// warning, and stays unclaimed.
+    /// Lists, oldest first, at most `limit` events of `session_id` that a
+    /// user turn's brief shows, with how many such events exist in all:
+    /// the ones no turn claimed, and the ones an automatic turn held and
+    /// was released with. A row of a kind this version does not know is
+    /// left out, with a warning, and stays where it is.
     async fn unclaimed_orchestration_events(
         &self,
         session_id: &str,
@@ -472,8 +484,9 @@ pub trait SessionOrchestrationRepository: Send + Sync {
 
     /// Ends the counting of the finished automatic turn `batch_id` of
     /// `session_id` once its directives were applied: when none of them
-    /// was applied, the turn no longer counts toward the automatic turns
-    /// in a row. Returns whether it stopped counting.
+    /// was applied or confirmed, the turn no longer counts toward the
+    /// automatic turns in a row. A turn that is not finished is left as it
+    /// is. Returns whether it stopped counting.
     async fn settle_automatic_turn(
         &self,
         session_id: &str,
@@ -481,21 +494,25 @@ pub trait SessionOrchestrationRepository: Send + Sync {
     ) -> Result<bool, DbError>;
 
     /// Releases the queued automatic turn `batch_id` of `session_id`, which
-    /// failed or was canceled before it persisted: it no longer counts, and
-    /// its events show in the next user turn's brief instead of starting
-    /// another automatic turn. Returns whether it was queued.
+    /// ended before it persisted, as `release` says: its events show in the
+    /// next user turn's brief instead of starting another automatic turn,
+    /// and it stays counted only when it failed. Returns whether it was
+    /// queued.
     async fn release_automatic_turn(
         &self,
         session_id: &str,
         batch_id: &str,
+        release: AutomaticTurnRelease,
     ) -> Result<bool, DbError>;
 
     /// Releases every automatic turn still queued, such as the ones a
-    /// restart ended, so none runs late. Returns how many it released.
+    /// restart ended, as abandoned, so none runs late. Returns how many it
+    /// released.
     async fn release_unfinished_automatic_turns(&self) -> Result<u64, DbError>;
 
     /// Starts a new row of automatic turns for `session_id`, as a message
-    /// the user wrote to its chat does.
+    /// the user wrote to its chat does: no earlier turn counts in it any
+    /// more, so none can give a count back to the new row.
     async fn reset_automatic_turns(&self, session_id: &str) -> Result<(), DbError>;
 }
 
@@ -529,6 +546,60 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         .execute(&mut *connection)
         .await?;
     }
+    claim_turn_events(connection, session_id, record, now).await?;
+    // An automatic turn finishes as it persists; one that sends nothing to
+    // apply applied nothing, so it no longer counts.
+    let finished = sqlx::query!(
+        r"
+UPDATE session_orchestration_automatic_turn
+SET state = 'finished', ended_at = ?
+WHERE batch_id = ? AND session_id = ? AND state = 'queued'
+",
+        now,
+        record.batch_id,
+        session_id
+    )
+    .execute(&mut *connection)
+    .await?
+    .rows_affected();
+    if finished == 1
+        && !record
+            .directives
+            .iter()
+            .any(|directive| directive.state == OrchestratorDirectiveState::Pending)
+    {
+        uncount_automatic_turn(connection, session_id, &record.batch_id).await?;
+    }
+    for reported in &record.reported {
+        let position = i64::from(reported.key.position);
+        let state = reported.state.as_str();
+        sqlx::query!(
+            r"
+UPDATE session_orchestration_directive
+SET is_reported = 1
+WHERE batch_id = ? AND position = ? AND session_id = ? AND state = ?
+",
+            reported.key.batch_id,
+            position,
+            session_id,
+            state
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// Claims for the turn `record` the events its brief showed, inside the
+/// caller's write transaction: an automatic turn first gives back all it
+/// held, so what its record does not list goes to a later brief.
+async fn claim_turn_events(
+    connection: &mut SqliteConnection,
+    session_id: &str,
+    record: &OrchestratorTurnRecord,
+    now: i64,
+) -> Result<(), DbError> {
     // An automatic turn shows what it holds only as far as its record
     // lists it: everything it holds is unclaimed first, so what the record
     // does not list goes to a later brief.
@@ -570,46 +641,6 @@ WHERE id = ? AND session_id = ? AND (
             event_id,
             session_id,
             session_id
-        )
-        .execute(&mut *connection)
-        .await?;
-    }
-    // An automatic turn finishes as it persists; one that sends nothing to
-    // apply applied nothing, so it no longer counts.
-    let finished = sqlx::query!(
-        r"
-UPDATE session_orchestration_automatic_turn
-SET state = 'finished', ended_at = ?
-WHERE batch_id = ? AND session_id = ? AND state = 'queued'
-",
-        now,
-        record.batch_id,
-        session_id
-    )
-    .execute(&mut *connection)
-    .await?
-    .rows_affected();
-    if finished == 1
-        && !record
-            .directives
-            .iter()
-            .any(|directive| directive.state == OrchestratorDirectiveState::Pending)
-    {
-        uncount_automatic_turn(connection, session_id, &record.batch_id).await?;
-    }
-    for reported in &record.reported {
-        let position = i64::from(reported.key.position);
-        let state = reported.state.as_str();
-        sqlx::query!(
-            r"
-UPDATE session_orchestration_directive
-SET is_reported = 1
-WHERE batch_id = ? AND position = ? AND session_id = ? AND state = ?
-",
-            reported.key.batch_id,
-            position,
-            session_id,
-            state
         )
         .execute(&mut *connection)
         .await?;
@@ -1515,24 +1546,30 @@ ORDER BY e.id
         batch_id: &str,
     ) -> Result<bool, DbError> {
         let mut transaction = begin_write(&self.pool, "settle automatic turn").await?;
-        let applied = sqlx::query_scalar!(
+        let turn = sqlx::query!(
             r#"
-SELECT EXISTS (
-    SELECT 1
-    FROM session_orchestration_directive
-    WHERE batch_id = ? AND session_id = ? AND state IN ('applied', 'confirmed')
-) AS "applied!: bool"
+SELECT
+    EXISTS (
+        SELECT 1
+        FROM session_orchestration_directive
+        WHERE batch_id = ? AND session_id = ? AND state IN ('applied', 'confirmed')
+    ) AS "is_applied!: bool",
+    EXISTS (
+        SELECT 1
+        FROM session_orchestration_automatic_turn
+        WHERE batch_id = ? AND session_id = ? AND state = 'finished'
+    ) AS "is_finished!: bool"
 "#,
+            batch_id,
+            session_id,
             batch_id,
             session_id
         )
         .fetch_one(&mut *transaction)
         .await?;
-        let uncounted = if applied {
-            false
-        } else {
-            uncount_automatic_turn(&mut transaction, session_id, batch_id).await?
-        };
+        let uncounted = turn.is_finished
+            && !turn.is_applied
+            && uncount_automatic_turn(&mut transaction, session_id, batch_id).await?;
         transaction.commit().await?;
 
         Ok(uncounted)
@@ -1542,6 +1579,7 @@ SELECT EXISTS (
         &self,
         session_id: &str,
         batch_id: &str,
+        release: AutomaticTurnRelease,
     ) -> Result<bool, DbError> {
         let now = self.timestamp_source.now_timestamp_seconds();
         let mut transaction = begin_write(&self.pool, "release automatic turn").await?;
@@ -1559,7 +1597,7 @@ WHERE batch_id = ? AND session_id = ? AND state = 'queued'
         .await?
         .rows_affected()
             == 1;
-        if released {
+        if released && release == AutomaticTurnRelease::Abandoned {
             uncount_automatic_turn(&mut transaction, session_id, batch_id).await?;
         }
         transaction.commit().await?;
@@ -1581,8 +1619,12 @@ WHERE state = 'queued'
         let mut released = 0;
         for turn in queued {
             released += u64::from(
-                self.release_automatic_turn(&turn.session_id, &turn.batch_id)
-                    .await?,
+                self.release_automatic_turn(
+                    &turn.session_id,
+                    &turn.batch_id,
+                    AutomaticTurnRelease::Abandoned,
+                )
+                .await?,
             );
         }
 
@@ -1590,6 +1632,7 @@ WHERE state = 'queued'
     }
 
     async fn reset_automatic_turns(&self, session_id: &str) -> Result<(), DbError> {
+        let mut transaction = begin_write(&self.pool, "reset automatic turns").await?;
         sqlx::query!(
             r"
 UPDATE session_orchestration
@@ -1598,8 +1641,20 @@ WHERE session_id = ? AND (automatic_turn_count > 0 OR is_automatic_turn_stop_ann
 ",
             session_id
         )
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
+        // The count is zero now, so no earlier turn may give one back.
+        sqlx::query!(
+            r"
+UPDATE session_orchestration_automatic_turn
+SET is_counted = 0
+WHERE session_id = ? AND is_counted = 1
+",
+            session_id
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
 
         Ok(())
     }
