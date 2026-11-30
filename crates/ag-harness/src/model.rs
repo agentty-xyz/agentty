@@ -73,7 +73,7 @@ use crate::provider::{KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig
     feature = "providers-openai"
 ))]
 use crate::provider::{ProviderSpec, ProviderSpecError};
-use crate::request_option::{GenerationParams, OutputMode};
+use crate::request_option::{GenerationParams, OutputMode, StructuredOutputMode};
 use crate::schema_contract::{OutputSchema, OutputValidationError, bounded_diagnostic};
 use crate::{telemetry, tool};
 
@@ -170,6 +170,24 @@ pub trait Model: Send + Sync {
         false
     }
 
+    /// Returns how the implementation asks its provider for output matching
+    /// a request's schema unless the request chooses another mode
+    /// ([`ModelRequest::structured_output`]), or `None`, as by default, when
+    /// it does not say. Turn reports record it on each request with a
+    /// schema.
+    fn structured_output(&self) -> Option<StructuredOutputMode> {
+        None
+    }
+
+    /// Returns the mode a turn switches its requests to when answers in
+    /// [`Self::structured_output`] keep failing, or `None`, as by default,
+    /// when the implementation offers none. [`ModelClient`] offers native
+    /// output for the prompted Anthropic default and the reverse; see
+    /// [`crate::TurnReport::structured_output_fallbacks`].
+    fn structured_output_fallback(&self) -> Option<StructuredOutputMode> {
+        None
+    }
+
     /// Checks adapter-specific generation requirements, such as an
     /// output-token bound the provider rejects, without execution.
     /// Implementations accepting every bound may use the default.
@@ -209,6 +227,8 @@ pub struct ModelClient {
     lifecycle: LifecycleEmitter,
     metadata: ModelMetadata,
     profile: Option<ModelProfile>,
+    /// The specification `router` routes to, kept to rebuild it.
+    spec: ag_router::ProviderSpec,
 }
 
 #[cfg(any(
@@ -373,6 +393,32 @@ impl ModelClient {
         &self.metadata
     }
 
+    /// Asks the provider for structured output in `mode`, such as
+    /// [`StructuredOutputMode::JsonSchema`] to constrain a Claude model
+    /// natively in place of the prompted default, keeping everything else
+    /// the client was built with. A turn still switches to the mode's
+    /// fallback, if it has one, when answers keep failing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderSpecError::Invalid`] when the provider's protocol
+    /// cannot express `mode`, such as [`StructuredOutputMode::Prompt`] for
+    /// the Responses API.
+    pub fn with_structured_output(
+        mut self,
+        mode: StructuredOutputMode,
+    ) -> Result<Self, ProviderSpecError> {
+        let spec = self.spec.clone().with_structured_output(mode.to_router());
+        spec.validate()
+            .map_err(|error| ProviderSpecError::Invalid {
+                reason: error.to_string(),
+            })?;
+        self.router = ag_router::Router::new([spec.clone()]);
+        self.spec = spec;
+
+        Ok(self)
+    }
+
     /// Sends metadata-only request lifecycle events to `observer`.
     #[must_use]
     pub fn with_lifecycle_observer(mut self, observer: impl LifecycleObserver + 'static) -> Self {
@@ -393,8 +439,12 @@ impl ModelClient {
         let lifecycle = if request.lifecycle_observed() {
             None
         } else {
-            self.lifecycle
-                .start_model_request(Some(self.metadata.clone()), 0, None)
+            self.lifecycle.start_model_request(
+                Some(self.metadata.clone()),
+                0,
+                request.effective_structured_output(self),
+                None,
+            )
         };
         let operation = async {
             let routed = self.to_router_request(&request)?;
@@ -458,7 +508,7 @@ impl ModelClient {
         let (name, reasoning_family, spec) = spec.into_parts();
         let metadata = ModelMetadata::new(name, model)?.with_reasoning_family(reasoning_family);
         let router_model = format!("{}/{model}", spec.id());
-        let router = ag_router::Router::new([spec]);
+        let router = ag_router::Router::new([spec.clone()]);
 
         Ok(Self {
             router,
@@ -466,6 +516,7 @@ impl ModelClient {
             lifecycle: LifecycleEmitter::default(),
             metadata,
             profile,
+            spec,
         })
     }
 
@@ -511,6 +562,9 @@ impl ModelClient {
             .options
             .prefix_schema
             .clone_from(&request.prefix_schema);
+        routed.options.structured_output = request
+            .structured_output()
+            .map(StructuredOutputMode::to_router);
         Ok(routed)
     }
 
@@ -665,6 +719,7 @@ impl ModelClient {
                 ModelError::IncompleteResponse { reason }
             }
             ag_router::ModelError::ResponseBodyTooLarge => ModelError::ResponseBodyTooLarge,
+            ag_router::ModelError::RepetitiveOutput => ModelError::RepetitiveOutput,
             ag_router::ModelError::UnsupportedOutputSchema { reason } => {
                 ModelError::UnsupportedOutputSchema { reason }
             }
@@ -749,6 +804,21 @@ impl Model for ModelClient {
 
     fn supports_text_output(&self) -> bool {
         true
+    }
+
+    fn structured_output(&self) -> Option<StructuredOutputMode> {
+        self.router
+            .structured_output(&self.router_model)
+            .ok()
+            .map(StructuredOutputMode::from_router)
+    }
+
+    fn structured_output_fallback(&self) -> Option<StructuredOutputMode> {
+        self.router
+            .structured_output_fallback(&self.router_model)
+            .ok()
+            .flatten()
+            .map(StructuredOutputMode::from_router)
     }
 
     fn validate_generation(&self, generation: &GenerationParams) -> Result<(), ModelError> {
@@ -1003,6 +1073,7 @@ pub struct ModelRequest {
     output: OutputMode,
     prefix_schema: Option<OutputSchema>,
     prompt: String,
+    structured_output: Option<StructuredOutputMode>,
     tools: Vec<tool::ToolDefinition>,
 }
 
@@ -1039,6 +1110,7 @@ impl ModelRequest {
             output,
             prefix_schema: None,
             prompt,
+            structured_output: None,
             tools: Vec::new(),
         }
     }
@@ -1095,6 +1167,24 @@ impl ModelRequest {
         self.prefix_schema.as_ref()
     }
 
+    /// Returns the structured-output mode this request asks for in place of
+    /// the model's own ([`Model::structured_output`]): its fallback, once a
+    /// turn switched to it, or `None` for the model's own mode.
+    pub fn structured_output(&self) -> Option<StructuredOutputMode> {
+        self.structured_output
+    }
+
+    /// Returns the structured-output mode `model` answers this request in:
+    /// none without a schema, otherwise this request's own mode or else the
+    /// model's.
+    pub(crate) fn effective_structured_output(
+        &self,
+        model: &dyn Model,
+    ) -> Option<StructuredOutputMode> {
+        self.schema()
+            .and(self.structured_output.or_else(|| model.structured_output()))
+    }
+
     /// Returns the native function tools explicitly advertised by the caller.
     pub fn tools(&self) -> &[tool::ToolDefinition] {
         &self.tools
@@ -1135,6 +1225,11 @@ impl ModelRequest {
         self.generation = generation;
 
         self
+    }
+
+    /// Asks for structured output in `mode` in place of the model's own.
+    pub(crate) fn set_structured_output(&mut self, mode: StructuredOutputMode) {
+        self.structured_output = Some(mode);
     }
 
     /// Replaces the requested reasoning depth, clearing it with `None`.
@@ -1206,6 +1301,7 @@ impl ModelRequest {
             output: self.output.clone(),
             prefix_schema: self.prefix_schema.clone(),
             prompt: self.prompt.clone(),
+            structured_output: self.structured_output,
             tools: self.tools.clone(),
         }
     }
@@ -1717,7 +1813,7 @@ impl ModelError {
             | Self::UnsupportedOutputMode { .. }
             | Self::UnsupportedGeneration { .. } => ModelErrorType::UnsupportedOutput,
             Self::UnsupportedImageInput { .. } => ModelErrorType::UnsupportedInput,
-            Self::InvalidJson { .. } | Self::SchemaViolation { .. } => {
+            Self::InvalidJson { .. } | Self::SchemaViolation { .. } | Self::RepetitiveOutput => {
                 ModelErrorType::InvalidOutput
             }
             Self::MissingToolCall

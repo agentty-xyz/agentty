@@ -240,7 +240,7 @@ pub use instruction::InstructionFiles;
 pub use limit::{LimitKind, RunLimits};
 pub use model::{Model, ModelError};
 pub use repository::{Repository, RepositoryError};
-pub use request_option::{GenerationParams, OutputMode};
+pub use request_option::{GenerationParams, OutputMode, StructuredOutputMode};
 pub use run::{
     CancelToken, FileChange, Run, RunHandle, RunOutcome, RunOutput, RunRequest, Unsettled, Usage,
 };

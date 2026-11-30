@@ -145,7 +145,7 @@ async fn observer_set_composes_operation_scopes_and_isolates_all_panics() {
     });
     let emitter = LifecycleEmitter::new(observers);
     let request = emitter
-        .start_model_request(None, 0, None)
+        .start_model_request(None, 0, None, None)
         .expect("model request should be observed");
 
     // Act
@@ -173,7 +173,7 @@ async fn direct_operation_scope_panic_does_not_change_control_flow() {
         panics_on_enter: true,
     });
     let request = emitter
-        .start_model_request(None, 0, None)
+        .start_model_request(None, 0, None, None)
         .expect("model request should be observed");
 
     // Act
@@ -194,7 +194,7 @@ async fn direct_operation_guard_drop_panic_does_not_change_control_flow() {
         panics_on_enter: false,
     });
     let request = emitter
-        .start_model_request(None, 0, None)
+        .start_model_request(None, 0, None, None)
         .expect("model request should be observed");
 
     // Act
@@ -302,16 +302,16 @@ fn emits_ordered_terminal_events_for_every_operation() {
         .failed(TurnErrorType::RepositoryRequired, ErrorKind::Config);
     drop(emitter.start_turn().expect("turn should be observed"));
     emitter
-        .start_model_request(None, 0, Some(turn_id))
+        .start_model_request(None, 0, None, Some(turn_id))
         .expect("model request should be observed")
         .completed(Some(completion_metadata()), ModelResponseType::Output);
     emitter
-        .start_model_request(None, 1, Some(turn_id))
+        .start_model_request(None, 1, None, Some(turn_id))
         .expect("model request should be observed")
         .failed(ModelErrorType::Provider, Some(503));
     drop(
         emitter
-            .start_model_request(None, 2, Some(turn_id))
+            .start_model_request(None, 2, None, Some(turn_id))
             .expect("model request should be observed"),
     );
     emit_tool_terminal_events(&emitter, turn_id);
@@ -382,7 +382,7 @@ fn disabled_emitter_allocates_no_lifecycle_state() {
 
     // Act
     let turn = emitter.start_turn();
-    let model_request = emitter.start_model_request(None, 0, None);
+    let model_request = emitter.start_model_request(None, 0, None, None);
     let tool = emitter.request_tool("provider-call".to_string(), "read".to_string(), None);
     emitter.emit(LifecycleEventKind::TurnStarted {
         turn_id: LifecycleId(0),
@@ -634,7 +634,7 @@ fn completed_requests_carry_the_answering_models_cost_and_window() {
     // Act
     for (pricing, completion, _) in &cases {
         emitter
-            .start_model_request(None, 0, None)
+            .start_model_request(None, 0, None, None)
             .expect("model request should be observed")
             .with_model_spec(*pricing, Some(1_000))
             .completed(completion.clone(), ModelResponseType::Output);

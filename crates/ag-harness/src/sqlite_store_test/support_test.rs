@@ -50,6 +50,7 @@ pub(super) fn schema() -> OutputSchema {
 pub(super) fn model() -> MockModel {
     let mut model = MockModel::new();
     model.expect_metadata().return_const(None);
+    model.expect_structured_output().return_const(None);
     model.expect_validate_input().returning(|_| Ok(()));
 
     model
@@ -59,6 +60,7 @@ pub(super) fn metadata_model(provider: &'static str, model_name: &str) -> MockMo
     let mut model = MockModel::new();
     let metadata = ModelMetadata::new(provider, model_name).expect("metadata should be valid");
     model.expect_metadata().return_const(Some(metadata));
+    model.expect_structured_output().return_const(None);
     model.expect_validate_input().returning(|_| Ok(()));
 
     model

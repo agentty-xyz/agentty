@@ -553,6 +553,10 @@ pub(crate) enum TransportError {
     Redirected(reqwest::StatusCode),
     #[error("model API response body exceeds the size limit")]
     ResponseBodyTooLarge,
+    /// The streamed answer started repeating itself, so reading stopped;
+    /// see [`crate::repetition::RepetitionGuard`].
+    #[error("model API stream started repeating itself")]
+    RepetitiveOutput,
     /// A failure the provider reported inside a stream it had begun
     /// answering, classified by [`streamed_rejection`] when its error `code`
     /// names an HTTP `status`, or else by [`streamed_failure`].
@@ -610,6 +614,7 @@ impl TransportError {
                 error.into(),
             ),
             Self::ResponseBodyTooLarge => model::ModelError::ResponseBodyTooLarge,
+            Self::RepetitiveOutput => model::ModelError::RepetitiveOutput,
             Self::StreamFailed {
                 code: Some(code),
                 message,

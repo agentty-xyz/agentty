@@ -29,6 +29,7 @@ use crate::{
 fn identified_model(metadata: Option<ModelMetadata>) -> MockModel {
     let mut model = MockModel::new();
     model.expect_metadata().return_const(metadata);
+    model.expect_structured_output().return_const(None);
     model.expect_validate_input().returning(|_| Ok(()));
 
     model

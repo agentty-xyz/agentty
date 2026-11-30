@@ -1,5 +1,7 @@
 //! Chat Completions chunk stream accumulation tests.
 
+use std::fmt::Write as _;
+
 use serde_json::json;
 
 use crate::chat_completion::ChunkStream;
@@ -190,10 +192,33 @@ fn rejects_invalid_chunks() {
 }
 
 #[test]
+fn stops_answer_text_that_repeats_itself_but_not_reasoning() {
+    // Arrange
+    let filler = r"\n.\n".repeat(1_000);
+    let reasoning = json!({"choices": [{"index": 0, "delta": {"reasoning_content": filler}}]});
+    let content = json!({"choices": [{"index": 0, "delta": {"content": filler}}]});
+    let mut chunks = ChunkStream::new(false);
+
+    // Act
+    let thought = chunks.push(format!("data: {reasoning}\n\n").as_bytes());
+    let answered = chunks.push(format!("data: {content}\n\n").as_bytes());
+
+    // Assert
+    assert!(matches!(thought, Ok(false)));
+    assert!(matches!(answered, Err(TransportError::RepetitiveOutput)));
+}
+
+#[test]
 fn bounds_the_accumulated_content() {
     // Arrange
     let half = "x".repeat(SUCCESS_BODY_LIMIT_BYTES / 2 + 1);
-    let content = json!({"choices": [{"index": 0, "delta": {"content": half}}]});
+    // Answer text must vary, or the repetition guard stops it first.
+    let varied = (0..=SUCCESS_BODY_LIMIT_BYTES / 32).fold(String::new(), |mut text, index| {
+        let _ = write!(text, "{index:016x}");
+
+        text
+    });
+    let content = json!({"choices": [{"index": 0, "delta": {"content": varied}}]});
     let reasoning = json!({"choices": [{"index": 0, "delta": {"reasoning_content": half}}]});
     let call = json!({"choices": [{"index": 0,
         "delta": {"tool_calls": [{"index": 0, "function": {"arguments": half}}]}}]});

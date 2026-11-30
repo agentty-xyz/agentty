@@ -9,7 +9,9 @@
 //! signed thinking carry a `cache_control` breakpoint, so a request that
 //! repeats an earlier request's prefix reads it from the prompt cache.
 //!
-//! The `output_config.format` schema travels as [`anthropic_schema`]
+//! The output schema is stated in a last `system` block by default
+//! ([`StructuredOutputMode::Prompt`]). Under native output, the
+//! `output_config.format` schema travels as [`anthropic_schema`]
 //! projects it onto the subset the API compiles, while the response is still
 //! validated against the original schema. Tool input schemas, including the
 //! forced output tool's, are not strict, so the API applies no such limits and
@@ -17,7 +19,9 @@
 //!
 //! Text, thinking, and tool-argument deltas reach an observer as they
 //! arrive, and the events accumulate into the same message an unstreamed
-//! response carries, which is then decoded exactly as one. A server that
+//! response carries, which is then decoded exactly as one. Answer text that
+//! starts repeating itself stops the stream with
+//! [`model::ModelError::RepetitiveOutput`]. A server that
 //! ignores `stream` and answers with one JSON body is read as before, and an
 //! `error` event fails as the HTTP status its error type stands for.
 //!
@@ -49,6 +53,7 @@ use crate::provider_spec::{
     StructuredOutputMode, ThinkingBinding,
 };
 use crate::reasoning::ReasoningView;
+use crate::repetition::RepetitionGuard;
 use crate::retry::RetryObserver;
 use crate::stream::{self, DeltaObserver, EventReader, ResponseDelta, SseDecoder, StreamClosed};
 use crate::{anthropic_schema, input, model, schema as schema_contract, tool};
@@ -61,6 +66,13 @@ pub(crate) const OUTPUT_TOOL_NAME: &str = "structured_output";
 /// Description of the [`OUTPUT_TOOL_NAME`] tool.
 const OUTPUT_TOOL_DESCRIPTION: &str =
     "Give your final answer as this tool's input once you need no other tool.";
+/// System block stating the output schema under
+/// [`StructuredOutputMode::Prompt`], followed by the schema: the wording
+/// with which Claude Opus 5.5 answered a replayed conversation validly 6
+/// times of 6, where `output_config.format` looped until `max_tokens` 8
+/// times of 9.
+const PROMPTED_OUTPUT_INSTRUCTION: &str =
+    "When you are done, reply with only a JSON object matching this schema, and nothing else:\n";
 /// HTTP status each stream `error` type stands for, as the Messages API
 /// answers an unstreamed request failing the same way.
 const ERROR_STATUSES: [(&str, u16); 10] = [
@@ -135,10 +147,11 @@ impl<'spec> AnthropicBackend<'spec> {
     ) -> Result<GeneratedResponse, model::ModelError> {
         self.policy
             .validate_inputs(&self.model, request.messages())?;
+        let mode = self.policy.request_structured_output(&request.options);
         let output_tool = request
             .response_format
             .as_ref()
-            .filter(|_| self.policy.structured_output == StructuredOutputMode::ForcedTool);
+            .filter(|_| mode == StructuredOutputMode::ForcedTool);
         if output_tool.is_some()
             && request
                 .tools()
@@ -164,7 +177,7 @@ impl<'spec> AnthropicBackend<'spec> {
         let format = request
             .response_format
             .as_ref()
-            .filter(|_| output_tool.is_none())
+            .filter(|_| mode == StructuredOutputMode::JsonSchema)
             .map(|format| OutputFormat {
                 kind: "json_schema",
                 schema: anthropic_schema::wire_schema(format.schema().value()),
@@ -192,6 +205,16 @@ impl<'spec> AnthropicBackend<'spec> {
             choice
         });
         let (mut system, mut messages) = Self::messages(request);
+        if let Some(format) = request
+            .response_format
+            .as_ref()
+            .filter(|_| mode == StructuredOutputMode::Prompt)
+        {
+            system.extend(text_block(&format!(
+                "{PROMPTED_OUTPUT_INSTRUCTION}{}",
+                format.schema().value()
+            )));
+        }
         if self.policy.cache_breakpoints == CacheBreakpoints::Marked {
             mark_cache_breakpoints(&mut tools, &mut system, &mut messages);
         }
@@ -812,6 +835,9 @@ struct MessageStream {
     observed: bool,
     /// Read a call to [`OUTPUT_TOOL_NAME`] as the answer.
     output_tool: bool,
+    /// Watches the answer text, or the input of a call read as the answer,
+    /// for a degenerate loop.
+    repetition: RepetitionGuard,
     /// Every field but the content.
     response: MessagesResponse,
     /// The `message_stop` event arrived.
@@ -884,6 +910,11 @@ impl MessageStream {
             _ => return Ok(()),
         };
         let fragment = fragment.unwrap_or_default();
+        let answers =
+            delta.kind == "text_delta" || (block.answer && delta.kind == "input_json_delta");
+        if answers && self.repetition.push(&fragment) {
+            return Err(TransportError::RepetitiveOutput);
+        }
         accumulated.push_str(&fragment);
         let bytes = fragment.len();
         let first_thought = delta.kind == "thinking_delta"

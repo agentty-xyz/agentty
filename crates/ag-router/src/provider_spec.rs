@@ -111,6 +111,27 @@ pub enum StructuredOutputMode {
     /// `json_schema` response format: the one structured-output form every
     /// common OpenAI-compatible server accepts.
     SchemaPrompt,
+    /// State the schema in the system prompt and send no wire constraint,
+    /// so the answer is free text that local validation checks (Anthropic
+    /// Messages only, where it is the default). Constrained decoding can
+    /// trap a model in a loop inside a long JSON string until its output
+    /// bound, as Claude Opus 5.5 does under `output_config.format`; a
+    /// prompted answer stops when the model does.
+    Prompt,
+}
+
+impl StructuredOutputMode {
+    /// Returns the stable name of the mode, such as `json_schema` or
+    /// `prompt`, for telemetry and reports.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::JsonSchema => "json_schema",
+            Self::ForcedTool => "forced_tool",
+            Self::JsonObject => "json_object",
+            Self::SchemaPrompt => "schema_prompt",
+            Self::Prompt => "prompt",
+        }
+    }
 }
 
 /// How a requested [`ReasoningEffort`] reaches the provider.
@@ -396,7 +417,9 @@ impl ProviderSpec {
     /// [`crate::preset`] enable those their provider needs. The Responses API
     /// starts with native structured output, efforts under their own names,
     /// image input, `prompt_cache_key`, and `max_output_tokens`. Anthropic
-    /// Messages starts with native structured output (`output_config.format`),
+    /// Messages starts with the schema stated in the system prompt
+    /// ([`StructuredOutputMode::Prompt`]), falling back to native
+    /// `output_config.format` (see [`Self::structured_output_fallback`]),
     /// efforts under their own names, image input, the required `max_tokens`
     /// field (16,000 when a request sets no bound, see
     /// [`Self::with_fallback_max_tokens`]), prompt-cache breakpoints on the
@@ -456,10 +479,10 @@ impl ProviderSpec {
             } else {
                 StreamUsage::Unrequested
             },
-            structured_output: if chat {
-                StructuredOutputMode::SchemaPrompt
-            } else {
-                StructuredOutputMode::JsonSchema
+            structured_output: match protocol {
+                WireProtocol::AnthropicMessages => StructuredOutputMode::Prompt,
+                WireProtocol::ChatCompletions => StructuredOutputMode::SchemaPrompt,
+                WireProtocol::Responses => StructuredOutputMode::JsonSchema,
             },
             thinking_binding: ThinkingBinding::Unchecked,
         }
@@ -683,12 +706,37 @@ impl ProviderSpec {
         self
     }
 
-    /// Sets how the provider is asked for structured output.
+    /// Sets how the provider is asked for structured output, such as
+    /// [`StructuredOutputMode::JsonSchema`] to constrain an Anthropic
+    /// Messages model natively in place of the prompted default.
     #[must_use]
     pub fn with_structured_output(mut self, structured_output: StructuredOutputMode) -> Self {
         self.structured_output = structured_output;
 
         self
+    }
+
+    /// Returns how the provider is asked for structured output unless a
+    /// request chooses [`GenerationOptions::structured_output`].
+    pub fn structured_output(&self) -> StructuredOutputMode {
+        self.structured_output
+    }
+
+    /// Returns the structured-output mode a request may use in place of
+    /// [`Self::structured_output`] when answers in that mode keep failing:
+    /// for Anthropic Messages, native `output_config.format` for the
+    /// prompted mode and the prompted mode for native output. Other modes
+    /// and protocols have none.
+    pub fn structured_output_fallback(&self) -> Option<StructuredOutputMode> {
+        match (self.protocol, self.structured_output) {
+            (WireProtocol::AnthropicMessages, StructuredOutputMode::Prompt) => {
+                Some(StructuredOutputMode::JsonSchema)
+            }
+            (WireProtocol::AnthropicMessages, StructuredOutputMode::JsonSchema) => {
+                Some(StructuredOutputMode::Prompt)
+            }
+            _ => None,
+        }
     }
 
     /// Sets whether tool-result messages name their function (Chat
@@ -823,14 +871,36 @@ impl ProviderSpec {
             .try_for_each(|input| self.validate_input(model, input))
     }
 
-    /// Rejects an output-token bound the provider does not accept: any bound
-    /// without a [`MaxTokensField`], and one below
-    /// [`MIN_MAX_OUTPUT_TOKENS`] in `max_output_tokens`, which the Responses
-    /// API answers with a `400`.
+    /// Returns the structured-output mode a request with `options` uses:
+    /// its own choice, else [`Self::structured_output`].
+    pub(crate) fn request_structured_output(
+        &self,
+        options: &GenerationOptions,
+    ) -> StructuredOutputMode {
+        options.structured_output.unwrap_or(self.structured_output)
+    }
+
+    /// Rejects generation settings the provider does not accept: a
+    /// structured-output mode other than [`Self::structured_output`] and
+    /// [`Self::structured_output_fallback`], any output-token bound without
+    /// a [`MaxTokensField`], and one below [`MIN_MAX_OUTPUT_TOKENS`] in
+    /// `max_output_tokens`, which the Responses API answers with a `400`.
     pub(crate) fn validate_generation(
         &self,
         options: &GenerationOptions,
     ) -> Result<(), ModelError> {
+        if let Some(mode) = options.structured_output
+            && mode != self.structured_output
+            && Some(mode) != self.structured_output_fallback()
+        {
+            return Err(ModelError::UnsupportedGeneration {
+                reason: format!(
+                    "{} does not offer `{}` structured output",
+                    self.display_name,
+                    mode.as_str()
+                ),
+            });
+        }
         let Some(max_output_tokens) = options.max_output_tokens else {
             return Ok(());
         };
@@ -930,6 +1000,8 @@ impl ProviderSpec {
                     Some("the `max_output_tokens` field")
                 } else if self.structured_output == StructuredOutputMode::ForcedTool {
                     Some("forced-tool structured output")
+                } else if self.structured_output == StructuredOutputMode::Prompt {
+                    Some("prompt-only structured output")
                 } else {
                     None
                 }
@@ -974,9 +1046,11 @@ impl ProviderSpec {
     fn unsupported_by_anthropic(&self) -> Option<&'static str> {
         if !matches!(
             self.structured_output,
-            StructuredOutputMode::JsonSchema | StructuredOutputMode::ForcedTool
+            StructuredOutputMode::JsonSchema
+                | StructuredOutputMode::ForcedTool
+                | StructuredOutputMode::Prompt
         ) {
-            Some("a structured-output mode other than JSON Schema or a forced tool")
+            Some("a structured-output mode other than JSON Schema, a forced tool, or the prompt")
         } else if !matches!(
             self.reasoning,
             ReasoningMapping::None | ReasoningMapping::Effort(_)

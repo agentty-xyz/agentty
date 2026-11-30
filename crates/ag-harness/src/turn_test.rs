@@ -7,11 +7,13 @@ use serde_json::json;
 
 use super::{
     ContextActivity, HistoryActivity, HostToolOutcome, ModelRequestActivity, ModelRequestPurpose,
-    ToolActivity, TurnError, TurnOutcome, TurnReport,
+    StructuredOutputFallback, StructuredOutputFallbackReason, ToolActivity, TurnError, TurnOutcome,
+    TurnReport,
 };
 use crate::bash::CommandExit;
 use crate::lifecycle::{ModelResponseType, ToolUnavailableReason, TurnErrorType};
 use crate::model::{CompletionMetadata, CompletionUsage};
+use crate::request_option::StructuredOutputMode;
 use crate::sandbox::SandboxUnavailableReason;
 use crate::tool::ReadAction;
 
@@ -279,6 +281,52 @@ fn corrections_and_superseded_results_default_in_legacy_reports() {
     assert_eq!(decoded_context.elided_results(), 4);
     assert_eq!(decoded_context.superseded_results(), 0);
     assert_eq!(context.superseded_results(), 2);
+}
+
+#[test]
+fn structured_output_modes_and_fallbacks_round_trip_and_default_in_legacy_reports() {
+    // Arrange
+    let fallback = StructuredOutputFallback::new(
+        StructuredOutputMode::JsonSchema,
+        StructuredOutputMode::Prompt,
+        StructuredOutputFallbackReason::RepetitiveOutput,
+    );
+    let request =
+        ModelRequestActivity::new(None, Duration::from_millis(1), ModelResponseType::Output)
+            .with_structured_output(Some(StructuredOutputMode::Prompt));
+    let report = TurnReport::new(Duration::from_millis(1), vec![request], Vec::new())
+        .with_structured_output_fallbacks(vec![fallback]);
+    let legacy_report = json!({
+        "duration": {"secs": 0, "nanos": 1_000_000},
+        "model_requests": [{
+            "completion": null,
+            "duration": {"secs": 0, "nanos": 1_000_000},
+            "response_type": "Output"
+        }],
+        "tool_calls": []
+    });
+
+    // Act
+    let encoded = serde_json::to_value(&report).expect("encoded report");
+    let decoded: TurnReport = serde_json::from_value(encoded.clone()).expect("decoded report");
+    let legacy: TurnReport = serde_json::from_value(legacy_report).expect("legacy report");
+
+    // Assert
+    assert_eq!(decoded, report);
+    assert_eq!(
+        encoded["structured_output_fallbacks"],
+        json!([{"from": "json_schema", "reason": "repetitive_output", "to": "prompt"}])
+    );
+    assert_eq!(encoded["model_requests"][0]["structured_output"], "prompt");
+    assert_eq!(fallback.from(), StructuredOutputMode::JsonSchema);
+    assert_eq!(fallback.to(), StructuredOutputMode::Prompt);
+    assert_eq!(fallback.reason().as_str(), "repetitive_output");
+    assert_eq!(
+        StructuredOutputFallbackReason::InvalidOutput.as_str(),
+        "invalid_output"
+    );
+    assert_eq!(legacy.structured_output_fallbacks(), []);
+    assert_eq!(legacy.model_requests()[0].structured_output(), None);
 }
 
 #[test]

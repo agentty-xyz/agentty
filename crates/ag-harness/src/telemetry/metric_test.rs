@@ -41,7 +41,7 @@ fn metric<'metrics>(metrics: &'metrics [&Metric], name: &str) -> &'metrics Metri
 
 fn record_lifecycle_fixtures(lifecycle: &LifecycleEmitter) {
     lifecycle
-        .start_model_request(None, 0, None)
+        .start_model_request(None, 0, None, None)
         .expect("observer should start a standalone model request")
         .completed(None, ModelResponseType::Output);
 
@@ -50,7 +50,7 @@ fn record_lifecycle_fixtures(lifecycle: &LifecycleEmitter) {
         .expect("observer should start a turn");
     let successful_turn_id = successful_turn.id();
     lifecycle
-        .start_model_request(None, 0, Some(successful_turn_id))
+        .start_model_request(None, 0, None, Some(successful_turn_id))
         .expect("observer should start a model request")
         .completed(None, ModelResponseType::Output);
     lifecycle.context_overflow_retried(1, 900, 600, Some(successful_turn_id));
@@ -70,7 +70,7 @@ fn record_lifecycle_fixtures(lifecycle: &LifecycleEmitter) {
         .expect("observer should start a turn");
     let denied_turn_id = denied_turn.id();
     lifecycle
-        .start_model_request(None, 0, Some(denied_turn_id))
+        .start_model_request(None, 0, None, Some(denied_turn_id))
         .expect("observer should start a model request")
         .failed(ModelErrorType::InvalidOutput, None);
     let mut completed_tool = lifecycle
@@ -113,7 +113,7 @@ fn record_lifecycle_fixtures(lifecycle: &LifecycleEmitter) {
     let cancelled_turn_id = cancelled_turn.id();
     drop(
         lifecycle
-            .start_model_request(None, 0, Some(cancelled_turn_id))
+            .start_model_request(None, 0, None, Some(cancelled_turn_id))
             .expect("observer should start a model request"),
     );
     let mut cancelled_tool = lifecycle
@@ -323,7 +323,7 @@ fn ignores_untracked_turns_tools_and_absent_token_counts() {
     let finished_turn_id = finished_turn.id();
     finished_turn.completed();
     lifecycle
-        .start_model_request(None, 0, Some(finished_turn_id))
+        .start_model_request(None, 0, None, Some(finished_turn_id))
         .expect("observer should start a late model request")
         .completed(None, ModelResponseType::Output);
     let mut late_tool = lifecycle

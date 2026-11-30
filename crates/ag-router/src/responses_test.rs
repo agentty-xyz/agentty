@@ -133,6 +133,22 @@ fn reports_streams_that_close_early_or_carry_invalid_events() {
 }
 
 #[test]
+fn stops_output_text_that_repeats_itself_but_not_reasoning() {
+    // Arrange
+    let filler = r"\n.\n".repeat(1_000);
+    let event = |kind: &str| format!("data: {}\n\n", json!({"type": kind, "delta": filler}));
+    let mut events = EventStream::default();
+
+    // Act
+    let thought = events.push(event("response.reasoning_summary_text.delta").as_bytes());
+    let answered = events.push(event("response.output_text.delta").as_bytes());
+
+    // Assert
+    assert!(matches!(thought, Ok(None)));
+    assert!(matches!(answered, Err(TransportError::RepetitiveOutput)));
+}
+
+#[test]
 fn bounds_one_event_and_one_line() {
     // Arrange
     let oversized = vec![b'x'; SUCCESS_BODY_LIMIT_BYTES + 1];

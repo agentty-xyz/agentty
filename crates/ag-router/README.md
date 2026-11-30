@@ -112,8 +112,12 @@ Completions or Anthropic Messages server that ignores `stream` and answers with 
 body is read as before. `Router::execute_streamed` reports each `ResponseDelta` (text,
 reasoning, or a call's arguments by its position) to a `DeltaObserver` as it arrives.
 The returned completion is decoded exactly as an unstreamed response would be, so deltas
-only preview it. A failure reported inside a stream is classified like an HTTP
-rejection, and a stream that ends before its response finishes is a transport failure.
+only preview it. Answer text that starts repeating one short unit over a long stretch,
+such as filler looping inside a JSON string, stops the stream with
+`ModelError::RepetitiveOutput` instead of running to the output bound; reasoning and
+ordinary tool arguments are not watched. A failure reported inside a stream is
+classified like an HTTP rejection, and a stream that ends before its response finishes
+is a transport failure.
 
 `openai-compatible` applies a conservative policy for servers whose extensions are
 unknown: the API key is optional (`None` sends no `Authorization` header), requests
@@ -158,32 +162,38 @@ and the protocol's `anthropic-version: 2023-06-01` header, which `with_header` r
 System messages become top-level `system` blocks, consecutive messages of one role
 merge, tool results return as `tool_result` blocks, and images as base64 `image` blocks.
 A request without an output bound sends `max_tokens` 16,000
-(`ProviderSpec::with_fallback_max_tokens`), since the API requires one. The schema is
-the native `output_config.format`, or with `StructuredOutputMode::ForcedTool` a
-`structured_output` tool whose input is the answer, forced only for a specification
-without a reasoning mapping, since thinking forbids a forced tool. The native schema
-keeps only the JSON Schema keywords Anthropic structured outputs support: constraints
-such as `maxItems`, `minimum`, or `maxLength` move into the field's `description`,
-`oneOf` becomes `anyOf`, every object sets `additionalProperties: false`, and `anyOf` or
-`allOf` shapes the API rejects are merged into accepted ones where that is safe, while
-the response is still validated against the full schema. A reasoning effort is sent as
-`output_config.effort` with summarized adaptive thinking. A response's signed `thinking`
-and `redacted_thinking` blocks are returned as one JSON array in the reasoning content
-of its first call or output, with markers where its text and calls went, and replayed
-verbatim in that order; other reasoning content is omitted. Signed thinking survives
-only history that grows, so `Router::replays_turn_instructions` tells callers to replay
-earlier turns' instructions as first sent. Text, thinking, and tool-argument deltas
-reach a `DeltaObserver`, thinking blocks separated by a blank line, and a forced-tool
-answer streams as text, after any text the model wrote before the call, which the
-completion leaves out of the answer. Unless `with_cache_breakpoints(false)` turns it
-off, the last tool definition, the last `system` block, and the last message's last
-block that is not signed thinking carry a `cache_control: {"type": "ephemeral"}`
-breakpoint, so a request repeating an earlier prefix reads it from the prompt cache.
-Usage counts cache reads and writes as input and reports the writes. A `max_tokens`,
-`pause_turn`, or `refusal` stop is an incomplete response, a
-`model_context_window_exceeded` stop or a "prompt is too long" `400` is a context
-overflow, and an HTTP `529` keeps its status for the caller's overload handling. A
-stream `error` event fails as the HTTP status its type stands for, such as `529` for
+(`ProviderSpec::with_fallback_max_tokens`), since the API requires one. By default
+(`StructuredOutputMode::Prompt`) the schema is stated in a last `system` block and the
+answer is free text that local validation checks: under the native
+`output_config.format`, Claude Opus 5.5 looped inside a long JSON string until
+`max_tokens`. `with_structured_output(StructuredOutputMode::JsonSchema)` selects the
+native format instead, and each mode is the other's fallback
+(`Router::structured_output_fallback`), which a request picks with
+`GenerationOptions::structured_output`. With `StructuredOutputMode::ForcedTool` the
+answer is a `structured_output` tool whose input is the answer, forced only for a
+specification without a reasoning mapping, since thinking forbids a forced tool. The
+native schema keeps only the JSON Schema keywords Anthropic structured outputs support:
+constraints such as `maxItems`, `minimum`, or `maxLength` move into the field's
+`description`, `oneOf` becomes `anyOf`, every object sets `additionalProperties: false`,
+and `anyOf` or `allOf` shapes the API rejects are merged into accepted ones where that
+is safe, while the response is still validated against the full schema. A reasoning
+effort is sent as `output_config.effort` with summarized adaptive thinking. A response's
+signed `thinking` and `redacted_thinking` blocks are returned as one JSON array in the
+reasoning content of its first call or output, with markers where its text and calls
+went, and replayed verbatim in that order; other reasoning content is omitted. Signed
+thinking survives only history that grows, so `Router::replays_turn_instructions` tells
+callers to replay earlier turns' instructions as first sent. Text, thinking, and
+tool-argument deltas reach a `DeltaObserver`, thinking blocks separated by a blank line,
+and a forced-tool answer streams as text, after any text the model wrote before the
+call, which the completion leaves out of the answer. Unless
+`with_cache_breakpoints(false)` turns it off, the last tool definition, the last
+`system` block, and the last message's last block that is not signed thinking carry a
+`cache_control: {"type": "ephemeral"}` breakpoint, so a request repeating an earlier
+prefix reads it from the prompt cache. Usage counts cache reads and writes as input and
+reports the writes. A `max_tokens`, `pause_turn`, or `refusal` stop is an incomplete
+response, a `model_context_window_exceeded` stop or a "prompt is too long" `400` is a
+context overflow, and an HTTP `529` keeps its status for the caller's overload handling.
+A stream `error` event fails as the HTTP status its type stands for, such as `529` for
 `overloaded_error`. One that arrives before any content is retried as the policy retries
 that status, reported to the `RetryObserver`; one after content began is not, since its
 deltas were already reported.

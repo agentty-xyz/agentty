@@ -664,11 +664,11 @@ async fn sends_only_supported_schema_keywords_and_still_enforces_the_rest_locall
         .with_reasoning(ReasoningMapping::None)
         .with_structured_output(StructuredOutputMode::ForcedTool);
 
+    let native_spec = anthropic(&native, "claude-haiku-5-5")
+        .with_structured_output(StructuredOutputMode::JsonSchema);
+
     // Act
-    let native_error = Router::new([anthropic(&native, "claude-haiku-5-5")])
-        .execute(request()?)
-        .await
-        .err();
+    let native_error = Router::new([native_spec]).execute(request()?).await.err();
     let forced_error = Router::new([forced_spec]).execute(request()?).await.err();
 
     // Assert
@@ -1297,6 +1297,121 @@ async fn retries_a_stream_that_fails_before_any_content_under_the_spec_policy()
     assert_eq!(malformed.error_class(), ErrorClass::InvalidProviderResponse);
     // A status the policy does not retry fails at once, even before content.
     assert_eq!(rejected.error_class(), ErrorClass::ContextOverflow);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn states_the_schema_in_the_prompt_by_default_and_lets_a_request_choose_native_output()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let prompted = server(200, MESSAGE).await;
+    let native = server(200, MESSAGE).await;
+    let refused = server(200, MESSAGE).await;
+    let request = |mode| -> Result<ModelRequest, Box<dyn Error>> {
+        let mut request = structured(
+            "anthropic/claude-opus-5-5",
+            vec![ModelMessage::User("Find the name".to_string())],
+        )?;
+        request.options.structured_output = mode;
+
+        Ok(request)
+    };
+    let schema = conformance::format()?.schema().value().clone();
+    let router = |server: &MockServer| Router::new([anthropic(server, "claude-opus-5-5")]);
+
+    // Act
+    let prompted_answer = router(&prompted).execute(request(None)?).await?;
+    let native_answer = router(&native)
+        .execute(request(Some(StructuredOutputMode::JsonSchema))?)
+        .await?;
+    let forced_tool = router(&refused)
+        .execute(request(Some(StructuredOutputMode::ForcedTool))?)
+        .await
+        .err();
+
+    // Assert
+    for answer in [prompted_answer, native_answer] {
+        assert!(
+            matches!(&answer, Completion::Output { value, .. } if *value == json!({"name": "Ada"}))
+        );
+    }
+    let prompted_body = received_body(&prompted).await?;
+    assert!(prompted_body.get("output_config").is_none());
+    assert_eq!(
+        prompted_body["system"][0]["text"],
+        format!(
+            "When you are done, reply with only a JSON object matching this schema, and nothing \
+             else:\n{schema}"
+        )
+    );
+    let native_body = received_body(&native).await?;
+    assert_eq!(native_body["output_config"]["format"]["schema"], schema);
+    assert!(native_body.get("system").is_none());
+    assert!(matches!(
+        forced_tool,
+        Some(ModelError::UnsupportedGeneration { .. })
+    ));
+    assert!(
+        refused
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    );
+    let router = router(&prompted);
+    assert_eq!(
+        router.structured_output("anthropic/claude-opus-5-5")?,
+        StructuredOutputMode::Prompt
+    );
+    assert_eq!(
+        router.structured_output_fallback("anthropic/claude-opus-5-5")?,
+        Some(StructuredOutputMode::JsonSchema)
+    );
+    assert!(router.structured_output("other/claude-opus-5-5").is_err());
+    assert!(
+        router
+            .structured_output_fallback("other/claude-opus-5-5")
+            .is_err()
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn stops_a_streamed_answer_that_repeats_itself() -> Result<(), Box<dyn Error>> {
+    // Arrange: native output looping inside a JSON string, as Claude Opus
+    // 5.5 did until `max_tokens`.
+    let delta = |text: &str| {
+        json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "text_delta", "text": text},
+        })
+    };
+    let mut events = vec![
+        json!({"type": "message_start", "message": {"id": "msg_loop", "model": "claude-opus-5-5"}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        delta(r#"{"answer":"Done.\n\n"#),
+    ];
+    events.extend((0..2_000).map(|_| delta(r"\n.\n")));
+    events.push(json!({"type": "message_stop"}));
+    let server = event_stream_server(sse(&events)).await;
+    let request = structured(
+        "anthropic/claude-opus-5-5",
+        vec![ModelMessage::User("Find the name".to_string())],
+    )?;
+
+    // Act
+    let error = Router::new([anthropic(&server, "claude-opus-5-5")])
+        .execute(request)
+        .await
+        .err()
+        .ok_or("the request should fail")?;
+
+    // Assert
+    assert!(matches!(error.root_cause(), ModelError::RepetitiveOutput));
+    assert_eq!(error.error_class(), ErrorClass::InvalidOutput);
 
     Ok(())
 }

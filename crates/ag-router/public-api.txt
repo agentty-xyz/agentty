@@ -255,6 +255,7 @@ pub ag_router::ModelError::InvalidToolArguments::reason: alloc::string::String
 pub ag_router::ModelError::InvalidToolCallId
 pub ag_router::ModelError::MissingToolCall
 pub ag_router::ModelError::NoProviderSpec
+pub ag_router::ModelError::RepetitiveOutput
 pub ag_router::ModelError::Request(alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>)
 pub ag_router::ModelError::ResponseBodyTooLarge
 pub ag_router::ModelError::ResponseContentTooLarge
@@ -421,7 +422,10 @@ impl core::marker::StructuralPartialEq for ag_router::RetryKind
 pub ag_router::StructuredOutputMode::ForcedTool
 pub ag_router::StructuredOutputMode::JsonObject
 pub ag_router::StructuredOutputMode::JsonSchema
+pub ag_router::StructuredOutputMode::Prompt
 pub ag_router::StructuredOutputMode::SchemaPrompt
+impl ag_router::StructuredOutputMode
+pub const fn ag_router::StructuredOutputMode::as_str(self) -> &'static str
 impl core::clone::Clone for ag_router::StructuredOutputMode
 pub fn ag_router::StructuredOutputMode::clone(&self) -> Self
 impl core::cmp::Eq for ag_router::StructuredOutputMode
@@ -538,6 +542,7 @@ pub ag_router::GenerationOptions::max_output_tokens: core::option::Option<core::
 pub ag_router::GenerationOptions::prefix_schema: core::option::Option<ag_router::OutputSchema>
 pub ag_router::GenerationOptions::prompt_cache_key: core::option::Option<alloc::string::String>
 pub ag_router::GenerationOptions::reasoning_effort: core::option::Option<ag_router::ReasoningEffort>
+pub ag_router::GenerationOptions::structured_output: core::option::Option<ag_router::StructuredOutputMode>
 impl core::clone::Clone for ag_router::GenerationOptions
 pub fn ag_router::GenerationOptions::clone(&self) -> Self
 impl core::cmp::Eq for ag_router::GenerationOptions
@@ -644,6 +649,8 @@ pub fn ag_router::ProviderSpec::for_model(self, impl core::convert::Into<alloc::
 pub fn ag_router::ProviderSpec::id(&self) -> &str
 pub fn ag_router::ProviderSpec::model(&self) -> core::option::Option<&str>
 pub fn ag_router::ProviderSpec::new(impl core::convert::Into<alloc::string::String>, ag_router::WireProtocol, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ag_router::ProviderSpec::structured_output(&self) -> ag_router::StructuredOutputMode
+pub fn ag_router::ProviderSpec::structured_output_fallback(&self) -> core::option::Option<ag_router::StructuredOutputMode>
 pub fn ag_router::ProviderSpec::validate(&self) -> core::result::Result<(), ag_router::ModelError>
 pub fn ag_router::ProviderSpec::with_auth(self, ag_router::Auth) -> Self
 pub fn ag_router::ProviderSpec::with_cache_breakpoints(self, bool) -> Self
@@ -711,6 +718,8 @@ pub fn ag_router::Router::keeps_prefix_across_schemas(&self, &str) -> core::resu
 pub fn ag_router::Router::new(impl core::iter::traits::collect::IntoIterator<Item = ag_router::ProviderSpec>) -> Self
 pub fn ag_router::Router::replays_reasoning_text(&self, &str) -> core::result::Result<bool, ag_router::ModelError>
 pub fn ag_router::Router::replays_turn_instructions(&self, &str) -> core::result::Result<bool, ag_router::ModelError>
+pub fn ag_router::Router::structured_output(&self, &str) -> core::result::Result<ag_router::StructuredOutputMode, ag_router::ModelError>
+pub fn ag_router::Router::structured_output_fallback(&self, &str) -> core::result::Result<core::option::Option<ag_router::StructuredOutputMode>, ag_router::ModelError>
 pub fn ag_router::Router::validate_generation(&self, &str, &ag_router::GenerationOptions) -> core::result::Result<(), ag_router::ModelError>
 pub fn ag_router::Router::validate_input(&self, &str, &ag_router::TurnInput) -> core::result::Result<(), ag_router::ModelError>
 pub fn ag_router::Router::validate_schema(&self, &str, &ag_router::OutputSchema) -> core::result::Result<(), ag_router::ModelError>

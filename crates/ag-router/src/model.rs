@@ -10,6 +10,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::input::TurnInput;
+use crate::provider_spec::StructuredOutputMode;
 use crate::schema::{self, OutputSchema, OutputValidationError};
 use crate::tool::{ToolCall, ToolDefinition};
 
@@ -159,6 +160,11 @@ pub struct GenerationOptions {
     pub prompt_cache_key: Option<String>,
     /// Requested reasoning depth, if supported by the model.
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Structured-output mode of this request in place of the provider's
+    /// own: that mode or its fallback (see
+    /// [`crate::Router::structured_output_fallback`]); any other fails the
+    /// request with [`ModelError::UnsupportedGeneration`] before sending it.
+    pub structured_output: Option<StructuredOutputMode>,
 }
 
 /// One provider-neutral request.
@@ -513,7 +519,9 @@ impl ModelError {
                 ErrorClass::UnsupportedOutput
             }
             Self::UnsupportedImageInput { .. } => ErrorClass::UnsupportedInput,
-            Self::InvalidJson { .. } | Self::SchemaViolation { .. } => ErrorClass::InvalidOutput,
+            Self::InvalidJson { .. } | Self::SchemaViolation { .. } | Self::RepetitiveOutput => {
+                ErrorClass::InvalidOutput
+            }
             Self::MissingToolCall
             | Self::InvalidToolCallId
             | Self::DuplicateToolCallId { .. }

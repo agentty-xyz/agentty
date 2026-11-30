@@ -11,7 +11,8 @@ use crate::catalog::PricingSource;
 use crate::lifecycle::{
     LifecycleEvent, LifecycleEventKind, LifecycleId, LifecycleObserver, LifecycleOperationGuard,
 };
-use crate::model::{CompletionMetadata, ModelMetadata};
+use crate::model::{CompletionMetadata, ModelErrorType, ModelMetadata};
+use crate::request_option::StructuredOutputMode;
 use crate::telemetry;
 use crate::usage::Cost;
 
@@ -154,9 +155,10 @@ impl TraceState {
             LifecycleEventKind::ModelRequestStarted {
                 model,
                 model_call_id,
+                structured_output,
                 turn_id,
                 ..
-            } => self.start_model(*model_call_id, model.as_ref(), *turn_id),
+            } => self.start_model(*model_call_id, model.as_ref(), *structured_output, *turn_id),
             LifecycleEventKind::ModelRequestCompleted {
                 completion,
                 context_window,
@@ -175,22 +177,19 @@ impl TraceState {
                 http_status,
                 model_call_id,
                 ..
-            } => finish_span(
-                self.model_spans.remove(model_call_id),
-                Some(http_status.map_or_else(
-                    || error_type.as_str().to_string(),
-                    |status| status.to_string(),
-                )),
-                Vec::new(),
-            ),
+            } => self.fail_model(*model_call_id, *error_type, *http_status),
             LifecycleEventKind::ContextOverflowRetried {
                 attempt, turn_id, ..
             } => self.record_overflow_retry(*turn_id, *attempt),
-            LifecycleEventKind::ModelRequestCancelled { model_call_id, .. } => finish_span(
-                self.model_spans.remove(model_call_id),
-                Some(telemetry::ERROR_CANCELLED.to_string()),
-                Vec::new(),
-            ),
+            LifecycleEventKind::StructuredOutputFellBack {
+                from,
+                reason,
+                to,
+                turn_id,
+            } => self.record_structured_output_fallback(*turn_id, *from, *to, reason.as_str()),
+            LifecycleEventKind::ModelRequestCancelled { model_call_id, .. } => {
+                self.cancel_model(*model_call_id);
+            }
             LifecycleEventKind::ToolRequested {
                 provider_call_id,
                 tool_call_id,
@@ -241,6 +240,34 @@ impl TraceState {
                 ..
             } => self.finish_summary(*summary_id, Some(error_type.as_str())),
         }
+    }
+
+    /// Closes a failed model request's span, typed by its HTTP status when
+    /// it has one and else by `error_type`.
+    fn fail_model(
+        &mut self,
+        model_call_id: LifecycleId,
+        error_type: ModelErrorType,
+        http_status: Option<u16>,
+    ) {
+        let error_type = http_status.map_or_else(
+            || error_type.as_str().to_string(),
+            |status| status.to_string(),
+        );
+        finish_span(
+            self.model_spans.remove(&model_call_id),
+            Some(error_type),
+            Vec::new(),
+        );
+    }
+
+    /// Closes a cancelled model request's span.
+    fn cancel_model(&mut self, model_call_id: LifecycleId) {
+        finish_span(
+            self.model_spans.remove(&model_call_id),
+            Some(telemetry::ERROR_CANCELLED.to_string()),
+            Vec::new(),
+        );
     }
 
     /// Closes a completed model request's span with its completion metadata,
@@ -313,6 +340,35 @@ impl TraceState {
         }
     }
 
+    /// Adds a structured-output fallback event to the turn's span.
+    fn record_structured_output_fallback(
+        &self,
+        turn_id: Option<LifecycleId>,
+        from: StructuredOutputMode,
+        to: StructuredOutputMode,
+        reason: &'static str,
+    ) {
+        if let Some(turn) = turn_id.and_then(|turn_id| self.turn_spans.get(&turn_id)) {
+            turn.span().add_event(
+                telemetry::EVENT_STRUCTURED_OUTPUT_FALLBACK,
+                vec![
+                    KeyValue::new(
+                        telemetry::ATTRIBUTE_STRUCTURED_OUTPUT_FALLBACK_FROM,
+                        from.as_str(),
+                    ),
+                    KeyValue::new(
+                        telemetry::ATTRIBUTE_STRUCTURED_OUTPUT_FALLBACK_TO,
+                        to.as_str(),
+                    ),
+                    KeyValue::new(
+                        telemetry::ATTRIBUTE_STRUCTURED_OUTPUT_FALLBACK_REASON,
+                        reason,
+                    ),
+                ],
+            );
+        }
+    }
+
     /// Adds a repeated-tool-call event to the turn's span.
     fn record_repetition(
         &self,
@@ -380,17 +436,20 @@ impl TraceState {
         self.turn_spans.insert(turn_id, context);
     }
 
+    /// Opens a model request's span, naming the structured-output mode it
+    /// asks for when it has one.
     fn start_model(
         &mut self,
         model_call_id: LifecycleId,
         model: Option<&ModelMetadata>,
+        structured_output: Option<StructuredOutputMode>,
         turn_id: Option<LifecycleId>,
     ) {
         let Some(model) = model else {
             return;
         };
         let name = format!("{} {}", telemetry::OPERATION_CHAT, model.model());
-        let attributes = vec![
+        let mut attributes = vec![
             KeyValue::new(
                 telemetry::ATTRIBUTE_OPERATION_NAME,
                 telemetry::OPERATION_CHAT,
@@ -405,6 +464,11 @@ impl TraceState {
             ),
             KeyValue::new(telemetry::ATTRIBUTE_OUTPUT_TYPE, telemetry::OUTPUT_JSON),
         ];
+        attributes.extend(
+            structured_output.map(|mode| {
+                KeyValue::new(telemetry::ATTRIBUTE_STRUCTURED_OUTPUT_MODE, mode.as_str())
+            }),
+        );
         // A turn summarizes at most once at a time, so its open summary span
         // parents its requests; requests outside a turn never nest.
         let summary = turn_id.and_then(|turn_id| {

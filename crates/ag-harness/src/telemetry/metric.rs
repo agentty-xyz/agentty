@@ -40,6 +40,14 @@ pub(crate) const EVENT_TOOL_CALLS_REPEATED: &str = "ag_harness.tool_calls.repeat
 pub(crate) const ATTRIBUTE_REPEATS: &str = "ag_harness.tool_calls.repeats";
 pub(crate) const ATTRIBUTE_STOPPED: &str = "ag_harness.tool_calls.stopped";
 pub(crate) const EVENT_CONTEXT_OVERFLOW_RETRY: &str = "ag_harness.context_overflow.retried";
+pub(crate) const EVENT_STRUCTURED_OUTPUT_FALLBACK: &str = "ag_harness.structured_output.fell_back";
+pub(crate) const ATTRIBUTE_STRUCTURED_OUTPUT_FALLBACK_FROM: &str =
+    "ag_harness.structured_output.fallback.from";
+pub(crate) const ATTRIBUTE_STRUCTURED_OUTPUT_FALLBACK_REASON: &str =
+    "ag_harness.structured_output.fallback.reason";
+pub(crate) const ATTRIBUTE_STRUCTURED_OUTPUT_FALLBACK_TO: &str =
+    "ag_harness.structured_output.fallback.to";
+pub(crate) const ATTRIBUTE_STRUCTURED_OUTPUT_MODE: &str = "ag_harness.structured_output.mode";
 pub(crate) const INSTRUMENTATION_SCOPE: &str = "ag-harness";
 pub(crate) const OPERATION_CHAT: &str = "chat";
 pub(crate) const OPERATION_EXECUTE_TOOL: &str = "execute_tool";
@@ -247,6 +255,7 @@ impl LifecycleMetricState {
             LifecycleEventKind::ModelRequestStarted { turn_id: None, .. }
             | LifecycleEventKind::ToolCallsRepeated { .. }
             | LifecycleEventKind::ContextOverflowRetried { .. }
+            | LifecycleEventKind::StructuredOutputFellBack { .. }
             | LifecycleEventKind::ModelRequestCompleted { .. }
             | LifecycleEventKind::ModelRequestFailed { .. }
             | LifecycleEventKind::ModelRequestCancelled { .. }

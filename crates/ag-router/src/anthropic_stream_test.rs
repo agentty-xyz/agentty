@@ -107,6 +107,48 @@ fn reads_the_answer_tool_input_as_text_and_numbers_only_calls() {
 }
 
 #[test]
+fn stops_answer_text_or_answer_tool_input_that_repeats_itself() {
+    // Arrange: filler as it loops inside a JSON string, streamed in small
+    // deltas; thinking and the input of an ordinary call are not watched.
+    let filler: Vec<String> = (0..700).map(|_| r"\n.\n".to_string()).collect();
+    let deltas = |index: u64, kind: &str, field: &str| -> Vec<String> {
+        filler
+            .iter()
+            .map(|text| delta(index, &json!({"type": kind, field: text})))
+            .collect()
+    };
+    let call =
+        |id: &str, name: &str| json!({"type": "tool_use", "id": id, "name": name, "input": {}});
+    let watched_text = [
+        vec![start(0, &json!({"type": "text", "text": ""}))],
+        deltas(0, "text_delta", "text"),
+    ]
+    .concat();
+    let watched_answer = [
+        vec![start(0, &call("toolu_answer", "structured_output"))],
+        deltas(0, "input_json_delta", "partial_json"),
+    ]
+    .concat();
+    let unwatched = [
+        vec![start(0, &json!({"type": "thinking", "thinking": ""}))],
+        deltas(0, "thinking_delta", "thinking"),
+        vec![start(1, &call("toolu_read", "read"))],
+        deltas(1, "input_json_delta", "partial_json"),
+    ]
+    .concat();
+
+    // Act
+    let text = read(&watched_text).err();
+    let answer = read(&watched_answer).err();
+    let others = read(&unwatched).err();
+
+    // Assert
+    assert!(matches!(text, Some(TransportError::RepetitiveOutput)));
+    assert!(matches!(answer, Some(TransportError::RepetitiveOutput)));
+    assert!(others.is_none());
+}
+
+#[test]
 fn keeps_deltas_only_when_observed() {
     // Arrange
     let text = start(0, &json!({"type": "text", "text": ""}))

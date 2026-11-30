@@ -524,11 +524,17 @@ async fn review(
   of running again, while the last request still carried the earlier result whole, no
   `write` or `bash` call ran since, and the result is larger than the note. The turn
   report lists it as `ToolActivity::ReadRepeated`. `write` and `bash` always run.
-- **Invalid final output gets two corrections.** A final answer that is not valid JSON
-  or violates the schema is re-requested with short, request-only feedback up to twice
-  per turn; `TurnReport::output_corrections` counts these retries, each rejected request
-  is reported with `ModelRequestActivity::rejected_output`, and a third rejection fails
-  the turn.
+- **Invalid final output gets two corrections.** A final answer that is not valid JSON,
+  violates the schema, or was stopped for repeating itself
+  (`ModelError::RepetitiveOutput`) is re-requested with short, request-only feedback up
+  to twice per turn; `TurnReport::output_corrections` counts these retries, each
+  rejected request is reported with `ModelRequestActivity::rejected_output`, and a third
+  rejection fails the turn, unless the model offers a fallback structured-output mode
+  (`Model::structured_output_fallback`). The turn then switches its requests to that
+  mode for one last attempt, and at once when a natively constrained answer repeated
+  itself; it switches at most once. `TurnReport::structured_output_fallbacks` lists the
+  switch, `ModelRequestActivity::structured_output` names each request's mode, and
+  `LifecycleEventKind::StructuredOutputFellBack` reports it to observers and traces.
 - **Malformed tool calls get error results.** A call whose arguments its tool cannot
   decode, such as invalid JSON or a misspelled field, is journaled with its raw
   arguments and answered with an error result naming the problem and the tool's fields,
@@ -951,18 +957,24 @@ registration's `ModelCapabilities` (see "Model catalog" below) and its prices wi
 Requests stream, so thinking, text, and tool arguments arrive as `ItemDelta` events, and
 mark the tools, `system` blocks, and latest message as prompt-cache breakpoints
 (`ProviderSpec::with_cache_breakpoints(false)` turns that off). Context reductions never
-alter the signed thinking of the round a tool loop continues. Structured output uses the
-native `output_config.format`; `StructuredOutputMode::ForcedTool` instead reads the
-answer from a `structured_output` tool call, for models or schemas native output
-rejects. It forces that tool only for a specification without a reasoning mapping, since
-thinking, which current Claude models do by default, forbids a forced tool. A reasoning
-effort turns on summarized adaptive thinking for the models that take one. Signed
-`thinking` and `redacted_thinking` blocks are recorded and replayed verbatim in their
-original place on later requests, and earlier turns replay with their turn instructions
-as first sent (`Model::replays_turn_instructions`), because the newest Claude models
-drop or reject signed thinking after an edited earlier message. Context reductions that
-clear or elide earlier rounds still edit history. Where Anthropic enforces the check, a
-replay after such an edit fails with a `400` unless the request sets
+alter the signed thinking of the round a tool loop continues. Structured output states
+the schema in the system prompt (`StructuredOutputMode::Prompt`) and validates the
+answer locally, because native `output_config.format` made Claude Opus 5.5 loop inside
+long JSON strings; a turn falls back to native output for one last attempt when prompted
+answers stay invalid after the corrections, and back to the prompt when a native answer
+repeats itself. `ModelClient::with_structured_output` or
+`ProviderSpec::with_structured_output` selects native `StructuredOutputMode::JsonSchema`
+per model instead. `StructuredOutputMode::ForcedTool` reads the answer from a
+`structured_output` tool call, for models or schemas native output rejects. It forces
+that tool only for a specification without a reasoning mapping, since thinking, which
+current Claude models do by default, forbids a forced tool. A reasoning effort turns on
+summarized adaptive thinking for the models that take one. Signed `thinking` and
+`redacted_thinking` blocks are recorded and replayed verbatim in their original place on
+later requests, and earlier turns replay with their turn instructions as first sent
+(`Model::replays_turn_instructions`), because the newest Claude models drop or reject
+signed thinking after an edited earlier message. Context reductions that clear or elide
+earlier rounds still edit history. Where Anthropic enforces the check, a replay after
+such an edit fails with a `400` unless the request sets
 `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` under the
 `thinking-binding-controls-2026-08-01` beta, and setting it opts an unenforced account
 into the check. The preset therefore sets it on every request that sends thinking only
