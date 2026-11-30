@@ -145,132 +145,18 @@ freeing space is the user's choice. See
 
 ## Standalone Worktrees
 
-A top-level `ExclusiveWrite` node may work in a task worktree of its session, its
-[`EnvId::TaskWorktree`](@/docs/core-components/durable-components/env.md), instead of
-the session worktree; its children share it. A proposal asks for one with
-`"environment": "standalone"`, and resolution binds the worktree
-`TaskWorktreeId::for_node` derives from the graph and node identities, so resolving the
-proposal again at approval binds the same one. Validation requires one top-level node
-per worktree, a writer with `SessionWorkflow` post-processing, since only its commit
-puts its work on the worktree's branch, and IDs safe for Git and the filesystem.
-
-`ExecutionGraph::task_worktree_base` decides the branch a worktree starts from, from its
-top-level node's direct dependencies: a node in another task worktree brings that
-worktree's branch, so the worktrees stack; a writer in the session worktree brings the
-session branch; readers there bring nothing. A branch another such branch already starts
-from adds nothing, and with none left the worktree starts from the session's base
-branch. Two branches left is `GraphContractError::MultipleBases`, which asks to make one
-of the nodes depend on the other. A child may depend only on work its worktree's branch
-contains, and a top-level node never on its own children. Every writer such a dependency
-names outside the dependent's own worktree must use `SessionWorkflow` post-processing,
-or its edits would stay uncommitted where the worktree never sees them
-(`GraphContractError::UncommittedDependency`).
-
-A worktree's recorded `base_commit` is the tip of its base branch when it was created.
-That branch holds one evolving commit, which a continued owner or a child amends, so the
-base branch's tip can later differ from a dependent's recorded `base_commit`.
-
-The store reserves the worktree inside its top-level node's claim, after every other
-check and before the writer slot, as a `creating` record with that node as owner and the
-base branch. At the session's limit the node stays unclaimed and its progress reports
-`GraphBlockedReason::WorktreeLimit`, which makes the graph `Blocked`; children wait
-until the worktree is `ready` (`GraphBlockedReason::AwaitingParentWorktree`), and a
-retry of the owner reuses its record. A record that another node owns, or another
-worktree whose names it shares, leaves the node unclaimed with
-`GraphBlockedReason::WorktreeConflict`, whose message names both. Agentty's resolver
-locates the worktree beside the session worktree and creates it in `prepare`: under the
-worktree cleanup lane and a session status lease it refuses a branch of the worktree's
-name that does not point at the recorded base commit, touching neither it nor its
-checkout, discards what an interrupted creation left, fixes the base commit, adds the
-worktree, prepares the backend, checks its isolation, marks it ready, and tells the
-session chat. Nodes in a task worktree run beside the session worker, never change the
-session's status or diff, and commit there as one evolving commit against the base
-commit, with commit hooks in their own runtime's sandbox; their branch is never pushed.
-That commit's message goes through `clean_forge_commit_message` before Agentty's trailer
-is added, since the branch is later published as the node's pull request; one that
-cleans to nothing reads `Update node` and the worktree's id.
-
-`SessionManager::remove_task_worktree` removes one worktree for a
-`TaskWorktreeRemovalReason`. It waits briefly for both Env gates, outside the cleanup
-lane so a busy worktree never delays another's creation, then, under the lane, reads
-what the worktree holds before it changes anything, once the record is still in the
-state its reason was decided on (otherwise the answer is `Changed`): Git's lock on its
-record, whether another worktree, such as one moved with `git worktree move`, is checked
-out on its branch, whether its branch holds commits since the base commit or its
-checkout is on another commit, and whether its folder holds uncommitted changes. Work
-its reason may not discard keeps the worktree as it is, except for interrupted creations
-and ownerless records, whose record goes while the work stays on disk. Only then does
-`retire_task_worktree` move the record to `removing`, in the writer transaction claims
-and expansions take, refusing while a queued or running execution works in it, so a
-claim either precedes the retirement or finds the worktree being removed. For a stopped
-owner's worktree it also refuses, from the session's current graph revisions, when the
-owner moved past the execution the removal was decided on, or when a node still to run,
-pending, retried, or waiting for answers, an expansion's included, works in the worktree
-or starts from its branch while its own worktree is not ready yet
-(`ExecutionGraph::worktree_dependents`). Removal refuses an identifier Agentty never
-generates, resolves the repository from the session's worktree or project, deletes a
-real folder without following links in it, unlinks a link or file in its place, lifts
-the lock on the record of a worktree it left being created, which only its interrupted
-`git worktree add` places, then prunes and deletes the branch only while it still points
-at the commit it read and no worktree is checked out on it, so a commit or checkout made
-meanwhile keeps the record. Any other lock keeps everything, and a removal that deleted
-the record also deletes the harness directories of the attempts of the nodes that worked
-there.
-
-`SessionManager::reconcile_task_worktrees` picks each worktree's reason. A `removing`
-record whose removal was cut off goes only when it holds nothing; otherwise it is put
-back into use and the chat says so, since nothing records what allowed the removal. It
-discards `creating` records no execution uses; removes the worktree of an owner canceled
-through the inspector's confirmed node or graph cancel, which `TaskWorktreeLedger`
-records for that execution and forgets after its first removal attempt, a busy one
-included, with its uncommitted changes; removes the worktrees of other stopped owners,
-failed, succeeded, or canceled by a stopped turn or a quit, only when they hold nothing;
-and on merge or archive removes every worktree that holds nothing. A graph's driver
-reconciles its session after each pass that settled or failed nodes and when it stops,
-and the startup sweep reconciles every session that keeps a worktree. The chat hears
-once of work left on disk, a worktree put back, or a removal that fails. The inspector's
-`d` discards a parked owner's worktree in a tracked background task, asking for typed
-confirmation when it holds commits or uncommitted changes, under the same check; once
-the session merged or was canceled, nothing in it runs again, so it discards any owner's
-worktree no execution works in. It also takes a record whose removal keeps failing. A
-session cancel the terminal confirmed, and that proceeds, deletes every task worktree,
-lifting the lock of one being created, so its record goes in the same pass, as its
-prompt says; any other cancel reconciles them as ended, keeping those that hold work and
-saying how many in chat.
-
-`TaskWorktreeSpace` runs the space work of every session in the background, one run at a
-time with at most one more of each kind pending. After a pass that admitted nodes, the
-driver removes the harness directories (`task-<attempt>` under the harness base) of the
-attempts a later settled attempt of the same node superseded, since a rerun replays its
-history from the store, and asks for the session's worktrees to be measured:
-`FsClient::directory_size` walks each ready worktree and its nodes' latest attempt
-directories on a blocking thread, never following a link, and stops after 250,000
-entries per directory, when `record_task_worktree_size` stores the size as a lower
-bound. `SessionManager::task_worktree_usage` reads the sizes, which the inspector shows
-in its header and beside each node's worktree.
-
-Freeing space always asks. `SessionManager::reclaim_offer` lists, for each parked
-worktree of the session (ready, no queued or running execution in it, a real directory
-that passes the isolation check, and a clean status), the directories
-`GitClient::tracked_rule_ignored_directories` returns:
-`git ls-files --others --ignored --exclude-standard --directory` names the ignored paths
-and `git check-ignore -v` the rule that decided each, and only directories decided by a
-`.gitignore` file the repository tracks count, so nothing that only `core.excludesFile`,
-`$GIT_COMMON_DIR/info/exclude`, or an untracked `.gitignore` ignores is offered. Each
-directory of at least 1 MiB is listed with its size, unless its walk was cut short or
-found a bare repository inside (a `HEAD` file beside `objects` and `refs`), which
-`git clean` would remove. `f` gathers the offer in the background and the inspector
-shows it with `ReclaimOffer::fit`, which keeps only what the listing pane shows, at most
-ten rows; the rest is left out of the offer and counted. The renderer records whether
-the whole listing fit, and only then does the typed word confirm. Once the user types
-`reclaim`, `SessionManager::spawn_reclaim` goes through the listed worktrees of that
-session only, stopping once the volume has the room the waiting node needs: under the
-worktree's Env gates alone, it checks again that the worktree is parked, lists again,
-and passes the intersection to `GitClient::clean_ignored`, which runs
-`git --literal-pathspecs clean -f -d -X` in batches under the long command bound, where
-a single `-f` leaves nested repositories alone. Only paths Git reports removing count;
-the chat hears each worktree's outcome, and a reclaim that removed anything measures the
-session again and wakes the graph drivers once.
+A writer may work in a task worktree of its own instead of the session worktree, so
+writers whose work belongs on separate branches run side by side instead of in turn. The
+worktree's identifier is a hash of the graph and node identities, so resolving a
+proposal again at approval binds the same worktree and no model- or user-written text
+reaches a branch or directory name. Its branch holds one evolving commit against a base
+commit fixed at creation, so a retry starts from the same commit, and a base branch
+another worktree started from may later move past the commit it recorded. Removal reads
+what a worktree holds before it changes anything and drops uncommitted changes or
+commits only for a reason that says so, such as the user's confirmed cancel or discard,
+because nothing else records whether that work was wanted. See
+[Task Worktree](@/docs/core-components/durable-components/task-worktree.md) for the
+record, its base rule, and each removal reason.
 
 Publishing a settled worktree's branch as a draft pull request rests on pieces nothing
 calls yet. `GitClient::push_commit_with_lease` pushes one exact commit under an explicit

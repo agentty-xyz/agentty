@@ -39,7 +39,8 @@ A scan walks the graph's current revision in declaration order. For each node:
    [guarantees](@/docs/core-components/durable-components/execution-graph.md#guarantees).
    A writer's claim also asks the disk and writer gates.
 1. **Prepare:** `GraphEnvResolver::prepare` readies the location at most once per claim,
-   such as creating a [task worktree](@/docs/core-components/durable-components/env.md).
+   such as creating a
+   [task worktree](@/docs/core-components/durable-components/task-worktree.md).
 1. **Run:** the node runner executes it on its lane, with the host permission ceiling
    intersected with its definition's permissions.
 1. **Settle:** after the node's effects, `finish` saves the complete schema-valid
