@@ -14,32 +14,28 @@ store admits each node exactly once.
 ## Connections
 
 ```mermaid
-flowchart LR
+flowchart TD
   D[Graph Driver] -->|run_ready_pass| X[Graph Executor]
-  X -->|slots and Env leases| GR[Graph Resources]
+  X -->|slots, leases| GR[Graph Resources]
   X -->|locate, prepare| E[Env Resolver]
-  X -.->|atomic claim, finish, fail| S[(Execution Graph records)]
+  X -.->|claim, finish, fail| S[(Graph records)]
   X -->|GraphRunRequest| N[Node runner]
-  N -->|writer in the session worktree| SW[Serial session worker]
-  N -->|reader or task-worktree node| B[Lane beside the worker]
+  N -->|session writer| SW[Serial session worker]
+  N -->|reader, task worktree| B[Lane beside the worker]
   N -->|fresh node| U[Utility worker]
-  SW --> R[Agent Runtime]
-  B --> R
-  U --> R
 ```
 
 ## One Node's Path
 
 A scan walks the graph's current revision in declaration order. For each node:
 
-1. **Slot:** take one of the shared graph dispatch slots. A fresh node also takes its
-   in-memory Env lease here; a task-conversation runner takes it once the session worker
-   selects the command, so earlier session commands never wait behind it.
+1. **Slot:** take one of the shared graph dispatch slots and, for a fresh node, its
+   [Env lease](@/docs/core-components/execution-components/graph-resources.md#workspace-access).
 1. **Budget:** reserve the node's first provider call.
 1. **Locate:** `GraphEnvResolver::locate` names where the node would run, with no
    durable effect.
-1. **Claim:** `GraphDispatchRepository::claim_gated` checks and creates the execution in
-   one transaction; see
+1. **Claim:** `GraphDispatchRepository::claim`, or `claim_gated` for a writer, checks
+   and creates the execution in one transaction; see
    [guarantees](@/docs/core-components/durable-components/execution-graph.md#guarantees).
    A writer's claim also asks the disk and writer gates.
 1. **Prepare:** `GraphEnvResolver::prepare` readies the location at most once per claim,
@@ -52,7 +48,10 @@ A scan walks the graph's current revision in declaration order. For each node:
 
 A refused step leaves the node unclaimed and returns what it took, as
 [Graph Resources](@/docs/core-components/execution-components/graph-resources.md)
-describes; an admitted node holds its leases through settlement.
+describes; an admitted node holds its leases through settlement. A running call scans
+again when one of its nodes settles, a resource it waited for frees, or the host calls
+`rescan`, and reloads the graph each time. With `with_wave_limit`, each wave settles
+first.
 
 ## Contexts and Lanes
 
@@ -67,29 +66,24 @@ isolated history; `GraphContext::Fresh` starts an independent utility run per ex
 | Fresh utility                        | The utility worker, through `GraphUtilityRunner`    |
 
 Agentty admits fresh nodes of explicitly launched graphs only as `SharedRead`, so their
-writers are task conversations; focused review's fresh nodes are `BackgroundRead`. A
-node beside the worker leaves session status to its graph lease, so it neither waits for
-nor hides a pending chat question; stopping the session cancels it. A fresh node may
-coordinate child utility calls through `RunWorker::coordinate_recorded`, as the focused
-review's do: it holds no utility slot while they run and settles after their cleanup.
+writers are task conversations. A node beside the worker leaves session status to its
+graph lease, so it neither waits for nor hides a pending chat question; stopping the
+session cancels it.
 
-## Scans
+## Focused Review
 
-- A running call scans again when one of its nodes settles, when a slot, writer slot, or
-  Env it waited for frees, or when the host calls `GraphExecutor::rescan`. A node that
-  becomes ready starts while its peers still run.
-- Each scan reloads the graph, so nodes an expansion appended dispatch in the same call.
-  With `with_wave_limit`, as focused review uses, each wave settles before the next.
-- The call returns once a scan admitted nothing and nothing it admitted still runs. A
-  failure or canceled run scope starts nothing more and returns after every admitted
-  node settled; `run_ready_pass` keeps the receipts of the nodes it admitted.
+Each focused-review generation launches its own graph of `BackgroundRead` fresh nodes,
+one per diff fragment, joined by a cross-file node and a consolidation node. It runs
+with `with_wave_limit`, and each node coordinates its child utility calls through
+`RunWorker::coordinate_recorded`, holding no utility slot while they run. See
+[Focused Review Graph](@/docs/architecture/execution-graphs.md#focused-review-graph).
 
 ## Graph Driver
 
 Agentty's `GraphDriver` follows one graph from an explicit launch, approval, or resume
 until the graph completes or is canceled. It keeps the executor and live budgets when
-dispatch stops. Only an explicit resume, an approved expansion, or a saved chat reply
-starts a stopped one again, whether the user or an orchestrator directive asks.
+dispatch stops; what starts a stopped one again is in the
+[guarantees](@/docs/core-components/durable-components/execution-graph.md#guarantees).
 
 - While its session is in a state that cannot dispatch, it parks and leaves the writer
   queue until woken.
@@ -103,10 +97,11 @@ starts a stopped one again, whether the user or an orchestrator directive asks.
 
 ## Session Status and Settlement
 
-Each running node, and each task worktree being prepared, holds a `GraphActivity` lease
-that shows the session `InProgress` until the driver settles the pass that ran it,
-including between a node and the dependent it unblocks. The lease's recovery operation
-never blocks graph claims.
+Each running node, each task worktree being prepared, and each proposal generation and
+reply decision holds a `GraphActivity` lease that shows the session `InProgress`. A
+node's lease lasts until the driver settles the pass that ran it, including between a
+node and the dependent it unblocks. The lease's recovery operation never blocks graph
+claims.
 
 A run turns terminal before settlement stores its response, so hosts sample
 `GraphExecutor::unsettled_executions` before reading progress and report those nodes as

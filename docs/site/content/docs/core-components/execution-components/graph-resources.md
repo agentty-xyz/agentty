@@ -58,19 +58,20 @@ outside a node, such as removing a task worktree, takes both of its gates throug
 
 ## Limits
 
-| Resource        | Limit                               | Wait               | Freed by                            |
-| --------------- | ----------------------------------- | ------------------ | ----------------------------------- |
-| Dispatch slot   | 8 nodes at once across all sessions | `AwaitingDispatch` | A node settling                     |
-| Env lease       | The access rules above              | `AwaitingDispatch` | The holder settling                 |
-| Provider calls  | The graph's named budget            | `BudgetExhausted`  | A recorded extension                |
-| Active Env work | The access rules, across graphs     | `EnvironmentBusy`  | That work ending                    |
-| Task worktrees  | 10 per session                      | `WorktreeLimit`    | Removing one                        |
-| Free disk       | The disk floor below                | `DiskSpace`        | Freed space, seen within a minute   |
-| Writer slot     | `Graph Writers`, at most 8          | `WriterCapacity`   | A writer settling, or a larger pool |
+| Resource        | Limit                                                                                                       | Wait               | Freed by                            | Graph reads |
+| --------------- | ----------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------- | ----------- |
+| Dispatch slot   | 8 nodes at once across all sessions                                                                         | `AwaitingDispatch` | A node settling                     | Running     |
+| Env lease       | The access rules above                                                                                      | `AwaitingDispatch` | The holder settling                 | Running     |
+| Provider calls  | The graph's named [budget](@/docs/core-components/execution-components/run-worker.md#admission-and-budgets) | `BudgetExhausted`  | A recorded extension                | Blocked     |
+| Active Env work | The access rules, across graphs                                                                             | `EnvironmentBusy`  | That work ending                    | Blocked     |
+| Task worktrees  | [10 per session](@/docs/core-components/durable-components/env.md)                                          | `WorktreeLimit`    | Removing one                        | Blocked     |
+| Free disk       | The disk floor below                                                                                        | `DiskSpace`        | Freed space, seen within a minute   | Blocked     |
+| Writer slot     | `Graph Writers`, at most 8                                                                                  | `WriterCapacity`   | A writer settling, or a larger pool | Running     |
 
-See
-[budgets](@/docs/core-components/execution-components/run-worker.md#admission-and-budgets)
-and [task worktree records](@/docs/core-components/durable-components/env.md).
+Graph progress shows each wait on its pending node. A graph reads `Blocked` once every
+pending node has a blocking wait and nothing runs, which releases the session's
+automatic review hold; user wording of the waits is in
+[the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals).
 
 ## Writer Pool
 
@@ -97,18 +98,9 @@ A claim that would create a task worktree is admitted only while the worktree vo
 free, where `floor` is the `Free Disk Floor` setting (20 GiB by default), `largest` the
 largest measured worktree of the project, and `unmeasured` its worktrees being created
 or not yet measured, so nodes ready together are not all admitted on one reading. The
-resolver samples free space in `locate`; a failed sample admits. A refusal deletes
-nothing: the driver says once in chat where to free space, places the node again every
-minute, and has the project's unmeasured worktrees measured.
-
-## What a Wait Means
-
-Graph progress shows each wait on its pending node, as text in the terminal and on
-remote devices. `AwaitingDispatch` and `WriterCapacity` free on their own, so the graph
-keeps reading as running. Once every pending node waits for something else and nothing
-runs, the graph reads `Blocked`, which releases the session's automatic review hold.
-User wording of these waits is in
-[the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals).
+resolver samples free space in `locate`; a failed sample admits. On a refusal the driver
+says once in chat where to free space, places the node again every minute, and has the
+project's unmeasured worktrees measured.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md#resource-limits) for why
 the checks run in this order.

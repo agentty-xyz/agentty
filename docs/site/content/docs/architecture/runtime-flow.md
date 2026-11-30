@@ -589,8 +589,9 @@ text, so it never fails the turn. A completed Codex turn waits briefly for answe
 rejected. A Codex turn retried after a runtime restart or context compaction resends the
 prompts it already accepted.
 
-The static `GraphExecutor` drains dependency-ready graph nodes through the same session
-and utility paths; see [Execution Graphs](@/docs/architecture/execution-graphs.md).
+The `GraphExecutor` runs dependency-ready graph nodes on the session and utility paths
+and on lanes beside the serial session worker; see
+[Graph Executor](@/docs/core-components/execution-components/graph-executor.md).
 
 ## Utility run supervision
 

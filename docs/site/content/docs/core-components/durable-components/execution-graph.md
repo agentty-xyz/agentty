@@ -48,7 +48,7 @@ flowchart LR
 - A node is admitted once, in the same transaction that checks its revision, gates, Env
   conflicts, and exact inputs.
 - Successful provider execution alone does not satisfy a result gate, accept an output,
-  or complete a task.
+  or complete a task. Acceptance names one exact validated output version.
 - Restart restores snapshots and results without dispatching work; resume is explicit,
   by control or by a chat reply saved before the restart.
 - Cancellation is terminal for that graph. Deleting the owning session removes its graph
