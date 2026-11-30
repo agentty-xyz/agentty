@@ -5,6 +5,7 @@
 mod block;
 mod module_tree;
 mod render;
+mod rust_text;
 mod source;
 mod task;
 

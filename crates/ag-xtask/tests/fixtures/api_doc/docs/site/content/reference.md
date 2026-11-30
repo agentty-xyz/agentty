@@ -83,12 +83,12 @@ Text outside the blocks is never touched.
 
 <!-- api-docs:begin methods crates/demo/src/service.rs#Service (generated: edit the source, not this table) -->
 
-| Method         | Parameters                               | Returns       | Errors                                                       | Description                                                |
-| -------------- | ---------------------------------------- | ------------- | ------------------------------------------------------------ | ---------------------------------------------------------- |
-| `new`          |                                          | `Self`        |                                                              | Builds a service.                                          |
-| `close`        | `&mut self`; `id: u32`                   | `()`          |                                                              | Closes the session `id`.                                   |
-| `open` (async) | `&self`; `request: request::OpenRequest` | `Option<u32>` | `Error`: Rejects an unknown `session_id` or a \<closed> one. | Opens a session, see `request::OpenRequest`. Waits for it. |
-| `supports`     | `&self`; `name: &str`                    | `bool`        |                                                              | Reports whether `name` is served.                          |
+| Method         | Parameters                                                                         | Returns       | Errors                                                       | Description                                                |
+| -------------- | ---------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------ | ---------------------------------------------------------- |
+| `new`          |                                                                                    | `Self`        |                                                              | Builds a service.                                          |
+| `close`        | `&mut self`; `id: u32`                                                             | `()`          |                                                              | Closes the session `id`.                                   |
+| `open` (async) | `&self`; `request: request::OpenRequest` with `id: u32` and `note: Option<String>` | `Option<u32>` | `Error`: Rejects an unknown `session_id` or a \<closed> one. | Opens a session, see `request::OpenRequest`. Waits for it. |
+| `supports`     | `&self`; `name: &str`                                                              | `bool`        |                                                              | Reports whether `name` is served.                          |
 
 <!-- api-docs:end -->
 

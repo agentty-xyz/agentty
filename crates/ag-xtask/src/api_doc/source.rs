@@ -4,16 +4,22 @@
 //! doc comment.
 
 use proc_macro2::{Span, TokenStream, TokenTree};
-use quote::ToTokens;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Expr, ExprLit, FnArg, GenericArgument, ImplItem, Item, ItemImpl, Lit, Meta,
-    PathArguments, ReturnType, Signature, TraitItem, Type, TypeParamBound, Visibility,
+    Attribute, Expr, ExprLit, Fields, FnArg, GenericArgument, Generics, ImplItem, Item, ItemImpl,
+    ItemStruct, Lit, Meta, PatType, PathArguments, ReturnType, Signature, TraitItem, Type,
+    TypeParamBound, Visibility,
 };
 
 use crate::api_doc::block::Block;
 use crate::api_doc::module_tree::{ModuleFile, conditions, test_only};
 use crate::api_doc::render::{cell, code_span, keyed_table};
+use crate::api_doc::rust_text::{
+    generics_text, pattern_text, receiver_text, tokens_text, type_text,
+};
+
+/// Suffix of a parameter type whose public fields the table lists.
+const REQUEST_SUFFIX: &str = "Request";
 
 /// One item of a crate with the file it is in and the `cfg` conditions of
 /// the modules around it.
@@ -301,7 +307,7 @@ fn methods<'files>(items: &[Located<'files>], target: &str) -> Result<Vec<Method
             "{file}:{}: a block of `{target}` calls `{}!`, whose methods cannot be read from \
              source",
             line(path.segments[0].ident.span()),
-            rust(path)
+            tokens_text(path)
         ))
     };
     for (file, item, outer) in items {
@@ -357,14 +363,7 @@ fn row(
     let name = signature.ident.to_string();
     let documentation = documentation(attributes);
     let generics = &signature.generics;
-    let mut method = code_span(&format!(
-        "{name}{}{}",
-        rust(generics),
-        generics
-            .where_clause
-            .as_ref()
-            .map_or_else(String::new, |clause| format!(" {}", rust(clause)))
-    ));
+    let mut method = code_span(&format!("{name}{}", generics_text(generics)));
     let (returned, future) = match &signature.output {
         ReturnType::Default => (None, false),
         ReturnType::Type(_, output) => match future_output(output) {
@@ -385,7 +384,7 @@ fn row(
         around
             .into_iter()
             .chain(conditions(attributes))
-            .map(|condition| format!("only with `{}`", rust(&condition))),
+            .map(|condition| format!("only with `{}`", tokens_text(&condition))),
     );
     if !qualities.is_empty() {
         method = format!("{method} ({})", qualities.join(", "));
@@ -394,12 +393,8 @@ fn row(
         .inputs
         .iter()
         .map(|input| match input {
-            FnArg::Receiver(receiver) => code_span(&rust(receiver)),
-            FnArg::Typed(parameter) => code_span(&format!(
-                "{}: {}",
-                rust(&parameter.pat),
-                rust(&parameter.ty)
-            )),
+            FnArg::Receiver(receiver) => code_span(&receiver_text(receiver)),
+            FnArg::Typed(parameter) => self::parameter(parameter, generics, items),
         })
         .collect::<Vec<_>>();
     let (success, error) = match returned {
@@ -433,6 +428,70 @@ fn row(
         errors,
         cell(&first_paragraph(&documentation)),
     ])
+}
+
+/// Returns `name: Type` of `parameter`. When its type, behind a reference
+/// or an `Option`, is a request, the public fields of the struct of that
+/// name follow, with how many fields are private; a request that is a
+/// generic parameter, an enum, or a type the crate does not define once
+/// is marked as not expanded.
+fn parameter(parameter: &PatType, generics: &Generics, items: &[Located<'_>]) -> String {
+    let text = code_span(&format!(
+        "{}: {}",
+        pattern_text(&parameter.pat),
+        type_text(&parameter.ty)
+    ));
+    let mut inner = parameter.ty.as_ref();
+    loop {
+        inner = match inner {
+            Type::Reference(reference) => &reference.elem,
+            _ if type_name(inner).is_some_and(|name| name == "Option") => {
+                match type_arguments(inner).first() {
+                    Some(wrapped) => wrapped,
+                    None => break,
+                }
+            }
+            _ => break,
+        };
+    }
+    let Some(request) = type_name(inner).filter(|name| name.ends_with(REQUEST_SUFFIX)) else {
+        return text;
+    };
+    let generic = generics
+        .type_params()
+        .any(|parameter| parameter.ident == request);
+    let definitions: Vec<&ItemStruct> = items
+        .iter()
+        .filter_map(|(_, item, _)| match item {
+            Item::Struct(definition) if definition.ident == request => Some(definition),
+            _ => None,
+        })
+        .collect();
+    let (false, [definition]) = (generic, definitions.as_slice()) else {
+        return format!("{text} (fields not expanded)");
+    };
+    let named = match &definition.fields {
+        Fields::Named(named) => named,
+        Fields::Unit => return text,
+        Fields::Unnamed(_) => return format!("{text} (fields not expanded)"),
+    };
+    let (public, private): (Vec<_>, Vec<_>) = named
+        .named
+        .iter()
+        .partition(|field| matches!(field.vis, Visibility::Public(_)));
+    let mut fields: Vec<String> = public
+        .iter()
+        .filter_map(|field| field.ident.as_ref().map(|name| (name, &field.ty)))
+        .map(|(name, kind)| code_span(&format!("{name}: {}", type_text(kind))))
+        .collect();
+    if !private.is_empty() {
+        fields.push(format!("{} private", private.len()));
+    }
+    match fields.as_slice() {
+        [] => text,
+        [only] => format!("{text} with {only}"),
+        [listed @ .., last] => format!("{text} with {} and {last}", listed.join(", ")),
+    }
 }
 
 /// Returns the name of the type a path type ends in.
@@ -527,8 +586,10 @@ fn outcome(returned: &Type, items: &[Located<'_>]) -> Result<(String, Option<Str
     };
     if name == "Result" {
         match (arguments.as_slice(), module.as_deref()) {
-            ([success, error], _) => return Ok((rust(*success), Some(rust(*error)))),
-            ([success], Some("io")) => return Ok((rust(*success), Some("io::Error".to_string()))),
+            ([success, error], _) => return Ok((type_text(success), Some(type_text(error)))),
+            ([success], Some("io")) => {
+                return Ok((type_text(success), Some("io::Error".to_string())));
+            }
             ([], Some("fmt")) => return Ok(("()".to_string(), Some("fmt::Error".to_string()))),
             _ => {}
         }
@@ -543,10 +604,10 @@ fn outcome(returned: &Type, items: &[Located<'_>]) -> Result<(String, Option<Str
         if name == "Result" {
             return Err(format!(
                 "cannot tell the error type of `{}`",
-                rust(returned)
+                type_text(returned)
             ));
         }
-        return Ok((rust(returned), None));
+        return Ok((type_text(returned), None));
     };
     let [aliased_success, error] = type_arguments(&alias.ty)[..] else {
         return Err(format!("cannot tell the error type of the alias `{name}`"));
@@ -557,8 +618,10 @@ fn outcome(returned: &Type, items: &[Located<'_>]) -> Result<(String, Option<Str
         .next()
         .map(|parameter| parameter.ident.to_string());
     let success = match (parameter, arguments.first()) {
-        (Some(parameter), Some(argument)) if rust(aliased_success) == parameter => rust(*argument),
-        (None, None) => rust(aliased_success),
+        (Some(parameter), Some(argument)) if type_text(aliased_success) == parameter => {
+            type_text(argument)
+        }
+        (None, None) => type_text(aliased_success),
         _ => {
             return Err(format!(
                 "cannot tell the success type of the alias `{name}`"
@@ -566,7 +629,7 @@ fn outcome(returned: &Type, items: &[Located<'_>]) -> Result<(String, Option<Str
         }
     };
 
-    Ok((success, Some(rust(error))))
+    Ok((success, Some(type_text(error))))
 }
 
 /// Returns whether `attributes` hide the item from documentation.
@@ -576,7 +639,7 @@ fn hidden(attributes: &[Attribute]) -> bool {
             && attribute
                 .meta
                 .require_list()
-                .is_ok_and(|list| rust(&list.tokens) == "hidden")
+                .is_ok_and(|list| tokens_text(&list.tokens) == "hidden")
     })
 }
 
@@ -668,27 +731,6 @@ fn prose(lines: &[&str]) -> String {
         text.push_str(separator);
         text.push_str(item.unwrap_or(line));
         in_list |= item.is_some();
-    }
-
-    text
-}
-
-/// Returns the source of `node` with the spacing a reader writes, and
-/// without the `crate::` prefix, which names no crate on a page.
-fn rust(node: &impl ToTokens) -> String {
-    let mut text = node.to_token_stream().to_string();
-    for (spaced, written) in [
-        (" :: ", "::"),
-        (" <", "<"),
-        ("< ", "<"),
-        (" >", ">"),
-        (" ,", ","),
-        (" : ", ": "),
-        ("& ", "&"),
-        ("? ", "?"),
-        ("crate::", ""),
-    ] {
-        text = text.replace(spaced, written);
     }
 
     text

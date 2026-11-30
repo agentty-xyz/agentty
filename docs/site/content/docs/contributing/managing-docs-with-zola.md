@@ -128,7 +128,11 @@ method of the trait, default methods included; `hidden=include` adds the methods
 - its name, generics, and whether it is `async`, `const`, `unsafe`, or compiled only
   under a `cfg` condition, set on the method, its `impl` block, its module, or a `mod`
   declaration that reaches its file;
-- its receiver, or none for an associated function, and each parameter with its type;
+- its receiver, or none for an associated function, and each parameter with its type,
+  written from the syntax tree; for a parameter whose type, behind a reference or an
+  `Option`, ends in `Request`, the public fields of the crate's struct of that name and
+  how many are private, or "fields not expanded" for an enum, a generic parameter, or a
+  type the crate does not define once;
 - the success type of a `Result`, an `impl Future`, or a boxed future, and the error
   type, read through a type alias of the crate;
 - the `# Errors` section of a fallible method, which must exist and not be empty, and
