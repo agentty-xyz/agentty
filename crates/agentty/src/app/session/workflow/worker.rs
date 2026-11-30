@@ -52,7 +52,8 @@ use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::transient_message::{GeneratedTurnLabels, GeneratedTurnUpdate};
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{
-    AppRepositories, GRAPH_NODE_ACTIVITY_OPERATION_KIND, OperationRepository, SessionOperationRow,
+    AppRepositories, AutomaticTurnRelease, GRAPH_NODE_ACTIVITY_OPERATION_KIND, OperationRepository,
+    SessionOperationRow,
 };
 use crate::infra::fs::FsClient;
 
@@ -97,9 +98,11 @@ pub(super) struct TurnMetadata {
     /// answer may send to a graph node: a new or queued message, or a shown
     /// message from a device, but not answers to questions.
     pub(super) forwards_prompt: bool,
-    /// What the turn's graph directives may name, set at turn start when a
-    /// user chat turn of an orchestrated session carries a status brief;
-    /// `None` for every other turn, whose directives the host ignores.
+    /// What the turn's graph directives may name: set at turn start when a
+    /// user chat turn of an orchestrated session carries a status brief,
+    /// and carried from when it is queued by an automatic turn, which marks
+    /// its batch; `None` for every other turn, whose directives the host
+    /// ignores.
     pub(super) orchestrator: Option<Box<OrchestratorScope>>,
     /// Published-upstream reference captured when the turn was queued,
     /// consumed after turn completion by the auto-push workflow.
@@ -680,8 +683,8 @@ pub(super) struct SessionWorkerContext {
     /// Harness models a Fast default naming one needs ready before title
     /// and auto-commit utility prompts use it.
     pub(super) harness_models: HarnessModels,
-    /// What a user chat turn needs when the session orchestrates its
-    /// graphs.
+    /// What a user chat turn or an automatic turn needs when the session
+    /// orchestrates its graphs.
     pub(super) orchestration: TurnOrchestration,
     /// In-memory queue of prompts staged while the session is `InProgress`.
     ///
@@ -2086,8 +2089,8 @@ impl SessionWorkerService {
                 &context.transcript,
                 &context.app_event_tx,
                 &context.session_update_versions,
-                &context.session_id,
-                batch_id,
+                (&context.session_id, batch_id),
+                AutomaticTurnRelease::Abandoned,
             )
             .await;
         }

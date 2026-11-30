@@ -1083,9 +1083,13 @@ async fn a_graph_that_ran_before_its_session_orchestrated_announces_nothing_old(
     // Arrange: `research` ran under a version without orchestration, so
     // the session has neither its orchestration nor its events.
     let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    // The completed graph's notices are all shown first, and the
+    // orchestration goes before its events, so a late reconcile records
+    // and announces nothing into the state the next statements replace.
+    wait_for_transcript(&app, "[Graph] `research` completed.").await;
     for statement in [
-        "DELETE FROM session_orchestration_event",
         "DELETE FROM session_orchestration",
+        "DELETE FROM session_orchestration_event",
         "UPDATE execution_graph_execution SET created_at = 1",
     ] {
         sqlx::query(statement)
@@ -1160,7 +1164,7 @@ async fn an_automatic_turns_brief_lists_the_events_it_holds_and_offers_only_its_
     app.services
         .db()
         .session_orchestration()
-        .claim_automatic_turn("sess", "auto", 16)
+        .claim_automatic_turn("sess", "auto")
         .await
         .expect("claim");
 

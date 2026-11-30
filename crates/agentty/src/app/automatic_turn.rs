@@ -1,27 +1,30 @@
 //! Automatic orchestrator turns: turns the host starts without the user on
 //! the settlement events of an orchestrated session that no turn claimed.
 //!
-//! An automatic turn never edits files, commits, or pushes. It runs
-//! read-only with its branch effects withheld, spends at most the
-//! [`SessionOrchestration::AUTOMATIC_TURN_CALLS`] it allots from the
-//! session's pool when it is queued, and may send only the directives in
-//! [`AUTOMATIC_DIRECTIVE_KINDS`]. It holds the events it shows from the
-//! moment it is queued, so a turn that fails or is stopped never starts
-//! again on them: they go to the user's next turn instead.
+//! The turn itself writes nothing: it runs read-only with its branch
+//! effects withheld, makes at most three provider attempts, and runs only
+//! with its own brief. The directives it may send, the ones in
+//! [`AUTOMATIC_DIRECTIVE_KINDS`], do start work that writes: a graph it
+//! starts or extends runs nodes that edit the session worktree, and a node
+//! that does auto-commits and pushes a published branch. That work stays
+//! within the session's pool, its bound on unsettled nodes, two structural
+//! directives per response, and the cap on automatic turns in a row.
 //!
-//! [`SessionOrchestration::AUTOMATIC_TURN_CALLS`]: crate::infra::db::SessionOrchestration::AUTOMATIC_TURN_CALLS
+//! A turn holds the events it shows from the moment it is queued. One that
+//! fails, is stopped, or cannot start gives them to the user's next turn,
+//! and no automatic turn starts on them again.
 
 use std::sync::{Arc, Mutex};
 
 use ag_protocol::GraphDirectiveKind;
 use tokio::sync::mpsc;
 
-use crate::app::AppEvent;
 use crate::app::service::SessionUpdateVersionMap;
 use crate::app::session::SessionTaskService;
+use crate::app::{App, AppEvent};
 use crate::domain::session_message::SessionTranscript;
 use crate::domain::transcript_notice::TranscriptNotice;
-use crate::infra::db::AppRepositories;
+use crate::infra::db::{AppRepositories, AutomaticTurnRelease, DbError};
 
 /// Directive kinds an automatic turn may send: the ones that start or
 /// continue work within the pool. Accepting an output, canceling or
@@ -35,19 +38,20 @@ pub(crate) const AUTOMATIC_DIRECTIVE_KINDS: &[GraphDirectiveKind] = &[
 ];
 
 /// Releases the automatic turn `batch_id` of `session_id`, which ended
-/// before it persisted, and says so in its chat: its events show in the
-/// user's next turn and never start another automatic turn.
+/// before it persisted as `release` says, and says so in its chat: its
+/// events show in the user's next turn and never start another automatic
+/// turn.
 pub(crate) async fn release_automatic_turn(
     db: &AppRepositories,
     transcript: &Arc<Mutex<SessionTranscript>>,
     app_event_tx: &mpsc::UnboundedSender<AppEvent>,
     session_update_versions: &SessionUpdateVersionMap,
-    session_id: &str,
-    batch_id: &str,
+    (session_id, batch_id): (&str, &str),
+    release: AutomaticTurnRelease,
 ) {
     match db
         .session_orchestration()
-        .release_automatic_turn(session_id, batch_id)
+        .release_automatic_turn(session_id, batch_id, release)
         .await
     {
         Ok(true) => {
@@ -66,6 +70,25 @@ pub(crate) async fn release_automatic_turn(
         }
         Ok(false) => {}
         Err(error) => tracing::warn!(%error, "an automatic turn could not be released"),
+    }
+}
+
+impl App {
+    /// Releases every automatic turn a previous run of the application
+    /// left queued or running, so none runs late: its events go to the
+    /// user's next turn.
+    ///
+    /// # Errors
+    /// Returns an error when the release cannot be recorded, which fails
+    /// startup like the other recoveries.
+    pub(crate) async fn release_leftover_automatic_turns(
+        repositories: &AppRepositories,
+    ) -> Result<(), DbError> {
+        repositories
+            .session_orchestration()
+            .release_unfinished_automatic_turns()
+            .await
+            .map(|_| ())
     }
 }
 

@@ -1,15 +1,16 @@
-//! The status brief that a user chat turn of an orchestrated session reads,
-//! and the scope of targets that turn's graph directives may name.
+//! The status brief that a user chat turn or an automatic turn of an
+//! orchestrated session reads, and the scope of targets that turn's graph
+//! directives may name.
 //!
 //! A session orchestrates its graphs once the approval of its first graph
 //! proposal switched orchestration on. Each user chat turn of such a
-//! session then carries a brief, built at turn start from this session's
-//! own graphs only: the graphs a new graph request may extend, with their
-//! nodes as the inspector projects them, what waits for a reply, the
-//! session document's newest entries, the agent catalog, and the shared
-//! limits. Every string from a node, a note, a question, an error, or a
-//! repository agent is untrusted; the adapter that renders the brief
-//! strips hidden characters and escapes it. The scope keeps exactly the
+//! session then carries a brief, and so does each automatic turn, built at
+//! turn start from this session's own graphs only: the graphs a new graph
+//! request may extend, with their nodes as the inspector projects them, what
+//! waits for a reply, the session document's newest entries, the agent catalog,
+//! and the shared limits. Every string from a node, a note, a question, an
+//! error, or a repository agent is untrusted; the adapter that renders the
+//! brief strips hidden characters and escapes it. The scope keeps exactly the
 //! handles and identifiers the bounded brief lists, so a directive can name
 //! nothing the turn was not shown.
 
@@ -152,11 +153,11 @@ impl ForwardableMessage {
     }
 }
 
-/// What a session worker's user chat turns need when the session
-/// orchestrates its graphs.
+/// What a session worker's user chat turns and automatic turns need when
+/// the session orchestrates its graphs.
 #[derive(Clone)]
 pub(crate) struct TurnOrchestration {
-    /// Builds the status brief of a user chat turn.
+    /// Builds the status brief of a user chat turn or an automatic turn.
     pub(crate) briefs: Arc<dyn OrchestratorBriefSource>,
     /// Counts the prompts steered into the session's running turns, so a
     /// turn can tell that a later message reached it.

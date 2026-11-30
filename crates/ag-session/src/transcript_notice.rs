@@ -15,8 +15,8 @@ pub enum TranscriptNotice {
     Apply,
     /// Automatic focused-review addressing status.
     AutoAddress,
-    /// An orchestrator turn the host started without the user, or why the
-    /// host stopped starting them.
+    /// An orchestrator turn the host started without the user, such as one
+    /// that ended before it finished.
     AutomaticTurn,
     /// Automatic published-branch push result.
     BranchPush,

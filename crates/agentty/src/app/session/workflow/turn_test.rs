@@ -23,7 +23,7 @@ use super::super::worker::{SessionWorkerContext, TurnMetadata};
 use super::{
     LiveUsage, MainCheckoutSnapshot, UsageOwner, add_main_checkout_warning, consume_turn_events,
     finish_attempt, fresh_turn_cancel_token, live_transcript_source, load_session_response_style,
-    load_title_reasoning_level, prepare_turn_request, relay_turn_events,
+    load_title_reasoning_level, prepare_turn_request, relay_turn_events, take_sandbox_escapes,
 };
 use crate::app::AppEvent;
 use crate::app::cargo_cache::CargoCacheWarmer;
@@ -811,4 +811,78 @@ fn turn_test_context(db: AppRepositories) -> SessionWorkerContext {
         status: Arc::new(Mutex::new(Status::InProgress)),
         transcript: Arc::new(Mutex::new(SessionTranscript::default())),
     }
+}
+
+#[tokio::test]
+async fn an_automatic_turn_leaves_the_users_approvals_for_their_next_turn() {
+    // Arrange: the user approved a command for their next turn of a
+    // harness session.
+    let db = AppRepositories::in_memory().await.expect("db");
+    let project_id = db
+        .projects()
+        .upsert_project("/tmp/project", Some("main".to_string()))
+        .await
+        .expect("project");
+    db.sessions()
+        .insert_session("sess1", "kimi-k3", "main", "Review", project_id)
+        .await
+        .expect("session");
+    db.sandbox_escapes()
+        .approve_sandbox_escape(
+            "sess1",
+            "cargo test",
+            ag_contracts::SandboxEscapeScope::NextTurn,
+        )
+        .await
+        .expect("approval");
+    let user = TurnMetadata {
+        published_upstream_ref: None,
+        generated_turn: None,
+        is_user_message: true,
+        forwards_prompt: true,
+        orchestrator: None,
+        review_comment_thread_ids: Vec::new(),
+        session_agent: AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3),
+    };
+    let automatic = TurnMetadata {
+        published_upstream_ref: None,
+        generated_turn: None,
+        is_user_message: false,
+        forwards_prompt: false,
+        orchestrator: Some(Box::new(
+            crate::app::orchestrator_brief::OrchestratorScope {
+                automatic_batch: Some("auto".into()),
+                ..crate::app::orchestrator_brief::OrchestratorScope::default()
+            },
+        )),
+        review_comment_thread_ids: Vec::new(),
+        session_agent: AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3),
+    };
+
+    // Act
+    let during_automatic = take_sandbox_escapes(
+        &db,
+        "sess1",
+        &automatic,
+        &ag_contracts::AgentRequestKind::SessionResume,
+    )
+    .await;
+    let during_user = take_sandbox_escapes(
+        &db,
+        "sess1",
+        &user,
+        &ag_contracts::AgentRequestKind::SessionResume,
+    )
+    .await;
+
+    // Assert
+    assert!(matches!(
+        during_automatic,
+        ag_contracts::SandboxEscapes::Unavailable
+    ));
+    assert!(matches!(
+        during_user,
+        ag_contracts::SandboxEscapes::Ask { approved }
+            if approved == BTreeSet::from(["cargo test".to_string()])
+    ));
 }

@@ -37,7 +37,8 @@ use crate::domain::session::{QueuedMessage, SessionFollowUpTask, SessionId, Stat
 use crate::domain::session_message::{SessionMessageKind, SessionTranscript};
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::infra::db::{
-    AppRepositories, NewSessionReviewCommentResolution, OrchestratorTurnRecord, SessionTurnMetadata,
+    AppRepositories, AutomaticTurnRelease, NewSessionReviewCommentResolution,
+    OrchestratorTurnRecord, SessionTurnMetadata,
 };
 use crate::infra::fs::FsClient;
 
@@ -330,17 +331,21 @@ pub(super) async fn apply_turn_result(
     )
     .await;
     // An automatic turn that did not persist never runs again: its events
-    // go to the user's next turn.
-    if result.is_err()
-        && let Some(batch_id) = &automatic_batch
-    {
+    // go to the user's next turn. One that failed stays counted, so failing
+    // turns stop at the cap; one the user stopped does not.
+    if let (Err(error), Some(batch_id)) = (&result, &automatic_batch) {
+        let release = if matches!(error, SessionError::StoppedByUser(_)) {
+            AutomaticTurnRelease::Abandoned
+        } else {
+            AutomaticTurnRelease::Failed
+        };
         release_automatic_turn(
             &context.db,
             &context.transcript,
             &context.app_event_tx,
             &context.session_update_versions,
-            &context.session_id,
-            batch_id,
+            (&context.session_id, batch_id),
+            release,
         )
         .await;
     }

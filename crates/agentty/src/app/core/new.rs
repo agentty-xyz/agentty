@@ -600,9 +600,7 @@ impl App {
                 .map_err(Self::startup_recovery_error)?;
             // No automatic turn a previous run left queued or running runs
             // late: its events go to the user's next turn.
-            repositories
-                .session_orchestration()
-                .release_unfinished_automatic_turns()
+            Self::release_leftover_automatic_turns(&repositories)
                 .await
                 .map_err(Self::startup_recovery_error)?;
             // A start the platform's Sync did not answer before the quit is
