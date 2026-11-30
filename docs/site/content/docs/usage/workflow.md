@@ -774,9 +774,12 @@ Each is created when its node starts, which the chat reports, such as
 `[Worktree] Created wt/1a2b3c4d-5e6f7a8b for node api from main (2 of 10 worktrees in use)`;
 it starts from the branch of the work its node depends on, or from your base branch. The
 node commits there, on its own branch, which is never pushed and does not reach the
-session's branch; the chat names the node and branch of each such commit. A session
-keeps at most 10 worktrees; the inspector header shows the use and the space they take,
-such as `Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
+session's branch; the chat names the node and branch of each such commit. When a node
+works in its own worktree, Agentty writes each mention and issue reference in that
+commit's message with a space after its sign, such as `@ alice` and `# 12`, so the
+message is meant to notify nobody and close nothing once the branch is published. A
+session keeps at most 10 worktrees; the inspector header shows the use and the space
+they take, such as `Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
 `Waiting for a worktree (10 of 10 in use)`.
 
 Agentty keeps the space these worktrees take in check:

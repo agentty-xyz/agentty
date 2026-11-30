@@ -589,7 +589,7 @@ async fn commit_generation_bounds_oversized_diff_and_existing_message_without_su
             &ag_contracts::ProviderCallBudget::new(COMMIT_MESSAGE_MAX_PROVIDER_CALLS),
         ),
         &client,
-        true,
+        (true, None),
         CommitPromptEvidence {
             fallback: false,
             follow_up: false,
@@ -708,7 +708,7 @@ async fn test_generate_session_commit_message_with_client_rejects_submission_err
             &ag_contracts::ProviderCallBudget::new(COMMIT_MESSAGE_MAX_PROVIDER_CALLS),
         ),
         &run_client,
-        false,
+        (false, None),
         CommitPromptEvidence {
             fallback: false,
             follow_up: false,
@@ -768,7 +768,7 @@ async fn test_generate_session_commit_message_with_client_falls_back_for_blank_a
                 &ag_contracts::ProviderCallBudget::new(COMMIT_MESSAGE_MAX_PROVIDER_CALLS),
             ),
             &run_client,
-            false,
+            (false, None),
             CommitPromptEvidence {
                 fallback: false,
                 follow_up: false,
@@ -1296,7 +1296,7 @@ async fn oversized_rendered_commit_prompt_is_rejected_before_provider_submission
             &ag_contracts::ProviderCallBudget::new(8),
         ),
         &client,
-        false,
+        (false, None),
         CommitPromptEvidence {
             fallback: false,
             follow_up: false,
@@ -1310,4 +1310,139 @@ async fn oversized_rendered_commit_prompt_is_rejected_before_provider_submission
             .to_string()
             .contains("commit prompt budget")
     );
+}
+
+/// Generates a commit message from the model answer `answer`, for a node's
+/// task worktree when `node_worktree` names one.
+async fn generated_message(answer: &'static str, node_worktree: Option<&str>) -> String {
+    let mut client = MockRunClient::new();
+    client
+        .expect_submit()
+        .once()
+        .returning(move |_| Ok(one_shot_submission(answer, 0, 0)));
+
+    SessionTaskService::generate_session_commit_message_with_client(
+        Path::new("."),
+        (
+            model_fixture::codex_selection(),
+            ReasoningLevel::Low,
+            SpeedMode::Normal,
+        ),
+        "+change",
+        (
+            None,
+            "{}",
+            &ag_contracts::ProviderCallBudget::new(COMMIT_MESSAGE_MAX_PROVIDER_CALLS),
+        ),
+        &client,
+        (true, node_worktree),
+        CommitPromptEvidence {
+            fallback: false,
+            follow_up: false,
+        },
+    )
+    .await
+    .expect("message")
+}
+
+#[tokio::test]
+async fn a_node_commit_message_is_cleaned_before_the_host_trailer_and_a_session_one_is_not() {
+    // Arrange
+    let answer = "Fix #12 for @alice\n\nSee GH-3";
+
+    // Act
+    let node = generated_message(answer, Some("a1b2c3d4e5f6")).await;
+    let again = generated_message("Fix # 12 for @ alice\n\nSee GH- 3", Some("a1b2c3d4e5f6")).await;
+    let session = generated_message(answer, None).await;
+    let emptied = generated_message("\u{200b}", Some("a1b2c3d4e5f6")).await;
+    let spelled = generated_message("\u{200b}", Some("GH-12345")).await;
+
+    // Assert
+    assert_eq!(
+        node,
+        format!(
+            "Fix # 12 for @ alice\n\nSee GH- 3\n\n{SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER}"
+        )
+    );
+    assert_eq!(again, node, "a later turn does not break it twice");
+    assert_eq!(
+        session,
+        format!("{answer}\n\n{SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER}")
+    );
+    assert_eq!(
+        emptied,
+        format!("Update node a1b2c3d4\n\n{SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER}")
+    );
+    assert_eq!(
+        spelled,
+        format!("Update node GH- 12345\n\n{SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER}")
+    );
+}
+
+#[tokio::test]
+async fn a_node_commit_amends_its_one_commit_against_the_base_commit() {
+    // Arrange
+    let base_commit = "0123456789abcdef0123456789abcdef01234567";
+    let mut git_client = MockGitClient::new();
+    git_client
+        .expect_is_worktree_clean()
+        .once()
+        .returning(|_| Box::pin(async { Ok(false) }));
+    git_client
+        .expect_diff()
+        .once()
+        .withf(move |_, base| base == base_commit)
+        .returning(|_, _| Box::pin(async { Ok("+change".into()) }));
+    git_client
+        .expect_has_commits_since()
+        .once()
+        .returning(|_, _| Box::pin(async { Ok(true) }));
+    git_client
+        .expect_head_commit_message()
+        .once()
+        .returning(|_| {
+            Box::pin(async {
+                Ok(Some(format!(
+                    "Fix # 12\n\n{SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER}"
+                )))
+            })
+        });
+    git_client
+        .expect_commit_all_preserving_single_commit()
+        .once()
+        .withf(move |_, base, message, _, _| base == base_commit && message == "Fix # 12")
+        .returning(|_, _, _, _, _| Box::pin(async { Ok(()) }));
+    git_client
+        .expect_head_short_hash()
+        .once()
+        .returning(|_| Box::pin(async { Ok("abc123".into()) }));
+    let mut client = MockRunClient::new();
+    client
+        .expect_submit()
+        .once()
+        .returning(|_| Ok(one_shot_submission("Fix #12", 0, 0)));
+
+    // Act
+    let outcome = SessionTaskService::commit_session_changes(
+        (&git_client, Arc::new(MockCommitHookRunner::new())),
+        Path::new("project"),
+        SessionCommitMode::Node {
+            base_commit,
+            worktree_id: "a1b2c3d4e5f6",
+        },
+        (
+            model_fixture::codex_selection(),
+            ReasoningLevel::Low,
+            SpeedMode::Normal,
+        ),
+        &client,
+        false,
+        &Mutex::new(SessionTranscript::default()),
+    )
+    .await
+    .expect("commit should succeed");
+
+    // Assert
+    assert_eq!(outcome.commit_message, "Fix # 12");
+    assert!(!outcome.is_follow_up);
 }
