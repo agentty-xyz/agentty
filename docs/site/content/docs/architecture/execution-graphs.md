@@ -430,19 +430,27 @@ repository. `ExecutionGraph::worktree_settled` holds once, at the graph's own re
 the owner succeeded and no node of the worktree is pending, awaiting answers, queued, or
 running; `NodePublishReadiness::decide` names the first condition missing, consent
 counting only for the remote and repository the user allowed, and only GitHub remotes
-publish in this version; and `NodePushRecovery::after_lease_refusal` decides what a
-refused push means from the remote's head. `clean_forge_title` and
-`clean_forge_markdown` remove hidden characters, break HTML tags, images, link reference
-definitions, and line-leading `/` quick actions, turn diagram fences into code, close an
-open fence as best effort, and break every mention and issue reference in the text
-itself, as in `@ alice` and `Fixes # 12`, whatever words precede it; whether a forge
-then notifies nobody and closes no issue is still to be verified against a real forge.
-The store keeps one `node_pull_request` record per generation of a worktree, moving by
-compare-and-set on the generation the caller read from `publishing` through `pushed` to
-`open`, `merged`, or `closed`, with a new intent pushed again in place and a new attempt
-after a final record starting the next generation from the commit the last one left on
-the remote, and each session's decision, bound to its remote and repository, in
-`session_node_publish`.
+publish in this version, a worktree whose history holds an uncleaned commit message
+never publishes, and a stacked one waits for a restack once the review request below it
+merged and stops for good once it closed; and `NodePushRecovery::after_lease_refusal`
+decides what a refused push means from the remote's head. `next_publish_step`,
+`after_push`, `after_remote_read`, and `choose_pull_request` decide each step of
+publishing from the record, the local head, the push's outcome, and the remote's head:
+an intent that differs from the pushed commit is resolved against the remote before a
+new one begins, so the host never reads its own unrecorded push as someone else's, a
+later generation treats its finished predecessor's unresolved intent as its own, and a
+branch's merged or closed review request of the current generation is recorded instead
+of creating another. `clean_forge_title` and `clean_forge_markdown` remove hidden
+characters, break HTML tags, images, link reference definitions, and line-leading `/`
+quick actions, turn diagram fences into code, close an open fence as best effort, and
+break every mention and issue reference in the text itself, as in `@ alice` and
+`Fixes # 12`, whatever words precede it; whether a forge then notifies nobody and closes
+no issue is still to be verified against a real forge. The store keeps one
+`node_pull_request` record per generation of a worktree, moving by compare-and-set on
+the generation the caller read from `publishing` through `pushed` to `open`, `merged`,
+or `closed`, with a new intent pushed again in place and a new attempt after a final
+record starting the next generation from the commit the last one left on the remote, and
+each session's decision, bound to its remote and repository, in `session_node_publish`.
 
 ## Controlled Expansion
 

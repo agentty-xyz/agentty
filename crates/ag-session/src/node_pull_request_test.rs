@@ -191,6 +191,10 @@ fn readiness_checks_consent_before_the_worktree() {
             NodePublishWorktree::NoCommits,
             Some(NodePublishWait::NothingToPublish),
         ),
+        (
+            NodePublishWorktree::UncleanCommitMessage,
+            Some(NodePublishWait::UncleanCommitMessage),
+        ),
     ];
 
     for (worktree, wait) in cases {
@@ -237,10 +241,19 @@ fn readiness_checks_the_base_after_the_worktree() {
     let cases = [
         (NodePublishBase::Trunk, None),
         (
-            NodePublishBase::SessionBranch { published: false },
+            NodePublishBase::SessionBranch {
+                published: false,
+                holds_base: true,
+            },
             Some(NodePublishWait::SessionNotPublished),
         ),
-        (NodePublishBase::SessionBranch { published: true }, None),
+        (
+            NodePublishBase::SessionBranch {
+                published: true,
+                holds_base: true,
+            },
+            None,
+        ),
         (dependency(None, false), Some(NodePublishWait::BaseNotOpen)),
         (
             dependency(Some(NodePullRequestState::Publishing), true),
@@ -251,12 +264,23 @@ fn readiness_checks_the_base_after_the_worktree() {
             Some(NodePublishWait::BaseNotOpen),
         ),
         (
+            NodePublishBase::SessionBranch {
+                published: true,
+                holds_base: false,
+            },
+            Some(NodePublishWait::SessionNotPublished),
+        ),
+        (
             dependency(Some(NodePullRequestState::Merged), true),
-            Some(NodePublishWait::BaseNotOpen),
+            Some(NodePublishWait::NeedsRestack),
+        ),
+        (
+            dependency(Some(NodePullRequestState::Merged), false),
+            Some(NodePublishWait::NeedsRestack),
         ),
         (
             dependency(Some(NodePullRequestState::Closed), true),
-            Some(NodePublishWait::BaseNotOpen),
+            Some(NodePublishWait::BaseClosed),
         ),
         (
             dependency(Some(NodePullRequestState::Open), false),
@@ -303,6 +327,8 @@ fn every_wait_has_distinct_host_wording() {
         NodePublishWait::NothingToPublish,
         NodePublishWait::SessionNotPublished,
         NodePublishWait::BaseNotOpen,
+        NodePublishWait::BaseClosed,
+        NodePublishWait::UncleanCommitMessage,
         NodePublishWait::NeedsRestack,
     ];
 
