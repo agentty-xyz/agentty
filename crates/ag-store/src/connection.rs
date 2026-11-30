@@ -96,6 +96,22 @@ impl Database {
         Self::open_with(db_path, system_timestamp_source(), busy_timeout).await
     }
 
+    /// Opens the `SQLite` database like [`Database::open_with_busy_timeout`]
+    /// with an injected persistence timestamp source, for test fixtures whose
+    /// rows must not take their timestamps from the host clock.
+    ///
+    /// # Errors
+    /// Returns an error if the directory cannot be created, the database
+    /// cannot be opened, or migrations fail.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn open_with_busy_timeout_and_timestamp_source(
+        db_path: &Path,
+        busy_timeout: Duration,
+        timestamp_source: Arc<dyn TimestampSource>,
+    ) -> Result<Self, DbError> {
+        Self::open_with(db_path, timestamp_source, busy_timeout).await
+    }
+
     /// Opens an in-memory `SQLite` database and runs migrations.
     ///
     /// This is primarily used by tests and any ephemeral workflows that need

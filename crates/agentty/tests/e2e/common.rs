@@ -693,17 +693,34 @@ pub(crate) async fn open_database(env: &BuilderEnv) -> Result<Database, DbError>
     Ok(database)
 }
 
+/// Unix second that every fixture write stamps in place of the host clock:
+/// `2026-09-29T00:00:00Z`.
+///
+/// Rows a fixture writes share this one second, so a list sorted by a
+/// timestamp falls back to its next key, such as creation time or id,
+/// instead of depending on whether seeding straddled a second boundary. It
+/// lies 90 days after [`PINNED_CLOCK_UNIX_SECONDS`], past the at most 50 days
+/// a pinned app clock can advance, so rows the app writes during a scenario
+/// stay older than the seeded ones.
+pub(crate) const FIXTURE_WRITE_UNIX_SECONDS: i64 = PINNED_CLOCK_UNIX_SECONDS + 90 * 86_400;
+
 /// Opens the database at `db_path` for a fixture outside a [`BuilderEnv`].
 ///
 /// Fixtures block no interface, so they wait out a slow lock holder with
-/// [`ag_store::BACKGROUND_BUSY_TIMEOUT`] instead of failing. Close the
-/// returned pool before the app or another fixture opens the file.
+/// [`ag_store::BACKGROUND_BUSY_TIMEOUT`] instead of failing. Every row they
+/// write is stamped with [`FIXTURE_WRITE_UNIX_SECONDS`]. Close the returned
+/// pool before the app or another fixture opens the file.
 ///
 /// # Errors
 ///
 /// Returns an error if the database cannot be opened or migrated.
 pub(crate) async fn open_fixture_database(db_path: &Path) -> Result<Database, DbError> {
-    Database::open_with_busy_timeout(db_path, ag_store::BACKGROUND_BUSY_TIMEOUT).await
+    Database::open_with_busy_timeout_and_timestamp_source(
+        db_path,
+        ag_store::BACKGROUND_BUSY_TIMEOUT,
+        std::sync::Arc::new(|| FIXTURE_WRITE_UNIX_SECONDS),
+    )
+    .await
 }
 
 /// Insert one seeded session row and apply any row-level seed updates.

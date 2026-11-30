@@ -1582,12 +1582,6 @@ async fn session_list_jk_navigation() -> E2eResult {
                             .with_title(title),
                     )
                     .await?;
-                    // Keep list ordering independent of the time spent seeding.
-                    common::open_database(env)
-                        .await?
-                        .sessions()
-                        .update_session_updated_at(id, common::PINNED_CLOCK_UNIX_SECONDS)
-                        .await?;
                     std::fs::create_dir_all(test_support::session_folder(
                         &env.agentty_root.join("wt"),
                         id,
