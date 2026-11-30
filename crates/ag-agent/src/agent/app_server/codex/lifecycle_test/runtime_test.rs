@@ -21,7 +21,8 @@ use super::support::remember_request_id;
 use crate::agent::app_server::codex::lifecycle::{
     CodexRuntimeState, CodexTurnEventLoopInput, CodexTurnEventLoopState, compaction_timeout_error,
     execute_turn_event_loop, finalize_turn_completion, initialize_runtime, resume_thread,
-    start_runtime, start_runtime_with_built_command, start_thread, turn_completed_timeout_error,
+    runtime_command, start_runtime, start_runtime_with_built_command, start_thread,
+    turn_completed_timeout_error,
 };
 use crate::agent::app_server::codex::usage;
 use crate::agent::app_server::stdio_transport::MockAppServerRuntimeTransport as MockCodexRuntimeTransport;
@@ -319,10 +320,70 @@ async fn an_offline_runtime_whose_mcp_servers_cannot_be_listed_does_not_start() 
         result,
         Err(error)
             if error.to_string().contains(
-                "Codex did not start an offline turn, since its MCP servers could not be \
-                 switched off: `codex mcp list --json` could not start"
+                "Codex did not start an offline turn, since its MCP servers and features \
+                 could not be switched off: `codex mcp list --json` could not start"
             )
     ));
+}
+
+#[tokio::test]
+async fn an_offline_runtime_starts_with_what_its_listings_name_switched_off() {
+    // Arrange: one configured server and one feature that is on.
+    let folder = tempdir().expect("create runtime folder");
+    let request = AppServerTurnRequest {
+        execution_policy: ag_contracts::ExecutionPolicy::default(),
+        provider_call_budget: None,
+        folder: folder.path().to_path_buf(),
+        live_transcript: None,
+        main_checkout_root: None,
+        model: model_fixture::CODEX_MODEL.as_str().to_string(),
+        permission_mode: PermissionMode::ReadOnlyOffline,
+        agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
+        prompt: TurnPrompt::from("Direct the graphs"),
+        request_kind: ag_contracts::AgentRequestKind::SessionResume,
+        replay_transcript: None,
+        provider_conversation_id: None,
+        persisted_instruction_conversation_id: None,
+        reasoning_level: ReasoningLevel::High,
+        session_id: "session-1".to_string(),
+        speed_mode: SpeedMode::default(),
+        tool_environment: ag_contracts::ToolEnvironment::default(),
+    };
+    let listing = |script: &str| {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", script]);
+
+        command
+    };
+
+    // Act
+    let command = runtime_command(
+        &request,
+        crate::agent::app_server::codex::offline::Listings {
+            features: listing("printf 'apps stable true\\n'"),
+            servers: listing(r#"printf '%s' '[{"name":"github"}]'"#),
+        },
+    )
+    .await
+    .expect("command");
+
+    // Assert: the overrides precede the subcommand they configure.
+    let arguments = command
+        .get_args()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let app_server = arguments
+        .iter()
+        .position(|argument| argument == "app-server")
+        .expect("subcommand");
+    assert_eq!(
+        arguments[..app_server]
+            .windows(2)
+            .filter(|pair| pair[0] == "-c")
+            .map(|pair| pair[1].as_str())
+            .collect::<Vec<_>>(),
+        ["mcp_servers.github.enabled=false", "features.apps=false"]
+    );
 }
 
 #[tokio::test]

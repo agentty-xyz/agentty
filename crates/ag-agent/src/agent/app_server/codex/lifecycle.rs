@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::super::stdio_transport::{AppServerRuntimeTransport, AppServerStdioTransport};
-use super::{mcp, policy, stream_parser, usage};
+use super::{offline, policy, stream_parser, usage};
 use crate::agent;
 use crate::agent::usage::priced_turn_usage;
 use crate::app_server::{
@@ -72,8 +72,8 @@ impl CodexRuntimeState {
 }
 
 /// Starts `codex app-server`, initializes it, and creates or resumes a
-/// thread. An offline runtime starts with every MCP server Codex lists
-/// switched off, and does not start when they cannot be listed.
+/// thread. An offline runtime starts with what [`runtime_command`] switches
+/// off, and does not start when it cannot be listed.
 pub(super) async fn start_runtime(
     request: &AppServerTurnRequest,
 ) -> Result<
@@ -84,15 +84,30 @@ pub(super) async fn start_runtime(
     ),
     AppServerError,
 > {
-    let overrides =
-        mcp::offline_overrides(request.permission_mode, mcp::list_command(&request.folder))
-            .await
-            .map_err(|reason| {
-                AppServerError::Provider(format!(
-                    "Codex did not start an offline turn, since its MCP servers could not be \
-                     switched off: {reason}"
-                ))
-            })?;
+    let command = runtime_command(request, offline::Listings::of(&request.folder)).await?;
+
+    start_runtime_with_built_command(command, request).await
+}
+
+/// Builds the `codex app-server` command for `request`: for an offline
+/// runtime, with every MCP server and every feature but the kept ones that
+/// `listings` name switched off.
+///
+/// # Errors
+/// Returns why an offline runtime cannot start, or why the execution
+/// policy cannot be enforced.
+pub(super) async fn runtime_command(
+    request: &AppServerTurnRequest,
+    listings: offline::Listings,
+) -> Result<std::process::Command, AppServerError> {
+    let overrides = offline::offline_overrides(request.permission_mode, listings)
+        .await
+        .map_err(|reason| {
+            AppServerError::Provider(format!(
+                "Codex did not start an offline turn, since its MCP servers and features could \
+                 not be switched off: {reason}"
+            ))
+        })?;
     agent::execution_policy::validate(AgentKind::Codex, &request.execution_policy).map_err(
         |error| {
             AppServerError::Provider(format!(
@@ -100,15 +115,14 @@ pub(super) async fn start_runtime(
             ))
         },
     )?;
-    let command = agent::app_server::build_codex_app_server_command(
+
+    Ok(agent::app_server::build_codex_app_server_command(
         &request.folder,
         &request.model,
         &request.execution_policy,
         &request.tool_environment,
         &overrides,
-    );
-
-    start_runtime_with_built_command(command, request).await
+    ))
 }
 
 /// Starts one pre-built Codex app-server command and bootstraps the session

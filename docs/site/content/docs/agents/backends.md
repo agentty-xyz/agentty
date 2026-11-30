@@ -49,10 +49,16 @@ account, plan, and usage pattern.
 - **Automatic orchestrator turns**: a turn Agentty starts on graph events, without the
   user, runs read-only and keeps its own tools off the web and the network. A protocol
   repair of the turn runs in the same mode.
-  - Codex runs it with web search disabled, without shell network access, and with every
-    MCP server `codex mcp list --json` names switched off by name. When the servers
-    cannot be listed, the turn does not start and the chat says why. ChatGPT apps that a
-    ChatGPT sign-in enables are not switched off.
+  - Codex runs it with web search disabled and without shell network access. When the
+    offline process starts, Agentty reads `codex mcp list --json` and
+    `codex features list` for the session folder, and starts the process with every
+    listed MCP server switched off by name and every feature that is on switched off,
+    including ChatGPT apps, browser and computer use, and plugins, except `fast_mode`
+    and `ultrafast_mode`, which only choose a service tier. A feature Agentty does not
+    know is switched off too. When either list cannot be read, the turn does not start
+    and the chat says why. The lists are read once per offline process. Not confirmed:
+    which features a Codex thread needs to answer at all, so a Codex version that needs
+    one may fail offline turns, which then stop at the cap.
   - Claude runs it with only `Read`, `Glob`, and `Grep`, and no MCP server. Hooks in the
     user's Claude settings still run. Where a managed MCP configuration makes Claude
     refuse to start without its servers, the turn fails at startup with Claude's reason
