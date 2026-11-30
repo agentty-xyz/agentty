@@ -43,11 +43,11 @@ pub struct AppServices {
     /// Graphs whose budget writers still hold spending the store lacks.
     pub(super) graph_budget_writers: crate::app::graph_budget::GraphBudgetWriters,
     pub(super) graph_drivers: crate::app::execution_graph::GraphDrivers,
+    pub(super) graph_resources: Arc<ag_worker::GraphResources>,
+    pub(super) graph_wake: tokio::sync::watch::Sender<u64>,
     /// Settlement reconciles in flight per orchestrated session.
     pub(super) orchestration_reconciles:
         crate::app::orchestration_reconcile::OrchestrationReconciles,
-    pub(super) graph_resources: Arc<ag_worker::GraphResources>,
-    pub(super) graph_wake: tokio::sync::watch::Sender<u64>,
     /// Graph outputs whose chat reply is waiting for its background decision.
     pub(super) output_reply_decisions: super::graph_reply_decision::ReplyDecisions,
     /// Confirmed cancels and reported outcomes of task worktree removal.

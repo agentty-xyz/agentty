@@ -626,15 +626,17 @@ and writes nothing when none is new. Each event carries its `[Graph]` notice, na
 node and graph in code spans with a failure's cleaned error on one line; one transaction
 marks the event announced, only if it was not, and appends the notice to the transcript,
 so each notice is written exactly once, even by reconciles in two processes, and a
-notice that fails to be written stays for the next reconcile. A question and an output
-awaiting approval have their own notice instead. The excerpt, the node's answer, error,
-or questions, keeps its lines, is stripped of hidden characters and redacted like node
-errors, and is cut to 1024 bytes as escaped. The next user chat turn's brief lists up to
-16 unclaimed events, oldest first, each excerpt an equal share of 4 KiB, halved for the
-brief's size but never below a short start; the turn claims exactly the events it lists
-when it persists, in `claimed_batch_id`, and a turn that fails first leaves them for the
-next one. A row of a kind this version does not know is skipped and stays unclaimed.
-Nothing starts a turn on an event yet.
+notice that fails to be written stays for the next reconcile. Once the last reconcile in
+flight for a session ends after one recorded events, the session is reported updated
+once for that wave. A question and an output awaiting approval have their own notice
+instead. The excerpt, the node's answer, error, or questions, keeps its lines, is
+stripped of hidden characters and redacted like node errors, and is cut to 1024 bytes as
+escaped. The next user chat turn's brief lists up to 16 unclaimed events, oldest first,
+each excerpt an equal share of 4 KiB, halved for the brief's size but never below a
+short start; the turn claims exactly the events it lists when it persists, in
+`claimed_batch_id`, and a turn that fails first leaves them for the next one. A row of a
+kind this version does not know is skipped and stays unclaimed. Nothing starts a turn on
+an event yet.
 
 ## Focused Review Graph
 

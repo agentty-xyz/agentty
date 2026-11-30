@@ -571,3 +571,54 @@ async fn a_node_whose_settlement_is_not_stored_yet_is_not_recorded_as_failed() {
         ]
     );
 }
+
+/// How many times `sess` was reported updated since the last count.
+async fn session_updates(app: &mut App) -> usize {
+    let mut updates = 0;
+    while let Ok(Some(event)) =
+        tokio::time::timeout(std::time::Duration::from_millis(20), app.next_app_event()).await
+    {
+        if matches!(event, crate::app::AppEvent::SessionUpdated { ref session_id, .. } if session_id.as_str() == "sess")
+        {
+            updates += 1;
+        }
+    }
+
+    updates
+}
+
+#[tokio::test]
+async fn only_a_reconcile_that_records_an_asking_node_reports_the_session_updated() {
+    // Arrange: the node's question has its own notice, so nothing is
+    // announced and only the record can report the session updated.
+    let nodes = vec![named("asks", GraphNodeStatus::AwaitingAnswers, None)];
+    let (mut app, _directory) = orchestrated_app(Some(graph_repository(progress(nodes)))).await;
+    app.services
+        .set_graph_proposal_repository(Arc::new(launched()));
+    let mut orchestration = enabled_orchestration();
+    orchestration
+        .expect_recordable_orchestration_events()
+        .returning(|_, events| Ok(vec![true; events.len()]));
+    let records = std::sync::Mutex::new(vec![Err(unavailable()), Ok(0), Ok(1)]);
+    orchestration
+        .expect_record_orchestration_events()
+        .times(3)
+        .returning(move |_, _| records.lock().expect("records").pop().expect("a record"));
+    orchestration
+        .expect_unannounced_orchestration_events()
+        .returning(|_| Ok(Vec::new()));
+    orchestration.expect_announce_orchestration_event().never();
+    app.services
+        .set_session_orchestration_repository(Arc::new(orchestration));
+    session_updates(&mut app).await;
+
+    // Act
+    let mut updates = Vec::new();
+    for _ in 0..3 {
+        reconcile(&app, "graph").await;
+        updates.push(session_updates(&mut app).await);
+    }
+
+    // Assert: the record, then a repeat, then a failed record.
+    assert_eq!(updates, [1, 0, 0]);
+}

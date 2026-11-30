@@ -1,7 +1,9 @@
 //! Settlement reconciles in flight per orchestrated session: a wave of
-//! settlements is recorded by several reconciles, and only once the last
-//! of them ends is the session reported updated, so what looks at its
-//! events sees the whole wave.
+//! settlements is recorded by several reconciles, and the session is
+//! reported updated once, when the last reconcile in flight ends after one
+//! recorded events. Reconciles that do not overlap each end their own wave,
+//! so whatever acts on the report checks for itself that the session is
+//! quiet.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
