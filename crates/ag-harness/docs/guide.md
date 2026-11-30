@@ -376,8 +376,9 @@ async fn review(
   refused only when committed spend and its estimate pass a cap, so a refusal is final.
   The total exceeds a cap only by what requests used beyond their estimates. The
   estimate reserves `GenerationParams::max_output_tokens`, else the cataloged
-  `ModelSpec::max_output`, else the model's reserved output; set one so the reserve
-  covers real responses. A refused request ends the run with
+  `ModelSpec::max_output` lowered to the request's sized output bound when the model
+  accepts that bound, else the model's reserved output; set one so the reserve covers
+  real responses. A refused request ends the run with
   `ErrorKind::BudgetExhausted(LimitKind::Cost)` or `(LimitKind::Tokens)`, settled like a
   `RunLimits` stop, and reports `budget_ledger_cost` or `budget_ledger_tokens` in
   telemetry.

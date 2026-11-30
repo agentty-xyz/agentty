@@ -66,6 +66,9 @@ pub trait BudgetLedger: Send + Sync {
 /// calibrated by the provider's earlier usage reports. It reserves output
 /// tokens up to the run's [`crate::GenerationParams::max_output_tokens`],
 /// or else the cataloged model's [`crate::catalog::ModelSpec::max_output`],
+/// lowered to the request's [`crate::model::ModelRequest::sized_output_tokens`]
+/// when the model accepts that bound (see
+/// [`crate::Model::validate_generation`]),
 /// or else the output the model's context budget reserves, calibrated like
 /// input. A model with prices also gets the cost of those tokens at its
 /// input and output prices.

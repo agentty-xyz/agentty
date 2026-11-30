@@ -41,7 +41,7 @@ use crate::model::{
 use crate::read::ReadTool;
 use crate::repetition::{self, RepeatedCalls, Repetition};
 use crate::repository::Repository;
-use crate::request_option::{OutputMode, StructuredOutputMode};
+use crate::request_option::{GenerationParams, OutputMode, StructuredOutputMode};
 use crate::reservation::WriteJournal;
 use crate::round_summary::RoundSummaryJob;
 use crate::run::Usage;
@@ -1286,17 +1286,17 @@ impl Engine<'_> {
             Some(concurrency) => concurrency.acquire().await.ok(),
             None => None,
         };
+        let output_bound =
+            answerer.output_bound(Self::calibrated_tokens(estimated_weight, calibration));
         let reservation = self
             .budget
-            .reserve(self.estimate(answerer, estimated_weight, calibration))
+            .reserve(self.estimate(answerer, estimated_weight, calibration, output_bound))
             .await?;
         let charge = SentCharge {
             budget: self.budget,
             reservation: Some(reservation),
         };
-        let sized = request.clone().with_sized_output_tokens(
-            answerer.output_bound(Self::calibrated_tokens(estimated_weight, calibration)),
-        );
+        let sized = request.clone().with_sized_output_tokens(output_bound);
         let completed = self
             .complete_model_request(answerer, sized, model_request_index, turn_id, streamed)
             .await;
@@ -1318,13 +1318,16 @@ impl Engine<'_> {
     /// tokens calibrated by `calibration`, or the weight itself before any
     /// usage report, and output tokens up to the turn's maximum output for
     /// the turn's own model, or else the answering model's cataloged
-    /// maximum output, or else the output weight its context budget
-    /// reserves, calibrated like input; priced when that model has prices.
+    /// maximum output, lowered to the request's `output_bound` when the
+    /// model accepts that bound and so sends it, or else the output weight
+    /// its context budget reserves, calibrated like input; priced when that
+    /// model has prices.
     fn estimate(
         &self,
         answerer: Answerer<'_>,
         estimated_weight: u64,
         calibration: Calibration,
+        output_bound: NonZeroU32,
     ) -> Estimate {
         let tokens = |weight: u64| Self::calibrated_tokens(weight, calibration);
         let input = tokens(estimated_weight);
@@ -1337,6 +1340,9 @@ impl Engine<'_> {
             .flatten();
         let output = match (turn_max_output, answerer.max_output) {
             (Some(tokens), _) => u64::from(tokens.get()),
+            (None, Some(max_output)) if answerer.sends_output_bound(output_bound, max_output) => {
+                u64::from(output_bound.get())
+            }
             (None, Some(max_output)) => max_output,
             (None, None) => tokens(
                 estimated_weight.saturating_add(answerer.context_budget.reserved_output_weight()),
@@ -1600,6 +1606,21 @@ impl Answerer<'_> {
     /// the others take a reasoning effort.
     fn output_bound(&self, input_tokens: u64) -> NonZeroU32 {
         output_bound::request_output_bound(self.max_output, self.context_window, input_tokens, None)
+    }
+
+    /// Returns whether a request bound to `output_bound` tokens generates
+    /// fewer than `max_output`, this model's output limit: the bound is
+    /// smaller and the model accepts it as a generation bound, so its
+    /// adapter sends it. The `ChatGPT`-plan backend, for one, accepts none
+    /// and generates up to its limit.
+    fn sends_output_bound(&self, output_bound: NonZeroU32, max_output: u64) -> bool {
+        u64::from(output_bound.get()) < max_output
+            && self
+                .model
+                .validate_generation(
+                    &GenerationParams::default().with_max_output_tokens(output_bound),
+                )
+                .is_ok()
     }
 
     /// Returns whether `request` fits this model's calibrated budget.

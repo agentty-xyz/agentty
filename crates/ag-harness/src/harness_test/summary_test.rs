@@ -58,6 +58,10 @@ const READS: usize = 10;
 /// share one provider.
 const HOST_PROVIDER: &str = "host";
 
+/// Output limit of the turn model in [`turn_output_reservations`], far
+/// above the context its [`BUDGET`] leaves for a response.
+const BOUNDED_MAX_OUTPUT: u64 = 100_000;
+
 /// Answers turn requests by reading `f<n>.txt` for [`READS`] rounds and then
 /// answering, and summary requests with the scripted responses, in order,
 /// then with a valid summary.
@@ -68,6 +72,9 @@ struct SummarizingModel {
     name: Option<&'static str>,
     /// Permits observed while answering each summary request.
     permits: Option<PermitProbe>,
+    /// Whether the model rejects every output-token bound, as the
+    /// `ChatGPT`-plan backend does.
+    rejects_bounds: bool,
     requests: Arc<Mutex<Vec<ModelRequest>>>,
     /// Input tokens reported as the usage of every summary, if any.
     summary_input_tokens: Option<u64>,
@@ -83,6 +90,7 @@ impl SummarizingModel {
             keeps_prefix: false,
             name: None,
             permits: None,
+            rejects_bounds: false,
             requests: Arc::clone(&requests),
             summary_input_tokens: None,
             summaries: Mutex::new(summaries.into()),
@@ -94,6 +102,13 @@ impl SummarizingModel {
     /// Returns this model reporting `name` as its metadata.
     fn named(mut self, name: &'static str) -> Self {
         self.name = Some(name);
+
+        self
+    }
+
+    /// Returns this model rejecting every output-token bound.
+    fn rejecting_bounds(mut self) -> Self {
+        self.rejects_bounds = true;
 
         self
     }
@@ -133,6 +148,16 @@ impl Model for SummarizingModel {
 
     fn supports_text_output(&self) -> bool {
         true
+    }
+
+    fn validate_generation(&self, _generation: &GenerationParams) -> Result<(), ModelError> {
+        if self.rejects_bounds {
+            return Err(ModelError::UnsupportedGeneration {
+                reason: "the model takes no output-token bound".to_string(),
+            });
+        }
+
+        Ok(())
     }
 
     fn metadata(&self) -> Option<ModelMetadata> {
@@ -1676,6 +1701,84 @@ async fn turn_requests_bound_output_to_the_context_their_prompt_leaves() {
             Some(room)
         );
     }
+}
+
+#[tokio::test]
+async fn turn_requests_reserve_the_output_bound_their_model_accepts() {
+    // Arrange
+    let (smart, smart_requests) = SummarizingModel::new(Vec::new());
+
+    // Act
+    let reservations = turn_output_reservations(smart, &smart_requests).await;
+
+    // Assert
+    assert!(
+        reservations
+            .iter()
+            .all(|&(reserved, sized)| { Some(reserved) == sized && reserved < BOUNDED_MAX_OUTPUT })
+    );
+}
+
+#[tokio::test]
+async fn turn_requests_reserve_the_whole_output_limit_of_a_model_rejecting_bounds() {
+    // Arrange
+    let (smart, smart_requests) = SummarizingModel::new(Vec::new());
+
+    // Act
+    let reservations = turn_output_reservations(smart.rejecting_bounds(), &smart_requests).await;
+
+    // Assert
+    assert!(reservations.iter().all(|&(reserved, sized)| {
+        reserved == BOUNDED_MAX_OUTPUT && sized.is_some_and(|sized| sized < BOUNDED_MAX_OUTPUT)
+    }));
+}
+
+/// Runs one turn on `smart`, cataloged with [`BOUNDED_MAX_OUTPUT`], and
+/// returns, for each of its turn requests recorded in `smart_requests`, at
+/// least one, the output tokens the run's ledger reserved and the output
+/// bound the request was sized to.
+async fn turn_output_reservations(
+    smart: SummarizingModel,
+    smart_requests: &Mutex<Vec<ModelRequest>>,
+) -> Vec<(u64, Option<u64>)> {
+    let (cheap, _cheap_requests) = SummarizingModel::new(Vec::new());
+    let (harness, _) = cataloged_harness(summary_catalog(
+        (smart, smart_spec().with_max_output(BOUNDED_MAX_OUTPUT)),
+        (cheap, cheap_spec(false, None)),
+    ));
+    let ledger = Arc::new(RecordingLedger::default());
+    let outcome = harness
+        .run(
+            RunRequest::new("read every file")
+                .output(object_schema())
+                .budget(Arc::clone(&ledger) as Arc<dyn BudgetLedger>),
+        )
+        .await;
+    assert!(outcome.result.is_ok());
+    let estimates = ledger.estimates.lock().expect("estimates lock").clone();
+    let requests = outcome.report.model_requests();
+    assert_eq!(estimates.len(), requests.len());
+    let turn_estimates: Vec<_> = estimates
+        .iter()
+        .zip(requests)
+        .filter(|(_, request)| request.purpose() != ModelRequestPurpose::ContextSummary)
+        .map(|(estimate, _)| estimate.output_tokens)
+        .collect();
+    let smart_requests = smart_requests.lock().expect("requests lock");
+    assert_eq!(turn_estimates.len(), smart_requests.len());
+    assert_ne!(smart_requests.len(), 0, "the turn sends requests");
+
+    turn_estimates
+        .into_iter()
+        .zip(smart_requests.iter())
+        .map(|(reserved, request)| {
+            let sized = request
+                .sized_output_tokens()
+                .map(|bound| u64::from(bound.get()));
+
+            (reserved, sized)
+        })
+        .collect()
 }
 
 #[tokio::test]
