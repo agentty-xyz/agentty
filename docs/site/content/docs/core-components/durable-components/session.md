@@ -20,6 +20,8 @@ flowchart LR
   S -->|graphs| G[Execution Graph]
   S -->|shared notes| D[Session Document]
   S -->|workspace identity| E[Env]
+  S -->|standalone node workspaces| TW[Task Worktree]
+  S -->|orchestrated chat| SO[Session Orchestration]
   S -->|one serial queue| W[Run Worker]
 ```
 
@@ -29,13 +31,13 @@ flowchart LR
 [messages](@/docs/core-components/durable-components/message.md),
 [operations](@/docs/core-components/durable-components/operation.md),
 [tasks](@/docs/core-components/durable-components/task.md),
-[execution graphs](@/docs/core-components/durable-components/execution-graph.md), and
-[session document](@/docs/core-components/durable-components/session-document.md);
-deleting the session deletes them. It also owns the
-[Env](@/docs/core-components/durable-components/env.md) its turns execute in, including
-provisioning, branch operations, and cleanup. Once a session's chat orchestrates its
-graphs, the session also holds whether its orchestrator, and its automatic turns, are
-on; the user switches both from the graph view.
+[execution graphs](@/docs/core-components/durable-components/execution-graph.md),
+[session document](@/docs/core-components/durable-components/session-document.md), and
+[session orchestration](@/docs/core-components/durable-components/session-orchestration.md)
+records; deleting the session deletes them. It also owns the
+[Env](@/docs/core-components/durable-components/env.md) its turns execute in and its
+[task worktrees](@/docs/core-components/durable-components/task-worktree.md), including
+provisioning, branch operations, and cleanup.
 
 ## Continuity
 

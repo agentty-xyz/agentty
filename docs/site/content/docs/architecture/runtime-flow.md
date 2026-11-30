@@ -401,7 +401,7 @@ that keeps only why and how long it was. A backend that validates output against
 schema may still ask the model to correct such an entry first. The directive schema
 carries no field descriptions and no list bound, which the host enforces, so other turns
 pay only for its shape. The session worker sets a brief on user chat turns of
-[orchestrated sessions](@/docs/architecture/execution-graphs.md#orchestrated-sessions).
+[orchestrated sessions](@/docs/core-components/execution-components/orchestrator.md).
 
 Policy is delivered separately from user input and evidence. Workspace paths, history,
 malformed output, and diagnostics are encoded as data, so quoted instructions cannot

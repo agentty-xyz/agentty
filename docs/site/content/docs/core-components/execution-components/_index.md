@@ -19,3 +19,5 @@ Execution components run model work on behalf of application workflows.
   ready graph node is claimed, placed, run on a worker lane, and settled.
 - [Graph Resources](@/docs/core-components/execution-components/graph-resources.md): the
   shared limits a graph node must pass to start, and what each wait means.
+- [Orchestrator](@/docs/core-components/execution-components/orchestrator.md): how an
+  orchestrated session's chat turn reads its graphs and asks for graph actions.
