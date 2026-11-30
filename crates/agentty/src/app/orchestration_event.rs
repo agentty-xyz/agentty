@@ -49,6 +49,13 @@ impl AppServices {
         graph_id: &str,
         transcript: &Arc<Mutex<SessionTranscript>>,
     ) {
+        // Counted until this returns, however it returns, so the session is
+        // reported updated once a wave's reconciles all finished.
+        let reconcile = self.orchestration_reconciles.begin(
+            session_id,
+            self.event_sender(),
+            self.session_update_versions(),
+        );
         let settlements = self
             .settlements(session_id, graph_id, || self.settling_executions(graph_id))
             .await;
@@ -62,14 +69,20 @@ impl AppServices {
                 Vec::new()
             }
         };
-        if !events.is_empty()
-            && let Err(error) = self
+        if !events.is_empty() {
+            match self
                 .db()
                 .session_orchestration()
                 .record_orchestration_events(session_id, &events)
                 .await
-        {
-            tracing::warn!(%error, "graph settlements could not be recorded");
+            {
+                Ok(recorded) => {
+                    if recorded > 0 {
+                        reconcile.recorded();
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "graph settlements could not be recorded"),
+            }
         }
         self.announce_orchestration_events(session_id, transcript)
             .await;
