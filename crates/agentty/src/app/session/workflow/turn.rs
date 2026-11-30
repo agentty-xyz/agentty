@@ -294,13 +294,14 @@ pub(super) async fn run_channel_turn(
     let finalizer = post_turn::TurnFinalizerContext::from_worker(context);
     let result = Span::child("postprocess")
         .run(
-            post_turn::apply_turn_result(
+            // Boxed, so the turn's future stays small enough to hold.
+            Box::pin(post_turn::apply_turn_result(
                 &post_turn_context,
                 turn_metadata,
                 turn_result,
                 &activity,
                 branch_effects,
-            ),
+            )),
             |error| match error {
                 SessionError::StoppedByUser(_) => Outcome::Canceled,
                 _ => Outcome::Failed,
