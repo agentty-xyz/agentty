@@ -40,7 +40,7 @@ use crate::domain::setting::SettingName;
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::clock::{self, Clock};
-use crate::infra::db::{AppRepositories, LEGACY_SESSION_AGENT_CLEAR_MARKER};
+use crate::infra::db::{AppRepositories, LEGACY_SESSION_AGENT_CLEAR_MARKER, SessionOrchestration};
 
 /// Maximum ready turn events folded into one progress app-event emission.
 ///
@@ -232,14 +232,7 @@ pub(super) async fn run_channel_turn(
             }
         };
 
-    // Background work: it never delays or fails the turn.
-    let _cargo_cache_refresh = context.cargo_cache.warm(
-        &context.app_event_tx,
-        &context.session_id,
-        turn_metadata.session_agent.kind(),
-        &workspace.env,
-        Announcement::Notices,
-    );
+    let _cargo_cache_refresh = warm_cargo_cache(context, &turn_metadata, &workspace.env);
     let mut prepared = prepare_turn_request(
         context,
         &turn_metadata,
@@ -256,16 +249,20 @@ pub(super) async fn run_channel_turn(
         turn_event_consumer(context, event_rx, LiveUsageRun::SessionTurn);
     let consumer = spawn::spawn_traced(consume_events);
 
-    spawn_request_title_generation(
-        RequestTitleInput::from_worker(
-            context,
-            Arc::clone(&run_client),
-            &prompt.text,
-            turn_metadata.session_agent,
-        ),
-        prepared.session_project_id,
-    )
-    .await;
+    // The host wrote an automatic turn's prompt, so it never titles the
+    // session.
+    if turn_metadata.automatic_batch().is_none() {
+        spawn_request_title_generation(
+            RequestTitleInput::from_worker(
+                context,
+                Arc::clone(&run_client),
+                &prompt.text,
+                turn_metadata.session_agent,
+            ),
+            prepared.session_project_id,
+        )
+        .await;
+    }
 
     let edits = prepared.request.permission_mode != PermissionMode::ReadOnly;
     let (turn_result, _) = tokio::join!(
@@ -288,6 +285,7 @@ pub(super) async fn run_channel_turn(
     let (turn_result, branch_effects) = workspace
         .verify_after_turn(context, &activity, turn_result)
         .await;
+    let branch_effects = branch_effects_of(&turn_metadata, branch_effects);
     let finalizer = post_turn::TurnFinalizerContext::from_worker(context);
     let result = Span::child("postprocess")
         .run(
@@ -514,15 +512,31 @@ async fn prepare_turn_request(
 /// Gives a user chat turn of a session that orchestrates its graphs the
 /// session's status brief, built now so it shows the graphs as they are
 /// when the turn starts, and keeps the scope of what the brief lists for
-/// the turn's directives. Generated turns, review-thread turns, and turns
-/// of other sessions run without one. The work is boxed, so the brief's
-/// reads add nothing to the state of every turn's future.
+/// the turn's directives. An automatic turn gets its own brief, of the
+/// events it holds, and runs restricted, whether or not its brief can be
+/// read. Other generated turns, review-thread turns, and turns of other
+/// sessions run without one. The work is boxed, so the brief's reads add
+/// nothing to the state of every turn's future.
 fn attach_orchestrator_brief<'a>(
     context: &'a SessionWorkerContext,
     turn_metadata: &'a mut TurnMetadata,
     request: &'a mut TurnRequest,
 ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
+        if let Some(batch_id) = turn_metadata.automatic_batch().map(str::to_string) {
+            restrict_automatic_turn(request);
+            if let Some(turn) = context
+                .orchestration
+                .briefs
+                .automatic_turn(&context.session_id, &request.folder, &batch_id)
+                .await
+            {
+                request.orchestrator_brief = Some(Box::new(turn.brief));
+                turn_metadata.orchestrator = Some(Box::new(turn.scope));
+            }
+
+            return;
+        }
         if !turn_metadata.is_user_chat_turn() {
             return;
         }
@@ -546,6 +560,51 @@ fn attach_orchestrator_brief<'a>(
             turn_metadata.orchestrator = Some(Box::new(scope));
         }
     })
+}
+
+/// Warms the session's cargo cache for a turn of `turn_metadata` in `env`,
+/// in the background, so it never delays or fails the turn. An automatic
+/// turn builds nothing, so it warms nothing.
+fn warm_cargo_cache(
+    context: &SessionWorkerContext,
+    turn_metadata: &TurnMetadata,
+    env: &ResolvedEnv,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if turn_metadata.automatic_batch().is_some() {
+        return None;
+    }
+
+    context.cargo_cache.warm(
+        &context.app_event_tx,
+        &context.session_id,
+        turn_metadata.session_agent.kind(),
+        env,
+        Announcement::Notices,
+    )
+}
+
+/// The branch effects a turn of `turn_metadata` may run: none for an
+/// automatic turn, which never commits or pushes, and `effects` for every
+/// other turn.
+pub(super) fn branch_effects_of(
+    turn_metadata: &TurnMetadata,
+    effects: post_turn::BranchEffects,
+) -> post_turn::BranchEffects {
+    if turn_metadata.automatic_batch().is_some() {
+        post_turn::BranchEffects::Withheld
+    } else {
+        effects
+    }
+}
+
+/// Makes `request` an automatic turn's: it may read the workspace but never
+/// edit it, and it spends at most the calls it allotted from the pool, so
+/// a turn nobody asked for can only direct graphs.
+pub(super) fn restrict_automatic_turn(request: &mut TurnRequest) {
+    request.permission_mode = PermissionMode::ReadOnly;
+    request.provider_call_budget = Some(ag_contracts::ProviderCallBudget::new(
+        usize::try_from(SessionOrchestration::AUTOMATIC_TURN_CALLS).unwrap_or(usize::MAX),
+    ));
 }
 
 /// Returns whether the model of a turn of `request_kind` by `agent_kind`

@@ -31,6 +31,10 @@ impl OrchestratorBriefSource for NoOrchestratorBriefs {
     async fn orchestrator_turn(&self, _: &SessionId, _: &Path) -> Option<OrchestratorTurn> {
         None
     }
+
+    async fn automatic_turn(&self, _: &SessionId, _: &Path, _: &str) -> Option<OrchestratorTurn> {
+        None
+    }
 }
 
 impl TurnOrchestration {
@@ -137,6 +141,7 @@ fn sources() -> BriefSources {
     };
 
     BriefSources {
+        automatic_batch: None,
         confirmations: Vec::new(),
         events: Vec::new(),
         omitted_events: 0,
@@ -782,4 +787,28 @@ fn a_turn_claims_exactly_the_events_its_bounded_brief_lists() {
     assert_eq!(brief.events.len(), OrchestratorBrief::MAX_EVENTS);
     assert_eq!(scope.events, (0..16).collect::<Vec<i64>>());
     assert_eq!(brief.omitted_events, Some(7));
+}
+
+#[tokio::test]
+async fn a_session_whose_orchestration_cannot_be_read_gets_no_brief() {
+    // Arrange
+    let (mut app, directory) = crate::app::orchestrator::tests::orchestrated_app(None).await;
+    let mut failing = ag_store::MockSessionOrchestrationRepository::new();
+    failing.expect_load_session_orchestration().returning(|_| {
+        Err(ag_store::DbError::InvalidData {
+            entity: "session orchestration",
+            reason: "unavailable".into(),
+        })
+    });
+    app.services
+        .set_session_orchestration_repository(std::sync::Arc::new(failing));
+
+    // Act
+    let turn = app
+        .services
+        .orchestrator_turn(&SessionId::from("sess"), directory.path())
+        .await;
+
+    // Assert
+    assert_eq!(turn, None);
 }

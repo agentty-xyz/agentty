@@ -1051,9 +1051,12 @@ async fn test_create_review_request_command_waits_for_live_review_status() {
     };
 
     // Act
-    let result =
-        SessionWorkerService::execute_session_command(&context, &auto_commit_run_client(), command)
-            .await;
+    let result = Box::pin(SessionWorkerService::execute_session_command(
+        &context,
+        &auto_commit_run_client(),
+        command,
+    ))
+    .await;
     let response = response_rx
         .await
         .expect("review-request response should be delivered");
@@ -1330,9 +1333,12 @@ async fn review_target_persistence_failure_finishes_the_turn_with_a_visible_erro
     }
 
     // Act
-    let result =
-        SessionWorkerService::execute_session_command(&context, &auto_commit_run_client(), command)
-            .await;
+    let result = Box::pin(SessionWorkerService::execute_session_command(
+        &context,
+        &auto_commit_run_client(),
+        command,
+    ))
+    .await;
 
     // Assert
     assert!(result.is_err());

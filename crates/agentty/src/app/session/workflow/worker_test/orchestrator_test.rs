@@ -25,6 +25,7 @@ use super::support::{
     mock_git_client_detecting_main_repo, transcript_text,
 };
 use crate::app::AppEvent;
+use crate::app::automatic_turn::AUTOMATIC_DIRECTIVE_KINDS;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
 use crate::app::orchestrator_brief::{
@@ -65,6 +66,21 @@ impl OrchestratorBriefSource for OneGraph {
                 ..OrchestratorScope::default()
             },
         })
+    }
+
+    async fn automatic_turn(
+        &self,
+        session_id: &SessionId,
+        folder: &Path,
+        batch_id: &str,
+    ) -> Option<OrchestratorTurn> {
+        let mut turn = self.orchestrator_turn(session_id, folder).await?;
+        // The automatic brief, told apart from the user's by its count.
+        turn.brief.omitted_graphs = 7;
+        turn.scope.kinds = AUTOMATIC_DIRECTIVE_KINDS.to_vec();
+        turn.scope.automatic_batch = Some(batch_id.to_string());
+
+        Some(turn)
     }
 }
 
@@ -113,6 +129,10 @@ impl OrchestratorBriefSource for AskingGraph {
                 ..OrchestratorScope::default()
             },
         })
+    }
+
+    async fn automatic_turn(&self, _: &SessionId, _: &Path, _: &str) -> Option<OrchestratorTurn> {
+        None
     }
 }
 
@@ -186,14 +206,40 @@ async fn run_turn(
     directives: Vec<serde_json::Value>,
     steers: bool,
 ) -> DirectingTurn {
-    let base_dir = tempdir().expect("temporary directory");
-    let steered_prompts = SteeredPrompts::default();
-    let steering = steered_prompts.clone();
     let db = AppRepositories::in_memory().await.expect("db");
     insert_in_progress_test_session(&db).await;
-    let briefed = Arc::new(Mutex::new(false));
+
+    Box::pin(run_turn_in(
+        db,
+        turn_metadata,
+        briefs,
+        (directives, false),
+        steers,
+    ))
+    .await
+    .0
+}
+
+/// What the provider received for one turn: its permission mode, the calls
+/// its budget allowed, and how many graphs its brief left out.
+#[derive(Debug, Default, Eq, PartialEq)]
+struct ObservedRequest {
+    calls: Option<usize>,
+    omitted_graphs: Option<u32>,
+    permission_mode: Option<ag_contracts::PermissionMode>,
+}
+
+/// A provider channel for one turn that answers with `directives`, or
+/// fails when `fails`, recording whether the request carried the user
+/// brief and what else it carried, and steering a later message into the
+/// turn through `steering`, when given.
+fn observing_channel(
+    (observed, seen): (Arc<Mutex<bool>>, Arc<Mutex<ObservedRequest>>),
+    steering: Option<SteeredPrompts>,
+    directives: Vec<serde_json::Value>,
+    fails: bool,
+) -> MockAgentChannel {
     let mut channel = MockAgentChannel::new();
-    let observed = Arc::clone(&briefed);
     channel
         .expect_run_turn()
         .once()
@@ -202,13 +248,29 @@ async fn run_turn(
                 .orchestrator_brief
                 .as_ref()
                 .is_some_and(|brief| brief.omitted_graphs == 3);
+            *seen.lock().expect("request") = ObservedRequest {
+                calls: request
+                    .provider_call_budget
+                    .as_ref()
+                    .map(ag_contracts::ProviderCallBudget::remaining),
+                omitted_graphs: request
+                    .orchestrator_brief
+                    .as_ref()
+                    .map(|brief| brief.omitted_graphs),
+                permission_mode: Some(request.permission_mode),
+            };
             // A later message reaches the running turn.
-            if steers {
+            if let Some(steering) = &steering {
                 steering.record();
             }
             let directives = directives.clone();
 
             Box::pin(async move {
+                if fails {
+                    return Err(ag_contracts::AgentError::Backend(
+                        "the provider is down".into(),
+                    ));
+                }
                 let mut assistant_message = AgentResponse::plain("Graph 1 waits for a worktree.");
                 assistant_message.graph_directives = directives
                     .into_iter()
@@ -224,6 +286,31 @@ async fn run_turn(
                 })
             })
         });
+
+    channel
+}
+
+/// Runs one turn of `turn_metadata` in the session of `db`, like
+/// [`run_turn`], whose provider returns `directives`, or fails when
+/// `fails` is set, and returns what the turn left and what its request
+/// carried.
+async fn run_turn_in(
+    db: AppRepositories,
+    turn_metadata: TurnMetadata,
+    briefs: Arc<dyn OrchestratorBriefSource>,
+    (directives, fails): (Vec<serde_json::Value>, bool),
+    steers: bool,
+) -> (DirectingTurn, ObservedRequest) {
+    let base_dir = tempdir().expect("temporary directory");
+    let steered_prompts = SteeredPrompts::default();
+    let briefed = Arc::new(Mutex::new(false));
+    let request_seen = Arc::new(Mutex::new(ObservedRequest::default()));
+    let channel = observing_channel(
+        (Arc::clone(&briefed), Arc::clone(&request_seen)),
+        steers.then(|| steered_prompts.clone()),
+        directives,
+        fails,
+    );
     let git_client = clean_git_client(&base_dir.path().join("main"));
     let transcript = empty_transcript();
     let (app_event_tx, mut app_events) = mpsc::unbounded_channel();
@@ -258,7 +345,7 @@ async fn run_turn(
         transcript: Arc::clone(&transcript),
     };
 
-    run_channel_turn(
+    let ran = run_channel_turn(
         &context,
         auto_commit_run_client(),
         turn_metadata,
@@ -266,8 +353,8 @@ async fn run_turn(
         None,
         "What is running?".into(),
     )
-    .await
-    .expect("turn");
+    .await;
+    assert_eq!(ran.is_err(), fails);
     let briefed = *briefed.lock().expect("briefed");
     let pending = repositories
         .session_orchestration()
@@ -280,12 +367,17 @@ async fn run_turn(
         signaled |= matches!(event, AppEvent::OrchestratorDirectivesRecorded(_));
     }
 
-    DirectingTurn {
-        briefed,
-        pending,
-        signaled,
-        transcript: transcript_text(&transcript),
-    }
+    let observed = std::mem::take(&mut *request_seen.lock().expect("request"));
+
+    (
+        DirectingTurn {
+            briefed,
+            pending,
+            signaled,
+            transcript: transcript_text(&transcript),
+        },
+        observed,
+    )
 }
 
 #[tokio::test]
@@ -379,4 +471,223 @@ async fn only_a_plain_unsteered_message_of_the_user_is_forwarded_to_a_node() {
             )
         );
     }
+}
+
+/// What one automatic turn left: what its request carried, the batches
+/// its directives were recorded under, its stored state, and the events
+/// the user's next brief shows.
+struct AutomaticRun {
+    batches: Vec<String>,
+    request: ObservedRequest,
+    state: String,
+    transcript: String,
+    user_events: usize,
+}
+
+/// The store of an orchestrated `sess1` whose automatic turn `auto` holds
+/// one settlement, with its pool.
+async fn claimed_automatic_session() -> (AppRepositories, sqlx::SqlitePool) {
+    let (db, pool) = AppRepositories::in_memory_with_pool().await.expect("db");
+    insert_in_progress_test_session(&db).await;
+    for statement in [
+        "INSERT INTO session_orchestration (session_id, enabled_at) VALUES ('sess1', 0)",
+        "INSERT INTO session_orchestration_event (session_id, kind, graph_id, execution, \
+         is_announced, created_at) VALUES ('sess1', 'node_failed', 'graph', 'x', 1, 1)",
+    ] {
+        sqlx::query(statement)
+            .execute(&pool)
+            .await
+            .expect("an orchestrated session with a settlement");
+    }
+    let claim = db
+        .session_orchestration()
+        .claim_automatic_turn("sess1", "auto", 16)
+        .await
+        .expect("claim");
+    assert!(matches!(
+        claim,
+        ag_store::AutomaticTurnClaim::Claimed { ordinal: 1, .. }
+    ));
+
+    (db, pool)
+}
+
+/// The metadata of the automatic turn `auto`.
+fn automatic_metadata() -> TurnMetadata {
+    TurnMetadata {
+        generated_turn: Some(GeneratedTurnLabels {
+            active: "Reviewing graph results...".into(),
+            queued: "review graph results".into(),
+        }),
+        orchestrator: Some(Box::new(OrchestratorScope {
+            automatic_batch: Some("auto".into()),
+            ..OrchestratorScope::default()
+        })),
+        ..default_turn_metadata()
+    }
+}
+
+/// The state the automatic turn `auto` is stored in.
+async fn automatic_state(pool: &sqlx::SqlitePool) -> String {
+    sqlx::query_scalar(
+        "SELECT state FROM session_orchestration_automatic_turn WHERE batch_id = 'auto'",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the automatic turn")
+}
+
+/// Runs the claimed automatic turn `auto` of `sess1`, whose provider sends
+/// one `resume_graph` directive, or fails when `fails`.
+async fn run_automatic_turn(fails: bool) -> AutomaticRun {
+    let (db, pool) = claimed_automatic_session().await;
+    let automatic = automatic_metadata();
+    let resume = json!({"calls": null, "graph": "graph-1", "kind": "resume_graph",
+        "label": null, "node": null, "nodes": [], "text": null});
+    let repositories = db.clone();
+    let (turn, request) = Box::pin(run_turn_in(
+        db,
+        automatic,
+        Arc::new(OneGraph),
+        (vec![resume], fails),
+        false,
+    ))
+    .await;
+    let batches = repositories
+        .session_orchestration()
+        .orchestrator_directives("sess1", OrchestratorDirectiveState::Pending)
+        .await
+        .expect("directives")
+        .into_iter()
+        .map(|record| record.key.batch_id)
+        .collect();
+    let state = automatic_state(&pool).await;
+    let user_events = repositories
+        .session_orchestration()
+        .unclaimed_orchestration_events("sess1", 16)
+        .await
+        .expect("events")
+        .0
+        .len();
+
+    AutomaticRun {
+        batches,
+        request,
+        state,
+        transcript: turn.transcript,
+        user_events,
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_turn_runs_read_only_on_its_own_brief_and_records_under_its_batch() {
+    // Act
+    let run = Box::pin(run_automatic_turn(false)).await;
+
+    // Assert
+    // It never edits, and spends at most the calls it allotted.
+    assert_eq!(
+        run.request,
+        ObservedRequest {
+            calls: Some(3),
+            omitted_graphs: Some(7),
+            permission_mode: Some(ag_contracts::PermissionMode::ReadOnly),
+        }
+    );
+    assert_eq!(run.batches, ["auto"]);
+    assert_eq!(run.state, "finished");
+    assert_eq!(run.user_events, 0);
+    assert!(!run.transcript.contains("[Automatic Turn]"));
+}
+
+#[tokio::test]
+async fn an_automatic_turn_that_fails_gives_its_events_to_the_next_user_turn() {
+    // Act
+    let run = Box::pin(run_automatic_turn(true)).await;
+
+    // Assert
+    assert_eq!(run.batches, Vec::<String>::new());
+    assert_eq!(run.state, "released");
+    assert_eq!(run.user_events, 1);
+    assert!(run.transcript.contains(
+        "[Automatic Turn] The automatic turn ended before it finished. Your next message's status \
+         shows the settlements it held."
+    ));
+}
+
+#[test]
+fn an_automatic_turn_withholds_its_branch_effects_and_other_turns_keep_theirs() {
+    // Arrange
+    let automatic = TurnMetadata {
+        orchestrator: Some(Box::new(OrchestratorScope {
+            automatic_batch: Some("auto".into()),
+            ..OrchestratorScope::default()
+        })),
+        ..default_turn_metadata()
+    };
+    let effects = super::super::super::post_turn::BranchEffects::Run;
+
+    // Act
+    let withheld = super::super::super::turn::branch_effects_of(&automatic, effects);
+    let kept = super::super::super::turn::branch_effects_of(&default_turn_metadata(), effects);
+
+    // Assert
+    assert_eq!(
+        withheld,
+        super::super::super::post_turn::BranchEffects::Withheld
+    );
+    assert_eq!(kept, effects);
+}
+
+#[tokio::test]
+async fn an_automatic_turn_skipped_before_it_runs_gives_its_events_to_the_next_user_turn() {
+    // Arrange
+    let (db, pool) = claimed_automatic_session().await;
+    let transcript = empty_transcript();
+    let context = SessionWorkerContext {
+        db,
+        session_id: "sess1".into(),
+        transcript: Arc::clone(&transcript),
+        ..super::support::queue_helper_context(Arc::default()).await
+    };
+    let command = super::super::SessionCommand::Run {
+        operation_id: "auto".into(),
+        request_kind: AgentRequestKind::SessionResume,
+        replay_transcript: None,
+        prompt: "Follow up".into(),
+        turn_metadata: automatic_metadata(),
+    };
+
+    // Act
+    super::super::SessionWorkerService::complete_skipped_session_command(&context, &command).await;
+
+    // Assert
+    assert_eq!(automatic_state(&pool).await, "released");
+    assert!(transcript_text(&transcript).contains("[Automatic Turn] The automatic turn ended"));
+}
+
+#[tokio::test]
+async fn an_automatic_turn_whose_brief_cannot_be_read_still_runs_read_only() {
+    // Arrange: `AskingGraph` builds no automatic brief.
+    let (db, _pool) = claimed_automatic_session().await;
+
+    // Act
+    let (_, request) = Box::pin(run_turn_in(
+        db,
+        automatic_metadata(),
+        Arc::new(AskingGraph),
+        (Vec::new(), false),
+        false,
+    ))
+    .await;
+
+    // Assert
+    assert_eq!(
+        request,
+        ObservedRequest {
+            calls: Some(3),
+            omitted_graphs: None,
+            permission_mode: Some(ag_contracts::PermissionMode::ReadOnly),
+        }
+    );
 }

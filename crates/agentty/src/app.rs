@@ -6,6 +6,7 @@
 mod api_key;
 mod assist;
 pub(crate) mod at_mention_task;
+mod automatic_turn;
 mod branch_publish;
 pub(crate) mod cargo_cache;
 mod chatgpt_sign_in;

@@ -8,6 +8,7 @@ fn test_transcript_notice_prefixes_match_canonical_labels() {
     let notices = [
         (TranscriptNotice::Apply, "[Apply]"),
         (TranscriptNotice::AutoAddress, "[Auto Address]"),
+        (TranscriptNotice::AutomaticTurn, "[Automatic Turn]"),
         (TranscriptNotice::BranchPush, "[Branch Push]"),
         (TranscriptNotice::BranchPushError, "[Branch Push Error]"),
         (TranscriptNotice::Commit, "[Commit]"),

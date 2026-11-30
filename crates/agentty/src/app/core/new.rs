@@ -598,6 +598,13 @@ impl App {
             Self::refuse_leftover_orchestrator_directives(&repositories)
                 .await
                 .map_err(Self::startup_recovery_error)?;
+            // No automatic turn a previous run left queued or running runs
+            // late: its events go to the user's next turn.
+            repositories
+                .session_orchestration()
+                .release_unfinished_automatic_turns()
+                .await
+                .map_err(Self::startup_recovery_error)?;
             // A start the platform's Sync did not answer before the quit is
             // never repeated without the user.
             repositories
