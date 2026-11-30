@@ -166,27 +166,6 @@ pub struct ReviewRequestSummary {
     pub web_url: String,
 }
 
-/// One pull request of a branch, as the forge reports it, with its head
-/// commit; read for node pull requests.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReviewRequestHead {
-    /// Provider display id such as GitHub `#123`.
-    pub display_id: String,
-    /// Full lowercase object ID of the commit the pull request shows.
-    pub head_commit: String,
-    /// Whether the forge shows it as a draft.
-    pub is_draft: bool,
-    /// Its normalized lifecycle state.
-    pub state: ReviewRequestState,
-    /// Branch it asks to merge into.
-    pub target_branch: String,
-    /// Its title, as the forge holds it; untrusted text.
-    pub title: String,
-    /// Its address, composed by the adapter from the remote and the number,
-    /// never taken from the forge.
-    pub web_url: String,
-}
-
 impl ReviewRequestSummary {
     /// Status-summary component persisted for a GitHub PR whose checks pass
     /// and that the viewer may merge by bypassing branch protections: either
@@ -226,6 +205,32 @@ impl ReviewRequestSummary {
                 .as_deref()
                 .is_some_and(|summary| summary.split(", ").any(|part| part == component))
     }
+}
+
+/// One review request of a branch, as the forge reports it, with its head
+/// commit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewRequestHead {
+    /// Provider display id such as GitHub `#123`.
+    pub display_id: String,
+    /// Full lowercase object ID of the commit the review request shows.
+    pub head_commit: String,
+    /// Whether the forge shows it as a draft; an answer without the field
+    /// is refused.
+    pub is_draft: bool,
+    /// Its normalized lifecycle state; a closed one with no merge time is
+    /// closed.
+    pub state: ReviewRequestState,
+    /// Branch it asks to merge into: checked to be non-empty, with no
+    /// leading `-`, whitespace, or control character, and otherwise as the
+    /// forge answered it.
+    pub target_branch: String,
+    /// Its title as the forge holds it: untrusted and unbounded, so the
+    /// caller cleans and bounds it before showing or storing it.
+    pub title: String,
+    /// Its address, composed by the adapter from the remote and the number,
+    /// never taken from the forge.
+    pub web_url: String,
 }
 
 /// Boxed async result used by review-request trait methods.

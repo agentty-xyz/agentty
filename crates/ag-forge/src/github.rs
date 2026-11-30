@@ -175,15 +175,15 @@ impl GitHubReviewRequestAdapter {
     }
 
     /// Builds the `gh api` command listing the 30 pull requests created last
-    /// whose head is `source_branch` of the remote's own repository, in any
-    /// state.
+    /// whose head is `source_branch` of the remote's owner, in any state.
     fn lookup_all_command(remote: &ForgeRemote, source_branch: &str) -> ForgeCommand {
         Self::branch_pulls_command(remote, source_branch, "all", 30)
     }
 
     /// Builds the `gh api` command listing up to `per_page` pull requests in
     /// `state` whose head is `owner:source_branch`, newest first. The owner
-    /// keeps a fork's branch of the same name out.
+    /// keeps out another owner's fork; a fork under the same owner is left
+    /// out by the parser.
     fn branch_pulls_command(
         remote: &ForgeRemote,
         source_branch: &str,
@@ -231,7 +231,8 @@ impl GitHubReviewRequestAdapter {
         )
     }
 
-    /// Parses a list of pull requests into their heads.
+    /// Parses a list of pull requests into the heads of those whose head is
+    /// in the remote's own repository.
     fn parse_review_request_heads(
         stdout: &str,
         remote: &ForgeRemote,
@@ -241,12 +242,14 @@ impl GitHubReviewRequestAdapter {
 
         pull_requests
             .into_iter()
+            .filter(|pull_request| pull_request.is_from(remote))
             .map(|pull_request| pull_request.into_head(remote))
             .collect()
     }
 
     /// Parses one pull request into its head, refusing an answer about
-    /// another pull request than `number`.
+    /// another pull request than `number` or one whose head is in another
+    /// repository.
     fn parse_review_request_head(
         stdout: &str,
         remote: &ForgeRemote,
@@ -258,6 +261,11 @@ impl GitHubReviewRequestAdapter {
             return Err(format!(
                 "GitHub answered for pull request #{} instead of #{number}",
                 pull_request.number
+            ));
+        }
+        if !pull_request.is_from(remote) {
+            return Err(format!(
+                "GitHub pull request #{number} comes from another repository"
             ));
         }
 
@@ -1432,7 +1440,7 @@ struct GitHubLookupResponse {
     number: u64,
 }
 
-/// The fields of a REST pull request a node pull request needs.
+/// The fields of a REST pull request that [`ReviewRequestHead`] reads.
 #[derive(Deserialize)]
 struct GitHubPullRequestHeadResponse {
     base: GitHubBaseRef,
@@ -1444,23 +1452,22 @@ struct GitHubPullRequestHeadResponse {
     title: String,
 }
 
-/// The branch a REST pull request merges into.
-#[derive(Deserialize)]
-struct GitHubBaseRef {
-    #[serde(rename = "ref")]
-    name: String,
-}
-
-/// The commit a REST pull request shows.
-#[derive(Deserialize)]
-struct GitHubHeadRef {
-    sha: String,
-}
-
 impl GitHubPullRequestHeadResponse {
+    /// Whether the pull request's head is a branch of the remote's own
+    /// repository, compared without ASCII case; a deleted fork's is not.
+    fn is_from(&self, remote: &ForgeRemote) -> bool {
+        self.head.repo.as_ref().is_some_and(|repository| {
+            repository
+                .full_name
+                .eq_ignore_ascii_case(&format!("{}/{}", remote.namespace, remote.project))
+        })
+    }
+
     /// Normalizes the pull request, composing its address from `remote` and
     /// its number.
     fn into_head(self, remote: &ForgeRemote) -> Result<ReviewRequestHead, String> {
+        let number = self.number;
+        let refused = |what: &str| format!("GitHub pull request #{number} {what}");
         let is_object_id = matches!(self.head.sha.len(), 40 | 64)
             && self
                 .head
@@ -1468,33 +1475,56 @@ impl GitHubPullRequestHeadResponse {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
         if !is_object_id {
-            return Err(format!(
-                "GitHub pull request #{} names no full head commit",
-                self.number
-            ));
+            return Err(refused("names no full head commit"));
+        }
+        let is_branch_name = !self.base.name.is_empty()
+            && !self.base.name.starts_with('-')
+            && !self
+                .base
+                .name
+                .chars()
+                .any(|character| character.is_whitespace() || character.is_control());
+        if !is_branch_name {
+            return Err(refused("names a target branch Agentty does not use"));
         }
         let state = match (self.state.as_str(), self.merged_at.is_some()) {
             ("open", _) => ReviewRequestState::Open,
             ("closed", true) => ReviewRequestState::Merged,
             ("closed", false) => ReviewRequestState::Closed,
-            _ => {
-                return Err(format!(
-                    "GitHub pull request #{} has an unknown state",
-                    self.number
-                ));
-            }
+            _ => return Err(refused("has an unknown state")),
         };
 
         Ok(ReviewRequestHead {
-            display_id: format!("#{}", self.number),
+            display_id: format!("#{number}"),
             head_commit: self.head.sha,
             is_draft: self.draft,
             state,
             target_branch: self.base.name,
             title: self.title,
-            web_url: format!("{}/pull/{}", remote.web_url, self.number),
+            web_url: format!("{}/pull/{number}", remote.web_url),
         })
     }
+}
+
+/// The branch a REST pull request merges into.
+#[derive(Deserialize)]
+struct GitHubBaseRef {
+    #[serde(rename = "ref")]
+    name: String,
+}
+
+/// The commit a REST pull request shows, and the repository it is in, null
+/// once that repository was deleted.
+#[derive(Deserialize)]
+struct GitHubHeadRef {
+    repo: Option<GitHubHeadRepository>,
+    sha: String,
+}
+
+/// The repository a REST pull request's head is in.
+#[derive(Deserialize)]
+struct GitHubHeadRepository {
+    full_name: String,
 }
 
 /// GraphQL response envelope for review-threads queries.

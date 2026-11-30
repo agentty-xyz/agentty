@@ -7,7 +7,7 @@ use std::time::Duration;
 use mockall::Sequence;
 use opentelemetry::Value;
 
-use crate::client::{RealReviewRequestClient, ReviewRequestClient};
+use crate::client::{RealReviewRequestClient, ReviewRequestAdapter, ReviewRequestClient};
 use crate::command::{ForgeCommand, ForgeCommandError, ForgeCommandOutput, MockForgeCommandRunner};
 use crate::model::{
     CreateReviewRequestInput, ForgeKind, ForgeRemote, MergeReviewRequestInput,
@@ -942,18 +942,14 @@ async fn reading_pull_requests_in_any_state_routes_to_github_after_authenticatio
 }
 
 #[tokio::test]
-async fn gitlab_refuses_reading_pull_requests_in_any_state() {
-    // Arrange
-    let mut command_runner = MockForgeCommandRunner::new();
-    command_runner
-        .expect_run()
-        .times(2)
-        .withf(|command| command.arguments[..2] == ["auth", "status"])
-        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
-    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+async fn gitlab_refuses_reading_review_requests_in_any_state_before_authentication() {
+    // Arrange: no command may run, so a machine without `glab` hears the
+    // refusal rather than a request to install it.
+    let client = RealReviewRequestClient::new(Arc::new(MockForgeCommandRunner::new()));
     let refusal = ReviewRequestError::OperationFailed {
         forge_kind: ForgeKind::GitLab,
-        message: "node pull requests are available for GitHub remotes only".to_string(),
+        message: "reading review requests in any state is available for GitHub remotes only"
+            .to_string(),
     };
 
     // Act
@@ -967,4 +963,41 @@ async fn gitlab_refuses_reading_pull_requests_in_any_state() {
     // Assert
     assert_eq!(listed, Err(refusal.clone()));
     assert_eq!(read, Err(refusal));
+}
+
+#[tokio::test]
+async fn an_adapter_that_does_not_read_review_requests_in_any_state_refuses() {
+    // Arrange
+    let adapter =
+        crate::gitlab::GitLabReviewRequestAdapter::new(Arc::new(MockForgeCommandRunner::new()));
+
+    // Act
+    let listed = adapter
+        .find_all_authenticated_by_source_branch(gitlab_remote(), "wt/a1b2c3d4".to_string())
+        .await;
+    let read = adapter
+        .authenticated_review_request_head(gitlab_remote(), "!12".to_string())
+        .await;
+
+    // Assert
+    assert!(
+        matches!(
+            listed,
+            Err(ReviewRequestError::OperationFailed {
+                forge_kind: ForgeKind::GitLab,
+                ..
+            })
+        ),
+        "{listed:?}"
+    );
+    assert!(
+        matches!(
+            read,
+            Err(ReviewRequestError::OperationFailed {
+                forge_kind: ForgeKind::GitLab,
+                ..
+            })
+        ),
+        "{read:?}"
+    );
 }

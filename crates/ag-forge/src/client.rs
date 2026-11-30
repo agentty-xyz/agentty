@@ -36,28 +36,30 @@ pub trait ReviewRequestClient: Send + Sync {
         source_branch: String,
     ) -> ForgeFuture<Result<Option<ReviewRequestSummary>, ReviewRequestError>>;
 
-    /// Lists the pull requests whose head is `source_branch` of the remote's
-    /// own repository, in any state, newest first: at most the 30 created
-    /// last, so a fork's branch of the same name never matches.
+    /// Lists the review requests whose head is `source_branch` of the
+    /// remote's own repository, so a fork's branch of the same name never
+    /// matches, in any state, newest first: at most the 30 created last.
     ///
     /// # Errors
-    /// Returns a provider-specific review-request error when the lookup
-    /// fails or its answer cannot be read, and
-    /// [`ReviewRequestError::OperationFailed`] for a forge other than
-    /// GitHub.
+    /// Returns [`ReviewRequestError::OperationFailed`] for a forge other than
+    /// GitHub before any command runs, and otherwise a provider-specific
+    /// review-request error when authentication or the lookup fails or its
+    /// answer cannot be read.
     fn find_all_by_source_branch(
         &self,
         remote: ForgeRemote,
         source_branch: String,
     ) -> ForgeFuture<Result<Vec<ReviewRequestHead>, ReviewRequestError>>;
 
-    /// Reads one pull request by provider display id, in any state.
+    /// Reads one review request of the remote's own repository by provider
+    /// display id, in any state.
     ///
     /// # Errors
-    /// Returns a provider-specific review-request error when the read fails
-    /// or its answer cannot be read or names another pull request, and
-    /// [`ReviewRequestError::OperationFailed`] for a forge other than
-    /// GitHub.
+    /// Returns [`ReviewRequestError::OperationFailed`] for a forge other than
+    /// GitHub before any command runs, and otherwise a provider-specific
+    /// review-request error when authentication or the read fails or its
+    /// answer cannot be read, names another review request, or comes from
+    /// another repository.
     fn review_request_head(
         &self,
         remote: ForgeRemote,
@@ -221,6 +223,21 @@ pub trait ReviewRequestClient: Send + Sync {
     ) -> ForgeFuture<Result<(), ReviewRequestError>>;
 }
 
+/// Why reading review requests in any state is refused for `remote`, if it
+/// is: only GitHub implements it.
+fn any_state_read_refusal(remote: &ForgeRemote) -> Option<ReviewRequestError> {
+    (remote.forge_kind != ForgeKind::GitHub).then(|| any_state_read_refused(remote.forge_kind))
+}
+
+/// The refusal of `forge_kind` to read review requests in any state.
+fn any_state_read_refused(forge_kind: ForgeKind) -> ReviewRequestError {
+    ReviewRequestError::OperationFailed {
+        forge_kind,
+        message: "reading review requests in any state is available for GitHub remotes only"
+            .to_string(),
+    }
+}
+
 /// Production [`ReviewRequestClient`] that routes to forge-specific adapters.
 pub struct RealReviewRequestClient {
     command_runner: Arc<dyn ForgeCommandRunner>,
@@ -326,6 +343,10 @@ impl ReviewRequestClient for RealReviewRequestClient {
         remote: ForgeRemote,
         source_branch: String,
     ) -> ForgeFuture<Result<Vec<ReviewRequestHead>, ReviewRequestError>> {
+        if let Some(refusal) = any_state_read_refusal(&remote) {
+            return Box::pin(async move { Err(refusal) });
+        }
+
         self.call_with_authenticated_adapter(
             remote,
             "find_all_by_source_branch",
@@ -340,6 +361,10 @@ impl ReviewRequestClient for RealReviewRequestClient {
         remote: ForgeRemote,
         display_id: String,
     ) -> ForgeFuture<Result<ReviewRequestHead, ReviewRequestError>> {
+        if let Some(refusal) = any_state_read_refusal(&remote) {
+            return Box::pin(async move { Err(refusal) });
+        }
+
         self.call_with_authenticated_adapter(
             remote,
             "review_request_head",
@@ -528,19 +553,25 @@ pub(crate) trait ReviewRequestAdapter: Send + Sync {
         source_branch: String,
     ) -> ForgeFuture<Result<Option<ReviewRequestSummary>, ReviewRequestError>>;
 
-    /// Lists a branch's review requests in any state after authentication.
+    /// Lists a branch's review requests in any state after authentication;
+    /// a forge that does not implement it refuses.
     fn find_all_authenticated_by_source_branch(
         &self,
         remote: ForgeRemote,
-        source_branch: String,
-    ) -> ForgeFuture<Result<Vec<ReviewRequestHead>, ReviewRequestError>>;
+        _source_branch: String,
+    ) -> ForgeFuture<Result<Vec<ReviewRequestHead>, ReviewRequestError>> {
+        Box::pin(async move { Err(any_state_read_refused(remote.forge_kind)) })
+    }
 
-    /// Reads one review request in any state after authentication.
+    /// Reads one review request in any state after authentication; a forge
+    /// that does not implement it refuses.
     fn authenticated_review_request_head(
         &self,
         remote: ForgeRemote,
-        display_id: String,
-    ) -> ForgeFuture<Result<ReviewRequestHead, ReviewRequestError>>;
+        _display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestHead, ReviewRequestError>> {
+        Box::pin(async move { Err(any_state_read_refused(remote.forge_kind)) })
+    }
 
     /// Creates one review request after the production client has
     /// authenticated.
