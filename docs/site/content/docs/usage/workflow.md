@@ -355,11 +355,13 @@ GitLab merge request. During a turn or rebase, publishing waits in the queue.
    hold exactly the commit the session last pushed. When the session has no record of
    the branch, as for the first push of the default name, or the branch moved since its
    last push, Agentty replaces it only when it holds a commit the session branch once
-   had as its tip and has moved away from, the test Git's `--force-if-includes` applies,
+   had as its tip and has moved away from, the idea behind Git's `--force-if-includes`,
    and otherwise pushes only if that adds to what the branch holds; if not, it stops and
    names the commit the remote branch holds, so you can bring that work into the session
-   branch or publish under another name. A remote branch deleted after its pull request
-   merged is created again by the session's next push.
+   branch or publish under another name. On a remote that pushes to another URL than it
+   fetches from, or to several, such a branch is created or fast-forwarded, never
+   replaced. A remote branch deleted after its pull request merged is created again by
+   the session's next push.
 1. The request URL appears in chat. Later completed turns push their new commits to the
    same branch automatically when no chat or sync is queued. Retry failed pushes with
    `p`.

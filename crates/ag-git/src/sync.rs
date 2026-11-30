@@ -1267,9 +1267,10 @@ pub enum SessionPushExpectation {
     /// there.
     Commit(String),
     /// The session has no record of the branch: it is created when absent,
-    /// replaced under a lease on its head when the checked-out branch's
-    /// reflog shows that head was once its own tip, and otherwise only
-    /// fast-forwarded, never forced.
+    /// replaced under a lease on its head when the remote pushes to the one
+    /// URL it fetches from and the checked-out branch's reflog shows that
+    /// head was once its own tip, and otherwise only fast-forwarded, never
+    /// forced.
     Unknown,
 }
 
@@ -1306,8 +1307,9 @@ pub enum SessionBranchPush {
 /// any background `git fetch` moves: `expectation` [`Absent`] leases on an
 /// absent branch, [`Commit`] on that commit, and [`Unknown`] leases on an
 /// absent branch when the remote has none, on the remote's head when the
-/// checked-out branch's reflog shows it once had that commit as its tip,
-/// and otherwise pushes without force.
+/// remote pushes to the one URL it fetches from and the checked-out
+/// branch's reflog shows it once had that commit as its tip, and otherwise
+/// pushes without force.
 ///
 /// [`Absent`]: SessionPushExpectation::Absent
 /// [`Commit`]: SessionPushExpectation::Commit
@@ -1330,8 +1332,8 @@ pub(crate) async fn push_session_branch(
     .await
 }
 /// Whether the reflog of the branch checked out at `repo_path` shows that
-/// it once had `commit` as its tip and has moved away from it, the test
-/// Git's `--force-if-includes` applies: a push over a remote branch holding
+/// it once had `commit` as its tip and has moved away from it, the idea
+/// behind Git's `--force-if-includes`: a push over a remote branch holding
 /// it replaces only a commit this branch already had, whoever made it. A
 /// detached `HEAD`, or a reflog that is missing or expired, shows nothing.
 ///
@@ -1447,7 +1449,7 @@ async fn push_session_branch_with_runner(
             PushSideHead::Read(Some(head)) => once_held(&repo_path, &head, command_runner)
                 .await?
                 .then_some(head),
-            PushSideHead::SeveralUrls => None,
+            PushSideHead::Unreadable => None,
         },
     };
     let mut arguments = vec!["push".to_string(), "--porcelain".to_string()];
@@ -1473,9 +1475,21 @@ async fn push_session_branch_with_runner(
         },
         commit: commit.clone(),
     };
-    match crate::publish::push_status(&stdout, &destination) {
-        Some(('=', "[up to date]")) => Ok(pushed(false)),
-        Some((' ' | '+' | '*', _)) if output.success() => Ok(pushed(true)),
+    // A remote with several push URLs prints one status line for each: the
+    // push is done only when every one succeeded, and a refusal decides.
+    let statuses = stdout
+        .lines()
+        .filter_map(|line| crate::publish::push_status(line, &destination))
+        .collect::<Vec<_>>();
+    let refusal = statuses.iter().copied().find(|(flag, _)| *flag == '!');
+    let all_landed = !statuses.is_empty()
+        && statuses
+            .iter()
+            .all(|(flag, _)| matches!(flag, '=' | ' ' | '+' | '*'));
+    if all_landed && output.success() {
+        return Ok(pushed(statuses.iter().any(|(flag, _)| *flag != '=')));
+    }
+    match refusal {
         Some(('!', "[rejected] (stale info)")) if lease.is_some() => Ok(SessionBranchPush::Moved {
             remote_head: remote_head().await?.head(),
         }),
@@ -1496,15 +1510,16 @@ async fn push_session_branch_with_runner(
     }
 }
 
-/// What a remote branch holds where a push to its remote goes.
+/// What a remote branch holds, as far as one read can say for where a push
+/// to its remote goes.
 #[derive(Debug, Eq, PartialEq)]
 enum PushSideHead {
-    /// The remote's one push URL answered: the branch's commit, or `None`
-    /// when it is absent there.
+    /// The remote pushes to the one URL it fetches from, and reading it by
+    /// name answered: the branch's commit, or `None` when it is absent.
     Read(Option<String>),
-    /// The remote has several push URLs, so no one answer says what a push
-    /// overwrites.
-    SeveralUrls,
+    /// The remote pushes elsewhere than it fetches from, or to several
+    /// URLs, so no read by name says what a push replaces.
+    Unreadable,
 }
 
 impl PushSideHead {
@@ -1512,81 +1527,80 @@ impl PushSideHead {
     fn head(self) -> Option<String> {
         match self {
             Self::Read(head) => head,
-            Self::SeveralUrls => None,
+            Self::Unreadable => None,
         }
     }
 }
 
-/// Reads `refs/heads/<remote_branch_name>` from the push URL of
-/// `remote_name`, which `pushurl` or `pushInsteadOf` may make differ from the
-/// URL it fetches from. The URL may hold a credential, so it goes only to
-/// Git's arguments: every error names the remote, and Git's message has the
-/// URL replaced by the remote's name.
+/// Reads `refs/heads/<remote_branch_name>` from `remote_name` by name when
+/// its push URL is its one fetch URL, so the read reaches the repository a
+/// push changes with the remote's own transport settings. The URLs are
+/// compared and dropped: no URL is passed to Git or named in an error.
 ///
 /// # Errors
-/// Returns an error when Git cannot name the push URL or read the branch
-/// there, or names no full object ID.
+/// Returns an error naming the remote when Git cannot name its URLs or read
+/// the branch, and when the answer names no full object ID.
 async fn push_side_head(
     repo_path: &std::path::Path,
     remote_name: &str,
     remote_branch_name: &str,
     command_runner: &dyn AsyncGitCommandRunner,
 ) -> Result<PushSideHead, GitError> {
-    let failed = |action: &str, detail: String| GitError::CommandFailed {
+    let failed = |action: &str| GitError::CommandFailed {
         command: format!("git ls-remote {remote_name}"),
-        stderr: format!("Git could not {action} of remote `{remote_name}`: {detail}"),
+        stderr: format!("Git could not {action} of remote `{remote_name}`"),
     };
-    let urls = command_runner
-        .run(AsyncGitCommand::new(
-            repo_path.to_path_buf(),
-            vec![
-                "remote".to_string(),
-                "get-url".to_string(),
-                "--push".to_string(),
-                "--all".to_string(),
-                remote_name.to_string(),
-            ],
-        ))
-        .await?;
-    if !urls.success() {
-        return Err(failed(
-            "name the push URL",
-            command_output_detail(&urls.stdout, &urls.stderr),
-        ));
+    let mut urls = Vec::new();
+    for push in [false, true] {
+        let mut arguments = vec![
+            "remote".to_string(),
+            "get-url".to_string(),
+            "--all".to_string(),
+        ];
+        if push {
+            arguments.push("--push".to_string());
+        }
+        arguments.extend(["--".to_string(), remote_name.to_string()]);
+        let output = command_runner
+            .run(AsyncGitCommand::new(repo_path.to_path_buf(), arguments))
+            .await
+            .map_err(|_| failed("name the URLs"))?;
+        if !output.success() {
+            return Err(failed("name the URLs"));
+        }
+        urls.push(String::from_utf8_lossy(&output.stdout).into_owned());
     }
-    let urls = String::from_utf8_lossy(&urls.stdout).into_owned();
-    let [url] = urls
-        .lines()
-        .filter(|url| !url.is_empty())
-        .collect::<Vec<_>>()[..]
-    else {
-        return Ok(PushSideHead::SeveralUrls);
+    let one_url = |listed: &str| {
+        let mut lines = listed.lines().filter(|url| !url.is_empty());
+        let first = lines.next();
+        first.filter(|_| lines.next().is_none()).map(str::to_string)
     };
+    let fetch_url = one_url(&urls[0]);
+    if fetch_url.is_none() || fetch_url != one_url(&urls[1]) {
+        return Ok(PushSideHead::Unreadable);
+    }
+    drop(urls);
     let destination = format!("refs/heads/{remote_branch_name}");
-    let listed = command_runner
-        .run(AsyncGitCommand::new(
+    let listed = run_git_command_with_runner(
+        AsyncGitCommand::new(
             repo_path.to_path_buf(),
             vec![
                 "ls-remote".to_string(),
                 "--heads".to_string(),
-                url.to_string(),
+                "--".to_string(),
+                remote_name.to_string(),
                 destination.clone(),
             ],
-        ))
-        .await?;
-    if !listed.success() {
-        return Err(failed(
-            "read the branch at the push URL",
-            command_output_detail(&listed.stdout, &listed.stderr).replace(url, remote_name),
-        ));
-    }
-    let head = String::from_utf8_lossy(&listed.stdout)
-        .lines()
-        .find_map(|line| {
-            line.split_once('\t')
-                .filter(|(_, reference)| *reference == destination)
-                .map(|(commit, _)| commit.to_string())
-        });
+        ),
+        "Git ls-remote failed",
+        command_runner,
+    )
+    .await?;
+    let head = listed.lines().find_map(|line| {
+        line.split_once('\t')
+            .filter(|(_, reference)| *reference == destination)
+            .map(|(commit, _)| commit.to_string())
+    });
     if let Some(head) = &head {
         crate::publish::check_object_id(head)?;
     }

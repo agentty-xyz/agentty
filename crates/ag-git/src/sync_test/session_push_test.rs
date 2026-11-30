@@ -534,6 +534,10 @@ async fn a_checkout_on_no_branch_has_no_reflog_and_pushes_without_force() {
             "remote",
             async_git_output(0, "https://example.com/r.git\n", ""),
         ),
+        (
+            "remote",
+            async_git_output(0, "https://example.com/r.git\n", ""),
+        ),
         ("ls-remote", async_git_output(0, listed.clone(), "")),
         ("symbolic-ref", async_git_output(1, "", "")),
         (
@@ -543,6 +547,10 @@ async fn a_checkout_on_no_branch_has_no_reflog_and_pushes_without_force() {
                 format!("!\tHEAD:refs/heads/{BRANCH}\t[rejected] (non-fast-forward)\n"),
                 "",
             ),
+        ),
+        (
+            "remote",
+            async_git_output(0, "https://example.com/r.git\n", ""),
         ),
         (
             "remote",
@@ -584,10 +592,10 @@ async fn a_checkout_on_no_branch_has_no_reflog_and_pushes_without_force() {
     );
 }
 
-#[tokio::test]
-async fn a_branch_pushed_to_the_push_url_is_read_and_replaced_there() {
-    // Arrange: `origin` fetches from one repository and pushes to another,
-    // where the session pushed before it kept records.
+/// A remote whose `origin` fetches from one repository and pushes to a
+/// fork, where the session pushed `ours` before it kept records; returns the
+/// remote and the fork.
+fn pushing_to_a_fork() -> (Remote, PathBuf) {
     let remote = Remote::new();
     let fork = remote.directory.path().join("fork.git");
     git(
@@ -603,18 +611,46 @@ async fn a_branch_pushed_to_the_push_url_is_read_and_replaced_there() {
         &remote.local,
         &["push", "-q", "origin", &format!("HEAD:refs/heads/{BRANCH}")],
     );
-    let rebased = remote.amend();
+
+    (remote, fork)
+}
+
+#[tokio::test]
+async fn a_remote_pushing_elsewhere_is_fast_forwarded_without_a_record() {
+    // Arrange
+    let (remote, fork) = pushing_to_a_fork();
+    let ahead = remote.commit("ours again");
 
     // Act
     let pushed_now = remote.push(SessionPushExpectation::Unknown).await;
 
     // Assert
-    assert_eq!(pushed_now, pushed(true, &rebased));
+    assert_eq!(pushed_now, pushed(true, &ahead));
     assert_eq!(
         output(&fork, &["rev-parse", &format!("refs/heads/{BRANCH}")]),
-        rebased
+        ahead
     );
-    assert_eq!(remote.remote_head(), "", "the fetch side was never written");
+}
+
+#[tokio::test]
+async fn a_remote_pushing_elsewhere_is_never_replaced_without_a_record() {
+    // Arrange: the session rebased its earlier push.
+    let (remote, fork) = pushing_to_a_fork();
+    let before = output(&fork, &["rev-parse", &format!("refs/heads/{BRANCH}")]);
+    remote.amend();
+
+    // Act
+    let pushed_now = remote.push(SessionPushExpectation::Unknown).await;
+
+    // Assert
+    assert_eq!(
+        pushed_now,
+        SessionBranchPush::Diverged { remote_head: None }
+    );
+    assert_eq!(
+        output(&fork, &["rev-parse", &format!("refs/heads/{BRANCH}")]),
+        before
+    );
 }
 
 /// A runner answering, in order, each Git subcommand with its output; every
@@ -656,20 +692,20 @@ fn before_the_read() -> Vec<(&'static str, crate::repo::AsyncGitCommandOutput)> 
 }
 
 #[tokio::test]
-async fn a_remote_with_several_push_urls_is_never_forced() {
-    // Arrange: two push URLs; the push without force is refused.
+async fn a_push_to_several_urls_is_done_only_when_every_url_took_it() {
+    // Arrange: one push URL holds the commit, the other refuses it.
+    let url = "https://example.com/a.git\n";
     let urls = "https://example.com/a.git\nhttps://example.com/b.git\n";
+    let statuses = format!(
+        "=\tHEAD:refs/heads/{BRANCH}\t[up to date]\n!\tHEAD:refs/heads/{BRANCH}\t[rejected] \
+         (non-fast-forward)\n"
+    );
     let mut answers = before_the_read();
     answers.extend([
+        ("remote", async_git_output(0, url, "")),
         ("remote", async_git_output(0, urls, "")),
-        (
-            "push",
-            async_git_output(
-                1,
-                format!("!\tHEAD:refs/heads/{BRANCH}\t[rejected] (fetch first)\n"),
-                "",
-            ),
-        ),
+        ("push", async_git_output(1, statuses, "")),
+        ("remote", async_git_output(0, url, "")),
         ("remote", async_git_output(0, urls, "")),
     ]);
     let runner = sequenced_runner(answers);
@@ -691,28 +727,25 @@ async fn a_remote_with_several_push_urls_is_never_forced() {
 }
 
 #[tokio::test]
-async fn a_failed_read_of_the_push_url_names_the_remote_not_the_url() {
-    // Arrange: the push URL carries a credential that Git repeats.
-    let url = "https://user:secret@example.com/r.git";
-    let read_fails = {
-        let mut answers = before_the_read();
-        answers.extend([
-            ("remote", async_git_output(0, format!("{url}\n"), "")),
-            (
-                "ls-remote",
-                async_git_output(128, "", format!("fatal: unable to access '{url}'")),
-            ),
-        ]);
-        answers
-    };
-    let url_fails = {
-        let mut answers = before_the_read();
-        answers.push(("remote", async_git_output(2, "", "error: No such remote")));
-        answers
-    };
+async fn a_failed_read_of_the_remote_names_the_remote_and_no_url() {
+    // Arrange: naming the URLs times out, and fails.
+    let answers = [
+        Err(GitError::CommandTimedOut {
+            command: "git remote get-url --all -- origin".to_string(),
+            timeout: std::time::Duration::from_secs(30),
+        }),
+        Ok(async_git_output(2, "", "error: No such remote")),
+    ];
 
-    for answers in [read_fails, url_fails] {
-        let runner = sequenced_runner(answers);
+    for answer in answers {
+        let mut runner = sequenced_runner(before_the_read());
+        runner
+            .expect_run()
+            .with(function(|run: &AsyncGitCommand| {
+                run.arguments.first().is_some_and(|first| first == "remote")
+            }))
+            .once()
+            .return_once(move |_| Box::pin(async move { answer }));
 
         // Act
         let pushed = push_session_branch_with_runner(
@@ -726,7 +759,7 @@ async fn a_failed_read_of_the_push_url_names_the_remote_not_the_url() {
         // Assert
         let error = pushed.expect_err("read fails").to_string();
         assert!(error.contains("remote `origin`"), "{error}");
-        assert!(!error.contains("secret"), "{error}");
+        assert!(!error.contains("://"), "{error}");
     }
 }
 
