@@ -41,10 +41,10 @@ pub trait ReviewRequestClient: Send + Sync {
     /// matches, in any state, newest first: at most the 30 created last.
     ///
     /// # Errors
-    /// Returns [`ReviewRequestError::OperationFailed`] for a forge other than
-    /// GitHub before any command runs, and otherwise a provider-specific
-    /// review-request error when authentication or the lookup fails or its
-    /// answer cannot be read.
+    /// Returns [`ReviewRequestError::OperationFailed`] before any command
+    /// runs for a forge whose adapter does not implement it yet, and otherwise
+    /// a provider-specific review-request error when authentication or the
+    /// lookup fails or its answer cannot be read.
     fn find_all_by_source_branch(
         &self,
         remote: ForgeRemote,
@@ -55,11 +55,11 @@ pub trait ReviewRequestClient: Send + Sync {
     /// display id, in any state.
     ///
     /// # Errors
-    /// Returns [`ReviewRequestError::OperationFailed`] for a forge other than
-    /// GitHub before any command runs, and otherwise a provider-specific
-    /// review-request error when authentication or the read fails or its
-    /// answer cannot be read, names another review request, or comes from
-    /// another repository.
+    /// Returns [`ReviewRequestError::OperationFailed`] before any command
+    /// runs for a forge whose adapter does not implement it yet, and otherwise
+    /// a provider-specific review-request error when authentication or the read
+    /// fails or its answer cannot be read, names another review request, or
+    /// comes from another repository.
     fn review_request_head(
         &self,
         remote: ForgeRemote,
@@ -224,7 +224,8 @@ pub trait ReviewRequestClient: Send + Sync {
 }
 
 /// Why reading review requests in any state is refused for `remote`, if it
-/// is: only GitHub implements it.
+/// is: a forge whose adapter does not implement it yet refuses before any
+/// command runs.
 fn any_state_read_refusal(remote: &ForgeRemote) -> Option<ReviewRequestError> {
     (remote.forge_kind != ForgeKind::GitHub).then(|| any_state_read_refused(remote.forge_kind))
 }
@@ -233,8 +234,7 @@ fn any_state_read_refusal(remote: &ForgeRemote) -> Option<ReviewRequestError> {
 fn any_state_read_refused(forge_kind: ForgeKind) -> ReviewRequestError {
     ReviewRequestError::OperationFailed {
         forge_kind,
-        message: "reading review requests in any state is available for GitHub remotes only"
-            .to_string(),
+        message: "this forge cannot list or read review requests in any state yet".to_string(),
     }
 }
 

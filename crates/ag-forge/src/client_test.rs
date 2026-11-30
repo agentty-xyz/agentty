@@ -948,8 +948,7 @@ async fn gitlab_refuses_reading_review_requests_in_any_state_before_authenticati
     let client = RealReviewRequestClient::new(Arc::new(MockForgeCommandRunner::new()));
     let refusal = ReviewRequestError::OperationFailed {
         forge_kind: ForgeKind::GitLab,
-        message: "reading review requests in any state is available for GitHub remotes only"
-            .to_string(),
+        message: "this forge cannot list or read review requests in any state yet".to_string(),
     };
 
     // Act
