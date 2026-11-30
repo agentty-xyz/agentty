@@ -33,6 +33,7 @@ pub(crate) mod graph_view;
 mod link_copy;
 mod merge_queue;
 mod message_admission;
+mod orchestration_event;
 pub(crate) mod orchestrator;
 pub(crate) mod orchestrator_brief;
 pub(crate) mod platform;

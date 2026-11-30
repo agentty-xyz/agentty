@@ -33,6 +33,12 @@ fn brief(text: &str, kinds: &[GraphDirectiveKind]) -> OrchestratorBrief {
             id: text.into(),
         }],
         directive_kinds: kinds.to_vec(),
+        events: vec![ag_protocol::OrchestratorBriefEvent {
+            excerpt: text.into(),
+            graph: text.into(),
+            kind: ag_protocol::OrchestratorBriefEventKind::NodeSucceeded,
+            node: Some(text.into()),
+        }],
         is_partial: false,
         graphs: vec![OrchestratorBriefGraph {
             calls_left: 40,
@@ -65,6 +71,7 @@ fn brief(text: &str, kinds: &[GraphDirectiveKind]) -> OrchestratorBrief {
             author: text.into(),
             text: text.into(),
         }],
+        omitted_events: None,
         omitted_graphs: 0,
         omitted_waiting: 0,
         outcomes: vec![OrchestratorBriefOutcome {

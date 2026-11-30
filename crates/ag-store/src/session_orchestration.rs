@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use ag_session::ExtendGraphBudgetRequest;
+use ag_session::{ExtendGraphBudgetRequest, SessionMessageKind, stored_message_content};
 use async_trait::async_trait;
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::connection::begin_write;
+use crate::connection::{begin_read, begin_write};
 use crate::execution_graph::SqliteGraphRepository;
+use crate::session_message::SessionMessageStore;
 use crate::{DbError, TimestampSource};
 
 /// The orchestration state of one session, which the approval of its
@@ -108,16 +109,97 @@ pub struct NewOrchestratorDirective {
     pub state: OrchestratorDirectiveState,
 }
 
-/// What an orchestrator turn's persistence records: its batch of directives
-/// and the directives whose latest state its brief showed.
+/// What an orchestrator turn's persistence records: its batch of
+/// directives, the directives whose latest state its brief showed, and the
+/// settlement events its brief showed.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct OrchestratorTurnRecord {
     /// The batch identity of the turn's directives.
     pub batch_id: String,
     /// The turn's directives, as the host read and checked them.
     pub directives: Vec<NewOrchestratorDirective>,
+    /// Identities of the events the turn's brief showed, which the turn
+    /// claims so no later brief shows them again.
+    pub events: Vec<i64>,
     /// Directives whose state the turn's brief reported, with that state.
     pub reported: Vec<ReportedOrchestratorDirective>,
+}
+
+/// What settled in an orchestrated session's graphs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OrchestrationEventKind {
+    /// Every node of a graph settled and the graph completed.
+    GraphSettled,
+    /// A node asked a question and waits for an answer.
+    NodeAsked,
+    /// A node failed.
+    NodeFailed,
+    /// A node succeeded.
+    NodeSucceeded,
+}
+
+impl OrchestrationEventKind {
+    /// The stored name of the kind.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::GraphSettled => "graph_settled",
+            Self::NodeAsked => "node_asked",
+            Self::NodeFailed => "node_failed",
+            Self::NodeSucceeded => "node_succeeded",
+        }
+    }
+
+    /// Reads a stored kind.
+    ///
+    /// # Errors
+    /// Fails for a name no kind has.
+    pub fn parse(kind: &str) -> Result<Self, DbError> {
+        match kind {
+            "graph_settled" => Ok(Self::GraphSettled),
+            "node_asked" => Ok(Self::NodeAsked),
+            "node_failed" => Ok(Self::NodeFailed),
+            "node_succeeded" => Ok(Self::NodeSucceeded),
+            _ => Err(DbError::InvalidData {
+                entity: "session orchestration event",
+                reason: "an unknown event kind".to_string(),
+            }),
+        }
+    }
+}
+
+/// One settlement the driver records for an orchestrated session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewOrchestrationEvent {
+    /// The bounded, cleaned text the next brief shows.
+    pub excerpt: String,
+    /// The settled execution's identity, or the completed graph's revision;
+    /// with the kind, graph, and node, it records the event once.
+    pub execution: String,
+    /// The graph.
+    pub graph_id: String,
+    /// What settled.
+    pub kind: OrchestrationEventKind,
+    /// The node; empty for a completed graph.
+    pub node_id: String,
+    /// The chat's account of it; `None` when another notice already gives
+    /// one, such as a node's question or an output awaiting approval.
+    pub notice: Option<String>,
+}
+
+/// One recorded settlement no orchestrator turn claimed yet.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrchestrationEventRecord {
+    /// The text the brief shows.
+    pub excerpt: String,
+    /// The graph.
+    pub graph_id: String,
+    /// The event's identity, which a turn claims.
+    pub id: i64,
+    /// What settled.
+    pub kind: OrchestrationEventKind,
+    /// The node; empty for a completed graph.
+    pub node_id: String,
 }
 
 /// What publishing an orchestrator directive's graph proposal takes from
@@ -247,6 +329,57 @@ pub trait SessionOrchestrationRepository: Send + Sync {
         additional_calls: u64,
     ) -> Result<bool, DbError>;
 
+    /// Whether each of `events` of `session_id` would be new to
+    /// [`Self::record_orchestration_events`], by their identity alone, in
+    /// one read, so a caller builds only what new ones carry.
+    async fn recordable_orchestration_events(
+        &self,
+        session_id: &str,
+        events: &[NewOrchestrationEvent],
+    ) -> Result<Vec<bool>, DbError>;
+
+    /// Records `events` of `session_id` once each, in one transaction, and
+    /// returns how many are new. A session that does not orchestrate its
+    /// graphs records none, and neither does a settlement from before the
+    /// session began to orchestrate, at `enabled_at`: a node event needs the
+    /// node's latest execution, and a graph event any execution of the
+    /// graph, to be created at or after it. A repeated event, as from a
+    /// restarted or repeated reconcile, is not new and changes nothing.
+    async fn record_orchestration_events(
+        &self,
+        session_id: &str,
+        events: &[NewOrchestrationEvent],
+    ) -> Result<u64, DbError>;
+
+    /// Lists, oldest first, the notices of `session_id`'s events not
+    /// announced yet, each with its event's identity.
+    async fn unannounced_orchestration_events(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<(i64, String)>, DbError>;
+
+    /// Marks the event `event_id` of `session_id` announced and appends
+    /// `message`, its notice, to the session's transcript, in one
+    /// transaction. Returns whether this call announced it: an event already
+    /// announced, as by another process, appends nothing, and a failed
+    /// append leaves it unannounced.
+    async fn announce_orchestration_event(
+        &self,
+        session_id: &str,
+        event_id: i64,
+        message: &str,
+    ) -> Result<bool, DbError>;
+
+    /// Lists, oldest first, at most `limit` events of `session_id` no
+    /// orchestrator turn claimed, with how many unclaimed ones exist in all.
+    /// A row of a kind this version does not know is left out, with a
+    /// warning, and stays unclaimed.
+    async fn unclaimed_orchestration_events(
+        &self,
+        session_id: &str,
+        limit: u32,
+    ) -> Result<(Vec<OrchestrationEventRecord>, u64), DbError>;
+
     /// Refuses, with `detail`, every directive still pending or waiting
     /// for a confirmation, such as the ones a restart left behind, so none
     /// is applied or asked late. Returns how many it refused.
@@ -279,6 +412,23 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             directive.detail,
             now,
             settled_at
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
+    // A turn claims only events no other turn claimed, so each reaches one
+    // brief.
+    for event_id in &record.events {
+        sqlx::query!(
+            r"
+UPDATE session_orchestration_event
+SET claimed_batch_id = ?, claimed_at = ?
+WHERE id = ? AND session_id = ? AND claimed_batch_id IS NULL
+",
+            record.batch_id,
+            now,
+            event_id,
+            session_id
         )
         .execute(&mut *connection)
         .await?;
@@ -671,6 +821,239 @@ WHERE session_id = ?
         transaction.commit().await?;
 
         Ok(true)
+    }
+
+    async fn recordable_orchestration_events(
+        &self,
+        session_id: &str,
+        events: &[NewOrchestrationEvent],
+    ) -> Result<Vec<bool>, DbError> {
+        let mut transaction = begin_read(&self.pool, "read orchestration events").await?;
+        let mut recordable = Vec::with_capacity(events.len());
+        for event in events {
+            let kind = event.kind.as_str();
+            // The same conditions the record checks, and no row yet.
+            let is_new = sqlx::query_scalar!(
+                r#"
+SELECT EXISTS (
+    SELECT 1
+    FROM session_orchestration o
+    WHERE o.session_id = ? AND o.is_enabled = 1 AND NOT EXISTS (
+        SELECT 1
+        FROM session_orchestration_event recorded
+        WHERE recorded.session_id = o.session_id
+            AND recorded.kind = ?
+            AND recorded.graph_id = ?
+            AND recorded.node_id = ?
+            AND recorded.execution = ?
+    ) AND EXISTS (
+        SELECT 1
+        FROM execution_graph_execution e
+        WHERE e.execution_graph_id = ?
+            AND (? = '' OR e.node_id = ?)
+            AND e.created_at >= o.enabled_at
+            AND (? = '' OR e.id = (
+                SELECT MAX(latest.id)
+                FROM execution_graph_execution latest
+                WHERE latest.execution_graph_id = e.execution_graph_id
+                    AND latest.node_id = e.node_id
+            ))
+    )
+) AS "is_new!: bool"
+"#,
+                session_id,
+                kind,
+                event.graph_id,
+                event.node_id,
+                event.execution,
+                event.graph_id,
+                event.node_id,
+                event.node_id,
+                event.node_id
+            )
+            .fetch_one(&mut *transaction)
+            .await?;
+            recordable.push(is_new);
+        }
+        transaction.commit().await?;
+
+        Ok(recordable)
+    }
+
+    async fn record_orchestration_events(
+        &self,
+        session_id: &str,
+        events: &[NewOrchestrationEvent],
+    ) -> Result<u64, DbError> {
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let mut transaction = begin_write(&self.pool, "record orchestration events").await?;
+        let mut recorded = 0;
+        for event in events {
+            let kind = event.kind.as_str();
+            let is_announced = event.notice.is_none();
+            // Only an orchestrated session records, and only settlements of
+            // executions created since it began to orchestrate.
+            let inserted = sqlx::query!(
+                r"
+INSERT OR IGNORE INTO session_orchestration_event
+    (session_id, kind, graph_id, node_id, execution, excerpt, notice, is_announced, created_at)
+SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+FROM session_orchestration o
+WHERE o.session_id = ? AND o.is_enabled = 1 AND EXISTS (
+    SELECT 1
+    FROM execution_graph_execution e
+    WHERE e.execution_graph_id = ?
+        AND (? = '' OR e.node_id = ?)
+        AND e.created_at >= o.enabled_at
+        AND (? = '' OR e.id = (
+            SELECT MAX(latest.id)
+            FROM execution_graph_execution latest
+            WHERE latest.execution_graph_id = e.execution_graph_id
+                AND latest.node_id = e.node_id
+        ))
+)
+",
+                session_id,
+                kind,
+                event.graph_id,
+                event.node_id,
+                event.execution,
+                event.excerpt,
+                event.notice,
+                is_announced,
+                now,
+                session_id,
+                event.graph_id,
+                event.node_id,
+                event.node_id,
+                event.node_id
+            )
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected();
+            recorded += inserted;
+        }
+        transaction.commit().await?;
+
+        Ok(recorded)
+    }
+
+    async fn unannounced_orchestration_events(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<(i64, String)>, DbError> {
+        let rows = sqlx::query!(
+            r#"
+SELECT id AS "id!: i64", notice AS "notice!: String"
+FROM session_orchestration_event
+WHERE session_id = ? AND is_announced = 0 AND notice IS NOT NULL
+ORDER BY id
+"#,
+            session_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows.into_iter().map(|row| (row.id, row.notice)).collect())
+    }
+
+    async fn announce_orchestration_event(
+        &self,
+        session_id: &str,
+        event_id: i64,
+        message: &str,
+    ) -> Result<bool, DbError> {
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let mut transaction = begin_write(&self.pool, "announce orchestration event").await?;
+        let marked = sqlx::query!(
+            r"
+UPDATE session_orchestration_event
+SET is_announced = 1
+WHERE id = ? AND session_id = ? AND is_announced = 0
+",
+            event_id,
+            session_id
+        )
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
+        if marked == 0 {
+            return Ok(false);
+        }
+        let content = stored_message_content(SessionMessageKind::WorkflowNotice, message);
+        SessionMessageStore::append_normalized_in_transaction(
+            &mut transaction,
+            session_id,
+            SessionMessageKind::WorkflowNotice,
+            &content,
+            now,
+        )
+        .await?;
+        transaction.commit().await?;
+
+        Ok(true)
+    }
+
+    async fn unclaimed_orchestration_events(
+        &self,
+        session_id: &str,
+        limit: u32,
+    ) -> Result<(Vec<OrchestrationEventRecord>, u64), DbError> {
+        let mut transaction = begin_read(&self.pool, "load orchestration events").await?;
+        let total = sqlx::query_scalar!(
+            r#"
+SELECT COUNT(*) AS "count!: i64"
+FROM session_orchestration_event
+WHERE session_id = ? AND claimed_batch_id IS NULL
+"#,
+            session_id
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        let limit = i64::from(limit);
+        let rows = sqlx::query!(
+            r#"
+SELECT
+    id AS "id!: i64",
+    kind AS "kind!: String",
+    graph_id AS "graph_id!: String",
+    node_id AS "node_id!: String",
+    excerpt AS "excerpt!: String"
+FROM session_orchestration_event
+WHERE session_id = ? AND claimed_batch_id IS NULL
+ORDER BY id
+LIMIT ?
+"#,
+            session_id,
+            limit
+        )
+        .fetch_all(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        let mut skipped = 0;
+        let events = rows
+            .into_iter()
+            .filter_map(|row| match OrchestrationEventKind::parse(&row.kind) {
+                Ok(kind) => Some(OrchestrationEventRecord {
+                    excerpt: row.excerpt,
+                    graph_id: row.graph_id,
+                    id: row.id,
+                    kind,
+                    node_id: row.node_id,
+                }),
+                Err(error) => {
+                    // One unreadable row must not take every later brief
+                    // away; it stays unclaimed for a version that knows it.
+                    tracing::warn!(%error, "an orchestration event could not be read");
+                    skipped += 1;
+
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        let total = u64::try_from(total).unwrap_or_default();
+
+        Ok((events, total.saturating_sub(skipped)))
     }
 
     async fn refuse_unsettled_orchestrator_directives(&self, detail: &str) -> Result<u64, DbError> {

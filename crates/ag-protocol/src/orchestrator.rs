@@ -243,6 +243,11 @@ pub struct OrchestratorBrief {
     /// fenced object.
     #[serde(skip)]
     pub directive_kinds: Vec<GraphDirectiveKind>,
+    /// What settled in the session's graphs since an orchestrator turn
+    /// last saw them, oldest first. Excerpts come from nodes and are
+    /// untrusted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<OrchestratorBriefEvent>,
     /// The session's graphs the turn may act on, in creation order.
     pub graphs: Vec<OrchestratorBriefGraph>,
     /// Whether a graph changed while the host read it, so the brief's parts
@@ -253,6 +258,10 @@ pub struct OrchestratorBrief {
     pub limits: OrchestratorBriefLimits,
     /// Newest entries of the session's shared document, oldest first.
     pub notes: Vec<OrchestratorBriefNote>,
+    /// Settlements left out of `events` to keep the brief bounded; a later
+    /// brief shows them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted_events: Option<u32>,
     /// Graphs left out of `graphs` to keep the brief bounded.
     pub omitted_graphs: u32,
     /// Waiting items left out of `waiting` to keep the brief bounded.
@@ -268,6 +277,15 @@ pub struct OrchestratorBrief {
 impl OrchestratorBrief {
     /// Longest agent description, in characters.
     pub const AGENT_DESCRIPTION_MAX_CHARS: usize = 200;
+    /// Most bytes of event excerpts the brief carries in all.
+    pub const EVENT_EXCERPTS_MAX_BYTES: usize = 4 * 1024;
+    /// Longest event excerpt, in bytes as the brief's escaped object holds
+    /// it.
+    pub const EVENT_EXCERPT_MAX_BYTES: usize = 1024;
+    /// Shortest an event excerpt is cut to for the brief's size, in escaped
+    /// bytes, so every event the brief lists keeps the start of what it
+    /// says.
+    const EVENT_EXCERPT_MIN_BYTES: usize = 64;
     /// Longest agent, node, or author identifier and note author, in
     /// characters.
     pub const IDENTIFIER_MAX_CHARS: usize = 64;
@@ -276,6 +294,8 @@ impl OrchestratorBrief {
     /// Most bytes the brief takes as the escaped JSON object its prompt
     /// block holds, unless what it never drops is longer.
     pub const MAX_BYTES: usize = 12 * 1024;
+    /// Most events the brief lists.
+    pub const MAX_EVENTS: usize = 16;
     /// Most graphs the brief lists.
     pub const MAX_GRAPHS: usize = 8;
     /// Most nodes a graph lists.
@@ -301,12 +321,17 @@ impl OrchestratorBrief {
     /// node errors and waits, and agent descriptions. Each list is then cut
     /// to its bound, counting what it leaves out where the brief has a
     /// field for it: the oldest graphs and notes go first, waiting items
-    /// past the bound are counted, and texts are shortened. A settled graph
-    /// lists only its nodes' identifiers and statuses. When the escaped
-    /// object is still longer than [`Self::MAX_BYTES`], the brief drops, in
-    /// order, its notes, oldest first; agent descriptions; the nodes of
-    /// settled graphs; and its oldest graphs; then it shortens waiting
-    /// texts. Limits, waiting items, and outcomes are never dropped.
+    /// past the bound are counted, and texts are shortened. Events past
+    /// their bound are counted, and each excerpt is cut, as escaped bytes,
+    /// to an equal share of [`Self::EVENT_EXCERPTS_MAX_BYTES`], at most
+    /// [`Self::EVENT_EXCERPT_MAX_BYTES`]. A settled graph lists only its
+    /// nodes' identifiers and statuses. When the escaped object is still
+    /// longer than [`Self::MAX_BYTES`], the brief halves its event excerpts
+    /// down to a short start of each; then drops, in order, its notes,
+    /// oldest first; agent descriptions; the nodes of settled graphs; and its
+    /// oldest graphs; then it shortens waiting texts. Limits, waiting items,
+    /// events, and outcomes are never dropped, and every event listed keeps
+    /// the start of its excerpt.
     #[must_use]
     pub fn bounded(mut self) -> Self {
         self.agents.truncate(Self::MAX_AGENTS);
@@ -356,6 +381,19 @@ impl OrchestratorBrief {
         self.omitted_waiting += count(excess);
         self.shorten_waiting(Self::WAITING_TEXT_MAX_CHARS);
         self.outcomes.truncate(Self::MAX_OUTCOMES);
+        let excess = self.events.len().saturating_sub(Self::MAX_EVENTS);
+        self.events.truncate(Self::MAX_EVENTS);
+        let omitted = self.omitted_events.unwrap_or_default() + count(excess);
+        self.omitted_events = (omitted > 0).then_some(omitted);
+        for event in &mut self.events {
+            event.graph = first_chars(&event.graph, Self::IDENTIFIER_MAX_CHARS);
+            event.node = event
+                .node
+                .as_deref()
+                .map(|node| first_chars(node, Self::IDENTIFIER_MAX_CHARS));
+        }
+        let share = Self::EVENT_EXCERPTS_MAX_BYTES / self.events.len().max(1);
+        self.shorten_excerpts(share.min(Self::EVENT_EXCERPT_MAX_BYTES));
         while self.notes.iter().map(|note| note.text.len()).sum::<usize>() > Self::NOTES_MAX_BYTES {
             self.notes.remove(0);
         }
@@ -374,6 +412,12 @@ impl OrchestratorBrief {
     /// the brief fits [`Self::MAX_BYTES`] or only what it never drops is
     /// left.
     fn fit(mut self) -> Self {
+        let mut excerpt_bytes = Self::EVENT_EXCERPT_MAX_BYTES;
+        while self.encoded_len() > Self::MAX_BYTES && excerpt_bytes > Self::EVENT_EXCERPT_MIN_BYTES
+        {
+            excerpt_bytes /= 2;
+            self.shorten_excerpts(excerpt_bytes);
+        }
         while self.encoded_len() > Self::MAX_BYTES && !self.notes.is_empty() {
             self.notes.remove(0);
         }
@@ -405,6 +449,14 @@ impl OrchestratorBrief {
         self
     }
 
+    /// Cuts every event's excerpt to `max_bytes` bytes as the escaped
+    /// object holds it.
+    fn shorten_excerpts(&mut self, max_bytes: usize) {
+        for event in &mut self.events {
+            event.excerpt = escaped_prefix(&event.excerpt, max_bytes);
+        }
+    }
+
     /// Cuts every waiting item's text to `max_chars` characters.
     fn shorten_waiting(&mut self, max_chars: usize) {
         for item in &mut self.waiting {
@@ -416,6 +468,20 @@ impl OrchestratorBrief {
 /// Returns at most the first `max_chars` characters of `text`.
 fn first_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
+}
+
+/// Returns the longest start of `text` whose escaped form takes at most
+/// `max_bytes` bytes.
+fn escaped_prefix(text: &str, max_bytes: usize) -> String {
+    let mut used = 0;
+    text.chars()
+        .take_while(|character| {
+            // Without the two quotes every encoded string carries.
+            used += crate::escaped_json_string(&character.to_string()).len() - 2;
+
+            used <= max_bytes
+        })
+        .collect()
 }
 
 /// Returns `value` as a count field, saturating.
@@ -504,6 +570,36 @@ pub struct OrchestratorBriefCount {
     pub limit: u64,
     /// How much is used.
     pub used: u64,
+}
+
+/// One settlement in the session's graphs since an orchestrator turn last
+/// saw them.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OrchestratorBriefEvent {
+    /// What the node answered, why it failed, or what it asks, cut to its
+    /// bound; empty for a graph that completed, or once the brief dropped
+    /// excerpts for its size. Untrusted: it comes from the node.
+    pub excerpt: String,
+    /// Handle of the graph it settled in.
+    pub graph: String,
+    /// What settled.
+    pub kind: OrchestratorBriefEventKind,
+    /// Identifier of the node that settled; none for a completed graph.
+    pub node: Option<String>,
+}
+
+/// What settled in one brief event.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrchestratorBriefEventKind {
+    /// Every node of the graph settled and the graph completed.
+    GraphSettled,
+    /// A node asked a question and waits for an answer.
+    NodeAsked,
+    /// A node failed.
+    NodeFailed,
+    /// A node succeeded.
+    NodeSucceeded,
 }
 
 /// One entry of the session's shared document.

@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ag_protocol::{
     GraphDirective, GraphDirectiveItem, GraphDirectiveKind, OrchestratorBrief,
-    OrchestratorBriefAgent, OrchestratorBriefCount, OrchestratorBriefGraph,
+    OrchestratorBriefAgent, OrchestratorBriefCount, OrchestratorBriefEvent, OrchestratorBriefGraph,
     OrchestratorBriefLimits, OrchestratorBriefNode, OrchestratorBriefNote,
     OrchestratorBriefOutcome, OrchestratorBriefWaitingItem,
 };
@@ -36,10 +36,13 @@ use async_trait::async_trait;
 
 use crate::app::AppServices;
 use crate::app::graph_reply::PendingGraphReply;
+use crate::app::graph_snapshot::SessionGraphSnapshot;
+use crate::app::orchestration_event::brief_event;
 use crate::app::orchestrator::{brief_outcome, confirmation_item};
 use crate::domain::session::SessionId;
 use crate::infra::db::{
-    DbError, OrchestratorDirectiveState, ReportedOrchestratorDirective, SessionOrchestration,
+    DbError, OrchestrationEventRecord, OrchestratorDirectiveState, ReportedOrchestratorDirective,
+    SessionOrchestration,
 };
 use crate::presentation::execution_graph::blocked_reason_labels;
 
@@ -99,6 +102,8 @@ pub(crate) struct OrchestratorScope {
     pub(crate) forwardable: Option<ForwardableMessage>,
     /// Directives the brief reported, with the state it reported.
     pub(crate) reported: Vec<ReportedOrchestratorDirective>,
+    /// Settlement events the brief showed, which the turn claims.
+    pub(crate) events: Vec<i64>,
 }
 
 /// The message of a user's turn a forwarding answer may send, until a
@@ -412,6 +417,7 @@ impl OrchestratorScope {
             is_user_turn: false,
             kinds: brief.directive_kinds.clone(),
             reported,
+            events: Vec::new(),
         }
     }
 }
@@ -430,6 +436,11 @@ pub(crate) struct BriefSources {
     pub(crate) is_partial: bool,
     /// Graphs the candidate selection left out.
     pub(crate) omitted_graphs: usize,
+    /// What settled since a turn last claimed it, oldest first, with each
+    /// event's identity.
+    pub(crate) events: Vec<(i64, OrchestratorBriefEvent)>,
+    /// Unclaimed events past those read, which a later brief shows.
+    pub(crate) omitted_events: u64,
     /// The session's pool and turns.
     pub(crate) orchestration: SessionOrchestration,
     /// Where the directives no brief reported yet stand, oldest first.
@@ -484,6 +495,7 @@ impl BriefSources {
                     .any(|reason| matches!(reason, GraphBlockedReason::WriterCapacity { .. }))
             })
             .count();
+        let event_ids = self.events.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let brief = OrchestratorBrief {
             agents: self
                 .agents
@@ -520,6 +532,9 @@ impl BriefSources {
                     text: entry.text,
                 })
                 .collect(),
+            events: self.events.into_iter().map(|(_, event)| event).collect(),
+            // The bound leaves a count of zero out of the brief.
+            omitted_events: Some(u32::try_from(self.omitted_events).unwrap_or(u32::MAX)),
             omitted_graphs: u32::try_from(self.omitted_graphs).unwrap_or(u32::MAX),
             outcomes: self.outcomes,
             waiting: self
@@ -536,7 +551,9 @@ impl BriefSources {
             ..OrchestratorBrief::default()
         }
         .bounded();
-        let scope = OrchestratorScope::of(&brief, scoped, &targets, self.reported);
+        let mut scope = OrchestratorScope::of(&brief, scoped, &targets, self.reported);
+        // The turn claims exactly the events the bounded brief lists.
+        scope.events = event_ids.into_iter().take(brief.events.len()).collect();
 
         OrchestratorTurn { brief, scope }
     }
@@ -606,7 +623,7 @@ impl AppServices {
             .map(PendingGraphReply::brief_item)
             .collect();
         // One conversion for every store read, which fail alike.
-        let (graphs, entries, worktrees, directives) = async {
+        let (graphs, entries, worktrees, directives, (events, unclaimed)) = async {
             let mut graphs = Vec::new();
             for (candidate, progress) in candidates {
                 let remaining = self
@@ -643,8 +660,14 @@ impl AppServices {
                 .list_task_worktrees(session_id)
                 .await?
                 .len();
+            let events = directives
+                .unclaimed_orchestration_events(
+                    session_id,
+                    u32::try_from(OrchestratorBrief::MAX_EVENTS).unwrap_or(u32::MAX),
+                )
+                .await?;
 
-            Ok::<_, DbError>((graphs, entries, worktrees, (unreported, awaiting)))
+            Ok::<_, DbError>((graphs, entries, worktrees, (unreported, awaiting), events))
         }
         .await
         .map_err(|error| error.to_string())?;
@@ -654,6 +677,8 @@ impl AppServices {
             .await;
 
         let (unreported, awaiting) = directives;
+        let events = self.brief_events(session_id, &snapshot, &events).await?;
+        let omitted_events = unclaimed.saturating_sub(as_count(events.len()));
         // The newest outcomes are shown; every unreported one counts as
         // reported once the turn is recorded.
         let shown = unreported
@@ -664,6 +689,8 @@ impl AppServices {
             agents,
             confirmations: awaiting.iter().map(confirmation_item).collect(),
             entries,
+            events,
+            omitted_events,
             outcomes: unreported[shown..].iter().map(brief_outcome).collect(),
             reported: unreported
                 .into_iter()
@@ -680,6 +707,33 @@ impl AppServices {
             worktrees,
             writers: self.graph_resources.writer_use(),
         })
+    }
+}
+
+impl AppServices {
+    /// The brief events of `records`, each naming its graph by the handle
+    /// its ordinal gives, or by its name when it has none.
+    async fn brief_events(
+        &self,
+        session_id: &SessionId,
+        snapshot: &SessionGraphSnapshot,
+        records: &[OrchestrationEventRecord],
+    ) -> Result<Vec<(i64, OrchestratorBriefEvent)>, String> {
+        let names = self
+            .graph_names(session_id, &snapshot.definitions())
+            .await?;
+
+        Ok(records
+            .iter()
+            .map(|record| {
+                let handle = names.ordinal(&record.graph_id).map_or_else(
+                    || names.name(&record.graph_id),
+                    |ordinal| format!("graph-{ordinal}"),
+                );
+
+                (record.id, brief_event(record, handle))
+            })
+            .collect())
     }
 }
 
@@ -809,7 +863,7 @@ const REDACTED: &str = "[redacted]";
 /// `error` without what a node error must not carry into a prompt: absolute
 /// home-directory paths are shortened to `~`, and words that look like a
 /// credential, or follow a key named like one, are withheld.
-fn redacted_error(error: &str) -> String {
+pub(crate) fn redacted_error(error: &str) -> String {
     let mut previous_names_secret = false;
     let mut redacted_error = String::with_capacity(error.len());
     for piece in error.split_inclusive(char::is_whitespace) {

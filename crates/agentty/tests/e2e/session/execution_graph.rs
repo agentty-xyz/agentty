@@ -2412,6 +2412,12 @@ async fn seed_orchestrated_graph(
         .finish("writers", 1, &outcome)
         .await?;
     database.graph_proposals().approve("writers", 1).await?;
+    // The app runs on the pinned clock, so the session orchestrates from
+    // its time, as an approval in the app would.
+    sqlx::query("UPDATE session_orchestration SET enabled_at = ?")
+        .bind(common::PINNED_CLOCK_UNIX_SECONDS)
+        .execute(database.pool())
+        .await?;
 
     Ok(())
 }
@@ -2442,6 +2448,7 @@ case "$prompt" in
         case "$NODE_TURN" in
           long) sleep 120; reply '{\"answer\":\"Built.\"}' ;;
           asks) reply '{\"answer\":\"Need a choice.\",\"questions\":[{\"text\":\"Which cache?\",\"options\":[\"session\",\"global\"]}]}' ;;
+          fails) printf 'boom: the build broke\n' >&2; exit 3 ;;
           notes) reply '{\"answer\":\"Researched.\",\"notes\":[\"RESEARCH_NOTE keep the session cache\"]}' ;;
           *) reply '{\"answer\":\"Built.\"}' ;;
         esac ;;
@@ -2454,6 +2461,14 @@ case "$prompt" in
         reply "{\\\"answer\\\":\\\"Canceling api waits for your confirmation.\\\",\\\"graph_directives\\\":[$(directive null cancel_node '\"api\"' null)]}" ;;
       *'Tell api'*)
         reply "{\\\"answer\\\":\\\"Answered api.\\\",\\\"graph_directives\\\":[$(directive null answer_node '\"api\"' '\"Use the session cache.\"')]}" ;;
+      *'What settled'*)
+        if printf '%s' "$prompt" | grep -q 'node_failed'; then
+          reply '{\"answer\":\"Settled since then: api failed.\"}'
+        elif printf '%s' "$prompt" | grep -q 'node_succeeded' && printf '%s' "$prompt" | grep -q 'Built'; then
+          reply '{\"answer\":\"Settled since then: api succeeded with Built.\"}'
+        else
+          reply '{\"answer\":\"Nothing settled.\"}'
+        fi ;;
       *'Also document api'*)
         reply "{\\\"answer\\\":\\\"Asked the host to add docs.\\\",\\\"graph_directives\\\":[$(nodes '\"graph-1\"' expand_graph null planner docs 'Document api.' false)]}" ;;
       *'Implement it'*)
@@ -2615,6 +2630,82 @@ async fn orchestrated_chat_withdraws_a_node_that_never_started() -> E2eResult {
                         &report.captures[0],
                         &["Asked the host to withdraw api.", "[Graph] Withdrew api"],
                     );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// A node that settles in an orchestrated session is announced once, and
+/// the next chat answer cites it from the brief's events.
+#[tokio::test]
+async fn orchestrated_chat_hears_what_settled_once() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_hears_what_settled_once")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, false, "finishes")))
+        .run(
+            |scenario| {
+                // Act
+                resume_api(scenario)
+                    .wait_for_text("writers completed.", 30000)
+                    .wait_for_stable_frame(500, 5000)
+                    .capture_labeled("settled", "The settlement is announced once")
+                    .press_key("Enter")
+                    .write_text("What settled since then?")
+                    .press_key("Enter")
+                    .wait_for_text("Settled since then", 30000)
+                    .capture_labeled("answered", "The chat cites what settled")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let settled = common::frame_from_capture(&report.captures[0]).all_text();
+                    assert_eq!(settled.matches("api of writers succeeded.").count(), 1);
+                    assert_eq!(settled.matches("writers completed.").count(), 1);
+                    assert_capture_shows(
+                        &report.captures[1],
+                        &["Settled since then: api succeeded with Built."],
+                    );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// A node that fails in an orchestrated session is announced once, and the
+/// next chat answer cites the failure from the brief's events.
+#[tokio::test]
+async fn orchestrated_chat_hears_a_failure_once() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_hears_a_failure_once")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_orchestrated_session(env, false, "fails")))
+        .run(
+            |scenario| {
+                // Act
+                resume_api(scenario)
+                    .wait_for_text("api of writers failed", 30000)
+                    .wait_for_stable_frame(500, 5000)
+                    .capture_labeled("failed", "The failure is announced once")
+                    .press_key("Enter")
+                    .write_text("What settled since then?")
+                    .press_key("Enter")
+                    .wait_for_text("Settled since then", 30000)
+                    .capture_labeled("answered", "The chat cites the failure")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let failed = common::frame_from_capture(&report.captures[0]).all_text();
+                    assert_eq!(failed.matches("api of writers failed").count(), 1);
+                    assert_capture_shows(&report.captures[1], &["Settled since then: api failed."]);
                 })
             },
         )

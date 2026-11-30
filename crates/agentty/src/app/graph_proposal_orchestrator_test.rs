@@ -728,3 +728,424 @@ async fn a_failed_launch_whose_record_cannot_be_amended_still_says_it_did_not_st
     assert!(transcript(&app).contains("It did not start:"));
     stop(&app).await;
 }
+
+/// The settlements no orchestrator turn of `sess` claimed yet.
+async fn unclaimed(app: &App) -> Vec<crate::infra::db::OrchestrationEventRecord> {
+    app.services
+        .db()
+        .session_orchestration()
+        .unclaimed_orchestration_events("sess", 16)
+        .await
+        .expect("events")
+        .0
+}
+
+#[tokio::test]
+async fn a_settled_graph_is_announced_once_and_the_next_brief_shows_it_once() {
+    // Arrange
+    let (app, directory, _pool) = Box::pin(orchestrating()).await;
+    let session = SessionId::from("sess");
+    let graph = app
+        .services
+        .db()
+        .graphs()
+        .load_graph("proposal:base:1", None)
+        .await
+        .expect("load")
+        .expect("graph");
+    let handles = app
+        .sessions
+        .session_handles_or_err("sess")
+        .expect("handles");
+    let session_transcript = Arc::clone(&handles.transcript);
+
+    // Act: the driver's own reconcile ran; two more change nothing.
+    for _ in 0..2 {
+        app.services
+            .record_orchestration_events(&graph.session_id, &graph.id, &session_transcript)
+            .await;
+    }
+    let turn = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await
+        .expect("orchestrated");
+    app.services
+        .db()
+        .sessions()
+        .persist_session_turn_metadata(
+            "sess",
+            &crate::infra::db::SessionTurnMetadata {
+                harness_turn_report: None,
+                instruction_conversation_id: None,
+                model: "gpt-6.1-sol".into(),
+                orchestrator: Some(crate::infra::db::OrchestratorTurnRecord {
+                    batch_id: "turn".into(),
+                    directives: Vec::new(),
+                    events: turn.scope.events.clone(),
+                    reported: Vec::new(),
+                }),
+                provider_conversation_id: None,
+                questions_json: String::new(),
+                review_comment_resolutions: Vec::new(),
+                usage: ag_contracts::TurnUsage::default(),
+            },
+        )
+        .await
+        .expect("persist the turn");
+    let next = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await
+        .expect("orchestrated");
+
+    // Assert
+    let transcript = transcript(&app);
+    assert_eq!(transcript.matches("of `research` succeeded.").count(), 1);
+    assert_eq!(
+        transcript.matches("[Graph] `research` completed.").count(),
+        1
+    );
+    let kinds = turn
+        .brief
+        .events
+        .iter()
+        .map(|event| (event.kind, event.graph.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        [
+            (
+                ag_protocol::OrchestratorBriefEventKind::NodeSucceeded,
+                "graph-1"
+            ),
+            (
+                ag_protocol::OrchestratorBriefEventKind::GraphSettled,
+                "graph-1"
+            ),
+        ]
+    );
+    assert!(turn.brief.events[0].excerpt.contains("Graph node finished"));
+    assert_eq!(next.brief.events, []);
+    assert_eq!(unclaimed(&app).await, []);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn an_event_of_a_graph_the_brief_cannot_name_by_handle_keeps_its_name() {
+    // Arrange
+    let (app, directory, pool) = Box::pin(orchestrating()).await;
+    let session = SessionId::from("sess");
+    sqlx::query(
+        "INSERT INTO session_orchestration_event (session_id, kind, graph_id, execution, \
+         is_announced, created_at) VALUES ('sess', 'graph_settled', 'elsewhere', 'revision:1', 1, \
+         1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("record");
+
+    // Act
+    let turn = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await
+        .expect("orchestrated");
+
+    // Assert
+    assert!(
+        turn.brief
+            .events
+            .iter()
+            .any(|event| event.graph == "elsewhere")
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_graph_completed_again_by_withdrawing_its_last_added_node_settles_again() {
+    // Arrange: no driver is live when the withdrawal completes the graph.
+    let (mut app, _directory, _pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    let graphs = app.services.db().graphs();
+    let base = graphs
+        .load_graph("proposal:base:1", None)
+        .await
+        .expect("load")
+        .expect("graph");
+    let mut late = base.nodes[0].clone();
+    late.id = "late".into();
+    if let ag_session::GraphContext::TaskConversation { task_id } = &mut late.execution.context {
+        task_id.push_str(":late");
+    }
+    graphs
+        .expand_graph(&ag_session::ExpandExecutionGraphRequest {
+            graph: ag_session::GraphControlRequest {
+                graph_id: base.id.clone(),
+                revision: base.revision,
+            },
+            id: "late".into(),
+            nodes: vec![late],
+        })
+        .await
+        .expect("expand");
+
+    // Act: nothing executed, yet the graph completes at revision 2.
+    app.withdraw_api_execution_graph_node(ag_session::WithdrawGraphNodeRequest {
+        action_id: "withdraw-late".into(),
+        actor: "user".into(),
+        graph: ag_session::GraphControlRequest {
+            graph_id: base.id.clone(),
+            revision: NonZeroU64::new(2).expect("revision"),
+        },
+        node_id: "late".into(),
+    })
+    .await
+    .expect("withdraw");
+
+    // Assert
+    assert_eq!(
+        progress(&app, &base.id).await.status,
+        ExecutionGraphStatus::Completed
+    );
+    let settled = unclaimed(&app)
+        .await
+        .into_iter()
+        .filter(|event| event.kind == crate::infra::db::OrchestrationEventKind::GraphSettled)
+        .count();
+    assert_eq!(settled, 2);
+    assert_eq!(
+        transcript(&app)
+            .matches("[Graph] `research` completed.")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_never_persists_leaves_its_events_for_the_next_brief() {
+    // Arrange
+    let (app, directory, _pool) = Box::pin(orchestrating()).await;
+    let session = SessionId::from("sess");
+
+    // Act: a turn reads its brief, then fails or is canceled before it
+    // persists anything.
+    let failed = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await
+        .expect("orchestrated");
+    let next = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await
+        .expect("orchestrated");
+
+    // Assert
+    assert_ne!(failed.brief.events, []);
+    assert_eq!(next.brief.events, failed.brief.events);
+    assert_eq!(next.scope.events, failed.scope.events);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_node_that_fails_through_the_driver_is_recorded_and_announced_once() {
+    // Arrange
+    let mut provider = ag_worker::test_support::MockAppServerClient::new();
+    provider.expect_run_isolated_turn().returning(|request, _| {
+        let answer = (request.request_kind == ag_contracts::AgentRequestKind::GraphProposal)
+            .then(|| super::proposal_answer(&request.prompt));
+
+        Box::pin(async move {
+            match answer {
+                Some(answer) => Ok(ag_worker::test_support::AppServerTurnResponse {
+                    assistant_message: answer,
+                    context_reset: false,
+                    pid: None,
+                    provider_conversation_id: None,
+                    usage: ag_contracts::TurnUsage::default(),
+                }),
+                None => Err(ag_worker::test_support::AppServerError::Provider(
+                    "the provider is down".into(),
+                )),
+            }
+        })
+    });
+    provider
+        .expect_shutdown_session()
+        .returning(|_| Box::pin(async {}));
+    let clients = test_app_clients().with_app_server_client_override(Arc::new(provider));
+    let (mut app, _directory, _pool) = new_test_app_with_clients_and_pool(clients).await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let service = app.session_service();
+
+    // Act
+    app.drive_session_request(
+        service.generate_graph_proposal(graph_proposal_state("base", "sess").input),
+    )
+    .await
+    .expect("generate base");
+    proposal(&app, "base").await;
+    app.drive_session_request(service.approve_graph_proposal("base", 1))
+        .await
+        .expect("approve base");
+    super::wait_for_node(&app, "proposal:base:1", "inspect", GraphNodeStatus::Failed).await;
+    wait_for_transcript(&app, "`inspect` of `research` failed").await;
+    let events = unclaimed(&app).await;
+
+    // Assert
+    assert_eq!(
+        events.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        [crate::infra::db::OrchestrationEventKind::NodeFailed]
+    );
+    assert!(events[0].excerpt.contains("the provider is down"));
+    assert_eq!(
+        transcript(&app)
+            .matches("`inspect` of `research` failed")
+            .count(),
+        1
+    );
+    stop(&app).await;
+}
+
+/// Waits until the transcript of `sess` holds `text`.
+async fn wait_for_transcript(app: &App, text: &str) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !transcript(app).contains(text) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the transcript shows it");
+}
+
+#[tokio::test]
+async fn concurrent_reconciles_write_each_notice_once_and_a_failed_write_is_retried() {
+    // Arrange
+    let (app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    sqlx::query(
+        "INSERT INTO session_orchestration_event (session_id, kind, graph_id, execution, notice, \
+         is_announced, created_at) VALUES ('sess', 'graph_settled', 'elsewhere', 'revision:1', \
+         '`elsewhere` completed.', 0, 1), ('sess', 'graph_settled', 'other', 'revision:1', \
+         '`other` completed.', 0, 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("record");
+    let session = SessionId::from("sess");
+    let handles = app
+        .sessions
+        .session_handles_or_err("sess")
+        .expect("handles");
+    let session_transcript = Arc::clone(&handles.transcript);
+    let reconcile = || {
+        app.services
+            .record_orchestration_events(&session, "proposal:base:1", &session_transcript)
+    };
+
+    // Act
+    tokio::join!(reconcile(), reconcile());
+    sqlx::query(
+        "INSERT INTO session_orchestration_event (session_id, kind, graph_id, execution, notice, \
+         is_announced, created_at) VALUES ('sess', 'graph_settled', 'late', 'revision:1', '`late` \
+         completed.', 0, 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("record");
+    sqlx::query(
+        "CREATE TRIGGER refuse_notice BEFORE INSERT ON session_message BEGIN SELECT RAISE(ABORT, \
+         'refused'); END",
+    )
+    .execute(&pool)
+    .await
+    .expect("refuse notices");
+    reconcile().await;
+    let refused = transcript(&app);
+    sqlx::query("DROP TRIGGER refuse_notice")
+        .execute(&pool)
+        .await
+        .expect("accept notices");
+    reconcile().await;
+
+    // Assert
+    let transcript = transcript(&app);
+    assert_eq!(transcript.matches("`elsewhere` completed.").count(), 1);
+    assert_eq!(transcript.matches("`other` completed.").count(), 1);
+    assert!(!refused.contains("`late` completed."));
+    assert_eq!(transcript.matches("`late` completed.").count(), 1);
+}
+
+#[tokio::test]
+async fn a_graph_that_ran_before_its_session_orchestrated_announces_nothing_old() {
+    // Arrange: `research` ran under a version without orchestration, so
+    // the session has neither its orchestration nor its events.
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    for statement in [
+        "DELETE FROM session_orchestration_event",
+        "DELETE FROM session_orchestration",
+        "UPDATE execution_graph_execution SET created_at = 1",
+    ] {
+        sqlx::query(statement)
+            .execute(&pool)
+            .await
+            .expect("an older version's state");
+    }
+    let before = transcript(&app);
+    let service = app.session_service();
+
+    // Act: the user expands it, which orchestrates the session and starts
+    // its driver.
+    let input = ag_session::GenerateGraphProposalRequest::from_text(
+        "expand".into(),
+        "sess".into(),
+        "Summarize the findings".into(),
+    );
+    app.drive_session_request(service.generate_graph_proposal(input))
+        .await
+        .expect("generate expansion");
+    proposal(&app, "expand").await;
+    app.drive_session_request(service.approve_graph_proposal("expand", 1))
+        .await
+        .expect("approve expansion");
+    super::wait_for_node(
+        &app,
+        "proposal:base:1",
+        "summary",
+        GraphNodeStatus::Succeeded,
+    )
+    .await;
+    wait_for_transcript(&app, "[Graph] `research` completed.").await;
+    stop(&app).await;
+
+    // Assert
+    let added = transcript(&app)
+        .strip_prefix(before.as_str())
+        .expect("the transcript only grows")
+        .to_string();
+    assert!(!added.contains("`inspect` of `research`"));
+    assert_eq!(
+        added.matches("`summary` of `research` succeeded.").count(),
+        1
+    );
+    assert_eq!(added.matches("[Graph] `research` completed.").count(), 1);
+    let events = unclaimed(&app)
+        .await
+        .into_iter()
+        .map(|event| (event.kind, event.node_id))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            (
+                crate::infra::db::OrchestrationEventKind::NodeSucceeded,
+                "summary".to_string()
+            ),
+            (
+                crate::infra::db::OrchestrationEventKind::GraphSettled,
+                String::new()
+            ),
+        ]
+    );
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration_event\nSET is_announced = 1\nWHERE id = ? AND session_id = ? AND is_announced = 0\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7222765396c4b1cf51c33251aeded7393c32047386a93d93cd550a19156ff7a0"
+}

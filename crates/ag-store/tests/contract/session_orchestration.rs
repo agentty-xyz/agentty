@@ -13,9 +13,9 @@ use ag_session::{
     GraphProposalState, GraphProposalVersionOutcome, directive_proposal,
 };
 use ag_store::{
-    Database, NewOrchestratorDirective, OrchestratorDirectiveKey, OrchestratorDirectiveState,
-    OrchestratorTurnRecord, PoolAllotment, PoolGrant, ReportedOrchestratorDirective,
-    SessionTurnMetadata,
+    Database, NewOrchestrationEvent, NewOrchestratorDirective, OrchestrationEventKind,
+    OrchestratorDirectiveKey, OrchestratorDirectiveState, OrchestratorTurnRecord, PoolAllotment,
+    PoolGrant, ReportedOrchestratorDirective, SessionTurnMetadata,
 };
 
 use super::graph_proposal::{approve_new_graph, seed};
@@ -72,6 +72,7 @@ fn batch(batch: &str, reported: Vec<ReportedOrchestratorDirective>) -> Orchestra
                 state: OrchestratorDirectiveState::Refused,
             },
         ],
+        events: Vec::new(),
         reported,
     }
 }
@@ -111,6 +112,7 @@ async fn directives_are_recorded_with_their_turn_settle_once_and_are_reported_on
             &turn(OrchestratorTurnRecord {
                 batch_id: "two".to_string(),
                 directives: Vec::new(),
+                events: Vec::new(),
                 reported: vec![
                     reported("one", 0, OrchestratorDirectiveState::Applied),
                     reported("one", 1, OrchestratorDirectiveState::Refused),
@@ -136,6 +138,7 @@ async fn directives_are_recorded_with_their_turn_settle_once_and_are_reported_on
             &turn(OrchestratorTurnRecord {
                 batch_id: "three".to_string(),
                 directives: Vec::new(),
+                events: Vec::new(),
                 reported: vec![reported("one", 0, applied)],
             }),
         )
@@ -388,6 +391,7 @@ fn pending(batch: &str, count: u32) -> OrchestratorTurnRecord {
                 state: OrchestratorDirectiveState::Pending,
             })
             .collect(),
+        events: Vec::new(),
         reported: Vec::new(),
     }
 }
@@ -682,6 +686,292 @@ async fn a_publication_waits_for_the_users_own_pending_proposal_and_never_hides_
             .len(),
         1
     );
+
+    Ok(())
+}
+
+/// A settlement of `kind` of node `node` of the graph `first` launched, in
+/// execution `execution`, announced with a notice when `notice`.
+fn settled(
+    kind: OrchestrationEventKind,
+    node: &str,
+    execution: &str,
+    notice: bool,
+) -> NewOrchestrationEvent {
+    NewOrchestrationEvent {
+        excerpt: format!("{node} {}", kind.as_str()),
+        execution: execution.to_string(),
+        graph_id: "proposal:first:1".to_string(),
+        kind,
+        node_id: node.to_string(),
+        notice: notice.then(|| format!("{node} settled")),
+    }
+}
+
+/// Claims an execution of node `inspect` of the graph `first` launched.
+async fn claim_inspect(database: &Database) -> Result<(), Box<dyn Error>> {
+    database
+        .graph_dispatch()
+        .claim(
+            "proposal:first:1",
+            std::num::NonZeroU64::MIN,
+            "inspect",
+            &uuid::Uuid::new_v4().to_string(),
+            &ag_worker::GraphEnvLocation::Folder("workspace".into()),
+        )
+        .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn settlements_are_recorded_once_and_claimed_by_the_turn_that_showed_them()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    let orchestration = database.session_orchestration();
+    let events = [
+        settled(OrchestrationEventKind::NodeSucceeded, "inspect", "a1", true),
+        settled(OrchestrationEventKind::NodeFailed, "inspect", "u1", true),
+        settled(OrchestrationEventKind::GraphSettled, "", "revision:1", true),
+        settled(OrchestrationEventKind::NodeAsked, "inspect", "d1", false),
+        // A node without an execution settled nothing.
+        settled(OrchestrationEventKind::NodeSucceeded, "ghost", "g1", true),
+    ];
+    let before = orchestration
+        .record_orchestration_events("session", &events)
+        .await?;
+    approve_new_graph(&database, "first", "research").await?;
+    claim_inspect(&database).await?;
+
+    // Act
+    let first = orchestration
+        .record_orchestration_events("session", &events)
+        .await?;
+    let repeated = orchestration
+        .record_orchestration_events(
+            "session",
+            &[
+                settled(OrchestrationEventKind::NodeSucceeded, "inspect", "a1", true),
+                settled(
+                    OrchestrationEventKind::NodeSucceeded,
+                    "inspect",
+                    "a2",
+                    false,
+                ),
+            ],
+        )
+        .await?;
+    let (shown, total) = orchestration
+        .unclaimed_orchestration_events("session", 2)
+        .await?;
+    let mut claiming = pending("turn", 0);
+    claiming.events = shown.iter().map(|event| event.id).collect();
+    database
+        .sessions()
+        .persist_session_turn_metadata("session", &turn(claiming))
+        .await?;
+    let mut late = pending("late", 0);
+    late.events = shown.iter().map(|event| event.id).collect();
+    database
+        .sessions()
+        .persist_session_turn_metadata("session", &turn(late))
+        .await?;
+    let (left, left_total) = orchestration
+        .unclaimed_orchestration_events("session", 16)
+        .await?;
+
+    // Assert
+    // A session that does not orchestrate its graphs records nothing.
+    assert_eq!(before, 0);
+    assert_eq!(first, 4);
+    assert_eq!(repeated, 1);
+    assert_eq!(total, 5);
+    assert_eq!(
+        shown
+            .iter()
+            .map(|event| (event.kind, event.excerpt.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                OrchestrationEventKind::NodeSucceeded,
+                "inspect node_succeeded"
+            ),
+            (OrchestrationEventKind::NodeFailed, "inspect node_failed"),
+        ]
+    );
+    assert_eq!(left_total, 3);
+    assert_eq!(
+        left.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        [
+            OrchestrationEventKind::GraphSettled,
+            OrchestrationEventKind::NodeAsked,
+            OrchestrationEventKind::NodeSucceeded
+        ]
+    );
+    assert!(OrchestrationEventKind::parse("other").is_err());
+
+    Ok(())
+}
+
+/// The transcript notices of `session` that hold `text`.
+async fn notices(database: &Database, text: &str) -> Result<i64, Box<dyn Error>> {
+    let count = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM session_message WHERE session_id = 'session' AND kind = \
+         'workflow_notice' AND instr(content, ?) > 0",
+    )
+    .bind(text)
+    .fetch_one(database.pool())
+    .await?;
+
+    Ok(count)
+}
+
+#[tokio::test]
+async fn each_notice_is_announced_once_with_its_transcript_message() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    claim_inspect(&database).await?;
+    let orchestration = database.session_orchestration();
+    let events = [
+        settled(OrchestrationEventKind::NodeSucceeded, "inspect", "a1", true),
+        settled(OrchestrationEventKind::NodeAsked, "inspect", "a1", false),
+        settled(OrchestrationEventKind::GraphSettled, "", "revision:1", true),
+    ];
+    let new = orchestration
+        .recordable_orchestration_events("session", &events)
+        .await?;
+    orchestration
+        .record_orchestration_events("session", &events)
+        .await?;
+    let recorded = orchestration
+        .recordable_orchestration_events("session", &events)
+        .await?;
+
+    // Act
+    let unannounced = orchestration
+        .unannounced_orchestration_events("session")
+        .await?;
+    let (first, graph) = (unannounced[0].0, unannounced[1].0);
+    let announced = orchestration
+        .announce_orchestration_event("session", first, "inspect settled")
+        .await?;
+    // Another process that read the same event announces nothing.
+    let again = orchestration
+        .announce_orchestration_event("session", first, "inspect settled")
+        .await?;
+    sqlx::query(
+        "CREATE TRIGGER refuse_notice BEFORE INSERT ON session_message BEGIN SELECT RAISE(ABORT, \
+         'refused'); END",
+    )
+    .execute(database.pool())
+    .await?;
+    let refused = orchestration
+        .announce_orchestration_event("session", graph, "research completed")
+        .await;
+    let after_refusal = orchestration
+        .unannounced_orchestration_events("session")
+        .await?;
+    sqlx::query("DROP TRIGGER refuse_notice")
+        .execute(database.pool())
+        .await?;
+    let retried = orchestration
+        .announce_orchestration_event("session", graph, "research completed")
+        .await?;
+    let after_all = orchestration
+        .unannounced_orchestration_events("session")
+        .await?;
+
+    // Assert
+    assert_eq!(new, [true, true, true]);
+    assert_eq!(recorded, [false, false, false]);
+    assert_eq!(
+        unannounced
+            .iter()
+            .map(|(_, notice)| notice.as_str())
+            .collect::<Vec<_>>(),
+        ["inspect settled", " settled"]
+    );
+    assert!(announced);
+    assert!(!again);
+    assert_eq!(notices(&database, "inspect settled").await?, 1);
+    // A notice that could not be written leaves its event unannounced.
+    assert!(refused.is_err());
+    assert_eq!(after_refusal.len(), 1);
+    assert!(retried);
+    assert_eq!(notices(&database, "research completed").await?, 1);
+    assert_eq!(after_all, []);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn executions_from_before_a_session_orchestrated_record_nothing() -> Result<(), Box<dyn Error>>
+{
+    // Arrange: the graph ran before its session's first approval.
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    claim_inspect(&database).await?;
+    sqlx::query(
+        "UPDATE execution_graph_execution SET created_at = (SELECT enabled_at - 1 FROM \
+         session_orchestration WHERE session_id = 'session')",
+    )
+    .execute(database.pool())
+    .await?;
+    let orchestration = database.session_orchestration();
+    let events = [
+        settled(OrchestrationEventKind::NodeFailed, "inspect", "a1", true),
+        settled(OrchestrationEventKind::GraphSettled, "", "revision:1", true),
+    ];
+
+    // Act
+    let recordable = orchestration
+        .recordable_orchestration_events("session", &events)
+        .await?;
+    let recorded = orchestration
+        .record_orchestration_events("session", &events)
+        .await?;
+
+    // Assert
+    assert_eq!(recordable, [false, false]);
+    assert_eq!(recorded, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_of_an_unknown_kind_is_left_unclaimed_without_hiding_the_others()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    sqlx::query("PRAGMA ignore_check_constraints = ON")
+        .execute(database.pool())
+        .await?;
+    sqlx::query(
+        "INSERT INTO session_orchestration_event (session_id, kind, graph_id, execution, \
+         created_at) VALUES ('session', 'node_vanished', 'graph', 'x', 1), ('session', \
+         'node_failed', 'graph', 'y', 1)",
+    )
+    .execute(database.pool())
+    .await?;
+
+    // Act
+    let (events, total) = database
+        .session_orchestration()
+        .unclaimed_orchestration_events("session", 16)
+        .await?;
+
+    // Assert
+    assert_eq!(
+        events.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        [OrchestrationEventKind::NodeFailed]
+    );
+    assert_eq!(total, 1);
 
     Ok(())
 }

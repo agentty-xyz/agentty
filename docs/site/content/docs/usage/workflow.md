@@ -901,7 +901,13 @@ happens on the model's word: the terminal asks you to confirm it once, and decli
 keeps the node running; if the node stops on its own first, the question is closed
 instead. The inspector header shows the session's pool, such as `Calls 20/200`: the
 calls the chat has allotted to graphs, not the calls graphs spend from budgets you
-approved. Press `b` in the graph view, with no spent budget selected, to raise it.
+approved. Press `b` in the graph view, with no spent budget selected, to raise it. When
+a node of an orchestrated session's graph succeeds or fails, or a graph completes, the
+chat shows it once, as nodes settle, such as `[Graph] api of writers succeeded.` or a
+failure with its error; a node's question, or an output awaiting your approval, shows
+its own notice instead, and a canceled or withdrawn node shows none. Work that ran
+before the session's chat began to orchestrate its graphs is never announced. Your next
+message's status tells the model what settled since then.
 
 ### Several Graphs in a Session
 

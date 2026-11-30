@@ -549,6 +549,7 @@ pub(crate) async fn record_pending(
                 orchestrator: Some(OrchestratorTurnRecord {
                     batch_id: batch.into(),
                     directives,
+                    events: Vec::new(),
                     reported: Vec::new(),
                 }),
                 provider_conversation_id: None,
