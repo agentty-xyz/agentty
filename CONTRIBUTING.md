@@ -21,7 +21,9 @@ review, and validation evidence, regardless of how a change was authored.
 
 Keep changes focused, explain the resulting behavior, and report the checks run and any
 remaining verification gaps. Follow the required gates in `AGENTS.md`; executable check
-definitions live in [.pre-commit-config.yaml](.pre-commit-config.yaml).
+definitions live in [.pre-commit-config.yaml](.pre-commit-config.yaml). Review your
+branch locally before you open its pull request, in the order "Standalone Harnesses" in
+`AGENTS.md` sets.
 
 For architecture changes, use the
 [change recipes](docs/site/content/docs/architecture/change-recipes.md) and the
