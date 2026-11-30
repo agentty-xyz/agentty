@@ -20,10 +20,11 @@ pub(super) struct Block {
     pub(super) omit: Vec<String>,
     /// Renderer that writes the table.
     pub(super) renderer: String,
-    /// Committed JSON file the table is rendered from, relative to the
-    /// repository root.
+    /// Committed schema or Rust file the table is rendered from, relative
+    /// to the repository root.
     pub(super) source: String,
-    /// Definition of `source` the table describes, or `None` for its root.
+    /// What the table describes: a definition of the schema, or `None` for
+    /// its root, or a type or trait of the Rust file's crate.
     pub(super) target: Option<String>,
 }
 

@@ -1,12 +1,13 @@
 //! Generation and `--check` of reference pages against an in-memory host.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{ApiDocs, Host};
-use crate::api_doc::block::NOTE;
+use super::{ApiDocs, Host, RealHost};
+use crate::api_doc::block::{Block, NOTE};
+use crate::api_doc::source;
 
 /// Repository root of every fixture.
 const ROOT: &str = "repo";
@@ -20,9 +21,10 @@ const TABLE: &str = "\n\n| Value |\n| ----- |\n| `a`   |\n| `b`   |\n\n";
 /// In-memory pages and sources, with switchable listing and write failures.
 #[derive(Default)]
 struct MemoryHost {
-    fail_listing: bool,
+    fail_listing: Option<&'static str>,
     fail_writes: bool,
     files: RefCell<BTreeMap<PathBuf, String>>,
+    rust_reads: Cell<usize>,
     unreadable_page: bool,
 }
 
@@ -54,25 +56,29 @@ impl MemoryHost {
 }
 
 impl Host for MemoryHost {
-    fn pages(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
-        if self.fail_listing {
+    fn files(&self, directory: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
+        if self.fail_listing == Some(extension) {
             return Err(io::Error::other("listing denied"));
         }
-        let mut pages: Vec<PathBuf> = self
+        let mut files: Vec<PathBuf> = self
             .files
             .borrow()
             .keys()
             .filter(|path| path.starts_with(directory))
+            .filter(|path| path.extension().is_some_and(|found| found == extension))
             .cloned()
             .collect();
-        if self.unreadable_page {
-            pages.push(directory.join("gone.md"));
+        if self.unreadable_page && extension == "md" {
+            files.push(directory.join("gone.md"));
         }
 
-        Ok(pages)
+        Ok(files)
     }
 
     fn read(&self, path: &Path) -> io::Result<String> {
+        if path.extension().is_some_and(|extension| extension == "rs") {
+            self.rust_reads.set(self.rust_reads.get() + 1);
+        }
         self.files
             .borrow()
             .get(path)
@@ -293,8 +299,9 @@ fn every_block_and_source_failure_is_reported_with_its_page_and_line() {
     );
     let not_committed = |line: usize, source: &str| {
         format!(
-            "docs/site/content/sources.md:{line}: source {source} is not a committed schema: name \
-             a `.json` file in a `crates/<crate>/schema/` directory"
+            "docs/site/content/sources.md:{line}: source {source} is neither a `.json` file in a \
+             `crates/<crate>/schema/` directory nor a `.rs` file under a `crates/<crate>/src/` \
+             directory"
         )
     };
     assert_eq!(
@@ -330,7 +337,7 @@ fn every_block_and_source_failure_is_reported_with_its_page_and_line() {
 fn unreadable_inputs_and_failed_writes_fail_the_run() {
     // Arrange
     let listing = MemoryHost {
-        fail_listing: true,
+        fail_listing: Some("md"),
         ..MemoryHost::default()
     };
     let page_read = MemoryHost {
@@ -406,4 +413,149 @@ fn markers_on_a_page_that_does_not_opt_in_fail_the_run() {
         );
         assert_eq!(error.lines().count(), 2, "{error}");
     }
+}
+
+/// Returns a host whose crate `crates/a/src` holds `files`, by name, and
+/// one page with a `methods` block for `Service` per entry of `targets`.
+fn rust_host(files: &[(&str, &str)], targets: &[&str]) -> MemoryHost {
+    let blocks = targets
+        .iter()
+        .map(|target| {
+            format!("\n<!-- api-docs:begin methods {target} {NOTE} -->\n<!-- api-docs:end -->\n")
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let host = MemoryHost::with_pages(&[("methods.md", format!("{OPTED_IN}{blocks}"))]);
+    for (name, text) in files {
+        host.files.borrow_mut().insert(
+            Path::new(ROOT).join("crates/a/src").join(name),
+            (*text).to_string(),
+        );
+    }
+
+    host
+}
+
+#[test]
+fn methods_blocks_read_the_module_tree_of_the_crate_once() {
+    // Arrange
+    let host = rust_host(
+        &[
+            (
+                "lib.rs",
+                "pub struct Service;\nimpl Service {\n    /// Opens.\n    pub fn open(&self) \
+                 {}\n}\nmod more;\n#[cfg(test)]\nmod support;",
+            ),
+            ("more.rs", "mod close;"),
+            (
+                "more/close.rs",
+                "impl crate::Service {\n    /// Closes.\n    pub fn close(&self) {}\n}",
+            ),
+            (
+                "support.rs",
+                "impl crate::Service {\n    pub fn tested(&self) {}\n}",
+            ),
+            (
+                "undeclared.rs",
+                "impl crate::Service {\n    pub fn uncompiled(&self) {}\n}",
+            ),
+        ],
+        &[
+            "crates/a/src/lib.rs#Service",
+            "crates/a/src/more/close.rs#Service",
+        ],
+    );
+
+    // Act
+    let written = host.run(false);
+
+    // Assert
+    assert_eq!(
+        written.as_deref(),
+        Ok("API reference tables generated (2 blocks on 1 pages).")
+    );
+    let page = host.page("methods.md");
+    assert_eq!(page.matches("| `open` ").count(), 2, "{page}");
+    assert_eq!(page.matches("| `close` ").count(), 2, "{page}");
+    assert!(
+        page.contains("Opens.") && page.contains("Closes."),
+        "{page}"
+    );
+    assert!(
+        !page.contains("tested") && !page.contains("uncompiled"),
+        "{page}"
+    );
+    assert_eq!(host.rust_reads.get(), 3);
+}
+
+/// Pins the rule the first version of the `methods` renderer broke: it read
+/// only the file a block names, and missed every method of the type written
+/// in another file of its crate. `ExecutionGraph` is defined in
+/// `execution_graph/graph.rs`, and `worktree_settled` is the one public
+/// method `node_pull_request.rs` adds to it; the fixture crate covers the
+/// rule too, and this test checks it on a real crate's module tree.
+#[test]
+fn a_method_in_another_file_of_a_real_crate_is_listed() {
+    // Arrange
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root");
+    let block = Block {
+        body: 0..0,
+        line: 1,
+        omit: Vec::new(),
+        renderer: "methods".to_string(),
+        source: "crates/ag-session/src/execution_graph/graph.rs".to_string(),
+        target: Some("ExecutionGraph".to_string()),
+    };
+
+    // Act
+    let table = ApiDocs { host: &RealHost }
+        .crate_files(root, "crates/ag-session/src")
+        .and_then(|files| source::render(&block, &files));
+
+    // Assert
+    let table = table.expect("the execution graph renders");
+    assert!(table.contains("| `worktree_settled`"), "{table}");
+}
+
+#[test]
+fn rust_sources_that_cannot_be_read_fail_their_block() {
+    // Arrange
+    let outside = rust_host(&[], &["tools/service.rs#Service"]);
+    let beside = rust_host(&[], &["crates/a/tools/service.rs#Service"]);
+    let invalid = rust_host(
+        &[("lib.rs", "pub struct Service;\nfn {")],
+        &["crates/a/src/lib.rs#Service"],
+    );
+    let mut unlisted = rust_host(&[("lib.rs", "")], &["crates/a/src/lib.rs#Service"]);
+    unlisted.fail_listing = Some("rs");
+
+    // Act
+    let errors = [&outside, &beside, &invalid, &unlisted].map(|host| {
+        host.run(true)
+            .expect_err("the block fails")
+            .split_once(": ")
+            .expect("the error names its page and line")
+            .1
+            .to_string()
+    });
+
+    // Assert
+    assert_eq!(
+        errors[0],
+        "source tools/service.rs is neither a `.json` file in a `crates/<crate>/schema/` \
+         directory nor a `.rs` file under a `crates/<crate>/src/` directory"
+    );
+    assert_eq!(
+        errors[1],
+        "source crates/a/tools/service.rs is neither a `.json` file in a `crates/<crate>/schema/` \
+         directory nor a `.rs` file under a `crates/<crate>/src/` directory"
+    );
+    assert!(
+        errors[2].starts_with("crates/a/src/lib.rs:2:4: `syn` cannot parse this file:"),
+        "{errors:?}"
+    );
+    assert_eq!(errors[3], "Failed to list crates/a/src: listing denied");
 }
