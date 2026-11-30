@@ -7,7 +7,7 @@ use std::time::Duration;
 use mockall::Sequence;
 use opentelemetry::Value;
 
-use crate::client::{RealReviewRequestClient, ReviewRequestAdapter, ReviewRequestClient};
+use crate::client::{RealReviewRequestClient, ReviewRequestClient};
 use crate::command::{ForgeCommand, ForgeCommandError, ForgeCommandOutput, MockForgeCommandRunner};
 use crate::model::{
     CreateReviewRequestInput, ForgeKind, ForgeRemote, MergeReviewRequestInput,
@@ -968,14 +968,51 @@ async fn reading_pull_requests_in_any_state_routes_to_github_after_authenticatio
 }
 
 #[tokio::test]
-async fn gitlab_refuses_reading_review_requests_in_any_state_before_authentication() {
-    // Arrange: no command may run, so a machine without `glab` hears the
-    // refusal rather than a request to install it.
-    let client = RealReviewRequestClient::new(Arc::new(MockForgeCommandRunner::new()));
-    let refusal = ReviewRequestError::OperationFailed {
-        forge_kind: ForgeKind::GitLab,
-        message: "this forge cannot list or read review requests in any state yet".to_string(),
-    };
+async fn gitlab_reads_merge_requests_in_any_state_after_authentication() {
+    // Arrange: both reads authenticate, then run their exact `glab api`
+    // commands.
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    let list: &[&str] = &[
+        "api",
+        "--hostname",
+        "gitlab.com",
+        "/projects/agentty-xyz%2Fagentty/merge_requests?source_branch=wt%2Fa1b2c3d4&state=all&\
+         order_by=created_at&sort=desc&per_page=100",
+    ];
+    let read: &[&str] = &[
+        "api",
+        "--hostname",
+        "gitlab.com",
+        "/projects/agentty-xyz%2Fagentty/merge_requests/12",
+    ];
+    let merge_request = serde_json::json!({
+        "draft": true, "id": 1012, "iid": 12, "merged_at": null,
+        "sha": "0123456789abcdef0123456789abcdef01234567", "source_project_id": 7,
+        "state": "opened", "target_branch": "main", "target_project_id": 7, "title": "Add the parser",
+    })
+    .to_string();
+    for (arguments, answer) in [(list, "[]".to_string()), (read, merge_request)] {
+        command_runner
+            .expect_run()
+            .once()
+            .in_sequence(&mut sequence)
+            .withf(|command| {
+                command_arguments_are(
+                    command,
+                    "glab",
+                    &["auth", "status", "--hostname", "gitlab.com"],
+                )
+            })
+            .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+        command_runner
+            .expect_run()
+            .once()
+            .in_sequence(&mut sequence)
+            .withf(move |command| command_arguments_are(command, "glab", arguments))
+            .return_once(move |_| Box::pin(async move { Ok(success_output(answer)) }));
+    }
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
 
     // Act
     let listed = client
@@ -986,43 +1023,13 @@ async fn gitlab_refuses_reading_review_requests_in_any_state_before_authenticati
         .await;
 
     // Assert
-    assert_eq!(listed, Err(refusal.clone()));
-    assert_eq!(read, Err(refusal));
-}
-
-#[tokio::test]
-async fn an_adapter_that_does_not_read_review_requests_in_any_state_refuses() {
-    // Arrange
-    let adapter =
-        crate::gitlab::GitLabReviewRequestAdapter::new(Arc::new(MockForgeCommandRunner::new()));
-
-    // Act
-    let listed = adapter
-        .find_all_authenticated_by_source_branch(gitlab_remote(), "wt/a1b2c3d4".to_string())
-        .await;
-    let read = adapter
-        .authenticated_review_request_head(gitlab_remote(), "!12".to_string())
-        .await;
-
-    // Assert
-    assert!(
-        matches!(
-            listed,
-            Err(ReviewRequestError::OperationFailed {
-                forge_kind: ForgeKind::GitLab,
-                ..
-            })
-        ),
-        "{listed:?}"
-    );
-    assert!(
-        matches!(
-            read,
-            Err(ReviewRequestError::OperationFailed {
-                forge_kind: ForgeKind::GitLab,
-                ..
-            })
-        ),
-        "{read:?}"
+    assert_eq!(listed, Ok(Vec::new()));
+    assert_eq!(
+        read.map(|head| (head.display_id, head.is_draft, head.web_url)),
+        Ok((
+            "!12".to_string(),
+            true,
+            "https://gitlab.com/agentty-xyz/agentty/-/merge_requests/12".to_string()
+        ))
     );
 }

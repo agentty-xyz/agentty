@@ -194,7 +194,7 @@ fn gitlab_view_response_maps_terminal_states_without_status_labels() {
         ),
         (None, "merged", ReviewRequestState::Merged),
         (None, "closed", ReviewRequestState::Closed),
-        (None, "locked", ReviewRequestState::Closed),
+        (None, "locked", ReviewRequestState::Open),
         (None, "opened", ReviewRequestState::Open),
     ];
 

@@ -211,7 +211,7 @@ impl ReviewRequestSummary {
 /// commit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReviewRequestHead {
-    /// Provider display id such as GitHub `#123`.
+    /// Provider display id, GitHub `#123` or GitLab `!123`.
     pub display_id: String,
     /// Full lowercase object ID of the commit the review request shows.
     pub head_commit: String,
