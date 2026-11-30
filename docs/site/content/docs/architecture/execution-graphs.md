@@ -630,10 +630,11 @@ kind this version does not know is skipped and stays unclaimed. A user turn also
 and claims the events of an automatic turn that ended before it finished.
 
 The app starts an automatic orchestrator turn in a session that has unclaimed events
-once the whole session is quiescent. It looks again whenever the session changes, when a
-turn of the session ends, and when the session's last settlement reconcile in flight
-ends having recorded events or after a look found it reconciling. Quiescent means all of
-these hold:
+once the whole session is quiescent. It looks whenever the app reports the session
+updated, which includes when a turn of the session ends, when the user cancels a
+proposal or a graph or withdraws a node, and when the session's last settlement
+reconcile in flight ends having recorded events or after a look found it reconciling. A
+look whose read fails looks again 10 seconds later. Quiescent means all of these hold:
 
 - the session is in review or watching;
 - its worker neither runs nor holds work, no message is queued, and no chat turn's

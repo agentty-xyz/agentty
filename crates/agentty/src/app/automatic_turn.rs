@@ -49,6 +49,9 @@ pub(crate) const AUTOMATIC_DIRECTIVE_KINDS: &[GraphDirectiveKind] = &[
     GraphDirectiveKind::ExtendBudget,
 ];
 
+/// How long a look whose read failed waits before it looks again.
+const LOOK_AGAIN_AFTER_FAILED_READ: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The operation kinds of a session's chat turns, the user's and automatic
 /// ones.
 const TURN_OPERATION_KINDS: &[&str] = &["reply", "start_prompt"];
@@ -350,6 +353,7 @@ impl App {
             Ok(false) => return,
             Err(error) => {
                 tracing::warn!(%error, "automatic turns could not be read");
+                self.look_again_later(session_id);
 
                 return;
             }
@@ -363,6 +367,7 @@ impl App {
             Ok(_) => return,
             Err(error) => {
                 tracing::warn!(%error, "the session's state could not be read");
+                self.look_again_later(session_id);
 
                 return;
             }
@@ -374,8 +379,24 @@ impl App {
                 self.run_automatic_turn(session_id, batch_id, ordinal).await;
             }
             Ok(_) => {}
-            Err(error) => tracing::warn!(%error, "an automatic turn could not be claimed"),
+            Err(error) => {
+                tracing::warn!(%error, "an automatic turn could not be claimed");
+                self.look_again_later(session_id);
+            }
         }
+    }
+
+    /// Has the reducer look at `session_id` again after
+    /// [`LOOK_AGAIN_AFTER_FAILED_READ`], since a look whose read failed
+    /// decided nothing.
+    fn look_again_later(&self, session_id: &SessionId) {
+        let event_sender = self.services.event_sender();
+        let versions = self.services.session_update_versions();
+        let session_id = session_id.to_string();
+        crate::app::spawn::spawn_detached(async move {
+            tokio::time::sleep(LOOK_AGAIN_AFTER_FAILED_READ).await;
+            SessionTaskService::emit_session_updated(&event_sender, &versions, &session_id);
+        });
     }
 
     /// Queues the claimed automatic turn `batch_id` of `session_id`, the
@@ -402,6 +423,17 @@ impl App {
             )
             .await;
         }
+    }
+
+    /// Has the reducer look at `session_id` again after a graph action of
+    /// the user's that may leave it quiescent without anything settling:
+    /// cancelling a proposal or a graph, or withdrawing a node.
+    pub(crate) fn look_again(&self, session_id: &str) {
+        SessionTaskService::emit_session_updated(
+            &self.services.event_sender(),
+            &self.services.session_update_versions(),
+            session_id,
+        );
     }
 
     /// Starts a new row of automatic turns in `session_id`, as a message

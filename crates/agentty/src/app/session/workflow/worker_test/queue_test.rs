@@ -1136,3 +1136,39 @@ async fn auto_commit_cancellation_context() -> (
 
     (context, db, directory, run_client)
 }
+
+#[tokio::test]
+/// Verifies a queued message whose `reply` operation cannot be recorded
+/// does not run, since nothing would count it as the session's work, and
+/// that the chat shows the message and why.
+async fn test_process_queued_message_that_cannot_record_its_operation_does_not_run() {
+    // Arrange: the session row is gone, so its operation cannot reference it.
+    let mut mock_channel = MockAgentChannel::new();
+    mock_channel.expect_run_turn().never();
+    let queued = VecDeque::from([queued_message(0, "queued first")]);
+    let (context, db, _queue_handle, _base_dir) =
+        queue_test_context(mock_channel, queued, Status::Review).await;
+    db.sessions()
+        .delete_session("sess1")
+        .await
+        .expect("delete the session");
+
+    // Act
+    let run_client = auto_commit_run_client();
+    let message = context
+        .pop_queued_message()
+        .expect("queued message should be available");
+    let turn_result =
+        SessionWorkerService::process_queued_message(&context, &run_client, message).await;
+
+    // Assert
+    assert!(turn_result.is_none());
+    let transcript = context
+        .transcript
+        .lock()
+        .expect("transcript")
+        .replay_text()
+        .unwrap_or_default();
+    assert!(transcript.contains("queued first"));
+    assert!(transcript.contains("[Queue Error] The queued message could not start"));
+}

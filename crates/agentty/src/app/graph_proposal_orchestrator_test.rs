@@ -1432,3 +1432,115 @@ async fn a_session_whose_turn_operations_cannot_be_read_starts_no_automatic_turn
     assert!(facts.is_err());
     assert_eq!(automatic_turns, 0);
 }
+
+/// Sets aside every event `app` queued so far.
+async fn set_aside_events(app: &mut App) {
+    while let Ok(Some(_)) =
+        tokio::time::timeout(std::time::Duration::from_millis(50), app.next_app_event()).await
+    {}
+}
+
+/// Whether `app` queued an update of `sess` since its events were set
+/// aside.
+async fn looked_at(app: &mut App) -> bool {
+    while let Ok(Some(event)) =
+        tokio::time::timeout(std::time::Duration::from_millis(200), app.next_app_event()).await
+    {
+        if matches!(
+            &event,
+            crate::app::AppEvent::SessionUpdated { session_id, .. } if session_id.as_str() == "sess"
+        ) {
+            return true;
+        }
+    }
+
+    false
+}
+
+#[tokio::test]
+async fn a_cancel_or_withdrawal_that_leaves_a_session_quiet_has_it_looked_at_again() {
+    // Arrange: three orchestrating sessions; one has a proposal waiting for
+    // approval, one a graph no driver runs, one a node that never started.
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        let (app, directory, _pool) = Box::pin(orchestrating()).await;
+        stop(&app).await;
+        runs.push((app, directory));
+    }
+    runs[0]
+        .0
+        .services
+        .db()
+        .graph_proposals()
+        .create(&graph_proposal_state("pending", "sess"))
+        .await
+        .expect("a proposal of the user's");
+    let graphs = runs[2].0.services.db().graphs();
+    let base = graphs
+        .load_graph("proposal:base:1", None)
+        .await
+        .expect("load")
+        .expect("graph");
+    // Two nodes that never started, so withdrawing one leaves the graph
+    // unfinished and records nothing.
+    let unstarted = |id: &str| {
+        let mut node = base.nodes[0].clone();
+        node.id = id.into();
+        if let ag_session::GraphContext::TaskConversation { task_id } = &mut node.execution.context
+        {
+            task_id.push(':');
+            task_id.push_str(id);
+        }
+
+        node
+    };
+    graphs
+        .expand_graph(&ag_session::ExpandExecutionGraphRequest {
+            graph: ag_session::GraphControlRequest {
+                graph_id: base.id.clone(),
+                revision: base.revision,
+            },
+            id: "late".into(),
+            nodes: vec![unstarted("late"), unstarted("later")],
+        })
+        .await
+        .expect("expand");
+    for (app, _) in &mut runs {
+        set_aside_events(app).await;
+    }
+
+    // Act
+    runs[0]
+        .0
+        .act_on_api_graph_proposal("pending", 1, ag_session::GraphProposalAction::Cancel)
+        .await
+        .expect("cancel the proposal");
+    runs[1]
+        .0
+        .cancel_api_execution_graph(ag_session::GraphControlRequest {
+            graph_id: base.id.clone(),
+            revision: base.revision,
+        })
+        .await
+        .expect("cancel the graph");
+    runs[2]
+        .0
+        .withdraw_api_execution_graph_node(ag_session::WithdrawGraphNodeRequest {
+            action_id: "withdraw-late".into(),
+            actor: "user".into(),
+            graph: ag_session::GraphControlRequest {
+                graph_id: base.id.clone(),
+                revision: NonZeroU64::new(2).expect("revision"),
+            },
+            node_id: "late".into(),
+        })
+        .await
+        .expect("withdraw");
+    let mut looked = Vec::new();
+    for (app, _) in &mut runs {
+        looked.push(looked_at(app).await);
+    }
+
+    // Assert
+    assert_eq!(looked, [true, true, true]);
+}

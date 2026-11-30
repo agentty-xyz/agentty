@@ -734,3 +734,32 @@ async fn a_node_whose_settlement_is_not_stored_yet_keeps_its_session_busy() {
     assert!(facts.nodes.iter().any(|node| node.is_settling));
     assert_eq!(quiescence(&facts), Err(Busy::NodeWorks));
 }
+
+#[tokio::test]
+async fn a_look_whose_read_fails_looks_again_later() {
+    // Arrange: the store cannot say whether a turn is awaited.
+    let mut repository = ag_store::MockSessionOrchestrationRepository::new();
+    repository
+        .expect_awaits_automatic_turn()
+        .returning(|_| Err(unavailable()));
+    let (mut app, _directory) = orchestrated_app(None).await;
+    app.services
+        .set_session_orchestration_repository(Arc::new(repository));
+    while let Ok(Some(_)) =
+        tokio::time::timeout(std::time::Duration::from_millis(20), app.next_app_event()).await
+    {}
+    tokio::time::pause();
+
+    // Act
+    start(&mut app).await;
+    let at_once = tokio::time::timeout(std::time::Duration::ZERO, app.next_app_event()).await;
+    tokio::time::advance(super::LOOK_AGAIN_AFTER_FAILED_READ).await;
+    let later = app.next_app_event().await;
+
+    // Assert
+    assert!(at_once.is_err());
+    assert!(matches!(
+        later,
+        Some(crate::app::AppEvent::SessionUpdated { session_id, .. }) if session_id.as_str() == "sess"
+    ));
+}

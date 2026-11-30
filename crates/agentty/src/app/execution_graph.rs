@@ -769,6 +769,15 @@ impl App {
             driver.cancellation.cancel();
         }
         self.services.wake_graphs();
+        // A graph no driver runs settles nothing, so its session looks again.
+        let cancelled = self
+            .services
+            .execution_graph_progress(&request.graph_id)
+            .await?
+            .ok_or(ag_session::SessionError::Operation(
+                "Graph no longer exists".to_string(),
+            ))?;
+        self.look_again(&cancelled.session_id);
 
         Ok(())
     }
@@ -827,6 +836,7 @@ impl App {
                 .record_orchestration_events(&progress.session_id, graph_id, &transcript)
                 .await;
         }
+        self.look_again(&progress.session_id);
 
         Ok(())
     }

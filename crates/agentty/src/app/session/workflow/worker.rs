@@ -2140,26 +2140,43 @@ impl SessionWorkerService {
     ///
     /// The turn is persisted as its own `reply` operation with a fresh
     /// identifier so cancellation, retry, and operation tracking behave the
-    /// same as a normal reply.
+    /// same as a normal reply. The operation is recorded before the queue
+    /// change reaches the reducer, so the message counts as the session's
+    /// work throughout: first in the queue the reducer's snapshot holds,
+    /// then as its operation. A message whose operation cannot be recorded
+    /// does not run, and the chat says so.
     async fn process_queued_message(
         context: &SessionWorkerContext,
         run_client: &Arc<dyn RunClient>,
         message: QueuedMessage,
     ) -> Option<Result<(), SessionError>> {
         let prompt = message.into_prompt();
+        let operation_id = Uuid::new_v4().to_string();
+        let recorded = context
+            .db
+            .operations()
+            .insert_session_operation(&operation_id, &context.session_id, "reply")
+            .await;
 
         // Mirror the queue change into render snapshots so the inline queued
         // row disappears as soon as the follow-up turn starts. The targeted
         // event re-syncs only this session from handles.
         Self::emit_queue_session_updated(context);
-
-        let operation_id = Uuid::new_v4().to_string();
-        // Best-effort: operation tracking metadata is non-critical.
-        let _ = context
-            .db
-            .operations()
-            .insert_session_operation(&operation_id, &context.session_id, "reply")
+        if let Err(error) = recorded {
+            append_drained_prompt_to_transcript(context, &prompt).await;
+            SessionTaskService::append_workflow_notice(
+                &context.transcript,
+                &context.db,
+                &context.app_event_tx,
+                &context.session_update_versions,
+                &context.session_id,
+                &TranscriptNotice::QueueError
+                    .format(format!("The queued message could not start: {error}")),
+            )
             .await;
+
+            return None;
+        }
         let published_upstream_ref = context.load_published_upstream_ref().await;
         append_drained_prompt_to_transcript(context, &prompt).await;
         let command = SessionCommand::Run {
