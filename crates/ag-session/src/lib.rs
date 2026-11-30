@@ -17,6 +17,7 @@ mod message;
 mod model;
 mod node_publish;
 mod node_pull_request;
+mod node_pull_request_text;
 mod orchestration;
 mod project;
 mod question;
@@ -95,6 +96,7 @@ pub use node_pull_request::{
     NodePublishBase, NodePublishConsent, NodePublishFacts, NodePublishReadiness, NodePublishWait,
     NodePublishWorktree, NodePullRequest, NodePullRequestState, SessionNodePublish,
 };
+pub use node_pull_request_text::{NodePullRequestBaseLine, NodePullRequestText, NodeTextCleaners};
 pub use orchestration::{
     DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,
     DirectiveTarget, MAX_UNSETTLED_SESSION_NODES, ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE,
