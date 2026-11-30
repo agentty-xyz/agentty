@@ -1407,3 +1407,98 @@ async fn automatic_turns_that_change_nothing_never_reach_the_cap() -> Result<(),
 
     Ok(())
 }
+
+#[tokio::test]
+async fn a_released_automatic_turn_leaves_its_events_to_the_next_user_turn_only()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    settle_each(&database, &["x1"]).await?;
+    let orchestration = database.session_orchestration();
+    claim(&database, "auto-1").await?;
+
+    // Act
+    let released = orchestration
+        .release_automatic_turn("session", "auto-1")
+        .await?;
+    let again = orchestration
+        .release_automatic_turn("session", "auto-1")
+        .await?;
+    let retriggered = claim(&database, "auto-2").await?;
+    let (shown, total) = orchestration
+        .unclaimed_orchestration_events("session", 16)
+        .await?;
+    let mut user = pending("user", 0);
+    user.events = shown.iter().map(|event| event.id).collect();
+    persist(&database, user).await?;
+    let (left, _) = orchestration
+        .unclaimed_orchestration_events("session", 16)
+        .await?;
+    // A restart releases what it left queued.
+    settle_each(&database, &["x2"]).await?;
+    claim(&database, "auto-3").await?;
+    let restarted = orchestration.release_unfinished_automatic_turns().await?;
+    let nothing_left = orchestration.release_unfinished_automatic_turns().await?;
+
+    // Assert
+    assert!(released);
+    assert!(!again);
+    assert_eq!(retriggered, AutomaticTurnClaim::Nothing);
+    assert_eq!((shown.len(), total), (1, 1));
+    assert_eq!(left, []);
+    assert_eq!((restarted, nothing_left), (1, 0));
+    assert_eq!(counted(&database).await?.0, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_whose_directives_were_all_refused_stops_counting_and_one_that_applied_keeps_it()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: two finished automatic turns, each with a directive to apply.
+    let database = Database::open_in_memory().await?;
+    seed(&database).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    let orchestration = database.session_orchestration();
+    for (batch, applied) in [("refused", false), ("applied", true)] {
+        settle_each(&database, &[batch]).await?;
+        claim(&database, batch).await?;
+        persist(&database, pending(batch, 1)).await?;
+        orchestration
+            .settle_orchestrator_directive(
+                &key(batch, 0),
+                OrchestratorDirectiveState::Pending,
+                if applied {
+                    OrchestratorDirectiveState::Applied
+                } else {
+                    OrchestratorDirectiveState::Refused
+                },
+                "settled",
+            )
+            .await?;
+    }
+
+    // Act
+    let refused = orchestration
+        .settle_automatic_turn("session", "refused")
+        .await?;
+    let applied = orchestration
+        .settle_automatic_turn("session", "applied")
+        .await?;
+    let again = orchestration
+        .settle_automatic_turn("session", "refused")
+        .await?;
+
+    // Assert
+    assert!(refused);
+    assert!(!applied);
+    assert!(!again);
+    assert_eq!(
+        counted(&database).await?,
+        (1, 2 * SessionOrchestration::AUTOMATIC_TURN_CALLS)
+    );
+
+    Ok(())
+}

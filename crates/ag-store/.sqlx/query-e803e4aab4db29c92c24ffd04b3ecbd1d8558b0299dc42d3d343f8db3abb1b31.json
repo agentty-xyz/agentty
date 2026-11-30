@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration_automatic_turn\nSET state = 'released', ended_at = ?\nWHERE batch_id = ? AND session_id = ? AND state = 'queued'\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "e803e4aab4db29c92c24ffd04b3ecbd1d8558b0299dc42d3d343f8db3abb1b31"
+}

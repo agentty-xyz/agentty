@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT batch_id AS \"batch_id!: String\", session_id AS \"session_id!: String\"\nFROM session_orchestration_automatic_turn\nWHERE state = 'queued'\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "batch_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_automatic_turn",
+            "name": "batch_id"
+          }
+        }
+      },
+      {
+        "name": "session_id!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_orchestration_automatic_turn",
+            "name": "session_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "8a38ceca9665d62d313bed044aa287686173163c00777b25660ccac0decc74f0"
+}
