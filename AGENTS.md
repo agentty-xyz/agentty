@@ -178,15 +178,20 @@ or review steps directly in a checkout.
   before a pull request number, so check that it names the intended pull request. Stacks
   cannot bypass merge requirements, so the approval bypass above covers single pull
   requests only; an unapproved stack waits for a maintainer's approval.
-- After committing and before opening a pull request, run Agentty's focused review on
-  `git diff <base branch>...HEAD`, such as `origin/main` or a stack layer's parent:
-  follow `crates/agentty/src/app/template/review_assist_prompt.md` with the criteria
-  `crates/agentty/src/app/review_rules.rs` selects for the changed paths and the
-  conversation as session history, in a separate read-only agent when the harness offers
-  one. Handle its suggestions as `crates/ag-session/src/template/apply_review_prompt.md`
-  describes, and repeat for at most three rounds while actionable suggestions remain.
-  Review again before marking it ready or merging it if that diff changed since the
-  review; a rebase that leaves it unchanged needs no new review.
+- Review a branch locally before its pull request exists, never by opening a draft to
+  review it there. Once its checks pass and its work is committed, run Agentty's focused
+  review on `git diff <base branch>...HEAD`, such as `origin/main` or a stack layer's
+  parent: follow `crates/agentty/src/app/template/review_assist_prompt.md` with the
+  criteria `crates/agentty/src/app/review_rules.rs` selects for the changed paths and
+  the conversation as session history, in a separate read-only agent when the harness
+  offers one. Handle its suggestions as
+  `crates/ag-session/src/template/apply_review_prompt.md` describes, and repeat for at
+  most three rounds while actionable suggestions remain; only then open the pull
+  request. An open pull request needs no further review unless its diff changed since
+  the review, such as a fix for a failing check: then review that change before marking
+  it ready or merging it. A rebase that leaves the diff unchanged needs no new review.
+  When the task includes merging, merge a reviewed pull request as soon as every
+  required check is green and the merge rules in "Git and Releases" allow it.
 - Remove a worktree once the pull request for its branch has merged and nothing is
   working in it. Merged means `gh pr view <branch> --json state` reads `MERGED`: a pull
   request waiting in the merge queue is still open, and a squash merge leaves the branch
