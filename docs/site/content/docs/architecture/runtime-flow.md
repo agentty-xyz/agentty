@@ -487,9 +487,13 @@ never discards worktree changes to fit a prompt.
   message.
 - **Session sync** rebases onto the local or remote base. Agent assistance resolves
   conflicts; Agentty owns staging, hook checks, continuation, and bounded repair.
-- **Publishing** shares branch ownership with sync and auto-push and uses
-  force-with-lease. Review-request descriptions come from a read-only utility run over
-  the published commits, preserving existing description content.
+- **Publishing** shares branch ownership with sync and auto-push. A forced push names
+  the remote value it expects, the commit `session.published_commit` records or an
+  absent branch, never a bare `--force-with-lease`, whose expectation a background fetch
+  moves; without one it leases on a remote head the session branch's reflog shows it
+  once had and otherwise pushes only a fast-forward, and project sync pushes the base
+  branch without force. Review-request descriptions come from a read-only utility run
+  over the published commits, preserving existing description content.
 - **Pull-request merge** holds the session in `Queued`, so no turn or sync starts, and
   holds its branch-operation lock while `ReviewRequestClient` rechecks readiness and
   merges, queues, or refuses a linked GitHub pull request. The reducer then applies its

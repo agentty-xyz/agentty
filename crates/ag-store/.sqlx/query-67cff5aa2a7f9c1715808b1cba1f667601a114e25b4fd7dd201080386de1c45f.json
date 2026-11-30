@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session\nSET published_upstream_ref = ?,\n    published_commit = NULL,\n    updated_at = ?\nWHERE id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "67cff5aa2a7f9c1715808b1cba1f667601a114e25b4fd7dd201080386de1c45f"
+}

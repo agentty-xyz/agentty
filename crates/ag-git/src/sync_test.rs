@@ -14,5 +14,7 @@ mod embedded;
 mod hook;
 #[path = "sync_test/remote_test.rs"]
 mod remote;
+#[path = "sync_test/session_push_test.rs"]
+mod session_push;
 #[path = "sync_test/worktree_test.rs"]
 mod worktree;

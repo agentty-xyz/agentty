@@ -749,13 +749,16 @@ pub(super) async fn assert_later_push_skips_review_operations(context: &SessionW
     let mut git_client = MockGitClient::new();
     expect_safe_auto_push_state(&mut git_client);
     git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/session-id".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/session-id".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -797,13 +800,16 @@ pub(super) async fn push_descendant_that_reverted_fix(context: &SessionWorkerCon
     let mut git_client = MockGitClient::new();
     expect_safe_auto_push_state(&mut git_client);
     git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/session-id".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/session-id".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -890,17 +896,20 @@ pub(super) fn auto_commit_git_client(
         .returning(|_, _, _| Box::pin(async { Ok("diff --git a/a.rs b/a.rs".to_string()) }));
     expect_safe_auto_push_state(&mut mock_git_client);
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .withf(|folder, remote_branch_name| {
+        .withf(|folder, remote_branch_name, _| {
             folder.ends_with("sess1") && remote_branch_name == "wt/session-id"
         })
         .in_sequence(sequence)
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/session-id".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/session-id".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -930,14 +939,17 @@ pub(super) fn review_resolution_git_client(sequence: &mut Sequence) -> MockGitCl
         .returning(|_| Box::pin(async { Ok("commit-1".to_string()) }));
     expect_safe_auto_push_state(&mut mock_git_client);
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
         .in_sequence(sequence)
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/session-id".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/session-id".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -1019,12 +1031,12 @@ pub(super) fn auto_commit_git_client_with_push_failure(commit_message: &str) -> 
     let mut mock_git_client = dirty_auto_commit_git_client(commit_message);
     expect_safe_auto_push_state(&mut mock_git_client);
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .withf(|folder, remote_branch_name| {
+        .withf(|folder, remote_branch_name, _| {
             folder.ends_with("sess1") && remote_branch_name == "wt/session-id"
         })
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
                 Err(ag_git::GitError::CommandFailed {
                     command: "git push origin wt/session-id".to_string(),
@@ -1590,4 +1602,16 @@ pub(super) fn spawn_session_worker(
         wakeup,
         receiver,
     ));
+}
+
+/// A session push that left `origin/wt/session-id` holding the session
+/// branch, `updated` or already there.
+pub(super) fn pushed_session_branch(updated: bool) -> ag_git::SessionBranchPush {
+    ag_git::SessionBranchPush::Pushed {
+        outcome: BranchPushOutcome {
+            updated,
+            upstream_reference: "origin/wt/session-id".to_string(),
+        },
+        commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
+    }
 }

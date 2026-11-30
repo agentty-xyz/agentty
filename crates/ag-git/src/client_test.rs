@@ -16,8 +16,8 @@ use crate::repo::main_repo_root;
 use crate::sync::{
     DiffStats, PullRebaseResult, SingleCommitMessageStrategy, WorktreeFileContent,
     commit_all_preserving_single_commit, diff, is_worktree_clean, list_local_commit_titles,
-    list_upstream_commit_titles, pull_rebase, push_current_branch,
-    push_current_branch_to_remote_branch, ref_hash, tracked_worktree_status, worktree_status,
+    list_upstream_commit_titles, pull_rebase, push_current_branch, ref_hash,
+    tracked_worktree_status, worktree_status,
 };
 use crate::worktree::create_worktree;
 use crate::{rebase, sync};
@@ -205,10 +205,11 @@ async fn test_real_git_client_pushes_new_remote_branch() {
     let client = RealGitClient;
 
     // Act
-    let upstream_reference = client
-        .push_current_branch_to_new_remote_branch(
+    let pushed = client
+        .push_session_branch(
             repo_dir.path().to_path_buf(),
             "review/new-branch".to_string(),
+            crate::SessionPushExpectation::Absent,
         )
         .await
         .expect("new remote branch push should succeed");
@@ -219,7 +220,16 @@ async fn test_real_git_client_pushes_new_remote_branch() {
     );
 
     // Assert
-    assert_eq!(upstream_reference, "origin/review/new-branch");
+    assert_eq!(
+        pushed,
+        crate::SessionBranchPush::Pushed {
+            outcome: crate::BranchPushOutcome {
+                updated: true,
+                upstream_reference: "origin/review/new-branch".to_string(),
+            },
+            commit: local_head.clone(),
+        }
+    );
     assert_eq!(local_head, remote_head);
 }
 
@@ -983,28 +993,6 @@ async fn test_push_current_branch_returns_upstream_reference() {
 
     // Assert
     assert_eq!(upstream_reference, "origin/main");
-}
-
-#[tokio::test]
-async fn test_push_current_branch_to_remote_branch_returns_upstream_reference() {
-    // Arrange
-    let dir = tempdir().expect("failed to create temp dir");
-    let remote_dir = tempdir().expect("failed to create remote temp dir");
-    setup_test_git_repo(dir.path());
-    run_git_command(remote_dir.path(), &["init", "--bare"]);
-    let remote_path = remote_dir.path().to_string_lossy().to_string();
-    run_git_command(dir.path(), &["remote", "add", "origin", &remote_path]);
-
-    // Act
-    let upstream_reference = push_current_branch_to_remote_branch(
-        dir.path().to_path_buf(),
-        "review/custom-branch".to_string(),
-    )
-    .await
-    .expect("push should set a custom upstream");
-
-    // Assert
-    assert_eq!(upstream_reference, "origin/review/custom-branch");
 }
 
 #[test]

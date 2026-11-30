@@ -1193,12 +1193,13 @@ async fn run_async_git_command_with_index_lock_retry(
     }
 }
 
-/// Pushes the current branch to its upstream remote with
-/// `--force-with-lease`.
+/// Pushes the current branch to its upstream remote, never with force.
 ///
-/// Falls back to `git push --force-with-lease --set-upstream origin HEAD`
-/// when no upstream branch is configured, then returns the resolved upstream
-/// reference.
+/// Falls back to `git push --set-upstream <remote> HEAD`, with the branch's
+/// configured remote or `origin`, when no upstream branch is configured,
+/// then returns the resolved upstream reference. A remote branch that holds
+/// commits the current branch does not contain refuses the push, so nothing
+/// on the remote is overwritten.
 ///
 /// # Arguments
 /// * `repo_path` - Path to the git repository or worktree
@@ -1221,10 +1222,7 @@ async fn push_current_branch_with_runner(
     repo_path: PathBuf,
     command_runner: &dyn AsyncGitCommandRunner,
 ) -> Result<String, GitError> {
-    let push_command = AsyncGitCommand::new(
-        repo_path.clone(),
-        vec!["push".to_string(), "--force-with-lease".to_string()],
-    );
+    let push_command = AsyncGitCommand::new(repo_path.clone(), vec!["push".to_string()]);
     let push_output = command_runner.run(push_command).await?;
 
     if push_output.success() {
@@ -1234,7 +1232,7 @@ async fn push_current_branch_with_runner(
     let push_detail = command_output_detail(&push_output.stdout, &push_output.stderr);
     if !is_no_upstream_error(&push_detail) {
         return Err(GitError::CommandFailed {
-            command: "git push --force-with-lease".to_string(),
+            command: "git push".to_string(),
             stderr: push_detail,
         });
     }
@@ -1247,7 +1245,6 @@ async fn push_current_branch_with_runner(
             repo_path.clone(),
             vec![
                 "push".to_string(),
-                "--force-with-lease".to_string(),
                 "--set-upstream".to_string(),
                 remote_name,
                 "HEAD".to_string(),
@@ -1261,71 +1258,120 @@ async fn push_current_branch_with_runner(
     primary_upstream_reference(&repo_path, command_runner).await
 }
 
-/// Pushes the current branch to one explicit remote branch name with
-/// `--force-with-lease` and returns the resulting upstream reference.
-///
-/// When the current branch already tracks a remote, that remote name is
-/// reused. Otherwise this falls back to `origin`.
-///
-/// # Arguments
-/// * `repo_path` - Path to the git repository or worktree
-/// * `remote_branch_name` - Target branch name to create or update on the
-///   remote
-///
-/// # Returns
-/// The upstream reference on success, for example `origin/feature/review`.
-///
-/// # Errors
-/// Returns a [`GitError`] if `git push` fails.
-pub(crate) async fn push_current_branch_to_remote_branch(
-    repo_path: PathBuf,
-    remote_branch_name: String,
-) -> Result<String, GitError> {
-    push_current_branch_to_remote_branch_with_outcome(repo_path, remote_branch_name)
-        .await
-        .map(|outcome| outcome.upstream_reference)
+/// What a session's push may expect its remote branch to hold.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SessionPushExpectation {
+    /// The branch must not exist yet: a first push.
+    Absent,
+    /// The branch must hold this commit, the one the session last pushed
+    /// there.
+    Commit(String),
+    /// The session has no record of the branch: it is created when absent,
+    /// replaced under a lease on its head when the checked-out branch's
+    /// reflog shows that head was once its own tip, and otherwise only
+    /// fast-forwarded, never forced.
+    Unknown,
 }
 
-/// Pushes an explicit branch and preserves whether the remote ref changed.
-pub(crate) async fn push_current_branch_to_remote_branch_with_outcome(
-    repo_path: PathBuf,
-    remote_branch_name: String,
-) -> Result<BranchPushOutcome, GitError> {
-    let command_runner = ProcessAsyncGitCommandRunner;
-
-    push_current_branch_to_remote_branch_with_runner(repo_path, remote_branch_name, &command_runner)
-        .await
+/// What a session's push did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SessionBranchPush {
+    /// The remote branch holds `commit`, the pushed `HEAD`; `outcome` says
+    /// whether it changed.
+    Pushed {
+        /// Whether the remote ref changed, and the upstream reference.
+        outcome: BranchPushOutcome,
+        /// The commit the remote branch now holds.
+        commit: String,
+    },
+    /// The branch did not hold what the expectation named, so nothing was
+    /// overwritten: it holds `remote_head`, or is missing when that is
+    /// `None`.
+    Moved {
+        /// What the remote branch holds now.
+        remote_head: Option<String>,
+    },
+    /// With no record, the branch holds commits the session's branch does
+    /// not contain, so the push without force was refused.
+    Diverged {
+        /// What the remote branch holds now.
+        remote_head: Option<String>,
+    },
 }
 
-/// Pushes the current branch to one explicit remote branch name while
-/// requiring that the remote ref does not exist.
+/// Pushes `HEAD` to `refs/heads/<remote_branch_name>` on the current
+/// branch's remote, or `origin`, and makes it the upstream. Every forced
+/// push names its expectation explicitly, never a bare
+/// `--force-with-lease`, whose expectation is the remote-tracking ref that
+/// any background `git fetch` moves: `expectation` [`Absent`] leases on an
+/// absent branch, [`Commit`] on that commit, and [`Unknown`] leases on an
+/// absent branch when the remote has none, on the remote's head when the
+/// checked-out branch's reflog shows it once had that commit as its tip,
+/// and otherwise pushes without force.
 ///
-/// The explicit empty lease ignores stale local remote-tracking refs left
-/// behind after the remote branch was deleted, while still refusing to
-/// overwrite a branch created concurrently.
-///
-/// # Arguments
-/// * `repo_path` - Path to the git repository or worktree
-/// * `remote_branch_name` - Target branch name to create or update on the
-///   remote
-///
-/// # Returns
-/// The upstream reference on success, for example `origin/feature/review`.
+/// [`Absent`]: SessionPushExpectation::Absent
+/// [`Commit`]: SessionPushExpectation::Commit
+/// [`Unknown`]: SessionPushExpectation::Unknown
 ///
 /// # Errors
-/// Returns a [`GitError`] if the remote branch exists or `git push` fails.
-pub(crate) async fn push_current_branch_to_new_remote_branch(
+/// Returns a [`GitError`] when `HEAD` or the remote cannot be read and when
+/// the push fails for any reason other than the expectation.
+pub(crate) async fn push_session_branch(
     repo_path: PathBuf,
     remote_branch_name: String,
-) -> Result<String, GitError> {
-    let command_runner = ProcessAsyncGitCommandRunner;
-
-    push_current_branch_to_new_remote_branch_with_runner(
+    expectation: SessionPushExpectation,
+) -> Result<SessionBranchPush, GitError> {
+    push_session_branch_with_runner(
         repo_path,
         remote_branch_name,
-        &command_runner,
+        expectation,
+        &ProcessAsyncGitCommandRunner,
     )
     .await
+}
+/// Whether the reflog of the branch checked out at `repo_path` shows that
+/// it once had `commit` as its tip, so a remote branch holding it holds
+/// only this checkout's work. A detached `HEAD`, or a reflog that is
+/// missing or expired, shows nothing.
+///
+/// # Errors
+/// Returns an error when Git cannot be started.
+async fn once_held(
+    repo_path: &std::path::Path,
+    commit: &str,
+    command_runner: &dyn AsyncGitCommandRunner,
+) -> Result<bool, GitError> {
+    let branch = command_runner
+        .run(AsyncGitCommand::new(
+            repo_path.to_path_buf(),
+            vec![
+                "symbolic-ref".to_string(),
+                "--quiet".to_string(),
+                "HEAD".to_string(),
+            ],
+        ))
+        .await?;
+    if !branch.success() {
+        return Ok(false);
+    }
+    let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
+    let reflog = command_runner
+        .run(AsyncGitCommand::new(
+            repo_path.to_path_buf(),
+            vec![
+                "reflog".to_string(),
+                "show".to_string(),
+                "--format=%H".to_string(),
+                branch,
+                "--".to_string(),
+            ],
+        ))
+        .await?;
+
+    Ok(reflog.success()
+        && String::from_utf8_lossy(&reflog.stdout)
+            .lines()
+            .any(|tip| tip == commit))
 }
 
 /// Checks whether a branch already exists on the remote.
@@ -1349,89 +1395,98 @@ pub(crate) async fn remote_branch_exists(
     remote_branch_exists_with_runner(repo_path, remote_branch_name, &command_runner).await
 }
 
-/// Pushes one explicit branch through an injected asynchronous command
+/// Pushes a session branch through an injected asynchronous command
 /// boundary.
-async fn push_current_branch_to_remote_branch_with_runner(
+async fn push_session_branch_with_runner(
     repo_path: PathBuf,
     remote_branch_name: String,
+    expectation: SessionPushExpectation,
     command_runner: &dyn AsyncGitCommandRunner,
-) -> Result<BranchPushOutcome, GitError> {
+) -> Result<SessionBranchPush, GitError> {
     let remote_name = current_branch_remote_name(&repo_path, command_runner)
         .await?
         .unwrap_or_else(|| "origin".to_string());
-    let push_refspec = format!("HEAD:{remote_branch_name}");
-    let arguments = vec![
-        "push".to_string(),
-        "--porcelain".to_string(),
-        "--force-with-lease".to_string(),
-        "--set-upstream".to_string(),
-        remote_name.clone(),
-        push_refspec,
-    ];
-    let output = run_git_command_with_runner(
-        AsyncGitCommand::new(repo_path, arguments),
-        "Git push failed",
-        command_runner,
-    )
-    .await?;
-
-    let updated = parse_branch_push_updated(&output, &remote_branch_name)?;
-
-    Ok(BranchPushOutcome {
-        updated,
-        upstream_reference: format!("{remote_name}/{remote_branch_name}"),
-    })
-}
-
-/// Reads only the requested branch's status from Git's porcelain output.
-fn parse_branch_push_updated(output: &str, remote_branch_name: &str) -> Result<bool, GitError> {
     let destination = format!("refs/heads/{remote_branch_name}");
-    for line in output.lines() {
-        let mut fields = line.split('\t');
-        let flag = fields.next();
-        let target = fields.next().and_then(|refs| refs.split_once(':'));
-        if target.is_some_and(|(_, target)| target == destination) {
-            match flag {
-                Some("=") => return Ok(false),
-                Some(" " | "+" | "*") => return Ok(true),
-                _ => break,
-            }
-        }
+    let commit = parse_resolved_hash(
+        &run_git_command_with_runner(
+            AsyncGitCommand::new(
+                repo_path.clone(),
+                vec![
+                    "rev-parse".to_string(),
+                    "--verify".to_string(),
+                    "HEAD^{commit}".to_string(),
+                ],
+            ),
+            "Failed to resolve `HEAD` hash",
+            command_runner,
+        )
+        .await?,
+        "Failed to resolve `HEAD` hash",
+    )?;
+    // The remote is the branch's own, so its configuration is the user's
+    // choice: read it as the push would, without the host publish checks.
+    let remote_head = || {
+        crate::publish::listed_branch_head(
+            repo_path.clone(),
+            remote_name.clone(),
+            remote_branch_name.clone(),
+            command_runner,
+        )
+    };
+    let lease = match &expectation {
+        SessionPushExpectation::Absent => Some(String::new()),
+        SessionPushExpectation::Commit(expected) => Some(expected.clone()),
+        SessionPushExpectation::Unknown => match remote_head().await? {
+            None => Some(String::new()),
+            Some(head) => once_held(&repo_path, &head, command_runner)
+                .await?
+                .then_some(head),
+        },
+    };
+    let mut arguments = vec!["push".to_string(), "--porcelain".to_string()];
+    if let Some(lease) = &lease {
+        arguments.push(format!("--force-with-lease={destination}:{lease}"));
     }
-
-    Err(GitError::CommandFailed {
-        command: "git push --porcelain".to_string(),
-        stderr: format!("Missing or invalid push status for {destination}: {output}"),
-    })
-}
-
-/// Pushes one explicit branch while requiring its remote ref to be absent.
-async fn push_current_branch_to_new_remote_branch_with_runner(
-    repo_path: PathBuf,
-    remote_branch_name: String,
-    command_runner: &dyn AsyncGitCommandRunner,
-) -> Result<String, GitError> {
-    let remote_name = current_branch_remote_name(&repo_path, command_runner)
-        .await?
-        .unwrap_or_else(|| "origin".to_string());
-    let remote_ref = format!("refs/heads/{remote_branch_name}");
-    let lease_argument = format!("--force-with-lease={remote_ref}:");
-    let push_refspec = format!("HEAD:{remote_branch_name}");
-    let arguments = vec![
-        "push".to_string(),
-        lease_argument,
+    arguments.extend([
         "--set-upstream".to_string(),
         remote_name.clone(),
-        push_refspec,
-    ];
-    run_git_command_with_runner(
-        AsyncGitCommand::new(repo_path, arguments),
-        "Git push failed",
-        command_runner,
-    )
-    .await?;
-
-    Ok(format!("{remote_name}/{remote_branch_name}"))
+        format!("HEAD:{destination}"),
+    ]);
+    let output = command_runner
+        .run(
+            AsyncGitCommand::new(repo_path.clone(), arguments)
+                .with_environment(vec![("LC_ALL".to_string(), "C".to_string())]),
+        )
+        .await?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let pushed = |updated| SessionBranchPush::Pushed {
+        outcome: BranchPushOutcome {
+            updated,
+            upstream_reference: format!("{remote_name}/{remote_branch_name}"),
+        },
+        commit: commit.clone(),
+    };
+    match crate::publish::push_status(&stdout, &destination) {
+        Some(('=', "[up to date]")) => Ok(pushed(false)),
+        Some((' ' | '+' | '*', _)) if output.success() => Ok(pushed(true)),
+        Some(('!', "[rejected] (stale info)")) if lease.is_some() => Ok(SessionBranchPush::Moved {
+            remote_head: remote_head().await?,
+        }),
+        Some(('!', "[rejected] (non-fast-forward)" | "[rejected] (fetch first)"))
+            if lease.is_none() =>
+        {
+            Ok(SessionBranchPush::Diverged {
+                remote_head: remote_head().await?,
+            })
+        }
+        _ => Err(GitError::CommandFailed {
+            command: "git push --porcelain".to_string(),
+            stderr: format!(
+                "Git push failed: {}",
+                command_output_detail(&output.stdout, &output.stderr)
+            ),
+        }),
+    }
 }
 
 /// Checks a remote branch through an injected asynchronous command boundary.

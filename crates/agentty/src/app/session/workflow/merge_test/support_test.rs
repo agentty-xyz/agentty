@@ -335,12 +335,12 @@ pub(super) fn blocking_auto_push_git_client(
         .once()
         .returning(|_| Box::pin(async { Some("wt/sess-reb".to_string()) }));
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .withf(|session_folder, remote_branch_name| {
+        .withf(|session_folder, remote_branch_name, _| {
             session_folder.ends_with("sess-rebase") && remote_branch_name == "wt/sess-rebase"
         })
-        .returning(move |_, _| {
+        .returning(move |_, _, _| {
             let push_started = Arc::clone(&push_started);
             let release_push = Arc::clone(&release_push);
 
@@ -348,9 +348,12 @@ pub(super) fn blocking_auto_push_git_client(
                 push_started.notify_one();
                 release_push.notified().await;
 
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/sess-rebase".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/sess-rebase".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -439,16 +442,19 @@ pub(super) fn metadata_sync_git_client() -> git::MockGitClient {
         .once()
         .returning(|_| Box::pin(async { Some("wt/sess-reb".to_string()) }));
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .withf(|session_folder, remote_branch_name| {
+        .withf(|session_folder, remote_branch_name, _| {
             session_folder.ends_with("sess-rebase") && remote_branch_name == "wt/sess-rebase"
         })
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/sess-rebase".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/sess-rebase".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });

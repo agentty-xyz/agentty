@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ag_forge as forge;
-use ag_git::{self as git, BranchPushOutcome};
+use ag_git::{self as git, BranchPushOutcome, SessionBranchPush, SessionPushExpectation};
 use ag_session::test_support as model_fixture;
 use ag_telemetry::{Span, TraceContextExt as _};
 
@@ -631,12 +631,24 @@ async fn push_session_branch_to_remote_persists_upstream_reference() {
         .returning(|_, _| Box::pin(async { Ok(false) }));
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
     mock_git_client
-        .expect_push_current_branch_to_new_remote_branch()
+        .expect_push_session_branch()
         .once()
-        .withf(move |folder, remote_branch_name| {
-            folder == &expected_session_folder && remote_branch_name == "wt/session-id"
+        .withf(move |folder, remote_branch_name, expectation| {
+            folder == &expected_session_folder
+                && remote_branch_name == "wt/session-id"
+                && *expectation == ag_git::SessionPushExpectation::Absent
         })
-        .returning(|_, _| Box::pin(async { Ok("origin/wt/session-id".to_string()) }));
+        .returning(|_, _, _| {
+            Box::pin(async {
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: ag_git::BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/session-id".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
+                })
+            })
+        });
 
     // Act
     let upstream_reference = push_session_branch_to_remote(
@@ -777,9 +789,7 @@ async fn publish_pull_request_to_default_branch_blocks_while_rebase_is_in_progre
         .expect_in_progress_operation()
         .once()
         .returning(|_| Box::pin(async { Ok(Some(git::InProgressGitOperation::Rebase)) }));
-    mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .times(0);
+    mock_git_client.expect_push_session_branch().times(0);
     let git_client: Arc<dyn git::GitClient> = Arc::new(mock_git_client);
     let run_client = ag_worker::MockRunClient::new();
     let transcript = Mutex::new(SessionTranscript::default());
@@ -830,9 +840,7 @@ async fn publish_pull_request_blocks_before_push_when_base_branch_is_not_on_remo
     expect_github_repo_url(&mut mock_git_client);
     expect_review_target_lookup(&mut mock_git_client, "fix/merged-parent", false);
     mock_git_client.expect_in_progress_operation().times(0);
-    mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .times(0);
+    mock_git_client.expect_push_session_branch().times(0);
     let git_client: Arc<dyn git::GitClient> = Arc::new(mock_git_client);
     let run_client = ag_worker::MockRunClient::new();
     let transcript = Mutex::new(SessionTranscript::default());
@@ -995,14 +1003,17 @@ async fn existing_review_request_lookup_prefers_linked_request_and_reports_failu
 fn expect_review_topic_push(mock_git_client: &mut git::MockGitClient) {
     expect_safe_session_branch_push(mock_git_client, "session-id");
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .withf(|_, branch| branch == "review/topic")
-        .returning(|_, _| {
+        .withf(|_, branch, _| branch == "review/topic")
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/review/topic".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/review/topic".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -1349,7 +1360,7 @@ async fn push_blocks_when_custom_remote_branch_already_exists() {
 }
 
 #[tokio::test]
-async fn push_uses_tracked_lease_when_upstream_ref_is_already_set() {
+async fn push_to_a_branch_without_a_recorded_commit_never_forces() {
     // Arrange
     let database = AppRepositories::in_memory().await.expect("db should open");
     let project_id = database
@@ -1373,14 +1384,21 @@ async fn push_uses_tracked_lease_when_upstream_ref_is_already_set() {
     let mut mock_git_client = git::MockGitClient::new();
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .withf(move |folder, branch| folder == &expected_folder && branch == "feature/existing")
-        .returning(|_, _| {
+        .withf(move |folder, branch, expectation| {
+            folder == &expected_folder
+                && branch == "feature/existing"
+                && *expectation == SessionPushExpectation::Unknown
+        })
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/feature/existing".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/feature/existing".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -1403,7 +1421,7 @@ async fn push_uses_tracked_lease_when_upstream_ref_is_already_set() {
 }
 
 #[tokio::test]
-async fn push_uses_tracked_lease_for_default_session_branch_name() {
+async fn first_push_of_the_default_session_branch_never_forces() {
     // Arrange
     let database = AppRepositories::in_memory().await.expect("db should open");
     let project_id = database
@@ -1430,17 +1448,24 @@ async fn push_uses_tracked_lease_for_default_session_branch_name() {
     let mut mock_git_client = git::MockGitClient::new();
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .withf(move |folder, branch| folder == &expected_folder && branch == &expected_branch)
-        .returning(move |_, _| {
+        .withf(move |folder, branch, expectation| {
+            folder == &expected_folder
+                && branch == &expected_branch
+                && *expectation == SessionPushExpectation::Unknown
+        })
+        .returning(move |_, _, _| {
             let expected_upstream = expected_upstream.clone();
 
             Box::pin(async move {
-                Ok(BranchPushOutcome {
-                    updated: true,
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
 
-                    upstream_reference: expected_upstream,
+                        upstream_reference: expected_upstream,
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -1490,12 +1515,7 @@ async fn push_blocks_while_session_branch_rebase_is_in_progress() {
         .returning(|_| Box::pin(async { Ok(Some(git::InProgressGitOperation::Rebase)) }));
     mock_git_client.expect_detect_git_info().times(0);
     mock_git_client.expect_remote_branch_exists().times(0);
-    mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .times(0);
-    mock_git_client
-        .expect_push_current_branch_to_new_remote_branch()
-        .times(0);
+    mock_git_client.expect_push_session_branch().times(0);
 
     // Act
     let result = push_session_branch_to_remote(
@@ -1524,9 +1544,7 @@ async fn push_blocks_while_session_branch_merge_is_in_progress() {
         .once()
         .returning(|_| Box::pin(async { Ok(Some(git::InProgressGitOperation::Merge)) }));
     mock_git_client.expect_detect_git_info().times(0);
-    mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .times(0);
+    mock_git_client.expect_push_session_branch().times(0);
 
     // Act
     let result = push_session_branch_to_remote_with_mock(mock_git_client).await;
@@ -1546,9 +1564,7 @@ async fn push_blocks_while_session_branch_cherry_pick_is_in_progress() {
         .once()
         .returning(|_| Box::pin(async { Ok(Some(git::InProgressGitOperation::CherryPick)) }));
     mock_git_client.expect_detect_git_info().times(0);
-    mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .times(0);
+    mock_git_client.expect_push_session_branch().times(0);
 
     // Act
     let result = push_session_branch_to_remote_with_mock(mock_git_client).await;
@@ -1568,9 +1584,7 @@ async fn push_blocks_while_session_branch_revert_is_in_progress() {
         .once()
         .returning(|_| Box::pin(async { Ok(Some(git::InProgressGitOperation::Revert)) }));
     mock_git_client.expect_detect_git_info().times(0);
-    mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .times(0);
+    mock_git_client.expect_push_session_branch().times(0);
 
     // Act
     let result = push_session_branch_to_remote_with_mock(mock_git_client).await;
@@ -1611,9 +1625,7 @@ async fn push_blocks_when_worktree_is_not_on_session_branch() {
         .expect_detect_git_info()
         .once()
         .returning(|_| Box::pin(async { Some("main".to_string()) }));
-    mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .times(0);
+    mock_git_client.expect_push_session_branch().times(0);
 
     // Act
     let result = push_session_branch_to_remote(
@@ -1646,9 +1658,7 @@ async fn push_reports_folder_when_session_branch_cannot_be_detected() {
         .expect_detect_git_info()
         .once()
         .returning(|_| Box::pin(async { None }));
-    mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .times(0);
+    mock_git_client.expect_push_session_branch().times(0);
 
     // Act
     let result = push_session_branch_to_remote_with_mock(mock_git_client).await;
@@ -1759,9 +1769,19 @@ async fn push_reports_remote_lookup_and_upstream_persistence_failures() {
                 })
             });
         mock_git_client
-            .expect_push_current_branch_to_new_remote_branch()
+            .expect_push_session_branch()
             .times(usize::from(failure == "persist"))
-            .returning(|_, _| Box::pin(async { Ok("origin/feature/new-branch".to_string()) }));
+            .returning(|_, _, _| {
+                Box::pin(async {
+                    Ok(ag_git::SessionBranchPush::Pushed {
+                        outcome: ag_git::BranchPushOutcome {
+                            updated: true,
+                            upstream_reference: "origin/feature/new-branch".to_string(),
+                        },
+                        commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
+                    })
+                })
+            });
 
         // Act
         let result = push_session_branch_to_remote(
@@ -1801,13 +1821,16 @@ async fn push_without_repository_remote_omits_review_request_creation_link() {
     let mut mock_git_client = git::MockGitClient::new();
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/session-id".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/session-id".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });
@@ -1868,10 +1891,14 @@ async fn push_shows_auth_guidance_when_push_returns_auth_error() {
     let mut mock_git_client = git::MockGitClient::new();
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .withf(move |folder, branch| folder == &expected_folder && branch == &expected_branch)
-        .returning(move |_, _| {
+        .withf(move |folder, branch, expectation| {
+            folder == &expected_folder
+                && branch == &expected_branch
+                && *expectation == SessionPushExpectation::Unknown
+        })
+        .returning(move |_, _, _| {
             let expected_push_command = expected_push_command.clone();
 
             Box::pin(async {
@@ -1955,4 +1982,281 @@ pub(crate) fn branch_push_failure(
             },
         ),
     )
+}
+
+const LAST_PUSHED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const NEW_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SOMEONE_ELSES: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+/// The upstream reference of the default session branch.
+fn published_branch() -> String {
+    format!("origin/{}", session::session_branch("session-id"))
+}
+
+/// A successful push of [`NEW_HEAD`] to the default session branch.
+fn pushed_new_head() -> SessionBranchPush {
+    SessionBranchPush::Pushed {
+        outcome: BranchPushOutcome {
+            updated: true,
+            upstream_reference: published_branch(),
+        },
+        commit: NEW_HEAD.to_string(),
+    }
+}
+
+/// A Git client whose session pushes answer `answers` in order, each only
+/// for the expectation paired with it.
+fn session_push_client(
+    answers: Vec<(SessionPushExpectation, SessionBranchPush)>,
+) -> git::MockGitClient {
+    let mut mock_git_client = git::MockGitClient::new();
+    expect_safe_session_branch_push(&mut mock_git_client, "session-id");
+    let mut sequence = mockall::Sequence::new();
+    for (expected, answer) in answers {
+        mock_git_client
+            .expect_push_session_branch()
+            .once()
+            .in_sequence(&mut sequence)
+            .withf(move |_, _, expectation| *expectation == expected)
+            .return_once(move |_, _, _| Box::pin(async move { Ok(answer) }));
+    }
+
+    mock_git_client
+}
+
+/// Pushes `remote_branch_name`, or the default session branch, of the
+/// session in `database`, which published the default branch.
+async fn push_published_branch(
+    database: &AppRepositories,
+    mock_git_client: git::MockGitClient,
+    remote_branch_name: Option<&str>,
+) -> Result<BranchPushOutcome, BranchPublishTaskFailure> {
+    push_session_branch_to_remote(
+        database,
+        PathBuf::from("/tmp/session-worktree"),
+        Arc::new(mock_git_client),
+        PublishBranchAction::Push,
+        "session-id",
+        remote_branch_name,
+        Some(&published_branch()),
+    )
+    .await
+}
+
+/// A review session that last pushed [`LAST_PUSHED`] to its published
+/// branch.
+async fn session_that_pushed() -> AppRepositories {
+    let database = review_session_database().await;
+    database
+        .sessions()
+        .record_session_published_push("session-id", &published_branch(), LAST_PUSHED)
+        .await
+        .expect("recorded push");
+
+    database
+}
+
+/// The commit the session in `database` last recorded pushing.
+async fn recorded_commit(database: &AppRepositories) -> Option<String> {
+    database
+        .sessions()
+        .load_session_published_commit("session-id")
+        .await
+        .expect("recorded commit")
+}
+
+#[tokio::test]
+async fn a_push_records_its_commit_and_the_next_push_expects_exactly_it() {
+    // Arrange
+    let database = session_that_pushed().await;
+    let mock_git_client = session_push_client(vec![(
+        SessionPushExpectation::Commit(LAST_PUSHED.to_string()),
+        pushed_new_head(),
+    )]);
+
+    // Act
+    let result = push_published_branch(&database, mock_git_client, None).await;
+
+    // Assert
+    assert_eq!(result.expect("push").upstream_reference, published_branch());
+    assert_eq!(recorded_commit(&database).await.as_deref(), Some(NEW_HEAD));
+}
+
+#[tokio::test]
+async fn a_moved_branch_is_only_fast_forwarded_or_recreated_never_overwritten() {
+    // Arrange: after the lease is refused, the push without force lands
+    // when the session branch contains what the remote holds or the branch
+    // was deleted, and is refused otherwise.
+    let lease = SessionPushExpectation::Commit(LAST_PUSHED.to_string());
+    let elsewhere = Some(SOMEONE_ELSES.to_string());
+    let moved = "moved since this session last pushed: it now holds commit `ccccccc`";
+    let cases = [
+        (
+            SessionBranchPush::Moved {
+                remote_head: elsewhere.clone(),
+            },
+            pushed_new_head(),
+            None,
+        ),
+        (
+            SessionBranchPush::Moved { remote_head: None },
+            pushed_new_head(),
+            None,
+        ),
+        (
+            SessionBranchPush::Moved {
+                remote_head: elsewhere.clone(),
+            },
+            SessionBranchPush::Diverged {
+                remote_head: elsewhere.clone(),
+            },
+            Some(moved),
+        ),
+        (
+            SessionBranchPush::Moved { remote_head: None },
+            SessionBranchPush::Moved {
+                remote_head: elsewhere.clone(),
+            },
+            Some(moved),
+        ),
+    ];
+
+    for (refused, retried, refusal) in cases {
+        let database = session_that_pushed().await;
+        let mock_git_client = session_push_client(vec![
+            (lease.clone(), refused),
+            (SessionPushExpectation::Unknown, retried),
+        ]);
+
+        // Act
+        let result = push_published_branch(&database, mock_git_client, None).await;
+        let recorded = recorded_commit(&database).await;
+
+        // Assert
+        match refusal {
+            None => {
+                assert!(result.is_ok());
+                assert_eq!(recorded.as_deref(), Some(NEW_HEAD));
+            }
+            Some(refusal) => {
+                let failure = result.expect_err("refused");
+                assert!(failure.is_blocked);
+                assert!(failure.message.contains(refusal), "{}", failure.message);
+                assert!(failure.message.contains("Agentty did not overwrite it"));
+                assert_eq!(recorded.as_deref(), Some(LAST_PUSHED));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_branch_with_no_record_of_this_session_is_never_forced() {
+    // Arrange: a branch published before commits were recorded, and a
+    // remote branch name other than the published one.
+    let cases = [
+        (
+            None,
+            SessionBranchPush::Diverged {
+                remote_head: Some(SOMEONE_ELSES.to_string()),
+            },
+            "has commits this session did not push: it holds commit `ccccccc`",
+        ),
+        (
+            Some("feature/other"),
+            SessionBranchPush::Moved { remote_head: None },
+            "has commits this session did not push: it holds nothing",
+        ),
+    ];
+
+    for (remote_branch_name, answer, refusal) in cases {
+        let database = review_session_database().await;
+        database
+            .sessions()
+            .update_session_published_upstream_ref("session-id", Some(published_branch()))
+            .await
+            .expect("published branch");
+        let mock_git_client = session_push_client(vec![(SessionPushExpectation::Unknown, answer)]);
+
+        // Act
+        let result = push_published_branch(&database, mock_git_client, remote_branch_name).await;
+
+        // Assert
+        let failure = result.expect_err("refused");
+        assert!(failure.message.contains(refusal), "{}", failure.message);
+        assert!(failure.message.contains("Agentty did not overwrite them"));
+    }
+}
+
+#[tokio::test]
+async fn a_push_whose_last_commit_cannot_be_read_stops_before_pushing() {
+    // Arrange
+    let (database, pool) = review_session_database_with_pool().await;
+    sqlx::query("ALTER TABLE session DROP COLUMN published_commit")
+        .execute(&pool)
+        .await
+        .expect("drop column");
+    let mock_git_client = session_push_client(Vec::new());
+
+    // Act
+    let result = push_published_branch(&database, mock_git_client, None).await;
+
+    // Assert
+    let failure = result.expect_err("unreadable record");
+    assert!(
+        failure
+            .message
+            .starts_with("Failed to read what this session last pushed"),
+        "{}",
+        failure.message
+    );
+}
+
+#[tokio::test]
+async fn a_failed_push_after_a_refused_lease_reports_the_failure() {
+    // Arrange
+    let database = session_that_pushed().await;
+    let mut mock_git_client = git::MockGitClient::new();
+    expect_safe_session_branch_push(&mut mock_git_client, "session-id");
+    let mut sequence = mockall::Sequence::new();
+    mock_git_client
+        .expect_push_session_branch()
+        .once()
+        .in_sequence(&mut sequence)
+        .return_once(|_, _, _| {
+            Box::pin(async {
+                Ok(SessionBranchPush::Moved {
+                    remote_head: Some(SOMEONE_ELSES.to_string()),
+                })
+            })
+        });
+    mock_git_client
+        .expect_push_session_branch()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|_, _, expectation| *expectation == SessionPushExpectation::Unknown)
+        .return_once(|_, _, _| {
+            Box::pin(async {
+                Err(git::GitError::CommandFailed {
+                    command: "git push".to_string(),
+                    stderr: "network unreachable".to_string(),
+                })
+            })
+        });
+
+    // Act
+    let result = push_published_branch(&database, mock_git_client, None).await;
+
+    // Assert
+    let failure = result.expect_err("failed push");
+    assert!(
+        failure
+            .message
+            .starts_with("Failed to publish session branch"),
+        "{}",
+        failure.message
+    );
+    assert_eq!(
+        recorded_commit(&database).await.as_deref(),
+        Some(LAST_PUSHED)
+    );
 }

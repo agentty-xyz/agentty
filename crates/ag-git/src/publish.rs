@@ -263,6 +263,23 @@ pub(crate) async fn remote_branch_head_with_runner(
             "The remote is not one Agentty reads a pushed branch from".to_string(),
         ));
     }
+
+    listed_branch_head(repo_path, remote, remote_branch, command_runner).await
+}
+
+/// Returns the commit `refs/heads/<remote_branch>` holds on `remote` as
+/// `git ls-remote` lists it, matching the whole reference, with no check of
+/// the remote's configuration: the caller has already chosen the remote.
+///
+/// # Errors
+/// Returns an error for a failed `git ls-remote` and an answer that names no
+/// full object ID.
+pub(crate) async fn listed_branch_head(
+    repo_path: PathBuf,
+    remote: String,
+    remote_branch: String,
+    command_runner: &dyn AsyncGitCommandRunner,
+) -> Result<Option<String>, GitError> {
     let destination = format!("refs/heads/{remote_branch}");
     let stdout = run_git_command_with_runner(
         AsyncGitCommand::new(

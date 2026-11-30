@@ -275,9 +275,7 @@ async fn test_apply_turn_result_skips_background_push_while_sync_is_queued() {
         .expect_is_worktree_clean()
         .times(1)
         .returning(|_| Box::pin(async { Ok(true) }));
-    mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
-        .never();
+    mock_git_client.expect_push_session_branch().never();
     let context = SessionWorkerContext {
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),

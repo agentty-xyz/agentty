@@ -21,11 +21,9 @@ use crate::sync::{
     branch_tracking_statuses, commit_all_preserving_single_commit, current_branch_name,
     current_branch_remote_name, current_upstream_reference,
     fetch_remote_branch_commits_with_runner, get_ref_ahead_behind, parse_ahead_behind_counts,
-    parse_branch_push_updated, parse_branch_tracking_statuses, parse_current_branch_remote_output,
-    primary_upstream_reference, pull_rebase, pull_rebase_with_runner, push_current_branch,
-    push_current_branch_to_new_remote_branch, push_current_branch_to_new_remote_branch_with_runner,
-    push_current_branch_to_remote_branch, push_current_branch_to_remote_branch_with_runner,
-    push_current_branch_with_runner, remote_branch_exists, remote_branch_exists_with_runner,
+    parse_branch_tracking_statuses, parse_current_branch_remote_output, primary_upstream_reference,
+    pull_rebase, pull_rebase_with_runner, push_current_branch, push_current_branch_with_runner,
+    remote_branch_exists, remote_branch_exists_with_runner,
 };
 
 #[test]
@@ -142,108 +140,6 @@ async fn remote_branch_commits_fetch_advertised_hashes_and_report_command_failur
         } else {
             let error = result.expect_err("command failure").to_string();
             assert!(error.contains(expected_error), "{error}");
-        }
-    }
-}
-
-#[test]
-fn branch_push_status_uses_only_the_destination_ref() {
-    // Arrange
-    let cases = [
-        ("=\tHEAD:refs/heads/review/topic\t[up to date]", Some(false)),
-        (" \tHEAD:refs/heads/review/topic\tabc..def", Some(true)),
-        (
-            "+\tHEAD:refs/heads/review/topic\tabc...def (forced update)",
-            Some(true),
-        ),
-        ("*\tHEAD:refs/heads/review/topic\t[new branch]", Some(true)),
-        (
-            "*\trefs/tags/v1:refs/tags/v1\t[new tag]\n=\tHEAD:refs/heads/review/topic\t[up to \
-             date]",
-            Some(false),
-        ),
-        ("*\tHEAD:refs/heads/other\t[new branch]", None),
-        ("!\tHEAD:refs/heads/review/topic\t[rejected]", None),
-        ("-\t:refs/heads/review/topic\t[deleted]", None),
-        ("unexpected output", None),
-        ("", None),
-    ];
-    for (output, expected) in cases {
-        // Act
-        let result =
-            parse_branch_push_updated(&format!("To remote\n{output}\nDone\n"), "review/topic");
-
-        // Assert
-        assert_eq!(result.ok(), expected, "{output}");
-    }
-}
-
-#[tokio::test]
-async fn explicit_branch_push_preserves_porcelain_status_and_failures() {
-    // Arrange
-    for (exit_code, output, expected) in [
-        (
-            0,
-            "=\tHEAD:refs/heads/review/topic\t[up to date]\n",
-            Some(false),
-        ),
-        (
-            0,
-            "+\tHEAD:refs/heads/review/topic\tabc...def\n",
-            Some(true),
-        ),
-        (0, "unexpected output", None),
-        (1, "!\tHEAD:refs/heads/review/topic\t[rejected]\n", None),
-    ] {
-        let mut runner = MockAsyncGitCommandRunner::new();
-        let mut sequence = Sequence::new();
-        let expectations = [
-            (
-                vec!["rev-parse", "--abbrev-ref", "HEAD"],
-                async_git_output(0, "main\n", ""),
-            ),
-            (
-                vec!["config", "--get", "branch.main.remote"],
-                async_git_output(0, "review-remote\n", ""),
-            ),
-            (
-                vec![
-                    "push",
-                    "--porcelain",
-                    "--force-with-lease",
-                    "--set-upstream",
-                    "review-remote",
-                    "HEAD:review/topic",
-                ],
-                async_git_output(exit_code, output, ""),
-            ),
-        ];
-        for (arguments, output) in expectations {
-            runner
-                .expect_run()
-                .with(function(move |command: &AsyncGitCommand| {
-                    command.arguments == arguments
-                }))
-                .once()
-                .in_sequence(&mut sequence)
-                .return_once(move |_| Box::pin(async move { Ok(output) }));
-        }
-
-        // Act
-        let result = push_current_branch_to_remote_branch_with_runner(
-            PathBuf::from("test-repo"),
-            "review/topic".to_string(),
-            &runner,
-        )
-        .await;
-
-        // Assert
-        assert_eq!(
-            result.as_ref().ok().map(|outcome| outcome.updated),
-            expected
-        );
-        if let Ok(outcome) = result {
-            assert_eq!(outcome.upstream_reference, "review-remote/review/topic");
         }
     }
 }
@@ -621,60 +517,6 @@ async fn remote_branch_lookup_uses_origin_fallback_through_async_runner() {
 }
 
 #[tokio::test]
-async fn new_remote_branch_push_requires_missing_remote_ref() {
-    // Arrange
-    let repo_path = PathBuf::from("test-repo");
-    let mut command_runner = MockAsyncGitCommandRunner::new();
-    let mut sequence = Sequence::new();
-    let expectations = [
-        (
-            vec!["rev-parse", "--abbrev-ref", "HEAD"],
-            async_git_output(0, "main\n", Vec::new()),
-        ),
-        (
-            vec!["config", "--get", "branch.main.remote"],
-            async_git_output(1, Vec::new(), Vec::new()),
-        ),
-        (
-            vec![
-                "push",
-                "--force-with-lease=refs/heads/review/topic:",
-                "--set-upstream",
-                "origin",
-                "HEAD:review/topic",
-            ],
-            async_git_output(0, Vec::new(), Vec::new()),
-        ),
-    ];
-    for (arguments, output) in expectations {
-        let arguments = arguments
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
-        command_runner
-            .expect_run()
-            .with(function(move |command: &AsyncGitCommand| {
-                command.arguments == arguments
-            }))
-            .times(1)
-            .in_sequence(&mut sequence)
-            .return_once(move |_| Box::pin(async move { Ok(output) }));
-    }
-
-    // Act
-    let upstream_reference = push_current_branch_to_new_remote_branch_with_runner(
-        repo_path,
-        "review/topic".to_string(),
-        &command_runner,
-    )
-    .await
-    .expect("new remote branch push should succeed");
-
-    // Assert
-    assert_eq!(upstream_reference, "origin/review/topic");
-}
-
-#[tokio::test]
 async fn remote_branch_lookup_checks_isolated_local_remote() {
     // Arrange
     let temp_dir = tempdir().expect("failed to create temp dir");
@@ -702,7 +544,7 @@ async fn push_without_upstream_reuses_configured_remote() {
     let mut sequence = Sequence::new();
     let expectations = [
         (
-            vec!["push", "--force-with-lease"],
+            vec!["push"],
             async_git_output(128, Vec::new(), "fatal: no upstream branch"),
         ),
         (
@@ -714,13 +556,7 @@ async fn push_without_upstream_reuses_configured_remote() {
             async_git_output(0, "review-remote\n", Vec::new()),
         ),
         (
-            vec![
-                "push",
-                "--force-with-lease",
-                "--set-upstream",
-                "review-remote",
-                "HEAD",
-            ],
+            vec!["push", "--set-upstream", "review-remote", "HEAD"],
             async_git_output(0, Vec::new(), Vec::new()),
         ),
         (
@@ -922,7 +758,7 @@ async fn push_current_branch_returns_rejected_error_for_non_fast_forward_push() 
 }
 
 #[tokio::test]
-async fn push_current_branch_force_with_lease_updates_rewritten_history() {
+async fn push_current_branch_never_forces_rewritten_history() {
     // Arrange
     let temp_dir = tempdir().expect("failed to create temp dir");
     let remote_dir = tempdir().expect("failed to create remote temp dir");
@@ -952,140 +788,15 @@ async fn push_current_branch_force_with_lease_updates_rewritten_history() {
         &["commit", "--amend", "-m", "Rewrite published branch change"],
     );
 
+    let published = git_command_stdout(remote_dir.path(), &["rev-parse", "refs/heads/main"]);
+
     // Act
-    let upstream_reference = push_current_branch(temp_dir.path().to_path_buf())
-        .await
-        .expect("force-with-lease push should update rewritten history");
-    let local_head = git_command_stdout(temp_dir.path(), &["rev-parse", "HEAD"]);
+    let result = push_current_branch(temp_dir.path().to_path_buf()).await;
     let remote_head = git_command_stdout(remote_dir.path(), &["rev-parse", "refs/heads/main"]);
 
     // Assert
-    assert_eq!(upstream_reference, "origin/main");
-    assert_eq!(local_head, remote_head);
-}
-
-#[tokio::test]
-async fn push_current_branch_to_remote_branch_returns_custom_upstream_reference() {
-    // Arrange
-    let temp_dir = tempdir().expect("failed to create temp dir");
-    let remote_dir = tempdir().expect("failed to create remote temp dir");
-    setup_test_git_repo(temp_dir.path());
-    run_git_command(remote_dir.path(), &["init", "--bare"]);
-    let remote_path = remote_dir.path().to_string_lossy().to_string();
-    run_git_command(temp_dir.path(), &["remote", "add", "origin", &remote_path]);
-
-    // Act
-    let upstream_reference = push_current_branch_to_remote_branch(
-        temp_dir.path().to_path_buf(),
-        "review/custom-branch".to_string(),
-    )
-    .await
-    .expect("failed to push current branch to custom remote branch");
-
-    // Assert
-    assert_eq!(upstream_reference, "origin/review/custom-branch");
-}
-
-#[tokio::test]
-async fn new_remote_branch_push_rejects_existing_remote_branch() {
-    // Arrange
-    let temp_dir = tempdir().expect("failed to create temp dir");
-    let remote_dir = tempdir().expect("failed to create remote temp dir");
-    setup_test_git_repo(temp_dir.path());
-    run_git_command(remote_dir.path(), &["init", "--bare"]);
-    let remote_path = remote_dir.path().to_string_lossy().to_string();
-    run_git_command(temp_dir.path(), &["remote", "add", "origin", &remote_path]);
-    run_git_command(
-        temp_dir.path(),
-        &["push", "origin", "HEAD:review/existing-branch"],
-    );
-    let remote_head_before = git_command_stdout(
-        remote_dir.path(),
-        &["rev-parse", "refs/heads/review/existing-branch"],
-    );
-    fs::write(temp_dir.path().join("new.txt"), "new local review\n")
-        .expect("failed to write new local review file");
-    run_git_command(temp_dir.path(), &["add", "new.txt"]);
-    run_git_command(temp_dir.path(), &["commit", "-m", "New local review"]);
-
-    // Act
-    let result = push_current_branch_to_new_remote_branch(
-        temp_dir.path().to_path_buf(),
-        "review/existing-branch".to_string(),
-    )
-    .await;
-    let remote_head_after = git_command_stdout(
-        remote_dir.path(),
-        &["rev-parse", "refs/heads/review/existing-branch"],
-    );
-
-    // Assert
-    let error = result.expect_err("existing remote branch should be rejected");
-    assert!(error.to_string().contains("stale info"));
-    assert_eq!(remote_head_before, remote_head_after);
-}
-
-#[tokio::test]
-async fn new_remote_branch_push_ignores_stale_remote_tracking_ref() {
-    // Arrange
-    let temp_dir = tempdir().expect("failed to create temp dir");
-    let remote_dir = tempdir().expect("failed to create remote temp dir");
-    setup_test_git_repo(temp_dir.path());
-    run_git_command(remote_dir.path(), &["init", "--bare"]);
-    let remote_path = remote_dir.path().to_string_lossy().to_string();
-    run_git_command(temp_dir.path(), &["remote", "add", "origin", &remote_path]);
-    run_git_command(temp_dir.path(), &["checkout", "-b", "previous-review"]);
-    fs::write(temp_dir.path().join("previous.txt"), "previous review\n")
-        .expect("failed to write previous review file");
-    run_git_command(temp_dir.path(), &["add", "previous.txt"]);
-    run_git_command(temp_dir.path(), &["commit", "-m", "Previous review"]);
-    let previous_head = git_command_stdout(temp_dir.path(), &["rev-parse", "HEAD"]);
-    run_git_command(
-        temp_dir.path(),
-        &[
-            "push",
-            "--set-upstream",
-            "origin",
-            "HEAD:review/deleted-branch",
-        ],
-    );
-    run_git_command(
-        temp_dir.path(),
-        &["push", "origin", ":review/deleted-branch"],
-    );
-    run_git_command(
-        temp_dir.path(),
-        &[
-            "update-ref",
-            "refs/remotes/origin/review/deleted-branch",
-            &previous_head,
-        ],
-    );
-    run_git_command(temp_dir.path(), &["checkout", "main"]);
-    fs::write(
-        temp_dir.path().join("replacement.txt"),
-        "replacement review\n",
-    )
-    .expect("failed to write replacement review file");
-    run_git_command(temp_dir.path(), &["add", "replacement.txt"]);
-    run_git_command(temp_dir.path(), &["commit", "-m", "Replacement review"]);
-
-    // Act
-    let upstream_reference = push_current_branch_to_new_remote_branch(
-        temp_dir.path().to_path_buf(),
-        "review/deleted-branch".to_string(),
-    )
-    .await
-    .expect("new branch push should ignore the stale remote-tracking ref");
-    let local_head = git_command_stdout(temp_dir.path(), &["rev-parse", "HEAD"]);
-    let remote_head = git_command_stdout(
-        remote_dir.path(),
-        &["rev-parse", "refs/heads/review/deleted-branch"],
-    );
-
-    // Assert
-    assert_eq!(upstream_reference, "origin/review/deleted-branch");
-    assert_eq!(local_head, remote_head);
+    assert!(result.is_err(), "a rewritten branch is not forced");
+    assert_eq!(remote_head, published, "the remote keeps what it held");
 }
 
 #[tokio::test]

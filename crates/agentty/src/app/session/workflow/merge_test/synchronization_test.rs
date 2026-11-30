@@ -814,13 +814,16 @@ async fn test_finalize_rebase_task_warns_when_commit_message_lookup_fails() {
         .once()
         .returning(|_| Box::pin(async { Some("wt/sess-reb".to_string()) }));
     mock_git_client
-        .expect_push_current_branch_to_remote_branch_with_outcome()
+        .expect_push_session_branch()
         .once()
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
-                Ok(BranchPushOutcome {
-                    updated: true,
-                    upstream_reference: "origin/wt/sess-rebase".to_string(),
+                Ok(ag_git::SessionBranchPush::Pushed {
+                    outcome: BranchPushOutcome {
+                        updated: true,
+                        upstream_reference: "origin/wt/sess-rebase".to_string(),
+                    },
+                    commit: "1234567890abcdef1234567890abcdef12345678".to_string(),
                 })
             })
         });

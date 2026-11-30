@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ag_forge as forge;
-use ag_git::{BranchPushOutcome, GitClient};
+use ag_git::{BranchPushOutcome, GitClient, SessionBranchPush, SessionPushExpectation};
 use ag_telemetry::{Outcome, Span};
 use ag_worker::RunClient;
 use tokio::sync::mpsc;
@@ -574,14 +574,19 @@ async fn ensure_review_target_published(
 /// Pushes the session branch to the configured remote and persists the
 /// resulting upstream reference.
 ///
-/// When `remote_branch_name` is supplied and the session has no prior
-/// `published_upstream_ref`, a pre-flight remote lookup blocks the push when
-/// that branch currently exists. When it does not exist, an explicit empty
-/// lease allows recreation despite stale local remote-tracking refs while
-/// still refusing a concurrent remote creation. Without a caller-supplied
-/// branch name, the default session branch name is still pushed explicitly so
-/// Git does not reuse an inherited base-branch upstream such as `origin/main`.
-/// The push is traced as a `branch.push` interval of the current workflow.
+/// Every forced push names the remote value it expects, never a bare
+/// `--force-with-lease`, whose expectation a background fetch moves: a first
+/// push to a new `remote_branch_name` expects the branch absent, after a
+/// pre-flight lookup blocks one that exists, and a push to the session's
+/// published branch expects the commit the session last pushed there. Where
+/// that commit is unknown or the branch has moved, the push only creates a
+/// missing branch, replaces one at a commit the session branch once had as
+/// its tip, or fast-forwards an existing one, and otherwise stops with a
+/// message naming what the remote holds, overwriting nothing. Without a
+/// caller-supplied branch name, the default session branch name is still
+/// pushed explicitly so Git does not reuse an inherited base-branch upstream
+/// such as `origin/main`. The push is traced as a `branch.push` interval of
+/// the current workflow.
 pub(crate) async fn push_session_branch_to_remote(
     db: &db::AppRepositories,
     folder: PathBuf,
@@ -617,7 +622,6 @@ async fn push_and_record_session_branch(
     remote_branch_name: Option<&str>,
     published_upstream_ref: Option<&str>,
 ) -> Result<BranchPushOutcome, BranchPublishTaskFailure> {
-    let retry_text = retry_action_text(publish_branch_action);
     let target_branch =
         remote_branch_name.map_or_else(|| session::session_branch(session_id), str::to_string);
 
@@ -651,41 +655,29 @@ async fn push_and_record_session_branch(
         }
     }
 
-    let push = if remote_branch_name.is_some() && published_upstream_ref.is_none() {
-        git_client
-            .push_current_branch_to_new_remote_branch(folder, target_branch)
-            .await
-            .map(|upstream_reference| BranchPushOutcome {
-                updated: true,
-                upstream_reference,
-            })
+    let expectation = if remote_branch_name.is_some() && published_upstream_ref.is_none() {
+        SessionPushExpectation::Absent
     } else {
-        git_client
-            .push_current_branch_to_remote_branch_with_outcome(folder, target_branch)
+        published_push_expectation(db, session_id, published_upstream_ref, &target_branch)
             .await
+            .map_err(|error| {
+                BranchPublishTaskFailure::failed(
+                    publish_branch_action,
+                    format!("Failed to read what this session last pushed: {error}"),
+                )
+            })?
     };
-    let outcome = push.map_err(|error| {
-        let detail = error.to_string();
-        let normalized = detail.to_ascii_lowercase();
-
-        if has_authentication_error_keywords(&normalized) {
-            BranchPublishTaskFailure::blocked(
-                publish_branch_action,
-                git_push_authentication_message(
-                    detected_forge_kind_from_git_push_error(&detail),
-                    retry_text,
-                ),
-            )
-        } else {
-            BranchPublishTaskFailure::failed(
-                publish_branch_action,
-                format!("Failed to publish session branch: {error}"),
-            )
-        }
-    })?;
+    let (outcome, commit) = push_without_overwriting(
+        git_client.as_ref(),
+        &folder,
+        &target_branch,
+        expectation,
+        publish_branch_action,
+    )
+    .await?;
 
     db.sessions()
-        .update_session_published_upstream_ref(session_id, Some(outcome.upstream_reference.clone()))
+        .record_session_published_push(session_id, &outcome.upstream_reference, &commit)
         .await
         .map_err(|error| {
             BranchPublishTaskFailure::failed(
@@ -698,6 +690,141 @@ async fn push_and_record_session_branch(
         })?;
 
     Ok(outcome)
+}
+
+/// Pushes the session branch at `folder` to `target_branch` under
+/// `expectation` and returns the outcome and the pushed commit. A refused
+/// lease on the session's last push is retried as a push with no record,
+/// which overwrites only the session branch's own earlier tips; any other
+/// refusal stops with a message naming what the remote branch holds.
+async fn push_without_overwriting(
+    git_client: &dyn GitClient,
+    folder: &std::path::Path,
+    target_branch: &str,
+    expectation: SessionPushExpectation,
+    publish_branch_action: PublishBranchAction,
+) -> Result<(BranchPushOutcome, String), BranchPublishTaskFailure> {
+    let retry_text = retry_action_text(publish_branch_action);
+    let mut pushed = push_branch_under(git_client, folder, target_branch, expectation.clone())
+        .await
+        .map_err(|error| push_failure(publish_branch_action, retry_text, &error))?;
+    // The branch no longer holds what this session last pushed. Pushing
+    // without that record creates it again when it was deleted, replaces it
+    // when it holds an earlier tip of the session branch, and otherwise only
+    // fast-forwards it, which never overwrites anyone else's commit.
+    let expected_last_push = matches!(expectation, SessionPushExpectation::Commit(_));
+    if expected_last_push && !matches!(pushed, SessionBranchPush::Pushed { .. }) {
+        pushed = push_branch_under(
+            git_client,
+            folder,
+            target_branch,
+            SessionPushExpectation::Unknown,
+        )
+        .await
+        .map_err(|error| push_failure(publish_branch_action, retry_text, &error))?;
+    }
+    match pushed {
+        SessionBranchPush::Pushed { outcome, commit } => Ok((outcome, commit)),
+        SessionBranchPush::Moved { remote_head } | SessionBranchPush::Diverged { remote_head }
+            if expected_last_push =>
+        {
+            Err(BranchPublishTaskFailure::blocked(
+                publish_branch_action,
+                format!(
+                    "The remote branch `{target_branch}` moved since this session last pushed: it \
+                     now holds {}. Agentty did not overwrite it. Bring that work into the session \
+                     branch, or publish to a different branch name, then {retry_text}.",
+                    remote_head_label(remote_head.as_deref())
+                ),
+            ))
+        }
+        SessionBranchPush::Moved { remote_head } | SessionBranchPush::Diverged { remote_head } => {
+            Err(BranchPublishTaskFailure::blocked(
+                publish_branch_action,
+                format!(
+                    "The remote branch `{target_branch}` has commits this session did not push: \
+                     it holds {}. Agentty did not overwrite them. Bring them into the session \
+                     branch, or publish to a different branch name, then {retry_text}.",
+                    remote_head_label(remote_head.as_deref())
+                ),
+            ))
+        }
+    }
+}
+
+/// What the session's push to `target_branch` expects there: the commit it
+/// last pushed when `target_branch` is its published branch and it recorded
+/// one, and otherwise no record, under which the push forces only over an
+/// earlier tip of the session branch.
+async fn published_push_expectation(
+    db: &db::AppRepositories,
+    session_id: &str,
+    published_upstream_ref: Option<&str>,
+    target_branch: &str,
+) -> Result<SessionPushExpectation, db::DbError> {
+    let is_published_branch = published_upstream_ref.is_some_and(|upstream| {
+        session::remote_branch_name_from_upstream_ref(upstream) == target_branch
+    });
+    if !is_published_branch {
+        return Ok(SessionPushExpectation::Unknown);
+    }
+
+    Ok(db
+        .sessions()
+        .load_session_published_commit(session_id)
+        .await?
+        .map_or(
+            SessionPushExpectation::Unknown,
+            SessionPushExpectation::Commit,
+        ))
+}
+
+/// Pushes the session branch at `folder` to `target_branch` under
+/// `expectation`.
+async fn push_branch_under(
+    git_client: &dyn GitClient,
+    folder: &std::path::Path,
+    target_branch: &str,
+    expectation: SessionPushExpectation,
+) -> Result<SessionBranchPush, ag_git::GitError> {
+    git_client
+        .push_session_branch(folder.to_path_buf(), target_branch.to_string(), expectation)
+        .await
+}
+
+/// Words a failed push: sign-in guidance for a credential failure, the
+/// error otherwise.
+fn push_failure(
+    publish_branch_action: PublishBranchAction,
+    retry_text: &str,
+    error: &ag_git::GitError,
+) -> BranchPublishTaskFailure {
+    let detail = error.to_string();
+    let normalized = detail.to_ascii_lowercase();
+
+    if has_authentication_error_keywords(&normalized) {
+        BranchPublishTaskFailure::blocked(
+            publish_branch_action,
+            git_push_authentication_message(
+                detected_forge_kind_from_git_push_error(&detail),
+                retry_text,
+            ),
+        )
+    } else {
+        BranchPublishTaskFailure::failed(
+            publish_branch_action,
+            format!("Failed to publish session branch: {error}"),
+        )
+    }
+}
+
+/// Names what the remote branch holds: its short commit, or that it is
+/// gone.
+fn remote_head_label(remote_head: Option<&str>) -> String {
+    remote_head.map_or_else(
+        || "nothing".to_string(),
+        |head| format!("commit `{}`", head.chars().take(7).collect::<String>()),
+    )
 }
 
 /// Looks up one remote branch, turning credential failures into actionable
