@@ -1649,14 +1649,16 @@ fn run_options_tolerate_oversized_environments() {
         &sandbox,
         true,
     );
-    let read_only = RunOptions::new(
-        ProtocolRequestProfile::SessionTurn,
-        PermissionMode::ReadOnly,
-        &environment,
-        &ToolEnvironment::default(),
-        &sandbox,
-        true,
-    );
+    let read_only = [PermissionMode::ReadOnly, PermissionMode::ReadOnlyOffline].map(|mode| {
+        RunOptions::new(
+            ProtocolRequestProfile::SessionTurn,
+            mode,
+            &environment,
+            &ToolEnvironment::default(),
+            &sandbox,
+            true,
+        )
+    });
 
     // Assert
     let edit = edit.expect("edit options should build");
@@ -1671,9 +1673,12 @@ fn run_options_tolerate_oversized_environments() {
         edit.tools.names().collect::<Vec<_>>(),
         ["read", "write", "bash"]
     );
-    let read_only = read_only.expect("read-only options should build");
-    assert!(read_only.bash.is_none());
-    assert_eq!(read_only.tools.names().collect::<Vec<_>>(), ["read"]);
+    // A read-only turn, offline or not, gets no command and so no network.
+    for read_only in read_only {
+        let read_only = read_only.expect("read-only options should build");
+        assert!(read_only.bash.is_none());
+        assert_eq!(read_only.tools.names().collect::<Vec<_>>(), ["read"]);
+    }
     assert!(output_schema(ProtocolRequestProfile::UtilityPrompt).is_ok());
 }
 

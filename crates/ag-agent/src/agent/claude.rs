@@ -75,7 +75,8 @@ impl AgentBackend for ClaudeBackend {
             .arg("--append-system-prompt")
             .arg(ag_protocol::workspace_instructions(folder));
         command.arg("--input-format").arg("stream-json");
-        if execution_policy.mcp == ag_contracts::McpPolicy::Disabled {
+        if execution_policy.mcp == ag_contracts::McpPolicy::Disabled || permission_mode.is_offline()
+        {
             command.arg("--strict-mcp-config");
         }
         command.arg("--verbose");

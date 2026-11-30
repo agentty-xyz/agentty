@@ -83,6 +83,30 @@ fn claude_tool_policy_controls_availability_and_preserves_read_only_permissions(
                 "plan",
             ],
         ),
+        (
+            ToolPolicy::AllowOnly(vec!["Read".into(), "WebFetch".into()]),
+            PermissionMode::ReadOnlyOffline,
+            vec![
+                "--tools",
+                "Read",
+                "--allowedTools",
+                "Read",
+                "--permission-mode",
+                "plan",
+            ],
+        ),
+        (
+            ToolPolicy::Inherit,
+            PermissionMode::ReadOnlyOffline,
+            vec![
+                "--tools",
+                "Read,Glob,Grep",
+                "--allowedTools",
+                "Read,Glob,Grep",
+                "--permission-mode",
+                "plan",
+            ],
+        ),
     ];
     for (policy, permissions, expected) in cases {
         let mut command = Command::new("claude");

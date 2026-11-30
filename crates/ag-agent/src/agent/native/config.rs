@@ -1221,7 +1221,7 @@ impl RunOptions {
         unsandboxed_requests: bool,
     ) -> Result<Self, String> {
         let output = output_schema(profile)?;
-        if permission_mode == PermissionMode::ReadOnly {
+        if permission_mode.is_read_only() {
             return Ok(Self {
                 bash: None,
                 output,

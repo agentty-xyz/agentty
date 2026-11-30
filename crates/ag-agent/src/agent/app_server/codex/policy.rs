@@ -62,6 +62,15 @@ const READ_ONLY_POLICY: PermissionModePolicy = PermissionModePolicy {
     web_search_mode: "live",
 };
 
+/// Codex app-server policy for a read-only turn kept off the web and the
+/// network: the read-only sandbox without command network access, and web
+/// search disabled.
+const READ_ONLY_OFFLINE_POLICY: PermissionModePolicy = PermissionModePolicy {
+    turn_network_access: false,
+    web_search_mode: "disabled",
+    ..READ_ONLY_POLICY
+};
+
 /// Pre-action approval request categories understood by Agentty.
 enum PreActionApprovalKind {
     /// Modern Codex command-execution approval request.
@@ -135,8 +144,8 @@ pub(super) fn turn_sandbox_policy(permission_mode: PermissionMode) -> Value {
 
 /// Returns per-thread config overrides for one permission mode.
 ///
-/// This keeps overrides minimal while enabling live `web_search` and applying
-/// the selected Codex reasoning effort.
+/// This keeps overrides minimal while setting the mode's `web_search` and
+/// applying the selected Codex reasoning effort.
 pub(super) fn thread_config(
     permission_mode: PermissionMode,
     reasoning_level: ReasoningLevel,
@@ -333,5 +342,6 @@ fn permission_mode_policy(permission_mode: PermissionMode) -> &'static Permissio
     match permission_mode {
         PermissionMode::AutoEdit => &AUTO_EDIT_POLICY,
         PermissionMode::ReadOnly => &READ_ONLY_POLICY,
+        PermissionMode::ReadOnlyOffline => &READ_ONLY_OFFLINE_POLICY,
     }
 }

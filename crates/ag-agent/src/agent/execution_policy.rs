@@ -28,22 +28,29 @@ pub(crate) fn validate(kind: AgentKind, policy: &ExecutionPolicy) -> Result<(), 
     Ok(())
 }
 
-/// Translates Claude tool controls without weakening research permissions.
+/// Translates Claude tool controls without weakening research permissions;
+/// an offline turn gets no web tool.
 pub(super) fn apply_claude_tools(
     command: &mut std::process::Command,
     policy: &ToolPolicy,
     permission_mode: PermissionMode,
 ) {
     const READ_ONLY: &[&str] = &["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
+    const OFFLINE: &[&str] = &["Read", "Glob", "Grep"];
     if permission_mode.is_read_only() {
+        let allowed = if permission_mode.is_offline() {
+            OFFLINE
+        } else {
+            READ_ONLY
+        };
         let tools = match policy {
             ToolPolicy::AllowOnly(tools) => tools
                 .iter()
-                .filter(|tool| READ_ONLY.contains(&tool.as_str()))
+                .filter(|tool| allowed.contains(&tool.as_str()))
                 .cloned()
                 .collect::<Vec<_>>()
                 .join(","),
-            ToolPolicy::AutoApprove(_) | ToolPolicy::Inherit => READ_ONLY.join(","),
+            ToolPolicy::AutoApprove(_) | ToolPolicy::Inherit => allowed.join(","),
         };
         command
             .arg("--tools")

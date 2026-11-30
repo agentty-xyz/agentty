@@ -142,59 +142,78 @@ fn test_antigravity_build_command_uses_stream_input_mode_with_sandbox() {
 
 #[test]
 /// Verifies Antigravity read-only turns deny commands and file writes through
-/// explicit rules instead of provider plan mode or bypassed permissions.
+/// explicit rules instead of provider plan mode or bypassed permissions, and
+/// offline turns also the web and MCP tools.
 fn test_antigravity_read_only_mode_denies_commands_and_writes() {
-    // Arrange
-    let temp_directory = visible_tempdir();
-    let backend = supported_backend();
+    for (permission_mode, deny) in [
+        (
+            ag_contracts::PermissionMode::ReadOnly,
+            serde_json::json!(["command(*)", "write_file(*)"]),
+        ),
+        (
+            ag_contracts::PermissionMode::ReadOnlyOffline,
+            serde_json::json!([
+                "command(*)",
+                "write_file(*)",
+                "read_url(*)",
+                "execute_url(*)",
+                "download_url(*)",
+                "mcp(*)"
+            ]),
+        ),
+    ] {
+        // Arrange
+        let temp_directory = visible_tempdir();
+        let backend = supported_backend();
 
-    // Act
-    let command = AgentBackend::build_command(
-        &backend,
-        BuildCommandRequest {
-            execution_policy: &ag_contracts::ExecutionPolicy::default(),
-            attachments: &[],
-            folder: temp_directory.path(),
-            main_checkout_root: None,
-            replay_transcript: None,
-            model: AgentModel::Gemini4Argon.provider_model_str(),
-            permission_mode: ag_contracts::PermissionMode::ReadOnly,
-            agent_profile_prompt: None,
-            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
-            prompt: "Inspect the architecture",
-            reasoning_level: ReasoningLevel::default(),
-            request_kind: &session_start_request_kind(),
-            speed_mode: ag_contracts::SpeedMode::default(),
-            tool_environment: &ag_contracts::ToolEnvironment::default(),
-        },
-    )
-    .expect("command should build");
-    let args = command
-        .get_args()
-        .map(|argument| argument.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
+        // Act
+        let command = AgentBackend::build_command(
+            &backend,
+            BuildCommandRequest {
+                execution_policy: &ag_contracts::ExecutionPolicy::default(),
+                attachments: &[],
+                folder: temp_directory.path(),
+                main_checkout_root: None,
+                replay_transcript: None,
+                model: AgentModel::Gemini4Argon.provider_model_str(),
+                permission_mode,
+                agent_profile_prompt: None,
+                agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+                prompt: "Inspect the architecture",
+                reasoning_level: ReasoningLevel::default(),
+                request_kind: &session_start_request_kind(),
+                speed_mode: ag_contracts::SpeedMode::default(),
+                tool_environment: &ag_contracts::ToolEnvironment::default(),
+            },
+        )
+        .expect("command should build");
+        let args = command
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
 
-    let settings_index = args
-        .iter()
-        .position(|argument| argument == "--settings")
-        .expect("read-only command should pass session settings");
-    let settings =
-        serde_json::from_str::<Value>(&args[settings_index + 1]).expect("settings should be JSON");
-
-    // Assert
-    assert!(args.iter().any(|argument| argument == "--sandbox"));
-    assert_eq!(
-        settings,
-        serde_json::json!({
-            "permissions": {"deny": ["command(*)", "write_file(*)"]},
-        })
-    );
-    assert!(!args.iter().any(|argument| argument == "--mode"));
-    assert!(
-        !args
+        let settings_index = args
             .iter()
-            .any(|argument| argument == "--dangerously-skip-permissions")
-    );
+            .position(|argument| argument == "--settings")
+            .expect("read-only command should pass session settings");
+        let settings = serde_json::from_str::<Value>(&args[settings_index + 1])
+            .expect("settings should be JSON");
+
+        // Assert
+        assert!(args.iter().any(|argument| argument == "--sandbox"));
+        assert_eq!(
+            settings,
+            serde_json::json!({
+                "permissions": {"deny": deny},
+            })
+        );
+        assert!(!args.iter().any(|argument| argument == "--mode"));
+        assert!(
+            !args
+                .iter()
+                .any(|argument| argument == "--dangerously-skip-permissions")
+        );
+    }
 }
 
 #[test]

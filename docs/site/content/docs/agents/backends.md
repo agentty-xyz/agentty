@@ -45,6 +45,12 @@ account, plan, and usage pattern.
   allows shell network requests. Claude runs without a shell, using `Read`, `Glob`,
   `Grep`, `WebSearch`, and `WebFetch`. Antigravity denies shell commands and file
   writes.
+- **Automatic orchestrator turns**: a turn Agentty starts on graph events, without the
+  user, also stays off the web and the network. Codex runs it with web search disabled
+  and without shell network access; Claude without `WebSearch`, `WebFetch`, or MCP
+  servers; Antigravity with URL reads, page visits, downloads, and MCP tools denied. The
+  in-process harness gives every read-only turn only its `read` tool. Codex still loads
+  its configured MCP servers.
 - Claude turns can always use `WebSearch` and `WebFetch` without a permission prompt,
   and Claude's file-edit tool cannot edit the main checkout. Treat fetched web content
   as untrusted, keep web-backed prompts specific, and review the diff before merging.

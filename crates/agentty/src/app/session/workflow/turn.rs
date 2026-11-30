@@ -270,7 +270,7 @@ pub(super) async fn run_channel_turn(
     )
     .await;
 
-    let edits = prepared.request.permission_mode != PermissionMode::ReadOnly;
+    let edits = !prepared.request.permission_mode.is_read_only();
     let (turn_result, _) = tokio::join!(
         run_turn_with_cancellation(context, turn_cancel_token, prepared.request, event_tx),
         relay_turn_events(context, edits, relayed_rx, relay_tx),
@@ -684,11 +684,11 @@ pub(super) fn branch_effects_of(
 }
 
 /// Makes `request` an automatic turn's: it may read the workspace but never
-/// edit it, and it makes at most three provider attempts, the calls it
-/// allotted from the pool, so a turn nobody asked for can only direct
-/// graphs.
+/// edit it or reach the web or the network, and it makes at most three
+/// provider attempts, the calls it allotted from the pool, so a turn nobody
+/// asked for can only direct graphs.
 pub(super) fn restrict_automatic_turn(request: &mut TurnRequest) {
-    request.permission_mode = PermissionMode::ReadOnly;
+    request.permission_mode = PermissionMode::ReadOnlyOffline;
     request.provider_call_budget = Some(ag_contracts::ProviderCallBudget::new(
         usize::try_from(SessionOrchestration::AUTOMATIC_TURN_CALLS).unwrap_or(usize::MAX),
     ));

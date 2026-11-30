@@ -81,7 +81,7 @@ impl AgentBackend for AntigravityBackend {
         if permission_mode.is_read_only() {
             command
                 .arg("--settings")
-                .arg(read_only_settings().to_string());
+                .arg(read_only_settings(permission_mode.is_offline()).to_string());
         } else {
             command.arg("--dangerously-skip-permissions");
         }
@@ -120,11 +120,17 @@ impl AgentBackend for AntigravityBackend {
 /// Explicit deny rules return a tool error the model can recover from. The
 /// headless fallback for unapproved tools instead ends the turn without a
 /// response, and provider plan mode answers with an implementation plan
-/// instead of the requested result.
-fn read_only_settings() -> serde_json::Value {
+/// instead of the requested result. An offline turn is also denied URL
+/// reads, page visits, downloads, and MCP tools.
+fn read_only_settings(is_offline: bool) -> serde_json::Value {
+    let mut deny = vec!["command(*)", "write_file(*)"];
+    if is_offline {
+        deny.extend(["read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"]);
+    }
+
     serde_json::json!({
         "permissions": {
-            "deny": ["command(*)", "write_file(*)"],
+            "deny": deny,
         },
     })
 }

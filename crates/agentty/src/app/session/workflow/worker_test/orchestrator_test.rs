@@ -697,14 +697,14 @@ async fn an_automatic_turn_runs_read_only_on_its_own_brief_and_records_under_its
     let run = Box::pin(run_automatic_turn(case, Arc::new(OneGraph))).await;
 
     // Assert
-    // It never edits, makes at most three provider attempts, and its brief
-    // is the automatic one.
+    // It never edits or goes online, makes at most three provider attempts,
+    // and its brief is the automatic one.
     assert_eq!(
         run.request,
         ObservedRequest {
             calls: Some(3),
             omitted_graphs: Some(7),
-            permission_mode: Some(ag_contracts::PermissionMode::ReadOnly),
+            permission_mode: Some(ag_contracts::PermissionMode::ReadOnlyOffline),
             review_continuation: false,
         }
     );
