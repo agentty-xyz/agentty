@@ -63,6 +63,14 @@ Startup uses the launch repository and loads saved projects without validating t
 checkouts. Project discovery runs only after the user accepts the suggestion, and saved
 checkouts are validated when opened.
 
+<a id="architecture-runtime-flow-headless"></a> A
+[headless run](@/docs/usage/headless-runs.md) starts in its `--project` instead and
+replaces the terminal loop with its own foreground consumer. It reduces app events and
+session commands and refreshes sessions on a tick as the terminal loop does, and drives
+its session through the session API. It treats a message as settled only when the stored
+status is Review or Question, no progress line or queued work remains, and no focused
+review is preparing or running.
+
 ## Data Channels
 
 <a id="architecture-runtime-flow-channels"></a>

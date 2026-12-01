@@ -197,6 +197,9 @@ agentty --version    # Show the installed Agentty version
   mode runs shell commands in the operating system's sandbox where available (Seatbelt
   on macOS, Bubblewrap on Linux), and warns when they run without it. See
   [Harness agent](https://agentty.xyz/docs/agents/backends/#backends-harness).
+- **Headless runs**: `agentty run --project <path> --model <id> --prompt <text>` runs
+  one harness session without the terminal UI and exits with a code for its outcome. See
+  [Headless Runs](https://agentty.xyz/docs/usage/headless-runs/).
 - **Tracing**: disabled unless `--otlp-endpoint` supplies a complete OTLP HTTP/protobuf
   traces URL. A URL ending in `/v1/traces` also sends usage events as OTLP log records
   to the sibling `/v1/logs` URL, even when telemetry is disabled. See

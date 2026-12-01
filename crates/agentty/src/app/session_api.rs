@@ -466,14 +466,7 @@ impl App {
                         self.next_runtime_event().await
                     }
                 } => {
-                    match event {
-                        crate::app::AppRuntimeEvent::App(event) => {
-                            Box::pin(self.apply_app_events(*event)).await;
-                        }
-                        crate::app::AppRuntimeEvent::Session(command) => {
-                            self.apply_session_runtime_command(*command).await;
-                        }
-                    }
+                    Box::pin(self.apply_runtime_event(event)).await;
                     // This loop stands in for the foreground cycle until the
                     // request finishes.
                     self.publish_reported_state_changes();

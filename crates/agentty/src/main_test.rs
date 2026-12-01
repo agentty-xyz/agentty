@@ -8,10 +8,12 @@ use std::path::Path;
 use std::time::Duration;
 use std::{env, fs};
 
+use ag_contracts::ReasoningLevel;
 use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, Tab};
 use agentty::infra::db::{DB_DIR, DB_FILE, acquire_instance_lock};
 use agentty::infra::platform::DEFAULT_PLATFORM_URL;
+use agentty::runtime::headless::QuestionPolicy;
 use clap::Parser;
 use clap::error::ErrorKind;
 use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
@@ -21,7 +23,7 @@ use prost::Message as _;
 use uuid::Uuid;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use super::{Cli, host_name, run, run_with_analytics};
+use super::{Cli, Command, host_name, run, run_with_analytics};
 
 const LOCK_FAILURE_CHILD_ENV: &str = "AGENTTY_LOCK_FAILURE_CHILD";
 const TRACED_STARTUP_CHILD_ENV: &str = "AGENTTY_TRACED_STARTUP_CHILD";
@@ -127,6 +129,63 @@ fn cli_rejects_the_standalone_remote_control_flags() {
 }
 
 #[test]
+fn cli_parses_a_headless_run_with_the_trace_flags_after_it() {
+    // Arrange
+    let run = [
+        "agentty",
+        "run",
+        "--project",
+        "/tmp/project",
+        "--model",
+        "muse-spark-1.3",
+        "--prompt",
+        "Hello",
+    ];
+
+    // Act
+    let cli = Cli::try_parse_from(run.into_iter().chain([
+        "--effort",
+        "low",
+        "--follow-up",
+        "Next",
+        "--follow-up",
+        "Last",
+        "--otlp-endpoint",
+        "http://127.0.0.1:4318/v1/traces",
+        "--otlp-capture-content",
+    ]))
+    .expect("a headless run should parse");
+    let both_prompts = Cli::try_parse_from(run.into_iter().chain(["--prompt-file", "prompt.md"]))
+        .expect_err("one prompt source only");
+    let no_prompt = Cli::try_parse_from(&run[..6]).expect_err("a prompt is required");
+    let bad_effort = Cli::try_parse_from(run.into_iter().chain(["--effort", "extreme"]))
+        .expect_err("unknown effort");
+
+    // Assert
+    assert_eq!(cli.headless_project(), Some(Path::new("/tmp/project")));
+    assert!(cli.otlp_capture_content);
+    let request = cli
+        .command
+        .as_ref()
+        .map(|Command::Run(args)| args.request())
+        .expect("a run command")
+        .expect("request");
+    assert_eq!(request.prompt, "Hello");
+    assert_eq!(request.follow_ups, ["Next", "Last"]);
+    assert_eq!(request.effort, Some(ReasoningLevel::Low));
+    assert_eq!(request.answer_questions, QuestionPolicy::Fail);
+    assert_eq!(both_prompts.kind(), ErrorKind::ArgumentConflict);
+    assert_eq!(no_prompt.kind(), ErrorKind::MissingRequiredArgument);
+    assert_eq!(bad_effort.kind(), ErrorKind::ValueValidation);
+    assert_eq!(
+        Cli::try_parse_from(["agentty"])
+            .expect("TUI")
+            .headless_project(),
+        None
+    );
+}
+
+#[test]
 fn cli_parses_no_update_flag() {
     // Arrange / Act
     let cli = Cli::try_parse_from(["agentty", "--no-update"]).expect("--no-update should parse");
@@ -225,7 +284,7 @@ async fn telemetry_wrapper_preserves_application_results() {
     let success = run_with_analytics(async { Ok(()) }, Some(&analytics)).await;
     let disabled = run_with_analytics(async { Ok(()) }, None).await;
     let failure = run_with_analytics(
-        async { Err(AppError::Workflow("private error".to_string())) },
+        async { Err::<(), _>(AppError::Workflow("private error".to_string())) },
         Some(&analytics),
     )
     .await;
@@ -250,7 +309,7 @@ async fn startup_failure_does_not_wait_for_unresponsive_telemetry_host() {
     let outcome = tokio::time::timeout(
         Duration::from_secs(1),
         run_with_analytics(
-            async { Err(AppError::Workflow("startup failure".to_string())) },
+            async { Err::<(), _>(AppError::Workflow("startup failure".to_string())) },
             Some(&analytics),
         ),
     )
@@ -265,6 +324,7 @@ async fn run_reports_instance_lock_parent_creation_failure() {
     if env::var_os(LOCK_FAILURE_CHILD_ENV).is_some() {
         // Arrange
         let cli = Cli {
+            command: None,
             disable_telemetry: false,
             no_update: false,
             otlp_capture_content: false,
@@ -314,6 +374,7 @@ async fn run_reports_instance_lock_parent_creation_failure() {
 async fn run_rejects_an_incomplete_otlp_endpoint_before_startup() {
     // Arrange
     let cli = Cli {
+        command: None,
         disable_telemetry: false,
         no_update: false,
         otlp_capture_content: false,
@@ -336,6 +397,7 @@ async fn run_exports_nothing_when_startup_fails_before_the_database_opens() {
     if env::var_os(TRACED_STARTUP_CHILD_ENV).is_some() {
         // Arrange
         let cli = Cli {
+            command: None,
             disable_telemetry: false,
             no_update: false,
             otlp_capture_content: false,
@@ -398,6 +460,7 @@ async fn run_rejects_an_owned_root_before_opening_the_database() {
         // Arrange / Act
         let error = run(
             Cli {
+                command: None,
                 disable_telemetry: false,
                 no_update: true,
                 otlp_capture_content: false,
@@ -451,6 +514,7 @@ async fn run_releases_instance_lock_after_database_open_failure() {
         // Arrange / Act
         let error = run(
             Cli {
+                command: None,
                 disable_telemetry: false,
                 no_update: true,
                 otlp_capture_content: false,
@@ -503,6 +567,7 @@ async fn startup_from_a_deleted_directory_falls_back_to_the_filesystem_root() {
         // Act
         let result = run(
             Cli {
+                command: None,
                 disable_telemetry: false,
                 no_update: true,
                 otlp_capture_content: false,
@@ -555,6 +620,7 @@ async fn startup_from_a_deleted_directory_falls_back_to_the_filesystem_root() {
 /// platform without a saved sign-in.
 fn telemetry_child_cli() -> Cli {
     Cli {
+        command: None,
         disable_telemetry: true,
         no_update: true,
         otlp_capture_content: env::var_os("AGENTTY_TEST_CAPTURE_CONTENT").is_some(),

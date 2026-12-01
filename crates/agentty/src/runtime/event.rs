@@ -286,14 +286,7 @@ where
     let mut reload_elapsed = Duration::ZERO;
     let maybe_event = match signal {
         LoopSignal::Runtime(runtime_event) => {
-            match runtime_event {
-                AppRuntimeEvent::App(event) => {
-                    app.apply_app_events(*event).await;
-                }
-                AppRuntimeEvent::Session(command) => {
-                    app.apply_session_runtime_command(*command).await;
-                }
-            }
+            app.apply_runtime_event(runtime_event).await;
 
             None
         }

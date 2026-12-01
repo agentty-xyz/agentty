@@ -5,6 +5,7 @@
 
 mod core;
 mod event;
+pub mod headless;
 mod key_handler;
 mod latency;
 pub mod mode;

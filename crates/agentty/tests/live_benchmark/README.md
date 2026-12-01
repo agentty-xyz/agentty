@@ -1,0 +1,80 @@
+# Live benchmark
+
+This manual benchmark runs real sessions through
+[`agentty run`](../../../../docs/site/content/docs/usage/headless-runs.md) on every
+configured harness provider, so it exercises the prompts, answer schema, tools,
+worktree, commit, and focused review that interactive sessions use. It makes live model
+calls and never runs in CI: the `live_benchmark` target is left out of `--tests`, and
+Clippy only compiles it.
+
+## Cases
+
+Each case runs in a scratch, single-commit clone of this repository at the selected
+revision, with its own Agentty root. The project's fast, review, and smart agents are
+set to the model under test, so every model call of a run goes to one provider.
+
+| Case              | Task                                                                      | Passes when                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `code_search`     | Find where a finished Harness turn fails because the base branch moved.   | Exit 0, no changed files, and the answer names `base_branch.rs` and `verify`.                                           |
+| `design_question` | Propose ways to cap a session's model spending, then ask which to pursue. | Exit 5 with `--answer-questions fail`, no changed files, and a question with two or more options.                       |
+| `edit_and_test`   | Add `ReasoningLevel::is_at_least` to `ag-contracts` with a unit test.     | Exit 0, both files contain the method, and `cargo test -p ag-contracts --lib reasoning` passes in the session worktree. |
+
+The `code_search` check names the current location of that failure; update it when the
+code moves.
+
+## Providers
+
+A provider runs only when its credentials are set; others print `SKIP` with the reason.
+
+| Provider            | Requires                                                   | Default model                      |
+| ------------------- | ---------------------------------------------------------- | ---------------------------------- |
+| `anthropic`         | `ANTHROPIC_API_KEY`                                        | `claude-sonnet-5-5`                |
+| `openai`            | `OPENAI_API_KEY`                                           | `gpt-6.1-sol`                      |
+| `chatgpt`           | `CHATGPT_AUTH_FILE`, or `ag-harness login chatgpt` sign-in | `chatgpt/gpt-6.1-sol`              |
+| `muse`              | `MODEL_API_KEY`                                            | `muse-spark-1.3`                   |
+| `kimi`              | `KIMI_API_KEY`                                             | `kimi-k3`                          |
+| `qwen`              | `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`               | `qwen-plus`                        |
+| `openai-compatible` | `OPENAI_COMPATIBLE_BASE_URL` and `OPENAI_COMPATIBLE_MODEL` | `openai-compatible/<served model>` |
+
+For OpenRouter, set `OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1`,
+`OPENAI_COMPATIBLE_API_KEY`, and `OPENAI_COMPATIBLE_MODEL` to a model id such as
+`qwen/qwen3-coder`. For a local Ollama server, set
+`OPENAI_COMPATIBLE_BASE_URL=http://127.0.0.1:11434/v1` and `OPENAI_COMPATIBLE_MODEL` to
+a pulled model such as `qwen3:latest`. Other provider variables, such as
+`KIMI_BASE_URL`, are passed through unchanged. Kimi's three-request-per-minute
+organization limit is too low for a session; use a higher quota.
+
+## Run
+
+Run one provider and one case:
+
+```sh
+AGENTTY_BENCHMARK_PROVIDER=muse \
+AGENTTY_BENCHMARK_CASE=code_search \
+  cargo test --locked -p agentty --test live_benchmark
+```
+
+Leave both unset to run every case on every configured provider. Other settings:
+
+- `AGENTTY_BENCHMARK_MODEL` replaces the selected provider's default model; it requires
+  `AGENTTY_BENCHMARK_PROVIDER`, because one model id belongs to one provider.
+- `AGENTTY_BENCHMARK_REPETITIONS` (default `1`) repeats the whole selection.
+- `AGENTTY_BENCHMARK_REVISION` (default `HEAD`) selects the commit the clones check out.
+- `AGENTTY_BENCHMARK_OTLP_ENDPOINT` exports each run's traces through `--otlp-endpoint`.
+- `AGENTTY_BENCHMARK_KEEP=1` keeps each scratch directory and records it as `scratch`;
+  open a kept session with `AGENTTY_ROOT=<scratch>/root agentty`.
+- `AGENTTY_BENCHMARK_RESULTS` (default `target/agentty-live-benchmark/results.jsonl`)
+  names the results file.
+
+## Results
+
+Each run prints `RESULT` with one JSON object and appends it to the results file. The
+object holds `provider`, `model`, `case`, `repetition`, `revision`, `passed`, the failed
+check as `detail`, `exit_code`, and the path of the run's `log`, which holds its
+streamed output. It also holds every field of the run's
+[JSON summary](../../../../docs/site/content/docs/usage/headless-runs.md#json-summary),
+such as `outcome`, `answer`, `questions`, `failure`, `requests` with their
+`finish_reason`, `rejected_tool_calls`, `tokens`, `cost`, `wall_ms`, and `diff`. A run
+that wrote no summary, such as one whose model is unavailable, records only the
+selection and fails. The process prints `SUMMARY` and exits with an error when any run
+failed.

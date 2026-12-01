@@ -131,6 +131,17 @@ impl SessionDiffPurpose {
 }
 
 impl App {
+    /// Returns whether focused-review work for `session_id` is still
+    /// preparing or running: a diff load for a review or for applying its
+    /// suggestions, or a review generation. The session reads as `Review`
+    /// while the diff loads, before the review marks it `AgentReview`.
+    pub(crate) fn has_pending_review_work(&self, session_id: &SessionId) -> bool {
+        self.pending_session_diff_requests
+            .values()
+            .any(|request| request.session_id == *session_id)
+            || self.review_is_loading(session_id)
+    }
+
     /// Starts loading a full diff and immediately switches to a cancelable
     /// loading page, preserving any composer or question restore state.
     pub(crate) fn start_diff_view_load(

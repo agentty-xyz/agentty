@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT report\nFROM harness_turn_report\nWHERE session_id = ?\nORDER BY id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "report",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "harness_turn_report",
+            "name": "report"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "246661bf318b6cf63c4a8d127a915a71fb7fe9e96015634c3ddd18943d3dee67"
+}

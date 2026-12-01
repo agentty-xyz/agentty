@@ -14,7 +14,7 @@ pub(crate) const PACKAGES_ENV: &str = "AGENTTY_CLIPPY_PACKAGES";
 /// Arguments for affected-package Clippy and compile checks.
 #[derive(Args)]
 pub(crate) struct Options {
-    /// Lint Agentty's explicit PTY targets only when Agentty is affected.
+    /// Lint Agentty's explicit test targets only when Agentty is affected.
     #[arg(long)]
     agentty_e2e: bool,
     /// Run `cargo check` instead of Clippy to report compile errors quickly.
@@ -25,7 +25,7 @@ pub(crate) struct Options {
 }
 
 /// Lints, or with `--check` compile-checks, affected packages and, when
-/// Agentty is affected, its explicit PTY targets. Shared files select the
+/// Agentty is affected, its explicit test targets. Shared files select the
 /// workspace. Coordinated validation supplies an authoritative package
 /// selection through [`PACKAGES_ENV`].
 pub(crate) fn run(options: &Options) -> Result<(), String> {
@@ -78,7 +78,7 @@ pub(crate) fn run(options: &Options) -> Result<(), String> {
 
 /// Builds strict Clippy arguments, or compile-check arguments when `check` is
 /// set, retaining workspace-wide fallback when no package is selected.
-/// Returns `None` for unaffected explicit PTY targets.
+/// Returns `None` for unaffected explicit test targets.
 fn cargo_arguments(
     packages: Option<&[String]>,
     agentty_e2e: bool,
@@ -102,6 +102,8 @@ fn cargo_arguments(
                 "protocol_compliance_e2e",
                 "--test",
                 "showcase",
+                "--test",
+                "live_benchmark",
             ]
             .map(String::from),
         );

@@ -494,6 +494,16 @@ async fn test_persist_session_turn_metadata_keeps_harness_turn_report_after_sess
         .await
         .expect("failed to persist turn metadata");
     let stored = load_harness_turn_reports(&database).await;
+    let session_reports = database
+        .usage()
+        .load_harness_turn_reports("session-a")
+        .await
+        .expect("failed to load session reports");
+    let other_reports = database
+        .usage()
+        .load_harness_turn_reports("session-b")
+        .await
+        .expect("failed to load other session reports");
     database
         .sessions()
         .delete_session("session-a")
@@ -510,6 +520,8 @@ async fn test_persist_session_turn_metadata_keeps_harness_turn_report_after_sess
             report.to_string()
         )]
     );
+    assert_eq!(session_reports, [report.to_string()]);
+    assert_eq!(other_reports, Vec::<String>::new());
     assert_eq!(
         retained,
         [(None, "muse-spark-1.3".to_string(), report.to_string())]

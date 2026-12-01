@@ -129,12 +129,12 @@ fn package_changes_lint_owners_and_dependents_and_root_files_lint_the_workspace(
         [
             format!("clippy {flags} -p agentty -p core -- -D warnings"),
             "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase -- -D warnings"
+             showcase --test live_benchmark -- -D warnings"
                 .to_string(),
             format!("clippy {flags} -p other -- -D warnings"),
             format!("clippy {flags} --workspace -- -D warnings"),
             "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase -- -D warnings"
+             showcase --test live_benchmark -- -D warnings"
                 .to_string(),
         ]
     );
@@ -174,7 +174,7 @@ fn coordinated_packages_override_catalog_filenames_and_reject_invalid_selections
         [
             "clippy -q --locked --all-targets --all-features -p agentty -p core -- -D warnings",
             "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase -- -D warnings"
+             showcase --test live_benchmark -- -D warnings"
         ]
     );
 
@@ -241,7 +241,7 @@ fi
         [
             "clippy -q --locked --all-targets --all-features -p agentty -p core -- -D warnings",
             "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase -- -D warnings"
+             showcase --test live_benchmark -- -D warnings"
         ]
     );
 
@@ -286,7 +286,7 @@ fn pty_lint_includes_development_dependencies_and_shared_files() -> Result<(), B
         fixture.calls()?,
         vec![
             "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase -- -D warnings";
+             showcase --test live_benchmark -- -D warnings";
             4
         ]
     );
@@ -369,8 +369,8 @@ fn cataloged_compile_check_keeps_the_lint_selection_and_propagates_failures()
     // Assert
     assert!(package_change.status.success(), "{package_change:?}");
     assert!(lockfile_change.status.success(), "{lockfile_change:?}");
-    let pty =
-        "check -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test showcase";
+    let pty = "check -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
+               showcase --test live_benchmark";
     assert_eq!(
         fixture.calls()?,
         [
