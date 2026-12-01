@@ -147,9 +147,9 @@ fn focused_review_json_schema() -> Value {
 
 /// Returns the self-descriptive JSON Schema for the response payload.
 ///
-/// This preserves the raw `schemars` output, including metadata such as
-/// `title` and `description`, so prompt templates can show models the richest
-/// possible schema contract.
+/// This keeps the `schemars` output, whose field descriptions are the
+/// model's instructions for filling each field. Every request carries them,
+/// so each is one sentence, and the types say which descriptions they drop.
 fn agent_response_json_schema() -> Value {
     let schema = schemars::schema_for!(AgentResponse);
     let mut schema_value = serde_json::to_value(schema).unwrap_or(Value::Null);
@@ -393,6 +393,14 @@ pub(crate) fn without_descriptions(schema: &mut schemars::Schema) {
             strip(variant);
         }
     }
+}
+
+/// Removes the title and description that doc comments give `schema`
+/// itself, keeping those of its properties, so a type that the field
+/// holding it introduces costs no second introduction.
+pub(crate) fn without_own_description(schema: &mut schemars::Schema) {
+    schema.remove("description");
+    schema.remove("title");
 }
 
 /// Pretty-prints one schema document for prompt or transport wiring.

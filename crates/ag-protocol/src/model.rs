@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::orchestrator::{GraphDirective, GraphDirectiveItem, deserialize_graph_directives};
 use super::question::QuestionItem;
+use super::schema::{without_descriptions, without_own_description};
 
 /// Protocol-owned request family preserved across prompt submission and repair
 /// retries.
@@ -50,12 +51,12 @@ pub struct ReviewMetadata {
 }
 
 /// Agent-reported disposition for one forge review thread.
+///
+/// The schema carries no descriptions, so turns without thread IDs pay only
+/// for its shape; the prompt that supplies the IDs explains each value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-#[schemars(
-    title = "ReviewCommentResolution",
-    description = "Disposition reported for one targeted forge review thread."
-)]
+#[schemars(transform = without_descriptions)]
 pub enum ReviewCommentResolution {
     /// The agent completed the requested action and the thread can be
     /// resolved after its reply is posted.
@@ -66,30 +67,17 @@ pub enum ReviewCommentResolution {
 }
 
 /// Structured outcome for one forge review thread targeted by the turn.
+///
+/// The schema carries no field descriptions, so turns without thread IDs pay
+/// only for its shape; the prompt that supplies the IDs explains each field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[schemars(
-    title = "ReviewCommentOutcome",
-    description = "Structured outcome for one forge review thread explicitly included in the turn \
-                   prompt."
-)]
+#[schemars(transform = without_descriptions)]
 pub struct ReviewCommentOutcome {
     /// Concise forge reply explaining what changed or why no change was needed.
-    #[schemars(
-        title = "reply",
-        description = "Concise reply suitable for posting to the forge review thread."
-    )]
     pub reply: String,
     /// Whether the thread was fixed or did not require a change.
-    #[schemars(
-        title = "resolution",
-        description = "Whether the targeted thread was fixed or required no change."
-    )]
     pub resolution: ReviewCommentResolution,
     /// Opaque forge thread identifier copied exactly from the turn prompt.
-    #[schemars(
-        title = "thread_id",
-        description = "Opaque forge thread identifier copied exactly from the turn prompt."
-    )]
     pub thread_id: String,
 }
 
@@ -97,22 +85,18 @@ pub struct ReviewCommentOutcome {
 ///
 /// Providers that support output schemas (for example, Codex app-server) are
 /// asked to emit this object as the entire assistant response payload.
+///
+/// The schema describes each field in one sentence and the object itself
+/// not at all: every transport already tells the model to answer with this
+/// object alone, and every request carries the schema.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[schemars(
-    title = "AgentResponse",
-    description = "Wire-format protocol payload used for schema-driven provider output. Return \
-                   this object as the entire assistant response payload. Providers that support \
-                   output schemas (for example, Codex app-server) are asked to emit this object \
-                   directly."
-)]
+#[schemars(transform = without_own_description)]
 pub struct AgentResponse {
     /// Markdown answer text emitted for this turn.
     #[serde(default)]
     #[schemars(
-        title = "answer",
-        description = "Markdown answer text for delivered work, status updates, or concise \
-                       completion notes. Keep clarification requests out of this field and emit \
-                       them through `questions` instead."
+        description = "Markdown reply for the user: delivered work or its status. Put requests \
+                       for input in `questions` instead."
     )]
     pub answer: String,
     /// Actions an orchestrator turn asks the host to take on its session's
@@ -136,9 +120,8 @@ pub struct AgentResponse {
         skip_serializing_if = "Vec::is_empty"
     )]
     #[schemars(
-        title = "graph_directives",
-        description = "Up to 8 actions on the session's execution graphs; emit an empty array \
-                       unless the prompt holds an `orchestrator-status` block.",
+        description = "Up to 8 graph actions; empty unless the prompt holds an \
+                       `orchestrator-status` block.",
         with = "Vec<GraphDirective>"
     )]
     pub graph_directives: Vec<GraphDirectiveItem>,
@@ -150,21 +133,17 @@ pub struct AgentResponse {
     /// notes keep their stored shape.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(
-        title = "notes",
-        description = "Short notes for the session's shared document: findings, decisions, or \
-                       hand-offs that other agents of this session need. Emit an empty array \
-                       unless the prompt explicitly invites session notes."
+        description = "Short notes for the session's shared document; empty unless the prompt \
+                       invites them."
     )]
     pub notes: Vec<String>,
     /// Ordered clarification questions emitted for this turn.
     ///
     /// The canonical JSON Schema description for this field is produced by
     /// [`questions_field_description`] and injected at schema generation time
-    /// by `inject_dynamic_schema_guidance`. The static `schemars` metadata
-    /// here only sets the field title; the description is intentionally
-    /// omitted so the helper is the single source of truth.
+    /// by `inject_dynamic_schema_guidance`, so the helper is the single
+    /// source of truth.
     #[serde(default)]
-    #[schemars(title = "questions")]
     pub questions: Vec<QuestionItem>,
     /// Per-thread outcomes for an agent-driven forge comment-resolution turn.
     ///
@@ -173,10 +152,8 @@ pub struct AgentResponse {
     /// prompt before applying any forge-side effect.
     #[serde(default)]
     #[schemars(
-        title = "review_comment_outcomes",
-        description = "Per-thread outcomes for an agent-driven forge comment-resolution turn. \
-                       Emit an empty array unless the prompt explicitly supplies forge thread \
-                       IDs. Copy each reported `thread_id` exactly from the prompt."
+        description = "One outcome per forge thread ID the prompt supplies; empty when it \
+                       supplies none."
     )]
     pub review_comment_outcomes: Vec<ReviewCommentOutcome>,
 }

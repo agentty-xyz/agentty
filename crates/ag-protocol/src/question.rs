@@ -3,31 +3,28 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::schema::without_own_description;
+
 /// One extracted question with predefined answer choices.
 ///
 /// The UI, persistence, and structured agent protocol all use this as the
 /// canonical clarification question representation.
+///
+/// The schema describes its two fields and not the object, which the
+/// field holding the questions already introduces.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[schemars(
-    title = "QuestionItem",
-    description = "One clarification question emitted by the assistant protocol payload. Keep \
-                   each item focused to one actionable decision."
-)]
+#[schemars(transform = without_own_description)]
 pub struct QuestionItem {
     /// Predefined answer choices the user can select from.
     #[serde(default)]
     #[schemars(
-        title = "options",
-        description = "Predefined answer choices the user can select from. Keep this list focused \
-                       to 1-3 likely answers, put the recommended choice first, and omit deferral \
-                       or non-answer choices. Defaults to an empty list when omitted."
+        description = "1-3 likely answers the user can pick, recommended first; no deferral or \
+                       non-answer choices."
     )]
     pub options: Vec<String>,
     /// The clarification question text.
     #[schemars(
-        title = "text",
-        description = "Human-readable markdown text for this question. Ask one specific \
-                       actionable question instead of bundling multiple decisions into one item."
+        description = "One specific, actionable question in Markdown, about a single decision."
     )]
     pub text: String,
 }

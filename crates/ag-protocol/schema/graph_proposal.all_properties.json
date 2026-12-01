@@ -48,13 +48,10 @@
       ]
     },
     "QuestionItem": {
-      "title": "QuestionItem",
-      "description": "One clarification question emitted by the assistant protocol payload. Keep each item focused to one actionable decision.",
       "type": "object",
       "properties": {
         "options": {
-          "title": "options",
-          "description": "Predefined answer choices the user can select from. Keep this list focused to 1-3 likely answers, put the recommended choice first, and omit deferral or non-answer choices. Defaults to an empty list when omitted.",
+          "description": "1-3 likely answers the user can pick, recommended first; no deferral or non-answer choices.",
           "type": "array",
           "items": {
             "type": "string"
@@ -62,8 +59,7 @@
           "default": []
         },
         "text": {
-          "title": "text",
-          "description": "Human-readable markdown text for this question. Ask one specific actionable question instead of bundling multiple decisions into one item.",
+          "description": "One specific, actionable question in Markdown, about a single decision.",
           "type": "string"
         }
       },

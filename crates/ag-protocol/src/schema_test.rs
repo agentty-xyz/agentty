@@ -463,138 +463,111 @@ fn focused_review_output_schema_is_transport_compatible() {
 }
 
 #[test]
-/// Keeps response schemas self-descriptive so inline schema docs include
-/// explicit top-level `schemars` metadata.
-fn test_agent_response_json_schema_preserves_explicit_payload_metadata() {
-    // Arrange / Act
+/// The session-turn schema says what goes in each field, and when to leave
+/// it empty, in one sentence, and describes nothing else: the object, whose
+/// name is its only title, the question object, and the review-thread
+/// outcome, which the prompt supplying thread IDs explains.
+fn session_turn_schema_describes_only_its_fields() {
+    // Arrange
+    let questions = questions_field_description();
+    let expected = [
+        (
+            "/properties/answer",
+            "Markdown reply for the user: delivered work or its status. Put requests for input in \
+             `questions` instead.",
+        ),
+        (
+            "/properties/graph_directives",
+            "Up to 8 graph actions; empty unless the prompt holds an `orchestrator-status` block.",
+        ),
+        (
+            "/properties/notes",
+            "Short notes for the session's shared document; empty unless the prompt invites them.",
+        ),
+        ("/properties/questions", questions.as_str()),
+        (
+            "/properties/review_comment_outcomes",
+            "One outcome per forge thread ID the prompt supplies; empty when it supplies none.",
+        ),
+        (
+            "/$defs/QuestionItem/properties/options",
+            "1-3 likely answers the user can pick, recommended first; no deferral or non-answer \
+             choices.",
+        ),
+        (
+            "/$defs/QuestionItem/properties/text",
+            "One specific, actionable question in Markdown, about a single decision.",
+        ),
+    ];
+
+    // Act
     let schema = agent_response_json_schema();
+    let mut described = Vec::new();
+    let mut titled = Vec::new();
+    collect_schemas_with(&schema, "description", "", &mut described);
+    collect_schemas_with(&schema, "title", "", &mut titled);
+    described.sort_unstable();
 
     // Assert
-    assert_eq!(
-        schema.get("title").and_then(Value::as_str),
-        Some("AgentResponse")
-    );
-    assert_eq!(
-        schema.get("description").and_then(Value::as_str),
-        Some(
-            "Wire-format protocol payload used for schema-driven provider output. Return this \
-             object as the entire assistant response payload. Providers that support output \
-             schemas (for example, Codex app-server) are asked to emit this object directly."
+    let mut expected_pointers = expected.map(|(pointer, _)| pointer.to_string());
+    expected_pointers.sort_unstable();
+    assert_eq!(described, expected_pointers);
+    for (pointer, description) in expected {
+        assert_eq!(
+            schema.pointer(pointer).expect("field")["description"],
+            description
+        );
+    }
+    assert_eq!(titled, [String::new()]);
+    assert_eq!(schema["title"], "AgentResponse");
+}
+
+#[test]
+/// The schema sent with every request of a turn stays within a byte budget
+/// on each profile, for the native harness, whose prompted providers read
+/// it as system-prompt text, and for the transports that list every key as
+/// required. A description that grows past its budget is a prompt change:
+/// shorten it, or raise the budget and evaluate it as
+/// `skills/evaluate-prompts/SKILL.md` describes.
+fn compact_schemas_stay_within_their_byte_budgets() {
+    // Arrange
+    let budgets = [
+        (ProtocolRequestProfile::SessionTurn, 3_100, 3_100),
+        (ProtocolRequestProfile::GraphProposal, 10_400, 10_400),
+        (ProtocolRequestProfile::FocusedReview, 4_300, 4_300),
+        (ProtocolRequestProfile::ReviewMetadata, 600, 600),
+        (ProtocolRequestProfile::UtilityPrompt, 300, 300),
+    ];
+
+    // Act
+    let sizes = budgets.map(|(profile, ..)| {
+        let native =
+            bounded_protocol_output_schema(profile, SchemaRequiredPolicy::MinimumProtocolKeys);
+        let all_properties = protocol_output_schema(profile, SchemaRequiredPolicy::AllProperties);
+
+        (native.to_string().len(), all_properties.to_string().len())
+    });
+
+    let over_budget: Vec<String> = budgets
+        .into_iter()
+        .zip(sizes)
+        .filter(
+            |((_, native_budget, all_properties_budget), (native, all_properties))| {
+                native > native_budget || all_properties > all_properties_budget
+            },
         )
-    );
-}
-
-#[test]
-/// Keeps nested response-schema models self-descriptive for inline docs.
-fn test_agent_response_json_schema_preserves_nested_metadata() {
-    // Arrange / Act
-    let schema = agent_response_json_schema();
-    let question_definition = schema
-        .get("$defs")
-        .and_then(|value| value.get("QuestionItem"))
-        .and_then(Value::as_object)
-        .expect("question definition should exist");
-    let review_comment_outcome_definition = schema
-        .get("$defs")
-        .and_then(|value| value.get("ReviewCommentOutcome"))
-        .and_then(Value::as_object)
-        .expect("review comment outcome definition should exist");
-    let review_comment_resolution_definition = schema
-        .get("$defs")
-        .and_then(|value| value.get("ReviewCommentResolution"))
-        .and_then(Value::as_object)
-        .expect("review comment resolution definition should exist");
+        .map(
+            |((profile, native_budget, all_properties_budget), (native, all_properties))| {
+                format!(
+                    "{profile:?}: the native schema is {native} of {native_budget} bytes and the \
+                     all-properties schema {all_properties} of {all_properties_budget}"
+                )
+            },
+        )
+        .collect();
 
     // Assert
-    assert_eq!(
-        question_definition.get("title").and_then(Value::as_str),
-        Some("QuestionItem")
-    );
-    assert_eq!(
-        review_comment_outcome_definition
-            .get("title")
-            .and_then(Value::as_str),
-        Some("ReviewCommentOutcome")
-    );
-    assert_eq!(
-        review_comment_resolution_definition
-            .get("title")
-            .and_then(Value::as_str),
-        Some("ReviewCommentResolution")
-    );
-}
-
-#[test]
-/// Keeps response-schema fields self-descriptive for inline schema docs.
-fn test_agent_response_json_schema_preserves_field_metadata() {
-    // Arrange / Act
-    let schema = agent_response_json_schema();
-    let response_properties = schema
-        .get("properties")
-        .and_then(Value::as_object)
-        .expect("response properties should exist");
-    let question_properties = schema_definition_properties(&schema, "QuestionItem");
-    let review_comment_outcome_properties =
-        schema_definition_properties(&schema, "ReviewCommentOutcome");
-    let expected_questions_description = questions_field_description();
-
-    // Assert
-    assert_schema_property_title_and_description(
-        response_properties,
-        "answer",
-        "answer",
-        "Markdown answer text for delivered work, status updates, or concise completion notes. \
-         Keep clarification requests out of this field and emit them through `questions` instead.",
-    );
-    assert_eq!(
-        response_properties
-            .get("questions")
-            .and_then(|value| value.get("description"))
-            .and_then(Value::as_str),
-        Some(expected_questions_description.as_str())
-    );
-    assert_schema_property_title_and_description(
-        response_properties,
-        "notes",
-        "notes",
-        "Short notes for the session's shared document: findings, decisions, or hand-offs that \
-         other agents of this session need. Emit an empty array unless the prompt explicitly \
-         invites session notes.",
-    );
-    assert_schema_property_title_and_description(
-        response_properties,
-        "review_comment_outcomes",
-        "review_comment_outcomes",
-        "Per-thread outcomes for an agent-driven forge comment-resolution turn. Emit an empty \
-         array unless the prompt explicitly supplies forge thread IDs. Copy each reported \
-         `thread_id` exactly from the prompt.",
-    );
-    assert_schema_property_title_and_description(
-        question_properties,
-        "text",
-        "text",
-        "Human-readable markdown text for this question. Ask one specific actionable question \
-         instead of bundling multiple decisions into one item.",
-    );
-    assert_schema_property_title(question_properties, "options", "options");
-    assert_schema_property_title_and_description(
-        review_comment_outcome_properties,
-        "reply",
-        "reply",
-        "Concise reply suitable for posting to the forge review thread.",
-    );
-    assert_schema_property_title_and_description(
-        review_comment_outcome_properties,
-        "resolution",
-        "resolution",
-        "Whether the targeted thread was fixed or required no change.",
-    );
-    assert_schema_property_title_and_description(
-        review_comment_outcome_properties,
-        "thread_id",
-        "thread_id",
-        "Opaque forge thread identifier copied exactly from the turn prompt.",
-    );
+    assert!(over_budget.is_empty(), "{}", over_budget.join("\n"));
 }
 
 #[test]
@@ -713,37 +686,29 @@ fn schema_definition_properties<'a>(
         .expect("schema definition properties should exist")
 }
 
-/// Asserts one property schema has the expected `title`.
-fn assert_schema_property_title(
-    properties: &serde_json::Map<String, Value>,
-    property_name: &str,
-    expected_title: &str,
-) {
-    assert_eq!(
-        properties
-            .get(property_name)
-            .and_then(|value| value.get("title"))
-            .and_then(Value::as_str),
-        Some(expected_title)
-    );
-}
-
-/// Asserts one property schema has the expected `title` and
-/// `description`.
-fn assert_schema_property_title_and_description(
-    properties: &serde_json::Map<String, Value>,
-    property_name: &str,
-    expected_title: &str,
-    expected_description: &str,
-) {
-    assert_schema_property_title(properties, property_name, expected_title);
-    assert_eq!(
-        properties
-            .get(property_name)
-            .and_then(|value| value.get("description"))
-            .and_then(Value::as_str),
-        Some(expected_description)
-    );
+/// Appends to `found` the JSON pointer of every schema under `value`, at
+/// `pointer`, that sets `keyword` to a string. A property that is itself
+/// named `keyword` is a schema, not the keyword, so it is not counted.
+fn collect_schemas_with(value: &Value, keyword: &str, pointer: &str, found: &mut Vec<String>) {
+    let Some(object) = value.as_object() else {
+        return;
+    };
+    if object.get(keyword).is_some_and(Value::is_string) {
+        found.push(pointer.to_string());
+    }
+    for map in ["properties", "$defs"] {
+        let schemas = object.get(map).and_then(Value::as_object);
+        for (name, schema) in schemas.into_iter().flatten() {
+            collect_schemas_with(schema, keyword, &format!("{pointer}/{map}/{name}"), found);
+        }
+    }
+    let variants = object.get("oneOf").and_then(Value::as_array);
+    for (index, variant) in variants.into_iter().flatten().enumerate() {
+        collect_schemas_with(variant, keyword, &format!("{pointer}/oneOf/{index}"), found);
+    }
+    if let Some(items) = object.get("items") {
+        collect_schemas_with(items, keyword, &format!("{pointer}/items"), found);
+    }
 }
 
 #[test]
