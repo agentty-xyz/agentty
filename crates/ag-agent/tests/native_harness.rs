@@ -2193,7 +2193,15 @@ async fn overloaded_provider_is_retried_after_the_requested_wait() {
         .with_priority(1)
         .mount(&server)
         .await;
-    respond(&server, "Busy provider", answer("Recovered"), 2).await;
+    // The retried request stays in flight long enough for the turn to say
+    // that its wait is over.
+    respond(
+        &server,
+        "Busy provider",
+        answer("Recovered").set_delay(Duration::from_millis(500)),
+        2,
+    )
+    .await;
     let data_root = tempfile::tempdir().expect("data root");
     let worktree = tempfile::tempdir().expect("worktree");
     let config = config(data_root.path(), environment(&server));
@@ -2211,11 +2219,20 @@ async fn overloaded_provider_is_retried_after_the_requested_wait() {
     // Assert
     let result = result.expect("a retried overloaded provider should answer");
     assert_eq!(result.assistant_message.answer, "Recovered");
-    assert!(
-        events.contains(&TurnEvent::ThoughtDelta(
-            "Provider overloaded · retrying in 1s".to_string()
-        )),
-        "{events:?}"
+    let progress: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::ThoughtDelta(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        progress[progress.len() - 2..],
+        [
+            "Provider overloaded · retrying in 1s",
+            "Waiting for the model"
+        ],
+        "{progress:?}"
     );
     assert!(started.elapsed() >= Duration::from_secs(1));
     assert_eq!(chat_requests(&server).await.len(), 2);

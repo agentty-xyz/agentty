@@ -702,6 +702,7 @@ pub fn ag_router::RetryPolicy::with_jitter(self, ag_router::Jitter) -> Self
 pub fn ag_router::RetryPolicy::with_max_attempts(self, u32) -> Self
 pub fn ag_router::RetryPolicy::with_max_backoff(self, core::time::Duration) -> Self
 pub fn ag_router::RetryPolicy::with_max_connection_retries(self, u32) -> Self
+pub fn ag_router::RetryPolicy::with_max_rate_limit_backoff_wait(self, core::time::Duration) -> Self
 pub fn ag_router::RetryPolicy::with_max_rate_limit_wait(self, core::time::Duration) -> Self
 pub fn ag_router::RetryPolicy::with_max_retry_after(self, core::time::Duration) -> Self
 pub fn ag_router::RetryPolicy::with_retried(self, ag_router::RetryKind, bool) -> Self

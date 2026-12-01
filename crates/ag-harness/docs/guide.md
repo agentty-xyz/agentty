@@ -942,10 +942,11 @@ A `429` that reports no spent quota is waited out on its own budget: each retry 
 until the reset the response reports (`Retry-After`, a rate-limit reset header, or the
 headers a gateway echoes in its JSON error body) plus up to a second, or a backoff
 doubled up to thirty seconds when it reports none. One model request waits on rate
-limits for at most five minutes in total (`with_max_rate_limit_wait`); a reset more than
-two minutes away, or past what is left of that total, fails the request at once with the
-reset in its error. Each wait is a `Retrying` event with its delay, so a host can show
-why the run is idle.
+limits for at most fifteen minutes in total (`with_max_rate_limit_wait`), of which at
+most five on backoff with no reported reset (`with_max_rate_limit_backoff_wait`); a
+reported reset past what is left of the total fails the request at once with the reset
+in its error. Each wait is a `Retrying` event with its delay, so a host can show why the
+run is idle.
 
 The provider name, here `azure_openai`, is what telemetry, persisted sessions, and
 provider errors record, and a built-in provider name keeps its built-in

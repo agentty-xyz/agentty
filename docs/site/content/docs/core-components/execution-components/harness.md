@@ -33,7 +33,8 @@ from the harness `ErrorKind`: a cancelled run is reported as stopped, and a retr
 kind is noted as possibly temporary, with the provider's requested wait when present.
 The adapter does not replay the turn, which would repeat its tool effects. While the
 harness waits to send a model request again, as it does until a provider's rate limit
-resets, the session's progress says so: `Rate limited · retrying in 23s`. See
+resets, the session's progress says so: `Rate limited · retrying in 23s`. Once the wait
+is over it reads `Waiting for the model` again. See
 [`ag-harness` Design](@/docs/architecture/ag-harness-design.md) for its component
 contracts.
 

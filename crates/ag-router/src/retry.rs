@@ -20,10 +20,6 @@ const OVERLOADED: u16 = 529;
 /// to notice soon after it clears.
 const RATE_LIMIT_MAX_BACKOFF: Duration = Duration::from_secs(30);
 
-/// Longest reported reset one retry waits out: a one-minute window with
-/// room for a slow clock on either side. A later reset fails the request.
-const RATE_LIMIT_MAX_RESET: Duration = Duration::from_mins(2);
-
 /// Most rate-limit retries of one call, which bounds a policy whose jitter
 /// shrinks every wait to nothing; the total wait ends an ordinary call
 /// first.
@@ -122,17 +118,23 @@ impl Jitter {
 ///
 /// A rate limit is waited out, since waiting is what clears it. Each retry
 /// of a `429` waits until the reset the response reports plus a jittered
-/// margin of up to a second: its `Retry-After`, or else the soonest of
-/// `x-ratelimit-reset-requests` and `x-ratelimit-reset-tokens` (durations
-/// such as `6m0s`), the `anthropic-ratelimit-*-reset` headers (RFC 3339),
-/// and `x-ratelimit-reset` (seconds from now, or Unix seconds or
-/// milliseconds), read from the headers or from the headers a gateway
-/// echoes in a JSON error body. Without a reported reset it waits the
-/// backoff, doubled up to thirty seconds. One call waits on rate limits for
-/// at most [`Self::with_max_rate_limit_wait`] in total, five minutes by
-/// default, and retries them at most thirty times; a reset more than two
-/// minutes away, or past what is left of that total, fails the request at
-/// once with the reset in its error.
+/// margin of up to a second: its `Retry-After`, or else the reset of the
+/// limit its headers report spent, among `x-ratelimit-reset-requests` and
+/// `x-ratelimit-reset-tokens` (durations such as `6m0s`), the
+/// `anthropic-ratelimit-*-reset` headers (RFC 3339), and
+/// `x-ratelimit-reset` (seconds from now, or Unix seconds or
+/// milliseconds), or the soonest of them when none reports itself spent.
+/// They are read from the headers or from the headers a gateway echoes in
+/// a JSON error body, and a reset given as a time against the response's
+/// `Date`. Without a reported reset it waits the backoff, doubled up to
+/// thirty seconds.
+///
+/// One call waits on rate limits for at most
+/// [`Self::with_max_rate_limit_wait`] in total, fifteen minutes by default,
+/// of which at most [`Self::with_max_rate_limit_backoff_wait`], five
+/// minutes by default, on backoff with no reported reset, and retries them
+/// at most thirty times. A reported reset past what is left of the total
+/// fails the request at once with the reset in its error.
 ///
 /// Server errors and overloads, rate limits, and connection failures have
 /// separate budgets: a call sends at most [`Self::with_max_attempts`]
@@ -148,6 +150,7 @@ pub struct RetryPolicy {
     max_attempts: u32,
     max_backoff: Duration,
     max_connection_retries: u32,
+    max_rate_limit_backoff_wait: Duration,
     max_rate_limit_wait: Duration,
     max_retry_after: Duration,
     /// The [`RetryKind::bit`]s of the retried kinds.
@@ -211,9 +214,24 @@ impl RetryPolicy {
         self
     }
 
+    /// Sets how much of [`Self::with_max_rate_limit_wait`] one call may
+    /// spend on backoff between `429` retries whose responses report no
+    /// reset; once it is spent, such a `429` fails the call. Zero retries
+    /// only rate limits that report their reset.
+    #[must_use]
+    pub fn with_max_rate_limit_backoff_wait(
+        mut self,
+        max_rate_limit_backoff_wait: Duration,
+    ) -> Self {
+        self.max_rate_limit_backoff_wait = max_rate_limit_backoff_wait;
+
+        self
+    }
+
     /// Sets how long one call waits on rate limits in total, across all its
-    /// `429` retries; once a wait would pass it, the `429` fails the call.
-    /// Zero retries no rate limit.
+    /// `429` retries; a `429` whose reported reset lies past what is left
+    /// of it fails the call, as does one arriving once it is spent. Zero
+    /// retries no rate limit.
     #[must_use]
     pub fn with_max_rate_limit_wait(mut self, max_rate_limit_wait: Duration) -> Self {
         self.max_rate_limit_wait = max_rate_limit_wait;
@@ -288,29 +306,35 @@ impl RetryPolicy {
     }
 
     /// Returns the wait before rate-limit retry `retry`, counted from zero,
-    /// of a call that already waited `waited` on rate limits, or `None`
-    /// when the call must fail instead: it spent its retries or its total
-    /// wait, or the reported `reset` lies past [`RATE_LIMIT_MAX_RESET`] or
-    /// what is left of the total.
+    /// of a call that already waited `waited` on rate limits, `backoff_waited`
+    /// of it with no reported reset, or `None` when the call must fail
+    /// instead: it spent its retries or its total wait, the reported
+    /// `reset` lies past what is left of the total, or no reset is reported
+    /// and the backoff's share of the total is spent.
     ///
     /// The wait runs until `reset` plus a margin spread by `sample`, and at
     /// least the backoff, doubled up to [`RATE_LIMIT_MAX_BACKOFF`] and
     /// spread by `sample`, so a provider reporting a reset already past is
     /// still asked ever more slowly. It never passes what is left of the
-    /// total.
+    /// total or, with no reported reset, of the backoff's share.
     pub(crate) fn rate_limit_delay(
         &self,
         retry: u32,
         waited: Duration,
+        backoff_waited: Duration,
         reset: Option<Duration>,
         sample: f64,
     ) -> Option<Duration> {
-        let remaining = self.max_rate_limit_wait.saturating_sub(waited);
-        let longest_reset = remaining.min(RATE_LIMIT_MAX_RESET);
-        if retry >= RATE_LIMIT_MAX_RETRIES
-            || remaining.is_zero()
-            || reset.is_some_and(|reset| reset > longest_reset)
-        {
+        let total_left = self.max_rate_limit_wait.saturating_sub(waited);
+        let remaining = match reset {
+            Some(reset) if reset > total_left => return None,
+            Some(_) => total_left,
+            None => total_left.min(
+                self.max_rate_limit_backoff_wait
+                    .saturating_sub(backoff_waited),
+            ),
+        };
+        if retry >= RATE_LIMIT_MAX_RETRIES || remaining.is_zero() {
             return None;
         }
         let backoff = self.backoff(retry, self.max_backoff.max(RATE_LIMIT_MAX_BACKOFF));
@@ -348,7 +372,8 @@ impl Default for RetryPolicy {
             max_attempts: 6,
             max_backoff: Duration::from_secs(5),
             max_connection_retries: 2,
-            max_rate_limit_wait: Duration::from_mins(5),
+            max_rate_limit_backoff_wait: Duration::from_mins(5),
+            max_rate_limit_wait: Duration::from_mins(15),
             max_retry_after: Duration::from_mins(1),
             retried: RetryKind::RateLimited.bit()
                 | RetryKind::ServerError.bit()

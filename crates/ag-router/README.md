@@ -117,15 +117,21 @@ timed-out request are never retried. `Router::execute_observed` reports each ret
 
 A `429` without a spent-quota marker is waited out instead, on its own budget. Each
 retry waits until the reset the response reports, plus a jittered margin of up to a
-second: its `Retry-After`, or else the soonest of `x-ratelimit-reset-requests` and
-`x-ratelimit-reset-tokens` (durations such as `6m0s`), the `anthropic-ratelimit-*-reset`
-headers (RFC 3339), and `x-ratelimit-reset` (seconds from now, or Unix seconds or
-milliseconds), read from the response headers or from the headers a gateway echoes in a
-JSON error body. Without a reported reset the backoff doubles up to thirty seconds. One
-call waits on rate limits for at most five minutes in total
-(`RetryPolicy::with_max_rate_limit_wait`) and thirty retries. A reset more than two
-minutes away, or past what is left of that total, fails the request at once: its error
-says when the limit resets, and `ModelError::retry_after` returns that reset uncapped.
+second: its `Retry-After`, or else the reset of the limit its headers report spent
+(`x-ratelimit-remaining-*`, `anthropic-ratelimit-*-remaining` at zero), among
+`x-ratelimit-reset-requests` and `x-ratelimit-reset-tokens` (durations such as `6m0s`),
+the `anthropic-ratelimit-*-reset` headers (RFC 3339), and `x-ratelimit-reset` (seconds
+from now, or Unix seconds or milliseconds), or the soonest of them when none reports
+itself spent. They are read from the response headers or from the headers a gateway
+echoes in a JSON error body, and a reset given as a time is read against the response's
+`Date`, so a skewed local clock does not change the wait. Without a reported reset the
+backoff doubles up to thirty seconds.
+
+One call waits on rate limits for at most fifteen minutes in total
+(`RetryPolicy::with_max_rate_limit_wait`), of which at most five on backoff with no
+reported reset (`with_max_rate_limit_backoff_wait`), and thirty retries. A reported
+reset past what is left of the total fails the request at once: its error says when the
+limit resets, and `ModelError::retry_after` returns that reset uncapped.
 
 Requests of every protocol stream (`stream: true`). Chat Completions also asks for usage
 with `stream_options.include_usage`, which every preset keeps;

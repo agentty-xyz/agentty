@@ -514,15 +514,15 @@ const RATE_LIMIT_ANSWER: &str = "Answered after the rate limit reset.";
 async fn test_harness_session_waits_out_a_provider_rate_limit() -> E2eResult {
     // Arrange
     // The session turn's first request meets a rate limit that resets in
-    // four seconds; the harness waits that long plus a margin of up to one
-    // more, which the progress text rounds up to five.
+    // one second; the harness waits that long plus a margin of up to one
+    // more, which the progress text rounds up to two.
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .and(|request: &wiremock::Request| !is_title_request(request))
         .respond_with(
             ResponseTemplate::new(429)
-                .insert_header("Retry-After", "4")
+                .insert_header("Retry-After", "1")
                 .set_body_string("Rate limit exceeded. Please retry shortly."),
         )
         .up_to_n_times(1)
@@ -555,7 +555,7 @@ async fn test_harness_session_waits_out_a_provider_rate_limit() -> E2eResult {
                     .write_text("Create notes")
                     .wait_for_text("Create notes", 3000)
                     .press_key("Enter")
-                    .wait_for_text("Rate limited · retrying in 5s", 15000)
+                    .wait_for_text("Rate limited · retrying in 2s", 15000)
                     .capture_labeled(
                         "harness_rate_limit_wait",
                         "Harness session said it waits for a rate limit to reset",

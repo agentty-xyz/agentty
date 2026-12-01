@@ -284,17 +284,23 @@ impl Jitter {
 ///
 /// A rate limit is waited out, since waiting is what clears it. Each retry
 /// of a `429` waits until the reset the response reports plus a jittered
-/// margin of up to a second: its `Retry-After`, or else the soonest of
-/// `x-ratelimit-reset-requests` and `x-ratelimit-reset-tokens` (durations
-/// such as `6m0s`), the `anthropic-ratelimit-*-reset` headers (RFC 3339),
-/// and `x-ratelimit-reset` (seconds from now, or Unix seconds or
-/// milliseconds), read from the headers or from the headers a gateway
-/// echoes in a JSON error body. Without a reported reset it waits the
-/// backoff, doubled up to thirty seconds. One model request waits on rate
-/// limits for at most [`Self::with_max_rate_limit_wait`] in total, five
-/// minutes by default, and retries them at most thirty times; a reset more
-/// than two minutes away, or past what is left of that total, fails the
-/// request at once with the reset in its error.
+/// margin of up to a second: its `Retry-After`, or else the reset of the
+/// limit its headers report spent, among `x-ratelimit-reset-requests` and
+/// `x-ratelimit-reset-tokens` (durations such as `6m0s`), the
+/// `anthropic-ratelimit-*-reset` headers (RFC 3339), and
+/// `x-ratelimit-reset` (seconds from now, or Unix seconds or
+/// milliseconds), or the soonest of them when none reports itself spent.
+/// They are read from the headers or from the headers a gateway echoes in
+/// a JSON error body, and a reset given as a time against the response's
+/// `Date`. Without a reported reset it waits the backoff, doubled up to
+/// thirty seconds.
+///
+/// One model request waits on rate limits for at most
+/// [`Self::with_max_rate_limit_wait`] in total, fifteen minutes by default,
+/// of which at most [`Self::with_max_rate_limit_backoff_wait`], five
+/// minutes by default, on backoff with no reported reset, and retries them
+/// at most thirty times. A reported reset past what is left of the total
+/// fails the request at once with the reset in its error.
 ///
 /// Server errors and overloads, rate limits, and connection failures have
 /// separate budgets: a model request sends at most
@@ -349,9 +355,22 @@ impl RetryPolicy {
         Self(self.0.with_max_connection_retries(max_connection_retries))
     }
 
+    /// Sets how much of [`Self::with_max_rate_limit_wait`] one model
+    /// request may spend on backoff between `429` retries whose responses
+    /// report no reset; once it is spent, such a `429` fails the request.
+    /// Zero retries only rate limits that report their reset.
+    #[must_use]
+    pub fn with_max_rate_limit_backoff_wait(self, max_rate_limit_backoff_wait: Duration) -> Self {
+        Self(
+            self.0
+                .with_max_rate_limit_backoff_wait(max_rate_limit_backoff_wait),
+        )
+    }
+
     /// Sets how long one model request waits on rate limits in total,
-    /// across all its `429` retries; once a wait would pass it, the `429`
-    /// fails the request. Zero retries no rate limit.
+    /// across all its `429` retries; a `429` whose reported reset lies past
+    /// what is left of it fails the request, as does one arriving once it
+    /// is spent. Zero retries no rate limit.
     #[must_use]
     pub fn with_max_rate_limit_wait(self, max_rate_limit_wait: Duration) -> Self {
         Self(self.0.with_max_rate_limit_wait(max_rate_limit_wait))

@@ -269,29 +269,39 @@ async fn jitter_spreads_the_backoff_but_never_shortens_a_retry_after() {
     }
 }
 
-/// A reset 23 seconds after [`now`], waited out with the default policy's
-/// margin of one second spread by equal jitter at the midpoint sample.
+/// A reset 23 seconds ahead, waited out with the default policy's margin
+/// of one second spread by equal jitter at the midpoint sample.
 const RESET_WAIT: Duration = Duration::from_millis(23_750);
 
-/// A `429` body as a gateway sends it, echoing the upstream reset 23
-/// seconds after [`now`] as Unix milliseconds in its error metadata.
-const ECHOED_RESET_BODY: &str = r#"{"error":{"message":"Rate limit exceeded: limited to 20 requests per minute for this model. Please retry shortly.","code":429,"metadata":{"headers":{"X-RateLimit-Limit":"20","X-RateLimit-Remaining":"0","X-RateLimit-Reset":"1792567703000"},"provider_name":null}}}"#;
+/// The `Date` a fixture provider stamps its responses with, two minutes
+/// ahead of the transport's [`now`]: resets given as a time are read
+/// against it, so the transport's slow clock does not lengthen the wait.
+const PROVIDER_DATE: &str = "Wed, 21 Oct 2026 07:30:00 GMT";
+
+/// A `429` body as a gateway sends it, echoing the upstream's spent limit
+/// and its reset 23 seconds after [`PROVIDER_DATE`] as Unix milliseconds in
+/// its error metadata.
+const ECHOED_RESET_BODY: &str = r#"{"error":{"message":"Rate limit exceeded: limited to 20 requests per minute for this model. Please retry shortly.","code":429,"metadata":{"headers":{"X-RateLimit-Limit":"20","X-RateLimit-Remaining":"0","X-RateLimit-Reset":"1792567823000"},"provider_name":null}}}"#;
+
+/// Returns a `429` stamped with [`PROVIDER_DATE`].
+fn rate_limited() -> ResponseTemplate {
+    ResponseTemplate::new(429).insert_header("Date", PROVIDER_DATE)
+}
 
 #[tokio::test]
 async fn waits_out_a_rate_limit_until_each_form_of_reported_reset() {
     // Arrange
-    let header = |name: &'static str, value: &'static str| {
-        ResponseTemplate::new(429).insert_header(name, value)
-    };
+    let header =
+        |name: &'static str, value: &'static str| rate_limited().insert_header(name, value);
     let cases = [
         header("Retry-After", "23"),
-        header("Retry-After", "Wed, 21 Oct 2026 07:28:23 GMT"),
-        header("X-RateLimit-Reset", "1792567703"),
-        header("X-RateLimit-Reset", "1792567703000"),
+        header("Retry-After", "Wed, 21 Oct 2026 07:30:23 GMT"),
+        header("X-RateLimit-Reset", "1792567823"),
+        header("X-RateLimit-Reset", "1792567823000"),
         header("x-ratelimit-reset-requests", "23s"),
         header("x-ratelimit-reset-tokens", "0m23s"),
-        header("anthropic-ratelimit-requests-reset", "2026-10-21T07:28:23Z"),
-        ResponseTemplate::new(429).set_body_string(ECHOED_RESET_BODY),
+        header("anthropic-ratelimit-requests-reset", "2026-10-21T07:30:23Z"),
+        rate_limited().set_body_string(ECHOED_RESET_BODY),
     ];
 
     for (case, response) in cases.into_iter().enumerate() {
@@ -354,9 +364,9 @@ async fn fails_at_once_with_the_reset_when_a_rate_limit_resets_too_late() {
     // Arrange
     let default = RetryPolicy::default();
     let brief = default.with_max_rate_limit_wait(Duration::from_secs(10));
-    let ten_minutes = Duration::from_mins(10);
+    let twenty_minutes = Duration::from_mins(20);
     let cases = [
-        (default, "Retry-After", "600", ten_minutes, "10m 0s"),
+        (default, "Retry-After", "1200", twenty_minutes, "20m 0s"),
         (
             default,
             "Retry-After",
@@ -367,9 +377,9 @@ async fn fails_at_once_with_the_reset_when_a_rate_limit_resets_too_late() {
         (
             default,
             "X-RateLimit-Reset",
-            "1792568280000",
-            ten_minutes,
-            "10m 0s",
+            "1792569000000",
+            twenty_minutes,
+            "20m 0s",
         ),
         (
             brief,
@@ -384,7 +394,7 @@ async fn fails_at_once_with_the_reset_when_a_rate_limit_resets_too_late() {
         let server = MockServer::start().await;
         respond(
             &server,
-            ResponseTemplate::new(429)
+            rate_limited()
                 .insert_header(name, value)
                 .set_body_string("Rate limit exceeded"),
             u64::MAX,
@@ -433,9 +443,11 @@ async fn fails_once_the_total_rate_limit_wait_is_spent() {
         .expect_err("a limit that never clears should fail");
 
     // Assert
-    assert_eq!(observer.delays(), vec![Duration::from_millis(59_750); 5]);
+    // Fifteen waits fit the fifteen-minute total; the sixteenth reset lies
+    // past what is left of it.
+    assert_eq!(observer.delays(), vec![Duration::from_millis(59_750); 15]);
     let requests = server.received_requests().await.expect("recording on");
-    assert_eq!(requests.len(), 6);
+    assert_eq!(requests.len(), 16);
     let model_error = error.into_model_error("Provider", &[]);
     assert_eq!(model_error.http_status(), Some(429));
     assert_eq!(model_error.retry_after(), Some(Duration::from_secs(59)));
@@ -445,6 +457,30 @@ async fn fails_once_the_total_rate_limit_wait_is_spent() {
             .ends_with("; the rate limit resets in 59s"),
         "{model_error}"
     );
+}
+
+#[tokio::test]
+async fn fails_after_five_minutes_of_backoff_when_no_reset_is_reported() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, ResponseTemplate::new(429), u64::MAX).await;
+    let observer = Arc::new(RecordingObserver::default());
+
+    // Act
+    let error = instant_transport()
+        .post_json::<Value>(&request(&server, RetryPolicy::default(), &observer))
+        .await
+        .expect_err("a limit that never clears should fail");
+
+    // Assert
+    assert!(
+        matches!(&error, TransportError::Http { status, .. } if status.as_u16() == 429),
+        "{error:?}"
+    );
+    let delays = observer.delays();
+    assert_eq!(delays.len(), 18);
+    assert_eq!(delays.iter().sum::<Duration>(), Duration::from_mins(5));
+    assert_eq!(delays.last(), Some(&Duration::from_millis(6_750)));
 }
 
 #[tokio::test]
@@ -558,7 +594,7 @@ async fn surfaces_an_http_date_retry_after_on_the_final_error() {
     let server = MockServer::start().await;
     respond(
         &server,
-        ResponseTemplate::new(429).insert_header("Retry-After", "Wed, 21 Oct 2026 07:28:45 GMT"),
+        rate_limited().insert_header("Retry-After", "Wed, 21 Oct 2026 07:30:45 GMT"),
         1,
     )
     .await;

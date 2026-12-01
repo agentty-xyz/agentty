@@ -195,6 +195,7 @@ async fn cancelling_during_a_retry_wait_stops_the_run() -> Result<(), Box<dyn Er
     let retry = RetryPolicy::default()
         .with_base_delay(Duration::from_hours(1))
         .with_max_backoff(Duration::from_hours(1))
+        .with_max_rate_limit_backoff_wait(Duration::from_hours(1))
         .with_max_rate_limit_wait(Duration::from_hours(1))
         .with_jitter(Jitter::None);
     let harness = harness(format!("{}/v1", server.uri()), retry)?;

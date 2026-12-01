@@ -78,9 +78,9 @@ fn rate_limit_delay_waits_until_the_reset_plus_a_jittered_margin() {
         (
             default,
             0,
-            Some(Duration::from_mins(2)),
+            Some(Duration::from_mins(10)),
             1.0,
-            Duration::from_secs(121),
+            Duration::from_secs(601),
         ),
         // A reset already past still waits the doubling backoff.
         (exact, 3, Some(Duration::ZERO), 0.5, Duration::from_secs(8)),
@@ -88,7 +88,8 @@ fn rate_limit_delay_waits_until_the_reset_plus_a_jittered_margin() {
 
     for (policy, retry, reset, sample, expected) in cases {
         // Act
-        let delay = policy.rate_limit_delay(retry, Duration::ZERO, reset, sample);
+        let delay =
+            policy.rate_limit_delay(retry, Duration::ZERO, Duration::from_mins(5), reset, sample);
 
         // Assert
         assert_eq!(delay, Some(expected), "{retry} {reset:?} {sample}");
@@ -96,7 +97,7 @@ fn rate_limit_delay_waits_until_the_reset_plus_a_jittered_margin() {
 }
 
 #[test]
-fn rate_limit_delay_without_a_reset_doubles_to_thirty_seconds_within_the_total() {
+fn rate_limit_delay_without_a_reset_doubles_to_thirty_seconds_within_its_share() {
     // Arrange
     let policy = RetryPolicy::default().with_jitter(Jitter::None);
     let mut waited = Duration::ZERO;
@@ -105,6 +106,7 @@ fn rate_limit_delay_without_a_reset_doubles_to_thirty_seconds_within_the_total()
     // Act
     while let Some(delay) = policy.rate_limit_delay(
         u32::try_from(delays.len()).expect("few retries"),
+        waited,
         waited,
         None,
         0.5,
@@ -119,48 +121,78 @@ fn rate_limit_delay_without_a_reset_doubles_to_thirty_seconds_within_the_total()
 }
 
 #[test]
-fn rate_limit_delay_fails_past_its_reset_ceiling_total_wait_or_retries() {
+fn rate_limit_delay_fails_past_its_total_wait_backoff_share_or_retries() {
     // Arrange
+    let none = Duration::ZERO;
     let policy = RetryPolicy::default().with_jitter(Jitter::None);
     let raised = policy.with_max_backoff(Duration::from_hours(1));
     let short = policy.with_max_rate_limit_wait(Duration::from_secs(10));
-    let waited = Duration::from_secs(250);
+    let patient = policy.with_max_rate_limit_backoff_wait(Duration::from_mins(10));
+    let waited = Duration::from_secs(850);
+    let seconds = |seconds| Some(Duration::from_secs(seconds));
 
     // Act / Assert
+    // A reported reset is waited out up to the fifteen-minute total.
     assert_eq!(
-        policy.rate_limit_delay(0, Duration::ZERO, Some(Duration::from_secs(121)), 0.0),
+        policy.rate_limit_delay(0, none, none, seconds(900), 0.0),
+        seconds(900)
+    );
+    assert_eq!(
+        policy.rate_limit_delay(0, none, none, seconds(901), 0.0),
         None
     );
     assert_eq!(
-        policy.rate_limit_delay(0, waited, Some(Duration::from_secs(51)), 0.0),
+        policy.rate_limit_delay(0, waited, none, seconds(51), 0.0),
         None
     );
     // The margin never carries a wait past the total.
     assert_eq!(
-        policy.rate_limit_delay(0, waited, Some(Duration::from_secs(50)), 0.0),
-        Some(Duration::from_secs(50))
+        policy.rate_limit_delay(0, waited, none, seconds(50), 0.0),
+        seconds(50)
     );
     assert_eq!(
-        policy.rate_limit_delay(0, Duration::from_mins(5), None, 0.0),
+        policy.rate_limit_delay(0, Duration::from_mins(15), none, seconds(0), 0.0),
+        None
+    );
+    // The backoff has its own share, which waits on reported resets leave
+    // unspent and which never passes what is left of the total.
+    assert_eq!(
+        policy.rate_limit_delay(0, Duration::from_mins(5), Duration::from_mins(5), None, 0.0),
         None
     );
     assert_eq!(
-        policy.rate_limit_delay(29, Duration::ZERO, None, 0.0),
-        Some(Duration::from_secs(30))
-    );
-    assert_eq!(policy.rate_limit_delay(30, Duration::ZERO, None, 0.0), None);
-    assert_eq!(
-        raised.rate_limit_delay(12, Duration::ZERO, None, 0.0),
-        Some(Duration::from_mins(5))
+        policy.rate_limit_delay(0, Duration::from_mins(5), none, None, 0.0),
+        seconds(1)
     );
     assert_eq!(
-        short.rate_limit_delay(0, Duration::ZERO, Some(Duration::from_secs(11)), 0.0),
+        policy.rate_limit_delay(9, waited, none, None, 0.0),
+        seconds(30)
+    );
+    assert_eq!(
+        policy.rate_limit_delay(9, Duration::from_secs(890), none, None, 0.0),
+        seconds(10)
+    );
+    assert_eq!(
+        patient.rate_limit_delay(12, none, Duration::from_mins(9), None, 0.0),
+        seconds(30)
+    );
+    assert_eq!(
+        policy.rate_limit_delay(29, none, none, None, 0.0),
+        seconds(30)
+    );
+    assert_eq!(policy.rate_limit_delay(30, none, none, None, 0.0), None);
+    assert_eq!(
+        raised.rate_limit_delay(12, none, none, None, 0.0),
+        seconds(300)
+    );
+    assert_eq!(
+        short.rate_limit_delay(0, none, none, seconds(11), 0.0),
         None
     );
     assert_eq!(
         policy
-            .with_max_rate_limit_wait(Duration::ZERO)
-            .rate_limit_delay(0, Duration::ZERO, None, 0.0),
+            .with_max_rate_limit_backoff_wait(none)
+            .rate_limit_delay(0, none, none, None, 0.0),
         None
     );
 }

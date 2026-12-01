@@ -4,24 +4,48 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
+use reqwest::header::{DATE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde_json::{Map, Value};
 
-/// Headers carrying the time until a limit resets as an `OpenAI` duration,
-/// such as `1s` or `6m0s`.
-const DURATION_HEADERS: [&str; 2] = ["x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"];
-
-/// Header carrying a reset as a number: seconds from now, or Unix time in
-/// seconds or milliseconds.
-const NUMBER_HEADER: &str = "x-ratelimit-reset";
-
-/// Anthropic headers carrying the time a limit resets as an RFC 3339
-/// timestamp.
-const TIMESTAMP_HEADERS: [&str; 4] = [
-    "anthropic-ratelimit-requests-reset",
-    "anthropic-ratelimit-tokens-reset",
-    "anthropic-ratelimit-input-tokens-reset",
-    "anthropic-ratelimit-output-tokens-reset",
+/// The limits whose state providers report in headers: the request and
+/// token limits of the `OpenAI` API, a gateway's single limit, and the
+/// limits of the Anthropic API.
+const LIMITS: [Limit; 7] = [
+    Limit {
+        form: ResetForm::Duration,
+        remaining: "x-ratelimit-remaining-requests",
+        reset: "x-ratelimit-reset-requests",
+    },
+    Limit {
+        form: ResetForm::Duration,
+        remaining: "x-ratelimit-remaining-tokens",
+        reset: "x-ratelimit-reset-tokens",
+    },
+    Limit {
+        form: ResetForm::Number,
+        remaining: "x-ratelimit-remaining",
+        reset: "x-ratelimit-reset",
+    },
+    Limit {
+        form: ResetForm::Timestamp,
+        remaining: "anthropic-ratelimit-requests-remaining",
+        reset: "anthropic-ratelimit-requests-reset",
+    },
+    Limit {
+        form: ResetForm::Timestamp,
+        remaining: "anthropic-ratelimit-tokens-remaining",
+        reset: "anthropic-ratelimit-tokens-reset",
+    },
+    Limit {
+        form: ResetForm::Timestamp,
+        remaining: "anthropic-ratelimit-input-tokens-remaining",
+        reset: "anthropic-ratelimit-input-tokens-reset",
+    },
+    Limit {
+        form: ResetForm::Timestamp,
+        remaining: "anthropic-ratelimit-output-tokens-remaining",
+        reset: "anthropic-ratelimit-output-tokens-reset",
+    },
 ];
 
 /// Smallest `x-ratelimit-reset` read as Unix seconds, in 2001; a smaller
@@ -38,14 +62,28 @@ const UNIX_MILLIS_FROM: f64 = 1e11;
 /// The response headers are read first and, when they carry no reset, the
 /// first object nested in a JSON `body` that does, such as the upstream
 /// headers a gateway echoes in its error metadata. In either, `Retry-After`
-/// (delta-seconds or an HTTP date) wins; without it, the soonest of
-/// `x-ratelimit-reset-requests` and `x-ratelimit-reset-tokens` (`OpenAI`
-/// durations), the `anthropic-ratelimit-*-reset` headers (RFC 3339), and
+/// (delta-seconds or an HTTP date) wins; without it, the reset of a limit
+/// in [`LIMITS`]: `x-ratelimit-reset-requests` and
+/// `x-ratelimit-reset-tokens` (`OpenAI` durations), the
+/// `anthropic-ratelimit-*-reset` headers (RFC 3339), and
 /// `x-ratelimit-reset` (seconds from now, or Unix seconds or milliseconds,
-/// told apart by magnitude). The soonest is used because these headers do
-/// not say which limit was hit, and a retry sent too early only meets the
-/// limit again.
+/// told apart by magnitude).
+///
+/// Each limit's `remaining` header says whether it is the one that was
+/// hit: the latest reset among the limits with nothing remaining is
+/// returned, since the request is refused until every one of them resets.
+/// When no limit reports itself spent, the soonest reset is, since a retry
+/// sent too early only meets the limit again while one sent too late may
+/// be given up for nothing.
+///
+/// Resets given as a time are read against the response's `Date` when it
+/// carries one, so a local clock that runs behind or ahead of the
+/// provider's does not stretch or cut the wait, and else against `now`.
 pub(crate) fn reset(headers: &HeaderMap, body: &str, now: SystemTime) -> Option<Duration> {
+    let now = text(headers, DATE.as_str())
+        .and_then(|date| httpdate::parse_http_date(date).ok())
+        .unwrap_or(now);
+
     header_reset(headers, now).or_else(|| {
         serde_json::from_str::<Value>(body)
             .ok()
@@ -69,15 +107,59 @@ pub(crate) fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Durati
 /// Returns the reset `headers` carry, as [`reset`] reads one set of
 /// headers.
 fn header_reset(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
-    let durations = DURATION_HEADERS
+    if let Some(delay) = retry_after(headers, now) {
+        return Some(delay);
+    }
+    let resets: Vec<_> = LIMITS
         .iter()
-        .filter_map(|name| duration(text(headers, name)?));
-    let timestamps = TIMESTAMP_HEADERS
+        .filter_map(|limit| limit.reset(headers, now))
+        .collect();
+    let spent = resets
         .iter()
-        .filter_map(|name| Some(until(rfc3339(text(headers, name)?)?, now)));
-    let number = text(headers, NUMBER_HEADER).and_then(|value| number_reset(value, now));
+        .filter_map(|(reset, is_spent)| is_spent.then_some(*reset));
 
-    retry_after(headers, now).or_else(|| durations.chain(timestamps).chain(number).min())
+    spent
+        .max()
+        .or_else(|| resets.iter().map(|(reset, _)| *reset).min())
+}
+
+/// How a limit's reset header states when the limit resets.
+#[derive(Clone, Copy)]
+enum ResetForm {
+    /// An `OpenAI` duration from now, such as `1s` or `6m0s`.
+    Duration,
+    /// Seconds from now, or Unix time in seconds or milliseconds.
+    Number,
+    /// An RFC 3339 timestamp.
+    Timestamp,
+}
+
+/// The headers reporting the state of one limit of a provider.
+struct Limit {
+    form: ResetForm,
+    /// Header carrying how much of the limit is left.
+    remaining: &'static str,
+    /// Header carrying when the limit resets.
+    reset: &'static str,
+}
+
+impl Limit {
+    /// Returns how long from `now` this limit resets according to
+    /// `headers`, and whether they report it spent; `None` when they carry
+    /// no reset of it.
+    fn reset(&self, headers: &HeaderMap, now: SystemTime) -> Option<(Duration, bool)> {
+        let value = text(headers, self.reset)?;
+        let reset = match self.form {
+            ResetForm::Duration => duration(value),
+            ResetForm::Number => number_reset(value, now),
+            ResetForm::Timestamp => rfc3339(value).map(|time| until(time, now)),
+        }?;
+        let is_spent = text(headers, self.remaining)
+            .and_then(|remaining| remaining.parse::<f64>().ok())
+            .is_some_and(|remaining| remaining <= 0.0);
+
+        Some((reset, is_spent))
+    }
 }
 
 /// Returns the reset of the first object in `value`, searched depth-first,
@@ -164,17 +246,20 @@ fn number_reset(value: &str, now: SystemTime) -> Option<Duration> {
 }
 
 /// Reads an RFC 3339 timestamp from 1970 on, to the second, with a `Z` or
-/// `±hh:mm` offset.
+/// `±hh:mm` offset. Every field is parsed into a small integer and checked
+/// against its calendar range, so no value overflows the arithmetic.
 fn rfc3339(value: &str) -> Option<SystemTime> {
     let (date, time) = value.split_once(['T', 't', ' '])?;
     let (clock, zone) = time.split_at(time.find(['Z', 'z', '+', '-'])?);
-    let mut date = date.split('-').map(|part| part.parse::<i64>().ok());
+    let mut date = date
+        .split('-')
+        .map(|part| part.parse::<u16>().ok().map(i64::from));
     let (year, month, day) = (date.next()??, date.next()??, date.next()??);
     let mut clock = clock
         .split('.')
         .next()?
         .split(':')
-        .map(|part| part.parse::<i64>().ok());
+        .map(|part| part.parse::<u8>().ok().map(i64::from));
     let (hour, minute, second) = (clock.next()??, clock.next()??, clock.next()??);
     let offset = if zone.eq_ignore_ascii_case("z") {
         0
@@ -182,9 +267,17 @@ fn rfc3339(value: &str) -> Option<SystemTime> {
         let (hours, minutes) = zone.split_once(':')?;
         let sign = if zone.starts_with('-') { -1 } else { 1 };
 
-        hours.parse::<i64>().ok()? * 3_600 + sign * minutes.parse::<i64>().ok()? * 60
+        i64::from(hours.parse::<i8>().ok()?) * 3_600
+            + sign * i64::from(minutes.parse::<u8>().ok()?) * 60
     };
-    if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) {
+    let is_calendar_time = (1970..=9999).contains(&year)
+        && (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+        && hour < 24
+        && minute < 60
+        && second <= 60
+        && offset.abs() < 86_400;
+    if !is_calendar_time {
         return None;
     }
 

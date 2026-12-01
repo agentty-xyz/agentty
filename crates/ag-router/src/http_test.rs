@@ -530,7 +530,7 @@ async fn retains_http_status_when_error_body_read_fails() {
         for attempt in 0..=RATE_LIMIT_RETRIES {
             // Only the final response's `Retry-After` should be surfaced.
             let retry_after = if attempt == RATE_LIMIT_RETRIES {
-                600
+                1_200
             } else {
                 0
             };
@@ -578,7 +578,7 @@ async fn retains_http_status_when_error_body_read_fails() {
         Some(reqwest::StatusCode::TOO_MANY_REQUESTS)
     );
     let error = error.into_model_error("Provider", &[]);
-    assert_eq!(error.retry_after(), Some(Duration::from_mins(10)));
+    assert_eq!(error.retry_after(), Some(Duration::from_mins(20)));
     assert!(!error.is_quota_exceeded());
 }
 
