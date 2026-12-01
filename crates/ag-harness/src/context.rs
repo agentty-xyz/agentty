@@ -3304,10 +3304,11 @@ fn supersession_cause(
 }
 
 /// Whether the `later` read returned the `earlier` read's target again over
-/// at least its result: the same action, path, query, and side, with a line
-/// window covering the earlier one for `file` and `show`, or the same or a
-/// larger limit otherwise. An earlier `file` or `show` read that returned no
-/// window, such as a rejection, is covered by any later read of its target.
+/// at least its result: the same action, path, query, letter-case matching,
+/// and side, with a line window covering the earlier one for `file` and
+/// `show`, or the same or a larger limit otherwise. An earlier `file` or
+/// `show` read that returned no window, such as a rejection, is covered by
+/// any later read of its target.
 fn rereads(
     earlier: &ReadArguments,
     earlier_span: Option<ReadSpan>,
@@ -3317,6 +3318,7 @@ fn rereads(
     if earlier.action() != later.action()
         || earlier.path_filter() != later.path_filter()
         || earlier.query() != later.query()
+        || earlier.ignore_case() != later.ignore_case()
         || earlier.side() != later.side()
     {
         return false;
@@ -3400,12 +3402,15 @@ fn cleared_repeat_result(
 }
 
 /// Describes what a `read` call inspected: its action, then any query,
-/// path, revision side, and line window, such as
+/// letter-case matching, path, revision side, and line window, such as
 /// `file src/lib.rs offset=40 limit=20`.
 fn read_target(arguments: &ReadArguments) -> String {
     let mut target = arguments.action().as_str().to_string();
     if let Some(query) = arguments.query() {
         let _ = write!(target, " {query:?}");
+    }
+    if arguments.ignore_case() {
+        target.push_str(" ignore_case");
     }
     if let Some(path) = arguments.path_filter() {
         if arguments.query().is_some() {

@@ -34,11 +34,11 @@ use crate::{ComparisonBase, Repository, RunRequest, TurnOptions};
 
 /// SHA-256 of the built-in definitions advertised with every built-in
 /// allowed, no comparison base, and an unsandboxed `bash`, serialized as
-/// `[name, description, parameters]` triples in order. Recorded from the
-/// closed-dispatch engine before built-ins became handlers; it covers the
-/// `read`, `write`, and `bash_none` entries of [`BUILTIN_DEFINITIONS`].
+/// `[name, description, parameters]` triples in order. It covers the
+/// `read`, `write`, and `bash_none` entries of [`BUILTIN_DEFINITIONS`], and
+/// changes only with a deliberate change to what models are sent.
 const BUILTIN_DEFINITIONS_SHA256: &str =
-    "240f8cf7dd7071a994fc68162e4d3b690484f0ce2c9ecf7334925abb8ad92d66";
+    "f234e80ce5e5fa1f8f9a8961b1c7de7bda2562ca6d6320846721f3d13a6621bc";
 
 /// Every distinct built-in definition, by key, as `[name, description,
 /// parameters]`.

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::bash::{
@@ -98,6 +98,132 @@ async fn a_read_outside_a_turn_is_bounded_only_by_the_result_limit() {
     assert!(matches!(
         activity,
         Some(ToolActivity::Read { path, truncated: false, .. }) if path == "notes.txt"
+    ));
+}
+
+#[tokio::test]
+async fn an_absolute_path_inside_the_repository_reads_its_relative_path() {
+    // Arrange
+    let root = tempfile::tempdir().expect("temporary directory");
+    std::fs::create_dir(root.path().join("src")).expect("directory");
+    std::fs::write(root.path().join("src/notes.txt"), "first\nsecond\n").expect("file");
+    let canonical_root = std::fs::canonicalize(root.path()).expect("canonical root");
+    let handler = read_handler(root.path());
+    let paths = [
+        root.path().join("src/notes.txt"),
+        canonical_root.join("src/notes.txt"),
+    ];
+
+    // Act
+    let mut outputs = Vec::new();
+    for path in paths {
+        let arguments = json!({"action": "file", "path": path.to_str().expect("UTF-8 path")});
+        outputs.push(
+            handler
+                .call(arguments, ToolContext::new("read_1"))
+                .await
+                .expect("read output")
+                .into_parts(),
+        );
+    }
+
+    // Assert
+    for (content, activity) in outputs {
+        let result: Value = serde_json::from_str(&content).expect("read result");
+        assert_eq!(result["path"], "src/notes.txt", "{content}");
+        assert_eq!(result["content"], "first\nsecond", "{content}");
+        assert!(matches!(
+            activity,
+            Some(ToolActivity::Read { path, .. }) if path == "src/notes.txt"
+        ));
+    }
+}
+
+#[tokio::test]
+async fn an_absolute_path_outside_the_repository_or_escaping_it_is_rejected() {
+    // Arrange
+    let root = tempfile::tempdir().expect("temporary directory");
+    let handler = read_handler(root.path());
+    let escaping = format!("{}/../notes.txt", root.path().display());
+    let cases = [
+        ("/etc/hosts", "resolves outside the repository"),
+        (escaping.as_str(), "must be relative to the repository root"),
+        ("/", "file requires a path"),
+    ];
+
+    // Act
+    let mut outputs = Vec::new();
+    for (path, _) in cases {
+        outputs.push(
+            handler
+                .call(json!({"path": path}), ToolContext::new("read_1"))
+                .await
+                .expect("correctable rejection")
+                .into_parts(),
+        );
+    }
+
+    // Assert
+    for ((path, error), (content, activity)) in cases.iter().zip(outputs) {
+        let result: Value = serde_json::from_str(&content).expect("rejection");
+        assert_eq!(result["status"], "rejected", "{content}");
+        assert_eq!(result["path"], *path, "{content}");
+        assert!(
+            result["error"]
+                .as_str()
+                .is_some_and(|text| text.contains(error)),
+            "{content}"
+        );
+        assert!(matches!(
+            activity,
+            Some(ToolActivity::ReadRejected { path: shown, .. }) if shown == *path
+        ));
+    }
+}
+
+#[tokio::test]
+async fn an_absolute_path_fails_the_turn_when_the_repository_root_cannot_be_resolved() {
+    // Arrange
+    let root = tempfile::tempdir().expect("temporary directory");
+    let missing_root = root.path().join("missing");
+    let handler = read_handler(&missing_root);
+    let path = missing_root.join("notes.txt");
+
+    // Act
+    let error = handler
+        .call(
+            json!({"path": path.to_str().expect("UTF-8 path")}),
+            ToolContext::new("read_1"),
+        )
+        .await
+        .expect_err("an unresolvable root is not correctable");
+
+    // Assert
+    assert!(error.to_string().contains("repository root"), "{error}");
+}
+
+#[tokio::test]
+async fn the_action_read_reads_a_file() {
+    // Arrange
+    let root = tempfile::tempdir().expect("temporary directory");
+    std::fs::write(root.path().join("notes.txt"), "first\n").expect("file");
+    let handler = read_handler(root.path());
+
+    // Act
+    let output = handler
+        .call(
+            json!({"action": "read", "path": "notes.txt"}),
+            ToolContext::new("read_1"),
+        )
+        .await
+        .expect("read output");
+
+    // Assert
+    let (content, activity) = output.into_parts();
+    assert!(content.contains("first"), "{content}");
+    assert!(matches!(
+        activity,
+        Some(ToolActivity::Read { path, .. }) if path == "notes.txt"
     ));
 }
 

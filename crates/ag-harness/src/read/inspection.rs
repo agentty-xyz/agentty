@@ -15,6 +15,16 @@ use super::{InspectionError, ReadError, ResultFits};
 use crate::tool::{MAX_TOOL_RESULT_BYTES, ReadArguments, ReadSide};
 use crate::{ComparisonBase, schema_contract};
 
+/// `hint` of a `search` that matched nothing, since models often search
+/// for prose that never appears in code.
+const NO_MATCHES_HINT: &str = "No matches. `search` finds the query literally, not as a regular \
+                               expression or a description: search for an identifier, a \
+                               distinctive code fragment, or an exact error string from the \
+                               source, or a shorter part of one.";
+/// Addition to [`NO_MATCHES_HINT`] for a case-sensitive search.
+const CASE_SENSITIVE_HINT: &str =
+    "Matching is case-sensitive; set `ignore_case` to true to match any letter case.";
+
 #[derive(Serialize)]
 struct InspectionOutput<'a, T> {
     action: &'a str,
@@ -65,7 +75,7 @@ impl ReadTool {
         let summary = arguments.path_filter().unwrap_or(".").to_string();
 
         Ok((
-            Self::bounded_items_result("list", &paths, truncated, fits),
+            Self::bounded_items_result("list", &paths, truncated, None, fits),
             summary,
         ))
     }
@@ -82,10 +92,11 @@ impl ReadTool {
             "-n".to_string(),
             "-I".to_string(),
             "-F".to_string(),
-            "-e".to_string(),
-            query.to_string(),
-            "--".to_string(),
         ];
+        if arguments.ignore_case() {
+            command.push("-i".to_string());
+        }
+        command.extend(["-e".to_string(), query.to_string(), "--".to_string()]);
         command.push(arguments.path_filter().unwrap_or(".").to_string());
         let root = self.repository_root().await?;
         let output = self
@@ -99,9 +110,21 @@ impl ReadTool {
         {
             self.ensure_path_matches(&root, path).await?;
         }
+        let hint = matches.is_empty().then(|| {
+            if arguments.ignore_case() {
+                NO_MATCHES_HINT.to_string()
+            } else {
+                format!("{NO_MATCHES_HINT} {CASE_SENSITIVE_HINT}")
+            }
+        });
         let (matches, limited) = Self::limit_items(matches, arguments.limit());
-        let result =
-            Self::bounded_items_result("search", &matches, limited || output.truncated, fits);
+        let result = Self::bounded_items_result(
+            "search",
+            &matches,
+            limited || output.truncated,
+            hint.as_deref(),
+            fits,
+        );
 
         Ok((result, query.to_string()))
     }
@@ -216,34 +239,43 @@ impl ReadTool {
         ))
     }
 
-    /// Encodes `items` within [`MAX_TOOL_RESULT_BYTES`] and as a result
-    /// `fits` accepts, keeping the longest run of leading whole items, else
-    /// the first bytes of the first item, and marks a cut result truncated.
-    /// The result is empty only when not even one byte fits.
+    /// Encodes `items`, with any `hint` on what to try next, within
+    /// [`MAX_TOOL_RESULT_BYTES`] and as a result `fits` accepts, keeping the
+    /// longest run of leading whole items, else the first bytes of the first
+    /// item, and marks a cut result truncated. The result is empty only when
+    /// not even one byte fits.
     pub(super) fn bounded_items_result(
         action: &str,
         items: &[String],
         truncated: bool,
+        hint: Option<&str>,
         fits: ResultFits<'_>,
     ) -> String {
         let accepts = |encoded: &str| encoded.len() <= MAX_TOOL_RESULT_BYTES && fits(encoded);
-        let encoded = Self::encode_items_result(action, items, truncated);
+        let encode = |items: &[String], truncated| {
+            let mut result = serde_json::json!({
+                "action": action,
+                "result": items,
+                "truncated": truncated,
+            });
+            if let Some(hint) = hint {
+                result["hint"] = hint.into();
+            }
+
+            result.to_string()
+        };
+        let encoded = encode(items, truncated);
         if accepts(&encoded) {
             return encoded;
         }
 
-        let fitting_items = longest_fitting(items.len(), |count| {
-            accepts(&Self::encode_items_result(action, &items[..count], true))
-        });
+        let fitting_items =
+            longest_fitting(items.len(), |count| accepts(&encode(&items[..count], true)));
         if fitting_items == 0
             && let Some(first) = items.first()
         {
             let bytes = fitting_prefix(first, |prefix| {
-                accepts(&Self::encode_items_result(
-                    action,
-                    &[prefix.to_string()],
-                    true,
-                ))
+                accepts(&encode(&[prefix.to_string()], true))
             });
 
             let shown = (bytes > 0)
@@ -251,19 +283,10 @@ impl ReadTool {
                 .into_iter()
                 .collect::<Vec<_>>();
 
-            return Self::encode_items_result(action, &shown, true);
+            return encode(&shown, true);
         }
 
-        Self::encode_items_result(action, &items[..fitting_items], true)
-    }
-
-    fn encode_items_result(action: &str, items: &[String], truncated: bool) -> String {
-        serde_json::json!({
-            "action": action,
-            "result": items,
-            "truncated": truncated,
-        })
-        .to_string()
+        encode(&items[..fitting_items], true)
     }
 
     /// Encodes `text` within [`MAX_TOOL_RESULT_BYTES`] and as a result

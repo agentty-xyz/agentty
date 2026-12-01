@@ -1,7 +1,7 @@
 {
   "read": [
     "read",
-    "Inspect repository worktree text with file, list, or search, or use show with side head for committed text. No comparison base is configured; diff and show(base) are unavailable. File and show accept path and optional offset/limit; list accepts optional path/limit; search requires a literal query (not a regex) and accepts optional path/limit. File/show offsets are one-based lines. On truncation follow next_offset for file/show; narrow other requests.",
+    "Inspect repository worktree text with file, list, or search, or use show with side head for committed text. No comparison base is configured; diff and show(base) are unavailable. File and show accept path and optional offset/limit; list accepts optional path/limit; search requires a literal, case-sensitive query (not a regex) and accepts optional path/limit/ignore_case. Paths are relative to the repository root; absolute paths inside it also work. File/show offsets are one-based lines. On truncation follow next_offset for file/show; narrow other requests.",
     {
       "type": "object",
       "properties": {
@@ -12,7 +12,8 @@
             "list",
             "search",
             "show"
-          ]
+          ],
+          "description": "Operation to run: `file` reads worktree text at `path`; `list` lists repository files under `path`; `search` finds lines containing `query`; `show` reads `path` at the `head` commit."
         },
         "path": {
           "type": [
@@ -21,11 +22,12 @@
           ],
           "minLength": 1,
           "maxLength": 4096,
-          "pattern": "^(?:[^./\\\\\\u0000][^/\\\\\\u0000]*|\\.[^./\\\\\\u0000][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(?:/(?:[^./\\\\\\u0000][^/\\\\\\u0000]*|\\.[^./\\\\\\u0000][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$",
+          "pattern": "^[^\\\\\\u0000]*$",
           "not": {
             "type": "string",
             "pattern": "(^|/)\\.[gG][iI][tT](/|$)"
-          }
+          },
+          "description": "File or directory relative to the repository root, such as `src/lib.rs`; an absolute path inside the repository also works. Required for `file` and `show`; an optional filter for the other actions. Omit it to cover the whole repository."
         },
         "query": {
           "type": [
@@ -34,7 +36,15 @@
           ],
           "minLength": 1,
           "maxLength": 4096,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^[^\\u0000]*$",
+          "description": "Text to find; required for `search`. Matched literally, not as a regular expression, so search for an identifier, a code fragment, or an exact error string rather than a description."
+        },
+        "ignore_case": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "For `search` only: match `query` in any letter case. Defaults to false (case-sensitive)."
         },
         "side": {
           "type": [
@@ -44,7 +54,8 @@
           "enum": [
             "head",
             null
-          ]
+          ],
+          "description": "Revision for `show`, required there: `head` for the latest commit."
         },
         "offset": {
           "type": [
@@ -52,7 +63,8 @@
             "null"
           ],
           "minimum": 1,
-          "maximum": 18446744073709551615
+          "maximum": 18446744073709551615,
+          "description": "For `file` and `show`: one-based line to start at; pass a truncated result's `next_offset` to continue."
         },
         "limit": {
           "type": [
@@ -60,9 +72,13 @@
             "null"
           ],
           "minimum": 1,
-          "maximum": 18446744073709551615
+          "maximum": 18446744073709551615,
+          "description": "For `file` and `show`: maximum lines to return; for `list` and `search`: maximum paths or matching lines to return."
         }
       },
+      "required": [
+        "action"
+      ],
       "additionalProperties": false
     }
   ],
@@ -115,7 +131,7 @@
   ],
   "read_with_base": [
     "read",
-    "Inspect the repository with one bounded read-only action. Use `file` with `path` and optional `offset`/`limit` for worktree text; `list` with optional `path`/`limit`; `search` with `query` and optional `path`/`limit`; `diff` with optional `path` for changes from the host-selected commit; or `show` with `path`, `side` (`base` or `head`), and optional `offset`/`limit`. Search queries are literal strings, not regular expressions. File/show offsets are one-based line numbers and limits count lines. If truncated, continue file/show at next_offset; narrow list/search/diff when no continuation is supplied. Comparison base OID: 1111111111111111111111111111111111111111.",
+    "Inspect the repository with one bounded read-only action. Use `file` with `path` and optional `offset`/`limit` for worktree text; `list` with optional `path`/`limit`; `search` with `query` and optional `path`/`limit`/`ignore_case`; `diff` with optional `path` for changes from the host-selected commit; or `show` with `path`, `side` (`base` or `head`), and optional `offset`/`limit`. Paths are relative to the repository root; absolute paths inside it also work. Search queries are literal, case-sensitive strings, not regular expressions. File/show offsets are one-based line numbers and limits count lines. If truncated, continue file/show at next_offset; narrow list/search/diff when no continuation is supplied. Comparison base OID: 1111111111111111111111111111111111111111.",
     {
       "type": "object",
       "properties": {
@@ -127,7 +143,8 @@
             "search",
             "diff",
             "show"
-          ]
+          ],
+          "description": "Operation to run: `file` reads worktree text at `path`; `list` lists repository files under `path`; `search` finds lines containing `query`; `diff` shows changes from the comparison base; `show` reads `path` at revision `side`."
         },
         "path": {
           "type": [
@@ -136,11 +153,12 @@
           ],
           "minLength": 1,
           "maxLength": 4096,
-          "pattern": "^(?:[^./\\\\\\u0000][^/\\\\\\u0000]*|\\.[^./\\\\\\u0000][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(?:/(?:[^./\\\\\\u0000][^/\\\\\\u0000]*|\\.[^./\\\\\\u0000][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$",
+          "pattern": "^[^\\\\\\u0000]*$",
           "not": {
             "type": "string",
             "pattern": "(^|/)\\.[gG][iI][tT](/|$)"
-          }
+          },
+          "description": "File or directory relative to the repository root, such as `src/lib.rs`; an absolute path inside the repository also works. Required for `file` and `show`; an optional filter for the other actions. Omit it to cover the whole repository."
         },
         "query": {
           "type": [
@@ -149,7 +167,15 @@
           ],
           "minLength": 1,
           "maxLength": 4096,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^[^\\u0000]*$",
+          "description": "Text to find; required for `search`. Matched literally, not as a regular expression, so search for an identifier, a code fragment, or an exact error string rather than a description."
+        },
+        "ignore_case": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "For `search` only: match `query` in any letter case. Defaults to false (case-sensitive)."
         },
         "side": {
           "type": [
@@ -160,7 +186,8 @@
             "base",
             "head",
             null
-          ]
+          ],
+          "description": "Revision for `show`, required there: `head` for the latest commit or `base` for the comparison base."
         },
         "offset": {
           "type": [
@@ -168,7 +195,8 @@
             "null"
           ],
           "minimum": 1,
-          "maximum": 18446744073709551615
+          "maximum": 18446744073709551615,
+          "description": "For `file` and `show`: one-based line to start at; pass a truncated result's `next_offset` to continue."
         },
         "limit": {
           "type": [
@@ -176,9 +204,13 @@
             "null"
           ],
           "minimum": 1,
-          "maximum": 18446744073709551615
+          "maximum": 18446744073709551615,
+          "description": "For `file` and `show`: maximum lines to return; for `list` and `search`: maximum paths or matching lines to return."
         }
       },
+      "required": [
+        "action"
+      ],
       "additionalProperties": false
     }
   ],

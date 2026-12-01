@@ -183,8 +183,155 @@ fn tool_call_from_json_retains_correctable_read_action_errors() {
     assert_eq!(
         call.read_arguments()
             .and_then(ReadArguments::validation_error),
-        Some("search requires a query and accepts only an optional path and limit")
+        Some("search requires a query and accepts only an optional path, limit, and ignore_case")
     );
+}
+
+#[test]
+fn read_definition_requires_an_action_and_describes_every_field() {
+    // Arrange
+    let definitions = [
+        ToolDefinition::read(),
+        ToolDefinition::read_with_comparison_base(None),
+    ];
+
+    // Act
+    let schemas = definitions.map(|definition| definition.parameters().clone());
+
+    // Assert
+    for schema in schemas {
+        assert_eq!(schema["required"], json!(["action"]));
+        let properties = schema["properties"].as_object().expect("properties");
+        assert!(properties.contains_key("ignore_case"));
+        for (name, property) in properties {
+            assert!(
+                property["description"]
+                    .as_str()
+                    .is_some_and(|description| !description.is_empty()),
+                "{name} has no description"
+            );
+        }
+        let validator = Validator::new(&schema).expect("read argument schema should compile");
+        assert!(!validator.is_valid(&json!({ "path": "Cargo.toml" })));
+        assert!(validator.is_valid(&json!({
+            "action": "search",
+            "query": "needle",
+            "ignore_case": true
+        })));
+    }
+}
+
+#[test]
+fn read_definition_accepts_absolute_paths_for_runtime_resolution() {
+    // Arrange
+    let definition = ToolDefinition::read();
+    let validator =
+        Validator::new(definition.parameters()).expect("read argument schema should compile");
+
+    // Act
+    let valid = ["/", "/repo/src/lib.rs"]
+        .map(|path| validator.is_valid(&json!({ "action": "file", "path": path })));
+    let arguments =
+        serde_json::from_value::<ReadArguments>(json!({ "action": "list", "path": "/repo/src" }))
+            .expect("an absolute path should decode");
+
+    // Assert
+    assert_eq!(valid, [true, true]);
+    assert_eq!(arguments.path_filter(), Some("/repo/src"));
+}
+
+#[test]
+fn read_arguments_decode_the_action_read_as_file() {
+    // Arrange
+    let value = json!({ "action": "read", "path": "src/lib.rs" });
+
+    // Act
+    let arguments =
+        serde_json::from_value::<ReadArguments>(value).expect("action read should decode");
+
+    // Assert
+    assert_eq!(arguments.action(), ReadAction::File);
+    assert_eq!(arguments.validation_error(), None);
+    assert_eq!(
+        serde_json::to_value(&arguments).expect("arguments should encode"),
+        json!({ "path": "src/lib.rs" })
+    );
+}
+
+#[test]
+fn read_arguments_accept_ignore_case_only_for_search() {
+    // Arrange
+    let accepted = [
+        json!({ "action": "search", "query": "needle", "ignore_case": true }),
+        json!({ "action": "search", "query": "needle", "ignore_case": false }),
+        json!({ "action": "search", "query": "needle", "ignore_case": null }),
+        json!({ "action": "file", "path": "a.rs", "ignore_case": false }),
+    ];
+    let rejected = [
+        json!({ "action": "file", "path": "a.rs", "ignore_case": true }),
+        json!({ "action": "list", "ignore_case": true }),
+        json!({ "action": "diff", "ignore_case": true }),
+        json!({ "action": "show", "path": "a.rs", "side": "head", "ignore_case": true }),
+    ];
+    let decode = |value: &Value| {
+        serde_json::from_value::<ReadArguments>(value.clone()).expect("arguments should decode")
+    };
+
+    // Act
+    let accepted = accepted.iter().map(decode).collect::<Vec<_>>();
+    let rejected = rejected.iter().map(decode).collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(
+        accepted
+            .iter()
+            .map(ReadArguments::ignore_case)
+            .collect::<Vec<_>>(),
+        [true, false, false, false]
+    );
+    assert!(
+        accepted
+            .iter()
+            .all(|arguments| arguments.validation_error().is_none())
+    );
+    assert!(
+        rejected
+            .iter()
+            .all(|arguments| arguments.validation_error().is_some())
+    );
+    assert_eq!(
+        serde_json::to_value(&accepted[0]).expect("arguments should encode"),
+        json!({ "action": "search", "ignore_case": true, "query": "needle" })
+    );
+    assert_eq!(
+        serde_json::to_value(&accepted[1]).expect("arguments should encode"),
+        json!({ "action": "search", "query": "needle" })
+    );
+}
+
+#[test]
+fn read_arguments_revalidate_a_replaced_path() {
+    // Arrange
+    let file = serde_json::from_value::<ReadArguments>(json!({ "path": "/repo/a.rs", "limit": 3 }))
+        .expect("file arguments should decode");
+    let list = serde_json::from_value::<ReadArguments>(json!({ "action": "list", "path": "/" }))
+        .expect("list arguments should decode");
+
+    // Act
+    let relative = file.with_path(Some("a.rs".to_string()));
+    let escaping = file.with_path(Some("../a.rs".to_string()));
+    let missing = file.with_path(None);
+    let root = list.with_path(None);
+
+    // Assert
+    assert!(file.validation_error().is_some());
+    assert_eq!(relative.path(), "a.rs");
+    assert_eq!(relative.limit(), Some(3));
+    assert_eq!(relative.validation_error(), None);
+    assert!(escaping.validation_error().is_some());
+    assert!(missing.validation_error().is_some());
+    assert_eq!(root.path_filter(), None);
+    assert_eq!(root.validation_error(), None);
 }
 
 #[test]
@@ -197,7 +344,6 @@ fn read_definition_exposes_native_function_contract() {
     // Assert
     assert_eq!(definition.name(), "read");
     assert_eq!(definition.description(), READ_DESCRIPTION);
-    assert!(validator.is_valid(&json!({ "path": "Cargo.toml" })));
     assert!(validator.is_valid(&json!({ "action": "file", "path": "Cargo.toml" })));
     assert!(validator.is_valid(&json!({
         "action": "file",
@@ -242,11 +388,11 @@ fn read_definition_rejects_invalid_arguments() {
     )
     .expect("out-of-range limit fixture should be valid JSON");
     let invalid_arguments = [
+        json!({ "path": "Cargo.toml" }),
         json!({ "action": "file", "path": "" }),
-        json!({ "action": "file", "path": "/Cargo.toml" }),
         json!({ "action": "file", "path": "C:\\Cargo.toml" }),
-        json!({ "action": "file", "path": "../Cargo.toml" }),
         json!({ "action": "file", "path": ".git/config" }),
+        json!({ "action": "file", "path": "/repo/.git/config" }),
         json!({ "action": "file", "path": "nested/.GIT/index" }),
         json!({ "action": "file", "path": "Cargo\0.toml" }),
         json!({ "action": "search", "query": "needle\0suffix" }),
@@ -326,9 +472,9 @@ fn read_actions_have_stable_names() {
 fn read_arguments_retain_schema_valid_action_rejections() {
     // Arrange
     let values = [
-        json!({}),
         json!({ "action": "file" }),
         json!({ "action": "list", "offset": 1 }),
+        json!({ "action": "list", "ignore_case": true }),
         json!({ "action": "search" }),
         json!({ "action": "show", "side": "base" }),
         json!({ "action": "diff", "query": "unexpected" }),

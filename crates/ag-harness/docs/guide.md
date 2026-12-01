@@ -583,15 +583,21 @@ PNG/JPEG images for models that declare image support.
 `TurnOptions::with_comparison_base`.
 
 Tool arguments tolerate common model quirks without widening the advertised schema:
-`read` `offset` and `limit` also accept a canonical decimal string such as `"500"`.
-`write` recounts hunk line counts from the hunk body, like `git apply --recount`. A hunk
-applies at its header line when it matches there exactly or ignoring trailing
-whitespace; otherwise it applies only at its single exact match in the file as already
-changed by earlier hunks, or failing that its single match ignoring trailing whitespace.
-The result's `adjusted_hunks` reports each relocated or whitespace-tolerant hunk.
-Ambiguous or unmatched hunks reject the whole patch, and insertion-only hunks still need
-an exact `-N,0` anchor. A `read` `list` or `search` path that matches no repository file
-returns a corrective tool error rather than an empty result.
+`read` `offset` and `limit` also accept a canonical decimal string such as `"500"`, and
+the action `read` means `file`. A `read` path may also be absolute: one inside the
+repository root, as configured or canonicalized, is read as its repository-relative
+remainder, and the journaled call, its events, and its replay carry that relative path.
+`/` alone means the root, and any other absolute path returns a corrective error. A
+`search` matches case-sensitively unless `ignore_case` is set, and one that matches
+nothing returns a `hint` to search for identifiers or exact error strings. `write`
+recounts hunk line counts from the hunk body, like `git apply --recount`. A hunk applies
+at its header line when it matches there exactly or ignoring trailing whitespace;
+otherwise it applies only at its single exact match in the file as already changed by
+earlier hunks, or failing that its single match ignoring trailing whitespace. The
+result's `adjusted_hunks` reports each relocated or whitespace-tolerant hunk. Ambiguous
+or unmatched hunks reject the whole patch, and insertion-only hunks still need an exact
+`-N,0` anchor. A `read` `list` or `search` path that matches no repository file returns
+a corrective tool error rather than an empty result.
 
 ### Instruction files
 

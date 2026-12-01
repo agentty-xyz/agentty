@@ -172,6 +172,12 @@ fn refits_recorded_read_results_by_whole_lines_or_items() {
             Some(json!({"result": ["a:1:x", "b:2:y"], "truncated": true})),
         ),
         (
+            json!({"action": "search", "hint": "No matches.", "result": [], "truncated": false})
+                .to_string(),
+            usize::MAX,
+            Some(json!({"hint": "No matches.", "result": [], "truncated": false})),
+        ),
+        (
             diff.to_string(),
             usize::MAX,
             Some(json!({"comparison_base": "abc123", "result": "l1\nl2\n", "truncated": true})),

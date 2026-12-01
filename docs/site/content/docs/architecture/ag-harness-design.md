@@ -318,7 +318,8 @@ still describes the call by the model's arguments. A denial answers the model wi
 
 - `read` — bounded file, list, search, and `show(head)` inspection. A `list` or `search`
   path that matches no repository file returns a corrective error instead of an empty
-  result.
+  result. An absolute path inside the repository is resolved to its relative path before
+  validation, and a search that matches nothing returns a hint on what to search for.
 - `write` — applies one bounded git-style unified diff atomically. Hunks may be
   relocated only to a unique match; ambiguous or unmatched hunks reject the patch, and
   the result reports every adjusted hunk. A hunk that matches nowhere returns the file's

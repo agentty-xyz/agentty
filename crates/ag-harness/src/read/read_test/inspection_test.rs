@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::support::{command_output, inspection_file_system, unbounded};
 use crate::comparison::support::COMPARISON_OID;
+use crate::file_system::MockFileSystem;
 use crate::read::command::MockRepositoryCommandRunner;
 use crate::read::output::{InspectionError, ReadError};
 use crate::read::runtime::{MAX_READ_BYTES, ReadTool};
@@ -226,6 +227,83 @@ async fn searches_literal_repository_text_and_accepts_no_matches() {
     assert_eq!(summary, "ReadTool");
     assert_eq!(result["result"], json!([]));
     assert_eq!(result["truncated"], false);
+    let hint = result["hint"]
+        .as_str()
+        .expect("an empty search should hint");
+    assert!(hint.contains("identifier"), "{hint}");
+    assert!(hint.contains("exact error string"), "{hint}");
+    assert!(hint.contains("set `ignore_case` to true"), "{hint}");
+}
+
+#[tokio::test]
+async fn searches_ignoring_case_on_request_and_hints_only_without_matches() {
+    // Arrange
+    let grep_arguments = |query: &'static str| {
+        move |root: &Path, arguments: &[String]| {
+            root == Path::new("/repo")
+                && arguments
+                    == [
+                        "grep",
+                        "--untracked",
+                        "-n",
+                        "-I",
+                        "-F",
+                        "-i",
+                        "-e",
+                        query,
+                        "--",
+                        ".",
+                    ]
+        }
+    };
+    let mut runner = MockRepositoryCommandRunner::new();
+    runner
+        .expect_run()
+        .withf(grep_arguments("readtool"))
+        .times(1)
+        .returning(|_, _| Ok(command_output(0, b"src/lib.rs:3:struct ReadTool;\n")));
+    runner
+        .expect_run()
+        .withf(grep_arguments("missing"))
+        .times(1)
+        .returning(|_, _| Ok(command_output(1, Vec::new())));
+    let mut file_system = MockFileSystem::new();
+    file_system
+        .expect_canonicalize()
+        .withf(|path| path == Path::new("repo"))
+        .times(2)
+        .returning(|_| Ok(PathBuf::from("/repo")));
+    let tool = ReadTool::new(Arc::new(file_system), PathBuf::from("repo"))
+        .with_command_runner(Arc::new(runner));
+    let search = |query| {
+        serde_json::from_value(json!({
+            "action": "search",
+            "query": query,
+            "ignore_case": true
+        }))
+        .expect("search arguments should be valid")
+    };
+
+    // Act
+    let (found, _) = tool
+        .execute_inspection(&search("readtool"), &unbounded)
+        .await
+        .expect("search should succeed");
+    let (missing, _) = tool
+        .execute_inspection(&search("missing"), &unbounded)
+        .await
+        .expect("empty search should succeed");
+    let found: Value = serde_json::from_str(&found).expect("search result should be JSON");
+    let missing: Value = serde_json::from_str(&missing).expect("search result should be JSON");
+
+    // Assert
+    assert_eq!(found["result"], json!(["src/lib.rs:3:struct ReadTool;"]));
+    assert!(found.get("hint").is_none(), "{found}");
+    let hint = missing["hint"]
+        .as_str()
+        .expect("an empty search should hint");
+    assert!(hint.contains("identifier"), "{hint}");
+    assert!(!hint.contains("ignore_case"), "{hint}");
 }
 
 #[tokio::test]
@@ -312,7 +390,7 @@ fn bounds_escaping_heavy_inspection_results_after_json_encoding() {
     let text = format!("{}\n", "\u{1}".repeat(99)).repeat(MAX_READ_BYTES / 100);
 
     // Act
-    let items = ReadTool::bounded_items_result("list", &items, false, &unbounded);
+    let items = ReadTool::bounded_items_result("list", &items, false, None, &unbounded);
     let text =
         ReadTool::bounded_text_result("diff", &text, false, Some(COMPARISON_OID), &unbounded)
             .expect("text result should encode");

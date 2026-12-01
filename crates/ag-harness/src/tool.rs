@@ -67,12 +67,59 @@ const BASH_LIMITS: &str = "Output and duration are bounded; long output keeps ea
 const READ_DESCRIPTION: &str = concat!(
     "Inspect the repository with one bounded read-only action. Use `file` with `path` and ",
     "optional `offset`/`limit` for worktree text; `list` with optional `path`/`limit`; ",
-    "`search` with `query` and optional `path`/`limit`; `diff` with optional `path` for ",
-    "changes from the host-selected commit; or `show` with `path`, `side` (`base` or `head`), ",
-    "and optional `offset`/`limit`. Search queries are literal strings, not regular expressions. ",
-    "File/show offsets are one-based line numbers and limits count lines. If truncated, ",
-    "continue file/show at next_offset; narrow list/search/diff when no continuation is supplied."
+    "`search` with `query` and optional `path`/`limit`/`ignore_case`; `diff` with optional ",
+    "`path` for changes from the host-selected commit; or `show` with `path`, `side` (`base` or ",
+    "`head`), and optional `offset`/`limit`. Paths are relative to the repository root; absolute ",
+    "paths inside it also work. Search queries are literal, case-sensitive strings, not regular ",
+    "expressions. File/show offsets are one-based line numbers and limits count lines. If ",
+    "truncated, continue file/show at next_offset; narrow list/search/diff when no continuation ",
+    "is supplied."
 );
+/// `read` description when the host configured no comparison base.
+const READ_DESCRIPTION_WITHOUT_BASE: &str = concat!(
+    "Inspect repository worktree text with file, list, or search, or use show with side head ",
+    "for committed text. No comparison base is configured; diff and show(base) are unavailable. ",
+    "File and show accept path and optional offset/limit; list accepts optional path/limit; ",
+    "search requires a literal, case-sensitive query (not a regex) and accepts optional ",
+    "path/limit/ignore_case. Paths are relative to the repository root; absolute paths inside ",
+    "it also work. File/show offsets are one-based lines. On truncation follow next_offset for ",
+    "file/show; narrow other requests."
+);
+/// Schema description of the `read` `action` argument.
+const READ_ACTION_PARAMETER: &str = "Operation to run: `file` reads worktree text at `path`; \
+                                     `list` lists repository files under `path`; `search` finds \
+                                     lines containing `query`; `diff` shows changes from the \
+                                     comparison base; `show` reads `path` at revision `side`.";
+/// Schema description of the `read` `action` argument without a
+/// comparison base.
+const READ_ACTION_PARAMETER_WITHOUT_BASE: &str =
+    "Operation to run: `file` reads worktree text at `path`; `list` lists repository files under \
+     `path`; `search` finds lines containing `query`; `show` reads `path` at the `head` commit.";
+/// Schema description of the `read` `path` argument.
+const READ_PATH_PARAMETER: &str = "File or directory relative to the repository root, such as \
+                                   `src/lib.rs`; an absolute path inside the repository also \
+                                   works. Required for `file` and `show`; an optional filter for \
+                                   the other actions. Omit it to cover the whole repository.";
+/// Schema description of the `read` `query` argument.
+const READ_QUERY_PARAMETER: &str = "Text to find; required for `search`. Matched literally, not \
+                                    as a regular expression, so search for an identifier, a code \
+                                    fragment, or an exact error string rather than a description.";
+/// Schema description of the `read` `ignore_case` argument.
+const READ_IGNORE_CASE_PARAMETER: &str =
+    "For `search` only: match `query` in any letter case. Defaults to false (case-sensitive).";
+/// Schema description of the `read` `side` argument.
+const READ_SIDE_PARAMETER: &str = "Revision for `show`, required there: `head` for the latest \
+                                   commit or `base` for the comparison base.";
+/// Schema description of the `read` `side` argument without a comparison
+/// base.
+const READ_SIDE_PARAMETER_WITHOUT_BASE: &str =
+    "Revision for `show`, required there: `head` for the latest commit.";
+/// Schema description of the `read` `offset` argument.
+const READ_OFFSET_PARAMETER: &str = "For `file` and `show`: one-based line to start at; pass a \
+                                     truncated result's `next_offset` to continue.";
+/// Schema description of the `read` `limit` argument.
+const READ_LIMIT_PARAMETER: &str = "For `file` and `show`: maximum lines to return; for `list` \
+                                    and `search`: maximum paths or matching lines to return.";
 const BASH_NAME: &str = "bash";
 const READ_NAME: &str = "read";
 const MAX_PATCH_BYTES: usize = 1024 * 1024;
@@ -80,8 +127,9 @@ const MAX_PATH_BYTES: usize = 4 * 1024;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const MAX_TOOL_CALL_ID_BYTES: usize = 1024;
 /// Corrective feedback for a read path that is not a safe repository path.
-const INVALID_READ_PATH: &str = "path must be repository-relative without empty, `.`, `..`, or \
-                                 `.git` components; omit it to inspect the repository root";
+const INVALID_READ_PATH: &str = "path must be relative to the repository root, or absolute inside \
+                                 it, without empty, `.`, `..`, or `.git` components; omit it to \
+                                 inspect the repository root";
 pub(crate) const MAX_TOOL_RESULT_BYTES: usize = 64 * 1024;
 const WRITE_DESCRIPTION: &str = concat!(
     "Apply one unified diff to one repository-relative text file. Hunk line counts are taken ",
@@ -262,30 +310,50 @@ impl ToolDefinition {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["file", "list", "search", "diff", "show"]
+                        "enum": ["file", "list", "search", "diff", "show"],
+                        "description": READ_ACTION_PARAMETER
                     },
-                    "path": nullable_schema(repository_path_schema()),
+                    "path": {
+                        "type": ["string", "null"],
+                        "minLength": 1,
+                        "maxLength": MAX_PATH_BYTES,
+                        "pattern": "^[^\\\\\\u0000]*$",
+                        "not": {
+                            "type": "string",
+                            "pattern": "(^|/)\\.[gG][iI][tT](/|$)"
+                        },
+                        "description": READ_PATH_PARAMETER
+                    },
                     "query": {
                         "type": ["string", "null"],
                         "minLength": 1,
                         "maxLength": MAX_QUERY_BYTES,
-                        "pattern": "^[^\\u0000]*$"
+                        "pattern": "^[^\\u0000]*$",
+                        "description": READ_QUERY_PARAMETER
+                    },
+                    "ignore_case": {
+                        "type": ["boolean", "null"],
+                        "description": READ_IGNORE_CASE_PARAMETER
                     },
                     "side": {
                         "type": ["string", "null"],
-                        "enum": ["base", "head", null]
+                        "enum": ["base", "head", null],
+                        "description": READ_SIDE_PARAMETER
                     },
                     "offset": {
                         "type": ["integer", "null"],
                         "minimum": 1,
-                        "maximum": u64::MAX
+                        "maximum": u64::MAX,
+                        "description": READ_OFFSET_PARAMETER
                     },
                     "limit": {
                         "type": ["integer", "null"],
                         "minimum": 1,
-                        "maximum": u64::MAX
+                        "maximum": u64::MAX,
+                        "description": READ_LIMIT_PARAMETER
                     }
                 },
+                "required": ["action"],
                 "additionalProperties": false
             }),
         }
@@ -298,17 +366,12 @@ impl ToolDefinition {
             definition.description =
                 format!("{READ_DESCRIPTION} Comparison base OID: {}.", base.oid());
         } else {
-            definition.parameters["properties"]["action"]["enum"] =
-                json!(["file", "list", "search", "show"]);
-            definition.parameters["properties"]["side"]["enum"] = json!(["head", null]);
-            definition.description =
-                "Inspect repository worktree text with file, list, or search, or use show with \
-                 side head for committed text. No comparison base is configured; diff and \
-                 show(base) are unavailable. File and show accept path and optional offset/limit; \
-                 list accepts optional path/limit; search requires a literal query (not a regex) \
-                 and accepts optional path/limit. File/show offsets are one-based lines. On \
-                 truncation follow next_offset for file/show; narrow other requests."
-                    .to_string();
+            let properties = &mut definition.parameters["properties"];
+            properties["action"]["enum"] = json!(["file", "list", "search", "show"]);
+            properties["action"]["description"] = json!(READ_ACTION_PARAMETER_WITHOUT_BASE);
+            properties["side"]["enum"] = json!(["head", null]);
+            properties["side"]["description"] = json!(READ_SIDE_PARAMETER_WITHOUT_BASE);
+            definition.description = READ_DESCRIPTION_WITHOUT_BASE.to_string();
         }
 
         definition
@@ -362,12 +425,6 @@ fn repository_path_schema() -> Value {
             "pattern": "(^|/)\\.[gG][iI][tT](/|$)"
         }
     })
-}
-
-fn nullable_schema(mut schema: Value) -> Value {
-    schema["type"] = json!(["string", "null"]);
-
-    schema
 }
 
 /// Provider-neutral model request for one native tool invocation.
@@ -520,6 +577,18 @@ impl ToolCall {
     /// Returns typed `read` arguments when this is a `read` call.
     pub fn read_arguments(&self) -> Option<&ReadArguments> {
         match &self.arguments {
+            ToolArguments::Read(arguments) => Some(arguments),
+            ToolArguments::Write(_)
+            | ToolArguments::Bash(_)
+            | ToolArguments::Malformed(_)
+            | ToolArguments::Unknown(_) => None,
+        }
+    }
+
+    /// Returns mutable typed `read` arguments when this is a `read` call,
+    /// for the engine to resolve their path before the call is recorded.
+    pub(crate) fn read_arguments_mut(&mut self) -> Option<&mut ReadArguments> {
+        match &mut self.arguments {
             ToolArguments::Read(arguments) => Some(arguments),
             ToolArguments::Write(_)
             | ToolArguments::Bash(_)
@@ -760,16 +829,20 @@ pub enum ToolCallArguments<'a> {
 
 /// Structurally validated arguments for one native read-only repository action.
 ///
-/// Omitting `action` preserves the original file-read contract. The other
-/// fields are action-specific. Unsafe paths and field combinations rejected by
-/// an action are retained so the harness can return corrective tool feedback
-/// instead of executing them. `offset` and `limit` are advertised as integers
-/// but also decode from strings holding a canonical decimal integer, such as
-/// `"500"`, under the same range checks.
+/// Omitting `action` preserves the original file-read contract, and the
+/// action `read` names `file`. The other fields are action-specific.
+/// Unsafe paths and field combinations rejected by an action are retained
+/// so the harness can return corrective tool feedback instead of executing
+/// them; an absolute path is retained as such for the harness to resolve
+/// against the repository root. `offset` and `limit` are advertised as
+/// integers but also decode from strings holding a canonical decimal
+/// integer, such as `"500"`, under the same range checks.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ReadArguments {
     #[serde(default, skip_serializing_if = "is_default")]
     action: ReadAction,
+    #[serde(default, skip_serializing_if = "is_default")]
+    ignore_case: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     limit: Option<NonZeroU64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -788,6 +861,11 @@ impl ReadArguments {
     /// Returns the selected repository inspection action.
     pub fn action(&self) -> ReadAction {
         self.action
+    }
+
+    /// Returns whether a `search` matches its query in any letter case.
+    pub fn ignore_case(&self) -> bool {
+        self.ignore_case
     }
 
     /// Returns the optional positive maximum line count.
@@ -823,6 +901,78 @@ impl ReadArguments {
     pub(crate) fn validation_error(&self) -> Option<&'static str> {
         self.validation_error
     }
+
+    /// Returns these arguments with `path` in place of their own,
+    /// validated anew, such as an absolute path resolved against the
+    /// repository root.
+    pub(crate) fn with_path(&self, path: Option<String>) -> Self {
+        Self {
+            path,
+            ..self.clone()
+        }
+        .validated()
+    }
+
+    /// Records why the action rejects these arguments, if it does.
+    fn validated(mut self) -> Self {
+        let path_error = self
+            .path
+            .as_deref()
+            .is_some_and(|path| validate_repository_path(path).is_err())
+            .then_some(INVALID_READ_PATH);
+        let without_search_options = !self.ignore_case;
+        self.validation_error = path_error.or(match self.action {
+            ReadAction::Diff
+                if self.limit.is_none()
+                    && self.offset.is_none()
+                    && self.query.is_none()
+                    && self.side.is_none()
+                    && without_search_options =>
+            {
+                None
+            }
+            ReadAction::File
+                if self.path.is_some()
+                    && self.query.is_none()
+                    && self.side.is_none()
+                    && without_search_options =>
+            {
+                None
+            }
+            ReadAction::List
+                if self.offset.is_none()
+                    && self.query.is_none()
+                    && self.side.is_none()
+                    && without_search_options =>
+            {
+                None
+            }
+            ReadAction::Search
+                if self.query.is_some() && self.offset.is_none() && self.side.is_none() =>
+            {
+                None
+            }
+            ReadAction::Show
+                if self.path.is_some()
+                    && self.side.is_some()
+                    && self.query.is_none()
+                    && without_search_options =>
+            {
+                None
+            }
+            ReadAction::Diff => Some("diff accepts only an optional path"),
+            ReadAction::File => Some("file requires a path and accepts only offset and limit"),
+            ReadAction::List => Some("list accepts only an optional path and limit"),
+            ReadAction::Search => Some(
+                "search requires a query and accepts only an optional path, limit, and ignore_case",
+            ),
+            ReadAction::Show => {
+                Some("show requires a path and side and accepts only offset and limit")
+            }
+        });
+
+        self
+    }
 }
 
 #[derive(Deserialize)]
@@ -830,6 +980,8 @@ impl ReadArguments {
 struct ReadArgumentsWire {
     #[serde(default)]
     action: ReadAction,
+    #[serde(default)]
+    ignore_case: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_optional_positive_integer")]
     limit: Option<NonZeroU64>,
     #[serde(default, deserialize_with = "deserialize_optional_positive_integer")]
@@ -847,68 +999,18 @@ impl<'de> Deserialize<'de> for ReadArguments {
         D: Deserializer<'de>,
     {
         let arguments = ReadArgumentsWire::deserialize(deserializer)?;
-        let path_error = arguments
-            .path
-            .as_deref()
-            .is_some_and(|path| validate_repository_path(path).is_err())
-            .then_some(INVALID_READ_PATH);
-        let validation_error = path_error.or(match arguments.action {
-            ReadAction::Diff
-                if arguments.limit.is_none()
-                    && arguments.offset.is_none()
-                    && arguments.query.is_none()
-                    && arguments.side.is_none() =>
-            {
-                None
-            }
-            ReadAction::File
-                if arguments.path.is_some()
-                    && arguments.query.is_none()
-                    && arguments.side.is_none() =>
-            {
-                None
-            }
-            ReadAction::List
-                if arguments.offset.is_none()
-                    && arguments.query.is_none()
-                    && arguments.side.is_none() =>
-            {
-                None
-            }
-            ReadAction::Search
-                if arguments.query.is_some()
-                    && arguments.offset.is_none()
-                    && arguments.side.is_none() =>
-            {
-                None
-            }
-            ReadAction::Show
-                if arguments.path.is_some()
-                    && arguments.side.is_some()
-                    && arguments.query.is_none() =>
-            {
-                None
-            }
-            ReadAction::Diff => Some("diff accepts only an optional path"),
-            ReadAction::File => Some("file requires a path and accepts only offset and limit"),
-            ReadAction::List => Some("list accepts only an optional path and limit"),
-            ReadAction::Search => {
-                Some("search requires a query and accepts only an optional path and limit")
-            }
-            ReadAction::Show => {
-                Some("show requires a path and side and accepts only offset and limit")
-            }
-        });
 
         Ok(Self {
             action: arguments.action,
+            ignore_case: arguments.ignore_case.unwrap_or_default(),
             limit: arguments.limit,
             offset: arguments.offset,
             path: arguments.path,
             query: arguments.query,
             side: arguments.side,
-            validation_error,
-        })
+            validation_error: None,
+        }
+        .validated())
     }
 }
 
@@ -919,8 +1021,10 @@ impl<'de> Deserialize<'de> for ReadArguments {
 pub enum ReadAction {
     /// Host-bound review diff.
     Diff,
-    /// Current worktree file content.
+    /// Current worktree file content; also decoded from `read`, which some
+    /// models send for it.
     #[default]
+    #[serde(alias = "read")]
     File,
     /// Repository path discovery.
     List,

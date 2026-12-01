@@ -14,4 +14,4 @@ pub(crate) use output::{
     InspectionError, ResultFits, fit_tool_result, invalid_arguments_tool_result,
 };
 pub use output::{ReadError, ReadOutput};
-pub(crate) use runtime::ReadTool;
+pub(crate) use runtime::{ReadTool, repository_relative_path};

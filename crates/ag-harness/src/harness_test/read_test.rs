@@ -235,7 +235,7 @@ async fn returns_schema_valid_read_argument_rejections_to_model() {
                     ModelMessage::ToolResult { content, .. }
                         if serde_json::from_str::<Value>(content).is_ok_and(|value| {
                             value["status"] == "rejected"
-                                && value["error"] == "search requires a query and accepts only an optional path and limit"
+                                && value["error"] == "search requires a query and accepts only an optional path, limit, and ignore_case"
                         })
                 )
             }));
@@ -410,6 +410,83 @@ async fn completes_multiple_read_tools_from_one_model_response() {
     // Assert
     assert_eq!(outcome.output(), &json!({ "summary": "workspace" }));
     assert_eq!(outcome.report().tool_calls().len(), 2);
+}
+
+#[tokio::test]
+async fn records_absolute_read_paths_inside_the_repository_as_relative_paths() {
+    // Arrange
+    let root = tempfile::tempdir().expect("temporary directory");
+    std::fs::write(root.path().join("notes.txt"), "first\n").expect("file");
+    let inside = root.path().join("notes.txt").display().to_string();
+    let git_internal = root.path().join(".git/config").display().to_string();
+    let calls = [
+        ("inside", inside.as_str()),
+        ("outside", "/etc/hosts"),
+        ("git_internal", git_internal.as_str()),
+        ("relative", "notes.txt"),
+    ]
+    .map(|(id, path)| {
+        ToolCall::from_json(
+            id.to_string(),
+            "read",
+            &json!({"path": path}).to_string(),
+            None,
+        )
+        .expect("read call")
+    });
+    let replayed = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&replayed);
+    let mut model = model();
+    let mut sequence = Sequence::new();
+    model
+        .expect_complete()
+        .times(1)
+        .in_sequence(&mut sequence)
+        .return_once(move |_| {
+            Ok(response_without_metadata(ModelResponse::ToolCalls(
+                calls.to_vec(),
+            )))
+        });
+    model
+        .expect_complete()
+        .times(1)
+        .in_sequence(&mut sequence)
+        .returning(move |request| {
+            for message in request.messages() {
+                if let ModelMessage::AssistantToolCalls(calls) = message {
+                    recorded.lock().expect("replayed lock").extend(
+                        calls
+                            .iter()
+                            .filter_map(ToolCall::read_arguments)
+                            .map(|arguments| arguments.path().to_string()),
+                    );
+                }
+            }
+
+            Ok(response_without_metadata(ModelResponse::Output(
+                json!({ "summary": "read" }),
+            )))
+        });
+    let harness = Harness::new(model, unbounded_context_budget())
+        .repository(Repository::fixture(root.path()))
+        .tools(ToolSet::empty().with_read());
+
+    // Act
+    harness
+        .run_once("read the notes", object_schema())
+        .await
+        .expect("turn should finish");
+
+    // Assert
+    assert_eq!(
+        *replayed.lock().expect("replayed lock"),
+        [
+            "notes.txt",
+            "/etc/hosts",
+            git_internal.as_str(),
+            "notes.txt"
+        ]
+    );
 }
 
 #[tokio::test]

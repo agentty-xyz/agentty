@@ -1,7 +1,7 @@
 //! `ReadTool`, the bounded built-in repository inspector, and its read
 //! limits.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::command::{LocalRepositoryCommandRunner, RepositoryCommandRunner};
@@ -44,6 +44,18 @@ impl ReadTool {
         self.execute_file(arguments, arguments.path()).await
     }
 
+    /// Returns the absolute `path` relative to this reader's repository
+    /// root, as [`repository_relative_path`] resolves it.
+    ///
+    /// # Errors
+    /// Returns the errors of [`repository_relative_path`].
+    pub(crate) async fn repository_relative_path(
+        &self,
+        path: &str,
+    ) -> Result<Option<String>, ReadError> {
+        repository_relative_path(self.file_system.as_ref(), &self.repository_root, path).await
+    }
+
     /// Runs one read action and returns its result, bounded to what `fits`
     /// accepts, with its summary.
     pub(crate) async fn execute_inspection(
@@ -76,4 +88,41 @@ impl ReadTool {
             }
         }
     }
+}
+
+/// Returns the absolute `path` relative to `repository_root`: `None` for
+/// the root itself, or for `/` alone, which models send to mean it, else
+/// the components beneath the root, joined by `/`. A path matches the root
+/// as configured or canonicalized, compared lexically, so it is not
+/// resolved through symbolic links; callers validate and contain the
+/// returned path like any other.
+///
+/// # Errors
+/// Returns [`ReadError::OutsideRepository`] for a path outside the root,
+/// or [`ReadError::RepositoryRoot`] when the root cannot be resolved.
+pub(crate) async fn repository_relative_path(
+    file_system: &dyn FileSystem,
+    repository_root: &Path,
+    path: &str,
+) -> Result<Option<String>, ReadError> {
+    if path.chars().all(|character| character == '/') {
+        return Ok(None);
+    }
+    let root = file_system
+        .canonicalize(repository_root)
+        .await
+        .map_err(|source| ReadError::RepositoryRoot { source })?;
+    let requested = Path::new(path);
+    let remainder = [repository_root, root.as_path()]
+        .into_iter()
+        .find_map(|base| requested.strip_prefix(base).ok())
+        .ok_or_else(|| ReadError::OutsideRepository {
+            path: path.to_string(),
+        })?;
+    let components = remainder
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>();
+
+    Ok((!components.is_empty()).then(|| components.join("/")))
 }
