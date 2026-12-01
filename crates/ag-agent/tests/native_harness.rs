@@ -2692,6 +2692,9 @@ async fn text_generation_run_sends_no_instruction_files_tools_or_workspace_polic
 
     // Act
     let submission = client.submit(text_generation).await;
+    // Only a run that prepares a command sandbox creates this directory,
+    // which the utility run below does.
+    let prepared_sandbox = data_root.path().join(".utility").exists();
     let utility = client.submit(utility_request(worktree.path(), None)).await;
 
     // Assert
@@ -2735,12 +2738,9 @@ async fn text_generation_run_sends_no_instruction_files_tools_or_workspace_polic
     let utility: Value = serde_json::from_str(utility).expect("request JSON");
     assert_eq!(utility["tools"][0]["function"]["name"], "read");
     assert_eq!(utility["response_format"], request["response_format"]);
-    assert_eq!(
-        std::fs::read_dir(data_root.path().join(".utility"))
-            .expect("utility temporary parent")
-            .count(),
-        0,
-        "text generation creates no temporary directory"
+    assert!(
+        !prepared_sandbox,
+        "text generation prepares no command sandbox"
     );
 }
 

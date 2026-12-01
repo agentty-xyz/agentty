@@ -268,11 +268,11 @@ clear.
 <a id="usage-title-refinement"></a> The Fast model also refines session titles from the
 overall goal. Draft titles update as messages are staged, committed work uses the
 session commit title, and failed refinement keeps the provisional title. Commits added
-after publishing leave the title unchanged. Generated commit messages and review-request
-titles and descriptions are in English unless the project's agent instructions specify
-another language. Title refinement works from the request text alone: Agentty sends it
-without the project's instruction files, tools, or workspace rules, so expect refined
-titles in English.
+after publishing leave the title unchanged. Generated session titles, commit messages,
+and review-request titles and descriptions are in English unless the project's agent
+instructions specify another language. Harness models are the exception for session
+titles: Agentty sends them the title request without the project's instruction files or
+tools, so they refine titles in English.
 
 A Git index lock is retried for five seconds, then reported as `[Commit Error]`. Agentty
 never removes the lock; wait for active Git operations to finish, and let only the
