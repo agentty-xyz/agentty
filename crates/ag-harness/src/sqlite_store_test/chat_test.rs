@@ -131,7 +131,7 @@ async fn persistent_chat_does_not_store_failed_turns() {
     model
         .expect_complete()
         .times(1)
-        .returning(|_| Err(ModelError::InvalidResponse));
+        .returning(|_| Err(ModelError::ResponseBodyTooLarge));
     let harness = Harness::new(model, unbounded_context_budget()).database(&database_path);
     let mut session = harness
         .session("session-a", schema())

@@ -1315,7 +1315,7 @@ async fn a_failed_turn_reports_the_requests_and_tool_calls_before_its_failure() 
             "read_0",
             &json!({"path": "notes.txt"}),
         ))),
-        Err(ModelError::InvalidResponse),
+        Err(ModelError::ResponseBodyTooLarge),
     ]);
     let events = Arc::new(Mutex::new(Vec::new()));
     let harness = repetition_harness(model, &events);
@@ -1329,7 +1329,7 @@ async fn a_failed_turn_reports_the_requests_and_tool_calls_before_its_failure() 
     // Assert
     assert!(matches!(
         error,
-        TurnError::Model(ModelError::InvalidResponse)
+        TurnError::Model(ModelError::ResponseBodyTooLarge)
     ));
     let events = events.lock().expect("events lock");
     let report = events

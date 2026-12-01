@@ -502,6 +502,9 @@ response. Diagnostics never include model content.
   error result instead of running it. After two such responses in a row, a third
   completes the turn with its partial answer as `RunOutput::Incomplete`, which skips
   schema validation and is flagged in the turn report.
+- A response that finishes with neither an answer nor a tool call is asked again once,
+  with the turn's history kept and its usage recorded; a second one in a row fails the
+  turn.
 
 ## Observability
 

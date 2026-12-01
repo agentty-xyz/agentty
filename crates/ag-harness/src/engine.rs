@@ -76,6 +76,13 @@ const REPETITIVE_OUTPUT_FEEDBACK: &str = "[harness] Your previous response was s
                                           started repeating the same text. Give your answer once, \
                                           without filler or repeated lines.";
 
+/// Request-only feedback after a response that finished with neither an
+/// answer nor a tool call; a second such response in a row fails the turn.
+const EMPTY_RESPONSE_FEEDBACK: &str = "[harness] Your previous response was empty: it had no \
+                                       answer and no tool call. If work remains, continue with a \
+                                       tool call. Otherwise reply now with your final answer in \
+                                       the required output format.";
+
 /// Consecutive tool-call responses in which every call has malformed
 /// arguments that fail a turn; each earlier one is journaled and its calls
 /// are answered with error results. A response with any decodable call
@@ -381,6 +388,7 @@ impl Engine<'_> {
                     continue;
                 }
             };
+            state.asked_after_empty_response = false;
             self.record_turn_request(state, activity, &sent);
             self.publish_requests(state).await?;
 
@@ -743,7 +751,11 @@ impl Engine<'_> {
     /// Once the corrections are spent, or at once for a natively constrained
     /// answer that repeated itself, the turn's requests switch to the
     /// model's fallback structured-output mode instead, at most once per
-    /// turn (see [`Self::structured_output_fallback`]). A request the
+    /// turn (see [`Self::structured_output_fallback`]). An empty response,
+    /// one that finished with neither an answer nor a tool call, is
+    /// re-requested the same way once; the next response in a row that is
+    /// empty too fails the turn, while any accepted response in between
+    /// allows another re-request. A request the
     /// provider rejected as exceeding its context window is refitted under
     /// a lower calibrated ceiling and re-sent; the rejection fails the turn
     /// only once the recoveries are spent or the refit cannot shrink it. Any
@@ -759,6 +771,14 @@ impl Engine<'_> {
         sent: &SentRequest,
     ) -> Result<(), TurnError> {
         let RequestFailure { error, activity } = failure;
+        if matches!(error, ModelError::InvalidResponse) && !state.asked_after_empty_response {
+            state.asked_after_empty_response = true;
+            state.empty_response_corrections += 1;
+            request.record_feedback(EMPTY_RESPONSE_FEEDBACK.to_string());
+            self.record_turn_request(state, activity.rejected(), sent);
+
+            return Ok(());
+        }
         let rejected_output = matches!(
             error,
             ModelError::InvalidJson { .. }
@@ -2061,6 +2081,11 @@ struct TurnState {
     /// model.
     cost: Option<Cost>,
     output_corrections: usize,
+    /// Empty responses the turn re-requested with corrective feedback.
+    empty_response_corrections: usize,
+    /// Whether the turn's last response was empty and re-requested, so one
+    /// more empty response fails the turn.
+    asked_after_empty_response: bool,
     consecutive_malformed_responses: usize,
     malformed_tool_calls: usize,
     repetition_nudges: usize,
@@ -2136,6 +2161,8 @@ impl TurnState {
             published_requests: 0,
             cost: pricing.map(Cost::zero),
             output_corrections: 0,
+            empty_response_corrections: 0,
+            asked_after_empty_response: false,
             consecutive_malformed_responses: 0,
             malformed_tool_calls: 0,
             repetition_nudges: 0,
@@ -2172,7 +2199,10 @@ impl TurnState {
             std::mem::take(&mut self.model_requests),
             std::mem::take(&mut self.rounds.activity),
         )
-        .with_corrections(self.output_corrections, self.malformed_tool_calls)
+        .with_corrections(
+            self.output_corrections + self.empty_response_corrections,
+            self.malformed_tool_calls,
+        )
         .with_repetition_nudges(self.repetition_nudges)
         .with_context_overflow_recoveries(self.overflow.recoveries)
         .with_context_summary_failures(self.context_fit.summary_failures())

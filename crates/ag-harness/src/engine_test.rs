@@ -166,6 +166,36 @@ async fn run_scripted_in_modes(
     context_budget: ContextBudget,
     responses: Vec<Result<ModelResponse, ModelError>>,
     bash: TurnBash,
+    modes: (Option<StructuredOutputMode>, Option<StructuredOutputMode>),
+) -> (Result<crate::TurnOutcome, EngineFailure>, Vec<ModelRequest>) {
+    let completions = responses
+        .into_iter()
+        .map(|response| response.map(ModelCompletion::from_response))
+        .collect();
+
+    run_completions_in_modes(context_budget, completions, bash, modes).await
+}
+
+/// Runs [`run_scripted_with`] against `completions`, which carry the
+/// metadata their provider reported, within an unbounded context budget.
+async fn run_completions(
+    completions: Vec<Result<ModelCompletion, ModelError>>,
+) -> (Result<crate::TurnOutcome, EngineFailure>, Vec<ModelRequest>) {
+    run_completions_in_modes(
+        unbounded_context_budget(),
+        completions,
+        TurnBash::default(),
+        (None, None),
+    )
+    .await
+}
+
+/// Runs [`run_scripted_in_modes`] against `responses` that carry the
+/// metadata their provider reported.
+async fn run_completions_in_modes(
+    context_budget: ContextBudget,
+    responses: Vec<Result<ModelCompletion, ModelError>>,
+    bash: TurnBash,
     (mode, fallback): (Option<StructuredOutputMode>, Option<StructuredOutputMode>),
 ) -> (Result<crate::TurnOutcome, EngineFailure>, Vec<ModelRequest>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -184,7 +214,6 @@ async fn run_scripted_in_modes(
             .expect("responses lock")
             .next()
             .expect("scripted response")
-            .map(ModelCompletion::from_response)
     });
     let model: Arc<dyn Model> = Arc::new(model);
     let file_system: Arc<dyn FileSystem> = Arc::new(LocalFileSystem);
@@ -602,6 +631,186 @@ async fn a_refused_request_fails_the_turn_and_is_reported_with_its_usage() {
         request.completion().and_then(CompletionMetadata::usage),
         Some(&usage)
     );
+}
+
+/// Returns an empty response the provider answered with `usage`.
+fn empty_response(usage: CompletionUsage) -> ModelError {
+    ModelError::InvalidResponse
+        .with_metadata(CompletionMetadata::new("stop").with_usage(Some(usage)))
+}
+
+/// Returns the harness feedback messages of `request`.
+fn harness_feedback(request: &ModelRequest) -> Vec<&str> {
+    request
+        .messages()
+        .iter()
+        .filter_map(|message| match message {
+            ModelMessage::User(text) if text.starts_with("[harness]") => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_empty_response_is_asked_once_for_the_final_answer() {
+    // Arrange
+    let empty_usage = CompletionUsage::default()
+        .with_input_tokens(Some(40))
+        .with_output_tokens(Some(0));
+    let answer_usage = CompletionUsage::default()
+        .with_input_tokens(Some(55))
+        .with_output_tokens(Some(7));
+    let call = read_of("read_0", &json!({"path": "notes.txt"}));
+    let responses = vec![
+        Ok(ModelCompletion::from_response(ModelResponse::ToolCall(
+            call,
+        ))),
+        Err(empty_response(empty_usage)),
+        Ok(ModelCompletion::new(
+            CompletionMetadata::new("stop").with_usage(Some(answer_usage)),
+            ModelResponse::Output(json!({"answer": "ok"})),
+        )),
+    ];
+
+    // Act
+    let (outcome, requests) = run_completions(responses).await;
+
+    // Assert
+    let outcome = outcome
+        .map_err(|failure| failure.error)
+        .expect("the answer after the empty response should be accepted");
+    assert_eq!(outcome.output(), &json!({"answer": "ok"}));
+    assert_eq!(outcome.report().output_corrections(), 1);
+    let reported = outcome.report().model_requests();
+    assert_eq!(
+        reported
+            .iter()
+            .map(ModelRequestActivity::rejected_output)
+            .collect::<Vec<_>>(),
+        [false, true, false]
+    );
+    assert_eq!(
+        reported
+            .iter()
+            .map(|request| request.completion().and_then(CompletionMetadata::usage))
+            .collect::<Vec<_>>(),
+        [None, Some(&empty_usage), Some(&answer_usage)]
+    );
+    assert_eq!(requests.len(), 3);
+    assert_eq!(harness_feedback(&requests[1]), Vec::<&str>::new());
+    assert_eq!(
+        harness_feedback(&requests[2]),
+        [
+            "[harness] Your previous response was empty: it had no answer and no tool call. If \
+             work remains, continue with a tool call. Otherwise reply now with your final answer \
+             in the required output format."
+        ]
+    );
+    // The empty request's history stays whole, followed only by the feedback.
+    assert_eq!(
+        requests[2].messages()[..requests[1].messages().len()],
+        *requests[1].messages()
+    );
+    assert_eq!(
+        requests[2].messages().len(),
+        requests[1].messages().len() + 1
+    );
+}
+
+#[tokio::test]
+async fn a_second_empty_response_in_a_row_fails_the_turn_with_both_usages() {
+    // Arrange
+    let usage = CompletionUsage::default()
+        .with_input_tokens(Some(40))
+        .with_output_tokens(Some(0));
+    let responses = vec![Err(empty_response(usage)), Err(empty_response(usage))];
+
+    // Act
+    let (outcome, requests) = run_completions(responses).await;
+
+    // Assert
+    let failure = outcome.expect_err("the second empty response fails the turn");
+    assert!(matches!(
+        failure.error,
+        TurnError::Model(ModelError::InvalidResponse)
+    ));
+    assert_eq!(failure.error.kind(), crate::ErrorKind::InvalidOutput);
+    assert_eq!(requests.len(), 2);
+    let report = failure.report.expect("failed turn report");
+    assert_eq!(report.output_corrections(), 1);
+    let reported = report.model_requests();
+    assert_eq!(
+        reported
+            .iter()
+            .map(ModelRequestActivity::rejected_output)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+    assert!(
+        reported.iter().all(
+            |request| request.completion().and_then(CompletionMetadata::usage) == Some(&usage)
+        )
+    );
+}
+
+#[tokio::test]
+async fn an_accepted_response_allows_asking_again_after_a_later_empty_one() {
+    // Arrange
+    let call = read_of("read_0", &json!({"path": "notes.txt"}));
+    let responses = vec![
+        Err(ModelError::InvalidResponse),
+        Ok(ModelResponse::ToolCall(call)),
+        Err(ModelError::InvalidResponse),
+        Ok(ModelResponse::Output(json!({"answer": "ok"}))),
+    ];
+
+    // Act
+    let (outcome, requests) = run_scripted(unbounded_context_budget(), responses).await;
+
+    // Assert
+    let outcome = outcome.expect("each empty response is asked again once");
+    assert_eq!(outcome.report().output_corrections(), 2);
+    assert_eq!(requests.len(), 4);
+    assert_eq!(harness_feedback(&requests[3]).len(), 2);
+}
+
+#[tokio::test]
+async fn an_empty_response_does_not_spend_the_invalid_output_corrections() {
+    // Arrange
+    let mut responses = vec![Err(ModelError::InvalidResponse)];
+    responses.extend((0..MAX_OUTPUT_CORRECTIONS).map(|_| Err(invalid_json())));
+    responses.push(Ok(ModelResponse::Output(json!({"answer": "ok"}))));
+
+    // Act
+    let (outcome, requests) = run_scripted(unbounded_context_budget(), responses).await;
+
+    // Assert
+    let outcome = outcome.expect("the corrected answer should be accepted");
+    assert_eq!(
+        outcome.report().output_corrections(),
+        MAX_OUTPUT_CORRECTIONS + 1
+    );
+    assert_eq!(requests.len(), MAX_OUTPUT_CORRECTIONS + 2);
+}
+
+#[tokio::test]
+async fn an_empty_response_after_a_rejected_one_still_fails_when_empty_again() {
+    // Arrange
+    let responses = vec![
+        Err(ModelError::InvalidResponse),
+        Err(invalid_json()),
+        Err(ModelError::InvalidResponse),
+    ];
+
+    // Act
+    let (outcome, requests) = run_scripted(unbounded_context_budget(), responses).await;
+
+    // Assert
+    assert!(matches!(
+        outcome,
+        Err(TurnError::Model(ModelError::InvalidResponse))
+    ));
+    assert_eq!(requests.len(), 3);
 }
 
 #[tokio::test]

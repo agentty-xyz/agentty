@@ -270,9 +270,10 @@ impl TurnReport {
         &self.model_requests
     }
 
-    /// Returns how many final outputs were rejected as invalid JSON or for
-    /// violating the output schema and re-requested with corrective
-    /// feedback. Reports recorded before this field existed report none.
+    /// Returns how many final outputs were rejected as invalid JSON, for
+    /// violating the output schema, or as empty responses and re-requested
+    /// with corrective feedback. Reports recorded before this field existed
+    /// report none.
     pub fn output_corrections(&self) -> usize {
         self.output_corrections
     }
