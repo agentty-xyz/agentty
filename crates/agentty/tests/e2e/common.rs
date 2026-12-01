@@ -60,6 +60,12 @@ const HARNESS_PROVIDER_ENV: [(&str, &str); 15] = [
     ("OPENAI_COMPATIBLE_MODEL", ""),
 ];
 
+/// Git variables every scenario starts with. The host's system Git
+/// configuration can name a credential helper, such as the macOS keychain
+/// one, that the temporary `HOME` cannot reach; skipping it keeps a scenario
+/// from asking the host to store a fixture remote's credentials.
+const HOST_GIT_ENV: [(&str, &str); 1] = [("GIT_CONFIG_NOSYSTEM", "1")];
+
 /// Isolated test environment carrying `agentty_root` and `workdir` paths.
 ///
 /// Use [`BuilderEnv::new`] to create a fresh environment under a temporary
@@ -241,7 +247,9 @@ impl BuilderEnv {
     /// exercising responsive layouts at their intended widths. Clear inherited
     /// tmux state so host shortcuts cannot change captured frames, and the
     /// harness provider environment so a host's keys or local model server
-    /// cannot add ready `ag-harness` models.
+    /// cannot add ready `ag-harness` models, and skip the host's system Git
+    /// configuration so its credential helper is never asked to store a
+    /// fixture remote's credentials.
     fn builder_with_path_and_size(
         &self,
         binary: &Path,
@@ -249,7 +257,7 @@ impl BuilderEnv {
         terminal_cols: u16,
         terminal_rows: u16,
     ) -> PtySessionBuilder {
-        HARNESS_PROVIDER_ENV.iter().fold(
+        HARNESS_PROVIDER_ENV.iter().chain(&HOST_GIT_ENV).fold(
             PtySessionBuilder::new(binary)
                 .size(terminal_cols, terminal_rows)
                 .env("AGENTTY_ROOT", self.agentty_root.to_string_lossy())
@@ -369,6 +377,7 @@ impl BuilderEnv {
         pairs.extend(
             HARNESS_PROVIDER_ENV
                 .iter()
+                .chain(&HOST_GIT_ENV)
                 .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
         );
 
