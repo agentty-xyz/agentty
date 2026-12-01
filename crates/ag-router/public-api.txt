@@ -477,12 +477,14 @@ pub fn ag_router::ChatRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core
 impl core::marker::StructuralPartialEq for ag_router::ChatRequest
 pub struct ag_router::CompletionMetadata
 impl ag_router::CompletionMetadata
+pub fn ag_router::CompletionMetadata::discarded_usage(&self) -> &[ag_router::CompletionUsage]
 pub fn ag_router::CompletionMetadata::finish_reason(&self) -> &str
 pub fn ag_router::CompletionMetadata::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ag_router::CompletionMetadata::response_id(&self) -> core::option::Option<&str>
 pub fn ag_router::CompletionMetadata::response_model(&self) -> core::option::Option<&str>
 pub fn ag_router::CompletionMetadata::system_fingerprint(&self) -> core::option::Option<&str>
 pub fn ag_router::CompletionMetadata::usage(&self) -> core::option::Option<&ag_router::CompletionUsage>
+pub fn ag_router::CompletionMetadata::with_discarded_usage(self, alloc::vec::Vec<ag_router::CompletionUsage>) -> Self
 pub fn ag_router::CompletionMetadata::with_response_id(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ag_router::CompletionMetadata::with_response_model(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ag_router::CompletionMetadata::with_system_fingerprint(self, core::option::Option<alloc::string::String>) -> Self

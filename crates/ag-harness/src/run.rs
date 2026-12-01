@@ -23,7 +23,7 @@ use crate::error::{ErrorKind, RunError};
 use crate::event::{EventSink, EventStream, RunId};
 use crate::input::TurnInput;
 use crate::limit::RunLimits;
-use crate::model::CompletionUsage;
+use crate::model::{CompletionMetadata, CompletionUsage};
 use crate::request_option::{GenerationParams, OutputMode};
 use crate::session::SessionError;
 use crate::store::SessionStore;
@@ -567,15 +567,26 @@ impl Usage {
     pub(crate) fn from_requests(requests: &[ModelRequestActivity]) -> Self {
         requests
             .iter()
-            .map(|request| {
-                Self::from_request(
-                    request
-                        .completion()
-                        .and_then(|completion| completion.usage()),
-                )
-            })
+            .map(|request| Self::from_completion(request.completion()))
             .reduce(Self::saturating_add)
             .unwrap_or_default()
+    }
+
+    /// Converts the usage of one request answered with `completion`: what
+    /// its provider reported for that response and for each earlier
+    /// response to the request that failed inside its stream and was
+    /// discarded and sent again. A response without usage counts as
+    /// unreported unless a discarded one reported some.
+    pub(crate) fn from_completion(completion: Option<&CompletionMetadata>) -> Self {
+        let answered = completion.and_then(CompletionMetadata::usage);
+        let discarded = completion.map_or(&[][..], CompletionMetadata::discarded_usage);
+
+        discarded
+            .iter()
+            .chain(answered)
+            .map(|usage| Self::from_request(Some(usage)))
+            .reduce(Self::saturating_add)
+            .unwrap_or_else(|| Self::from_request(None))
     }
 
     /// Adds `other` to these counts, saturating; `cache_write` stays known

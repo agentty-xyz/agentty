@@ -14,6 +14,10 @@ use crate::provider_spec::StructuredOutputMode;
 use crate::schema::{self, OutputSchema, OutputValidationError};
 use crate::tool::{ToolCall, ToolDefinition};
 
+/// Finish reason in the metadata of a response its provider failed inside
+/// the stream, as Chat Completions gateways name it.
+pub(crate) const STREAM_FAILURE_REASON: &str = "error";
+
 /// Requested depth of provider reasoning.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReasoningEffort {
@@ -240,6 +244,10 @@ impl ModelRequest {
 /// Provider response metadata.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct CompletionMetadata {
+    /// Usage of the request's discarded responses, `None` without any;
+    /// absent from metadata recorded before they were counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    discarded_usage: Option<Box<[CompletionUsage]>>,
     finish_reason: String,
     response_id: Option<String>,
     response_model: Option<String>,
@@ -252,6 +260,7 @@ impl CompletionMetadata {
     /// without identifiers or usage; the `with_` setters add them.
     pub fn new(finish_reason: impl Into<String>) -> Self {
         Self {
+            discarded_usage: None,
             finish_reason: finish_reason.into(),
             response_id: None,
             response_model: None,
@@ -290,6 +299,24 @@ impl CompletionMetadata {
         self.usage = usage;
 
         self
+    }
+
+    /// Returns this metadata with the usage of the request's discarded
+    /// responses, read by [`Self::discarded_usage`].
+    #[must_use]
+    pub fn with_discarded_usage(mut self, discarded_usage: Vec<CompletionUsage>) -> Self {
+        self.discarded_usage =
+            (!discarded_usage.is_empty()).then(|| discarded_usage.into_boxed_slice());
+
+        self
+    }
+
+    /// Returns the usage of each earlier response to the same request that
+    /// its provider failed inside the stream and that was discarded and sent
+    /// again, in order. [`Self::usage`] counts none of it, so a request's
+    /// whole usage is both together.
+    pub fn discarded_usage(&self) -> &[CompletionUsage] {
+        self.discarded_usage.as_deref().unwrap_or_default()
     }
 
     /// Returns the normalized finish reason.
@@ -627,6 +654,27 @@ impl ModelError {
         Self::WithMetadata {
             metadata: Box::new(metadata),
             source: Box::new(self),
+        }
+    }
+
+    /// Returns this failure carrying the usage of the request's `discarded`
+    /// responses, beside the metadata of the response it failed with, if
+    /// any.
+    pub(crate) fn with_discarded_usage(self, discarded: Vec<CompletionUsage>) -> Self {
+        if discarded.is_empty() {
+            return self;
+        }
+        let (metadata, source) = match self {
+            Self::WithMetadata { metadata, source } => (*metadata, source),
+            error => (
+                CompletionMetadata::new(STREAM_FAILURE_REASON),
+                Box::new(error),
+            ),
+        };
+
+        Self::WithMetadata {
+            metadata: Box::new(metadata.with_discarded_usage(discarded)),
+            source,
         }
     }
 

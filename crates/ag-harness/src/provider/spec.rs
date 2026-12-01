@@ -278,8 +278,11 @@ impl Jitter {
 /// spread by [`Jitter::Equal`], or the provider's `Retry-After`, as
 /// delta-seconds or an HTTP date capped at sixty seconds, whichever is
 /// longer. A spent quota (`402`, or a `429` reporting one) and a timed-out
-/// request are never retried, and a stream is never sent again once output
-/// arrived. [`Self::with_retried`] turns kinds off. Cancelling a run stops
+/// request are never retried, and a stream that drops once output arrived
+/// is never sent again. A transient failure a provider reports inside a
+/// stream is retried as the status it stands for, even after output: the
+/// failed response is discarded, and its reported usage counts toward the
+/// request. [`Self::with_retried`] turns kinds off. Cancelling a run stops
 /// a pending wait.
 ///
 /// A rate limit is waited out, since waiting is what clears it. Each retry

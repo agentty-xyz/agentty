@@ -17,6 +17,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::test_support::PostJson as _;
 use super::{HttpTransport, ProviderRequest, RetryClock, RetryCount, TransportError};
+use crate::model;
 use crate::retry::{Jitter, RetryKind, RetryNotice, RetryObserver, RetryPolicy};
 use crate::stream::StreamClosed;
 
@@ -755,6 +756,7 @@ async fn resends_only_streams_that_failed_transiently_without_timing_out() {
         code: Some(code.to_string()),
         message: None,
         status: status.map(|status| reqwest::StatusCode::from_u16(status).expect("valid status")),
+        usage: None,
     };
     let closed = || TransportError::transport(StreamClosed);
     let cases = [
@@ -814,7 +816,7 @@ async fn resends_only_streams_that_failed_transiently_without_timing_out() {
 
         // Act
         let resent = transport
-            .retry_stream(&request, &failure, &mut RetryCount::default())
+            .retry_stream(&request, &failure, true, &mut RetryCount::default())
             .await;
 
         // Assert
@@ -830,6 +832,45 @@ async fn resends_only_streams_that_failed_transiently_without_timing_out() {
             "{failure:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn resends_after_output_only_a_failure_the_provider_reported() {
+    // Arrange
+    let transport = instant_transport();
+    let usage = model::CompletionUsage::default().with_input_tokens(Some(7));
+    let reported = TransportError::StreamFailed {
+        code: Some("504".to_string()),
+        message: Some("Upstream idle timeout exceeded".to_string()),
+        status: Some(reqwest::StatusCode::GATEWAY_TIMEOUT),
+        usage: Some(Box::new(usage)),
+    };
+    let dropped = TransportError::transport(StreamClosed);
+    let observer = Arc::new(RecordingObserver::default());
+    let request = request_to(
+        "http://unused".to_string(),
+        RetryPolicy::default(),
+        &observer,
+    );
+    let mut retries = RetryCount::default();
+
+    // Act
+    let resent_reported = transport
+        .retry_stream(&request, &reported, false, &mut retries)
+        .await;
+    let resent_dropped = transport
+        .retry_stream(&request, &dropped, false, &mut retries)
+        .await;
+
+    // Assert
+    assert!(resent_reported);
+    assert!(!resent_dropped);
+    let notices = observer.notices();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, RetryKind::ServerError);
+    assert_eq!(notices[0].status, Some(504));
+    assert_eq!(reported.discarded_usage(), Some(usage));
+    assert_eq!(dropped.discarded_usage(), None);
 }
 
 #[tokio::test]

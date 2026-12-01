@@ -240,10 +240,7 @@ impl<'spec> AnthropicBackend<'spec> {
         let payload = serde_json::to_value(payload).map_err(model::ModelError::request)?;
         let response = self
             .send(payload, sends_thinking, output_tool.is_some())
-            .await
-            .map_err(|error| {
-                error.into_model_error(&self.policy.display_name, &self.policy.overflow_markers)
-            })?;
+            .await?;
 
         Ok(self.decode(&response, output_tool.is_some()))
     }
@@ -252,13 +249,16 @@ impl<'spec> AnthropicBackend<'spec> {
     /// `sends_thinking` holds, under the model's [`ThinkingBinding`]: with the
     /// binding beta when every account checks it, and once more dropping
     /// the invalidated blocks when an account that checks it rejects a
-    /// replayed block whose conversation changed.
+    /// replayed block whose conversation changed. The response, or else
+    /// the failure, carries the usage of each response discarded on the
+    /// way.
     async fn send(
         &self,
         mut payload: Value,
         sends_thinking: bool,
         output_tool: bool,
-    ) -> Result<MessagesResponse, TransportError> {
+    ) -> Result<MessagesResponse, model::ModelError> {
+        let mut discarded = Vec::new();
         let binding = if sends_thinking {
             self.policy.thinking_binding
         } else {
@@ -275,7 +275,7 @@ impl<'spec> AnthropicBackend<'spec> {
             payload.clone(),
         )
         .with_retry(self.policy.retry, self.observer.clone());
-        match self.create(&request, output_tool).await {
+        let sent = match self.create(&request, output_tool, &mut discarded).await {
             Err(error)
                 if binding == ThinkingBinding::OnRejection && is_binding_rejection(&error) =>
             {
@@ -287,9 +287,20 @@ impl<'spec> AnthropicBackend<'spec> {
                 )
                 .with_retry(self.policy.retry, self.observer.clone());
 
-                self.create(&dropping, output_tool).await
+                self.create(&dropping, output_tool, &mut discarded).await
             }
             sent => sent,
+        };
+
+        match sent {
+            Ok(mut response) => {
+                response.discarded_usage = discarded;
+
+                Ok(response)
+            }
+            Err(error) => Err(error
+                .into_model_error(&self.policy.display_name, &self.policy.overflow_markers)
+                .with_discarded_usage(discarded)),
         }
     }
 
@@ -317,12 +328,15 @@ impl<'spec> AnthropicBackend<'spec> {
     /// deltas as they arrive and the input of a call to [`OUTPUT_TOOL_NAME`]
     /// as answer text when `output_tool` holds, or reads the one JSON
     /// message of a server that does not stream. A stream that fails
-    /// before any content, such as on an `overloaded_error` event or by
-    /// dropping, is sent again as [`HttpTransport::retry_stream`] decides.
+    /// before any content, such as by dropping, or on an `error` event such
+    /// as an `overloaded_error`, even after content, is sent again as
+    /// [`HttpTransport::retry_stream`] decides; the failed response is
+    /// discarded, and the usage it reported is added to `discarded`.
     async fn create(
         &self,
         request: &ProviderRequest,
         output_tool: bool,
+        discarded: &mut Vec<model::CompletionUsage>,
     ) -> Result<MessagesResponse, TransportError> {
         let mut retries = RetryCount::default();
         loop {
@@ -335,11 +349,13 @@ impl<'spec> AnthropicBackend<'spec> {
             let before_content = events.blocks.is_empty();
             match read.and_then(|()| events.finish()) {
                 Err(failure)
-                    if before_content
-                        && self
-                            .http
-                            .retry_stream(request, &failure, &mut retries)
-                            .await => {}
+                    if self
+                        .http
+                        .retry_stream(request, &failure, before_content, &mut retries)
+                        .await =>
+                {
+                    discarded.extend(failure.discarded_usage());
+                }
                 finished => return finished,
             }
         }
@@ -1074,6 +1090,11 @@ impl EventReader for MessageStream {
                     code: error.kind,
                     message: error.message,
                     status,
+                    usage: self
+                        .response
+                        .usage
+                        .as_ref()
+                        .map(|usage| Box::new(model::CompletionUsage::from(usage))),
                 });
             }
             _ => {}
@@ -1287,6 +1308,10 @@ impl<'a> From<&'a tool::ToolDefinition> for ToolPayload<'a> {
 struct MessagesResponse {
     #[serde(default, deserialize_with = "deserialize_optional")]
     content: Option<Vec<Value>>,
+    /// Usage of the request's earlier responses that failed inside their
+    /// streams and were sent again.
+    #[serde(skip)]
+    discarded_usage: Vec<model::CompletionUsage>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     id: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
@@ -1302,6 +1327,7 @@ struct MessagesResponse {
 impl MessagesResponse {
     fn metadata(&self, finish_reason: String) -> model::CompletionMetadata {
         model::CompletionMetadata::new(finish_reason)
+            .with_discarded_usage(self.discarded_usage.clone())
             .with_response_id(self.id.clone())
             .with_response_model(self.model.clone())
             .with_usage(self.usage.as_ref().map(model::CompletionUsage::from))

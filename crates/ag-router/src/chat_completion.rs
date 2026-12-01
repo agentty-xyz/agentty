@@ -172,11 +172,17 @@ impl<'spec> ChatCompletionBackend<'spec> {
             payload,
         )
         .with_retry(self.policy.retry, self.observer.clone());
-        let completion = self
-            .create(&request_body, output_tool.is_some())
+        let mut discarded = Vec::new();
+        let created = self
+            .create(&request_body, output_tool.is_some(), &mut discarded)
             .await
-            .map_err(|error| self.map_completion_error(error))?
-            .ok_or(model::ModelError::InvalidResponse)?;
+            .map_err(|error| self.map_completion_error(error))
+            .and_then(|completion| completion.ok_or(model::ModelError::InvalidResponse));
+        let mut completion = match created {
+            Ok(completion) => completion,
+            Err(error) => return Err(error.with_discarded_usage(discarded)),
+        };
+        completion.metadata = completion.metadata.with_discarded_usage(discarded);
 
         Ok(self.decode(completion, output_tool.is_some()))
     }
@@ -562,11 +568,15 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// `output_tool` holds, or the one JSON completion
     /// of a server that does not stream; `None` for a response without
     /// choices. A stream that fails before any content, such as by
-    /// dropping, is sent again as [`HttpTransport::retry_stream`] decides.
+    /// dropping, or that its provider fails with an error inside it, even
+    /// after content, is sent again as [`HttpTransport::retry_stream`]
+    /// decides; the failed response is discarded, and the usage it reported
+    /// is added to `discarded`.
     async fn create(
         &self,
         request: &ProviderRequest,
         output_tool: bool,
+        discarded: &mut Vec<model::CompletionUsage>,
     ) -> Result<Option<ChatCompletion>, TransportError> {
         let mut retries = RetryCount::default();
         loop {
@@ -580,13 +590,21 @@ impl<'spec> ChatCompletionBackend<'spec> {
             let mut chunks = ChunkStream::new(self.deltas.is_some()).with_output_tool(output_tool);
             let read = self.read(&mut response, &mut chunks).await;
             let before_content = chunks.content_bytes == 0;
-            match read.and_then(|()| chunks.finish()) {
+            // A failure the provider reported outranks whatever ended the
+            // reading after it.
+            let finished = match chunks.take_failure(&self.policy.overflow_markers) {
+                Some(failure) => Err(failure),
+                None => read.and_then(|()| chunks.finish()),
+            };
+            match finished {
                 Err(failure)
-                    if before_content
-                        && self
-                            .http
-                            .retry_stream(request, &failure, &mut retries)
-                            .await => {}
+                    if self
+                        .http
+                        .retry_stream(request, &failure, before_content, &mut retries)
+                        .await =>
+                {
+                    discarded.extend(failure.discarded_usage());
+                }
                 finished => return finished.map(Some),
             }
         }
@@ -770,6 +788,9 @@ struct ChunkStream {
     /// Deltas read but not yet reported.
     deltas: Vec<ResponseDelta>,
     events: SseDecoder,
+    /// Failure the provider reported inside the stream, which is read on to
+    /// its end for the usage that may follow.
+    failure: Option<ChunkError>,
     finish_reason: Option<String>,
     id: Option<String>,
     model: Option<String>,
@@ -799,6 +820,16 @@ impl ChunkStream {
         self.output_tool = output_tool;
 
         self
+    }
+
+    /// Takes the failure the provider reported inside the stream, if any,
+    /// classified against the provider's `overflow_markers` and with the
+    /// usage reported for the failed response.
+    fn take_failure(&mut self, overflow_markers: &[String]) -> Option<TransportError> {
+        let failure = self.failure.take()?;
+        let usage = self.usage.take().map(model::CompletionUsage::from);
+
+        Some(failure.into_transport_error(overflow_markers, usage))
     }
 
     /// Returns the completion, failing when no choice finished.
@@ -935,11 +966,7 @@ impl EventReader for ChunkStream {
         let chunk = serde_json::from_str::<ChatCompletionChunk>(data)
             .map_err(TransportError::InvalidResponse)?;
         if let Some(error) = chunk.error {
-            return Err(TransportError::StreamFailed {
-                code: error.code,
-                message: error.message,
-                status: None,
-            });
+            self.failure.get_or_insert(error);
         }
         self.id = self.id.take().or(chunk.id);
         self.model = self.model.take().or(chunk.model);
@@ -1219,10 +1246,50 @@ struct ChatCompletionChunk {
 /// A failure a provider reported inside its stream.
 #[derive(Deserialize)]
 struct ChunkError {
-    #[serde(default, deserialize_with = "deserialize_optional")]
-    code: Option<String>,
+    /// Error code: a name, or a number such as the HTTP status a gateway
+    /// would have answered with.
+    #[serde(default)]
+    code: Value,
+    #[serde(default, deserialize_with = "deserialize_optional", rename = "type")]
+    kind: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     message: Option<String>,
+}
+
+impl ChunkError {
+    /// Returns this failure with the `usage` reported for its response and
+    /// the HTTP status its code or type stands for when either names a
+    /// transient failure, so it is retried and classified as that status
+    /// is; one carrying a shared or one of the provider's
+    /// `overflow_markers` stays a context-window overflow.
+    fn into_transport_error(
+        self,
+        overflow_markers: &[String],
+        usage: Option<model::CompletionUsage>,
+    ) -> TransportError {
+        let code = match self.code {
+            Value::String(code) => Some(code),
+            Value::Number(code) => Some(code.to_string()),
+            _ => None,
+        };
+        let description = format!(
+            "{} {}",
+            code.as_deref().unwrap_or_default(),
+            self.message.as_deref().unwrap_or_default()
+        );
+        let status = if http::has_context_overflow_marker(&description, overflow_markers) {
+            None
+        } else {
+            http::stream_failure_status([code.as_deref(), self.kind.as_deref()])
+        };
+
+        TransportError::StreamFailed {
+            code: code.or(self.kind),
+            message: self.message,
+            status,
+            usage: usage.map(Box::new),
+        }
+    }
 }
 
 #[derive(Deserialize)]

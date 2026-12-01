@@ -930,6 +930,37 @@ impl StreamedItems {
         .await;
     }
 
+    /// Closes the items of a response that failed while it streamed and is
+    /// sent again, so the retried response opens its own: its reasoning and
+    /// message items complete with the text streamed into them, as those of
+    /// any discarded response do, and its tool-call items stay open, since
+    /// their calls never run.
+    #[cfg(any(
+        feature = "providers-anthropic",
+        feature = "providers-compat",
+        feature = "providers-openai"
+    ))]
+    pub(crate) async fn discard(&self, sink: &EventSink) {
+        let open = std::mem::take(&mut *self.state.lock().await);
+        let reasoning = open.reasoning.map(|streamed| {
+            let item = Item::Reasoning {
+                text: streamed.text,
+            };
+
+            (streamed.id, item)
+        });
+        let message = open.message.map(|streamed| {
+            let item = Item::Message {
+                text: streamed.text,
+            };
+
+            (streamed.id, item)
+        });
+        for (id, item) in reasoning.into_iter().chain(message) {
+            sink.emit(RunEventKind::ItemCompleted { id, item }).await;
+        }
+    }
+
     /// Streams `text` into the response's reasoning item, for
     /// [`ItemKind::Reasoning`], or else its message item, starting it at
     /// the first fragment.

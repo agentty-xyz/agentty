@@ -273,6 +273,34 @@ fn request_usage_keeps_cache_writes_only_when_every_request_reports_them() {
 }
 
 #[test]
+fn completion_usage_counts_the_responses_discarded_before_it() {
+    // Arrange
+    let reported = |input| {
+        CompletionUsage::default()
+            .with_input_tokens(Some(input))
+            .with_output_tokens(Some(1))
+    };
+    let answered = CompletionMetadata::new("stop")
+        .with_usage(Some(reported(40)))
+        .with_discarded_usage(vec![reported(30), reported(20)]);
+    let failed = CompletionMetadata::new("error").with_discarded_usage(vec![reported(30)]);
+    let unreported = CompletionMetadata::new("stop");
+
+    // Act
+    let answered = Usage::from_completion(Some(&answered));
+    let failed = Usage::from_completion(Some(&failed));
+    let unreported = Usage::from_completion(Some(&unreported));
+    let unanswered = Usage::from_completion(None);
+
+    // Assert
+    assert_eq!(answered, usage(90, 0, 3));
+    // A failure without a response of its own is not an unreported request.
+    assert_eq!(failed, usage(30, 0, 1));
+    assert_eq!(unreported.unreported_requests, 1);
+    assert_eq!(unanswered, unreported);
+}
+
+#[test]
 fn cost_sums_keep_a_shared_source_and_mix_different_ones() {
     // Arrange
     let host = Cost::of(&usage(1_000, 0, 0), Pricing::new(1_000_000, 0));

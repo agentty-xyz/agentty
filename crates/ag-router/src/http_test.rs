@@ -13,6 +13,7 @@ use super::test_support::PostJson as _;
 use super::{
     ERROR_BODY_LIMIT_BYTES, HttpTransport, ProviderRequest, RetryClock, SUCCESS_BODY_LIMIT_BYTES,
     TransportError, append_success_chunk, has_context_overflow_marker, is_quota_exceeded,
+    stream_failure_status,
 };
 use crate::model;
 use crate::retry::RetryPolicy;
@@ -387,6 +388,7 @@ fn stream_failures_classify_by_their_code_and_message() {
         code: code.map(str::to_string),
         message: Some("try later".to_string()),
         status: None,
+        usage: None,
     };
 
     // Act
@@ -398,7 +400,62 @@ fn stream_failures_classify_by_their_code_and_message() {
     assert_eq!(description, "model API stream reported a failure");
     assert!(overflow.is_context_overflow());
     assert_eq!(unknown.error_class(), model::ErrorClass::Provider);
+    assert_eq!(unknown.http_status(), None);
+    assert!(unknown.metadata().is_none());
     assert!(error_chain(&unknown).contains("Gateway response failed with `unknown`: try later"));
+}
+
+#[test]
+fn stream_failure_names_stand_for_the_status_of_a_transient_failure() {
+    // Arrange
+    let cases = [
+        ([Some("504"), None], Some(504)),
+        ([Some("429"), None], Some(429)),
+        ([Some("529"), None], Some(529)),
+        ([Some("rate_limit_exceeded"), None], Some(429)),
+        ([Some("server_error"), None], Some(500)),
+        ([None, Some("overloaded_error")], Some(529)),
+        ([Some("unlisted"), Some("timeout")], Some(504)),
+        ([Some("400"), Some("invalid_request_error")], None),
+        ([Some("content_policy_violation"), None], None),
+        ([None, None], None),
+    ];
+
+    for (names, expected) in cases {
+        // Act
+        let status = stream_failure_status(names).map(|status| status.as_u16());
+
+        // Assert
+        assert_eq!(status, expected, "{names:?}");
+    }
+}
+
+#[test]
+fn a_stream_failure_with_usage_keeps_it_with_the_status_it_stands_for() {
+    // Arrange
+    let usage = model::CompletionUsage::default()
+        .with_input_tokens(Some(12))
+        .with_output_tokens(Some(3));
+    let failure = TransportError::StreamFailed {
+        code: Some("504".to_string()),
+        message: Some("Upstream idle timeout exceeded".to_string()),
+        status: Some(reqwest::StatusCode::GATEWAY_TIMEOUT),
+        usage: Some(Box::new(usage)),
+    };
+
+    // Act
+    let error = failure.into_model_error("Gateway", &[]);
+
+    // Assert
+    assert_eq!(error.error_class(), model::ErrorClass::Provider);
+    assert_eq!(error.http_status(), Some(504));
+    let metadata = error.metadata().expect("the failed response's metadata");
+    assert_eq!(metadata.finish_reason(), "error");
+    assert_eq!(metadata.usage(), Some(&usage));
+    assert!(
+        error_chain(&error)
+            .contains("Gateway response failed with `504`: Upstream idle timeout exceeded")
+    );
 }
 
 #[test]

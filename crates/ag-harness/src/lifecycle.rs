@@ -1046,7 +1046,7 @@ impl ModelRequestLifecycle {
     ) {
         self.active = false;
         // A request without both counts has an unknown charge, not zero.
-        let usage = Usage::from_request(completion.as_ref().and_then(CompletionMetadata::usage));
+        let usage = Usage::from_completion(completion.as_ref());
         let pricing = self.pricing.filter(|_| usage.unreported_requests == 0);
         let cost = pricing.map(|pricing| Cost::of(&usage, pricing));
         let cost_upper_bound = pricing.is_some_and(|pricing| {

@@ -113,8 +113,9 @@ impl Jitter {
 /// [`Jitter::Equal`], or the provider's `Retry-After`, given as
 /// delta-seconds or an HTTP date and capped at sixty seconds, whichever is
 /// longer. A spent quota (`402`, or a `429` reporting one) and a timed-out
-/// request are never retried, and a stream is never sent again once any of
-/// its output arrived. [`Self::with_retried`] turns kinds off.
+/// request are never retried, and a stream that drops once any of its
+/// output arrived is never sent again. [`Self::with_retried`] turns kinds
+/// off.
 ///
 /// A rate limit is waited out, since waiting is what clears it. Each retry
 /// of a `429` waits until the reset the response reports plus a jittered
@@ -140,8 +141,15 @@ impl Jitter {
 /// separate budgets: a call sends at most [`Self::with_max_attempts`]
 /// requests answered with a server error or overload, and retries at most
 /// [`Self::with_max_connection_retries`] connection failures beside them.
-/// A failure a provider reports inside a stream before any output counts
-/// against the budget of the status it stands for.
+///
+/// A transient failure a provider reports inside a stream it answered with
+/// `200`, such as an Anthropic `overloaded_error` event or a Chat
+/// Completions `error` whose code is `504`, is retried as the status it
+/// stands for and counts against that status's budget, even after output
+/// arrived: the failed response is discarded, nothing of it reaches the
+/// completion, and [`crate::CompletionMetadata::discarded_usage`] keeps the
+/// usage it reported. The retry reported to the [`RetryObserver`] tells a
+/// host to drop the deltas it was given for that response.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct RetryPolicy {
@@ -413,7 +421,9 @@ impl Default for RetryPolicy {
 }
 
 /// One retry a transport is about to wait for, reported to a
-/// [`RetryObserver`].
+/// [`RetryObserver`]. The response the failed request was streaming, if
+/// any, is discarded: the deltas reported for it are no part of the
+/// completion, and the retried response reports its own from the start.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct RetryNotice {

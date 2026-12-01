@@ -1,7 +1,9 @@
 //! Streams that fail before any output are sent again under the
 //! specification's retry policy, for every wire protocol, and streams that
-//! fail after output arrived never are: a raw socket server drops or closes
-//! each scripted stream where a test needs it.
+//! drop after output arrived never are: a raw socket server drops or closes
+//! each scripted stream where a test needs it. A stream its provider fails
+//! with a transient error inside it is discarded and sent again even after
+//! output arrived.
 
 use std::error::Error;
 use std::fmt::Write as _;
@@ -388,6 +390,261 @@ async fn stops_resending_a_dropping_stream_once_connection_retries_run_out()
             "{endpoint}"
         );
     }
+
+    Ok(())
+}
+
+/// Returns a Chat Completions stream that streams reasoning, one whole tool
+/// call, and the start of another, and then fails with `error` inside the
+/// stream, reporting `prompt_tokens` of usage in its last chunk.
+fn failed_chat_stream(error: &Value, prompt_tokens: u64) -> String {
+    let call = |index: u64, arguments: &str| {
+        json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+            "index": index, "id": format!("call_{index}"), "type": "function",
+            "function": {"name": "bash", "arguments": arguments}
+        }]}}]})
+    };
+    let failed = json!({"index": 0, "delta": {"content": "", "role": "assistant"},
+        "finish_reason": "error"});
+    let mut body = sse(&[
+        json!({"id": "chat_0", "model": "model",
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}),
+        json!({"choices": [{"index": 0, "delta": {"reasoning_content": "Thinking"}}]}),
+        call(0, "{\"command\":\"ls\"}"),
+        call(1, "{\"action\":\"search\""),
+        json!({"id": "chat_0", "model": "model", "choices": [], "error": error}),
+        json!({"choices": [failed]}),
+        json!({"choices": [failed], "usage": {
+            "prompt_tokens": prompt_tokens, "completion_tokens": 9,
+            "total_tokens": prompt_tokens + 9
+        }}),
+    ]);
+    body.push_str("data: [DONE]\n\n");
+
+    body
+}
+
+/// Returns the input tokens of each response `metadata` counts as discarded.
+fn discarded_input_tokens(metadata: &ag_router::CompletionMetadata) -> Vec<Option<u64>> {
+    metadata
+        .discarded_usage()
+        .iter()
+        .map(|usage| usage.input_tokens())
+        .collect()
+}
+
+#[tokio::test]
+async fn resends_a_stream_its_provider_failed_after_partial_output() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let protocol = Protocol::chat_completions();
+    let error = json!({"code": 504, "message": "Upstream idle timeout exceeded",
+        "metadata": {"error_type": "timeout"}});
+    let mut whole = sse(&protocol.whole);
+    whole.push_str(&sse(&[json!({"choices": [], "usage": {
+        "prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42
+    }})]));
+    whole.push_str("data: [DONE]\n\n");
+    let server = ScriptedServer::start(vec![
+        (failed_chat_stream(&error, 30), Ending::Closed),
+        (whole, Ending::Closed),
+    ])?;
+    let recorder = Arc::new(Recorder::default());
+
+    // Act
+    let completion = execute(&protocol.router(&server.address), &recorder).await?;
+
+    // Assert
+    let Completion::Text { text, metadata, .. } = completion else {
+        return Err("the retried response should answer in text".into());
+    };
+    assert_eq!(text, "Ada");
+    assert_eq!(metadata.finish_reason(), "stop");
+    assert_eq!(
+        metadata.usage().and_then(|usage| usage.input_tokens()),
+        Some(40)
+    );
+    assert_eq!(discarded_input_tokens(&metadata), vec![Some(30)]);
+    assert_eq!(server.accepted(), 2);
+    let notices = recorder.notices()?;
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, RetryKind::ServerError);
+    assert_eq!(notices[0].status, Some(504));
+    assert_eq!(
+        recorder.deltas()?,
+        vec![
+            ResponseDelta::Reasoning("Thinking".to_string()),
+            ResponseDelta::ToolArguments {
+                arguments: "{\"command\":\"ls\"}".to_string(),
+                index: 0,
+            },
+            ResponseDelta::ToolArguments {
+                arguments: "{\"action\":\"search\"".to_string(),
+                index: 1,
+            },
+            ResponseDelta::Text("Ada".to_string()),
+        ]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn waits_out_a_rate_limit_reported_inside_a_stream() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let protocol = Protocol::chat_completions();
+    let error = json!({"type": "rate_limit_exceeded", "message": "Slow down"});
+    let server = ScriptedServer::start(vec![
+        (failed_chat_stream(&error, 30), Ending::Closed),
+        (protocol.whole_stream(), Ending::Closed),
+    ])?;
+    let recorder = Arc::new(Recorder::default());
+
+    // Act
+    let completion = execute(&protocol.router(&server.address), &recorder).await;
+
+    // Assert
+    assert!(
+        matches!(&completion, Ok(Completion::Text { text, .. }) if text == "Ada"),
+        "{completion:?}"
+    );
+    assert_eq!(server.accepted(), 2);
+    let notices = recorder.notices()?;
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, RetryKind::RateLimited);
+    assert_eq!(notices[0].status, Some(429));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn never_resends_a_stream_failure_that_is_not_transient() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let protocol = Protocol::chat_completions();
+    let rejected = json!({"code": "content_policy_violation", "message": "Blocked"});
+    let overflow = json!({"code": 500, "message": "This exceeds the maximum context length"});
+    let quota = json!({"code": 429, "message": "You exceeded your current quota"});
+
+    for (error, overflows, quota_exceeded, status) in [
+        (rejected, false, false, None),
+        (overflow, true, false, None),
+        (quota, false, true, Some(429)),
+    ] {
+        let server = ScriptedServer::start(vec![
+            (failed_chat_stream(&error, 30), Ending::Closed),
+            (protocol.whole_stream(), Ending::Closed),
+        ])?;
+        let recorder = Arc::new(Recorder::default());
+
+        // Act
+        let failure = execute(&protocol.router(&server.address), &recorder)
+            .await
+            .err()
+            .ok_or("a failure that is not transient should fail the request")?;
+
+        // Assert
+        assert_eq!(server.accepted(), 1, "{error}");
+        assert!(recorder.notices()?.is_empty(), "{error}");
+        assert_eq!(failure.is_context_overflow(), overflows, "{error}");
+        assert_eq!(failure.is_quota_exceeded(), quota_exceeded, "{error}");
+        assert_eq!(failure.http_status(), status, "{error}");
+        let usage = failure.metadata().and_then(|metadata| metadata.usage());
+        assert_eq!(usage.and_then(|usage| usage.input_tokens()), Some(30));
+        let message = error["message"].as_str().unwrap_or_default();
+        assert!(failure.to_string().contains(message), "{failure}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn fails_as_the_status_a_stream_failure_stands_for_once_retries_run_out()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let error = json!({"code": 504, "message": "Upstream idle timeout exceeded"});
+    let unreported = sse(&[json!({"choices": [], "error": error})]);
+    let policy = RetryPolicy::default()
+        .with_base_delay(Duration::from_millis(1))
+        .with_max_attempts(2);
+
+    for (last, last_usage) in [
+        (failed_chat_stream(&error, 31), Some(31)),
+        (unreported, None),
+    ] {
+        // The provider's failure outranks the drop that follows it.
+        let server = ScriptedServer::start(vec![
+            (failed_chat_stream(&error, 30), Ending::Dropped),
+            (last, Ending::Closed),
+        ])?;
+        let router = Router::new([ProviderSpec::new(
+            "custom",
+            WireProtocol::ChatCompletions,
+            format!("http://{}/v1", server.address),
+        )
+        .with_retry(policy)]);
+        let recorder = Arc::new(Recorder::default());
+
+        // Act
+        let failure = execute(&router, &recorder)
+            .await
+            .err()
+            .ok_or("a stream that keeps failing should fail the request")?;
+
+        // Assert
+        assert_eq!(server.accepted(), 2);
+        assert_eq!(recorder.notices()?.len(), 1);
+        assert_eq!(failure.error_class(), ErrorClass::Provider);
+        assert_eq!(failure.http_status(), Some(504));
+        assert!(
+            failure
+                .to_string()
+                .contains("response failed with `504`: Upstream idle timeout exceeded"),
+            "{failure}"
+        );
+        let metadata = failure.metadata().ok_or("the failure keeps its usage")?;
+        assert_eq!(metadata.finish_reason(), "error");
+        assert_eq!(
+            metadata.usage().and_then(|usage| usage.input_tokens()),
+            last_usage
+        );
+        assert_eq!(discarded_input_tokens(metadata), vec![Some(30)]);
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn resends_an_anthropic_stream_that_reports_an_overload_after_output()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let protocol = Protocol::anthropic();
+    let mut failed = protocol.preamble.clone();
+    failed.extend(protocol.output.iter().cloned());
+    failed.push(json!({"type": "error",
+        "error": {"type": "overloaded_error", "message": "Overloaded"}}));
+    let server = ScriptedServer::start(vec![
+        (sse(&failed), Ending::Closed),
+        (protocol.whole_stream(), Ending::Closed),
+    ])?;
+    let recorder = Arc::new(Recorder::default());
+
+    // Act
+    let completion = execute(&protocol.router(&server.address), &recorder).await?;
+
+    // Assert
+    let Completion::Text { text, metadata, .. } = completion else {
+        return Err("the retried response should answer in text".into());
+    };
+    assert_eq!(text, "Ada");
+    assert_eq!(discarded_input_tokens(&metadata), vec![Some(1)]);
+    assert_eq!(server.accepted(), 2);
+    let notices = recorder.notices()?;
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, RetryKind::Overloaded);
+    assert_eq!(notices[0].status, Some(529));
+    assert_eq!(
+        recorder.deltas()?.last(),
+        Some(&ResponseDelta::Text("Ada".to_string()))
+    );
 
     Ok(())
 }

@@ -167,11 +167,10 @@ impl<'spec> ResponsesBackend<'spec> {
             let before_output = !events.output_started;
             match read {
                 Err(failure)
-                    if before_output
-                        && self
-                            .http
-                            .retry_stream(request, &failure, &mut retries)
-                            .await => {}
+                    if self
+                        .http
+                        .retry_stream(request, &failure, before_output, &mut retries)
+                        .await => {}
                 finished => return finished,
             }
         }

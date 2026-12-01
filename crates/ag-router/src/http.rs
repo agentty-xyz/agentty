@@ -265,19 +265,22 @@ impl HttpTransport {
     }
 
     /// Decides whether to send `request` again after `failure` ended its
-    /// stream before any output arrived; the caller must not ask once
-    /// output arrived, since its deltas may already have been reported.
+    /// stream, `before_output` when none of its output had arrived.
     ///
     /// A failure the provider reported inside the stream, such as an
     /// Anthropic `overloaded_error` event, is retried as an unsuccessful
-    /// response with the status it stands for; a stream that dropped or
-    /// closed early, but did not time out, as a connection failure. The
+    /// response with the status it stands for, whatever output arrived
+    /// before it: the caller discards that response, and the retry reported
+    /// to the request's observer tells a host to drop the deltas it was
+    /// given. A stream that dropped or closed early, but did not time out,
+    /// is retried as a connection failure, only before any output. The
     /// request's [`RetryPolicy`] and the call's `retries` decide, and a
     /// retry is reported to the request's observer and waited out first.
     pub(crate) async fn retry_stream(
         &self,
         request: &ProviderRequest,
         failure: &TransportError,
+        before_output: bool,
         retries: &mut RetryCount,
     ) -> bool {
         match failure {
@@ -285,6 +288,7 @@ impl HttpTransport {
                 code,
                 message,
                 status: Some(status),
+                ..
             } => {
                 let description = format!(
                     "{} {}",
@@ -297,7 +301,8 @@ impl HttpTransport {
                         .await
             }
             TransportError::Transport(source)
-                if is_dropped_stream(source.as_ref())
+                if before_output
+                    && is_dropped_stream(source.as_ref())
                     && retries.allows(&request.retry, RetryKind::Connection) =>
             {
                 self.wait_connection_retry(request, retries).await;
@@ -531,6 +536,41 @@ pub(crate) async fn decode_success_body<Response: DeserializeOwned>(
     serde_json::from_slice(&body).map_err(TransportError::InvalidResponse)
 }
 
+/// HTTP status each transient failure a provider reports inside a stream
+/// stands for, by its numeric `code` or by the name in its `code` or
+/// `type`: a rate limit, a server error, an overload, or an upstream
+/// timeout, which the same failure of an unstreamed request answers with.
+const STREAM_FAILURE_STATUSES: [(&str, u16); 16] = [
+    ("429", 429),
+    ("500", 500),
+    ("502", 502),
+    ("503", 503),
+    ("504", 504),
+    ("529", 529),
+    ("api_error", 500),
+    ("internal_server_error", 500),
+    ("overloaded", 529),
+    ("overloaded_error", 529),
+    ("rate_limit_error", 429),
+    ("rate_limit_exceeded", 429),
+    ("server_error", 500),
+    ("service_unavailable", 503),
+    ("timeout", 504),
+    ("timeout_error", 504),
+];
+
+/// Returns the HTTP status the first of `names`, the `code` and `type` of a
+/// failure reported inside a stream, stands for, or `None` when neither
+/// names a transient failure.
+pub(crate) fn stream_failure_status(names: [Option<&str>; 2]) -> Option<reqwest::StatusCode> {
+    names.into_iter().flatten().find_map(|name| {
+        STREAM_FAILURE_STATUSES
+            .iter()
+            .find(|(known, _)| *known == name)
+            .and_then(|(_, status)| reqwest::StatusCode::from_u16(*status).ok())
+    })
+}
+
 /// Classifies a failure `provider` reported inside a stream it had already
 /// begun answering, such as an input over the context window, by its
 /// `code` and `message`.
@@ -663,6 +703,8 @@ pub(crate) enum TransportError {
         code: Option<String>,
         message: Option<String>,
         status: Option<reqwest::StatusCode>,
+        /// Usage the provider reported for the failed response.
+        usage: Option<Box<model::CompletionUsage>>,
     },
     #[error("model API transport failed: {0}")]
     Transport(#[source] Box<dyn Error + Send + Sync>),
@@ -677,6 +719,16 @@ impl TransportError {
     /// carry keys.
     pub(crate) fn reqwest(error: reqwest::Error) -> Self {
         Self::transport(error.without_url())
+    }
+
+    /// Returns the usage of the response this failure discards when its
+    /// request is sent again: what a provider reported with a failure
+    /// inside its stream.
+    pub(crate) fn discarded_usage(&self) -> Option<model::CompletionUsage> {
+        match self {
+            Self::StreamFailed { usage, .. } => usage.as_deref().copied(),
+            _ => None,
+        }
     }
 
     /// Classifies this failure for `provider`, recognizing a context-window
@@ -714,12 +766,26 @@ impl TransportError {
             Self::ResponseBodyTooLarge => model::ModelError::ResponseBodyTooLarge,
             Self::RepetitiveOutput => model::ModelError::RepetitiveOutput,
             Self::StreamFailed {
-                code: Some(code),
+                code,
                 message,
-                status: Some(status),
-            } => streamed_rejection(provider, overflow_markers, status, code, message),
-            Self::StreamFailed { code, message, .. } => {
-                streamed_failure(provider, overflow_markers, code, message)
+                status,
+                usage,
+            } => {
+                let error = match (code, status) {
+                    (Some(code), Some(status)) => {
+                        streamed_rejection(provider, overflow_markers, status, code, message)
+                    }
+                    (code, _) => streamed_failure(provider, overflow_markers, code, message),
+                };
+                // A failed response that reported usage keeps it, so the
+                // request is still charged what it cost.
+                match usage {
+                    Some(usage) => error.with_metadata(
+                        model::CompletionMetadata::new(model::STREAM_FAILURE_REASON)
+                            .with_usage(Some(*usage)),
+                    ),
+                    None => error,
+                }
             }
             error @ Self::Transport(_) => model::ModelError::classified_request(
                 model::ModelErrorType::Transport,
