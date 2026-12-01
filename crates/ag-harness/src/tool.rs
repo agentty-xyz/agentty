@@ -38,11 +38,11 @@ const BASH_FULL_SANDBOX: &str = "Run Bash in the host sandbox: workspace reads a
                                  writes need host grants, and network access is denied.";
 /// `bash` clause on the repository's Git metadata, which every enforcing
 /// executor keeps read-only.
-const BASH_READ_ONLY_GIT: &str = "Git metadata is read-only: `git status`, `git diff`, and `git \
-                                  log` work, but staging, committing, stashing, and creating or \
-                                  switching branches fail, as do hook runners that stash the work \
-                                  tree unless given explicit files (e.g. `--files <paths>`). Do \
-                                  not retry them; the host commits your changes after the turn.";
+const BASH_READ_ONLY_GIT: &str =
+    "Git metadata is read-only: `git status`, `git diff`, and `git log` work, but staging, \
+     committing, stashing, and creating or switching branches fail. Do not retry them; the host \
+     commits your changes after the turn. Hook runners that stash the work tree fail the same \
+     way; pass explicit files (e.g. `--files <paths>`).";
 /// `bash` clause naming the granted temporary directory, for an enforcing
 /// executor whose configuration has one.
 const BASH_TEMPORARY_DIRECTORY: &str = "Write scratch files under `$TMPDIR`, not `/tmp`.";
@@ -90,7 +90,8 @@ const READ_PATH_PARAMETER: &str = "File or directory, such as `src/lib.rs`. Requ
 const READ_QUERY_PARAMETER: &str = "Required for `search`: literal text, not a regular \
                                     expression, such as an identifier or an exact error string.";
 /// Schema description of the `read` `ignore_case` argument.
-const READ_IGNORE_CASE_PARAMETER: &str = "`search` only: true matches any letter case.";
+const READ_IGNORE_CASE_PARAMETER: &str =
+    "`search` only: true matches any letter case; case-sensitive otherwise.";
 /// Schema description of the `read` `side` argument.
 const READ_SIDE_PARAMETER: &str =
     "Required for `show`: `head` is the latest commit, `base` the comparison base.";
@@ -101,7 +102,7 @@ const READ_SIDE_PARAMETER_WITHOUT_BASE: &str = "Required for `show`: `head` is t
 const READ_OFFSET_PARAMETER: &str = "`file` and `show` only: one-based first line.";
 /// Schema description of the `read` `limit` argument.
 const READ_LIMIT_PARAMETER: &str =
-    "Most lines of `file` or `show`, paths of `list`, or matches of `search` to return.";
+    "Max lines of `file` or `show`, paths of `list`, or matches of `search` to return.";
 /// `read` path a corrected example call names when the rejected call had no
 /// usable one.
 const READ_EXAMPLE_PATH: &str = "src/lib.rs";
@@ -915,6 +916,26 @@ impl ReadArguments {
         call["action"] = self.action.as_str().into();
 
         call
+    }
+
+    /// Returns the fields the action requires that these arguments lack.
+    pub(crate) fn missing_fields(&self) -> Vec<&'static str> {
+        let pages = matches!(self.action, ReadAction::File | ReadAction::Show);
+
+        [
+            ("path", pages && self.path.is_none()),
+            (
+                "query",
+                self.action == ReadAction::Search && self.query.is_none(),
+            ),
+            (
+                "side",
+                self.action == ReadAction::Show && self.side.is_none(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(field, missing)| missing.then_some(field))
+        .collect()
     }
 
     /// Returns a call its action accepts that is closest to this one: it

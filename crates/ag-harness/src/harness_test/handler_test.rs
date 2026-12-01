@@ -38,7 +38,7 @@ use crate::{ComparisonBase, Repository, RunRequest, TurnOptions};
 /// `read`, `write`, and `bash_none` entries of [`BUILTIN_DEFINITIONS`], and
 /// changes only with a deliberate change to what models are sent.
 const BUILTIN_DEFINITIONS_SHA256: &str =
-    "b4c470ca34fe9d0cb156a013eabb4147dc4351155ce3e45d9c5e7b2e97b7b35b";
+    "cbd6904478f5876e8707f6cb665acdf1108026e3d40196567c7fdc82b17ce3b1";
 
 /// Every distinct built-in definition, by key, as `[name, description,
 /// parameters]`.

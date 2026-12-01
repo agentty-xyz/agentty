@@ -445,19 +445,35 @@ pub(crate) fn fit_tool_result(content: &str, fits: ResultFits<'_>) -> Option<Str
 /// Renders the result that answers a `read` whose `arguments` its action
 /// rejects with `error`: the arguments as received and the closest call the
 /// action accepts, so the model can correct the call instead of repeating
-/// it. The example is built from `resolved`, the arguments with an absolute
-/// path already resolved. `path` is the call's summary, as in every
-/// rejected `read` result.
+/// it. The hint first names the required fields the call lacks. The example
+/// is built from `resolved`, the arguments with an absolute path already
+/// resolved. `path` is the call's summary, as in every rejected `read`
+/// result.
 pub(crate) fn invalid_arguments_tool_result(
     error: &str,
     path: &str,
     arguments: &ReadArguments,
     resolved: &ReadArguments,
 ) -> String {
+    let missing = resolved
+        .missing_fields()
+        .iter()
+        .map(|field| format!("`{field}`"))
+        .collect::<Vec<_>>();
+    let hint = if missing.is_empty() {
+        INVALID_ARGUMENTS_HINT.to_string()
+    } else {
+        format!(
+            "Missing required {}: add {}. {INVALID_ARGUMENTS_HINT}",
+            missing.join(" and "),
+            if missing.len() == 1 { "it" } else { "them" }
+        )
+    };
+
     serde_json::json!({
         "error": schema_contract::bounded_diagnostic(error),
         "example": resolved.corrected_example().call_value(),
-        "hint": INVALID_ARGUMENTS_HINT,
+        "hint": hint,
         "path": path,
         "received": arguments.call_value(),
         "status": "rejected",

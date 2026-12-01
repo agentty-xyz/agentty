@@ -44,7 +44,7 @@
             "boolean",
             "null"
           ],
-          "description": "`search` only: true matches any letter case."
+          "description": "`search` only: true matches any letter case; case-sensitive otherwise."
         },
         "side": {
           "type": [
@@ -73,7 +73,7 @@
           ],
           "minimum": 1,
           "maximum": 18446744073709551615,
-          "description": "Most lines of `file` or `show`, paths of `list`, or matches of `search` to return."
+          "description": "Max lines of `file` or `show`, paths of `list`, or matches of `search` to return."
         }
       },
       "required": [
@@ -175,7 +175,7 @@
             "boolean",
             "null"
           ],
-          "description": "`search` only: true matches any letter case."
+          "description": "`search` only: true matches any letter case; case-sensitive otherwise."
         },
         "side": {
           "type": [
@@ -205,7 +205,7 @@
           ],
           "minimum": 1,
           "maximum": 18446744073709551615,
-          "description": "Most lines of `file` or `show`, paths of `list`, or matches of `search` to return."
+          "description": "Max lines of `file` or `show`, paths of `list`, or matches of `search` to return."
         }
       },
       "required": [
@@ -216,7 +216,7 @@
   ],
   "bash_file_system": [
     "bash",
-    "Run Bash in a host filesystem sandbox: workspace reads are allowed, writes need host grants, and network access is unrestricted. Git metadata is read-only: `git status`, `git diff`, and `git log` work, but staging, committing, stashing, and creating or switching branches fail, as do hook runners that stash the work tree unless given explicit files (e.g. `--files <paths>`). Do not retry them; the host commits your changes after the turn. Output and duration are bounded; long output keeps each stream's start and end. Applied writes are not rolled back.",
+    "Run Bash in a host filesystem sandbox: workspace reads are allowed, writes need host grants, and network access is unrestricted. Git metadata is read-only: `git status`, `git diff`, and `git log` work, but staging, committing, stashing, and creating or switching branches fail. Do not retry them; the host commits your changes after the turn. Hook runners that stash the work tree fail the same way; pass explicit files (e.g. `--files <paths>`). Output and duration are bounded; long output keeps each stream's start and end. Applied writes are not rolled back.",
     {
       "type": "object",
       "properties": {
@@ -234,7 +234,7 @@
   ],
   "bash_file_system_and_network": [
     "bash",
-    "Run Bash in the host sandbox: workspace reads are allowed, writes need host grants, and network access is denied. Git metadata is read-only: `git status`, `git diff`, and `git log` work, but staging, committing, stashing, and creating or switching branches fail, as do hook runners that stash the work tree unless given explicit files (e.g. `--files <paths>`). Do not retry them; the host commits your changes after the turn. Output and duration are bounded; long output keeps each stream's start and end. Applied writes are not rolled back.",
+    "Run Bash in the host sandbox: workspace reads are allowed, writes need host grants, and network access is denied. Git metadata is read-only: `git status`, `git diff`, and `git log` work, but staging, committing, stashing, and creating or switching branches fail. Do not retry them; the host commits your changes after the turn. Hook runners that stash the work tree fail the same way; pass explicit files (e.g. `--files <paths>`). Output and duration are bounded; long output keeps each stream's start and end. Applied writes are not rolled back.",
     {
       "type": "object",
       "properties": {

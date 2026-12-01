@@ -558,9 +558,9 @@ fn bash_definition_states_exactly_the_executor_enforcement() {
     let limits = " Output and duration are bounded; long output keeps each stream's start and \
                   end. Applied writes are not rolled back.";
     let git = " Git metadata is read-only: `git status`, `git diff`, and `git log` work, but \
-               staging, committing, stashing, and creating or switching branches fail, as do hook \
-               runners that stash the work tree unless given explicit files (e.g. `--files \
-               <paths>`). Do not retry them; the host commits your changes after the turn.";
+               staging, committing, stashing, and creating or switching branches fail. Do not \
+               retry them; the host commits your changes after the turn. Hook runners that stash \
+               the work tree fail the same way; pass explicit files (e.g. `--files <paths>`).";
 
     // Act
     let unsandboxed = ToolDefinition::bash(Enforcement::None);
