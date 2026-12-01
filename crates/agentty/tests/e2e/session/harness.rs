@@ -2451,14 +2451,14 @@ fn compaction_answer(number: usize) -> String {
 }
 
 /// Scripts a local OpenAI-compatible server that runs `qwen3:latest` with a
-/// 16,384-token window, answers each numbered question, and writes the
+/// 18,432-token window, answers each numbered question, and writes the
 /// summary that compacts the session's earlier turns.
 async fn small_window_provider() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/models"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": [{"id": "qwen3:latest", "max_model_len": 16384}]
+            "data": [{"id": "qwen3:latest", "max_model_len": 18432}]
         })))
         .mount(&server)
         .await;
