@@ -22,6 +22,8 @@ pub mod launch_configuration_list_editor;
 pub mod launch_configuration_overlay;
 /// Pixel-art nerpa shown above the composer before the first message.
 pub mod nerpa_greeting;
+/// Per-session timing of the nerpa greeting's surfacing and dive.
+pub mod nerpa_timeline;
 /// Explicit project discovery invitation, input, and result selection.
 pub mod project_catalog_overlay;
 /// Most-recently-opened project switcher popup.

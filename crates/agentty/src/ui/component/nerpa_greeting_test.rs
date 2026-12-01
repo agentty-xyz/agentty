@@ -1,5 +1,5 @@
-//! Nerpa greeting pixel art, sheen animation, colorless fallback, and
-//! placement unit tests.
+//! Nerpa greeting pixel art, tail wag, surfacing and diving scenes,
+//! colorless fallback, and placement unit tests.
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -8,8 +8,11 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 use super::{
-    ART_WIDTH, NERPA_PIXELS, NerpaGreeting, TAIL_COLUMN, TAIL_PERIOD_MS, TAIL_POSES, TAIL_REST_MS,
-    TAIL_STEP_MS, TAIL_WAG, Tone,
+    ART_WIDTH, DIVE_DURATION_MS, DIVE_LEAP, Facing, HEADROOM_ROWS, LEAP_STEP_MS, NERPA_PIXELS,
+    NerpaGreeting, NerpaScene, RIPPLE_STEP_MS, SPLASH_STEP_MS, SURFACE_DURATION_MS, SURFACE_LEAP,
+    SURFACE_RIPPLE_MS, SURFACE_SPLASH_COLUMN, SURFACE_SPLASH_START_MS, Stage, TAIL_AIRBORNE_POSE,
+    TAIL_COLUMN, TAIL_PERIOD_MS, TAIL_POSES, TAIL_REST_MS, TAIL_REST_POSE, TAIL_STEP_MS, TAIL_WAG,
+    Tone, WATER_RECEDE_MS, WATER_WIDTH, WATERLINE_ROW,
 };
 use crate::ui::{Component, style};
 
@@ -19,6 +22,22 @@ const REST_MILLIS: u128 = 1_782_864_000_000;
 /// Area one column wider and two rows taller than the art and its padding,
 /// which places the art's top-left cell at column `1`, row `2`.
 const ROOMY_AREA: Rect = Rect::new(0, 0, 34, 9);
+
+/// Area holding the whole stage: the art's top-left cell at column `39`,
+/// row `3`, the water from column `3`, and the leap headroom from row `1`.
+const STAGE_AREA: Rect = Rect::new(0, 0, 72, 10);
+
+/// Returns a stage with the seal at `seal`, no splash, a resting tail, and
+/// no water.
+fn still_stage(seal: (i32, i32, Facing)) -> Stage {
+    Stage {
+        ripple_phase: 0,
+        seal,
+        splash: None,
+        tail_pose: TAIL_REST_POSE,
+        water_width: 0,
+    }
+}
 
 /// Strip of [`ROOMY_AREA`] painted by the tail poses.
 const TAIL_AREA: Rect = Rect::new(27, 2, 6, 6);
@@ -279,7 +298,7 @@ fn test_render_mid_wag_moves_only_the_hind_flippers() {
 #[test]
 fn test_tone_color_maps_onto_theme_palette() {
     // Arrange
-    let tones = [Tone::Ice, Tone::Body, Tone::Highlight];
+    let tones = [Tone::Ice, Tone::Body, Tone::Highlight, Tone::Water];
 
     // Act
     let colors = tones.map(Tone::color);
@@ -291,6 +310,7 @@ fn test_tone_color_maps_onto_theme_palette() {
             style::palette::accent_soft(),
             style::palette::text_muted(),
             style::palette::text(),
+            style::palette::accent(),
         ]
     );
 }
@@ -324,4 +344,305 @@ fn test_paint_skips_when_area_holds_content_outside_art() {
 
     // Assert
     assert_eq!(buffer, expected_buffer);
+}
+
+#[test]
+fn test_scene_surfaces_then_rests_and_dives_then_ends() {
+    // Arrange
+    let last_surfacing_ms = SURFACE_DURATION_MS - 1;
+    let last_diving_ms = DIVE_DURATION_MS - 1;
+
+    // Act
+    let opened = NerpaScene::after_opening(0);
+    let surfacing = NerpaScene::after_opening(last_surfacing_ms);
+    let resting = NerpaScene::after_opening(SURFACE_DURATION_MS);
+    let dive_start = NerpaScene::after_first_message(0);
+    let diving = NerpaScene::after_first_message(last_diving_ms);
+    let dived = NerpaScene::after_first_message(DIVE_DURATION_MS);
+
+    // Assert
+    assert_eq!(opened, NerpaScene::Surfacing { elapsed_ms: 0 });
+    assert_eq!(
+        surfacing,
+        NerpaScene::Surfacing {
+            elapsed_ms: last_surfacing_ms
+        }
+    );
+    assert_eq!(resting, NerpaScene::Resting);
+    assert_eq!(dive_start, Some(NerpaScene::Diving { elapsed_ms: 0 }));
+    assert_eq!(
+        diving,
+        Some(NerpaScene::Diving {
+            elapsed_ms: last_diving_ms
+        })
+    );
+    assert_eq!(dived, None);
+}
+
+#[test]
+fn test_surfacing_opens_on_rippling_water_beside_the_floe() {
+    // Arrange
+    let mut buffer = Buffer::empty(STAGE_AREA);
+
+    // Act
+    let is_painted = NerpaGreeting::new(REST_MILLIS)
+        .scene(NerpaScene::Surfacing { elapsed_ms: 0 })
+        .paint(&mut buffer, STAGE_AREA);
+
+    // Assert
+    let rows = area_text(&buffer, STAGE_AREA);
+    assert!(is_painted);
+    assert!(rows[..9].iter().all(|row| row.trim().is_empty()));
+    assert_eq!(painted(&buffer, 3, 9), ("█", style::palette::accent()));
+    assert_eq!(painted(&buffer, 5, 9), ("▄", style::palette::accent()));
+    assert_eq!(
+        painted(&buffer, 40, 9),
+        ("▀", style::palette::accent_soft())
+    );
+}
+
+#[test]
+fn test_surfacing_leap_turns_toward_the_water_and_lands_at_rest() {
+    // Arrange
+    let apex_ms = SURFACE_RIPPLE_MS + 6 * LEAP_STEP_MS;
+    let landed_ms = SURFACE_RIPPLE_MS + LEAP_STEP_MS * 13;
+
+    // Act
+    let rising = Stage::new(
+        NerpaScene::Surfacing {
+            elapsed_ms: apex_ms,
+        },
+        REST_MILLIS,
+    );
+    let turned = Stage::new(
+        NerpaScene::Surfacing {
+            elapsed_ms: apex_ms + LEAP_STEP_MS,
+        },
+        REST_MILLIS,
+    );
+    let landed = Stage::new(
+        NerpaScene::Surfacing {
+            elapsed_ms: landed_ms,
+        },
+        REST_MILLIS,
+    );
+
+    // Assert
+    assert_eq!(rising.seal, SURFACE_LEAP[6]);
+    assert_eq!(rising.seal.2, Facing::Right);
+    assert_eq!(rising.tail_pose, TAIL_AIRBORNE_POSE);
+    assert_eq!(turned.seal.2, Facing::Left);
+    assert_eq!(landed.seal, (0, 0, Facing::Left));
+    assert_eq!(landed.tail_pose, TAIL_REST_POSE);
+}
+
+#[test]
+fn test_seal_facing_the_floe_mirrors_the_art() {
+    // Arrange
+    let facing_water = still_stage((0, 0, Facing::Left));
+    let facing_floe = still_stage((0, 0, Facing::Right));
+    let last_column = i32::try_from(ART_WIDTH).expect("art width") - 1;
+
+    // Act
+    let mirrors = (0..WATERLINE_ROW).all(|row| {
+        (0..=last_column).all(|column| {
+            facing_floe.seal_pixel(column, row)
+                == facing_water.seal_pixel(last_column - column, row)
+        })
+    });
+    let beyond_art = facing_floe.seal_pixel(last_column + 1, 6);
+
+    // Assert
+    assert!(mirrors);
+    assert_eq!(beyond_art, None);
+}
+
+#[test]
+fn test_seal_hides_under_the_water_and_behind_the_ice() {
+    // Arrange
+    let submerged = still_stage(SURFACE_LEAP[0]);
+    let raised = still_stage((0, -4, Facing::Left));
+
+    // Act
+    let submerged_is_hidden = (-HEADROOM_ROWS * 2..WATERLINE_ROW + 2)
+        .all(|row| (-WATER_WIDTH..0).all(|column| submerged.seal_pixel(column, row).is_none()));
+    let raised_hides_its_belly = (WATERLINE_ROW..WATERLINE_ROW + 2)
+        .all(|row| (0..32).all(|column| raised.seal_pixel(column, row).is_none()));
+    let raised_head = raised.seal_pixel(6, -3);
+
+    // Assert
+    assert!(submerged_is_hidden);
+    assert!(raised_hides_its_belly);
+    assert_eq!(raised_head, Some(Tone::Body));
+}
+
+#[test]
+fn test_splash_droplets_show_while_the_seal_breaks_the_surface() {
+    // Arrange
+    let splash_end_ms = SURFACE_SPLASH_START_MS + SPLASH_STEP_MS * 3;
+    let mut splashing = still_stage(SURFACE_LEAP[0]);
+    splashing.splash = Some((SURFACE_SPLASH_COLUMN, 0));
+
+    // Act
+    let before = Stage::new(
+        NerpaScene::Surfacing {
+            elapsed_ms: SURFACE_SPLASH_START_MS - 1,
+        },
+        REST_MILLIS,
+    );
+    let during = Stage::new(
+        NerpaScene::Surfacing {
+            elapsed_ms: SURFACE_SPLASH_START_MS + SPLASH_STEP_MS,
+        },
+        REST_MILLIS,
+    );
+    let after = Stage::new(
+        NerpaScene::Surfacing {
+            elapsed_ms: splash_end_ms,
+        },
+        REST_MILLIS,
+    );
+
+    // Assert
+    assert_eq!(before.splash, None);
+    assert_eq!(during.splash, Some((SURFACE_SPLASH_COLUMN, 1)));
+    assert_eq!(after.splash, None);
+    assert_eq!(
+        splashing.pixel(SURFACE_SPLASH_COLUMN - 2, WATERLINE_ROW - 1),
+        Some(Tone::Highlight)
+    );
+    assert_eq!(
+        splashing.pixel(SURFACE_SPLASH_COLUMN - 1, WATERLINE_ROW - 1),
+        None
+    );
+    assert_eq!(splashing.pixel(SURFACE_SPLASH_COLUMN, 0), None);
+    assert_eq!(splashing.pixel(SURFACE_SPLASH_COLUMN - 20, 10), None);
+}
+
+#[test]
+fn test_water_ripples_drift_away_from_the_floe_then_recede() {
+    // Arrange
+    let crest_columns = |stage: &Stage| -> Vec<i32> {
+        (-12..0)
+            .filter(|column| stage.water_pixel(*column, WATERLINE_ROW).is_some())
+            .collect()
+    };
+
+    // Act
+    let calm = Stage::new(NerpaScene::Diving { elapsed_ms: 0 }, REST_MILLIS);
+    let drifted = Stage::new(
+        NerpaScene::Diving {
+            elapsed_ms: RIPPLE_STEP_MS,
+        },
+        REST_MILLIS,
+    );
+    let receding = Stage::new(
+        NerpaScene::Diving {
+            elapsed_ms: DIVE_DURATION_MS - WATER_RECEDE_MS / 2,
+        },
+        REST_MILLIS,
+    );
+
+    // Assert
+    assert_eq!(crest_columns(&calm), [-12, -11, -6, -5]);
+    assert_eq!(crest_columns(&drifted), [-12, -7, -6, -1]);
+    assert_eq!(calm.water_width, WATER_WIDTH);
+    assert_eq!(receding.water_width, WATER_WIDTH / 2);
+    assert_eq!(calm.water_pixel(-1, WATERLINE_ROW + 1), Some(Tone::Water));
+    assert_eq!(calm.water_pixel(-1, WATERLINE_ROW - 1), None);
+    assert_eq!(calm.water_pixel(0, WATERLINE_ROW + 1), None);
+    assert_eq!(receding.water_pixel(-WATER_WIDTH, WATERLINE_ROW + 1), None);
+}
+
+#[test]
+fn test_dive_leaps_head_first_and_holds_under_water() {
+    // Arrange
+    let leap_ms = LEAP_STEP_MS * u128::try_from(DIVE_LEAP.len()).expect("leap length");
+
+    // Act
+    let airborne = Stage::new(
+        NerpaScene::Diving {
+            elapsed_ms: 3 * LEAP_STEP_MS,
+        },
+        REST_MILLIS,
+    );
+    let submerged = Stage::new(
+        NerpaScene::Diving {
+            elapsed_ms: leap_ms + 1,
+        },
+        REST_MILLIS,
+    );
+    let held = Stage::leap_position(&DIVE_LEAP, u128::MAX);
+
+    // Assert
+    assert_eq!(airborne.seal, DIVE_LEAP[3]);
+    assert_eq!(airborne.tail_pose, TAIL_AIRBORNE_POSE);
+    assert_eq!(submerged.seal, DIVE_LEAP[DIVE_LEAP.len() - 1]);
+    assert_eq!(held, DIVE_LEAP[DIVE_LEAP.len() - 1]);
+}
+
+#[test]
+fn test_dive_passes_behind_transcript_text() {
+    // Arrange
+    let mut buffer = Buffer::empty(STAGE_AREA);
+    buffer.set_string(0, 0, "Say hello", ratatui::style::Style::default());
+    buffer.set_string(34, 2, "xyz", ratatui::style::Style::default());
+    let diving = NerpaGreeting::new(REST_MILLIS).scene(NerpaScene::Diving {
+        elapsed_ms: 3 * LEAP_STEP_MS,
+    });
+
+    // Act
+    let painted = diving.paint(&mut buffer, STAGE_AREA);
+
+    // Assert
+    let rows = area_text(&buffer, STAGE_AREA);
+    assert!(painted);
+    assert!(rows[0].starts_with("Say hello"));
+    assert_eq!(&rows[2][34..37], "xyz");
+    assert!(rows[2].contains('▄'));
+}
+
+#[test]
+fn test_dive_skips_when_its_resting_place_holds_content() {
+    // Arrange
+    let mut buffer = Buffer::empty(STAGE_AREA);
+    buffer[(50, 5)].set_char('x');
+    let expected_buffer = buffer.clone();
+
+    // Act
+    let painted = NerpaGreeting::new(REST_MILLIS)
+        .scene(NerpaScene::Diving { elapsed_ms: 0 })
+        .paint(&mut buffer, STAGE_AREA);
+
+    // Assert
+    assert!(!painted);
+    assert_eq!(buffer, expected_buffer);
+}
+
+#[test]
+fn test_paint_clips_the_leap_to_its_area() {
+    // Arrange
+    let buffer_area = Rect::new(0, 0, 60, 20);
+    let area = Rect::new(10, 10, 40, 8);
+    let mut buffer = Buffer::empty(buffer_area);
+
+    // Act
+    let painted = NerpaGreeting::new(REST_MILLIS)
+        .scene(NerpaScene::Surfacing {
+            elapsed_ms: SURFACE_RIPPLE_MS + 6 * LEAP_STEP_MS,
+        })
+        .paint(&mut buffer, area);
+
+    // Assert
+    assert!(painted);
+    assert!(
+        area_text(&buffer, area)
+            .iter()
+            .any(|row| !row.trim().is_empty())
+    );
+    for position in buffer_area.positions() {
+        if !area.contains(position) {
+            assert_eq!(buffer[position].symbol(), " ");
+        }
+    }
 }

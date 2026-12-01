@@ -120,6 +120,8 @@ async fn session_prompt_chat_focus_toggle() -> E2eResult {
                     .wait_for_text("Type your message", 5000)
                     .write_text(PROMPT_FOCUS_DRAFT_TEXT)
                     .wait_for_text(PROMPT_FOCUS_DRAFT_TEXT, 5000)
+                    // The nerpa greeting surfaces before it settles.
+                    .wait_for_stable_frame(300, 5000)
                     .viewing_pause_ms(1500)
                     .capture_labeled("composer_focused", "The composer accepts the typed draft")
                     .press_key("Tab")
@@ -141,6 +143,8 @@ async fn session_prompt_chat_focus_toggle() -> E2eResult {
                     )
                     .press_key("Enter")
                     .wait_for_text("Enter: send", 5000)
+                    // Reopening the empty session surfaces the nerpa again.
+                    .wait_for_stable_frame(300, 5000)
                     .viewing_pause_ms(1500)
                     .capture_labeled(
                         "restored_composer",
@@ -486,6 +490,8 @@ async fn prompt_multiline_via_alt_enter() -> E2eResult {
                     .compose(&common::switch_to_tab("Sessions"))
                     .viewing_pause_ms(2000)
                     .compose(&common::open_new_session_prompt())
+                    // The nerpa greeting surfaces before it settles.
+                    .wait_for_stable_frame(300, 5000)
                     .viewing_pause_ms(1500)
                     .write_text("first line")
                     .wait_for_text("first line", 3000)
@@ -704,9 +710,13 @@ fn assert_session_prompt_chat_focus_toggle(
     );
 }
 
-/// Verify the nerpa greeting sits above a fresh composer, drops its right
-/// whiskers on this colorless terminal, and disappears once the first message
-/// is sent.
+/// Verify the nerpa greeting surfaces and settles above a fresh composer,
+/// drops its right whiskers on this colorless terminal, and dives away once
+/// the first message is sent.
+///
+/// The surfacing and diving frames are timed by real monotonic time, so the
+/// scenario asserts the settled states on both sides; unit tests cover the
+/// frames in between.
 #[tokio::test]
 async fn nerpa_greeting_hides_after_first_message() -> E2eResult {
     // Arrange
@@ -722,12 +732,17 @@ async fn nerpa_greeting_hides_after_first_message() -> E2eResult {
                     .press_key("a")
                     .press_key("Enter")
                     .wait_for_text(NERPA_GREETING_HEAD, 5000)
-                    .capture_labeled("greeting", "Nerpa greets a fresh session")
+                    .wait_for_stable_frame(500, 5000)
+                    .capture_labeled("greeting", "Nerpa settles on its floe")
                     .write_text("Say hello")
                     .wait_for_text("Say hello", 3000)
                     .press_key("Enter")
                     .wait_for_text(CLAUDE_STRUCTURED_RESPONSE_TEXT, 30000)
-                    .capture_labeled("first_reply", "Nerpa hides after the first message")
+                    .step(common::wait_for_frame_text(
+                        &[CLAUDE_STRUCTURED_RESPONSE_TEXT],
+                        &[NERPA_GREETING_HEAD],
+                    ))
+                    .capture_labeled("first_reply", "Nerpa dives away after the first message")
             },
             |frame, report| {
                 Box::pin(async move {

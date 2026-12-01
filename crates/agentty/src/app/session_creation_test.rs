@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ag_git::{GitError, MockGitClient};
 use ag_session::{CreateSessionMode, CreateSessionRequest, SessionError};
@@ -930,7 +930,14 @@ async fn delayed_creation_allows_input_and_rendering_without_stealing_navigation
     .await
     .expect("help input");
     terminal
-        .draw(|frame| presentation.render(&app.view_snapshot(), frame, ColorSupport::Enabled))
+        .draw(|frame| {
+            presentation.render(
+                &app.view_snapshot(),
+                frame,
+                ColorSupport::Enabled,
+                Instant::now(),
+            );
+        })
         .expect("draw help");
 
     // Assert

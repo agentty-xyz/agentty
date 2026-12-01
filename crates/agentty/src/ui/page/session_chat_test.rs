@@ -1,8 +1,8 @@
 //! Session chat page layout, transcript, composer, and question-panel
 //! rendering unit tests.
 
-use std::cell::Cell;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ag_contracts::ActivityEvent;
 use ag_session::test_support as model_fixture;
@@ -33,6 +33,7 @@ use crate::presentation::prompt::{
     PendingImagePaste, PromptAtMentionState, PromptAttachmentState, PromptGraphState,
     PromptHistoryState, PromptSlashState,
 };
+use crate::ui::component::nerpa_timeline::NerpaTimeline;
 use crate::ui::component::session_output::{SessionOutputLayoutCache, SessionOutputLineContext};
 use crate::ui::usage_format::{
     CostFigure, ReadoutContext, ReadoutFigures, ReadoutTurn, UsageFigure,
@@ -59,10 +60,10 @@ fn test_page_input<'a>(session: &'a Session, mode: &'a AppMode) -> SessionChatPa
         active_progress: None,
         color_support: style::ColorSupport::Enabled,
         frame_time: FrameTime::new(0, 0, 0),
-        greeting_animated: test_greeting_animated(),
         has_merge_conflict: false,
         markdown_render_cache: test_markdown_render_cache(),
         mode,
+        nerpa_timeline: test_nerpa_timeline(),
         output_layout_cache: test_output_layout_cache(),
         review_text: None,
         scroll_offset: None,
@@ -222,10 +223,11 @@ fn test_output_layout_cache() -> &'static SessionOutputLayoutCache {
     Box::leak(Box::new(SessionOutputLayoutCache::default()))
 }
 
-/// Returns a leaked greeting-animation flag for test page builders that need
-/// a stable borrow across the page lifetime.
-fn test_greeting_animated() -> &'static Cell<bool> {
-    Box::leak(Box::new(Cell::new(false)))
+/// Returns a leaked nerpa timeline, which has begun no frame and so paints
+/// the resting greeting, for test page builders that need a stable borrow
+/// across the page lifetime.
+fn test_nerpa_timeline() -> &'static NerpaTimeline {
+    Box::leak(Box::new(NerpaTimeline::default()))
 }
 
 fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
@@ -1646,41 +1648,43 @@ fn test_render_hides_right_nerpa_whiskers_without_colors() {
 }
 
 #[test]
-fn test_render_reports_greeting_animation_only_for_visible_art() {
+fn test_render_records_the_painted_greeting_only_for_visible_art() {
     // Arrange
     let fresh_session = session_fixture();
     let mut started_session = session_fixture();
     started_session.prompt = "Ship it".to_string();
 
     // Act
-    let colored_animated =
-        rendered_prompt_mode_greeting_animated(&fresh_session, style::ColorSupport::Enabled, 24);
-    let colorless_animated =
-        rendered_prompt_mode_greeting_animated(&fresh_session, style::ColorSupport::Disabled, 24);
-    let cramped_animated =
-        rendered_prompt_mode_greeting_animated(&fresh_session, style::ColorSupport::Enabled, 12);
-    let started_animated =
-        rendered_prompt_mode_greeting_animated(&started_session, style::ColorSupport::Enabled, 24);
+    let colored_painted =
+        rendered_prompt_mode_greeting_moving(&fresh_session, style::ColorSupport::Enabled, 24);
+    let colorless_painted =
+        rendered_prompt_mode_greeting_moving(&fresh_session, style::ColorSupport::Disabled, 24);
+    let cramped_painted =
+        rendered_prompt_mode_greeting_moving(&fresh_session, style::ColorSupport::Enabled, 12);
+    let started_painted =
+        rendered_prompt_mode_greeting_moving(&started_session, style::ColorSupport::Enabled, 24);
 
     // Assert
-    assert!(colored_animated);
-    assert!(colorless_animated);
-    assert!(!cramped_animated);
-    assert!(!started_animated);
+    assert!(colored_painted);
+    assert!(colorless_painted);
+    assert!(!cramped_painted);
+    assert!(!started_painted);
 }
 
-/// Renders prompt mode in an 80-column terminal `height` rows tall and
-/// returns whether the page reported an animating nerpa greeting.
-fn rendered_prompt_mode_greeting_animated(
+/// Renders the first prompt-mode frame of a fresh timeline in an 80-column
+/// terminal `height` rows tall and returns whether the page painted a
+/// moving, surfacing nerpa greeting.
+fn rendered_prompt_mode_greeting_moving(
     session: &Session,
     color_support: style::ColorSupport,
     height: u16,
 ) -> bool {
     let mode = prompt_mode("");
-    let greeting_animated = Cell::new(false);
+    let nerpa_timeline = NerpaTimeline::default();
+    nerpa_timeline.begin_frame(Instant::now());
     let mut page = SessionChatPage::new(SessionChatPageInput {
         color_support,
-        greeting_animated: &greeting_animated,
+        nerpa_timeline: &nerpa_timeline,
         ..test_page_input(session, &mode)
     });
     let backend = ratatui::backend::TestBackend::new(80, height);
@@ -1693,7 +1697,47 @@ fn rendered_prompt_mode_greeting_animated(
         })
         .expect("failed to draw prompt mode");
 
-    greeting_animated.get()
+    nerpa_timeline.is_moving(0, 0)
+}
+
+#[test]
+fn test_render_dives_the_greeting_after_the_first_message() {
+    // Arrange
+    let fresh_session = session_fixture();
+    let mut started_session = session_fixture();
+    started_session.prompt = "Ship it".to_string();
+    let nerpa_timeline = NerpaTimeline::default();
+    let start = Instant::now();
+    let render_at = |session: &Session, offset_ms: u64| {
+        nerpa_timeline.begin_frame(start + Duration::from_millis(offset_ms));
+        let mode = prompt_mode("");
+        let mut page = SessionChatPage::new(SessionChatPageInput {
+            nerpa_timeline: &nerpa_timeline,
+            ..test_page_input(session, &mode)
+        });
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                Page::render(&mut page, frame, area);
+            })
+            .expect("failed to draw prompt mode");
+
+        buffer_text(terminal.backend().buffer())
+    };
+
+    // Act
+    let surfacing_text = render_at(&fresh_session, 0);
+    let resting_text = render_at(&fresh_session, 10_000);
+    let diving_text = render_at(&started_session, 10_100);
+    let dived_text = render_at(&started_session, 20_000);
+
+    // Assert
+    assert!(!surfacing_text.contains("▄████████████▄"));
+    assert!(resting_text.contains("▄████████████▄"));
+    assert!(diving_text.contains("▄████████████▄"));
+    assert!(!dived_text.contains("▄████████████▄"));
 }
 
 #[test]

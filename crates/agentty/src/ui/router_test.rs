@@ -1,6 +1,5 @@
 //! Frame routing, surface classification, and overlay rendering unit tests.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
@@ -44,6 +43,7 @@ use crate::presentation::setting::{
     SettingsScreenSnapshot, SettingsSelectorDropdown, SettingsSelectorDropdownOption,
 };
 use crate::test_support::SessionFixtureBuilder;
+use crate::ui::component::nerpa_timeline::NerpaTimeline;
 use crate::ui::{component, markdown, page, style};
 
 /// Returns readout sources with no recorded or live usage.
@@ -84,7 +84,7 @@ fn render_session_with_usage(session: Session, usage: UsageSources<'_>) -> Strin
                     active_prompt_outputs: &HashMap::new(),
                     color_support: style::ColorSupport::Enabled,
                     diff_layout_cache: &diff_layout_cache,
-                    greeting_animated: &Cell::new(false),
+                    nerpa_timeline: &NerpaTimeline::default(),
                     markdown_render_cache: &cache,
                     output_layout_cache: &output_layout_cache,
                     review_snapshot: None,
@@ -404,7 +404,7 @@ fn render_list_backed_mode_with_live_usage(
                     active_prompt_outputs: &active_prompt_outputs,
                     color_support: style::ColorSupport::Enabled,
                     diff_layout_cache: &diff_layout_cache,
-                    greeting_animated: &Cell::new(false),
+                    nerpa_timeline: &NerpaTimeline::default(),
                     markdown_render_cache: &markdown_render_cache,
                     output_layout_cache: &output_layout_cache,
                     review_snapshot: None,
@@ -426,7 +426,7 @@ fn render_list_backed_mode_with_live_usage(
                     active_prompt_outputs: &active_prompt_outputs,
                     color_support: style::ColorSupport::Enabled,
                     diff_layout_cache: &diff_layout_cache,
-                    greeting_animated: &Cell::new(false),
+                    nerpa_timeline: &NerpaTimeline::default(),
                     markdown_render_cache: &markdown_render_cache,
                     output_layout_cache: &output_layout_cache,
                     review_snapshot: None,
@@ -894,7 +894,7 @@ fn render_help_mode_restores_markdown_diff_preview_background() {
                 active_prompt_outputs: &HashMap::new(),
                 color_support: style::ColorSupport::Enabled,
                 diff_layout_cache: &diff_layout_cache,
-                greeting_animated: &Cell::new(false),
+                nerpa_timeline: &NerpaTimeline::default(),
                 markdown_render_cache: &markdown_render_cache,
                 output_layout_cache: &output_layout_cache,
                 review_snapshot: None,
@@ -1277,7 +1277,7 @@ fn render_session_surface_renders_view_session_content() {
                     active_prompt_outputs: &HashMap::new(),
                     color_support: style::ColorSupport::Enabled,
                     diff_layout_cache: &diff_layout_cache,
-                    greeting_animated: &Cell::new(false),
+                    nerpa_timeline: &NerpaTimeline::default(),
                     markdown_render_cache: &cache,
                     output_layout_cache: &output_layout_cache,
                     review_snapshot: None,
@@ -1333,7 +1333,7 @@ fn render_session_surface_keeps_background_when_session_is_missing() {
                     active_prompt_outputs: &HashMap::new(),
                     color_support: style::ColorSupport::Enabled,
                     diff_layout_cache: &diff_layout_cache,
-                    greeting_animated: &Cell::new(false),
+                    nerpa_timeline: &NerpaTimeline::default(),
                     markdown_render_cache: &cache,
                     output_layout_cache: &output_layout_cache,
                     review_snapshot: None,
@@ -1394,7 +1394,7 @@ fn render_diff_surface_renders_page_for_matching_session() {
                     active_prompt_outputs: &HashMap::new(),
                     color_support: style::ColorSupport::Enabled,
                     diff_layout_cache: &diff_layout_cache,
-                    greeting_animated: &Cell::new(false),
+                    nerpa_timeline: &NerpaTimeline::default(),
                     markdown_render_cache: &cache,
                     output_layout_cache: &output_layout_cache,
                     review_snapshot: None,
@@ -1451,7 +1451,7 @@ fn render_diff_surface_preserves_frame_for_missing_session() {
                     active_prompt_outputs: &HashMap::new(),
                     color_support: style::ColorSupport::Enabled,
                     diff_layout_cache: &diff_layout_cache,
-                    greeting_animated: &Cell::new(false),
+                    nerpa_timeline: &NerpaTimeline::default(),
                     markdown_render_cache: &markdown_render_cache,
                     output_layout_cache: &output_layout_cache,
                     review_snapshot: None,
@@ -1513,7 +1513,7 @@ fn render_diff_surface_renders_linked_comments_for_matching_session() {
                     active_prompt_outputs: &HashMap::new(),
                     color_support: style::ColorSupport::Enabled,
                     diff_layout_cache: &diff_layout_cache,
-                    greeting_animated: &Cell::new(false),
+                    nerpa_timeline: &NerpaTimeline::default(),
                     markdown_render_cache: &cache,
                     output_layout_cache: &output_layout_cache,
                     review_snapshot: None,

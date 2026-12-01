@@ -19,7 +19,6 @@ use crate::runtime::latency::CycleTiming;
 use crate::runtime::screen_selection::ScreenAction;
 use crate::runtime::synchronized_writer::{FrameHold, SynchronizedWriter};
 use crate::runtime::{FRAME_INTERVAL, PresentationState, event, terminal};
-use crate::ui::component::nerpa_greeting::NerpaGreeting;
 use crate::ui::style;
 
 /// Fallback redraw cadence for visible spinner and timer UI when no new
@@ -343,16 +342,13 @@ where
     B::Error: std::error::Error + Send + Sync + 'static,
 {
     let current_unix_millis = clock::unix_timestamp_millis(clock.now_system_time());
-    let forced_redraw_due = app.has_visible_tick_driven_ui()
+    let greeting_moving = app.has_visible_frame_animation()
+        && presentation.greeting_moving(current_unix_millis, last_draw.unix_millis);
+    let forced_redraw_due = (greeting_moving || app.has_visible_tick_driven_ui())
         && forced_redraw_elapsed(
             clock,
             last_draw.instant,
-            forced_redraw_interval(
-                app,
-                presentation.greeting_animated(),
-                current_unix_millis,
-                last_draw.unix_millis,
-            ),
+            forced_redraw_interval(greeting_moving),
         );
     let current_wall_clock_minute = wall_clock_minute(clock::unix_timestamp_seconds(clock));
     let wall_clock_minute_changed = current_wall_clock_minute != last_draw.wall_clock_minute;
@@ -367,9 +363,10 @@ where
     let color_support =
         style::ColorSupport::from_colors_disabled(Colored::ansi_color_disabled_memoized());
     let mut screen_actions = Vec::new();
+    let frame_instant = clock.now_instant();
     terminal
         .draw(|frame| {
-            presentation.render(&snapshot, frame, color_support);
+            presentation.render(&snapshot, frame, color_support, frame_instant);
             style::prepare_terminal_frame(frame.buffer_mut(), snapshot.theme, color_support);
             screen_actions = presentation.screen_selection().apply(frame.buffer_mut());
         })
@@ -414,20 +411,12 @@ where
 /// Returns the forced redraw cadence for the visible UI: every frame tick
 /// while a smooth animation is moving, otherwise the spinner/timer fallback.
 ///
-/// The nerpa greeting only changes while its tail wags, and only when the
-/// last draw painted it, as `greeting_animated` reports. Hidden art keeps the
-/// fallback cadence. The fast cadence also covers the first draw after a wag
-/// ends, when `last_draw_unix_millis` still falls inside the wag, so the
-/// flippers settle back into their resting pose promptly.
-fn forced_redraw_interval(
-    app: &App,
-    greeting_animated: bool,
-    current_unix_millis: u128,
-    last_draw_unix_millis: u128,
-) -> Duration {
-    let greeting_moving = NerpaGreeting::is_wagging(current_unix_millis)
-        || NerpaGreeting::is_wagging(last_draw_unix_millis);
-    if greeting_animated && greeting_moving && app.has_visible_frame_animation() {
+/// The nerpa greeting moves while it surfaces, dives, or wags its tail, and
+/// only when the last draw painted it. Hidden art keeps the fallback cadence.
+/// The fast cadence also covers the first draw after each motion ends, so
+/// the seal settles into its next pose promptly.
+fn forced_redraw_interval(greeting_moving: bool) -> Duration {
+    if greeting_moving {
         ANIMATION_REDRAW_INTERVAL
     } else {
         FORCED_REDRAW_INTERVAL

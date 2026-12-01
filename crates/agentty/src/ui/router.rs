@@ -1,7 +1,6 @@
 //! Content-area router that maps the current `AppMode` to a page surface and
 //! its overlays.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 
 use ag_contracts::TurnUsage;
@@ -34,6 +33,7 @@ use crate::presentation::setting::SettingsScreenSnapshot;
 use crate::ui::component::confirmation_overlay::ConfirmationOverlay;
 use crate::ui::component::diff_comment_submit_overlay::DiffCommentSubmitOverlay;
 use crate::ui::component::info_overlay::InfoOverlay;
+use crate::ui::component::nerpa_timeline::NerpaTimeline;
 use crate::ui::component::project_catalog_overlay::ProjectCatalogOverlay;
 use crate::ui::usage_readout::UsageReadout;
 use crate::ui::{
@@ -138,9 +138,9 @@ struct SessionChatRenderContext<'a> {
     frame_time: FrameTime,
     graph_chat: Option<&'a GraphChatSnapshot>,
     graph_reply: Option<GraphReplyTitle<'a>>,
-    greeting_animated: &'a Cell<bool>,
     markdown_render_cache: &'a markdown::MarkdownRenderCache,
     mode: &'a AppMode,
+    nerpa_timeline: &'a NerpaTimeline,
     output_layout_cache: &'a component::session_output::SessionOutputLayoutCache,
     review_snapshot: Option<&'a SessionReviewSnapshot<'a>>,
     scroll_offset: Option<usize>,
@@ -193,10 +193,10 @@ struct FrameResources<'a> {
     frame_time: FrameTime,
     graph_chat: Option<&'a GraphChatSnapshot>,
     graph_reply: Option<GraphReplyTitle<'a>>,
-    /// Records whether the drawn session chat painted an animating nerpa
-    /// greeting.
-    greeting_animated: &'a Cell<bool>,
     markdown_render_cache: &'a markdown::MarkdownRenderCache,
+    /// Picks the drawn session chat's nerpa greeting scene and records the
+    /// painted one.
+    nerpa_timeline: &'a NerpaTimeline,
     output_layout_cache: &'a component::session_output::SessionOutputLayoutCache,
     review_snapshot: Option<&'a SessionReviewSnapshot<'a>>,
     session_git_statuses: &'a HashMap<SessionId, SessionGitStatus>,
@@ -221,11 +221,11 @@ impl<'a> FrameResources<'a> {
         SessionChatRenderContext {
             graph_chat: self.graph_chat,
             graph_reply: self.graph_reply,
-            greeting_animated: self.greeting_animated,
             active_prompt_outputs: self.active_prompt_outputs,
             color_support: self.color_support,
             markdown_render_cache: self.markdown_render_cache,
             mode,
+            nerpa_timeline: self.nerpa_timeline,
             output_layout_cache: self.output_layout_cache,
             review_snapshot: self.review_snapshot,
             session_id,
@@ -326,8 +326,8 @@ pub(crate) fn route_frame(frame: &mut Frame, area: Rect, context: RenderContext<
         active_prompt_outputs,
         color_support,
         diff_layout_cache: render_cache_store.diff_layout_cache(),
-        greeting_animated: render_cache_store.greeting_animated(),
         markdown_render_cache: render_cache_store.markdown_render_cache(),
+        nerpa_timeline: render_cache_store.nerpa_timeline(),
         output_layout_cache: render_cache_store.session_output_layout_cache(),
         review_snapshot: session_review_snapshot,
         session_git_statuses,
@@ -975,11 +975,11 @@ fn render_session_chat(frame: &mut Frame, area: Rect, context: SessionChatRender
     let SessionChatRenderContext {
         graph_chat,
         graph_reply,
-        greeting_animated,
         active_prompt_outputs,
         color_support,
         markdown_render_cache,
         mode,
+        nerpa_timeline,
         output_layout_cache,
         review_snapshot,
         session_id,
@@ -1015,10 +1015,10 @@ fn render_session_chat(frame: &mut Frame, area: Rect, context: SessionChatRender
         active_prompt_output,
         active_progress,
         color_support,
-        greeting_animated,
         has_merge_conflict,
         markdown_render_cache,
         mode,
+        nerpa_timeline,
         output_layout_cache,
         review_text: review_snapshot
             .filter(|snapshot| snapshot.session_id == session_id)
