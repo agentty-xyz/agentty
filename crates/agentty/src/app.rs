@@ -48,6 +48,7 @@ mod reducer;
 mod remote_control;
 mod review;
 mod review_diff;
+mod review_follow_up;
 mod review_graph;
 mod review_prompt;
 mod review_request;
