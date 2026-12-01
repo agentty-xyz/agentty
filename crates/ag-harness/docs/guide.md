@@ -824,15 +824,15 @@ Its requests carry only portable fields plus the quirks local servers need: the 
 is stated in the prompt (with the `json_schema` response format when no tools are
 offered), and when answers stay invalid after the corrections a turn that offers tools
 falls back to `StructuredOutputMode::ForcedTool`, which also offers a `final_output`
-tool whose arguments are the answer, checked like any other. The output bound is sent as
-the legacy `max_tokens`, turn instructions join the preceding user message for chat
-templates that require alternating roles, reasoning is neither requested nor replayed,
-and no prompt cache key or image input is sent. Requests stream and ask for streamed
-usage with `stream_options.include_usage`; `with_stream_usage(false)` turns that off for
-a server that rejects it. The server must support tool calls. A server that supports
-more opts in through `ProviderSpec::openai_compatible(config)` and
-`ModelClient::from_spec`, such as `with_image_input(true)` for a vision model or
-`JsonSchema` structured output for vLLM.
+tool whose arguments are the answer, checked like any other; an answer sent beside other
+tool calls is dropped so those calls run first. The output bound is sent as the legacy
+`max_tokens`, turn instructions join the preceding user message for chat templates that
+require alternating roles, reasoning is neither requested nor replayed, and no prompt
+cache key or image input is sent. Requests stream and ask for streamed usage with
+`stream_options.include_usage`; `with_stream_usage(false)` turns that off for a server
+that rejects it. The server must support tool calls. A server that supports more opts in
+through `ProviderSpec::openai_compatible(config)` and `ModelClient::from_spec`, such as
+`with_image_input(true)` for a vision model or `JsonSchema` structured output for vLLM.
 
 `ModelProvider::OpenAi` serves `OpenAI` models such as `GPT_6_1_SOL` through the
 Responses API with `OPENAI_API_KEY` and an optional `OPENAI_BASE_URL` (default

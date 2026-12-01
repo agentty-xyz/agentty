@@ -216,14 +216,32 @@ impl<'spec> ChatCompletionBackend<'spec> {
 
     /// Converts a finished `completion`: with `output_tool`, a lone call to
     /// [`OUTPUT_TOOL_NAME`] in a response that stopped or called tools is
-    /// the answer, and one beside other calls fails; otherwise text that
-    /// stopped is the answer, calls are calls, and any other finish is
-    /// incomplete.
+    /// the answer, one beside other calls is dropped so those calls run
+    /// first, and several alone fail; otherwise text that stopped is the
+    /// answer, calls are calls, and any other finish is incomplete.
     fn decode(&self, completion: ChatCompletion, output_tool: bool) -> GeneratedResponse {
         let (metadata, content, reasoning_content, tool_calls) = completion.into_parts();
         let answered = output_tool && tool_calls.iter().any(ChatCompletionToolCall::answers);
         if answered && matches!(metadata.finish_reason(), "stop" | "tool_calls") {
-            return match <[_; 1]>::try_from(tool_calls) {
+            let (answers, calls): (Vec<_>, Vec<_>) = tool_calls
+                .into_iter()
+                .partition(ChatCompletionToolCall::answers);
+            if !calls.is_empty() {
+                // The answer came before the calls' results, so the model
+                // answers again once it has seen them.
+                return Self::decode_tool_call(
+                    content.as_deref(),
+                    self.policy
+                        .replay
+                        .reasoning_text
+                        .then_some(reasoning_content.as_deref())
+                        .flatten(),
+                    calls,
+                    metadata,
+                );
+            }
+
+            return match <[_; 1]>::try_from(answers) {
                 Ok([answer]) => GeneratedResponse::Output {
                     metadata,
                     output: answer.arguments(),

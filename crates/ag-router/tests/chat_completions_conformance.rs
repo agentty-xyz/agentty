@@ -405,6 +405,13 @@ async fn forced_tool_fallback_checks_each_final_output_answer() -> Result<(), Bo
             "beside calls",
         ),
         (
+            calls_completion(
+                "stop",
+                &[("final_output", name()), ("final_output", name())],
+            ),
+            "two answers",
+        ),
+        (
             calls_completion("length", &[("final_output", name())]),
             "incomplete",
         ),
@@ -423,7 +430,10 @@ async fn forced_tool_fallback_checks_each_final_output_answer() -> Result<(), Bo
             "valid" => matches!(&result, Ok(Completion::Output { value, .. })
                 if *value == json!({"name": "Ada"})),
             "violation" => matches!(error, Some(ModelError::SchemaViolation { .. })),
-            "beside calls" => matches!(error, Some(ModelError::TerminalResponseWithToolCalls)),
+            // The premature answer is dropped so the other call runs first.
+            "beside calls" => matches!(&result, Ok(Completion::ToolCalls { calls, .. })
+                if calls.len() == 1 && calls[0].name() == "read"),
+            "two answers" => matches!(error, Some(ModelError::TerminalResponseWithToolCalls)),
             _ => matches!(error, Some(ModelError::IncompleteResponse { .. })),
         };
         assert!(matched, "{expected}: {result:?}");
