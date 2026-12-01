@@ -152,8 +152,8 @@ pub struct AgentResponse {
     /// prompt before applying any forge-side effect.
     #[serde(default)]
     #[schemars(
-        description = "One outcome per forge thread ID the prompt supplies; empty when it \
-                       supplies none."
+        description = "At most one outcome per forge thread ID the prompt supplies; empty when it \
+                       supplies none or the turn asks `questions`."
     )]
     pub review_comment_outcomes: Vec<ReviewCommentOutcome>,
 }

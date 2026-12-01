@@ -37,7 +37,7 @@
       "default": []
     },
     "review_comment_outcomes": {
-      "description": "One outcome per forge thread ID the prompt supplies; empty when it supplies none.",
+      "description": "At most one outcome per forge thread ID the prompt supplies; empty when it supplies none or the turn asks `questions`.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ReviewCommentOutcome"

@@ -487,7 +487,8 @@ fn session_turn_schema_describes_only_its_fields() {
         ("/properties/questions", questions.as_str()),
         (
             "/properties/review_comment_outcomes",
-            "One outcome per forge thread ID the prompt supplies; empty when it supplies none.",
+            "At most one outcome per forge thread ID the prompt supplies; empty when it supplies \
+             none or the turn asks `questions`.",
         ),
         (
             "/$defs/QuestionItem/properties/options",
