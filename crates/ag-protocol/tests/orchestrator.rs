@@ -320,8 +320,7 @@ fn directive_schemas_carry_only_their_shape_and_no_list_bound() {
     // Assert
     assert_eq!(
         field["description"],
-        "Up to 8 actions on the session's execution graphs; emit an empty array unless the prompt \
-         holds an `orchestrator-status` block."
+        "Up to 8 graph actions; empty unless the prompt holds an `orchestrator-status` block."
     );
     assert_eq!(GraphDirective::MAX_PER_RESPONSE, 8);
     for keyword in ["maxItems", "minItems"] {

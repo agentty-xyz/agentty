@@ -382,7 +382,11 @@ never reused for read-only work. Provider-specific limits are described in
 response schemas, parsing, diagnostics, prompt envelopes, and repair requests. Session
 turns return `answer`, `questions`, `review_comment_outcomes`, `notes`, which hosts
 append to the session document only for graph task nodes, and `graph_directives`;
-utilities, reviews, and graph proposals use narrower request-specific schemas.
+utilities, reviews, and graph proposals use narrower request-specific schemas. Every
+request of a turn carries the session-turn schema, so it describes each field in one
+sentence, which also says when to leave the field empty, and leaves the items of
+`review_comment_outcomes` to the prompt that supplies the thread IDs. A test pins the
+byte budget of each profile's schema.
 
 `graph_directives` are actions on the session's execution graphs that only a turn
 orchestrating them may request. Such a turn carries `TurnRequest::orchestrator_brief`,

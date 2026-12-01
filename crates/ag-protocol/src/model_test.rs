@@ -12,7 +12,7 @@ use crate::question::QuestionItem;
 /// checked-in prompt-schema template.
 fn test_questions_field_description_renders_template_limit() {
     // Arrange
-    let expected_limit = format!("Emit at most {MAX_QUESTIONS} items");
+    let expected_limit = format!("At most {MAX_QUESTIONS} questions for the user");
 
     // Act
     let description = questions_field_description();
@@ -20,12 +20,13 @@ fn test_questions_field_description_renders_template_limit() {
 
     // Assert
     assert!(normalized_description.contains(&expected_limit));
-    assert!(normalized_description.contains("Emit an empty array when no input is required"));
-    assert!(normalized_description.contains("field defaults to an empty array when omitted"));
-    assert!(normalized_description.contains("genuinely ambiguous requirement"));
-    assert!(normalized_description.contains("Never request permission for agreed work"));
-    assert!(normalized_description.contains("ask for satisfaction or sign-off"));
-    assert!(normalized_description.contains("Execute agreed work"));
+    assert!(normalized_description.contains("empty when no input is needed"));
+    assert!(normalized_description.contains("ambiguous requirement"));
+    assert!(normalized_description.contains("blocking design decision"));
+    assert!(normalized_description.contains("never for permission to do agreed work"));
+    assert!(normalized_description.contains("for sign-off"));
+    assert!(normalized_description.contains("to confirm status"));
+    assert!(normalized_description.contains("do agreed work and report it in `answer`"));
     assert!(!description.contains("{{ max_questions }}"));
 }
 
