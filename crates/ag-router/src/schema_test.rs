@@ -463,6 +463,9 @@ fn corrects_attempted_objects_and_other_schemas_instead_of_reading_text() {
     let fenced = schema
         .parse_and_validate("```json\n{\"answer\": hi}\n```")
         .expect_err("a malformed fenced object should fail");
+    let fenced_violating = schema
+        .parse_and_validate("```json\n{\"answer\": 1}\n```")
+        .expect_err("a fenced object violating the schema should fail");
     let embedded = schema
         .parse_and_validate("Here: {\"answer\": 1}")
         .expect("prose with a violating object stands as the answer");
@@ -489,6 +492,10 @@ fn corrects_attempted_objects_and_other_schemas_instead_of_reading_text() {
     ));
     assert!(matches!(malformed, OutputValidationError::InvalidJson(_)));
     assert!(matches!(fenced, OutputValidationError::InvalidJson(_)));
+    assert!(matches!(
+        fenced_violating,
+        OutputValidationError::SchemaViolation { .. }
+    ));
     assert_eq!(embedded, json!({ "answer": "Here: {\"answer\": 1}" }));
     assert!(matches!(
         embedded_malformed,
