@@ -214,6 +214,57 @@ fn stops_final_output_arguments_that_repeat_themselves_but_not_other_calls() {
 }
 
 #[test]
+fn holds_an_answer_beside_other_calls_out_of_the_reported_deltas() {
+    // Arrange
+    let call = |index: u64, name: &str, arguments: &str| {
+        json!({"index": index, "id": name, "type": "function",
+               "function": {"name": name, "arguments": arguments}})
+    };
+    let mut beside = ChunkStream::new(true).with_output_tool(true);
+    let mut alone = ChunkStream::new(true).with_output_tool(true);
+    let mut unobserved = ChunkStream::new(false).with_output_tool(true);
+
+    // Act
+    beside
+        .push(
+            calls(&[
+                call(0, "final_output", "{\"name\":\"Ada\"}"),
+                call(1, "read", "{\"a\":1}"),
+                call(2, "grep", "{\"b\":2}"),
+            ])
+            .as_bytes(),
+        )
+        .expect("the calls should read");
+    beside.release_answer();
+    alone
+        .push(calls(&[call(0, "final_output", "{\"name\":\"Ada\"}")]).as_bytes())
+        .expect("the answer should read");
+    let before_release = alone.deltas.clone();
+    alone.release_answer();
+    unobserved
+        .push(calls(&[call(0, "final_output", "{\"name\":\"Ada\"}")]).as_bytes())
+        .expect("the answer should read");
+    unobserved.release_answer();
+
+    // Assert
+    // Positions skip the dropped answer, matching the decoded calls.
+    let arguments = |index: usize, arguments: &str| ResponseDelta::ToolArguments {
+        arguments: arguments.to_string(),
+        index,
+    };
+    assert_eq!(
+        beside.deltas,
+        [arguments(0, "{\"a\":1}"), arguments(1, "{\"b\":2}")]
+    );
+    assert_eq!(before_release, []);
+    assert_eq!(
+        alone.deltas,
+        [ResponseDelta::Text("{\"name\":\"Ada\"}".to_string())]
+    );
+    assert_eq!(unobserved.deltas, []);
+}
+
+#[test]
 fn stops_answer_text_that_repeats_itself_but_not_reasoning() {
     // Arrange
     let filler = r"\n.\n".repeat(1_000);

@@ -572,8 +572,9 @@ impl<'spec> ChatCompletionBackend<'spec> {
     }
 
     /// Sends `request` and reads its streamed completion, reporting deltas
-    /// as they arrive, with the arguments of a call to [`OUTPUT_TOOL_NAME`]
-    /// as answer text when `output_tool` holds, or the one JSON completion
+    /// as they arrive, with the arguments of a lone call to
+    /// [`OUTPUT_TOOL_NAME`] as answer text once the stream ends when
+    /// `output_tool` holds, or the one JSON completion
     /// of a server that does not stream; `None` for a response without
     /// choices. A stream that fails before any content, such as by
     /// dropping, is sent again as [`HttpTransport::retry_stream`] decides.
@@ -607,20 +608,24 @@ impl<'spec> ChatCompletionBackend<'spec> {
     }
 
     /// Reads `response` into `chunks` until its `[DONE]` or its end,
-    /// reporting deltas as they arrive.
+    /// reporting deltas as they arrive and a lone answering call's
+    /// arguments once it ends.
     async fn read(
         &self,
         response: &mut reqwest::Response,
         chunks: &mut ChunkStream,
     ) -> Result<(), TransportError> {
         while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
-            let done = chunks.push(&chunk)?;
-            self.report(chunks).await;
-            if done {
+            if chunks.push(&chunk)? {
+                chunks.release_answer();
+                self.report(chunks).await;
+
                 return Ok(());
             }
+            self.report(chunks).await;
         }
         chunks.close()?;
+        chunks.release_answer();
         self.report(chunks).await;
 
         Ok(())
@@ -817,11 +822,33 @@ impl ChunkStream {
         })
     }
 
+    /// Reports the arguments of an answering call to [`OUTPUT_TOOL_NAME`] as
+    /// answer text once the stream ends, when it is the response's only
+    /// call: one beside other calls is dropped, and several alone fail, so
+    /// their text never reaches the observer.
+    fn release_answer(&mut self) {
+        if let [call] = self.calls.as_slice()
+            && self.observed
+            && self.answers(call)
+            && !call.arguments.is_empty()
+        {
+            let text = call.arguments.clone();
+            self.report(ResponseDelta::Text(text));
+        }
+    }
+
+    /// Returns whether `call` is an answering call to [`OUTPUT_TOOL_NAME`].
+    fn answers(&self, call: &StreamedToolCall) -> bool {
+        self.output_tool && call.name.as_deref() == Some(OUTPUT_TOOL_NAME)
+    }
+
     /// Accumulates one tool-call fragment into the call at its wire index,
     /// numbering calls by the order they start. A fragment naming another
     /// call than the one at its index starts a new call, as from servers
     /// that number every call `0` or omit the index. The arguments of an
-    /// answering call to [`OUTPUT_TOOL_NAME`] are answer text.
+    /// answering call to [`OUTPUT_TOOL_NAME`] are held for
+    /// [`Self::release_answer`], and the reported position of every other
+    /// call skips answering calls, as decoding drops them beside other calls.
     fn read_call(&mut self, fragment: ChunkToolCall) -> Result<(), TransportError> {
         let next = self.calls.len();
         let mut index = *self.call_indexes.entry(fragment.index).or_insert(next);
@@ -854,16 +881,21 @@ impl ChunkStream {
         call.id = call.id.take().or(fragment.id);
         call.kind = call.kind.take().or(fragment.kind);
         call.name = call.name.take().or(function.name);
-        let answer = self.output_tool && call.name.as_deref() == Some(OUTPUT_TOOL_NAME);
-        if let Some(arguments) = function.arguments.filter(|arguments| !arguments.is_empty()) {
-            call.arguments.push_str(&arguments);
-            if !answer {
-                self.report(ResponseDelta::ToolArguments { arguments, index });
-            } else if self.repetition.push(&arguments) {
-                return Err(TransportError::RepetitiveOutput);
-            } else {
-                self.report(ResponseDelta::Text(arguments));
-            }
+        let Some(arguments) = function.arguments.filter(|arguments| !arguments.is_empty()) else {
+            return Ok(());
+        };
+        call.arguments.push_str(&arguments);
+        if !self.answers(&self.calls[index]) {
+            let position = self.calls[..index]
+                .iter()
+                .filter(|call| !self.answers(call))
+                .count();
+            self.report(ResponseDelta::ToolArguments {
+                arguments,
+                index: position,
+            });
+        } else if self.repetition.push(&arguments) {
+            return Err(TransportError::RepetitiveOutput);
         }
 
         Ok(())

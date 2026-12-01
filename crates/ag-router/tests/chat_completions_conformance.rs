@@ -315,13 +315,11 @@ async fn forced_tool_fallback_reads_the_streamed_final_output_arguments()
         return Err("expected structured output".into());
     };
     assert_eq!(value, json!({"name": "Ada"}));
+    // The answer is reported once the stream shows it is the only call.
     let deltas = observer.0.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(
         deltas,
-        [
-            ResponseDelta::Text("{\"name\":".to_string()),
-            ResponseDelta::Text("\"Ada\"}".to_string()),
-        ]
+        [ResponseDelta::Text("{\"name\":\"Ada\"}".to_string())]
     );
     let received = conformance::only_request(&server).await?;
     let body: Value = serde_json::from_slice(&received.body)?;

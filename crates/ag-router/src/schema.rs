@@ -103,8 +103,8 @@ impl OutputSchema {
     /// chat template supplied, and accepts an object wrapped in Markdown fences
     /// or surrounding prose when the embedded object parses and validates.
     /// Under a schema that requires only `answer`, a reply that does not
-    /// attempt a JSON object, by starting with one or by wrapping a malformed
-    /// one in prose, stands as `{"answer": <the trimmed reply>}` when that
+    /// attempt a JSON object, by starting with one or by wrapping one in
+    /// prose, stands as `{"answer": <the trimmed reply>}` when that
     /// validates.
     ///
     /// # Errors
@@ -130,8 +130,9 @@ impl OutputSchema {
         if let Some(Ok(value)) = embedded {
             return Ok(value);
         }
-        // Prose around a malformed object attempted one, so it is corrected.
-        let text_answer = if embedded.is_none() && span.is_some_and(begins_json_object) {
+        // Prose around an object, malformed or violating the schema,
+        // attempted one, so it is corrected.
+        let text_answer = if span.is_some_and(begins_json_object) {
             None
         } else {
             self.text_answer(output)
