@@ -34,6 +34,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::MissedTickBehavior;
 
 use crate::app::core::SyncReviewRequestTaskResult;
+use crate::app::poll_schedule::{FailureBackoff, PollOutcome, PollPolicy, PollSchedule};
 use crate::app::review_watch_config::ReviewWatchConfig;
 use crate::app::session_state::SessionGitStatus;
 use crate::app::{AppEvent, session, spawn};
@@ -53,11 +54,11 @@ const REVIEW_REQUEST_PASS_TICKS: u64 = 2;
 const REVIEW_SYNC_FAILURE_NOTICE_THRESHOLD: u32 = 3;
 /// Upper bound of review passes one failing target is skipped between
 /// retries.
-const REVIEW_SYNC_MAX_BACKOFF_PASSES: u64 = 7;
+pub(super) const REVIEW_SYNC_MAX_BACKOFF_PASSES: u64 = 7;
 /// Upper bound of status passes the background fetch of one failing project
 /// is skipped between retries, so an unreachable remote is retried about
 /// every eight minutes at the periodic cadence.
-const FETCH_MAX_BACKOFF_PASSES: u64 = 15;
+pub(super) const FETCH_MAX_BACKOFF_PASSES: u64 = 15;
 /// Consecutive review passes that must return the previous result again
 /// before a target drops to the idle cadence.
 const REVIEW_SYNC_IDLE_AFTER_UNCHANGED_PASSES: u32 = 3;
@@ -69,6 +70,12 @@ const REVIEW_SYNC_IDLE_AFTER_UNCHANGED_PASSES: u32 = 3;
 /// checks keep the full cadence, and explicit refreshes poll idle targets at
 /// once.
 const REVIEW_SYNC_IDLE_INTERVAL_PASSES: u64 = 5;
+/// Pass counts of the review-request targets' poll schedule.
+const REVIEW_POLL_POLICY: PollPolicy = PollPolicy {
+    idle_after_unchanged: REVIEW_SYNC_IDLE_AFTER_UNCHANGED_PASSES,
+    idle_interval: REVIEW_SYNC_IDLE_INTERVAL_PASSES,
+    max_backoff: REVIEW_SYNC_MAX_BACKOFF_PASSES,
+};
 
 /// Starts project sync work and emits operation-scoped progress events.
 #[cfg_attr(test, mockall::automock)]
@@ -579,8 +586,7 @@ pub(crate) struct SyncOrchestrator {
     /// backoff of every project.
     fetch_pass_index: u64,
     review_pass_index: u64,
-    review_sync_cadences: HashMap<SessionId, ReviewSyncCadenceState>,
-    review_sync_failures: HashMap<SessionId, FailureBackoff>,
+    review_schedule: PollSchedule<SessionId, ReviewPollFingerprint>,
     sync_main_tasks: SyncMainTasks,
     tick_index: u64,
     viewed_context_rx: watch::Receiver<Vec<SyncContext>>,
@@ -605,8 +611,7 @@ impl SyncOrchestrator {
             fetch_failures: HashMap::new(),
             fetch_pass_index: 0,
             review_pass_index: 0,
-            review_sync_cadences: HashMap::new(),
-            review_sync_failures: HashMap::new(),
+            review_schedule: PollSchedule::new(REVIEW_POLL_POLICY),
             sync_main_tasks: SyncMainTasks::default(),
             tick_index: 0,
             viewed_context_rx,
@@ -1212,9 +1217,8 @@ impl SyncOrchestrator {
 
     /// Returns whether one failing target is still inside its backoff window.
     fn is_target_backed_off(&self, session_id: &SessionId, review_pass_index: u64) -> bool {
-        self.review_sync_failures
-            .get(session_id)
-            .is_some_and(|backoff| backoff.is_backed_off(review_pass_index))
+        self.review_schedule
+            .is_backed_off(session_id, review_pass_index)
     }
 
     /// Returns whether one unchanged target waits for its next idle poll.
@@ -1226,13 +1230,13 @@ impl SyncOrchestrator {
         review_request_sync_target: &ReviewRequestSyncTarget,
         review_pass_index: u64,
     ) -> bool {
-        self.review_sync_cadences
-            .get(&review_request_sync_target.session_id)
-            .is_some_and(|cadence_state| {
-                review_pass_index < cadence_state.next_poll_pass
-                    && cadence_state.target.polling_key()
-                        == review_request_sync_target.polling_key()
-            })
+        self.review_schedule.is_idle(
+            &review_request_sync_target.session_id,
+            review_pass_index,
+            |fingerprint| {
+                fingerprint.target.polling_key() == review_request_sync_target.polling_key()
+            },
+        )
     }
 
     /// Updates per-target failure and cadence tracking after one
@@ -1252,89 +1256,43 @@ impl SyncOrchestrator {
         let session_id = &review_request_sync_target.session_id;
         match result {
             Ok(task_result) => {
-                self.review_sync_failures.remove(session_id);
-                self.record_review_sync_cadence(
-                    review_request_sync_target,
-                    task_result,
+                self.review_schedule.record(
+                    session_id,
                     review_pass_index,
+                    PollOutcome::Succeeded {
+                        fingerprint: ReviewPollFingerprint {
+                            result: task_result.clone(),
+                            target: review_request_sync_target.clone(),
+                        },
+                        has_imminent_change: has_imminent_change(task_result),
+                    },
                 );
             }
             Err(error) => {
-                self.review_sync_cadences.remove(session_id);
-                let backoff = self
-                    .review_sync_failures
-                    .entry(session_id.clone())
-                    .or_default();
-                backoff.record_failure(review_pass_index, REVIEW_SYNC_MAX_BACKOFF_PASSES);
+                let consecutive_failures =
+                    self.review_schedule
+                        .record(session_id, review_pass_index, PollOutcome::Failed);
 
                 tracing::warn!(
                     session_id = %session_id,
-                    consecutive_failures = backoff.consecutive_failures,
+                    consecutive_failures,
                     "review request sync failed: {error}",
                 );
-                if backoff.consecutive_failures == REVIEW_SYNC_FAILURE_NOTICE_THRESHOLD {
+                if consecutive_failures == REVIEW_SYNC_FAILURE_NOTICE_THRESHOLD {
                     // Fire-and-forget: receiver may be dropped during
                     // shutdown.
                     let _ = self
                         .app_event_tx
                         .send(AppEvent::SessionWorkflowNoticeUpdated {
                             notice: format!(
-                                "[Review request sync] {} consecutive failures; retrying with \
-                                 backoff. Last error: {error}",
-                                backoff.consecutive_failures
+                                "[Review request sync] {consecutive_failures} consecutive \
+                                 failures; retrying with backoff. Last error: {error}",
                             ),
                             session_id: session_id.clone(),
                         });
                 }
             }
         }
-    }
-
-    /// Updates the idle cadence of one target after a successful sync.
-    ///
-    /// A result equal to the previous one for the same polling key extends
-    /// the unchanged run. After [`REVIEW_SYNC_IDLE_AFTER_UNCHANGED_PASSES`]
-    /// such passes the target is polled once every
-    /// [`REVIEW_SYNC_IDLE_INTERVAL_PASSES`] passes. Any change, running checks
-    /// on a watched review request, or a merge-queue entry keeps the full
-    /// cadence.
-    fn record_review_sync_cadence(
-        &mut self,
-        review_request_sync_target: &ReviewRequestSyncTarget,
-        task_result: &SyncReviewRequestTaskResult,
-        review_pass_index: u64,
-    ) {
-        let session_id = &review_request_sync_target.session_id;
-        let unchanged_passes = self
-            .review_sync_cadences
-            .get(session_id)
-            .filter(|cadence_state| {
-                cadence_state.result == *task_result
-                    && cadence_state.target.polling_key()
-                        == review_request_sync_target.polling_key()
-            })
-            .map_or(0, |cadence_state| {
-                cadence_state.unchanged_passes.saturating_add(1)
-            });
-        let skipped_passes = if unchanged_passes >= REVIEW_SYNC_IDLE_AFTER_UNCHANGED_PASSES
-            && !has_imminent_change(task_result)
-        {
-            REVIEW_SYNC_IDLE_INTERVAL_PASSES - 1
-        } else {
-            0
-        };
-
-        self.review_sync_cadences.insert(
-            session_id.clone(),
-            ReviewSyncCadenceState {
-                next_poll_pass: review_pass_index
-                    .saturating_add(1)
-                    .saturating_add(skipped_passes),
-                result: task_result.clone(),
-                target: review_request_sync_target.clone(),
-                unchanged_passes,
-            },
-        );
     }
 
     /// Drops failure and cadence tracking for sessions no longer in the
@@ -1348,10 +1306,7 @@ impl SyncOrchestrator {
                 .iter()
                 .any(|target| &target.session_id == session_id)
         };
-        self.review_sync_cadences
-            .retain(|session_id, _| is_active(session_id));
-        self.review_sync_failures
-            .retain(|session_id, _| is_active(session_id));
+        self.review_schedule.retain(is_active);
     }
 }
 
@@ -1592,58 +1547,19 @@ impl ReviewPass {
     }
 }
 
-/// Per-session unchanged-result tracking used for the idle cadence.
-struct ReviewSyncCadenceState {
-    /// Review-pass index from which the target is polled again.
-    next_poll_pass: u64,
+/// What an unchanged review-request target repeats: its latest successful
+/// result and the target that produced it.
+struct ReviewPollFingerprint {
     /// Latest successful result, compared with the next one.
     result: SyncReviewRequestTaskResult,
     /// Target that produced `result`; a different polling key ends the idle
     /// cadence.
     target: ReviewRequestSyncTarget,
-    /// Consecutive passes whose result matched the one before.
-    unchanged_passes: u32,
 }
 
-/// Consecutive-failure tracking for one polled target, used to skip passes
-/// between retries.
-///
-/// Review-request targets count review passes and project fetches count
-/// fetch passes.
-#[derive(Default)]
-struct FailureBackoff {
-    /// Number of failures since the last success.
-    consecutive_failures: u32,
-    /// Pass index at which the target may be retried.
-    retry_after_pass: u64,
-}
-
-impl FailureBackoff {
-    /// Returns whether `pass_index` is still inside the backoff window.
-    fn is_backed_off(&self, pass_index: u64) -> bool {
-        pass_index < self.retry_after_pass
-    }
-
-    /// Records one failure during `pass_index` and extends the backoff
-    /// window by [`Self::skipped_passes`].
-    fn record_failure(&mut self, pass_index: u64, max_skipped_passes: u64) {
-        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-        self.retry_after_pass = pass_index
-            .saturating_add(1)
-            .saturating_add(Self::skipped_passes(
-                self.consecutive_failures,
-                max_skipped_passes,
-            ));
-    }
-
-    /// Returns how many passes a failing target is skipped before retry.
-    ///
-    /// Grows exponentially (`0, 1, 3, 7, ...`) with the consecutive failure
-    /// count and is capped at `max_skipped_passes`.
-    fn skipped_passes(consecutive_failures: u32, max_skipped_passes: u64) -> u64 {
-        let exponent = consecutive_failures.saturating_sub(1).min(u64::BITS - 1);
-
-        ((1_u64 << exponent) - 1).min(max_skipped_passes)
+impl PartialEq for ReviewPollFingerprint {
+    fn eq(&self, other: &Self) -> bool {
+        self.result == other.result && self.target.polling_key() == other.target.polling_key()
     }
 }
 

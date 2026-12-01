@@ -3,17 +3,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ag_forge::{
-    ForgeRemote, MockReviewRequestClient, ReviewCheckFailure, ReviewComment,
-    ReviewCommentAnchorSide, ReviewCommentThread, ReviewRequestAttention, ReviewRequestError,
-};
+use ag_forge::{ForgeRemote, MockReviewRequestClient, ReviewRequestAttention, ReviewRequestError};
 
 use super::{
-    ReviewWatchAction, ReviewWatchState, build_address_review_prompt,
-    build_fix_failed_checks_prompt, retain_current_keys,
+    ReviewWatchState, build_address_review_prompt, build_fix_failed_checks_prompt, follow_up_notice,
 };
 use crate::app::branch_publish::{BranchPublishTaskFailure, BranchPublishTaskSuccess};
 use crate::app::core::SyncReviewRequestTaskResult;
+use crate::app::review_follow_up::ReviewFollowUp;
+use crate::app::review_follow_up::test_support::{
+    busy_attention, failed_check, rerunnable_check, review_thread,
+};
 use crate::app::session::SyncReviewRequestOutcome;
 use crate::app::sync::{ProjectSyncContext, ProjectSyncPhase, ProjectSyncStatus};
 use crate::app::{App, AppEvent};
@@ -46,58 +46,6 @@ fn review_request(forge_kind: ForgeKind, state: ReviewRequestState) -> ReviewReq
             title: "Add watch".to_string(),
             web_url: "https://github.com/agentty-xyz/agentty/pull/42".to_string(),
         },
-    }
-}
-
-/// Builds one unresolved reviewer thread with `comment_count` comments.
-fn review_thread(id: &str, comment_count: usize) -> ReviewCommentThread {
-    ReviewCommentThread {
-        anchor_side: ReviewCommentAnchorSide::New,
-        comments: vec![
-            ReviewComment {
-                author: "maintainer".to_string(),
-                authored_by_current_user: false,
-                body: "Handle the empty case.".to_string(),
-            };
-            comment_count
-        ],
-        id: id.to_string(),
-        is_outdated: Some(false),
-        is_resolved: false,
-        line: Some(12),
-        path: "src/lib.rs".to_string(),
-        start_line: None,
-    }
-}
-
-/// Builds one failed check with an optional details URL that the forge
-/// cannot rerun.
-fn failed_check(name: &str, web_url: Option<&str>) -> ReviewCheckFailure {
-    ReviewCheckFailure {
-        name: name.to_string(),
-        outcome: "Failure".to_string(),
-        rerun_id: None,
-        web_url: web_url.map(str::to_string),
-    }
-}
-
-/// Builds one failed check the forge can rerun through workflow run
-/// `rerun_id`.
-fn rerunnable_check(name: &str, rerun_id: &str) -> ReviewCheckFailure {
-    ReviewCheckFailure {
-        rerun_id: Some(rerun_id.to_string()),
-        ..failed_check(name, None)
-    }
-}
-
-/// Builds forge facts with conflicts, one thread, and one failed check.
-fn busy_attention() -> ReviewRequestAttention {
-    ReviewRequestAttention {
-        failed_checks: vec![failed_check("test", None)],
-        has_merge_conflict: true,
-        has_pending_checks: false,
-        head_commit: "abc123".to_string(),
-        review_threads: vec![review_thread("thread-1", 1)],
     }
 }
 
@@ -159,204 +107,19 @@ fn handle_status(app: &App, session_id: &str) -> Status {
 }
 
 #[test]
-fn plan_prefers_conflicts_then_threads_with_completed_failed_checks() {
-    // Arrange
-    let attention = busy_attention();
-    let conflict_handled = vec!["conflict:abc123".to_string()];
-    let comments_handled = vec![
-        "conflict:abc123".to_string(),
-        "thread:thread-1:1".to_string(),
-    ];
-    let checks_handled = vec![
-        "conflict:abc123".to_string(),
-        "thread:thread-1:1".to_string(),
-        "checks:abc123".to_string(),
-    ];
-    let everything_handled = [
-        checks_handled.clone(),
-        vec!["checks-left:abc123".to_string()],
-    ]
-    .concat();
-
-    // Act
-    let conflict = ReviewWatchAction::plan(&attention, &[]);
-    let comments = ReviewWatchAction::plan(&attention, &conflict_handled);
-    let checks = ReviewWatchAction::plan(&attention, &comments_handled);
-    let left = ReviewWatchAction::plan(&attention, &checks_handled);
-    let nothing = ReviewWatchAction::plan(&attention, &everything_handled);
-
-    // Assert
-    assert_eq!(
-        conflict,
-        Some(ReviewWatchAction::ResolveConflicts {
-            head_commit: "abc123".to_string(),
-        })
-    );
-    assert_eq!(
-        comments,
-        Some(ReviewWatchAction::AddressReview {
-            failed_checks: vec![failed_check("test", None)],
-            head_commit: "abc123".to_string(),
-            threads: vec![review_thread("thread-1", 1)],
-        })
-    );
-    assert_eq!(
-        checks,
-        Some(ReviewWatchAction::FixChecks {
-            failed_checks: vec![failed_check("test", None)],
-            head_commit: "abc123".to_string(),
-        })
-    );
-    assert_eq!(
-        left,
-        Some(ReviewWatchAction::LeaveChecks {
-            failed_checks: vec![failed_check("test", None)],
-            head_commit: "abc123".to_string(),
-        })
-    );
-    assert_eq!(nothing, None);
-}
-
-#[test]
-fn plan_reruns_rerunnable_checks_once_before_leaving_unfixed_checks_to_the_user() {
-    // Arrange
-    let attention = ReviewRequestAttention {
-        failed_checks: vec![rerunnable_check("test", "101"), failed_check("sonar", None)],
-        head_commit: "abc123".to_string(),
-        ..ReviewRequestAttention::default()
-    };
-    let pending = ReviewRequestAttention {
-        has_pending_checks: true,
-        ..attention.clone()
-    };
-    let passing = ReviewRequestAttention {
-        failed_checks: Vec::new(),
-        ..attention.clone()
-    };
-    let fix_attempted = vec!["checks:abc123".to_string()];
-    let rerun_requested = vec!["checks:abc123".to_string(), "rerun:abc123".to_string()];
-    let rerun_started = [
-        rerun_requested.clone(),
-        vec!["rerun-started:abc123".to_string()],
-    ]
-    .concat();
-
-    // Act
-    let rerun = ReviewWatchAction::plan(&attention, &fix_attempted);
-    let rerun_not_yet_started = ReviewWatchAction::plan(&attention, &rerun_requested);
-    let rerun_pending = ReviewWatchAction::plan(&pending, &rerun_started);
-    let rerun_passed = ReviewWatchAction::plan(&passing, &rerun_started);
-    let left = ReviewWatchAction::plan(&attention, &rerun_started);
-
-    // Assert
-    assert_eq!(
-        rerun,
-        Some(ReviewWatchAction::RerunChecks {
-            failed_checks: vec![rerunnable_check("test", "101")],
-            head_commit: "abc123".to_string(),
-        })
-    );
-    assert_eq!(rerun_not_yet_started, None);
-    assert_eq!(rerun_pending, None);
-    assert_eq!(rerun_passed, None);
-    assert_eq!(
-        left,
-        Some(ReviewWatchAction::LeaveChecks {
-            failed_checks: vec![rerunnable_check("test", "101"), failed_check("sonar", None)],
-            head_commit: "abc123".to_string(),
-        })
-    );
-}
-
-#[test]
-fn plan_waits_for_pending_checks_and_retries_after_forge_state_changes() {
-    // Arrange
-    let handled_keys = vec!["checks:abc123".to_string(), "thread:thread-1:1".to_string()];
-    let pending = ReviewRequestAttention {
-        failed_checks: vec![failed_check("test", None)],
-        has_pending_checks: true,
-        head_commit: "abc123".to_string(),
-        ..ReviewRequestAttention::default()
-    };
-    let new_head = ReviewRequestAttention {
-        failed_checks: vec![failed_check("test", None)],
-        head_commit: "def456".to_string(),
-        ..ReviewRequestAttention::default()
-    };
-    let follow_up = ReviewRequestAttention {
-        head_commit: "abc123".to_string(),
-        review_threads: vec![review_thread("thread-1", 2)],
-        ..ReviewRequestAttention::default()
-    };
-
-    // Act
-    let pending_plan = ReviewWatchAction::plan(&pending, &[]);
-    let new_head_plan = ReviewWatchAction::plan(&new_head, &handled_keys);
-    let follow_up_plan = ReviewWatchAction::plan(&follow_up, &handled_keys);
-
-    // Assert
-    assert_eq!(pending_plan, None);
-    assert_eq!(
-        new_head_plan,
-        Some(ReviewWatchAction::FixChecks {
-            failed_checks: vec![failed_check("test", None)],
-            head_commit: "def456".to_string(),
-        })
-    );
-    assert_eq!(
-        follow_up_plan,
-        Some(ReviewWatchAction::AddressReview {
-            failed_checks: Vec::new(),
-            head_commit: "abc123".to_string(),
-            threads: vec![review_thread("thread-1", 2)],
-        })
-    );
-}
-
-#[test]
-fn plan_addresses_threads_without_failed_checks_that_are_pending_or_already_attempted() {
-    // Arrange
-    let pending = ReviewRequestAttention {
-        failed_checks: vec![failed_check("test", None)],
-        has_pending_checks: true,
-        head_commit: "abc123".to_string(),
-        review_threads: vec![review_thread("thread-1", 1)],
-        ..ReviewRequestAttention::default()
-    };
-    let attempted = ReviewRequestAttention {
-        has_pending_checks: false,
-        ..pending.clone()
-    };
-    let checks_handled = vec!["checks:abc123".to_string()];
-    let expected = Some(ReviewWatchAction::AddressReview {
-        failed_checks: Vec::new(),
-        head_commit: "abc123".to_string(),
-        threads: vec![review_thread("thread-1", 1)],
-    });
-
-    // Act
-    let pending_plan = ReviewWatchAction::plan(&pending, &[]);
-    let attempted_plan = ReviewWatchAction::plan(&attempted, &checks_handled);
-
-    // Assert
-    assert_eq!(pending_plan, expected);
-    assert_eq!(attempted_plan, expected);
-}
-
-#[test]
 fn actions_describe_their_follow_up_and_handled_keys() {
     // Arrange
     let linked = review_request(ForgeKind::GitHub, ReviewRequestState::Open);
     let cases = [
         (
-            ReviewWatchAction::ResolveConflicts {
+            ReviewFollowUp::ResolveConflicts {
                 head_commit: "abc123".to_string(),
             },
             "Resolving merge conflicts with `main`",
             vec!["conflict:abc123".to_string()],
         ),
         (
-            ReviewWatchAction::AddressReview {
+            ReviewFollowUp::AddressReview {
                 failed_checks: Vec::new(),
                 head_commit: "abc123".to_string(),
                 threads: vec![review_thread("thread-1", 1), review_thread("thread-2", 3)],
@@ -368,7 +131,7 @@ fn actions_describe_their_follow_up_and_handled_keys() {
             ],
         ),
         (
-            ReviewWatchAction::AddressReview {
+            ReviewFollowUp::AddressReview {
                 failed_checks: vec![failed_check("test", None)],
                 head_commit: "abc123".to_string(),
                 threads: vec![review_thread("thread-1", 1)],
@@ -377,7 +140,7 @@ fn actions_describe_their_follow_up_and_handled_keys() {
             vec!["thread:thread-1:1".to_string(), "checks:abc123".to_string()],
         ),
         (
-            ReviewWatchAction::FixChecks {
+            ReviewFollowUp::FixChecks {
                 failed_checks: vec![failed_check("test", None)],
                 head_commit: "abc123".to_string(),
             },
@@ -385,7 +148,7 @@ fn actions_describe_their_follow_up_and_handled_keys() {
             vec!["checks:abc123".to_string()],
         ),
         (
-            ReviewWatchAction::RerunChecks {
+            ReviewFollowUp::RerunChecks {
                 failed_checks: vec![rerunnable_check("test", "101")],
                 head_commit: "abc123".to_string(),
             },
@@ -393,7 +156,7 @@ fn actions_describe_their_follow_up_and_handled_keys() {
             vec!["rerun:abc123".to_string()],
         ),
         (
-            ReviewWatchAction::LeaveChecks {
+            ReviewFollowUp::LeaveChecks {
                 failed_checks: vec![failed_check("test", None), failed_check("lint", None)],
                 head_commit: "abc123".to_string(),
             },
@@ -404,7 +167,7 @@ fn actions_describe_their_follow_up_and_handled_keys() {
 
     for (action, expected_notice, expected_keys) in cases {
         // Act
-        let notice = action.notice(&linked);
+        let notice = follow_up_notice(&action, &linked);
         let keys = action.handled_keys();
 
         // Assert
@@ -1451,51 +1214,6 @@ async fn failed_check_follow_up_hides_its_prompt_behind_a_progress_label() {
         Some(TransientMessageBody::Loading(
             "Addressing 2 failing checks: test, lint...".to_string()
         ))
-    );
-}
-
-#[test]
-fn retained_keys_match_the_current_head_commit_and_thread_states() {
-    // Arrange
-    let attention = ReviewRequestAttention {
-        head_commit: "abc123".to_string(),
-        review_threads: vec![review_thread("thread-1", 2), review_thread("thread-2", 1)],
-        ..ReviewRequestAttention::default()
-    };
-    let handled_keys = [
-        "conflict:old456",
-        "checks:old456",
-        "thread:thread-1:1",
-        "thread:thread-gone:1",
-        "thread:thread-2:1",
-        "checks:abc123",
-        "rerun:old456",
-        "rerun:abc123",
-        "rerun-awaited:old456",
-        "rerun-awaited:abc123",
-        "rerun-started:old456",
-        "rerun-started:abc123",
-        "checks-left:old456",
-        "checks-left:abc123",
-        "conflict:abc123",
-    ]
-    .map(str::to_string);
-
-    // Act
-    let retained_keys = retain_current_keys(&handled_keys, &attention);
-
-    // Assert
-    assert_eq!(
-        retained_keys,
-        [
-            "thread:thread-2:1",
-            "checks:abc123",
-            "rerun:abc123",
-            "rerun-awaited:abc123",
-            "rerun-started:abc123",
-            "checks-left:abc123",
-            "conflict:abc123"
-        ]
     );
 }
 

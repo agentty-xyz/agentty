@@ -16,14 +16,14 @@ use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::{
-    BaseComparisonCache, CommitPair, FETCH_MAX_BACKOFF_PASSES, FailureBackoff, ProjectSyncContext,
-    ProjectSyncPhase, ProjectSyncStatus, REVIEW_SYNC_MAX_BACKOFF_PASSES, ReviewPass,
-    ReviewRequestPassUpdate, ReviewRequestSyncTarget, SessionGitStatusTarget, SyncContext,
-    SyncHandle, SyncMainCompletion, SyncMainFinished, SyncMainRequest, SyncOrchestrator,
-    polling_versions, review_request_repo_url, sync_review_request_status,
+    BaseComparisonCache, CommitPair, ProjectSyncContext, ProjectSyncPhase, ProjectSyncStatus,
+    ReviewPass, ReviewRequestPassUpdate, ReviewRequestSyncTarget, SessionGitStatusTarget,
+    SyncContext, SyncHandle, SyncMainCompletion, SyncMainFinished, SyncMainRequest,
+    SyncOrchestrator, polling_versions, review_request_repo_url, sync_review_request_status,
     sync_task_result_from_summary,
 };
 use crate::app::core::SyncReviewRequestTaskResult;
+use crate::app::poll_schedule::FailureBackoff;
 use crate::app::review_watch_config::ReviewWatchConfig;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session_state::SessionGitStatus;
@@ -916,24 +916,6 @@ async fn refresh_pass_defers_fetch_while_project_sync_runs() {
     assert!(orchestrator.sync_main_tasks.running_project_ids.is_empty());
 }
 
-#[test]
-/// Backoff windows grow exponentially with consecutive failures and stay
-/// capped so failing targets are retried within a bounded interval.
-fn failure_backoff_skipped_passes_grows_exponentially_and_caps() {
-    // Arrange
-    let review_cap = REVIEW_SYNC_MAX_BACKOFF_PASSES;
-    let fetch_cap = FETCH_MAX_BACKOFF_PASSES;
-
-    // Act / Assert
-    assert_eq!(FailureBackoff::skipped_passes(1, review_cap), 0);
-    assert_eq!(FailureBackoff::skipped_passes(2, review_cap), 1);
-    assert_eq!(FailureBackoff::skipped_passes(3, review_cap), 3);
-    assert_eq!(FailureBackoff::skipped_passes(4, review_cap), 7);
-    assert_eq!(FailureBackoff::skipped_passes(50, review_cap), 7);
-    assert_eq!(FailureBackoff::skipped_passes(5, fetch_cap), 15);
-    assert_eq!(FailureBackoff::skipped_passes(u32::MAX, fetch_cap), 15);
-}
-
 #[tokio::test]
 /// Repeated failures back the target off and surface one workflow notice
 /// at the threshold instead of retrying silently at full rate.
@@ -992,7 +974,7 @@ async fn record_review_sync_outcome_success_resets_backoff() {
 
     // Assert
     assert!(!orchestrator.is_target_backed_off(&target.session_id, 5));
-    assert!(orchestrator.review_sync_failures.is_empty());
+    assert!(!orchestrator.is_target_backed_off(&target.session_id, 0));
 }
 
 #[test]
@@ -1104,7 +1086,7 @@ fn idle_review_target_returns_to_full_cadence_on_change() {
     assert!(!idle_after_key_change);
     assert!(idle_after_unchanged_idle_poll);
     assert!(!idle_after_changed_result);
-    assert!(orchestrator.review_sync_cadences.is_empty());
+    assert!(!orchestrator.is_target_idle(&target, 0));
 }
 
 #[tokio::test]
@@ -1178,16 +1160,14 @@ async fn only_a_polling_review_pass_forgets_targets_it_does_not_hold() {
     orchestrator
         .collect_review_request_updates(&other_targets_context, false, true)
         .await;
-    let is_kept_by_sync = orchestrator
-        .review_sync_failures
-        .contains_key(&polled_target.session_id);
+    let is_kept_by_sync = orchestrator.is_target_backed_off(&polled_target.session_id, 0);
     orchestrator
         .collect_review_request_updates(&other_targets_context, true, false)
         .await;
 
     // Assert
     assert!(is_kept_by_sync);
-    assert!(orchestrator.review_sync_failures.is_empty());
+    assert!(!orchestrator.is_target_backed_off(&polled_target.session_id, 0));
 }
 
 #[tokio::test]
@@ -1924,7 +1904,7 @@ async fn collect_review_request_pass_updates_skips_backed_off_and_stale_targets(
     let backed_off_updates = orchestrator
         .collect_review_request_pass_updates(&backed_off_context, true, false)
         .await;
-    orchestrator.review_sync_failures.clear();
+    orchestrator.review_schedule.retain(|_| false);
     let stale_after_refresh_updates = orchestrator
         .collect_review_request_pass_updates(&stale_after_refresh_context, true, false)
         .await;
@@ -1936,7 +1916,7 @@ async fn collect_review_request_pass_updates_skips_backed_off_and_stale_targets(
     assert!(backed_off_updates.is_empty());
     assert!(stale_after_refresh_updates.is_empty());
     assert!(stale_before_refresh_updates.is_empty());
-    assert!(orchestrator.review_sync_failures.is_empty());
+    assert!(!orchestrator.is_target_backed_off(&SessionId::from("session-1"), 0));
 }
 
 #[tokio::test]

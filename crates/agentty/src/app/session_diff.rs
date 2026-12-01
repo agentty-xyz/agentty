@@ -1056,6 +1056,13 @@ impl App {
             if cached_diff_hash.is_none() {
                 self.clear_review_output(&session_id);
             }
+            // A turn, such as an automatic orchestrator turn, started while
+            // the diff loaded: the automatic review waits for it to end, as
+            // one deferred for a working graph does, so it never depends on
+            // the turn's end being seen as the session entering review.
+            if !is_manual && status == Some(Status::InProgress) {
+                self.defer_auto_review_session(&session_id).await;
+            }
 
             return;
         }
