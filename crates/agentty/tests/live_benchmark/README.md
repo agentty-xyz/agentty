@@ -12,9 +12,10 @@ it.
 ## Cases
 
 Each case runs in a scratch, single-commit clone of this repository at the selected
-revision, with its own Agentty root. The project's fast, review, and smart agents are
-set to the backend and model under test, so every model call of a run goes to one
-provider.
+revision, with its own Agentty root. The clone has no remote; its `origin/main` ref
+names that revision, so the repository's checks have a base to compare a session's work
+with. The project's fast, review, and smart agents are set to the backend and model
+under test, so every model call of a run goes to one provider.
 
 | Case              | Task                                                                      | Passes when                                                                                                             |
 | ----------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
