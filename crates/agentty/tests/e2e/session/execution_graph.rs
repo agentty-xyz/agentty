@@ -742,8 +742,12 @@ fn close_graph_question() -> Journey {
 }
 
 /// Waits for `q` to leave the execution-graph page for the session chat view.
+///
+/// The inspector's `r refresh` control hint is the marker that it closed: the
+/// "Execution graphs" title also heads the chat page's graph-list sidebar,
+/// which appears once a session has two graphs.
 fn wait_for_chat_after_graph_page() -> Step {
-    common::wait_for_frame_text(&["Graph controls"], &["Execution graphs"])
+    common::wait_for_frame_text(&["Graph controls"], &["r refresh"])
 }
 
 /// Waits for the editor to disappear as well as the controls to reappear.
