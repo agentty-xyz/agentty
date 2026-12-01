@@ -607,7 +607,9 @@ Open decisions; **(recommended)** marks the suggested option:
 - **Delegation requested by a native turn.**
   - **(recommended)** Host-provided tools: `ag-harness` forwards a delegation call to
     the host, which runs it as a graph node on any worker and returns the result.
-  - Built-in subagents inside `ag-harness`.
+  - Built-in subagents inside `ag-harness`. The
+    [subagent experiment](#proposed-experiment-subagents-in-one-runtime) measures this
+    option for read-only work before the decision is made.
   - No model-requested delegation; only graphs the host plans.
 - **Worker contract.**
   - **(recommended)** One contract for vendor CLIs and `ag-harness`: a task in, a
@@ -625,6 +627,51 @@ Open decisions; **(recommended)** marks the suggested option:
   - **(recommended)** Agentty compares workers and models, offline first; live runs only
     with an approved spend limit.
   - Evaluation stays inside the `ag-harness` benchmark.
+
+### Proposed experiment: subagents in one runtime
+
+Not decided or shipped. An experiment, off by default, to learn whether a turn that
+delegates read-only work to a subagent in the same runtime spends fewer tokens and less
+time than a turn that does the work itself.
+
+The case to measure first is code search. A turn that searches a repository keeps every
+search result in its history and sends that history again with each later request, so a
+search-heavy turn pays for its searches many times. A subagent searches in a context of
+its own and hands back only its conclusion.
+
+- **Tool.** The model calls one delegation tool with a question. The harness runs a
+  child agent loop in the same process, on the same worktree, and returns the child's
+  answer as the tool result.
+- **Child.** It gets only the turn's read-only tools, such as `read`, so it runs no
+  commands; a short task prompt; and a context window of its own. It does not get the
+  parent's history. Its answer is bounded text that names files and lines. It cannot
+  write, ask the user, or delegate again.
+- **Model.** The child runs on the parent's model unless the application names another,
+  such as a faster one.
+- **Limits.** A child is bounded by its request count and answer size, not by time. It
+  is cancelled with its turn. Calls the model sends together may run at the same time,
+  up to a small cap.
+- **Records.** Each child's requests, usage, and cost are recorded under the turn that
+  started it and count toward that turn's totals. Events name the child, so an
+  application can show what it is doing.
+- **Opt-in.** The tool is offered only when the application enables it for a session, so
+  every other session behaves as it does today.
+
+Agentty's live benchmark, which runs real sessions through `agentty run`, compares the
+same tasks with the tool on and off, per model: input and output tokens of the parent
+and in total, cost, wall time, request count, and pass rate. The experiment succeeds if
+search-heavy tasks cost less in total without passing less often; it is dropped if the
+child's own prompt and requests cost more than they save.
+
+Open questions:
+
+- Whether the child's answer is free text or a small schema of locations and a summary.
+- Whether the child reads repository instruction files or only the tool rules. Leaving
+  them out keeps its prompt small and its prefix the same for every child, which helps
+  provider prompt caching.
+- Whether a weaker model searches well enough to be the default child.
+- What the experiment means for the delegation decision above: host-provided delegation
+  still fits work that needs another worker, another worktree, or writes.
 
 ### Proposed: testing without paid model calls
 
