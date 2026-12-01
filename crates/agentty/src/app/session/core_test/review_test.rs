@@ -881,7 +881,10 @@ async fn generated_turn_projection_handles_skips_missing_sessions_and_coalesced_
     // Act
     app.sessions.update_generated_turn(
         "missing",
-        GeneratedTurnUpdate::Started("Resolving 2 review comments...".to_string()),
+        GeneratedTurnUpdate::Started {
+            keeps_review: false,
+            label: "Resolving 2 review comments...".to_string(),
+        },
     );
     app.sessions
         .update_generated_turn("missing", GeneratedTurnUpdate::Finished);
@@ -894,7 +897,10 @@ async fn generated_turn_projection_handles_skips_missing_sessions_and_coalesced_
     app.services
         .emit_app_event(AppEvent::SessionGeneratedTurnUpdated {
             session_id: session_id.clone(),
-            update: GeneratedTurnUpdate::Started("Resolving 2 review comments...".to_string()),
+            update: GeneratedTurnUpdate::Started {
+                keeps_review: false,
+                label: "Resolving 2 review comments...".to_string(),
+            },
         });
     app.services
         .emit_app_event(AppEvent::SessionGeneratedTurnUpdated {
@@ -1040,4 +1046,34 @@ fn generated_follow_up_channel(
         .returning(|_| Box::pin(async { Ok(()) }));
 
     channel
+}
+
+#[tokio::test]
+async fn a_read_only_automatic_turn_keeps_the_review_that_finished_before_it_started() {
+    // Arrange: the session's focused review finished.
+    let dir = tempdir().expect("test directory");
+    let mut app = new_test_app_with_git(dir.path()).await;
+    let session_id = prepare_review_comment_resolution_session(&mut app).await;
+    app.set_review_ready_output(&session_id, 7, "Graph change reviewed.".to_string());
+    let start = |keeps_review| AppEvent::SessionGeneratedTurnUpdated {
+        session_id: session_id.clone(),
+        update: GeneratedTurnUpdate::Started {
+            keeps_review,
+            label: "Reviewing graph results...".to_string(),
+        },
+    };
+
+    // Act: an automatic orchestrator turn starts, then a turn that edits.
+    app.services.emit_app_event(start(true));
+    app.process_pending_app_events().await;
+    let kept_through_automatic_turn = matches!(
+        app.review_cache.get(&session_id),
+        Some(ReviewCacheEntry::Ready { text, .. }) if text == "Graph change reviewed."
+    );
+    app.services.emit_app_event(start(false));
+    app.process_pending_app_events().await;
+
+    // Assert: only a turn that may change the diff ends its review.
+    assert!(kept_through_automatic_turn);
+    assert!(!app.review_cache.contains_key(&session_id));
 }

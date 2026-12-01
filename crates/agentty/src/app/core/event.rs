@@ -1538,7 +1538,15 @@ impl App {
         }
         for (session_id, update) in std::mem::take(&mut event_batch.session_generated_turn_updates)
         {
-            if matches!(update, GeneratedTurnUpdate::Started(_)) {
+            // A turn that changes files ends the review of the diff it
+            // changes; a read-only automatic turn leaves it to show again.
+            if matches!(
+                update,
+                GeneratedTurnUpdate::Started {
+                    keeps_review: false,
+                    ..
+                }
+            ) {
                 self.clear_review_output(&session_id);
             }
             self.sessions.update_generated_turn(&session_id, update);

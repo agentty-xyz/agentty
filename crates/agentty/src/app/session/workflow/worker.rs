@@ -1972,7 +1972,10 @@ impl SessionWorkerService {
         .await;
         Self::emit_generated_turn_update(
             context,
-            GeneratedTurnUpdate::Started(labels.active.clone()),
+            GeneratedTurnUpdate::Started {
+                keeps_review: turn_metadata.automatic_batch().is_some(),
+                label: labels.active.clone(),
+            },
         );
 
         true

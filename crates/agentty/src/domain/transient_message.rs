@@ -149,8 +149,16 @@ impl GeneratedTurnLabels {
 /// Worker-owned lifecycle transition for one Agentty-generated turn.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum GeneratedTurnUpdate {
-    /// The turn began executing and shows this loading label.
-    Started(String),
+    /// The turn began executing and shows `label` while it runs.
+    Started {
+        /// Whether the turn leaves the session's files as they are, as a
+        /// read-only automatic orchestrator turn does, so a focused review
+        /// of the session's diff stays valid through it and shows again
+        /// once it ends.
+        keeps_review: bool,
+        /// The loading label the turn shows.
+        label: String,
+    },
     /// The turn finished executing, successfully or not.
     Finished,
     /// The turn was canceled or settled before it began executing.
