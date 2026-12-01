@@ -776,6 +776,54 @@ async fn a_likely_denial_offers_a_requested_rerun_only_where_granted() {
 }
 
 #[tokio::test]
+async fn a_denial_hidden_by_a_pipeline_is_flagged_without_changing_the_result() {
+    // Arrange
+    let workspace = tempfile::tempdir().expect("workspace");
+    let temporary = tempfile::tempdir().expect("temporary directory");
+    let handler = requesting_handler(workspace.path(), temporary.path());
+    let hidden = "(echo 'touch: /outside: Operation not permitted' >&2; exit 1) 2>&1 | tail -20";
+    let printed = "echo 'Operation not permitted' 2>&1 | tail -20";
+
+    // Act
+    let flagged = handler
+        .call(json!({"command": hidden}), ToolContext::new("bash_1"))
+        .await
+        .expect("flagged command");
+    let succeeded = handler
+        .call(json!({"command": printed}), ToolContext::new("bash_2"))
+        .await
+        .expect("successful pipeline");
+    let ordinary = handler
+        .call(json!({"command": "echo done"}), ToolContext::new("bash_3"))
+        .await
+        .expect("successful command");
+
+    // Assert
+    let (content, activity) = flagged.into_parts();
+    let result: Value = serde_json::from_str(&content).expect("JSON result");
+    assert_eq!(
+        result["sandbox"],
+        format!("{LIKELY_SANDBOX_DENIAL} {UNSANDBOXED_RERUN}")
+    );
+    assert_eq!(result["exit_code"], 0);
+    assert_eq!(result["pipe_status"], json!([1, 0]));
+    assert_eq!(
+        result["stdout"],
+        "touch: /outside: Operation not permitted\n"
+    );
+    assert_eq!(result["stderr"], "");
+    assert!(matches!(
+        activity,
+        Some(ToolActivity::BashLikelySandboxDenial { .. })
+    ));
+    for unflagged in [succeeded, ordinary] {
+        let (content, activity) = unflagged.into_parts();
+        assert!(!content.contains("\"sandbox\""), "{content}");
+        assert!(matches!(activity, Some(ToolActivity::Bash { .. })));
+    }
+}
+
+#[tokio::test]
 async fn a_sandboxed_failure_that_reads_like_a_denial_is_flagged_as_advisory() {
     // Arrange
     let root = tempfile::tempdir().expect("workspace");
@@ -1121,7 +1169,7 @@ const LINUX: bool = cfg!(target_os = "linux");
 
 /// Every signal the denial detector reads, with its known false positives
 /// and false negatives.
-const DETECTOR_CASES: [DetectorCase; 18] = [
+const DETECTOR_CASES: [DetectorCase; 20] = [
     // What the sandboxes cause: Seatbelt and seccomp `EPERM`, Landlock
     // `EACCES`, and read-only mounts' `EROFS`, in any case.
     (
@@ -1178,8 +1226,26 @@ const DETECTOR_CASES: [DetectorCase; 18] = [
         None,
         true,
     ),
-    // Not evidence: words that never appear in a real denial, stdout,
-    // which a command fully controls, success, and other signals.
+    // A failure whose denial a redirection moved to stdout.
+    (
+        Stream::Stdout,
+        "Operation not permitted",
+        Some(1),
+        None,
+        true,
+    ),
+    (Stream::StdoutTail, "Permission denied", Some(1), None, true),
+    // Accepted false positive: a failing test run that prints the words
+    // on stdout gets the hedged note.
+    (
+        Stream::Stdout,
+        "test opens_a_locked_file ... FAILED: Permission denied",
+        Some(101),
+        None,
+        true,
+    ),
+    // Not evidence: words that never appear in a real denial, success,
+    // and other signals.
     (
         Stream::Stderr,
         "test sandbox::lifecycle ... FAILED",
@@ -1191,14 +1257,7 @@ const DETECTOR_CASES: [DetectorCase; 18] = [
     (
         Stream::Stdout,
         "Operation not permitted",
-        Some(1),
-        None,
-        false,
-    ),
-    (
-        Stream::StdoutTail,
-        "Permission denied",
-        Some(1),
+        Some(0),
         None,
         false,
     ),
@@ -1235,34 +1294,120 @@ const DETECTOR_CASES: [DetectorCase; 18] = [
     (Stream::Stderr, "", Some(1), None, false),
 ];
 
+/// Returns the outcome of a command that ended with `exit` and wrote
+/// `text` to `stream`.
+fn detector_outcome(stream: Stream, text: &str, exit: CommandExit) -> CommandOutcome {
+    let mut outcome = CommandOutcome {
+        cleanup_failed: false,
+        cleanup_scope: CommandCleanupScope::ProcessGroupBestEffort,
+        execution_failure: None,
+        exit,
+        stderr: String::new(),
+        stderr_omitted_bytes: 0,
+        stderr_tail: String::new(),
+        stdout: String::new(),
+        stdout_omitted_bytes: 0,
+        stdout_tail: String::new(),
+        truncated: false,
+    };
+    let field = match stream {
+        Stream::Stderr => &mut outcome.stderr,
+        Stream::StderrTail => &mut outcome.stderr_tail,
+        Stream::Stdout => &mut outcome.stdout,
+        Stream::StdoutTail => &mut outcome.stdout_tail,
+    };
+    *field = text.to_string();
+
+    outcome
+}
+
 #[test]
-fn the_denial_detector_matches_operating_system_denials_on_stderr() {
+fn the_denial_detector_matches_operating_system_denials_of_a_failed_command() {
     // Arrange / Act / Assert
     for (stream, text, exit_code, signal, expected) in DETECTOR_CASES {
-        let mut outcome = CommandOutcome {
-            cleanup_failed: false,
-            cleanup_scope: CommandCleanupScope::ProcessGroupBestEffort,
-            execution_failure: None,
-            exit: CommandExit::new(exit_code, signal),
-            stderr: String::new(),
-            stderr_omitted_bytes: 0,
-            stderr_tail: String::new(),
-            stdout: String::new(),
-            stdout_omitted_bytes: 0,
-            stdout_tail: String::new(),
-            truncated: false,
-        };
-        let field = match stream {
-            Stream::Stderr => &mut outcome.stderr,
-            Stream::StderrTail => &mut outcome.stderr_tail,
-            Stream::Stdout => &mut outcome.stdout,
-            Stream::StdoutTail => &mut outcome.stdout_tail,
-        };
-        *field = text.to_string();
+        let outcome = detector_outcome(stream, text, CommandExit::new(exit_code, signal));
+
         assert_eq!(
             likely_denied(&outcome),
             expected,
             "{stream:?} {text:?} {exit_code:?} {signal:?}"
+        );
+    }
+}
+
+/// One denial detector case for a command that exited zero: the stream
+/// written, its text, the statuses of its final pipeline's stages, and
+/// whether the detector flags it.
+type PipelineDetectorCase = (Stream, &'static str, &'static [i32], bool);
+
+/// Denials the last stage of a pipeline hides behind its own success, with
+/// the output a successful pipeline merely prints.
+const PIPELINE_DETECTOR_CASES: [PipelineDetectorCase; 9] = [
+    // A failed stage whose denial the pipeline carried to stdout.
+    (
+        Stream::Stdout,
+        "touch: /x: Operation not permitted",
+        &[1, 0],
+        true,
+    ),
+    (
+        Stream::Stdout,
+        "fatal: Unable to create '/repo/.git/index.lock': Operation not permitted",
+        &[128, 0],
+        true,
+    ),
+    (
+        Stream::StdoutTail,
+        "mkdir: /x: Read-only file system",
+        &[0, 1, 0],
+        true,
+    ),
+    // A failed stage that left its denial on stderr.
+    (
+        Stream::Stderr,
+        "cannot create /x: Permission denied",
+        &[1, 0],
+        true,
+    ),
+    // Accepted false positive: `diff a b | head` reports a difference
+    // with a non-zero first stage, and the differing lines hold the words,
+    // so it gets the hedged note.
+    (
+        Stream::Stdout,
+        "+    return Err(\"Permission denied\");",
+        &[1, 0],
+        true,
+    ),
+    // Not evidence: every stage succeeded, or stopped only because the
+    // next one closed its input, so the text is what the command printed.
+    (
+        Stream::Stdout,
+        "src/error.rs:7: \"Permission denied\"",
+        &[0, 0],
+        false,
+    ),
+    (
+        Stream::Stdout,
+        "src/error.rs:7: \"Operation not permitted\"",
+        &[141, 0],
+        false,
+    ),
+    (Stream::Stdout, "Operation not permitted", &[], false),
+    // A failed stage without a denial.
+    (Stream::Stdout, "error: test failed", &[101, 0], false),
+];
+
+#[test]
+fn the_denial_detector_reads_a_failed_stage_of_a_pipeline_that_exited_zero() {
+    // Arrange / Act / Assert
+    for (stream, text, pipe_status, expected) in PIPELINE_DETECTOR_CASES {
+        let exit = CommandExit::new(Some(0), None).with_pipe_status(pipe_status.to_vec());
+        let outcome = detector_outcome(stream, text, exit);
+
+        assert_eq!(
+            likely_denied(&outcome),
+            expected,
+            "{stream:?} {text:?} {pipe_status:?}"
         );
     }
 }

@@ -1264,7 +1264,7 @@ impl ToolActivity {
             write!(formatter, ", {exit}")?;
         }
         if matches!(self, Self::BashLikelySandboxDenial { .. }) {
-            formatter.write_str(", blocked by the sandbox")?;
+            formatter.write_str(", possibly blocked by the sandbox")?;
         }
 
         write!(formatter, " ({})", format_report_duration(self.duration()))
