@@ -150,8 +150,10 @@ llama.cpp's `exceed_context_size_error`. `LocalServer` reads such a server's mod
 inventory (`LocalServer::inventory`: Ollama's `/api/tags` and `/api/show` with context
 windows, tool support, and loaded windows from `/api/ps`, else `GET {base}/models`)
 under two-second request timeouts, and the window the server runs a model with
-(`LocalServer::running_context_window`), loading an unloaded Ollama model first because
-Ollama reports the window only for loaded models.
+(`LocalServer::running_model`), loading an unloaded Ollama model first because Ollama
+reports the window only for loaded models. Other servers state the window in the model's
+entry of the models API, as vLLM's `max_model_len` and OpenRouter's `context_length` do,
+beside the largest response they write.
 
 `openai` sends requests to `{base_url}/responses`, the only `OpenAI` API that offers
 function tools to the current GPT models. Requests are stateless (`store: false`) and

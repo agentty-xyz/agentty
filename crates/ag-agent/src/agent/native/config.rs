@@ -24,7 +24,7 @@ use ag_harness::model::{
 };
 use ag_harness::provider::{
     ChatGptConfig, CostTier, LocalServerKind, ModelConfiguration, ModelProvider,
-    chatgpt_auth_file_in,
+    OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, RunningModel, chatgpt_auth_file_in,
 };
 use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::store::SqliteStore;
@@ -34,8 +34,8 @@ use ag_harness::{
 };
 use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, bounded_protocol_output_schema};
 use ag_session::{
-    AgentKind, AgentModel, HarnessModelOption, HarnessModelStatus, MINIMUM_RUNNING_CONTEXT_WINDOW,
-    ModelCost, ServedModel,
+    AgentKind, AgentModel, ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus,
+    MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost, ServedModel,
 };
 use ag_telemetry::{Context, TraceContextExt as _};
 use async_trait::async_trait;
@@ -476,13 +476,21 @@ async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessMode
         .ok()
         .flatten();
     let inventory = async { server?.inventory().await.ok() }.await;
-    let provider = inventory
+    let kind = inventory
         .as_ref()
         .map_or(LocalServerKind::OpenAiCompatible, |inventory| {
             inventory.kind
-        })
-        .display_name();
+        });
+    let provider = kind.display_name();
+    // Ollama's running window is read before each turn, loading the model
+    // first, so no declared or default window stands in for it here.
+    let fallback_context_window = if kind == LocalServerKind::Ollama {
+        None
+    } else {
+        configured_context_window(environment)
+    };
     let local_option = |model: AgentModel, status: HarnessModelStatus| HarnessModelOption {
+        configured_context_window: fallback_context_window,
         context_window: None,
         cost: ModelCost::Local,
         loaded_context_window: None,
@@ -523,6 +531,25 @@ async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessMode
     options
 }
 
+/// Returns the context window turns use on a local server that reports none:
+/// the one `OPENAI_COMPATIBLE_CONTEXT_WINDOW` declares, which also replaces
+/// a window the server's models API states, else the harness default.
+/// Returns `None` for an invalid declared profile, which the turn reports.
+fn configured_context_window(
+    environment: &BTreeMap<String, String>,
+) -> Option<ConfiguredContextWindow> {
+    let window = ModelProvider::OpenAiCompatible
+        .declared_profile("", lookup(environment))
+        .ok()
+        .flatten()?
+        .context_window_tokens();
+    if has_value(environment, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV) {
+        return Some(ConfiguredContextWindow::Declared(window));
+    }
+
+    Some(ConfiguredContextWindow::Default(window))
+}
+
 /// Returns one paid catalog model with the API key, variable, or sign-in its
 /// provider still needs, or `None` for a model no built-in provider serves.
 fn hosted_model(
@@ -536,6 +563,7 @@ fn hosted_model(
     let status = configuration_status(provider, environment, is_signed_in);
 
     Some(HarnessModelOption {
+        configured_context_window: None,
         context_window: selection
             .profile(environment, None)
             .ok()
@@ -583,39 +611,65 @@ fn provider_display_name(provider: ModelProvider) -> &'static str {
         .map_or(provider.as_str(), |(_, name)| name)
 }
 
-/// Returns the context window `selection`'s server runs its model with, or
-/// `None` for hosted providers and servers that do not report it.
+/// Returns the context window and response limit `selection`'s server
+/// reports for its model, or `None` for hosted providers and servers that
+/// report no window.
 ///
 /// Ollama loads the model first when needed, as the turn's first request
-/// would. A server that cannot be queried reports nothing, leaving the
-/// declared profile and the turn's own request to surface the failure.
+/// would. A server that cannot be queried, or that reports no window, is
+/// logged and reports nothing, leaving the declared or default profile and
+/// the turn's own request to surface a failure.
 ///
 /// # Errors
 /// Returns an actionable error when the server runs the model with a window
 /// too small for harness turns, which Ollama would otherwise fill by
-/// silently dropping the start of the conversation.
-pub(crate) async fn running_context_window(
+/// silently dropping the start of the conversation, or lists one for it
+/// that `OPENAI_COMPATIBLE_CONTEXT_WINDOW` does not replace.
+pub(crate) async fn running_model(
     selection: &ModelSelection,
     environment: &BTreeMap<String, String>,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<RunningModel>, String> {
     let Ok(Some(server)) = selection.provider.local_server(lookup(environment)) else {
         return Ok(None);
     };
-    let Ok(Some(window)) = server.running_context_window(&selection.model).await else {
-        return Ok(None);
+    let model = &selection.model;
+    let running = match server.running_model(model).await {
+        Ok(Some(running)) => running,
+        Ok(None) => {
+            tracing::info!(%model, "server reports no context window; using the declared or default one");
+
+            return Ok(None);
+        }
+        Err(error) => {
+            tracing::warn!(%model, %error, "context window lookup failed; using the declared or default one");
+
+            return Ok(None);
+        }
     };
-    if window < MINIMUM_RUNNING_CONTEXT_WINDOW {
+    let window = running.context_window;
+    tracing::info!(%model, window, is_loaded = running.is_loaded, "server reports the context window");
+    if window >= MINIMUM_RUNNING_CONTEXT_WINDOW {
+        return Ok(Some(running));
+    }
+    if running.is_loaded {
         return Err(format!(
-            "The local server runs `{}` with a {window}-token context window, below the \
+            "The local server runs `{model}` with a {window}-token context window, below the \
              {MINIMUM_RUNNING_CONTEXT_WINDOW} tokens harness turns need, so it would drop the \
              start of the conversation. Restart Ollama with `OLLAMA_CONTEXT_LENGTH=32768` (or \
              raise the context length in the Ollama app's settings), or pick another model with \
-             `/model`.",
-            selection.model
+             `/model`."
         ));
     }
+    if has_value(environment, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV) {
+        return Ok(Some(running));
+    }
 
-    Ok(Some(window))
+    Err(format!(
+        "The server lists `{model}` with a {window}-token context window, below the \
+         {MINIMUM_RUNNING_CONTEXT_WINDOW} tokens harness turns need. Pick another model with \
+         `/model`, or set `{OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV}` to the window the server \
+         really runs it with."
+    ))
 }
 
 /// Reads `environment` as the lookup the harness provider catalog expects.
@@ -836,9 +890,9 @@ impl ModelSelection {
     pub(crate) fn context_window(
         &self,
         environment: &BTreeMap<String, String>,
-        running_context_window: Option<u64>,
+        running_model: Option<RunningModel>,
     ) -> Option<u64> {
-        self.profile(environment, running_context_window)
+        self.profile(environment, running_model)
             .ok()
             .map(ModelProfile::context_window_tokens)
     }
@@ -906,11 +960,11 @@ impl ModelSelection {
     pub(crate) fn registry(
         &self,
         environment: &BTreeMap<String, String>,
-        running_context_window: Option<u64>,
+        running_model: Option<RunningModel>,
     ) -> Result<ModelRegistry, String> {
         let model = self.client(environment)?;
 
-        self.register(model, self.profile(environment, running_context_window)?)
+        self.register(model, self.profile(environment, running_model)?)
     }
 
     /// Returns this model's catalog entry as the harness provider catalog
@@ -983,7 +1037,7 @@ impl ModelSelection {
         context: &HarnessContext<'_>,
         observer: impl LifecycleObserver + 'static,
     ) -> Result<Harness, String> {
-        let registry = self.registry(context.environment, context.running_context_window)?;
+        let registry = self.registry(context.environment, context.running_model)?;
         let mut harness = self.harness_from(&registry, context, observer)?;
         context.apply_summary_model(|summary| harness.set_summary_model(summary));
 
@@ -1106,8 +1160,8 @@ impl ModelSelection {
         })
     }
 
-    /// Returns the context profile sized to the window a local server runs
-    /// the model with, else the one the harness provider catalog or the
+    /// Returns the context profile sized to the window a local server
+    /// reports for the model, else the one the harness provider catalog or the
     /// environment declares for this model, else the Agentty catalog model's
     /// declared profile, else the conservative fallback. Codex models served
     /// by the harness take the provider catalog's profile, not the one
@@ -1118,10 +1172,10 @@ impl ModelSelection {
     fn profile(
         &self,
         environment: &BTreeMap<String, String>,
-        running_context_window: Option<u64>,
+        running_model: Option<RunningModel>,
     ) -> Result<ModelProfile, String> {
-        let declared = match running_context_window {
-            Some(window) => self.provider.running_profile(lookup(environment), window),
+        let declared = match running_model {
+            Some(running) => self.provider.reported_profile(lookup(environment), running),
             None => self
                 .provider
                 .declared_profile(&self.model, lookup(environment)),
@@ -1155,8 +1209,9 @@ pub(crate) struct HarnessContext<'a> {
     pub(crate) reasoning_level: ReasoningLevel,
     /// Validated worktree available to tools.
     pub(crate) repository: &'a Repository,
-    /// Context window the local server runs the model with, when known.
-    pub(crate) running_context_window: Option<u64>,
+    /// Context window and response limit the local server reports for the
+    /// model, when known.
+    pub(crate) running_model: Option<RunningModel>,
     /// How `bash` runs where the native sandbox cannot.
     pub(crate) sandbox: Sandbox,
     /// Model that writes compaction summaries in place of the turn's model,

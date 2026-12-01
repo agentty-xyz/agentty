@@ -676,7 +676,7 @@ agentty
 | `OPENAI_COMPATIBLE_BASE_URL`          | `http://127.0.0.1:11434/v1` | Endpoint including `/v1`; Ollama's default |
 | `OPENAI_COMPATIBLE_API_KEY`           | None                        | Bearer token, such as vLLM's `--api-key`   |
 | `OPENAI_COMPATIBLE_MODEL`             | None                        | Model to list when the server lists none   |
-| `OPENAI_COMPATIBLE_CONTEXT_WINDOW`    | `32768`                     | Tokens the server runs the model with      |
+| `OPENAI_COMPATIBLE_CONTEXT_WINDOW`    | Reported, else `32768`      | Tokens the server runs the model with      |
 | `OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS` | A quarter of the window     | Tokens reserved for each response, ≤ 8192  |
 
 - The model must support tool calls. Typical base URLs are `http://127.0.0.1:8080/v1`
@@ -688,9 +688,17 @@ agentty
   the turn below 16,384 tokens, asking you to raise the window. The picker shows a
   loaded model's running window, as in `runs 4k ctx, needs 16k`, or otherwise its
   maximum, as in `up to 40k ctx`.
-- For servers that report no running window, set `OPENAI_COMPATIBLE_CONTEXT_WINDOW` to
-  the window the server actually uses. Agentty budgets input for these models with a 50%
-  margin.
+- Other servers, and hosted gateways such as OpenRouter, state the window in their
+  models listing (`context_length`, `context_window`, `max_model_len`, and similar
+  fields). Agentty reads it before each turn, with the largest response the server
+  writes, and the picker shows it as `runs 1M ctx`. A listing that cannot be read never
+  fails the turn; a listed window below 16,384 tokens stops it unless you set the window
+  yourself.
+- For servers that report no window, Agentty assumes 32,768 tokens and the picker says
+  so, as in `assumes 32k ctx`. Set `OPENAI_COMPATIBLE_CONTEXT_WINDOW` to the window the
+  server actually uses; the picker then shows `set to 40k ctx`. A set window replaces a
+  listed one and is only capped by the window Ollama has loaded. Agentty budgets input
+  for these models with a 50% margin.
 - The reasoning level is not sent; the model uses its server default.
 - Reasoning models that write `<think>` blocks into their reply, such as DeepSeek-R1,
   work as-is: Agentty drops the reasoning and accepts a plain-text reply as the answer.

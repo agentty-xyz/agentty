@@ -1615,6 +1615,60 @@ async fn test_harness_model_picker_switches_between_local_and_paid_models() -> E
 }
 
 #[tokio::test]
+async fn test_harness_model_picker_tells_a_reported_window_from_the_assumed_default() -> E2eResult {
+    // Arrange: a server other than Ollama whose models listing states the
+    // window of one model only.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": "large-model", "context_length": 1_048_576},
+            {"id": "plain-model"}
+        ]})))
+        .mount(&server)
+        .await;
+    let git_directory = git_only_path()?;
+
+    // Act, Assert
+    FeatureTest::new("harness_model_window_source")
+        .with_git()
+        .with_stub_only_path()
+        .env("PATH", git_directory.path().to_string_lossy())
+        .env("OPENAI_COMPATIBLE_BASE_URL", server.uri())
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .press_key("a")
+                    .wait_for_text("Start immediately", 5000)
+                    .press_key("Enter")
+                    .wait_for_text("harness/openai-compatible/large-model", 5000)
+                    .compose(&open_model_picker())
+                    .wait_for_text("plain-model", 3000)
+            },
+            |frame, _report| {
+                Box::pin(async move {
+                    // Rows pad labels into a column, so compare words. The
+                    // 80-column picker cuts the longer detail short.
+                    let picker_text = frame
+                        .all_text()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    for row in [
+                        "[local] large-model OpenAI-compatible server · runs 1M ctx",
+                        "[local] plain-model OpenAI-compatible server · assumes 32k",
+                    ] {
+                        assert!(picker_text.contains(row), "{row} in {picker_text}");
+                    }
+                })
+            },
+        )
+        .await
+}
+
+#[tokio::test]
 async fn test_harness_model_picker_marks_kimi_ready_with_only_an_api_key() -> E2eResult {
     // Arrange
     let ollama = local_ollama().await;

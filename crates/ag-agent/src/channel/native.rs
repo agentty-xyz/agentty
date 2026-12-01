@@ -20,7 +20,7 @@ use ag_contracts::{
     AgentChannel, AgentError, AgentFuture, ContextCompaction, ReasoningLevel, SandboxEscapes,
     SessionRef, StartSessionRequest, TurnEvent, TurnNotice, TurnRequest, TurnResult, TurnUsage,
 };
-use ag_harness::provider::chatgpt_is_signed_in;
+use ag_harness::provider::{RunningModel, chatgpt_is_signed_in};
 use ag_harness::transcript::TranscriptInput;
 use ag_harness::{
     ApprovalHandler, CancelToken, ErrorKind, EventStream, Harness, HarnessError, Repository, Run,
@@ -36,7 +36,7 @@ use crate::agent::native::{
     ActivityBridge, HarnessContext, ModelSelection, NativeHarnessConfig, NativePrompt,
     NativeTurnError, RunOptions, RunProjector, SESSION_SANDBOX, SandboxEscapeApprovals, UsageMeter,
     charge_run, cleanup_failure, failure, output_schema, parse_output, reject_attachments,
-    repository, running_context_window, system_prompt, with_stored_api_keys,
+    repository, running_model, system_prompt, with_stored_api_keys,
 };
 use crate::agent::{
     InstructionDeliveryMode, execution_policy, instruction_bootstrap_key,
@@ -149,7 +149,7 @@ async fn run_session_turn(
     });
     let bootstrap = BootstrapMarker::parse(continuation.provider_conversation_id.as_deref());
     settle_previous_turn(active, &session_id).await?;
-    let running_context_window = running_context_window(&selection, &environment).await?;
+    let running_model = running_model(&selection, &environment).await?;
     let database = config.session_database(&session_id).await?;
     let opener = SessionOpener {
         approval: escape_approvals.clone(),
@@ -160,7 +160,7 @@ async fn run_session_turn(
         profile,
         reasoning_level: req.reasoning_level,
         repository: &repository,
-        running_context_window,
+        running_model,
         session_id: &session_id,
         summary_model: summary_model.as_ref(),
     };
@@ -188,7 +188,7 @@ async fn run_session_turn(
     .render()?;
     let input_digest = input_digest(&input);
     let offers_bash = options.offers_bash();
-    let meter = UsageMeter::new(&selection, &environment, running_context_window);
+    let meter = UsageMeter::new(&selection, &environment, running_model);
     charge_run(req.provider_call_budget.as_ref())?;
     let (run, stream) = ActiveRun::start(session.run(options.request(input)));
     // Dropping this turn cancels the run, which keeps settling on its task.
@@ -500,7 +500,7 @@ struct SessionOpener<'a> {
     profile: ProtocolRequestProfile,
     reasoning_level: ReasoningLevel,
     repository: &'a Repository,
-    running_context_window: Option<u64>,
+    running_model: Option<RunningModel>,
     session_id: &'a str,
     summary_model: Option<&'a ModelSelection>,
 }
@@ -555,7 +555,7 @@ impl SessionOpener<'_> {
         stored_selection: &ModelSelection,
         selection: &ModelSelection,
     ) -> Result<Session, NativeTurnError> {
-        let registry = selection.registry(self.environment, self.running_context_window)?;
+        let registry = selection.registry(self.environment, self.running_model)?;
         let harness = self.build_harness(|context, observer| {
             stored_selection.resume_only_harness(context, observer)
         })?;
@@ -620,7 +620,7 @@ impl SessionOpener<'_> {
             instruction_files: true,
             reasoning_level: self.reasoning_level,
             repository: self.repository,
-            running_context_window: self.running_context_window,
+            running_model: self.running_model,
             sandbox: SESSION_SANDBOX,
             summary_model: self.summary_model,
         }

@@ -45,7 +45,7 @@ pub mod agent {
     pub use ag_contracts::{ReasoningLevel, ResponseStyle, SpeedMode};
     pub use ag_session::{
         AgentCliInfo, AgentCliVersion, AgentKind, AgentModel, AgentSelection,
-        AgentSelectionMetadata, HarnessModelOption, HarnessModelStatus,
+        AgentSelectionMetadata, ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus,
         MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost, ServedModel,
         parse_persisted_session_agent_model, resolve_agent_kind_for_model,
         resolve_agent_selection_for_model, resolve_model_for_available_agent_kinds,

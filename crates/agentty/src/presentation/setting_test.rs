@@ -576,6 +576,7 @@ fn fast_and_review_model_options_add_ready_harness_models_with_their_price_class
     // Arrange
     let qwen_flash = AgentSelection::new(AgentKind::Harness, AgentModel::Qwen38Flash);
     let harness_model = |model: AgentModel, trains_on_prompts: bool| HarnessModelOption {
+        configured_context_window: None,
         context_window: None,
         cost: ModelCost::Cheap,
         loaded_context_window: None,

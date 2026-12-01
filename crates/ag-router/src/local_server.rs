@@ -5,7 +5,8 @@
 //! come from `/api/tags`, with `/api/show` filling a missing context length
 //! or capability list, and the window a loaded model runs with comes from
 //! `/api/ps`. Any other server lists its models through `GET {base}/models`,
-//! where vLLM's `max_model_len` is the window it runs.
+//! where an entry may state its window, as vLLM's `max_model_len` and
+//! `OpenRouter`'s `context_length` do, and the largest response it writes.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -29,6 +30,21 @@ const TOOLS_CAPABILITY: &str = "tools";
 /// Suffix of the Ollama `model_info` key holding the trained context length,
 /// as in `qwen3.context_length`.
 const CONTEXT_LENGTH_SUFFIX: &str = ".context_length";
+/// Fields of a models API entry stating its context window in tokens: vLLM's
+/// `max_model_len`, `OpenRouter`'s `context_length`, and the names other
+/// servers use.
+const CONTEXT_WINDOW_FIELDS: [&str; 5] = [
+    "context_length",
+    "context_window",
+    "loaded_context_length",
+    "max_context_length",
+    "max_model_len",
+];
+/// Fields of a models API entry stating the largest response in tokens.
+const MAX_OUTPUT_FIELDS: [&str; 2] = ["max_completion_tokens", "max_output_tokens"];
+/// Field of an `OpenRouter` models API entry describing the provider that
+/// serves the model by default, with its own window and response limit.
+const TOP_PROVIDER_FIELD: &str = "top_provider";
 
 /// Software serving a local OpenAI-compatible endpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,9 +77,49 @@ pub struct LocalModel {
     /// Context window in tokens the server runs the model with now, when
     /// reported. Ollama reports it only while the model is loaded.
     pub loaded_context_window: Option<u64>,
+    /// Largest response in tokens the server writes for the model, when
+    /// reported.
+    pub max_output_tokens: Option<u64>,
     /// Whether the model can call tools, when the server reports
     /// capabilities.
     pub supports_tools: Option<bool>,
+}
+
+/// Context window and response limit a server reports for a model it
+/// serves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct RunningModel {
+    /// Context window in tokens.
+    pub context_window: u64,
+    /// Whether the server holds the model in memory with this window and
+    /// drops the start of longer input, as Ollama does; `false` for a window
+    /// the models API states.
+    pub is_loaded: bool,
+    /// Largest response in tokens the server writes, when reported.
+    pub max_output_tokens: Option<u64>,
+}
+
+impl RunningModel {
+    /// Returns a model its models API entry states a `context_window`-token
+    /// window and, when reported, a response limit for.
+    pub const fn listed(context_window: u64, max_output_tokens: Option<u64>) -> Self {
+        Self {
+            context_window,
+            is_loaded: false,
+            max_output_tokens,
+        }
+    }
+
+    /// Returns a model the server holds in memory with a
+    /// `context_window`-token window.
+    pub const fn loaded(context_window: u64) -> Self {
+        Self {
+            context_window,
+            is_loaded: true,
+            max_output_tokens: None,
+        }
+    }
 }
 
 /// Models one local server serves.
@@ -139,12 +195,8 @@ impl LocalServer {
     }
 
     /// Returns the context window in tokens the server runs `model` with,
-    /// or `None` when the server does not report it.
-    ///
-    /// Ollama reports the window only for a loaded model, so an unloaded
-    /// model is loaded first, as the next chat request would load it, with
-    /// the server's default options. Other servers report vLLM's
-    /// `max_model_len` from the models API.
+    /// or `None` when the server does not report it, as
+    /// [`Self::running_model`] reads it.
     ///
     /// # Errors
     /// Returns an error when the server cannot be reached or Ollama cannot
@@ -153,16 +205,46 @@ impl LocalServer {
         &self,
         model: &str,
     ) -> Result<Option<u64>, LocalServerError> {
+        Ok(self
+            .running_model(model)
+            .await?
+            .map(|running| running.context_window))
+    }
+
+    /// Returns the context window the server runs `model` with and the
+    /// largest response it writes, or `None` when the server reports no
+    /// window.
+    ///
+    /// Ollama reports the window only for a loaded model, so an unloaded
+    /// model is loaded first, as the next chat request would load it, with
+    /// the server's default options. Other servers state the window in the
+    /// model's entry of the models API, under `context_length`,
+    /// `context_window`, `loaded_context_length`, `max_context_length`,
+    /// `max_model_len`, or `top_provider.context_length`; of several, the
+    /// smallest counts. A value that is not a positive integer is ignored.
+    ///
+    /// # Errors
+    /// Returns an error when the server cannot be reached or Ollama cannot
+    /// load the model.
+    pub async fn running_model(
+        &self,
+        model: &str,
+    ) -> Result<Option<RunningModel>, LocalServerError> {
         let Ok(loaded) = self.ollama_loaded_context_windows().await else {
             return Ok(self
                 .openai_models()
                 .await?
                 .into_iter()
                 .find(|served| served.id == model)
-                .and_then(|served| served.loaded_context_window));
+                .and_then(|served| {
+                    Some(RunningModel::listed(
+                        served.loaded_context_window?,
+                        served.max_output_tokens,
+                    ))
+                }));
         };
         if let Some(window) = loaded.get(model) {
-            return Ok(Some(*window));
+            return Ok(Some(RunningModel::loaded(*window)));
         }
         let url = self.ollama_url("/api/generate");
         self.send::<Value>(
@@ -178,7 +260,8 @@ impl LocalServer {
             .ollama_loaded_context_windows()
             .await?
             .get(model)
-            .copied())
+            .copied()
+            .map(RunningModel::loaded))
     }
 
     /// Returns Ollama's model tags, failing for any other server.
@@ -219,6 +302,7 @@ impl LocalServer {
             models.push(LocalModel {
                 context_window,
                 loaded_context_window: loaded.get(&tag.name).copied(),
+                max_output_tokens: None,
                 supports_tools: has(TOOLS_CAPABILITY),
                 id: tag.name,
             });
@@ -268,11 +352,16 @@ impl LocalServer {
         Ok(models
             .data
             .into_iter()
-            .map(|model| LocalModel {
-                context_window: model.max_model_len,
-                id: model.id,
-                loaded_context_window: model.max_model_len,
-                supports_tools: None,
+            .map(|model| {
+                let context_window = model.token_count(&CONTEXT_WINDOW_FIELDS);
+
+                LocalModel {
+                    context_window,
+                    loaded_context_window: context_window,
+                    max_output_tokens: model.token_count(&MAX_OUTPUT_FIELDS),
+                    supports_tools: None,
+                    id: model.id,
+                }
             })
             .collect())
     }
@@ -388,10 +477,29 @@ struct OpenAiModels {
     data: Vec<OpenAiModel>,
 }
 
-/// One model in the `OpenAI` models API, with vLLM's window extension.
+/// One model in the `OpenAI` models API, with the fields servers add to it.
 #[derive(Deserialize)]
 struct OpenAiModel {
+    #[serde(flatten)]
+    extensions: HashMap<String, Value>,
     id: String,
-    #[serde(default)]
-    max_model_len: Option<u64>,
+}
+
+impl OpenAiModel {
+    /// Returns the smallest positive token count any of `fields` states,
+    /// in the entry itself or for its top provider.
+    fn token_count(&self, fields: &[&str]) -> Option<u64> {
+        let top_provider = self.extensions.get(TOP_PROVIDER_FIELD);
+
+        fields
+            .iter()
+            .flat_map(|field| {
+                [
+                    self.extensions.get(*field),
+                    top_provider.and_then(|provider| provider.get(*field)),
+                ]
+            })
+            .filter_map(|value| value?.as_u64().filter(|count| *count > 0))
+            .min()
+    }
 }

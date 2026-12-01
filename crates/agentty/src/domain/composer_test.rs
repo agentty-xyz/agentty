@@ -16,8 +16,8 @@ use super::{
     prompt_slash_option_count, resolve_prompt_slash_selection,
 };
 use crate::domain::agent::{
-    AgentKind, AgentModel, AgentSelection, AgentSelectionMetadata, HarnessModelOption,
-    HarnessModelStatus, ModelCost, ReasoningLevel, ResponseStyle, ServedModel,
+    AgentKind, AgentModel, AgentSelection, AgentSelectionMetadata, ConfiguredContextWindow,
+    HarnessModelOption, HarnessModelStatus, ModelCost, ReasoningLevel, ResponseStyle, ServedModel,
 };
 use crate::domain::input::{INPUT_HISTORY_LIMIT, InputCommand, InputState};
 
@@ -1266,6 +1266,7 @@ fn harness_option(
     status: HarnessModelStatus,
 ) -> HarnessModelOption {
     HarnessModelOption {
+        configured_context_window: None,
         context_window: None,
         cost,
         loaded_context_window: None,
@@ -1369,6 +1370,66 @@ fn labeled_harness_models() -> Vec<HarnessModelOption> {
             HarnessModelStatus::Ready,
         ),
     ]
+}
+
+/// Returns a model of a server other than Ollama named `name`, with the
+/// window its models listing states and the one turns use otherwise.
+fn listed_option(
+    name: &str,
+    listed_context_window: Option<u64>,
+    configured_context_window: Option<ConfiguredContextWindow>,
+) -> HarnessModelOption {
+    HarnessModelOption {
+        configured_context_window,
+        context_window: listed_context_window,
+        loaded_context_window: listed_context_window,
+        ..harness_option(
+            served(name),
+            ModelCost::Local,
+            "OpenAI-compatible server",
+            HarnessModelStatus::Ready,
+        )
+    }
+}
+
+#[test]
+fn harness_model_stage_tells_where_a_local_context_window_comes_from() {
+    // Arrange
+    let default = Some(ConfiguredContextWindow::Default(32_768));
+    let declared = Some(ConfiguredContextWindow::Declared(40_960));
+    let slash_state = harness_model_stage(
+        vec![
+            listed_option("unreported", None, default),
+            listed_option("listed", Some(1_048_576), default),
+            listed_option("largest", Some(2_000_000), None),
+            listed_option("declared", Some(1_048_576), declared),
+        ],
+        0,
+    );
+
+    // Act
+    let suggestion_list = build_prompt_slash_suggestion_list(
+        "/model",
+        &slash_state,
+        AgentKind::Harness,
+        PromptSlashCommandSet::WithApply,
+    )
+    .expect("harness models should render");
+
+    // Assert
+    assert_eq!(
+        suggestion_list
+            .items
+            .iter()
+            .map(|item| item.detail.as_deref().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        [
+            "OpenAI-compatible server · assumes 32k ctx",
+            "OpenAI-compatible server · runs 1M ctx",
+            "OpenAI-compatible server · runs 1.9M ctx",
+            "OpenAI-compatible server · set to 40k ctx",
+        ]
+    );
 }
 
 #[test]

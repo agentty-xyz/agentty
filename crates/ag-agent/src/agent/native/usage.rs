@@ -6,6 +6,7 @@ use std::pin::Pin;
 
 use ag_contracts::{ContextFill, ModelUsage, PlanLogin, TurnUsage};
 use ag_harness::catalog::{ModelId, ModelSpec};
+use ag_harness::provider::RunningModel;
 use ag_harness::{Cost, EventStream, RunEventKind, Usage};
 use futures_core::Stream as _;
 
@@ -34,16 +35,16 @@ pub(crate) struct UsageMeter {
 
 impl UsageMeter {
     /// Creates a meter for a run on `selection`, whose requests are fitted
-    /// to the window its profile resolves in `environment`, or to
-    /// `running_context_window` when a local server reports one.
+    /// to the window its profile resolves in `environment` and from the
+    /// `running_model` a local server reports.
     pub(crate) fn new(
         selection: &ModelSelection,
         environment: &BTreeMap<String, String>,
-        running_context_window: Option<u64>,
+        running_model: Option<RunningModel>,
     ) -> Self {
         Self {
             run_key: selection.key(),
-            run_window: selection.context_window(environment, running_context_window),
+            run_window: selection.context_window(environment, running_model),
             usage: TurnUsage::default(),
         }
     }

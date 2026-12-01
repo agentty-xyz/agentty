@@ -18,12 +18,17 @@ use ag_harness::model::{
     ModelCapabilities, ModelClient, ModelMetadata, ModelProfile, ModelRegistry, ModelRequest,
     ReasoningEffort,
 };
-use ag_harness::provider::{AnthropicConfig, CostTier, ModelConfiguration, ModelProvider};
+use ag_harness::provider::{
+    AnthropicConfig, CostTier, ModelConfiguration, ModelProvider, RunningModel,
+};
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::{MemoryStore, SessionStore, SqliteStore};
 use ag_harness::{Harness, HarnessBuildError, Model, StructuredOutputMode};
 use ag_protocol::ProtocolRequestProfile;
-use ag_session::{AgentModel, HarnessModelOption, HarnessModelStatus, ModelCost, ServedModel};
+use ag_session::{
+    AgentModel, ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus, ModelCost,
+    ServedModel,
+};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use wiremock::matchers::{method, path};
@@ -32,8 +37,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::{
     FALLBACK_MODEL_PROFILE, HarnessContext, ModelSelection, NativeHarnessConfig, ResumeOnlyModel,
     RunOptions, bash_environment, chatgpt_auth_file, configuration_status, harness_models,
-    model_cost, output_schema, provider_display_name, reasoning_effort, repository,
-    running_context_window, unicode_environment,
+    model_cost, output_schema, provider_display_name, reasoning_effort, repository, running_model,
+    unicode_environment,
 };
 use crate::agent::model_profile;
 use crate::agent::native::sandbox::{CommandSandbox, SESSION_SANDBOX, UTILITY_SANDBOX};
@@ -242,7 +247,7 @@ fn harness_summarizes_on_a_usable_summary_model() {
         instruction_files: true,
         reasoning_level: ReasoningLevel::Medium,
         repository: &repository,
-        running_context_window: None,
+        running_model: None,
         sandbox: SESSION_SANDBOX,
         summary_model: Some(&summary),
     };
@@ -558,6 +563,7 @@ async fn harness_models_list_discovered_ollama_models() {
     assert_eq!(local[0].status, HarnessModelStatus::Ready);
     assert_eq!(local[0].context_window, Some(40_960));
     assert_eq!(local[0].loaded_context_window, Some(4096));
+    assert_eq!(local[0].configured_context_window, None);
     assert_eq!(local[1].model, served("gemma:latest"));
     assert_eq!(local[1].status, HarnessModelStatus::NoToolSupport);
 }
@@ -565,7 +571,7 @@ async fn harness_models_list_discovered_ollama_models() {
 #[tokio::test]
 /// Sizes a local turn to the window the server runs and refuses a window
 /// that would silently drop conversation history.
-async fn running_context_window_checks_the_local_server() {
+async fn running_model_checks_the_local_server() {
     // Arrange
     let roomy = MockServer::start().await;
     mount_loaded_window(&roomy, 32_768).await;
@@ -583,18 +589,176 @@ async fn running_context_window_checks_the_local_server() {
     let unreachable = environment(&[("OPENAI_COMPATIBLE_BASE_URL", &unreachable_base_url())]);
 
     // Act
-    let roomy_window = running_context_window(&local, &base_url(&roomy)).await;
-    let cramped_window = running_context_window(&local, &base_url(&cramped)).await;
-    let hosted_window = running_context_window(&hosted, &environment(&[])).await;
-    let unreachable_window = running_context_window(&local, &unreachable).await;
+    let roomy_window = running_model(&local, &base_url(&roomy)).await;
+    let cramped_window = running_model(&local, &base_url(&cramped)).await;
+    let hosted_window = running_model(&hosted, &environment(&[])).await;
+    let unreachable_window = running_model(&local, &unreachable).await;
 
     // Assert
-    assert_eq!(roomy_window, Ok(Some(32_768)));
+    assert_eq!(roomy_window, Ok(Some(RunningModel::loaded(32_768))));
     let error = cramped_window.expect_err("a 4,096-token window is too small");
     assert!(error.contains("4096-token context window"), "{error}");
     assert!(error.contains("OLLAMA_CONTEXT_LENGTH=32768"), "{error}");
     assert_eq!(hosted_window, Ok(None));
     assert_eq!(unreachable_window, Ok(None));
+}
+
+/// Returns an environment naming `server` as the local endpoint, with
+/// `variables` beside it.
+fn local_endpoint(server: &MockServer, variables: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let mut environment = environment(variables);
+    environment.insert("OPENAI_COMPATIBLE_BASE_URL".to_string(), server.uri());
+
+    environment
+}
+
+/// Mounts a models API on `server` answering `body`.
+async fn mount_models(server: &MockServer, body: ResponseTemplate) {
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(body)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+/// Sizes a turn to the window and response limit a server's models API
+/// lists, and keeps the default when the listing says nothing usable.
+async fn running_model_reads_the_window_a_models_api_lists() {
+    // Arrange
+    let listing = MockServer::start().await;
+    mount_models(
+        &listing,
+        ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {
+                "id": "vendor/large",
+                "context_length": 1_048_576,
+                "top_provider": {"context_length": 1_048_576, "max_completion_tokens": 4096}
+            },
+            {"id": "vendor/unreported"}
+        ]})),
+    )
+    .await;
+    let not_json = MockServer::start().await;
+    mount_models(
+        &not_json,
+        ResponseTemplate::new(200).set_body_string("<html>Sign in</html>"),
+    )
+    .await;
+    let selection = |model: &str| {
+        ModelSelection::resolve(&format!("openai-compatible/{model}"), &environment(&[]))
+            .expect("served model")
+    };
+    let large = selection("vendor/large");
+    let listed_environment = local_endpoint(&listing, &[]);
+
+    // Act
+    let listed = running_model(&large, &listed_environment).await;
+    let unreported = running_model(&selection("vendor/unreported"), &listed_environment).await;
+    let missing = running_model(&selection("vendor/missing"), &listed_environment).await;
+    let undecoded = running_model(&large, &local_endpoint(&not_json, &[])).await;
+
+    // Assert
+    let listed = listed.expect("a roomy window passes");
+    assert_eq!(listed, Some(RunningModel::listed(1_048_576, Some(4096))));
+    assert_eq!(
+        large.context_window(&listed_environment, listed),
+        Some(1_048_576)
+    );
+    assert_eq!(unreported, Ok(None));
+    assert_eq!(missing, Ok(None));
+    assert_eq!(undecoded, Ok(None));
+    assert_eq!(
+        large.context_window(&listed_environment, None),
+        Some(32_768)
+    );
+}
+
+#[tokio::test]
+/// Refuses a listed window too small for harness turns unless the user
+/// declared the window, which a listing never lowers.
+async fn running_model_refuses_a_small_listed_window_unless_one_is_declared() {
+    // Arrange
+    let server = MockServer::start().await;
+    mount_models(
+        &server,
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"data": [{"id": "small", "context_length": 8192}]})),
+    )
+    .await;
+    let small = ModelSelection::resolve("openai-compatible/small", &environment(&[]))
+        .expect("served model");
+    let declared_environment =
+        local_endpoint(&server, &[("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "65536")]);
+
+    // Act
+    let undeclared = running_model(&small, &local_endpoint(&server, &[])).await;
+    let declared = running_model(&small, &declared_environment).await;
+
+    // Assert
+    let error = undeclared.expect_err("an 8,192-token window is too small");
+    assert!(error.contains("lists `small` with a 8192-token"), "{error}");
+    assert!(
+        error.contains("OPENAI_COMPATIBLE_CONTEXT_WINDOW"),
+        "{error}"
+    );
+    assert!(!error.contains("Ollama"), "{error}");
+    let declared = declared.expect("a declared window replaces the listed one");
+    assert_eq!(declared, Some(RunningModel::listed(8192, None)));
+    assert_eq!(
+        small.context_window(&declared_environment, declared),
+        Some(65_536)
+    );
+}
+
+#[tokio::test]
+/// Tells a window the server reports from the declared one and from the
+/// default the harness assumes.
+async fn harness_models_tell_where_a_local_window_comes_from() {
+    // Arrange
+    let server = MockServer::start().await;
+    mount_models(
+        &server,
+        ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": "listed", "context_length": 1_048_576},
+            {"id": "unreported"}
+        ]})),
+    )
+    .await;
+    let windows = |options: Vec<HarnessModelOption>| {
+        options
+            .into_iter()
+            .filter(|option| !option.cost.is_paid())
+            .map(|option| {
+                (
+                    option.loaded_context_window,
+                    option.configured_context_window,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let declared_environment =
+        local_endpoint(&server, &[("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "40960")]);
+    let invalid_environment =
+        local_endpoint(&server, &[("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "large")]);
+
+    // Act
+    let assumed = harness_models(&local_endpoint(&server, &[]), |_| false).await;
+    let declared = harness_models(&declared_environment, |_| false).await;
+    let invalid = harness_models(&invalid_environment, |_| false).await;
+
+    // Assert
+    let default = Some(ConfiguredContextWindow::Default(32_768));
+    assert_eq!(
+        windows(assumed),
+        [(Some(1_048_576), default), (None, default)]
+    );
+    let declared_window = Some(ConfiguredContextWindow::Declared(40_960));
+    assert_eq!(
+        windows(declared),
+        [(Some(1_048_576), declared_window), (None, declared_window)]
+    );
+    assert_eq!(windows(invalid), [(Some(1_048_576), None), (None, None)]);
 }
 
 #[test]
@@ -606,7 +770,7 @@ fn openai_compatible_registration_uses_the_running_window() {
 
     // Act
     let registry = selection
-        .registry(&environment(&[]), Some(20_000))
+        .registry(&environment(&[]), Some(RunningModel::loaded(20_000)))
         .expect("registry");
 
     // Assert
@@ -857,7 +1021,7 @@ fn chatgpt_resume_only_harness_needs_no_sign_in() {
         instruction_files: true,
         reasoning_level: ReasoningLevel::Medium,
         repository: &repository,
-        running_context_window: None,
+        running_model: None,
     };
 
     // Act
@@ -1759,7 +1923,7 @@ fn claude_models_register_on_the_anthropic_provider() {
         instruction_files: true,
         reasoning_level: ReasoningLevel::Medium,
         repository: &repository,
-        running_context_window: None,
+        running_model: None,
     };
 
     // Act

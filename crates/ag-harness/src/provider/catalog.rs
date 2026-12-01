@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::{env, fmt};
 
-use ag_router::LocalServer;
 use ag_router::chatgpt::ChatGptAuthError;
 #[cfg(feature = "providers-openai")]
 use ag_router::chatgpt::ChatGptCredentials;
+use ag_router::{LocalServer, RunningModel};
 use thiserror::Error;
 
 use super::{anthropic, chatgpt, kimi, muse, openai, openai_compatible, qwen};
@@ -337,7 +337,8 @@ impl ModelProvider {
     /// models the harness cannot know, so its profile comes from
     /// `OPENAI_COMPATIBLE_CONTEXT_WINDOW` (default 32,768 tokens) and
     /// `OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS` (default 8,192), weighed the
-    /// same way.
+    /// same way; [`Self::reported_profile`] sizes it to what the server
+    /// reports instead.
     ///
     /// # Errors
     ///
@@ -380,9 +381,33 @@ impl ModelProvider {
         environment: impl FnMut(&str) -> Result<String, env::VarError>,
         running_context_window: u64,
     ) -> Result<Option<ModelProfile>, ModelConfigurationError> {
+        self.reported_profile(environment, RunningModel::loaded(running_context_window))
+    }
+
+    /// Returns the profile of a model the server reports `running` for, as
+    /// [`LocalServer::running_model`] reads it, or `None` for providers
+    /// whose catalog models the host profiles itself.
+    ///
+    /// For [`Self::OpenAiCompatible`], a window the server holds the model
+    /// in memory with caps a larger declared
+    /// `OPENAI_COMPATIBLE_CONTEXT_WINDOW`, like [`Self::running_profile`]. A
+    /// window the models API states sizes the profile only without a
+    /// declared one, which is never lowered, and counts up to
+    /// [`super::MAX_REPORTED_CONTEXT_WINDOW_TOKENS`]. An undeclared output
+    /// reservation is a quarter of the window, at most 8,192 tokens and the
+    /// largest response the server reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelConfigurationError`] like [`Self::declared_profile`].
+    pub fn reported_profile(
+        self,
+        environment: impl FnMut(&str) -> Result<String, env::VarError>,
+        running: RunningModel,
+    ) -> Result<Option<ModelProfile>, ModelConfigurationError> {
         match self {
             Self::OpenAiCompatible => {
-                openai_compatible::running_profile(environment, running_context_window).map(Some)
+                openai_compatible::running_profile(environment, running).map(Some)
             }
             Self::Anthropic
             | Self::ChatGpt

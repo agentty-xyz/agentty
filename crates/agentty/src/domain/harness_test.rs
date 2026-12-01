@@ -8,6 +8,7 @@ use crate::domain::harness::{HarnessAvailability, HarnessModelCatalog};
 /// Returns one hosted option with `status`.
 fn kimi(status: HarnessModelStatus) -> HarnessModelOption {
     HarnessModelOption {
+        configured_context_window: None,
         context_window: None,
         cost: ModelCost::Premium,
         loaded_context_window: None,

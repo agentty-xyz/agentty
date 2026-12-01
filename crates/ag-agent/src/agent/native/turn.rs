@@ -157,7 +157,7 @@ pub(crate) async fn run_one_shot(
     } else {
         (RunOptions::without_tools(profile)?, None)
     };
-    let running_context_window = config::running_context_window(&selection, &environment).await?;
+    let running_model = config::running_model(&selection, &environment).await?;
     let activity_tx = request.activity_tx.clone();
     let harness = selection.harness(
         &HarnessContext {
@@ -167,7 +167,7 @@ pub(crate) async fn run_one_shot(
             instruction_files: uses_workspace,
             reasoning_level: request.reasoning_level,
             repository: &repository,
-            running_context_window,
+            running_model,
             sandbox: UTILITY_SANDBOX,
             summary_model: None,
         },
@@ -187,7 +187,7 @@ pub(crate) async fn run_one_shot(
         workspace_root: uses_workspace.then_some(&request.folder),
     }
     .render()?;
-    let meter = UsageMeter::new(&selection, &environment, running_context_window);
+    let meter = UsageMeter::new(&selection, &environment, running_model);
     charge_run(request.provider_call_budget.as_ref())?;
     let (stream, handle) = harness.run(options.request(prompt)).into_parts();
     let cancel = handle.cancel_token();
