@@ -3346,6 +3346,9 @@ pub ag_harness::turn::TurnError::LimitReached::limit: ag_harness::LimitKind
 pub ag_harness::turn::TurnError::MessageJournal::source: alloc::boxed::Box<ag_harness::SessionError>
 pub ag_harness::turn::TurnError::Model(ag_harness::model::ModelError)
 pub ag_harness::turn::TurnError::Read(ag_harness::tool::ReadError)
+#[non_exhaustive] pub ag_harness::turn::TurnError::RemovedResultsRefetched
+pub ag_harness::turn::TurnError::RemovedResultsRefetched::fetches: usize
+pub ag_harness::turn::TurnError::RemovedResultsRefetched::tool: alloc::string::String
 #[non_exhaustive] pub ag_harness::turn::TurnError::RepeatedToolCalls
 pub ag_harness::turn::TurnError::RepeatedToolCalls::repeats: usize
 pub ag_harness::turn::TurnError::RepeatedToolCalls::tool: alloc::string::String
@@ -4063,6 +4066,9 @@ pub ag_harness::TurnError::LimitReached::limit: ag_harness::LimitKind
 pub ag_harness::TurnError::MessageJournal::source: alloc::boxed::Box<ag_harness::SessionError>
 pub ag_harness::TurnError::Model(ag_harness::model::ModelError)
 pub ag_harness::TurnError::Read(ag_harness::tool::ReadError)
+#[non_exhaustive] pub ag_harness::TurnError::RemovedResultsRefetched
+pub ag_harness::TurnError::RemovedResultsRefetched::fetches: usize
+pub ag_harness::TurnError::RemovedResultsRefetched::tool: alloc::string::String
 #[non_exhaustive] pub ag_harness::TurnError::RepeatedToolCalls
 pub ag_harness::TurnError::RepeatedToolCalls::repeats: usize
 pub ag_harness::TurnError::RepeatedToolCalls::tool: alloc::string::String

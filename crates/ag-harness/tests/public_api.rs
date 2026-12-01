@@ -96,6 +96,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 #[cfg(feature = "sqlite")]
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ag_harness::bash::{
@@ -1542,6 +1543,134 @@ async fn external_consumer_observes_a_repeated_call_nudge_then_stop() -> Result<
             .expect("event recorder should not be poisoned"),
         [(3, false), (5, true)]
     );
+
+    Ok(())
+}
+
+/// Serves the same 200 lines for every file.
+struct NotesFileSystem;
+
+#[async_trait]
+impl FileSystem for NotesFileSystem {
+    async fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        Ok(path.to_path_buf())
+    }
+
+    async fn open_beneath(
+        &self,
+        _root: &Path,
+        _path: &Path,
+    ) -> io::Result<Box<dyn AsyncRead + Send + Unpin>> {
+        let content: Vec<u8> = (0..200)
+            .flat_map(|line| format!("line {line} of the notes\n").into_bytes())
+            .collect();
+
+        Ok(Box::new(Cursor::new(content)))
+    }
+
+    async fn replace_beneath(
+        &self,
+        _root: &Path,
+        _path: &Path,
+        _expected: Option<Vec<u8>>,
+        _content: Vec<u8>,
+    ) -> io::Result<()> {
+        Err(io::Error::other("read-only fixture"))
+    }
+}
+
+/// Reads `anchor.txt` again whenever its 12,000-token window no longer
+/// holds the result, after at least twelve reads of new files, and never
+/// answers: its task needs more than the window holds.
+#[derive(Default)]
+struct RereadingModel {
+    /// Requests answered so far.
+    requests: AtomicUsize,
+    /// Requests answered since the last anchor read.
+    since_anchor: AtomicUsize,
+}
+
+#[async_trait]
+impl Model for RereadingModel {
+    async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
+        let holds_anchor = request
+            .messages()
+            .iter()
+            .rev()
+            .find_map(|message| match message {
+                ModelMessage::ToolResult {
+                    call_id, content, ..
+                } if call_id.starts_with("anchor-") => {
+                    Some(!content.starts_with(r#"{"context_cleared":"#))
+                }
+                _ => None,
+            });
+        let requests = self.requests.fetch_add(1, Ordering::SeqCst);
+        let since_anchor = self.since_anchor.fetch_add(1, Ordering::SeqCst);
+        let reads_anchor = requests == 0 || (holds_anchor != Some(true) && since_anchor >= 12);
+        if reads_anchor {
+            self.since_anchor.store(0, Ordering::SeqCst);
+        }
+        let call = if reads_anchor {
+            ToolCall::from_json(
+                format!("anchor-{requests}"),
+                "read",
+                r#"{"path":"anchor.txt"}"#,
+                None,
+            )?
+        } else {
+            ToolCall::from_json(
+                format!("filler-{requests}"),
+                "read",
+                &json!({"path": format!("filler_{requests}.txt")}).to_string(),
+                None,
+            )?
+        };
+
+        Ok(ModelCompletion::from_response(ModelResponse::ToolCall(
+            call,
+        )))
+    }
+
+    fn profile(&self) -> Option<ModelProfile> {
+        Some(ModelProfile::new(12_000))
+    }
+}
+
+#[tokio::test]
+async fn external_consumer_observes_a_turn_stopped_for_refetching_removed_results()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let model = Arc::new(RereadingModel::default());
+    let directory = tempfile::tempdir()?;
+    let harness = Harness::builder()
+        .model(Arc::clone(&model) as Arc<dyn Model>)
+        .build()?
+        .repository(repository_fixture::repository_with_host_git(
+            directory.path(),
+        ))
+        .file_system(NotesFileSystem)
+        .tools(ToolSet::empty().with_read());
+
+    // Act
+    let result = harness
+        .run_once("Review the anchor", extraction_schema()?)
+        .await;
+
+    // Assert
+    let error = result.expect_err("the fifth fetch of the removed result fails the turn");
+    assert!(matches!(
+        error,
+        TurnError::RemovedResultsRefetched { fetches: 5, ref tool, .. } if tool == "read"
+    ));
+    assert_eq!(error.kind(), ErrorKind::Repetition);
+    assert!(
+        error
+            .to_string()
+            .starts_with("the task does not fit the model's context window")
+    );
+    let requests = model.requests.load(Ordering::SeqCst);
+    assert!(requests < 100, "{requests} requests");
 
     Ok(())
 }

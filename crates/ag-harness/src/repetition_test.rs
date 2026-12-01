@@ -1,11 +1,13 @@
 //! Repeated tool call detection tests: nudge and stop thresholds, the
-//! counting window, and feedback text.
+//! counting window, results fetched again after their removal, and feedback
+//! text.
 
 use serde_json::json;
 
 use crate::repetition::{
-    REPETITION_NUDGE_AT, REPETITION_STOP_AT, REPETITION_WINDOW, RepeatedCalls, Repetition,
-    repetition_feedback, result_digest, unavailable_repetition_feedback,
+    REFETCH_NUDGE_AT, REFETCH_STOP_AT, REPETITION_NUDGE_AT, REPETITION_STOP_AT, REPETITION_WINDOW,
+    RefetchedResults, RepeatedCalls, Repetition, refetch_feedback, repetition_feedback,
+    result_digest, unavailable_repetition_feedback,
 };
 use crate::tool::ToolCall;
 
@@ -292,4 +294,241 @@ fn unavailable_feedback_says_the_calls_did_not_run() {
     assert!(feedback.contains(&format!(
         "reach {REPETITION_STOP_AT} among your recent calls"
     )));
+}
+
+/// Records `call` returning `result` `times` times, each after the copy
+/// before it was removed, and returns each outcome.
+fn refetch_times<'a>(
+    results: &mut RefetchedResults,
+    call: &'a ToolCall,
+    result: &str,
+    times: usize,
+) -> Vec<Repetition<'a>> {
+    (0..times)
+        .map(|index| results.record(call, (result_digest(result), index), |_| false))
+        .collect()
+}
+
+#[test]
+fn a_result_fetched_again_after_each_removal_is_corrected_once_then_stops() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let call = read("src/lib.rs");
+
+    // Act
+    let outcomes = refetch_times(&mut results, &call, "same", REFETCH_STOP_AT);
+
+    // Assert
+    assert_eq!(
+        outcomes,
+        [
+            Repetition::None,
+            Repetition::None,
+            Repetition::Nudge {
+                repeats: REFETCH_NUDGE_AT,
+                tool: "read",
+                unavailable: false,
+            },
+            Repetition::None,
+            Repetition::Stop {
+                repeats: REFETCH_STOP_AT,
+                tool: "read",
+                unavailable: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_second_refetched_result_is_not_corrected_again() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let first = read("src/lib.rs");
+    let second = read("src/main.rs");
+    refetch_times(&mut results, &first, "same", REFETCH_NUDGE_AT);
+
+    // Act
+    let outcomes = refetch_times(&mut results, &second, "other", REFETCH_STOP_AT);
+
+    // Assert
+    assert_eq!(
+        outcomes,
+        [
+            Repetition::None,
+            Repetition::None,
+            Repetition::None,
+            Repetition::None,
+            Repetition::Stop {
+                repeats: REFETCH_STOP_AT,
+                tool: "read",
+                unavailable: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_repeat_of_a_result_still_sent_whole_is_not_a_refetch() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let call = read("src/lib.rs");
+    let mut asked = Vec::new();
+
+    // Act
+    let outcomes: Vec<_> = (0..REFETCH_STOP_AT * 2)
+        .map(|index| {
+            results.record(&call, (result_digest("same"), index + 10), |earlier| {
+                asked.push(earlier);
+
+                true
+            })
+        })
+        .collect();
+
+    // Assert
+    assert!(outcomes.iter().all(|outcome| *outcome == Repetition::None));
+    // Each repeat is judged by the latest copy before it.
+    assert_eq!(asked, (10..19).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_changed_result_is_not_a_refetch() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let call = bash("date");
+
+    // Act
+    let outcomes: Vec<_> = (0..REFETCH_STOP_AT * 2)
+        .map(|index| {
+            results.record(
+                &call,
+                (result_digest(&format!("tick {index}")), index),
+                |_| false,
+            )
+        })
+        .collect();
+
+    // Assert
+    assert!(outcomes.iter().all(|outcome| *outcome == Repetition::None));
+}
+
+#[test]
+fn a_new_write_restarts_the_refetch_counts_and_the_correction() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let call = read("src/lib.rs");
+    let edit = write("src/lib.rs");
+    refetch_times(&mut results, &call, "same", REFETCH_STOP_AT - 1);
+
+    // Act
+    let after_write = results.record(&edit, (result_digest("applied"), 9), |_| false);
+    let outcomes = refetch_times(&mut results, &call, "same", REFETCH_NUDGE_AT);
+
+    // Assert
+    assert_eq!(after_write, Repetition::None);
+    assert_eq!(
+        outcomes,
+        [
+            Repetition::None,
+            Repetition::None,
+            Repetition::Nudge {
+                repeats: REFETCH_NUDGE_AT,
+                tool: "read",
+                unavailable: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_command_refetched_with_the_same_output_does_not_restart_the_counts() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let call = bash("cargo test");
+
+    // Act
+    let outcomes = refetch_times(&mut results, &call, "ok", REFETCH_STOP_AT);
+
+    // Assert
+    assert_eq!(
+        outcomes.last(),
+        Some(&Repetition::Stop {
+            repeats: REFETCH_STOP_AT,
+            tool: "bash",
+            unavailable: false,
+        })
+    );
+}
+
+#[test]
+fn calls_whose_arguments_differ_only_in_spelling_fetch_the_same_result() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let spellings = [
+        r#"{"path":"src/lib.rs","offset":1,"limit":40}"#,
+        r#"{ "limit": 40, "offset": 1, "path": "src/lib.rs" }"#,
+        r#"{"action":"file","limit":40,"offset":1,"path":"src/lib.rs"}"#,
+        r#"{"limit":40,"path":"src/lib.rs","offset":1}"#,
+        "{\"offset\":1,\n\"path\":\"src/lib.rs\",\n\"limit\":40}",
+    ];
+    let calls = spellings.map(|arguments| {
+        ToolCall::from_json("read-call".to_string(), "read", arguments, None).expect("read call")
+    });
+    let narrower = ToolCall::from_json(
+        "read-call".to_string(),
+        "read",
+        r#"{"path":"src/lib.rs","offset":1,"limit":20}"#,
+        None,
+    )
+    .expect("read call");
+
+    // Act
+    let outcomes: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .map(|(index, call)| results.record(call, (result_digest("same"), index), |_| false))
+        .collect();
+    let other_range = results.record(&narrower, (result_digest("same"), 9), |_| false);
+
+    // Assert
+    assert_eq!(
+        outcomes.last(),
+        Some(&Repetition::Stop {
+            repeats: REFETCH_STOP_AT,
+            tool: "read",
+            unavailable: false,
+        })
+    );
+    assert_eq!(other_range, Repetition::None);
+}
+
+#[test]
+fn malformed_calls_are_not_counted_as_refetches() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let malformed = ToolCall::from_json("bad".to_string(), "read", r#"{"path":"#, None)
+        .expect("malformed call");
+
+    // Act
+    let outcomes = refetch_times(&mut results, &malformed, "rejected", REFETCH_STOP_AT);
+
+    // Assert
+    assert!(outcomes.iter().all(|outcome| *outcome == Repetition::None));
+}
+
+#[test]
+fn refetch_feedback_says_what_to_do_instead_and_names_the_stop_limit() {
+    // Arrange
+    let tool = "read";
+
+    // Act
+    let feedback = refetch_feedback(tool, REFETCH_NUDGE_AT);
+
+    // Assert
+    assert!(
+        feedback.starts_with("[harness] You have called `read` with the same arguments 3 times")
+    );
+    assert!(feedback.contains("had to be removed to fit the context window"));
+    assert!(feedback.contains("give your final response with what you know"));
+    assert!(feedback.contains(&format!("fetched {REFETCH_STOP_AT} times")));
 }

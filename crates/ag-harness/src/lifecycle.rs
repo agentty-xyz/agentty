@@ -256,10 +256,12 @@ pub enum LifecycleEventKind {
     },
     /// The model repeated one tool call, with the same arguments and the
     /// same result, or called unavailable tools under any names and arguments,
+    /// or fetched one result again each time context fitting had removed it,
     /// often enough that the turn nudged it to stop or, when `stopped`, failed.
     #[non_exhaustive]
     ToolCallsRepeated {
-        /// Identical calls within the recent-call window.
+        /// Identical calls within the recent-call window, or fetches of the
+        /// one result that kept being removed.
         repeats: usize,
         /// Whether the repetition failed the turn rather than nudging it.
         stopped: bool,

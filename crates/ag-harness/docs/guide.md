@@ -586,6 +586,19 @@ async fn review(
   carries request-only feedback asking the model to stop, counted by
   `TurnReport::repetition_nudges`; at five the turn fails with
   `TurnError::RepeatedToolCalls`. Both emit `LifecycleEventKind::ToolCallsRepeated`.
+- **Results fetched again after their removal are bounded.** When a task needs more than
+  the context window holds, context fitting removes earlier results and the model may
+  fetch them again, only for them to be removed again; every such request succeeds, and
+  the calls are too far apart to count as repeated. The turn therefore also counts each
+  call that returns the same result as an earlier identical call whose result the last
+  request no longer carried whole. One such fetch is expected. At the third fetch of one
+  result the next request carries request-only feedback, once, telling the model to work
+  from what it still has and to read narrower ranges; at the fifth the turn fails with
+  `TurnError::RemovedResultsRefetched`, which reports `ErrorKind::Repetition` and whose
+  message says the task does not fit the model's context window. A `write` or `bash`
+  call that ran unlike any counted so far restarts the counts, so a turn that keeps
+  editing is never stopped, however long it runs. The feedback and the stop are counted
+  and emitted like those of repeated calls.
 
 Input is anything `Into<TurnInput>`: a string, or ordered `InputBlock`s mixing text with
 PNG/JPEG images for models that declare image support.

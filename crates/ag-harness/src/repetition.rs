@@ -1,6 +1,6 @@
 //! Detection of a model repeating the same tool call within one turn.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use crate::tool::ToolCall;
@@ -17,6 +17,20 @@ pub(crate) const REPETITION_NUDGE_AT: usize = 3;
 /// Identical calls within [`REPETITION_WINDOW`] that fail the turn with
 /// [`crate::TurnError::RepeatedToolCalls`]; the model ignored the nudge.
 pub(crate) const REPETITION_STOP_AT: usize = 5;
+
+/// Fetches of one identical result, each after context fitting removed the
+/// copy before it, after which the next request carries a request-only
+/// correction. The note that stands in for removed results invites one
+/// narrowed re-read, so the first fetch after a removal is not counted
+/// against the turn.
+pub(crate) const REFETCH_NUDGE_AT: usize = 3;
+
+/// Fetches of one identical result, each after context fitting removed the
+/// copy before it, that fail the turn with
+/// [`crate::TurnError::RemovedResultsRefetched`]; the model ignored the
+/// correction. It equals [`REPETITION_STOP_AT`]: the same call returned the
+/// same result that many times.
+pub(crate) const REFETCH_STOP_AT: usize = 5;
 
 /// Key source shared by every call to an unavailable tool; no tool name
 /// contains `<`.
@@ -68,15 +82,9 @@ impl RepeatedCalls {
         if call.malformed_arguments().is_some() {
             return Repetition::None;
         }
-        let mut hasher = DefaultHasher::new();
-        call.name().hash(&mut hasher);
-        // Typed arguments serialize deterministically; a call whose arguments
-        // fail to serialize keys on its tool and result alone.
-        call.canonical_arguments().ok().hash(&mut hasher);
-        result_digest.hash(&mut hasher);
 
         self.count(
-            hasher.finish(),
+            identical_call_key(call, result_digest),
             call.name(),
             call.read_arguments().is_none(),
             false,
@@ -132,6 +140,92 @@ impl RepeatedCalls {
     }
 }
 
+/// Results the current turn fetched again after context fitting removed
+/// them: the same tool with the same canonical arguments returned the same
+/// result as an earlier call whose result the last request no longer sent
+/// whole. A turn whose task fits its context window re-reads a removed
+/// result at most now and then; one that keeps fetching the same result
+/// only for it to be removed again makes no progress, however many valid
+/// requests it sends, and no identical calls ever gather in the window of
+/// [`RepeatedCalls`].
+///
+/// Keying on the result keeps re-reading a changed file or polling a
+/// changing command from counting. A `write` or `bash` call that ran and
+/// differs from every call counted so far is progress, so it restarts the
+/// counts: a long turn that edits between its re-reads is never stopped.
+#[derive(Default)]
+pub(crate) struct RefetchedResults {
+    /// Fetches and the latest result's request index, by identical call.
+    fetched: HashMap<u64, (usize, usize)>,
+    nudged: bool,
+}
+
+impl RefetchedResults {
+    /// Records one handled `call` whose result, with digest `result_digest`,
+    /// is the request message at `result_index`, and returns what fetching
+    /// it again means when `sends_whole` reports that the last request no
+    /// longer sent the earlier identical result whole. A call with malformed
+    /// arguments has its own bound and is never recorded.
+    pub(crate) fn record<'a>(
+        &mut self,
+        call: &'a ToolCall,
+        (result_digest, result_index): (u64, usize),
+        sends_whole: impl FnOnce(usize) -> bool,
+    ) -> Repetition<'a> {
+        if call.malformed_arguments().is_some() {
+            return Repetition::None;
+        }
+        let key = identical_call_key(call, result_digest);
+        let Some((fetches, latest_index)) = self.fetched.get_mut(&key) else {
+            if call.read_arguments().is_none() {
+                self.fetched.clear();
+                self.nudged = false;
+            }
+            self.fetched.insert(key, (1, result_index));
+
+            return Repetition::None;
+        };
+        let removed = !sends_whole(*latest_index);
+        *latest_index = result_index;
+        if !removed {
+            return Repetition::None;
+        }
+        *fetches += 1;
+        let repeats = *fetches;
+
+        if repeats >= REFETCH_STOP_AT {
+            Repetition::Stop {
+                repeats,
+                tool: call.name(),
+                unavailable: false,
+            }
+        } else if repeats >= REFETCH_NUDGE_AT && !self.nudged {
+            self.nudged = true;
+
+            Repetition::Nudge {
+                repeats,
+                tool: call.name(),
+                unavailable: false,
+            }
+        } else {
+            Repetition::None
+        }
+    }
+}
+
+/// Returns the key identical calls share: the tool, its canonical arguments,
+/// and the digest of its result.
+fn identical_call_key(call: &ToolCall, result_digest: u64) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    call.name().hash(&mut hasher);
+    // Typed arguments serialize deterministically; a call whose arguments
+    // fail to serialize keys on its tool and result alone.
+    call.canonical_arguments().ok().hash(&mut hasher);
+    result_digest.hash(&mut hasher);
+
+    hasher.finish()
+}
+
 /// Returns the digest of one tool result's content.
 pub(crate) fn result_digest(content: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -159,6 +253,20 @@ pub(crate) fn unavailable_repetition_feedback(tool: &str, repeats: usize) -> Str
          are not available in this turn, so none of them ran. Call only the available tools their \
          results list, or give your final response. The turn stops if calls to unavailable tools \
          reach {REPETITION_STOP_AT} among your recent calls."
+    )
+}
+
+/// Renders the request-only feedback that tells the model to stop fetching
+/// results the context window cannot keep, after `fetches` fetches of one
+/// identical `tool` result.
+pub(crate) fn refetch_feedback(tool: &str, fetches: usize) -> String {
+    format!(
+        "[harness] You have called `{tool}` with the same arguments {fetches} times in this turn \
+         and it returned the same result each time, because every earlier copy had to be removed \
+         to fit the context window. These results cannot all be kept, so fetching them again only \
+         removes them again. Work from the notes and results you still have, read only the narrow \
+         line ranges or specific searches you still need, and give your final response with what \
+         you know. The turn stops if the same result is fetched {REFETCH_STOP_AT} times."
     )
 }
 
