@@ -29,5 +29,8 @@ relate.
   reusable instructions and restrictions captured by tasks and graph nodes.
 - [Env](@/docs/core-components/durable-components/env.md): the session-owned workspace
   where turns execute.
+- [Task Worktree](@/docs/core-components/durable-components/task-worktree.md): a
+  standalone graph node's own worktree and branch, with its owner, base, state, and
+  size.
 - [Session Document](@/docs/core-components/durable-components/session-document.md):
   shared notes that a session's graph nodes read and add to.

@@ -25,9 +25,12 @@ flowchart LR
 
 ## Ownership and Concurrency
 
-One session can own multiple tasks, all sharing that session's
-[Env](@/docs/core-components/durable-components/env.md); task completion does not
-release the workspace. Attempts execute serially through the session's worker.
+One session can own multiple tasks, which run in that session's
+[Env](@/docs/core-components/durable-components/env.md) unless a graph node puts its
+task in a [task worktree](@/docs/core-components/durable-components/task-worktree.md);
+task completion does not release the workspace. Attempts execute serially through the
+session's worker, except those of read-only and task-worktree graph nodes, which run
+[beside it](@/docs/core-components/execution-components/graph-executor.md#contexts-and-lanes).
 Submitting an attempt while the session is busy is rejected rather than queued, and only
 one attempt per task may be unfinished. Tasks in different sessions can run concurrently
 within existing capacity.

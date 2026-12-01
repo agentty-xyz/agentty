@@ -1,7 +1,7 @@
 +++
 title = "Session Document"
 description = "Shared notes that a session's graph nodes read and add to."
-weight = 10
+weight = 11
 +++
 
 A Session Document is one text per
