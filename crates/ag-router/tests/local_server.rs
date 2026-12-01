@@ -514,10 +514,22 @@ async fn running_model_of_ollama_is_the_loaded_window_not_the_model_maximum() {
     // Assert
     assert_eq!(
         running.expect("Ollama answers"),
-        Some(RunningModel::loaded(4096))
+        Some(RunningModel::loaded_by_ollama(4096))
     );
     assert!(RunningModel::loaded(4096).is_loaded);
     assert!(!RunningModel::listed(4096, None).is_loaded);
+    assert_eq!(
+        [
+            RunningModel::loaded_by_ollama(4096).server,
+            RunningModel::loaded(4096).server,
+            RunningModel::listed(4096, None).server
+        ],
+        [
+            LocalServerKind::Ollama,
+            LocalServerKind::OpenAiCompatible,
+            LocalServerKind::OpenAiCompatible
+        ]
+    );
 }
 
 #[tokio::test]

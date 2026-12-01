@@ -595,7 +595,10 @@ async fn running_model_checks_the_local_server() {
     let unreachable_window = running_model(&local, &unreachable).await;
 
     // Assert
-    assert_eq!(roomy_window, Ok(Some(RunningModel::loaded(32_768))));
+    assert_eq!(
+        roomy_window,
+        Ok(Some(RunningModel::loaded_by_ollama(32_768)))
+    );
     let error = cramped_window.expect_err("a 4,096-token window is too small");
     assert!(error.contains("4096-token context window"), "{error}");
     assert!(error.contains("OLLAMA_CONTEXT_LENGTH=32768"), "{error}");
@@ -709,6 +712,136 @@ async fn running_model_refuses_a_small_listed_window_unless_one_is_declared() {
         small.context_window(&declared_environment, declared),
         Some(65_536)
     );
+}
+
+#[tokio::test]
+/// Refuses a too-small window a server other than Ollama enforces, also
+/// under a declared window, without advice meant for Ollama.
+async fn running_model_refuses_a_small_window_another_server_enforces() {
+    // Arrange
+    let server = MockServer::start().await;
+    mount_models(
+        &server,
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"data": [{"id": "small", "max_model_len": 8192}]})),
+    )
+    .await;
+    let small = ModelSelection::resolve("openai-compatible/small", &environment(&[]))
+        .expect("served model");
+    let declared_environment =
+        local_endpoint(&server, &[("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "65536")]);
+
+    // Act
+    let undeclared = running_model(&small, &local_endpoint(&server, &[])).await;
+    let declared = running_model(&small, &declared_environment).await;
+
+    // Assert
+    let error = undeclared.expect_err("an 8,192-token window is too small");
+    assert!(
+        error.contains("enforces a 8192-token context window for `small`"),
+        "{error}"
+    );
+    assert!(
+        error.contains("Raise the server's context length"),
+        "{error}"
+    );
+    assert!(!error.contains("Ollama"), "{error}");
+    assert!(!error.contains("OLLAMA"), "{error}");
+    assert_eq!(declared, Err(error));
+}
+
+#[tokio::test]
+/// Forgets a server's last report once the server answers without a
+/// window, so a later failed lookup does not revive it.
+async fn running_model_forgets_a_report_the_server_no_longer_gives() {
+    // Arrange: the listing states a window once, then none, then fails.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"data": [{"id": "vendor/large", "context_length": 1_048_576}]}),
+            ),
+        )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "vendor/large"}]})),
+        )
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    mount_models(&server, ResponseTemplate::new(500)).await;
+    let large = ModelSelection::resolve("openai-compatible/vendor/large", &environment(&[]))
+        .expect("served model");
+    let endpoint = local_endpoint(&server, &[]);
+
+    // Act
+    let reported = running_model(&large, &endpoint).await;
+    let unreported = running_model(&large, &endpoint).await;
+    let failed = running_model(&large, &endpoint).await;
+
+    // Assert
+    assert_eq!(reported, Ok(Some(RunningModel::listed(1_048_576, None))));
+    assert_eq!(unreported, Ok(None));
+    assert_eq!(failed, Ok(None));
+}
+
+#[tokio::test]
+/// Shows the window a turn uses on a loaded Ollama model: the declared one
+/// when it is smaller than the loaded one, else the loaded one.
+async fn harness_models_show_a_declared_window_below_the_one_ollama_loaded() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/tags"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": [{
+            "name": "qwen3:latest",
+            "details": {"context_length": 40960},
+            "capabilities": ["completion", "tools"]
+        }]})))
+        .mount(&server)
+        .await;
+    mount_loaded_window(&server, 32_768).await;
+    let local_window = |options: Vec<HarnessModelOption>| {
+        options
+            .into_iter()
+            .find(|option| !option.cost.is_paid())
+            .map(|option| {
+                (
+                    option.loaded_context_window,
+                    option.configured_context_window,
+                )
+            })
+    };
+    let ollama = |declared: &str| {
+        environment(&[
+            (
+                "OPENAI_COMPATIBLE_BASE_URL",
+                &format!("{}/v1", server.uri()),
+            ),
+            ("OPENAI_COMPATIBLE_CONTEXT_WINDOW", declared),
+        ])
+    };
+
+    // Act
+    let smaller = harness_models(&ollama("16384"), |_| false).await;
+    let larger = harness_models(&ollama("65536"), |_| false).await;
+
+    // Assert
+    assert_eq!(
+        local_window(smaller),
+        Some((
+            Some(16_384),
+            Some(ConfiguredContextWindow::Declared(16_384))
+        ))
+    );
+    assert_eq!(local_window(larger), Some((Some(32_768), None)));
 }
 
 #[tokio::test]

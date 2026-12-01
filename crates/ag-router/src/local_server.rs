@@ -89,13 +89,14 @@ pub struct LocalModel {
 }
 
 impl LocalModel {
-    /// Returns the window the server runs the model with now and the largest
+    /// Returns the window `server` runs the model with now and the largest
     /// response it writes, or `None` when the server reports no window.
-    pub fn running_model(&self) -> Option<RunningModel> {
+    pub fn running_model(&self, server: LocalServerKind) -> Option<RunningModel> {
         Some(RunningModel {
             context_window: self.loaded_context_window?,
             is_loaded: self.is_loaded,
             max_output_tokens: self.max_output_tokens,
+            server,
         })
     }
 }
@@ -114,26 +115,41 @@ pub struct RunningModel {
     pub is_loaded: bool,
     /// Largest response in tokens the server writes, when reported.
     pub max_output_tokens: Option<u64>,
+    /// Software serving the model.
+    pub server: LocalServerKind,
 }
 
 impl RunningModel {
-    /// Returns a model its models API entry states to support a
-    /// `context_window`-token window, with a response limit when reported.
+    /// Returns a model the models API entry of a server other than Ollama
+    /// states to support a `context_window`-token window, with a response
+    /// limit when reported.
     pub const fn listed(context_window: u64, max_output_tokens: Option<u64>) -> Self {
         Self {
             context_window,
             is_loaded: false,
             max_output_tokens,
+            server: LocalServerKind::OpenAiCompatible,
         }
     }
 
-    /// Returns a model the server runs with an enforced
+    /// Returns a model a server other than Ollama runs with an enforced
     /// `context_window`-token window.
     pub const fn loaded(context_window: u64) -> Self {
         Self {
             context_window,
             is_loaded: true,
             max_output_tokens: None,
+            server: LocalServerKind::OpenAiCompatible,
+        }
+    }
+
+    /// Returns a model Ollama loaded with a `context_window`-token window.
+    pub const fn loaded_by_ollama(context_window: u64) -> Self {
+        Self {
+            context_window,
+            is_loaded: true,
+            max_output_tokens: None,
+            server: LocalServerKind::Ollama,
         }
     }
 }
@@ -254,10 +270,10 @@ impl LocalServer {
                 .await?
                 .into_iter()
                 .find(|served| served.id == model)
-                .and_then(|served| served.running_model()));
+                .and_then(|served| served.running_model(LocalServerKind::OpenAiCompatible)));
         };
         if let Some(window) = loaded.get(model) {
-            return Ok(Some(RunningModel::loaded(*window)));
+            return Ok(Some(RunningModel::loaded_by_ollama(*window)));
         }
         let url = self.ollama_url("/api/generate");
         self.send::<Value>(
@@ -274,7 +290,7 @@ impl LocalServer {
             .await?
             .get(model)
             .copied()
-            .map(RunningModel::loaded))
+            .map(RunningModel::loaded_by_ollama))
     }
 
     /// Returns Ollama's model tags, failing for any other server.

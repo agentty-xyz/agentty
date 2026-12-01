@@ -605,7 +605,7 @@ pub ag_router::LocalModel::loaded_context_window: core::option::Option<u64>
 pub ag_router::LocalModel::max_output_tokens: core::option::Option<u64>
 pub ag_router::LocalModel::supports_tools: core::option::Option<bool>
 impl ag_router::LocalModel
-pub fn ag_router::LocalModel::running_model(&self) -> core::option::Option<ag_router::RunningModel>
+pub fn ag_router::LocalModel::running_model(&self, ag_router::LocalServerKind) -> core::option::Option<ag_router::RunningModel>
 impl core::clone::Clone for ag_router::LocalModel
 pub fn ag_router::LocalModel::clone(&self) -> Self
 impl core::cmp::Eq for ag_router::LocalModel
@@ -739,9 +739,11 @@ pub fn ag_router::Router::with_override(self, ag_router::ProviderSpec) -> Self
 pub ag_router::RunningModel::context_window: u64
 pub ag_router::RunningModel::is_loaded: bool
 pub ag_router::RunningModel::max_output_tokens: core::option::Option<u64>
+pub ag_router::RunningModel::server: ag_router::LocalServerKind
 impl ag_router::RunningModel
 pub const fn ag_router::RunningModel::listed(u64, core::option::Option<u64>) -> Self
 pub const fn ag_router::RunningModel::loaded(u64) -> Self
+pub const fn ag_router::RunningModel::loaded_by_ollama(u64) -> Self
 impl core::clone::Clone for ag_router::RunningModel
 pub fn ag_router::RunningModel::clone(&self) -> Self
 impl core::cmp::Eq for ag_router::RunningModel

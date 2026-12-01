@@ -517,10 +517,11 @@ async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessMode
                 HarnessModelStatus::Ready
             };
 
-            let (configured_context_window, loaded_context_window) = match served.running_model() {
-                Some(running) => turn_context_window(environment, configured_window, running),
-                None => (unreported_window, None),
-            };
+            let (configured_context_window, loaded_context_window) =
+                match served.running_model(kind) {
+                    Some(running) => turn_context_window(environment, configured_window, running),
+                    None => (unreported_window, None),
+                };
 
             Some(HarnessModelOption {
                 configured_context_window,
@@ -681,6 +682,9 @@ pub(crate) async fn running_model(
             running
         }
         Ok(None) => {
+            // A server that stopped reporting a window must not keep an
+            // earlier, possibly larger, one alive for later failures.
+            lock_reported_models().remove(&report_key);
             tracing::info!(%model, "server reports no context window; using the declared or default one");
 
             return Ok(None);
@@ -700,6 +704,13 @@ pub(crate) async fn running_model(
     tracing::info!(%model, window, is_loaded = running.is_loaded, "server reports the context window");
     if window >= MINIMUM_RUNNING_CONTEXT_WINDOW {
         return Ok(Some(running));
+    }
+    if running.is_loaded && running.server != LocalServerKind::Ollama {
+        return Err(format!(
+            "The server enforces a {window}-token context window for `{model}`, below the \
+             {MINIMUM_RUNNING_CONTEXT_WINDOW} tokens harness turns need. Raise the server's \
+             context length for the model, or pick another model with `/model`."
+        ));
     }
     if running.is_loaded {
         return Err(format!(
