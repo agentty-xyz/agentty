@@ -40,7 +40,7 @@ use crate::model::{
     ReasoningEffort, TruncatedResponse, ensure_unique_tool_call_ids,
 };
 use crate::read::{self, ReadTool};
-use crate::repetition::{self, RepeatedCalls, Repetition};
+use crate::repetition::{self, RefetchedResults, RepeatedCalls, Repetition};
 use crate::repository::Repository;
 use crate::request_option::{OutputMode, StructuredOutputMode};
 use crate::reservation::WriteJournal;
@@ -693,7 +693,7 @@ impl Engine<'_> {
         )?;
         Self::record_calls(calls, batched, request, &state.rounds).await?;
         state.running_tools = true;
-        let repetition = self
+        let (repetition, refetch) = self
             .execute_tool_calls(
                 calls,
                 turn_id,
@@ -704,7 +704,8 @@ impl Engine<'_> {
             )
             .await?;
         state.running_tools = false;
-        state.repetition_nudges += self.act_on_repetition(repetition, request, turn_id)?;
+        state.repetition_nudges += self.act_on_repetition(repetition, false, request, turn_id)?;
+        state.repetition_nudges += self.act_on_repetition(refetch, true, request, turn_id)?;
 
         Ok(())
     }
@@ -961,7 +962,9 @@ impl Engine<'_> {
     }
 
     /// Executes one response's journaled `calls` in order and journals each
-    /// result, returning the strongest repetition among them.
+    /// result, returning the strongest repetition among them, then the
+    /// strongest among the results they fetched again after context fitting
+    /// removed them (see [`RefetchedResults`]).
     /// Each `read` result is bounded as it runs to the share of the
     /// calibrated budget one result may take, and the round's results
     /// together to the share one round may take: the first results that fit
@@ -975,12 +978,14 @@ impl Engine<'_> {
         context_fit: &context::ContextFit,
         rounds: &mut ToolRounds,
         call_items: &mut HashMap<usize, ItemId>,
-    ) -> Result<Repetition<'a>, TurnError> {
+    ) -> Result<(Repetition<'a>, Repetition<'a>), TurnError> {
         let (budget, _) = self
             .context_calibration
             .effective_budget(self.context_budget);
         let mut share = RoundShare::new(Arc::clone(self.context_estimator), budget);
         let mut repetition = Repetition::None;
+        let mut refetch = Repetition::None;
+        rounds.refetched_results.start_round();
         for (index, call) in calls.iter().enumerate() {
             let repeated = rounds.reads.repeat_of(call, context_fit);
             let shortcut = match &repeated {
@@ -1050,6 +1055,18 @@ impl Engine<'_> {
                 (result_bytes, digest),
                 repeated.is_some() || deferred || unavailable || rejected,
             );
+            if matches!(activity, ToolActivity::Write { .. }) {
+                rounds.refetched_results.restart();
+                refetch = Repetition::None;
+            }
+            // A call answered without running fetched nothing.
+            if !unavailable && !deferred {
+                refetch = refetch.max(rounds.refetched_results.record(
+                    call,
+                    (digest, result_index),
+                    |earlier| context_fit.removed_to_fit(earlier),
+                ));
+            }
             let counted = if unavailable {
                 rounds.repeated_calls.record_unavailable(call)
             } else {
@@ -1059,7 +1076,7 @@ impl Engine<'_> {
             rounds.activity.push(activity);
         }
 
-        Ok(repetition)
+        Ok((repetition, refetch))
     }
 
     /// Returns `result` of `call` carrying the instruction files of its
@@ -1106,10 +1123,14 @@ impl Engine<'_> {
     /// [`repetition::REPETITION_STOP_AT`] identical calls, or appends a
     /// request-only nudge, never journaled, when they first reached
     /// [`repetition::REPETITION_NUDGE_AT`]; returns the nudges added. The
-    /// nudge for calls to unavailable tools says they did not run.
+    /// nudge for calls to unavailable tools says they did not run. With
+    /// `refetched`, `repetition` instead counts fetches of one result that
+    /// context fitting kept removing, bounded by
+    /// [`repetition::REFETCH_NUDGE_AT`] and [`repetition::REFETCH_STOP_AT`].
     fn act_on_repetition(
         &self,
         repetition: Repetition<'_>,
+        refetched: bool,
         request: &mut ModelRequest,
         turn_id: Option<LifecycleId>,
     ) -> Result<usize, TurnError> {
@@ -1129,12 +1150,20 @@ impl Engine<'_> {
         self.lifecycle
             .repeated_tool_calls(tool, repeats, stopped, turn_id);
         if stopped {
-            return Err(TurnError::RepeatedToolCalls {
-                repeats,
-                tool: tool.to_string(),
+            let tool = tool.to_string();
+
+            return Err(if refetched {
+                TurnError::RemovedResultsRefetched {
+                    fetches: repeats,
+                    tool,
+                }
+            } else {
+                TurnError::RepeatedToolCalls { repeats, tool }
             });
         }
-        request.record_feedback(if unavailable {
+        request.record_feedback(if refetched {
+            repetition::refetch_feedback(tool, repeats)
+        } else if unavailable {
             repetition::unavailable_repetition_feedback(tool, repeats)
         } else {
             repetition::repetition_feedback(tool, repeats)
@@ -2275,13 +2304,15 @@ impl Drop for Progress<'_> {
 }
 
 /// The turn's tools and journal, and what its tool rounds did so far:
-/// the reads a repeat may reuse, the window of recent identical calls, and
-/// the activity the report lists.
+/// the reads a repeat may reuse, the window of recent identical calls, the
+/// results fetched again after their removal, and the activity the report
+/// lists.
 struct ToolRounds {
     tools: Tools,
     recorder: Option<WriteJournal>,
     reads: RepeatedReads,
     repeated_calls: RepeatedCalls,
+    refetched_results: RefetchedResults,
     activity: Vec<ToolActivity>,
 }
 
@@ -2292,6 +2323,7 @@ impl ToolRounds {
             recorder,
             reads: RepeatedReads::default(),
             repeated_calls: RepeatedCalls::default(),
+            refetched_results: RefetchedResults::default(),
             activity: Vec::new(),
         }
     }

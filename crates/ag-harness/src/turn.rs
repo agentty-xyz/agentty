@@ -289,7 +289,8 @@ impl TurnReport {
 
     /// Returns how many times the turn asked the model to stop repeating an
     /// identical tool call, one with the same arguments that returned the
-    /// same result. Reports recorded before this field existed report none.
+    /// same result, or to stop fetching again a result context fitting kept
+    /// removing. Reports recorded before this field existed report none.
     pub fn repetition_nudges(&self) -> usize {
         self.repetition_nudges
     }
@@ -1414,6 +1415,23 @@ pub enum TurnError {
         /// Function name of the latest repeated call.
         tool: String,
     },
+    /// The model kept fetching one result again, with the same call, each
+    /// time context fitting had removed the earlier copy, after a correction
+    /// to work from what it still had: the turn's task does not fit the
+    /// model's context window, so the turn stops instead of fetching and
+    /// removing the same results without end.
+    #[error(
+        "the task does not fit the model's context window: `{tool}` returned the same result \
+         {fetches} times, because each earlier copy had to be removed to fit; use a model with a \
+         larger context window, or raise the context window configured for the model's server"
+    )]
+    #[non_exhaustive]
+    RemovedResultsRefetched {
+        /// Fetches of the identical result that stopped the turn.
+        fetches: usize,
+        /// Function name of the call that fetched it.
+        tool: String,
+    },
     /// The turn reached one of the [`RunLimits`] set for it; completed
     /// requests keep their usage, and the session accepts the next turn.
     #[error("run stopped at its {limit} limit")]
@@ -1461,7 +1479,9 @@ impl TurnError {
             | Self::MessageJournal { .. }
             | Self::UsageJournal { .. } => ErrorKind::Store,
             Self::ContextBudgetExceeded { .. } => ErrorKind::ContextOverflow,
-            Self::RepeatedToolCalls { .. } => ErrorKind::Repetition,
+            Self::RepeatedToolCalls { .. } | Self::RemovedResultsRefetched { .. } => {
+                ErrorKind::Repetition
+            }
             Self::ApprovalTimeout { .. } => ErrorKind::ApprovalTimeout,
             Self::SandboxUnavailable(_) => ErrorKind::SandboxUnavailable,
             Self::LimitReached { limit } | Self::BudgetRefused { limit } => {
@@ -1492,6 +1512,7 @@ impl TurnError {
             Self::ComparisonRepositoryMismatch => TurnErrorType::ComparisonRepositoryMismatch,
             Self::ContextBudgetExceeded { .. } => TurnErrorType::ContextBudget,
             Self::RepeatedToolCalls { .. } => TurnErrorType::RepeatedToolCalls,
+            Self::RemovedResultsRefetched { .. } => TurnErrorType::RemovedResultsRefetched,
             Self::LimitReached { limit } => TurnErrorType::RunLimit(*limit),
             Self::BudgetRefused { limit } => TurnErrorType::BudgetLedger(*limit),
             Self::CommandJournal { .. }

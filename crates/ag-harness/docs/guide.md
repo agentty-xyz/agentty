@@ -586,6 +586,26 @@ async fn review(
   carries request-only feedback asking the model to stop, counted by
   `TurnReport::repetition_nudges`; at five the turn fails with
   `TurnError::RepeatedToolCalls`. Both emit `LifecycleEventKind::ToolCallsRepeated`.
+- **Results fetched again after their removal are bounded.** When a task needs more than
+  the context window holds, context fitting removes earlier results and the model may
+  fetch them again, only for them to be removed again; every such request succeeds, and
+  the calls are too far apart to count as repeated. The turn therefore also counts each
+  call that returns the same result as an earlier identical call whose result was
+  removed or cut to fit the window; a result cleared because a newer call superseded it
+  does not count. Each distinct result the turn acquires earns one credit, up to 12, and
+  each refetch spends one; the turn acts only while the credit is spent and one result
+  reached its threshold. An investigation that reaches a new result for every refetch
+  may therefore revisit a file any number of times, while a loop that starts after long
+  progress is corrected within 12 further refetches. From the third fetch of one result
+  the next request carries request-only feedback telling the model to work from what it
+  still has and to read narrower ranges; from the fifth, in a later response, the turn
+  fails with `TurnError::RemovedResultsRefetched`, which reports
+  `ErrorKind::Repetition`, is labeled `removed_results_refetched` in telemetry, and says
+  the task does not fit the model's context window. The feedback is sent once, and again
+  only after the credit refilled to 12. An applied `write` restarts every count, so a
+  turn that keeps editing is never stopped, however long it runs. A model that acquires
+  one new result per refetch, even a cheap one such as a varied search, is not stopped.
+  The feedback and the stop are counted and emitted like those of repeated calls.
 
 Input is anything `Into<TurnInput>`: a string, or ordered `InputBlock`s mixing text with
 PNG/JPEG images for models that declare image support.
