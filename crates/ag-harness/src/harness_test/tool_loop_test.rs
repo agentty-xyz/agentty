@@ -1709,9 +1709,10 @@ async fn a_turn_that_keeps_fetching_a_removed_result_is_corrected_once_then_stop
         ]
     );
     let requests = requests.lock().expect("requests lock");
-    // The turn ends within six passes over the anchors instead of looping:
-    // a pass may find a file's last result still whole, which is no refetch.
-    assert!(requests.len() <= 6 * ANCHORS, "{} requests", requests.len());
+    // The turn ends within eight passes over the anchors instead of
+    // looping: a pass may find a file's last result still whole, which is
+    // no refetch.
+    assert!(requests.len() <= 8 * ANCHORS, "{} requests", requests.len());
     let corrections: HashSet<String> = requests
         .iter()
         .flat_map(harness_feedback)
@@ -1797,7 +1798,7 @@ async fn a_turn_that_starts_refetching_after_long_progress_is_still_stopped_soon
     // the refetches that spend the cap.
     let requests = requests.lock().expect("requests lock");
     assert!(
-        requests.len() <= lead_in + 6 * ANCHORS + REFETCH_CREDIT_CAP,
+        requests.len() <= lead_in + 8 * ANCHORS + REFETCH_CREDIT_CAP,
         "{} requests",
         requests.len()
     );

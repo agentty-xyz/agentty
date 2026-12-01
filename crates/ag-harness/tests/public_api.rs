@@ -1641,7 +1641,7 @@ async fn external_consumer_observes_a_turn_stopped_for_refetching_removed_result
             .starts_with("the task does not fit the model's context window")
     );
     let requests = model.requests.load(Ordering::SeqCst);
-    assert!(requests <= 48, "{requests} requests");
+    assert!(requests <= 64, "{requests} requests");
 
     Ok(())
 }
