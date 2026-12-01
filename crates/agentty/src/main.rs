@@ -189,7 +189,7 @@ async fn run_headless(
         // The summary holds only strings, numbers, and JSON values, which
         // always serialize.
         let json = serde_json::to_vec_pretty(&report).unwrap_or_default();
-        fs::write(&path, json).map_err(|error| {
+        tokio::fs::write(&path, json).await.map_err(|error| {
             AppError::Workflow(format!(
                 "Failed to write the run summary to `{}`: {error}",
                 path.display()
