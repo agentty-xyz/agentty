@@ -584,7 +584,12 @@ impl Engine<'_> {
     /// structured-output mode that the rejected answer `error` calls for:
     /// at once when a natively constrained answer repeated itself, and
     /// otherwise once the output corrections are spent; `None` without a
-    /// schema or a fallback, or once the turn switched before.
+    /// schema or a fallback, once the turn switched before, or when the
+    /// switch would resend the same request: from
+    /// [`StructuredOutputMode::SchemaPrompt`] to
+    /// [`StructuredOutputMode::ForcedTool`] for a request without tools,
+    /// which keeps its `json_schema` constraint because the output tool is
+    /// only offered beside the request's own.
     fn structured_output_fallback(
         &self,
         request: &ModelRequest,
@@ -596,6 +601,12 @@ impl Engine<'_> {
         }
         let from = request.effective_structured_output(self.model.as_ref())?;
         let to = self.model.structured_output_fallback()?;
+        if from == StructuredOutputMode::SchemaPrompt
+            && to == StructuredOutputMode::ForcedTool
+            && request.tools().is_empty()
+        {
+            return None;
+        }
         let reason = if matches!(error, ModelError::RepetitiveOutput)
             && from == StructuredOutputMode::JsonSchema
         {

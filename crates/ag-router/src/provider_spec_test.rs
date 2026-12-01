@@ -570,10 +570,11 @@ fn offers_prompt_only_output_through_anthropic_messages_only() {
 }
 
 #[test]
-fn pairs_prompted_and_native_anthropic_output_as_each_other_s_fallback() {
+fn pairs_prompted_output_with_its_fallback() {
     // Arrange
     let native = anthropic().with_structured_output(StructuredOutputMode::JsonSchema);
     let forced_tool = anthropic().with_structured_output(StructuredOutputMode::ForcedTool);
+    let json_object = chat().with_structured_output(StructuredOutputMode::JsonObject);
 
     // Act
     let fallbacks = [
@@ -581,6 +582,7 @@ fn pairs_prompted_and_native_anthropic_output_as_each_other_s_fallback() {
         native.structured_output_fallback(),
         forced_tool.structured_output_fallback(),
         chat().structured_output_fallback(),
+        json_object.structured_output_fallback(),
         responses().structured_output_fallback(),
     ];
 
@@ -591,6 +593,7 @@ fn pairs_prompted_and_native_anthropic_output_as_each_other_s_fallback() {
             Some(StructuredOutputMode::JsonSchema),
             Some(StructuredOutputMode::Prompt),
             None,
+            Some(StructuredOutputMode::ForcedTool),
             None,
             None,
         ]
@@ -621,6 +624,7 @@ fn lets_a_request_choose_only_the_mode_or_its_fallback() {
             .validate_generation(&choosing(StructuredOutputMode::SchemaPrompt))
             .is_ok()
     );
+    assert!(chat().validate_generation(&forced_tool).is_ok());
     assert!(matches!(
         refused,
         Err(ModelError::UnsupportedGeneration { reason })

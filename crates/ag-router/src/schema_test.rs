@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::{
     ContentSizeWriter, DIAGNOSTIC_LIMIT_CHARS, OutputSchema, OutputSchemaError,
     OutputValidationError, RESPONSE_CONTENT_LIMIT_BYTES, RESPONSE_TAIL_LIMIT_CHARS,
-    SCHEMA_LIMIT_BYTES, bounded_diagnostic, response_tail,
+    SCHEMA_LIMIT_BYTES, bounded_diagnostic, response_tail, strip_reasoning,
 };
 
 fn object_schema() -> Value {
@@ -320,6 +320,210 @@ fn parses_fenced_or_prose_wrapped_structured_output() {
     ));
     assert!(matches!(
         violating,
+        OutputValidationError::SchemaViolation { .. }
+    ));
+}
+
+/// Returns a schema requiring only a string `answer`, beside an optional
+/// `notes` array, as Agentty's session turns do.
+fn text_answer_schema() -> OutputSchema {
+    OutputSchema::new(json!({
+        "type": "object",
+        "properties": {
+            "answer": { "type": "string" },
+            "notes": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["answer"],
+        "additionalProperties": false
+    }))
+    .expect("schema should be valid")
+}
+
+#[test]
+fn strips_leading_reasoning_before_parsing() {
+    // Arrange
+    let schema = OutputSchema::new(object_schema()).expect("schema should be valid");
+
+    // Act
+    let tagged = schema
+        .parse_and_validate("<think>\nThe user wants {a name}.\n</think>\n\n{\"name\":\"Ada\"}")
+        .expect("tagged reasoning should be dropped");
+    let unopened = schema
+        .parse_and_validate("A template opened it {}.\n</think>{\"name\":\"Ada\"}")
+        .expect("reasoning a template opened should be dropped");
+    let unclosed = schema
+        .parse_and_validate("<think>{\"name\":\"Ada\"} is a guess")
+        .expect_err("an unclosed block is all reasoning");
+
+    // Assert
+    assert_eq!(tagged, json!({ "name": "Ada" }));
+    assert_eq!(unopened, json!({ "name": "Ada" }));
+    assert!(matches!(
+        unclosed,
+        OutputValidationError::InvalidJson(reason) if reason.contains("content is empty")
+    ));
+}
+
+#[test]
+fn strip_reasoning_drops_only_reasoning_that_leads_the_answer() {
+    // Arrange
+    let answer_with_tags = "Wrap reasoning in <think></think> tags.";
+
+    // Act / Assert
+    assert_eq!(strip_reasoning("  plain"), "  plain");
+    assert_eq!(strip_reasoning(answer_with_tags), answer_with_tags);
+    assert_eq!(
+        strip_reasoning(" <THINK>a</THINK>\n<thinking>b</thinking> é answer"),
+        "é answer"
+    );
+    assert_eq!(
+        strip_reasoning("a\n</Thinking>\n<think>b</think>answer"),
+        "answer"
+    );
+    assert_eq!(strip_reasoning("</think> answer"), "answer");
+    assert_eq!(strip_reasoning("<think>never closed"), "");
+}
+
+#[test]
+fn strip_reasoning_keeps_a_lone_closing_tag_that_is_answer_text() {
+    // Arrange
+    let inline = "Models end reasoning with </think> before answering.";
+    let object = "{\"answer\": \"a\n</think>\nb\"}";
+    let fenced = "```text\n</think>\n```";
+
+    // Act / Assert
+    assert_eq!(strip_reasoning(inline), inline);
+    assert_eq!(strip_reasoning(object), object);
+    assert_eq!(strip_reasoning(fenced), fenced);
+}
+
+#[test]
+fn accepts_a_plain_text_reply_under_a_schema_requiring_only_answer() {
+    // Arrange
+    let schema = text_answer_schema();
+
+    // Act
+    let plain = schema
+        .parse_and_validate("\n\nhi there\n")
+        .expect("a plain reply should stand as the answer");
+    let reasoned = schema
+        .parse_and_validate("<think>Say hi.</think>\n\nhi")
+        .expect("a reasoned plain reply should stand as the answer");
+    let number = schema
+        .parse_and_validate("42")
+        .expect("a reply that parses as a JSON number is still text");
+    let code = schema
+        .parse_and_validate("Use `fn main() {}` here.")
+        .expect("braces in prose do not make an object");
+    let object = schema
+        .parse_and_validate(r#"{"answer":"hi","notes":["n"]}"#)
+        .expect("an object still parses");
+    let tag_in_object = schema
+        .parse_and_validate(r#"{"answer":"Close the block with </think>."}"#)
+        .expect("a closing tag inside the answer is its text");
+    let tag_in_text = schema
+        .parse_and_validate("Models end reasoning with </think> before answering.")
+        .expect("a closing tag inside a plain reply is its text");
+
+    // Assert
+    assert_eq!(plain, json!({ "answer": "hi there" }));
+    assert_eq!(reasoned, json!({ "answer": "hi" }));
+    assert_eq!(number, json!({ "answer": "42" }));
+    assert_eq!(code, json!({ "answer": "Use `fn main() {}` here." }));
+    assert_eq!(object, json!({ "answer": "hi", "notes": ["n"] }));
+    assert_eq!(
+        tag_in_object,
+        json!({ "answer": "Close the block with </think>." })
+    );
+    assert_eq!(
+        tag_in_text,
+        json!({ "answer": "Models end reasoning with </think> before answering." })
+    );
+}
+
+#[test]
+fn corrects_attempted_objects_and_other_schemas_instead_of_reading_text() {
+    // Arrange
+    let schema = text_answer_schema();
+    let named = OutputSchema::new(object_schema()).expect("schema should be valid");
+    let numeric = OutputSchema::new(json!({
+        "type": "object",
+        "properties": { "answer": { "type": "integer" } },
+        "required": ["answer"]
+    }))
+    .expect("schema should be valid");
+
+    // Act
+    let violating = schema
+        .parse_and_validate(r#"{"answer":1}"#)
+        .expect_err("an object violating the schema should fail");
+    let malformed = schema
+        .parse_and_validate("{\"answer\": \"hi")
+        .expect_err("a malformed object should fail");
+    let fenced = schema
+        .parse_and_validate("```json\n{\"answer\": hi}\n```")
+        .expect_err("a malformed fenced object should fail");
+    let fenced_unquoted = schema
+        .parse_and_validate("```json\n{answer: hi}\n```")
+        .expect_err("a fenced object with an unquoted key should fail");
+    let fenced_violating = schema
+        .parse_and_validate("```json\n{\"answer\": 1}\n```")
+        .expect_err("a fenced object violating the schema should fail");
+    let embedded = schema
+        .parse_and_validate(
+            "Here is my answer:\n```json\n{\"answer\": \"hi\", \"notes\": \"one\"}\n```",
+        )
+        .expect_err("prose around an object violating the schema should fail");
+    let embedded_malformed = schema
+        .parse_and_validate("Here is my answer:\n```json\n{\"answer\": \"a\nb\"}\n```")
+        .expect_err("prose around a malformed object should fail");
+    let blank = schema
+        .parse_and_validate("<think>only reasoning</think>  ")
+        .expect_err("a blank reply should fail");
+    let other_schema = named
+        .parse_and_validate("hi")
+        .expect_err("a plain reply needs an answer-only schema");
+    let rejected_text = numeric
+        .parse_and_validate("hi")
+        .expect_err("the text answer still validates against the schema");
+    let rejected_number = numeric
+        .parse_and_validate("4.5")
+        .expect_err("a rejected text answer reports the parsed value's violation");
+
+    // Assert
+    assert!(matches!(
+        violating,
+        OutputValidationError::SchemaViolation { .. }
+    ));
+    assert!(matches!(malformed, OutputValidationError::InvalidJson(_)));
+    assert!(matches!(fenced, OutputValidationError::InvalidJson(_)));
+    assert!(matches!(
+        fenced_unquoted,
+        OutputValidationError::InvalidJson(_)
+    ));
+    assert!(matches!(
+        fenced_violating,
+        OutputValidationError::SchemaViolation { .. }
+    ));
+    assert!(matches!(
+        embedded,
+        OutputValidationError::SchemaViolation { .. }
+    ));
+    assert!(matches!(
+        embedded_malformed,
+        OutputValidationError::InvalidJson(_)
+    ));
+    assert!(matches!(blank, OutputValidationError::InvalidJson(_)));
+    assert!(matches!(
+        other_schema,
+        OutputValidationError::InvalidJson(_)
+    ));
+    assert!(matches!(
+        rejected_text,
+        OutputValidationError::InvalidJson(_)
+    ));
+    assert!(matches!(
+        rejected_number,
         OutputValidationError::SchemaViolation { .. }
     ));
 }

@@ -445,6 +445,76 @@ async fn client_sends_slash_qualified_model_unchanged() {
     assert_eq!(completion.response().output(), Some(&json!({"name":"Ada"})));
 }
 
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[tokio::test]
+async fn openai_compatible_clients_fall_back_to_the_checked_final_output_tool() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call_answer",
+                        "type": "function",
+                        "function": {"name": "final_output", "arguments": r#"{"name":"Ada"}"#}
+                    }]
+                }
+            }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = ModelClient::openai_compatible(OpenAiCompatibleConfig {
+        api_key: None,
+        base_url: server.uri(),
+        model: "deepseek-r1:32b".to_string(),
+    })
+    .expect("fixture configuration should be valid");
+    let schema = OutputSchema::new(json!({
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"]
+    }))
+    .expect("fixture schema should be valid");
+    let mut request =
+        ModelRequest::new("Find the name", schema).with_tool(tool::ToolDefinition::read());
+    let fallback = client
+        .structured_output_fallback()
+        .expect("prompted output should fall back");
+    request.set_structured_output(fallback);
+
+    // Act
+    let completion = client
+        .complete(request)
+        .await
+        .expect("the final_output arguments should be the answer");
+
+    // Assert
+    assert_eq!(fallback, crate::StructuredOutputMode::ForcedTool);
+    assert_eq!(
+        completion.response().output(),
+        Some(&json!({"name": "Ada"}))
+    );
+    let requests = server.received_requests().await.expect("recording");
+    let body: serde_json::Value =
+        serde_json::from_slice(&requests[0].body).expect("JSON request body");
+    let tools: Vec<_> = body["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|tool| tool["function"]["name"].clone())
+        .collect();
+    assert_eq!(tools, [json!("read"), json!("final_output")]);
+}
+
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 #[tokio::test]
 async fn client_returns_multiple_tool_calls() {

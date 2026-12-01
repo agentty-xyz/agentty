@@ -822,13 +822,16 @@ async fn local_model() -> Result<(), Box<dyn std::error::Error>> {
 
 Its requests carry only portable fields plus the quirks local servers need: the schema
 is stated in the prompt (with the `json_schema` response format when no tools are
-offered), the output bound is sent as the legacy `max_tokens`, turn instructions join
-the preceding user message for chat templates that require alternating roles, reasoning
-is neither requested nor replayed, and no prompt cache key or image input is sent.
-Requests stream and ask for streamed usage with `stream_options.include_usage`;
-`with_stream_usage(false)` turns that off for a server that rejects it. The server must
-support tool calls. A server that supports more opts in through
-`ProviderSpec::openai_compatible(config)` and `ModelClient::from_spec`, such as
+offered), and when answers stay invalid after the corrections a turn that offers tools
+falls back to `StructuredOutputMode::ForcedTool`, which also offers a `final_output`
+tool whose arguments are the answer, checked like any other; an answer sent beside other
+tool calls is dropped so those calls run first. The output bound is sent as the legacy
+`max_tokens`, turn instructions join the preceding user message for chat templates that
+require alternating roles, reasoning is neither requested nor replayed, and no prompt
+cache key or image input is sent. Requests stream and ask for streamed usage with
+`stream_options.include_usage`; `with_stream_usage(false)` turns that off for a server
+that rejects it. The server must support tool calls. A server that supports more opts in
+through `ProviderSpec::openai_compatible(config)` and `ModelClient::from_spec`, such as
 `with_image_input(true)` for a vision model or `JsonSchema` structured output for vLLM.
 
 `ModelProvider::OpenAi` serves `OpenAI` models such as `GPT_6_1_SOL` through the
@@ -1211,10 +1214,15 @@ fn review_harness() -> Result<Harness, Box<dyn std::error::Error>> {
   shapes how new requests are fitted, while a new revision would strand stored sessions.
   Sessions switched to a registration adopt its budget and estimator.
 
-Built-in clients accept JSON wrapped in Markdown fences or prose when the embedded
-object parses; anything else fails with `ModelError::InvalidJson`. Requests time out
-after three minutes and retry under the provider's `RetryPolicy`. A provider rejection
-of input beyond the model's window reports `ModelErrorType::ContextOverflow`
+Built-in clients are forgiving of weak and local models. They drop the
+`<think>…</think>` reasoning that leads an answer, from structured and text answers
+alike. They accept JSON wrapped in Markdown fences or prose when the embedded object
+parses and validates. Under a schema whose only required property is `answer`, a plain
+text reply becomes `{"answer": <reply>}` when that validates, unless the reply attempts
+a JSON object. Anything else fails with `ModelError::InvalidJson` or
+`ModelError::SchemaViolation`, which the turn corrects. Requests time out after three
+minutes and retry under the provider's `RetryPolicy`. A provider rejection of input
+beyond the model's window reports `ModelErrorType::ContextOverflow`
 (`ModelError::is_context_overflow`); custom models report it with
 `ModelError::context_overflow`.
 
