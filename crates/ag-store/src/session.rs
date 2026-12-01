@@ -287,6 +287,9 @@ pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
 
     /// Persists an automatic focused-review trigger when the session still
     /// exists and is eligible for a worker review.
+    ///
+    /// A review claimed but not finished stays unfinished, so its diff never
+    /// becomes the baseline [`Self::load_session_review_diff_hash`] returns.
     async fn defer_session_focused_review(&self, id: &str) -> Result<bool, DbError>;
 
     /// Deletes a session row by identifier.
@@ -910,8 +913,10 @@ WHERE project_id IS NULL
         let result = sqlx::query!(
             r#"
 UPDATE session
-SET focused_review_status = 'Pending',
-    focused_review_diff_hash = NULL,
+SET focused_review_diff_hash = CASE
+        WHEN focused_review_status = 'Pending' THEN focused_review_diff_hash
+    END,
+    focused_review_status = 'Pending',
     focused_review_text = NULL,
     updated_at = ?
 WHERE id = ?
