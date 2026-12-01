@@ -22,7 +22,7 @@ use crate::model::{ModelError, ModelMessage, ModelRequest, ModelResponse};
 use crate::model_profile::ModelProfile;
 use crate::model_registry::{ModelCapabilities, ModelRegistry};
 use crate::recovery::ExecutionIdentity;
-use crate::repetition::REPETITION_STOP_AT;
+use crate::repetition::{REFETCH_CREDIT_CAP, REPETITION_STOP_AT};
 use crate::repository::Repository;
 use crate::session::SessionError;
 use crate::store::MemoryStore;
@@ -1619,11 +1619,12 @@ const ANCHORS: usize = 8;
 
 /// A model that reads the same [`ANCHORS`] files in turn, again and again,
 /// as a model does whose task needs more than its context window holds,
-/// with `new_per_cycle` files it never read before after each pass. It
-/// answers in place of its `answer_at`th read, or never; it records every
-/// request it received.
+/// with `new_per_cycle` files it never read before after each pass, after
+/// first reading `lead_in` files it never returns to. It answers in place
+/// of its `answer_at`th read, or never; it records every request it
+/// received.
 fn rereading_model(
-    new_per_cycle: usize,
+    (lead_in, new_per_cycle): (usize, usize),
     answer_at: Option<usize>,
 ) -> (crate::model::MockModel, Arc<Mutex<Vec<ModelRequest>>>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -1636,8 +1637,8 @@ fn rereading_model(
         if Some(read) == answer_at {
             return Ok(response_without_metadata(output()));
         }
-        let position = read % (ANCHORS + new_per_cycle);
-        let path = if position < ANCHORS {
+        let position = read.saturating_sub(lead_in) % (ANCHORS + new_per_cycle);
+        let path = if read >= lead_in && position < ANCHORS {
             format!("anchor_{position}.txt")
         } else {
             format!("new_{read}.txt")
@@ -1676,7 +1677,7 @@ fn small_window_harness(
 #[tokio::test]
 async fn a_turn_that_keeps_fetching_a_removed_result_is_corrected_once_then_stops() {
     // Arrange
-    let (model, requests) = rereading_model(0, None);
+    let (model, requests) = rereading_model((0, 0), None);
     let events = Arc::new(Mutex::new(Vec::new()));
     let harness = small_window_harness(model, &events);
 
@@ -1725,7 +1726,7 @@ async fn a_turn_that_keeps_fetching_a_removed_result_is_corrected_once_then_stop
 #[tokio::test]
 async fn a_turn_that_fetches_a_removed_result_once_more_and_answers_completes() {
     // Arrange
-    let (model, requests) = rereading_model(0, Some(2 * ANCHORS));
+    let (model, requests) = rereading_model((0, 0), Some(2 * ANCHORS));
     let events = Arc::new(Mutex::new(Vec::new()));
     let harness = small_window_harness(model, &events);
 
@@ -1752,7 +1753,7 @@ async fn a_turn_that_revisits_files_among_mostly_new_ones_is_never_stopped() {
     // Ten passes return to the same files, each after three times as many
     // files the turn never read.
     let passes = 10;
-    let (model, _requests) = rereading_model(3 * ANCHORS, Some(passes * 4 * ANCHORS));
+    let (model, _requests) = rereading_model((0, 3 * ANCHORS), Some(passes * 4 * ANCHORS));
     let events = Arc::new(Mutex::new(Vec::new()));
     let harness = small_window_harness(model, &events);
 
@@ -1766,6 +1767,40 @@ async fn a_turn_that_revisits_files_among_mostly_new_ones_is_never_stopped() {
     assert_eq!(outcome.report().repetition_nudges(), 0);
     assert_eq!(repetition_events(&events), []);
     assert_eq!(outcome.report().tool_calls().len(), passes * 4 * ANCHORS);
+}
+
+#[tokio::test]
+async fn a_turn_that_starts_refetching_after_long_progress_is_still_stopped_soon() {
+    // Arrange
+    let lead_in = 100;
+    let (model, requests) = rereading_model((lead_in, 0), None);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let harness = small_window_harness(model, &events);
+
+    // Act
+    let error = harness
+        .run_once("read every file, then review the anchors", object_schema())
+        .await
+        .expect_err("the loop fails the turn");
+
+    // Assert
+    assert!(matches!(
+        &error,
+        TurnError::RemovedResultsRefetched { tool, .. } if tool == "read"
+    ));
+    let stops = repetition_events(&events);
+    assert_eq!(stops.len(), 2);
+    assert!(!stops[0].1);
+    assert!(stops[1].1);
+    // The hundred new results bank no more than the credit cap: the loop
+    // ends within the passes a turn that looped from its start takes, plus
+    // the refetches that spend the cap.
+    let requests = requests.lock().expect("requests lock");
+    assert!(
+        requests.len() <= lead_in + 6 * ANCHORS + REFETCH_CREDIT_CAP,
+        "{} requests",
+        requests.len()
+    );
 }
 
 #[tokio::test]

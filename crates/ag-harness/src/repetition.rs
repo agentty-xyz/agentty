@@ -32,6 +32,13 @@ pub(crate) const REFETCH_NUDGE_AT: usize = 3;
 /// same result that many times.
 pub(crate) const REFETCH_STOP_AT: usize = 5;
 
+/// Most new results a turn banks against later refetches. It equals
+/// [`REPETITION_WINDOW`]: what the turn acquired longer ago than the calls
+/// the repeated-call guard remembers says nothing about whether it still
+/// progresses, so a loop that starts late is corrected after this many
+/// further refetches.
+pub(crate) const REFETCH_CREDIT_CAP: usize = REPETITION_WINDOW;
+
 /// Key source shared by every call to an unavailable tool; no tool name
 /// contains `<`.
 const UNAVAILABLE_KEY: &str = "<unavailable>";
@@ -149,30 +156,33 @@ impl RepeatedCalls {
 /// progress, however many valid requests it sends, and no identical calls
 /// ever gather in the window of [`RepeatedCalls`].
 ///
-/// The turn is corrected, then stopped, only while both hold: one result
-/// reached its fetch threshold, and the turn's refetches are not fewer than
-/// the distinct results it acquired. An investigation that keeps reaching
-/// new results may therefore return to one file any number of times, and a
-/// new search or command counts as a new result rather than as a reset.
-/// Keying on the result keeps re-reading a changed file or polling a
-/// changing command from counting as a refetch. An applied `write` is
-/// progress whatever was read around it, so it restarts every count (see
+/// Each distinct result the turn acquires earns one credit, up to
+/// [`REFETCH_CREDIT_CAP`], and each refetch spends one. The turn is
+/// corrected, then stopped, only while both hold: the credit is spent, and
+/// one result reached its fetch threshold. An investigation that reaches a
+/// new result for every refetch may therefore return to one file any number
+/// of times, while a turn that starts looping late is corrected after at
+/// most the cap of further refetches, however much it acquired before. A new
+/// search or command counts as a new result rather than as a reset. Keying
+/// on the result keeps re-reading a changed file or polling a changing
+/// command from counting as a refetch. An applied `write` is progress
+/// whatever was read around it, so it restarts every count (see
 /// [`Self::restart`]).
 ///
-/// The correction is sent once between restarts: it describes the turn's
-/// pattern, not one result, and repeating it would spend the window it
-/// asks the model to save. A model that reaches enough new results between
-/// its refetches, such as by varying a search, is not stopped.
+/// The correction describes the turn's pattern, not one result, so it is
+/// sent once, and again only after the credit refilled to the cap: a turn
+/// that recovered and relapses no longer carries the earlier correction. A
+/// model that reaches one new result per refetch, such as by varying a
+/// search, is not stopped.
 #[derive(Default)]
 pub(crate) struct RefetchedResults {
+    /// New results not yet matched by a refetch, at most
+    /// [`REFETCH_CREDIT_CAP`].
+    credit: usize,
     /// Fetches and the latest result's request index, by identical call.
     fetched: HashMap<u64, (usize, usize)>,
-    /// Distinct results acquired since the last restart.
-    new_results: usize,
     /// Round whose calls earned the correction, if it was sent.
     nudged_in: Option<usize>,
-    /// Fetches of results removed before, since the last restart.
-    refetches: usize,
     round: usize,
 }
 
@@ -187,10 +197,9 @@ impl RefetchedResults {
     /// Forgets every count and the correction: an applied `write` changed
     /// the repository, so the turn progressed.
     pub(crate) fn restart(&mut self) {
+        self.credit = 0;
         self.fetched.clear();
-        self.new_results = 0;
         self.nudged_in = None;
-        self.refetches = 0;
     }
 
     /// Records one handled `call` whose result, with digest `result_digest`,
@@ -211,7 +220,12 @@ impl RefetchedResults {
         let key = identical_call_key(call, result_digest);
         let Some((fetches, latest_index)) = self.fetched.get_mut(&key) else {
             self.fetched.insert(key, (1, result_index));
-            self.new_results += 1;
+            if self.credit < REFETCH_CREDIT_CAP {
+                self.credit += 1;
+            }
+            if self.credit == REFETCH_CREDIT_CAP {
+                self.nudged_in = None;
+            }
 
             return Repetition::None;
         };
@@ -221,9 +235,9 @@ impl RefetchedResults {
             return Repetition::None;
         }
         *fetches += 1;
-        self.refetches += 1;
         let repeats = *fetches;
-        if repeats < REFETCH_NUDGE_AT || self.refetches < self.new_results {
+        self.credit = self.credit.saturating_sub(1);
+        if repeats < REFETCH_NUDGE_AT || self.credit > 0 {
             return Repetition::None;
         }
 
@@ -300,7 +314,7 @@ pub(crate) fn refetch_feedback(tool: &str, fetches: usize) -> String {
          to fit the context window. These results cannot all be kept, so fetching them again only \
          removes them again. Work from the notes and results you still have, read only the narrow \
          line ranges or specific searches you still need, and give your final response with what \
-         you know. The turn stops if the same result is fetched {REFETCH_STOP_AT} times."
+         you know. The turn stops if this continues."
     )
 }
 

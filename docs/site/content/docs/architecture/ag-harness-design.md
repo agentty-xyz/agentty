@@ -176,12 +176,13 @@ keep the original content.
 - **No-progress guard across reductions.** A task larger than the context window makes
   the model fetch again results that fitting removed, which fitting then removes again.
   A call that returns the same result as an earlier identical call whose result was
-  removed or cut to fit counts as fetching it again. While the turn's refetches are not
-  fewer than the distinct results it acquired, the third fetch of one result adds
-  request-only feedback once, and the fifth fails the turn with
+  removed or cut to fit counts as fetching it again. New results earn a small capped
+  credit that refetches spend; once it is spent, the third fetch of one result adds
+  request-only feedback, and the fifth fails the turn with
   `TurnError::RemovedResultsRefetched`. An applied `write` restarts the counts. The
-  guard bounds repeated work, not a turn's length or duration, and never stops a turn
-  that mostly reaches new results.
+  guard bounds repeated work, not a turn's length or duration: a loop that starts late
+  is still caught within the cap, and a turn that reaches a new result for each refetch,
+  however cheap, is never stopped.
 
 ### Estimation and overflow
 

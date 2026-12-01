@@ -324,10 +324,11 @@ alongside local models stored as `openai-compatible/<model>`:
 
 Each request fits within an input budget below the model's context window, leaving out
 older turns that no longer fit, including after switching to a smaller model. A turn
-whose task needs more than the window holds stops once it keeps re-reading the same
+whose task needs more than the window holds stops once it mostly re-reads the same
 results that had to be removed to fit, reporting that the task does not fit the model's
 context window: use a model with a larger window, or raise the window configured for a
-local server.
+local server. A turn that also reaches something new for each result it re-reads is not
+stopped.
 
 ## Switching Models
 

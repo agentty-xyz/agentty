@@ -5,9 +5,9 @@
 use serde_json::json;
 
 use crate::repetition::{
-    REFETCH_NUDGE_AT, REFETCH_STOP_AT, REPETITION_NUDGE_AT, REPETITION_STOP_AT, REPETITION_WINDOW,
-    RefetchedResults, RepeatedCalls, Repetition, refetch_feedback, repetition_feedback,
-    result_digest, unavailable_repetition_feedback,
+    REFETCH_CREDIT_CAP, REFETCH_NUDGE_AT, REFETCH_STOP_AT, REPETITION_NUDGE_AT, REPETITION_STOP_AT,
+    REPETITION_WINDOW, RefetchedResults, RepeatedCalls, Repetition, refetch_feedback,
+    repetition_feedback, result_digest, unavailable_repetition_feedback,
 };
 use crate::tool::ToolCall;
 
@@ -399,8 +399,8 @@ fn the_turn_stops_only_in_a_later_response_than_its_correction() {
     // threshold, so the correction comes late.
     let mut results = RefetchedResults::default();
     let anchor = read("src/lib.rs");
-    record_new_results(&mut results, "new", REFETCH_STOP_AT * 2);
-    let quiet = refetch_times(&mut results, &anchor, "same", REFETCH_STOP_AT * 2 + 1);
+    record_new_results(&mut results, "new", REFETCH_CREDIT_CAP - 1);
+    let quiet = refetch_times(&mut results, &anchor, "same", REFETCH_CREDIT_CAP);
 
     // Act
     results.start_round();
@@ -414,6 +414,58 @@ fn the_turn_stops_only_in_a_later_response_than_its_correction() {
     assert!(matches!(corrected, Repetition::Nudge { .. }));
     assert_eq!(same_response, Repetition::None);
     assert!(matches!(next_response, Repetition::Stop { .. }));
+}
+
+#[test]
+fn a_loop_after_long_progress_is_stopped_within_the_credit_cap() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let anchor = read("src/lib.rs");
+    record_new_results(&mut results, "new", REFETCH_CREDIT_CAP * 20);
+
+    // Act
+    let outcomes = refetch_times(&mut results, &anchor, "same", REFETCH_CREDIT_CAP + 2);
+
+    // Assert
+    let (last, earlier) = outcomes.split_last().expect("outcomes");
+    let (correction, quiet) = earlier.split_last().expect("earlier outcomes");
+    assert!(quiet.iter().all(|outcome| *outcome == Repetition::None));
+    assert_eq!(
+        *correction,
+        Repetition::Nudge {
+            repeats: REFETCH_CREDIT_CAP + 1,
+            tool: "read",
+            unavailable: false,
+        }
+    );
+    assert_eq!(
+        *last,
+        Repetition::Stop {
+            repeats: REFETCH_CREDIT_CAP + 2,
+            tool: "read",
+            unavailable: false,
+        }
+    );
+}
+
+#[test]
+fn a_turn_that_recovers_and_relapses_is_corrected_again_before_it_stops() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let anchor = read("src/lib.rs");
+    let corrected = refetch_times(&mut results, &anchor, "same", REFETCH_NUDGE_AT);
+    record_new_results(&mut results, "recovery", REFETCH_CREDIT_CAP);
+
+    // Act
+    let relapse = refetch_times(&mut results, &anchor, "same", REFETCH_CREDIT_CAP + 1);
+
+    // Assert
+    assert!(matches!(corrected.last(), Some(Repetition::Nudge { .. })));
+    let (last, earlier) = relapse.split_last().expect("relapse outcomes");
+    let (correction, quiet) = earlier.split_last().expect("earlier outcomes");
+    assert!(quiet.iter().all(|outcome| *outcome == Repetition::None));
+    assert!(matches!(correction, Repetition::Nudge { .. }));
+    assert!(matches!(last, Repetition::Stop { .. }));
 }
 
 #[test]
@@ -639,5 +691,5 @@ fn refetch_feedback_says_what_to_do_instead_and_names_the_stop_limit() {
     );
     assert!(feedback.contains("had to be removed to fit the context window"));
     assert!(feedback.contains("give your final response with what you know"));
-    assert!(feedback.contains(&format!("fetched {REFETCH_STOP_AT} times")));
+    assert!(feedback.ends_with("The turn stops if this continues."));
 }
