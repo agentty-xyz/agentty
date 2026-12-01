@@ -202,7 +202,7 @@ pub(crate) async fn repository_common_dir(repo_path: PathBuf) -> Result<PathBuf,
     )
     .await?;
 
-    Ok(std::fs::canonicalize(common.trim())?)
+    Ok(tokio::fs::canonicalize(common.trim()).await?)
 }
 
 /// `path` with every link resolved, or `None` when it cannot be.
