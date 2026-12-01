@@ -463,7 +463,7 @@ The node worktree publishing check runs once per session at a time; a request wh
 runs makes it go once more. A read it needs that fails is a wait saying so, never an
 earlier status. A worktree whose Env gate a host step holds waits, and a separate task
 checks the session again once the step lets go. It keeps what it found in memory and
-pushes nothing.
+pushes each worktree that may be published in the hold of its gate that read it.
 
 All model-backed tasks use `RunClient` or `SessionRunClient`. Commit hooks, which need
 no model, run through `SessionCommandClient` from `RuntimeConfig::session_commands`

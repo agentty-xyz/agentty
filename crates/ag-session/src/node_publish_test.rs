@@ -213,6 +213,10 @@ fn each_push_outcome_gives_its_next_step() {
             NodePushOutcome::RemoteRefused(NodeRemoteRefusal::Mirror),
             NodePushNext::Stop(NodePublishProblem::Mirror),
         ),
+        (
+            NodePushOutcome::Rejected,
+            NodePushNext::Stop(NodePublishProblem::RemoteRejected),
+        ),
     ];
 
     for (outcome, expected) in cases {
@@ -415,7 +419,7 @@ fn every_problem_is_worded_briefly_by_the_host_and_names_no_forge() {
         NodePublishProblem::SeveralUrls,
         NodePublishProblem::Mirror,
         NodePublishProblem::RemoteHelper,
-        NodePublishProblem::BaseBranchMissing,
+        NodePublishProblem::RemoteRejected,
         NodePublishProblem::BaseCommitNotOnRemote,
         NodePublishProblem::ForeignRemoteBranch,
         NodePublishProblem::RemoteReadFailed,
@@ -451,4 +455,40 @@ fn every_problem_is_worded_briefly_by_the_host_and_names_no_forge() {
         problems.len(),
         "each problem has its own wording"
     );
+}
+
+#[test]
+fn a_rejection_or_a_foreign_branch_holds_back_the_same_intent_and_nothing_else() {
+    // Arrange
+    let stored = |problem: &str, intended: &str| NodePullRequest {
+        problem: Some(problem.to_string()),
+        ..record(1, Record::Publishing, Some(intended), None)
+    };
+    let rejected = format!(
+        "{}: protected branch",
+        NodePublishProblem::RemoteRejected.wording("upstream")
+    );
+    let foreign = NodePublishProblem::ForeignRemoteBranch.wording("upstream");
+    let failed = NodePublishProblem::PushFailed.wording("upstream");
+    let cases = [
+        (
+            stored(&rejected, LOCAL),
+            Some(NodePublishProblem::RemoteRejected),
+        ),
+        (
+            stored(&foreign, LOCAL),
+            Some(NodePublishProblem::ForeignRemoteBranch),
+        ),
+        (stored(&rejected, INTENT), None),
+        (stored(&failed, LOCAL), None),
+        (record(1, Record::Publishing, Some(LOCAL), None), None),
+    ];
+
+    for (record, expected) in cases {
+        // Act
+        let holding = NodePublishProblem::holding_push(&record, LOCAL);
+
+        // Assert
+        assert_eq!(holding, expected, "{:?}", record.problem);
+    }
 }

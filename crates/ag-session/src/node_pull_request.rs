@@ -337,6 +337,11 @@ pub enum NodePublishWait {
     /// Its history reaches below the commit it started from another way,
     /// such as through a merge.
     ReachesBelowBase,
+    /// The branch its pull request targets is not on the remote.
+    BaseBranchAbsent,
+    /// The branch its pull request targets is too far ahead of the commit
+    /// it started from for Agentty to check that the remote holds it.
+    BaseTooFar,
 }
 
 impl NodePublishWait {
@@ -382,6 +387,10 @@ impl NodePublishWait {
             }
             Self::ReachesBelowBase => {
                 "its history reaches below the commit it started from another way"
+            }
+            Self::BaseBranchAbsent => "waits for the branch it targets to be on the remote",
+            Self::BaseTooFar => {
+                "the branch it targets is too far ahead of where it started for Agentty to check"
             }
         }
     }

@@ -97,7 +97,8 @@ the credential-free remote `host/path` in `ag-forge`, the held task in `ag-store
 the fenced milestone block of session turns in `ag-agent`. It is unrelated to project
 sync in `app/sync.rs`. Node worktree publishing keeps its check per session and what it
 found in `app/node_pull_request.rs`, reads a session's remote, decision, worktrees, and
-bases in `app/session/workflow/node_publish.rs`, and decides through the stages in
+bases in `app/session/workflow/node_publish.rs`, pushes a worktree that may be published
+in `app/session/workflow/node_push.rs`, and decides through the stages and steps in
 `ag-session`.
 
 See [Testability Boundaries](@/docs/architecture/testability-boundaries.md) for external

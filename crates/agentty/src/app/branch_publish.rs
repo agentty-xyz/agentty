@@ -321,11 +321,10 @@ pub(crate) async fn run_branch_publish_action(
     result
 }
 
-/// Returns whether error output looks like a git push authentication failure.
 /// Returns whether `normalized_detail` (already lower-cased) contains any
 /// credential- or authentication-related keywords produced by git remote
 /// operations.
-fn has_authentication_error_keywords(normalized_detail: &str) -> bool {
+pub(crate) fn has_authentication_error_keywords(normalized_detail: &str) -> bool {
     normalized_detail.contains("authentication failed")
         || normalized_detail.contains("terminal prompts disabled")
         || normalized_detail.contains("could not read username")
@@ -338,6 +337,7 @@ fn has_authentication_error_keywords(normalized_detail: &str) -> bool {
         || normalized_detail.contains("repository not found")
 }
 
+/// Returns whether error output looks like a git push authentication failure.
 pub(crate) fn is_git_push_authentication_error(detail_message: &str) -> bool {
     let normalized_detail = detail_message.to_ascii_lowercase();
 
