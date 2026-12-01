@@ -7,9 +7,9 @@ use serde_json::Value;
 use crate::model::{ProtocolRequestProfile, questions_field_description};
 use crate::schema::{
     SchemaRequiredPolicy, agent_response_json_schema, agent_response_output_schema,
-    focused_review_json_schema, inject_additional_properties_false, inject_dynamic_schema_guidance,
-    inject_minimum_required_protocol_key, normalize_required_for_codex, protocol_json_schema_json,
-    protocol_output_schema,
+    bounded_protocol_output_schema, focused_review_json_schema, inject_additional_properties_false,
+    inject_dynamic_schema_guidance, inject_minimum_required_protocol_key,
+    normalize_required_for_codex, protocol_json_schema_json, protocol_output_schema,
 };
 
 /// Directory of the committed schemas, relative to the repository root.
@@ -95,6 +95,90 @@ fn session_notes_are_a_plain_string_array_on_every_transport() {
             is_required
         );
     }
+}
+
+#[test]
+/// The bounded schema differs from the committed transport schema only by
+/// the question bounds, on every profile that carries questions.
+fn bounded_schema_adds_only_the_question_bounds_to_the_transport_schema() {
+    for profile in [
+        ProtocolRequestProfile::SessionTurn,
+        ProtocolRequestProfile::GraphProposal,
+    ] {
+        // Arrange
+        let policy = SchemaRequiredPolicy::MinimumProtocolKeys;
+        let mut expected = protocol_output_schema(profile, policy);
+        let question = &mut expected["$defs"]["QuestionItem"]["properties"];
+        question["text"]["minLength"] = serde_json::json!(1);
+        question["text"]["maxLength"] = serde_json::json!(2000);
+        question["options"]["maxItems"] = serde_json::json!(5);
+        question["options"]["items"]["minLength"] = serde_json::json!(1);
+        question["options"]["items"]["maxLength"] = serde_json::json!(300);
+
+        // Act
+        let bounded = bounded_protocol_output_schema(profile, policy);
+
+        // Assert
+        assert_eq!(bounded, expected);
+        assert_ne!(bounded, protocol_output_schema(profile, policy));
+    }
+}
+
+#[test]
+/// A profile whose answers carry no questions keeps its transport schema.
+fn bounded_schema_leaves_a_profile_without_questions_unchanged() {
+    for profile in [
+        ProtocolRequestProfile::FocusedReview,
+        ProtocolRequestProfile::ReviewMetadata,
+        ProtocolRequestProfile::UtilityPrompt,
+    ] {
+        // Arrange
+        let policy = SchemaRequiredPolicy::MinimumProtocolKeys;
+
+        // Act
+        let bounded = bounded_protocol_output_schema(profile, policy);
+
+        // Assert
+        assert_eq!(bounded, protocol_output_schema(profile, policy));
+    }
+}
+
+#[test]
+/// The bounded schema accepts an ordinary question, with or without
+/// options, and rejects blank or over-long text and unusable options.
+fn bounded_schema_accepts_usable_questions_and_rejects_degenerate_ones() {
+    // Arrange
+    let schema = bounded_protocol_output_schema(
+        ProtocolRequestProfile::SessionTurn,
+        SchemaRequiredPolicy::MinimumProtocolKeys,
+    );
+    let validator = jsonschema::validator_for(&schema).expect("valid schema");
+    let response = |text: &str, options: Vec<String>| {
+        let question = serde_json::json!({"text": text, "options": options});
+
+        serde_json::json!({"answer": "a", "questions": [question]})
+    };
+    let option = |characters: usize| "é".repeat(characters);
+    let usable = [
+        response("Which approach should I pursue?", Vec::new()),
+        response(&"é".repeat(2000), vec![option(1), option(300)]),
+        response("Which?", vec![option(8); 5]),
+    ];
+    let degenerate = [
+        response("", Vec::new()),
+        response(&"é".repeat(2001), Vec::new()),
+        response("Which?", vec![String::new()]),
+        response("Which?", vec![option(301)]),
+        response("Which?", vec![option(8); 6]),
+    ];
+
+    // Act
+    let accepted = usable.map(|response| validator.is_valid(&response));
+    let rejected = degenerate.map(|response| !validator.is_valid(&response));
+
+    // Assert
+    assert_eq!(accepted, [true; 3]);
+    assert_eq!(rejected, [true; 5]);
 }
 
 #[test]
@@ -799,7 +883,9 @@ impl CommittedSchema {
 /// change there moves none of these files; so do the instruction sentences
 /// a router puts before the schema, whatever the provider command-line
 /// tools do with it, and the utility, focused-review, and review-metadata
-/// profiles, which graph utility and review nodes use.
+/// profiles, which graph utility and review nodes use. The native harness
+/// is given `bounded_protocol_output_schema`, whose only difference from
+/// the transport schema, the question bounds, has its own test above.
 ///
 /// This list is the only inventory of [`COMMITTED_DIRECTORY`]: readers name
 /// these files, never every file in the directory, so a file dropped from

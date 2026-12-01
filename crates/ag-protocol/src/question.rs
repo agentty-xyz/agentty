@@ -33,6 +33,18 @@ pub struct QuestionItem {
 }
 
 impl QuestionItem {
+    /// Most answer options one question may offer. The contract asks for
+    /// one to three; the bound leaves room for a model that offers a few
+    /// more and rejects a runaway list.
+    pub const MAX_OPTIONS: usize = 5;
+    /// Most characters one answer option may hold: a choice the user picks
+    /// from a list, with room for a clause of rationale.
+    pub const MAX_OPTION_CHARS: usize = 300;
+    /// Most characters the question text may hold. A question is a prompt
+    /// the user reads in the question panel, not a document, so the bound
+    /// is a generous few paragraphs.
+    pub const MAX_TEXT_CHARS: usize = 2000;
+
     /// Constructs one clarification question without predefined answer
     /// options.
     pub fn new(text: impl Into<String>) -> Self {

@@ -32,7 +32,7 @@ use ag_harness::{
     ApprovalHandler, Harness, HarnessError, InstructionFiles, Model, ModelError, OutputSchema,
     Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnRange,
 };
-use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, protocol_output_schema};
+use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, bounded_protocol_output_schema};
 use ag_session::{
     AgentKind, AgentModel, HarnessModelOption, HarnessModelStatus, MINIMUM_RUNNING_CONTEXT_WINDOW,
     ModelCost, ServedModel,
@@ -1191,12 +1191,15 @@ pub(crate) fn system_prompt() -> &'static str {
     SYSTEM_PROMPT
 }
 
-/// Returns the protocol output schema for one request profile.
+/// Returns the protocol output schema for one request profile, with the
+/// bounds of a usable clarification question declared: the harness
+/// validates every final answer against it, so a question that breaks them
+/// is corrected rather than delivered.
 ///
 /// # Errors
 /// Returns an error when the harness rejects the protocol schema.
 pub(crate) fn output_schema(profile: ProtocolRequestProfile) -> Result<OutputSchema, String> {
-    OutputSchema::new(protocol_output_schema(
+    OutputSchema::new(bounded_protocol_output_schema(
         profile,
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ))

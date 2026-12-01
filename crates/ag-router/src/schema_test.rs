@@ -684,6 +684,50 @@ fn reports_disallowed_additional_property() {
 }
 
 #[test]
+fn violation_by_a_long_value_names_the_constraint_instead_of_the_value() {
+    // Arrange
+    let schema = OutputSchema::new(json!({
+        "type": "object",
+        "properties": {
+            "name": { "type": "string", "maxLength": 600 }
+        }
+    }))
+    .expect("schema should be valid");
+    let long_name = json!({ "name": "é".repeat(601) }).to_string();
+    let short_schema = OutputSchema::new(json!({
+        "type": "object",
+        "properties": {
+            "name": { "type": "string", "maxLength": 2 }
+        }
+    }))
+    .expect("schema should be valid");
+
+    // Act
+    let masked = schema
+        .parse_and_validate(&long_name)
+        .expect_err("an over-long string should fail");
+    let quoted = short_schema
+        .parse_and_validate(r#"{"name":"Ada"}"#)
+        .expect_err("an over-long string should fail");
+
+    // Assert
+    assert_eq!(
+        masked,
+        OutputValidationError::SchemaViolation {
+            path: "/name".to_string(),
+            reason: "value is longer than 600 characters".to_string(),
+        }
+    );
+    assert_eq!(
+        quoted,
+        OutputValidationError::SchemaViolation {
+            path: "/name".to_string(),
+            reason: "\"Ada\" is longer than 2 characters".to_string(),
+        }
+    );
+}
+
+#[test]
 fn bounds_long_diagnostic() {
     // Arrange
     let reason = "é".repeat(DIAGNOSTIC_LIMIT_CHARS + 1);
