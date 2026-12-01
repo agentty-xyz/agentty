@@ -554,6 +554,13 @@ async fn review(
   itself; it switches at most once. `TurnReport::structured_output_fallbacks` lists the
   switch, `ModelRequestActivity::structured_output` names each request's mode, and
   `LifecycleEventKind::StructuredOutputFellBack` reports it to observers and traces.
+- **An empty response is asked again once.** A response that finishes with neither an
+  answer nor a tool call (`ModelError::InvalidResponse`) keeps the turn's history and is
+  followed by request-only feedback asking for the next tool call or the final answer.
+  The retry counts in `TurnReport::output_corrections`, apart from the two corrections
+  above, and the empty request is reported with `ModelRequestActivity::rejected_output`
+  and its usage. A second empty response in a row fails the turn with that error; any
+  accepted response in between allows another retry.
 - **Malformed tool calls get error results.** A call whose arguments its tool cannot
   decode, such as invalid JSON or a misspelled field, is journaled with its raw
   arguments and answered with an error result naming the problem and the tool's fields,

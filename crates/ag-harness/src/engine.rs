@@ -76,6 +76,13 @@ const REPETITIVE_OUTPUT_FEEDBACK: &str = "[harness] Your previous response was s
                                           started repeating the same text. Give your answer once, \
                                           without filler or repeated lines.";
 
+/// Request-only feedback after a response that finished with neither an
+/// answer nor a tool call; a second such response in a row fails the turn.
+const EMPTY_RESPONSE_FEEDBACK: &str = "[harness] Your previous response was empty: it had no \
+                                       answer and no tool call. If work remains, continue with a \
+                                       tool call. Otherwise reply now with your final answer in \
+                                       the required output format.";
+
 /// Consecutive tool-call responses in which every call has malformed
 /// arguments that fail a turn; each earlier one is journaled and its calls
 /// are answered with error results. A response with any decodable call
@@ -381,6 +388,7 @@ impl Engine<'_> {
                     continue;
                 }
             };
+            state.asked_after_empty_response = false;
             self.record_turn_request(state, activity, &sent);
             self.publish_requests(state).await?;
 
@@ -743,14 +751,20 @@ impl Engine<'_> {
     /// Once the corrections are spent, or at once for a natively constrained
     /// answer that repeated itself, the turn's requests switch to the
     /// model's fallback structured-output mode instead, at most once per
-    /// turn (see [`Self::structured_output_fallback`]). A request the
+    /// turn (see [`Self::structured_output_fallback`]). An empty response,
+    /// one that finished with neither an answer nor a tool call, is
+    /// re-requested the same way once; the next response in a row that is
+    /// empty too fails the turn, while any accepted response in between
+    /// allows another re-request. An answer in the other output mode than
+    /// the request's is not empty and fails the turn at once. A request the
     /// provider rejected as exceeding its context window is refitted under
     /// a lower calibrated ceiling and re-sent; the rejection fails the turn
     /// only once the recoveries are spent or the refit cannot shrink it. Any
     /// other failed request whose provider reported usage, such as a
     /// refusal, is recorded like an answered one, so
     /// its usage counts toward the turn's usage, cost, and report; a
-    /// rejected output past the recoveries is still reported as rejected.
+    /// rejected output or empty response past the recoveries is still
+    /// reported as rejected.
     fn recover(
         &self,
         failure: RequestFailure,
@@ -758,7 +772,19 @@ impl Engine<'_> {
         state: &mut TurnState,
         sent: &SentRequest,
     ) -> Result<(), TurnError> {
-        let RequestFailure { error, activity } = failure;
+        let RequestFailure {
+            error,
+            activity,
+            empty_response,
+        } = failure;
+        if empty_response && !state.asked_after_empty_response {
+            state.asked_after_empty_response = true;
+            state.empty_response_corrections += 1;
+            request.record_feedback(EMPTY_RESPONSE_FEEDBACK.to_string());
+            self.record_turn_request(state, activity.rejected(), sent);
+
+            return Ok(());
+        }
         let rejected_output = matches!(
             error,
             ModelError::InvalidJson { .. }
@@ -792,7 +818,7 @@ impl Engine<'_> {
             return Ok(());
         }
         if activity.completion().is_some() {
-            let activity = if rejected_output {
+            let activity = if rejected_output || empty_response {
                 activity.rejected()
             } else {
                 *activity
@@ -1213,6 +1239,7 @@ impl Engine<'_> {
                         | ModelError::SchemaViolation { .. }
                         | ModelError::RepetitiveOutput),
                     activity,
+                    ..
                 }) => {
                     model_requests.push(Self::accepted_request(
                         answerer,
@@ -1690,7 +1717,8 @@ impl Engine<'_> {
                 error,
                 completion.as_ref(),
                 (started_at, structured_output),
-            ));
+            )
+            .of_answer(&response));
         }
         let response_type = response.response_type();
         let activity = ModelRequestActivity::new(
@@ -1978,6 +2006,9 @@ impl From<ContextSummaryErrorType> for SummaryFailure {
 struct RequestFailure {
     error: ModelError,
     activity: Box<ModelRequestActivity>,
+    /// Whether the response finished with neither an answer nor a tool
+    /// call, which the turn asks again once.
+    empty_response: bool,
 }
 
 impl RequestFailure {
@@ -1997,9 +2028,20 @@ impl RequestFailure {
         .with_structured_output(structured_output);
 
         Self {
+            empty_response: matches!(error, ModelError::InvalidResponse),
             error,
             activity: Box::new(activity),
         }
+    }
+
+    /// Describes the failure as the rejection of the answer `response`,
+    /// which is empty only as blank text: an answer in the other output
+    /// mode than the request's fails with the same error but is not empty.
+    fn of_answer(mut self, response: &ModelResponse) -> Self {
+        self.empty_response =
+            matches!(response, ModelResponse::Text(text) if text.trim().is_empty());
+
+        self
     }
 }
 
@@ -2061,6 +2103,11 @@ struct TurnState {
     /// model.
     cost: Option<Cost>,
     output_corrections: usize,
+    /// Empty responses the turn re-requested with corrective feedback.
+    empty_response_corrections: usize,
+    /// Whether the turn's last response was empty and re-requested, so one
+    /// more empty response fails the turn.
+    asked_after_empty_response: bool,
     consecutive_malformed_responses: usize,
     malformed_tool_calls: usize,
     repetition_nudges: usize,
@@ -2136,6 +2183,8 @@ impl TurnState {
             published_requests: 0,
             cost: pricing.map(Cost::zero),
             output_corrections: 0,
+            empty_response_corrections: 0,
+            asked_after_empty_response: false,
             consecutive_malformed_responses: 0,
             malformed_tool_calls: 0,
             repetition_nudges: 0,
@@ -2172,7 +2221,10 @@ impl TurnState {
             std::mem::take(&mut self.model_requests),
             std::mem::take(&mut self.rounds.activity),
         )
-        .with_corrections(self.output_corrections, self.malformed_tool_calls)
+        .with_corrections(
+            self.output_corrections + self.empty_response_corrections,
+            self.malformed_tool_calls,
+        )
         .with_repetition_nudges(self.repetition_nudges)
         .with_context_overflow_recoveries(self.overflow.recoveries)
         .with_context_summary_failures(self.context_fit.summary_failures())

@@ -191,7 +191,7 @@ async fn failure_persistence_failure_keeps_the_turn_failure() {
     model
         .expect_complete()
         .times(1)
-        .returning(|_| Err(ModelError::InvalidResponse));
+        .returning(|_| Err(ModelError::ResponseBodyTooLarge));
     let store = Arc::new(FaultStore::new());
     let harness = Harness::new(model, unbounded_context_budget()).store(store.clone());
     let mut session = harness
@@ -208,7 +208,7 @@ async fn failure_persistence_failure_keeps_the_turn_failure() {
     assert!(matches!(
         result,
         Err(SessionError::TurnPersistence {
-            turn: TurnError::Model(ModelError::InvalidResponse),
+            turn: TurnError::Model(ModelError::ResponseBodyTooLarge),
             ..
         })
     ));

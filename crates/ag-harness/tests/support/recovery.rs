@@ -56,7 +56,7 @@ impl Model for TestModel {
                 )?)))
             }
             "wait" => pending().await,
-            "fail" => Err(ModelError::InvalidResponse),
+            "fail" => Err(ModelError::ResponseBodyTooLarge),
             _ => Ok(ModelCompletion::from_response(ModelResponse::Output(
                 json!({"answer": request.prompt()}),
             ))),

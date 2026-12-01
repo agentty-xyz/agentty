@@ -471,7 +471,7 @@ async fn session_replays_a_failed_turn_with_its_stop_note() {
         .expect_complete()
         .times(1)
         .in_sequence(&mut sequence)
-        .returning(|_| Err(ModelError::InvalidResponse));
+        .returning(|_| Err(ModelError::ResponseBodyTooLarge));
     model
         .expect_complete()
         .times(1)
@@ -516,7 +516,7 @@ async fn session_replays_a_failed_turn_with_its_stop_note() {
     // Assert
     assert!(matches!(
         error,
-        SessionError::Turn(TurnError::Model(ModelError::InvalidResponse))
+        SessionError::Turn(TurnError::Model(ModelError::ResponseBodyTooLarge))
     ));
     assert_eq!(recovered.output(), &json!({"summary": "recovered"}));
 }
@@ -845,7 +845,7 @@ async fn session_error_preserves_model_and_failure_persistence_errors() {
     model
         .expect_complete()
         .times(1)
-        .returning(|_| Err(ModelError::InvalidResponse));
+        .returning(|_| Err(ModelError::ResponseBodyTooLarge));
     let events = Arc::new(Mutex::new(Vec::new()));
     let observed_events = Arc::clone(&events);
     let harness = Harness::new(model, unbounded_context_budget())
@@ -896,7 +896,7 @@ END
     assert!(matches!(
         events[3].kind(),
         LifecycleEventKind::TurnFailed {
-            error_type: TurnErrorType::Model(ModelErrorType::InvalidResponse),
+            error_type: TurnErrorType::Model(ModelErrorType::ResponseTooLarge),
             kind: ErrorKind::Store,
             report: Some(report),
             ..
@@ -905,7 +905,7 @@ END
     if let SessionError::TurnPersistence { turn, persistence } = error {
         assert!(matches!(
             turn,
-            TurnError::Model(ModelError::InvalidResponse)
+            TurnError::Model(ModelError::ResponseBodyTooLarge)
         ));
         assert!(
             persistence

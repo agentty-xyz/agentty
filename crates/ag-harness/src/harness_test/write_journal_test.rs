@@ -46,7 +46,7 @@ async fn session_exposes_writes_after_failed_or_evicted_turns_and_reopen() {
                         json!({"summary": "done"}),
                     )))
                 } else {
-                    Err(ModelError::InvalidResponse)
+                    Err(ModelError::ResponseBodyTooLarge)
                 }
             });
         let directory = tempdir().expect("repository");
@@ -83,7 +83,7 @@ async fn session_exposes_writes_after_failed_or_evicted_turns_and_reopen() {
             assert!(matches!(
                 result,
                 Err(SessionError::Turn(TurnError::Model(
-                    ModelError::InvalidResponse
+                    ModelError::ResponseBodyTooLarge
                 )))
             ));
         }
