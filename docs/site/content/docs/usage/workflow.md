@@ -186,10 +186,11 @@ Agentty reviews a changed diff automatically when a session enters **Review**; u
 diffs and stopped turns are skipped. While an approved
 [graph](@/docs/usage/workflow.md#generated-graph-proposals) is running or waiting on
 you, the review waits until the graph finishes, fails, runs out of provider calls, is
-canceled, or pauses. Press `f` to show the review, request one, or bring a running
-review's progress into view. Results stay visible until the next prompt. A conflict-free
-sync keeps them, and so does an automatic orchestrator turn, which changes no files: the
-review shows again once the turn ends.
+canceled, or pauses. When a turn, such as an automatic orchestrator turn, starts while
+the review prepares, the review waits until the turn ends. Press `f` to show the review,
+request one, or bring a running review's progress into view. Results stay visible until
+the next prompt. A conflict-free sync keeps them, and so does an automatic orchestrator
+turn, which changes no files: the review shows again once the turn ends.
 
 Reviews read the diff, conversation, files, and history and may browse, but recommend
 checks instead of running them. Each finding is verified against source; findings whose
