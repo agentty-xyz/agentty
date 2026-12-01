@@ -943,14 +943,23 @@ fn azure_openai() -> Result<ModelClient, Box<dyn std::error::Error>> {
 ```
 
 `ProviderSpec::with_retry` sets the specification's `RetryPolicy`. The default, which
-every preset keeps, retries a `429`, a server error (`500`, `502`-`504`), or an
-overloaded `529` up to five times and two connection failures, waiting a backoff from
-one second doubled up to five with equal jitter, or a longer `Retry-After`
-(delta-seconds or an HTTP date, capped at sixty seconds). A stream that drops before any
-output arrives is sent again; one that already streamed output never is. `with_retried`
-turns a kind off; other builder methods set the attempts, delays, caps, and `Jitter`. A
-spent quota and a timed-out request are never retried, and cancelling a run stops a
-pending wait.
+every preset keeps, retries a server error (`500`, `502`-`504`) or an overloaded `529`
+up to five times and two connection failures, waiting a backoff from one second doubled
+up to five with equal jitter, or a longer `Retry-After` (delta-seconds or an HTTP date,
+capped at sixty seconds). A stream that drops before any output arrives is sent again;
+one that already streamed output never is. `with_retried` turns a kind off; other
+builder methods set the attempts, delays, caps, and `Jitter`. A spent quota and a
+timed-out request are never retried, and cancelling a run stops a pending wait.
+
+A `429` that reports no spent quota is waited out on its own budget: each retry waits
+until the reset the response reports (`Retry-After`, a rate-limit reset header, or the
+headers a gateway echoes in its JSON error body) plus up to a second, or a backoff
+doubled up to thirty seconds when it reports none. One model request waits on rate
+limits for at most fifteen minutes in total (`with_max_rate_limit_wait`), of which at
+most five on backoff with no reported reset (`with_max_rate_limit_backoff_wait`); a
+reported reset past what is left of the total fails the request at once with the reset
+in its error. Each wait is a `Retrying` event with its delay, so a host can show why the
+run is idle.
 
 The provider name, here `azure_openai`, is what telemetry, persisted sessions, and
 provider errors record, and a built-in provider name keeps its built-in
@@ -1260,13 +1269,14 @@ the original error through `get_ref()` and `into_inner()`. Only `RateLimited` (`
 `Overloaded` (`500`, `502`-`504`, `529`), `Transport`, and `Busy` (including a locked or
 saturated store) are retryable; a retryable provider failure also carries its
 `Retry-After` (delta-seconds or an HTTP date) as `retry_after()`, capped by the
-provider's `RetryPolicy`, by default at sixty seconds. A spent quota (`402`, or a `429`
-with OpenAI's `insufficient_quota` or Kimi's `exceeded_current_quota_error`) is
-`QuotaExceeded`, not retryable, and not retried internally; `401`/`403` are `Auth`.
-`400`, `404`, `409`, `413`, and `422` are `InvalidRequest`: the provider rejected the
-request itself, so resending it fails the same way. Custom models report the same
-classes with `ModelError::provider` and `ModelError::quota_exceeded`; a failure reported
-through `ModelError::request` is `Other`.
+provider's `RetryPolicy`, by default at sixty seconds, or for a `429` the time until its
+rate limit resets, uncapped. A spent quota (`402`, or a `429` with OpenAI's
+`insufficient_quota` or Kimi's `exceeded_current_quota_error`) is `QuotaExceeded`, not
+retryable, and not retried internally; `401`/`403` are `Auth`. `400`, `404`, `409`,
+`413`, and `422` are `InvalidRequest`: the provider rejected the request itself, so
+resending it fails the same way. Custom models report the same classes with
+`ModelError::provider` and `ModelError::quota_exceeded`; a failure reported through
+`ModelError::request` is `Other`.
 
 Each detailed error reports its classification itself through `kind()`: `TurnError`,
 `SessionError`, `ModelError`, and `BashError`; the conversions only delegate to it.

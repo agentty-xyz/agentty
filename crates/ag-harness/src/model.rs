@@ -2018,9 +2018,11 @@ impl ModelError {
         self.provider_status().and_then(|status| status.http_status)
     }
 
-    /// Returns the provider-declared `Retry-After` delay of an unsuccessful
-    /// HTTP response, when one was received. Built-in providers honor only
-    /// delta-seconds values, capped at sixty seconds.
+    /// Returns the wait an unsuccessful HTTP response asked for, when it
+    /// declared one. Built-in providers report a `Retry-After`, as
+    /// delta-seconds or an HTTP date, capped by the provider's
+    /// [`crate::provider::RetryPolicy`], by default at sixty seconds, and
+    /// for a `429` the time until its rate limit resets, uncapped.
     pub fn retry_after(&self) -> Option<Duration> {
         self.provider_status().and_then(|status| status.retry_after)
     }

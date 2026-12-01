@@ -15,7 +15,7 @@ use thiserror::Error;
 
 use crate::retry::{RetryKind, RetryNotice, RetryObserver, RetryPolicy};
 use crate::stream::StreamClosed;
-use crate::{model, schema as schema_contract};
+use crate::{model, rate_limit, schema as schema_contract};
 
 pub(crate) const ERROR_BODY_LIMIT_BYTES: usize = 4 * 1024;
 const JSON_STRING_MAX_EXPANSION: usize = 6;
@@ -189,7 +189,9 @@ impl HttpTransport {
     /// Sends `request` and returns its successful response with the body
     /// unread, retrying the failures its [`RetryPolicy`] retries and
     /// reporting each retry to its observer before waiting. A `429` whose
-    /// body reports a spent quota is returned without a retry.
+    /// body reports a spent quota is returned without a retry; any other
+    /// `429` is waited out until its limit resets, within the policy's
+    /// bounds, and fails carrying the reset it reported in full.
     ///
     /// `retries` counts the call's retries so far, so a stream sent again
     /// after [`Self::retry_stream`] keeps spending one budget. A timed-out
@@ -228,17 +230,21 @@ impl HttpTransport {
 
             if let Err(source) = response.error_for_status_ref() {
                 let status = response.status();
-                let retry_after = policy.retry_after(response.headers(), (self.clock.now)());
+                let now = (self.clock.now)();
+                let headers = std::mem::take(response.headers_mut());
                 let body = error_body_summary(&mut response).await;
-                let retried_kind = RetryKind::of_status(status).filter(|kind| {
-                    !is_quota_exceeded(status, &body) && retries.allows(policy, *kind)
-                });
+                drop(response);
+                let retry_after = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                    rate_limit::reset(&headers, &body, now)
+                } else {
+                    policy.retry_after(&headers, now)
+                };
 
-                if let Some(kind) = retried_kind {
-                    drop(response);
-                    self.wait_status_retry(request, retries, kind, status, retry_after)
-                        .await;
-
+                if !is_quota_exceeded(status, &body)
+                    && self
+                        .wait_status_retry(request, retries, status, retry_after)
+                        .await
+                {
                     continue;
                 }
 
@@ -274,7 +280,6 @@ impl HttpTransport {
         failure: &TransportError,
         retries: &mut RetryCount,
     ) -> bool {
-        let policy = &request.retry;
         match failure {
             TransportError::StreamFailed {
                 code,
@@ -286,19 +291,14 @@ impl HttpTransport {
                     code.as_deref().unwrap_or_default(),
                     message.as_deref().unwrap_or_default()
                 );
-                let Some(kind) = RetryKind::of_status(*status).filter(|kind| {
-                    !is_quota_exceeded(*status, &description) && retries.allows(policy, *kind)
-                }) else {
-                    return false;
-                };
-                self.wait_status_retry(request, retries, kind, *status, None)
-                    .await;
-
-                true
+                !is_quota_exceeded(*status, &description)
+                    && self
+                        .wait_status_retry(request, retries, *status, None)
+                        .await
             }
             TransportError::Transport(source)
                 if is_dropped_stream(source.as_ref())
-                    && retries.allows(policy, RetryKind::Connection) =>
+                    && retries.allows(&request.retry, RetryKind::Connection) =>
             {
                 self.wait_connection_retry(request, retries).await;
 
@@ -318,23 +318,27 @@ impl HttpTransport {
             .await;
     }
 
-    /// Counts one more retry of `request` after `status`, then reports and
-    /// waits it out: its status backoff, or `retry_after` when longer.
+    /// Returns whether `request` is retried after `status`, whose response
+    /// asked to wait `retry_after`; when it is, counts one more retry, then
+    /// reports and waits it out.
     async fn wait_status_retry(
         &self,
         request: &ProviderRequest,
         retries: &mut RetryCount,
-        kind: RetryKind,
         status: reqwest::StatusCode,
         retry_after: Option<Duration>,
-    ) {
-        let delay = request
-            .retry
-            .status_delay(retries.status, retry_after, (self.clock.jitter)());
-        retries.status += 1;
-
+    ) -> bool {
+        let Some(kind) = RetryKind::of_status(status) else {
+            return false;
+        };
+        let sample = (self.clock.jitter)();
+        let Some(delay) = retries.spend_status(&request.retry, kind, retry_after, sample) else {
+            return false;
+        };
         self.wait(request, retries.total(), delay, kind, Some(status.as_u16()))
             .await;
+
+        true
     }
 
     /// Reports retry `attempt` of `request` to its observer, then waits
@@ -367,6 +371,14 @@ impl HttpTransport {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RetryCount {
     connection: u32,
+    /// Rate-limit retries, which wait on their own budget.
+    rate_limit: u32,
+    /// Time waited on rate limits whose backoff set the wait: they
+    /// reported no reset, or one closer than the backoff.
+    rate_limit_backoff_wait: Duration,
+    /// Time waited on rate limits so far, with or without a reported reset.
+    rate_limit_wait: Duration,
+    /// Retries of server errors and overloads.
     status: u32,
 }
 
@@ -376,9 +388,44 @@ impl RetryCount {
         policy.allows(kind, self.status, self.connection)
     }
 
-    /// Returns the retries spent, of either kind.
+    /// Counts one more retry of an unsuccessful status of `kind`, whose
+    /// response asked to wait `retry_after`, and returns its wait spread by
+    /// `sample`; `None`, counting nothing, when `policy` does not retry it.
+    fn spend_status(
+        &mut self,
+        policy: &RetryPolicy,
+        kind: RetryKind,
+        retry_after: Option<Duration>,
+        sample: f64,
+    ) -> Option<Duration> {
+        if !self.allows(policy, kind) {
+            return None;
+        }
+        if kind == RetryKind::RateLimited {
+            let delay = policy.rate_limit_delay(
+                self.rate_limit,
+                self.rate_limit_wait,
+                self.rate_limit_backoff_wait,
+                retry_after,
+                sample,
+            )?;
+            if policy.is_rate_limit_backoff(self.rate_limit, retry_after, sample) {
+                self.rate_limit_backoff_wait += delay;
+            }
+            self.rate_limit += 1;
+            self.rate_limit_wait += delay;
+
+            return Some(delay);
+        }
+        let delay = policy.status_delay(self.status, retry_after, sample);
+        self.status += 1;
+
+        Some(delay)
+    }
+
+    /// Returns the retries spent, of every kind.
     fn total(self) -> u32 {
-        self.connection + self.status
+        self.connection + self.rate_limit + self.status
     }
 }
 
@@ -589,7 +636,8 @@ pub(crate) enum TransportError {
     #[error("model API returned HTTP {status}: {body}")]
     Http {
         body: String,
-        /// Provider-declared `Retry-After` of the final response.
+        /// Wait the final response asked for: its `Retry-After` capped by
+        /// the policy, or a `429`'s reported reset in full.
         retry_after: Option<Duration>,
         #[source]
         source: reqwest::Error,

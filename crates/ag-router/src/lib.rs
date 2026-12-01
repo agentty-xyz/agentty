@@ -19,6 +19,7 @@ mod model;
 pub mod preset;
 mod provider;
 mod provider_spec;
+mod rate_limit;
 mod reasoning;
 mod repetition;
 mod response_error;

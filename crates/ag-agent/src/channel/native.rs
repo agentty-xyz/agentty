@@ -24,7 +24,7 @@ use ag_harness::provider::chatgpt_is_signed_in;
 use ag_harness::transcript::TranscriptInput;
 use ag_harness::{
     ApprovalHandler, CancelToken, ErrorKind, EventStream, Harness, HarnessError, Repository, Run,
-    RunOutcome, RunOutput, Session, SessionError, TurnRange, TurnRecord, Unsettled,
+    RunEventKind, RunOutcome, RunOutput, Session, SessionError, TurnRange, TurnRecord, Unsettled,
 };
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::AgentKind;
@@ -42,6 +42,9 @@ use crate::agent::{
     InstructionDeliveryMode, execution_policy, instruction_bootstrap_key,
     plan_instruction_delivery, session_turn_prompt,
 };
+
+/// Progress of a turn whose retried model request has been sent again.
+const RETRY_SENT_PROGRESS: &str = "Waiting for the model";
 
 /// Started runs whose settlement a shutdown or the session's next turn must
 /// still observe, by session.
@@ -309,13 +312,38 @@ fn compaction(
 /// [`TurnEvent::Notice`] events, and the turn's usage after each completed
 /// model request as [`TurnEvent::UsageUpdated`], until the run's stream
 /// ends. Returns the usage of every request.
+///
+/// The harness reports a model request it sends again only before it waits,
+/// as progress such as `Rate limited · retrying in 23s`. Once that wait is
+/// over the request is in flight again, so the progress turns back to
+/// [`RETRY_SENT_PROGRESS`] instead of naming a wait that has ended.
 async fn forward_output(
     mut stream: EventStream,
     events: &mpsc::UnboundedSender<TurnEvent>,
     mut meter: UsageMeter,
 ) -> TurnUsage {
     let mut projector = RunProjector::new();
-    while let Some(event) = poll_fn(|context| Pin::new(&mut stream).poll_next(context)).await {
+    let mut retry_sent_at = None;
+    loop {
+        let next_event = poll_fn(|context| Pin::new(&mut stream).poll_next(context));
+        let event = match retry_sent_at {
+            Some(sent_at) => tokio::select! {
+                event = next_event => event,
+                () = tokio::time::sleep_until(sent_at) => {
+                    retry_sent_at = None;
+                    let _ = events.send(TurnEvent::ThoughtDelta(RETRY_SENT_PROGRESS.to_string()));
+
+                    continue;
+                }
+            },
+            None => next_event.await,
+        };
+        let Some(event) = event else {
+            break;
+        };
+        if let RunEventKind::Retrying { after, .. } = &event.kind {
+            retry_sent_at = tokio::time::Instant::now().checked_add(*after);
+        }
         if let Some(usage) = meter.observe(&event.kind) {
             let _ = events.send(TurnEvent::UsageUpdated(usage.clone()));
         }

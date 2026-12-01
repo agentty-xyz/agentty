@@ -113,11 +113,13 @@ async fn streams_each_retry_before_the_run_completes() -> Result<(), Box<dyn Err
 
     // Assert
     assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    // A rate limit and an overload back off on separate budgets, so each
+    // waits its first backoff.
     assert_eq!(
         retries(&events),
         [
             (1, ErrorKind::RateLimited, Duration::from_millis(1)),
-            (2, ErrorKind::Overloaded, Duration::from_millis(2)),
+            (2, ErrorKind::Overloaded, Duration::from_millis(1)),
         ]
     );
     let last_retrying = events
@@ -193,6 +195,8 @@ async fn cancelling_during_a_retry_wait_stops_the_run() -> Result<(), Box<dyn Er
     let retry = RetryPolicy::default()
         .with_base_delay(Duration::from_hours(1))
         .with_max_backoff(Duration::from_hours(1))
+        .with_max_rate_limit_backoff_wait(Duration::from_hours(1))
+        .with_max_rate_limit_wait(Duration::from_hours(1))
         .with_jitter(Jitter::None);
     let harness = harness(format!("{}/v1", server.uri()), retry)?;
     let (mut stream, handle) = harness.run(request()?).into_parts();

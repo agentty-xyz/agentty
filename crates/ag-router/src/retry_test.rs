@@ -55,16 +55,173 @@ fn default_policy_retries_every_transient_status_and_two_connection_failures() {
     let policy = RetryPolicy::default();
 
     // Act / Assert
-    for kind in [
-        RetryKind::RateLimited,
-        RetryKind::ServerError,
-        RetryKind::Overloaded,
-    ] {
+    for kind in [RetryKind::ServerError, RetryKind::Overloaded] {
         assert!(policy.allows(kind, 4, 0), "{kind:?}");
         assert!(!policy.allows(kind, 5, 0), "{kind:?}");
     }
+    assert!(policy.allows(RetryKind::RateLimited, 5, 2));
     assert!(policy.allows(RetryKind::Connection, 5, 1));
     assert!(!policy.allows(RetryKind::Connection, 0, 2));
+}
+
+#[test]
+fn rate_limit_delay_waits_until_the_reset_plus_a_jittered_margin() {
+    // Arrange
+    let default = RetryPolicy::default();
+    let exact = default.with_jitter(Jitter::None);
+    let full = default.with_jitter(Jitter::Full);
+    let reset = Some(Duration::from_secs(23));
+    let cases = [
+        (default, 0, reset, 0.5, Duration::from_millis(23_750)),
+        (exact, 0, reset, 0.5, Duration::from_secs(24)),
+        (full, 0, reset, 0.0, Duration::from_secs(23)),
+        (
+            default,
+            0,
+            Some(Duration::from_mins(10)),
+            1.0,
+            Duration::from_secs(601),
+        ),
+        // A reset already past still waits the doubling backoff.
+        (exact, 3, Some(Duration::ZERO), 0.5, Duration::from_secs(8)),
+    ];
+
+    for (policy, retry, reset, sample, expected) in cases {
+        // Act
+        let delay =
+            policy.rate_limit_delay(retry, Duration::ZERO, Duration::from_mins(4), reset, sample);
+
+        // Assert
+        assert_eq!(delay, Some(expected), "{retry} {reset:?} {sample}");
+    }
+}
+
+#[test]
+fn rate_limit_backoff_past_a_stale_reset_spends_the_backoff_share() {
+    // Arrange
+    let policy = RetryPolicy::default().with_jitter(Jitter::None);
+    let stale = Some(Duration::ZERO);
+    let ahead = Some(Duration::from_secs(23));
+    let spent = Duration::from_mins(5);
+    let nearly_spent = Duration::from_secs(297);
+
+    // Act / Assert
+    assert!(policy.is_rate_limit_backoff(0, None, 0.0));
+    assert!(policy.is_rate_limit_backoff(3, stale, 0.0));
+    // The first backoff is no longer than the reset's margin.
+    assert!(!policy.is_rate_limit_backoff(0, stale, 0.0));
+    assert!(!policy.is_rate_limit_backoff(3, ahead, 0.0));
+    assert_eq!(policy.rate_limit_delay(3, spent, spent, stale, 0.0), None);
+    assert_eq!(
+        policy.rate_limit_delay(3, nearly_spent, nearly_spent, stale, 0.0),
+        Some(Duration::from_secs(3))
+    );
+    // A reset still ahead is waited out whatever the backoff spent.
+    assert_eq!(
+        policy.rate_limit_delay(3, spent, spent, ahead, 0.0),
+        Some(Duration::from_secs(24))
+    );
+}
+
+#[test]
+fn rate_limit_delay_without_a_reset_doubles_to_thirty_seconds_within_its_share() {
+    // Arrange
+    let policy = RetryPolicy::default().with_jitter(Jitter::None);
+    let mut waited = Duration::ZERO;
+    let mut delays = Vec::new();
+
+    // Act
+    while let Some(delay) = policy.rate_limit_delay(
+        u32::try_from(delays.len()).expect("few retries"),
+        waited,
+        waited,
+        None,
+        0.5,
+    ) {
+        waited += delay;
+        delays.push(delay.as_secs());
+    }
+
+    // Assert
+    assert_eq!(delays, [1, 2, 4, 8, 16, 30, 30, 30, 30, 30, 30, 30, 30, 29]);
+    assert_eq!(waited, Duration::from_mins(5));
+}
+
+#[test]
+fn rate_limit_delay_fails_past_its_total_wait_backoff_share_or_retries() {
+    // Arrange
+    let none = Duration::ZERO;
+    let policy = RetryPolicy::default().with_jitter(Jitter::None);
+    let raised = policy.with_max_backoff(Duration::from_hours(1));
+    let short = policy.with_max_rate_limit_wait(Duration::from_secs(10));
+    let patient = policy.with_max_rate_limit_backoff_wait(Duration::from_mins(10));
+    let waited = Duration::from_secs(850);
+    let seconds = |seconds| Some(Duration::from_secs(seconds));
+
+    // Act / Assert
+    // A reported reset is waited out up to the fifteen-minute total.
+    assert_eq!(
+        policy.rate_limit_delay(0, none, none, seconds(900), 0.0),
+        seconds(900)
+    );
+    assert_eq!(
+        policy.rate_limit_delay(0, none, none, seconds(901), 0.0),
+        None
+    );
+    assert_eq!(
+        policy.rate_limit_delay(0, waited, none, seconds(51), 0.0),
+        None
+    );
+    // The margin never carries a wait past the total.
+    assert_eq!(
+        policy.rate_limit_delay(0, waited, none, seconds(50), 0.0),
+        seconds(50)
+    );
+    assert_eq!(
+        policy.rate_limit_delay(0, Duration::from_mins(15), none, seconds(0), 0.0),
+        None
+    );
+    // The backoff has its own share, which waits on reported resets leave
+    // unspent and which never passes what is left of the total.
+    assert_eq!(
+        policy.rate_limit_delay(0, Duration::from_mins(5), Duration::from_mins(5), None, 0.0),
+        None
+    );
+    assert_eq!(
+        policy.rate_limit_delay(0, Duration::from_mins(5), none, None, 0.0),
+        seconds(1)
+    );
+    assert_eq!(
+        policy.rate_limit_delay(9, waited, none, None, 0.0),
+        seconds(30)
+    );
+    assert_eq!(
+        policy.rate_limit_delay(9, Duration::from_secs(890), none, None, 0.0),
+        seconds(10)
+    );
+    assert_eq!(
+        patient.rate_limit_delay(12, none, Duration::from_mins(9), None, 0.0),
+        seconds(30)
+    );
+    assert_eq!(
+        policy.rate_limit_delay(29, none, none, None, 0.0),
+        seconds(30)
+    );
+    assert_eq!(policy.rate_limit_delay(30, none, none, None, 0.0), None);
+    assert_eq!(
+        raised.rate_limit_delay(12, none, none, None, 0.0),
+        seconds(300)
+    );
+    assert_eq!(
+        short.rate_limit_delay(0, none, none, seconds(11), 0.0),
+        None
+    );
+    assert_eq!(
+        policy
+            .with_max_rate_limit_backoff_wait(none)
+            .rate_limit_delay(0, none, none, None, 0.0),
+        None
+    );
 }
 
 #[test]
@@ -114,7 +271,8 @@ fn opt_ins_and_budgets_select_what_is_retried() {
     ] {
         assert!(!none.allows(kind, 0, 0), "{kind:?}");
     }
-    assert!(!single.allows(RetryKind::RateLimited, 0, 0));
+    assert!(!single.allows(RetryKind::ServerError, 0, 0));
+    assert!(single.allows(RetryKind::RateLimited, 0, 0));
     assert!(!without_rate_limits.allows(RetryKind::RateLimited, 0, 0));
     assert!(without_rate_limits.allows(RetryKind::Connection, 0, 0));
 }
