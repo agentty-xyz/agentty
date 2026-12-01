@@ -542,7 +542,9 @@ async fn review(
   match an earlier read of the same turn returns a short note naming that call instead
   of running again, while the last request still carried the earlier result whole, no
   `write` or `bash` call ran since, and the result is larger than the note. The turn
-  report lists it as `ToolActivity::ReadRepeated`. `write` and `bash` always run.
+  report lists it as `ToolActivity::ReadRepeated`. `write` and `bash` always run, and so
+  does a rejected `read`: repeating it returns its feedback again, which for arguments
+  the action rejects repeats them beside the closest call the action accepts.
 - **Invalid final output gets two corrections.** A final answer that is not valid JSON,
   violates the schema, or was stopped for repeating itself
   (`ModelError::RepetitiveOutput`) is re-requested with short, request-only feedback up
@@ -709,14 +711,16 @@ Git metadata is read-only, as in Codex: the `.git` entry at the top of each writ
 and the Git directories the workspace's `.git` resolves to, including a linked
 worktree's administration and common directories. Commands can run `git status`,
 `git diff`, and `git log`, but staging, committing, stashing, and creating or switching
-branches fail with a permission error, and the `bash` description tells the model so.
-Your application commits what commands change, after the turn. macOS also keeps a
-missing `.git` from being created at the top of a write grant, in any letter case. A
-repository nested deeper, such as one `git init` creates in the temporary directory, is
-the command's own and stays writable, so host tools must not trust the configuration of
-a repository nested in the workspace. A command the sandbox refuses to start, for
-example because a granted directory is missing, comes back to the model as a rejected
-tool call, and the turn continues.
+branches fail with a permission error, as do hook runners that stash the work tree
+unless given explicit files. The `bash` description tells the model so, and points
+scratch files at `TMPDIR` when the configuration grants a temporary directory. Your
+application commits what commands change, after the turn. macOS also keeps a missing
+`.git` from being created at the top of a write grant, in any letter case. A repository
+nested deeper, such as one `git init` creates in the temporary directory, is the
+command's own and stays writable, so host tools must not trust the configuration of a
+repository nested in the workspace. A command the sandbox refuses to start, for example
+because a granted directory is missing, comes back to the model as a rejected tool call,
+and the turn continues.
 
 Coding sessions follow the sandboxes of Claude Code and Codex:
 

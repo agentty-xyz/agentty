@@ -286,11 +286,12 @@ async fn execute_read_tool(
                     &resolved
                 }
                 Err(error) if error.is_model_correctable() => {
-                    return reject_invalid_read_arguments(
+                    return Ok(reject_invalid_read_arguments(
+                        requested,
                         requested,
                         &error.to_string(),
                         started_at,
-                    );
+                    ));
                 }
                 Err(error) => return Err(error.into()),
             }
@@ -298,7 +299,9 @@ async fn execute_read_tool(
         _ => requested,
     };
     if let Some(error) = arguments.validation_error() {
-        return reject_invalid_read_arguments(requested, error, started_at);
+        return Ok(reject_invalid_read_arguments(
+            requested, arguments, error, started_at,
+        ));
     }
     if arguments.action() == ReadAction::File {
         return execute_file_read(read_tool, arguments, fits, started_at).await;
@@ -307,13 +310,18 @@ async fn execute_read_tool(
     execute_repository_inspection(read_tool, arguments, fits, started_at).await
 }
 
+/// Answers a `read` whose `arguments`, as the model sent them, are rejected
+/// with `error`. The feedback repeats them beside the closest call the
+/// action accepts, built from `resolved`: the same arguments with an
+/// absolute path already resolved against the repository root.
 fn reject_invalid_read_arguments(
     arguments: &ReadArguments,
+    resolved: &ReadArguments,
     error: &str,
     started_at: Instant,
-) -> Result<(String, ToolActivity), TurnError> {
+) -> (String, ToolActivity) {
     let summary = read_summary(arguments);
-    let result = read::invalid_arguments_tool_result(error, summary).map_err(ReadError::from)?;
+    let result = read::invalid_arguments_tool_result(error, summary, arguments, resolved);
     let activity = if arguments.action() == ReadAction::File {
         ToolActivity::ReadRejected {
             duration: started_at.elapsed(),
@@ -327,7 +335,7 @@ fn reject_invalid_read_arguments(
         }
     };
 
-    Ok((result, activity))
+    (result, activity)
 }
 
 async fn execute_file_read(

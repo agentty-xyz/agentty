@@ -215,10 +215,34 @@ async fn returns_schema_valid_read_argument_rejections_to_model() {
         .returning(move |request| {
             if call_count.fetch_add(1, Ordering::SeqCst) == 0 {
                 return Ok(response_without_metadata(ModelResponse::ToolCalls(vec![
-                    inspection_call("call_file", json!({})),
+                    inspection_call("call_file", json!({ "limit": 120 })),
                     inspection_call("call_search", json!({ "action": "search" })),
+                    inspection_call("call_show", json!({ "action": "show" })),
+                    inspection_call("call_list", json!({ "action": "list", "offset": 2 })),
                 ])));
             }
+            let hints = request
+                .messages()
+                .iter()
+                .filter_map(|message| match message {
+                    ModelMessage::ToolResult { content, .. } => {
+                        serde_json::from_str::<Value>(content).ok()
+                    }
+                    _ => None,
+                })
+                .map(|value| value["hint"].as_str().unwrap_or_default().to_string())
+                .collect::<Vec<_>>();
+            let correction = "This call did not run, and repeating it unchanged fails again. \
+                              Send a call like `example` instead, with your own values.";
+            assert_eq!(
+                hints,
+                [
+                    format!("Missing required `path`: add it. {correction}"),
+                    format!("Missing required `query`: add it. {correction}"),
+                    format!("Missing required `path` and `side`: add them. {correction}"),
+                    correction.to_string(),
+                ]
+            );
             assert!(request.messages().iter().any(|message| {
                 matches!(
                     message,
@@ -266,6 +290,75 @@ async fn returns_schema_valid_read_argument_rejections_to_model() {
             ..
         } if summary == "read"
     ));
+}
+
+#[tokio::test]
+async fn a_repeated_rejected_search_gets_the_same_corrected_example_again() {
+    // Arrange
+    let mut model = model();
+    let call_count = Arc::new(AtomicUsize::new(0));
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&results);
+    model.expect_complete().times(3).returning(move |request| {
+        let call = call_count.fetch_add(1, Ordering::SeqCst);
+        if call < 2 {
+            return Ok(response_without_metadata(ModelResponse::ToolCall(
+                inspection_call(
+                    &format!("call_{call}"),
+                    json!({ "action": "search", "limit": 40 }),
+                ),
+            )));
+        }
+        *seen.lock().expect("results lock") = request
+            .messages()
+            .iter()
+            .filter_map(|message| match message {
+                ModelMessage::ToolResult { content, .. } => {
+                    Some(serde_json::from_str::<Value>(content).expect("result JSON"))
+                }
+                _ => None,
+            })
+            .collect();
+
+        Ok(response_without_metadata(ModelResponse::Output(json!({
+            "summary": "recovered"
+        }))))
+    });
+    let harness = read_harness(model, MockFileSystem::new());
+
+    // Act
+    let outcome = harness
+        .run_once("search the repository", object_schema())
+        .await
+        .expect("model should recover from a repeated rejection");
+
+    // Assert
+    let rejection = json!({
+        "error": "search requires a query and accepts only an optional path, limit, and ignore_case",
+        "example": { "action": "search", "limit": 40, "query": "text to find" },
+        "hint": "Missing required `query`: add it. This call did not run, and repeating it \
+                 unchanged fails again. Send a call like `example` instead, with your own values.",
+        "path": "read",
+        "received": { "action": "search", "limit": 40 },
+        "status": "rejected",
+    });
+    assert_eq!(
+        *results.lock().expect("results lock"),
+        [rejection.clone(), rejection]
+    );
+    assert!(
+        outcome
+            .report()
+            .tool_calls()
+            .iter()
+            .all(|activity| matches!(
+                activity,
+                ToolActivity::ReadInspectionRejected {
+                    action: ReadAction::Search,
+                    ..
+                }
+            ))
+    );
 }
 
 #[tokio::test]

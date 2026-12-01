@@ -27,22 +27,25 @@ pub use crate::write::{WriteError, WriteOutput};
 use crate::{ComparisonBase, model, schema_contract, write};
 
 /// `bash` isolation clause when the executor enforces nothing.
-const BASH_UNSANDBOXED: &str = "Run Bash directly on the host without a sandbox. Commands run \
-                                with the host process's own access; writes and network access are \
-                                not restricted by the harness.";
+const BASH_UNSANDBOXED: &str = "Run Bash on the host without a sandbox: commands have the host \
+                                process's own file and network access.";
 /// `bash` isolation clause when only the filesystem policy is enforced.
-const BASH_FILE_SYSTEM_SANDBOX: &str = "Run Bash inside a host filesystem sandbox. Workspace \
-                                        reads are allowed; writes require host grants. Network \
-                                        access is not restricted by the harness.";
+const BASH_FILE_SYSTEM_SANDBOX: &str = "Run Bash in a host filesystem sandbox: workspace reads \
+                                        are allowed, writes need host grants, and network access \
+                                        is unrestricted.";
 /// `bash` isolation clause when filesystem and network policy are enforced.
-const BASH_FULL_SANDBOX: &str = "Run Bash inside the host sandbox. Workspace reads are allowed; \
-                                 writes require host grants. Network access is denied.";
+const BASH_FULL_SANDBOX: &str = "Run Bash in the host sandbox: workspace reads are allowed, \
+                                 writes need host grants, and network access is denied.";
 /// `bash` clause on the repository's Git metadata, which every enforcing
 /// executor keeps read-only.
-const BASH_READ_ONLY_GIT: &str = "Git metadata is read-only: `git status`, `git diff`, and `git \
-                                  log` work, but staging, committing, stashing, and creating or \
-                                  switching branches fail. Do not retry them; the host commits \
-                                  your changes after the turn.";
+const BASH_READ_ONLY_GIT: &str =
+    "Git metadata is read-only: `git status`, `git diff`, and `git log` work, but staging, \
+     committing, stashing, and creating or switching branches fail. Do not retry them; the host \
+     commits your changes after the turn. Hook runners that stash the work tree fail the same \
+     way; pass explicit files (e.g. `--files <paths>`).";
+/// `bash` clause naming the granted temporary directory, for an enforcing
+/// executor whose configuration has one.
+const BASH_TEMPORARY_DIRECTORY: &str = "Write scratch files under `$TMPDIR`, not `/tmp`.";
 /// Start of the `bash` clause naming programs excluded from the sandbox.
 const BASH_EXCLUDED_PREFIX: &str = "Programs excluded from the sandbox:";
 /// End of the `bash` clause naming programs excluded from the sandbox.
@@ -55,71 +58,59 @@ const BASH_EXCLUDED_SUFFIX: &str = "A command that starts with one of them and c
 /// honours the model's requests to run commands outside the sandbox.
 const BASH_UNSANDBOXED_REQUESTS: &str =
     "If the sandbox blocks a command that genuinely needs to run outside it, call `bash` again \
-     with the same command and `outside_sandbox_reason` explaining why. The host asks the user, \
-     and the command runs outside the sandbox, with the user's full access, only if they approve. \
-     Omit `outside_sandbox_reason` for commands that work inside the sandbox.";
+     with the same command and `outside_sandbox_reason`. The command then runs outside the \
+     sandbox, with the user's full access, only if the user approves.";
 /// Schema description of the `bash` `outside_sandbox_reason` argument.
-const BASH_REASON_PARAMETER: &str =
-    "Why this command must run outside the sandbox, shown to the user who decides whether it may.";
+const BASH_REASON_PARAMETER: &str = "Why the command must run outside the sandbox, shown to the \
+                                     user. Omit it for commands that work inside the sandbox.";
 /// `bash` limits that hold for every executor.
 const BASH_LIMITS: &str = "Output and duration are bounded; long output keeps each stream's start \
                            and end. Applied writes are not rolled back.";
-const READ_DESCRIPTION: &str = concat!(
-    "Inspect the repository with one bounded read-only action. Use `file` with `path` and ",
-    "optional `offset`/`limit` for worktree text; `list` with optional `path`/`limit`; ",
-    "`search` with `query` and optional `path`/`limit`/`ignore_case`; `diff` with optional ",
-    "`path` for changes from the host-selected commit; or `show` with `path`, `side` (`base` or ",
-    "`head`), and optional `offset`/`limit`. Paths are relative to the repository root; absolute ",
-    "paths inside it also work. Search queries are literal, case-sensitive strings, not regular ",
-    "expressions. File/show offsets are one-based line numbers and limits count lines. If ",
-    "truncated, continue file/show at next_offset; narrow list/search/diff when no continuation ",
-    "is supplied."
-);
-/// `read` description when the host configured no comparison base.
-const READ_DESCRIPTION_WITHOUT_BASE: &str = concat!(
-    "Inspect repository worktree text with file, list, or search, or use show with side head ",
-    "for committed text. No comparison base is configured; diff and show(base) are unavailable. ",
-    "File and show accept path and optional offset/limit; list accepts optional path/limit; ",
-    "search requires a literal, case-sensitive query (not a regex) and accepts optional ",
-    "path/limit/ignore_case. Paths are relative to the repository root; absolute paths inside ",
-    "it also work. File/show offsets are one-based lines. On truncation follow next_offset for ",
-    "file/show; narrow other requests."
-);
+/// `read` description. Each rule is stated once, here or on the field it
+/// constrains, and nothing the schema's types, enums, and `required` say is
+/// repeated; `tool_test.rs` bounds the size of every built-in definition.
+const READ_DESCRIPTION: &str = "Inspect the repository with one read-only action. Paths are \
+                                relative to the repository root; absolute paths inside it also \
+                                work. When a result is truncated, continue `file` or `show` from \
+                                its `next_offset` and narrow any other action.";
 /// Schema description of the `read` `action` argument.
-const READ_ACTION_PARAMETER: &str = "Operation to run: `file` reads worktree text at `path`; \
-                                     `list` lists repository files under `path`; `search` finds \
-                                     lines containing `query`; `diff` shows changes from the \
-                                     comparison base; `show` reads `path` at revision `side`.";
+const READ_ACTION_PARAMETER: &str = "`file` reads worktree text at `path`; `list` lists files \
+                                     under `path`; `search` finds lines containing `query`; \
+                                     `diff` shows changes from the comparison base; `show` reads \
+                                     `path` at revision `side`.";
 /// Schema description of the `read` `action` argument without a
 /// comparison base.
 const READ_ACTION_PARAMETER_WITHOUT_BASE: &str =
-    "Operation to run: `file` reads worktree text at `path`; `list` lists repository files under \
-     `path`; `search` finds lines containing `query`; `show` reads `path` at the `head` commit.";
+    "`file` reads worktree text at `path`; `list` lists files under `path`; `search` finds lines \
+     containing `query`; `show` reads `path` at the `head` commit.";
 /// Schema description of the `read` `path` argument.
-const READ_PATH_PARAMETER: &str = "File or directory relative to the repository root, such as \
-                                   `src/lib.rs`; an absolute path inside the repository also \
-                                   works. Required for `file` and `show`; an optional filter for \
-                                   the other actions. Omit it to cover the whole repository.";
+const READ_PATH_PARAMETER: &str = "File or directory, such as `src/lib.rs`. Required for `file` \
+                                   and `show`; narrows the other actions.";
 /// Schema description of the `read` `query` argument.
-const READ_QUERY_PARAMETER: &str = "Text to find; required for `search`. Matched literally, not \
-                                    as a regular expression, so search for an identifier, a code \
-                                    fragment, or an exact error string rather than a description.";
+const READ_QUERY_PARAMETER: &str = "Required for `search`: literal text, not a regular \
+                                    expression, such as an identifier or an exact error string.";
 /// Schema description of the `read` `ignore_case` argument.
 const READ_IGNORE_CASE_PARAMETER: &str =
-    "For `search` only: match `query` in any letter case. Defaults to false (case-sensitive).";
+    "`search` only: true matches any letter case; case-sensitive otherwise.";
 /// Schema description of the `read` `side` argument.
-const READ_SIDE_PARAMETER: &str = "Revision for `show`, required there: `head` for the latest \
-                                   commit or `base` for the comparison base.";
+const READ_SIDE_PARAMETER: &str =
+    "Required for `show`: `head` is the latest commit, `base` the comparison base.";
 /// Schema description of the `read` `side` argument without a comparison
 /// base.
-const READ_SIDE_PARAMETER_WITHOUT_BASE: &str =
-    "Revision for `show`, required there: `head` for the latest commit.";
+const READ_SIDE_PARAMETER_WITHOUT_BASE: &str = "Required for `show`: `head` is the latest commit.";
 /// Schema description of the `read` `offset` argument.
-const READ_OFFSET_PARAMETER: &str = "For `file` and `show`: one-based line to start at; pass a \
-                                     truncated result's `next_offset` to continue.";
+const READ_OFFSET_PARAMETER: &str = "`file` and `show` only: one-based first line.";
 /// Schema description of the `read` `limit` argument.
-const READ_LIMIT_PARAMETER: &str = "For `file` and `show`: maximum lines to return; for `list` \
-                                    and `search`: maximum paths or matching lines to return.";
+const READ_LIMIT_PARAMETER: &str =
+    "Max lines of `file` or `show`, paths of `list`, or matches of `search` to return.";
+/// `read` path a corrected example call names when the rejected call had no
+/// usable one.
+const READ_EXAMPLE_PATH: &str = "src/lib.rs";
+/// `read` query a corrected example call names when the rejected call had
+/// none.
+const READ_EXAMPLE_QUERY: &str = "text to find";
+/// Longest path or query, in characters, that rejection feedback repeats.
+const MAX_READ_ECHO_CHARS: usize = 256;
 const BASH_NAME: &str = "bash";
 const READ_NAME: &str = "read";
 const MAX_PATCH_BYTES: usize = 1024 * 1024;
@@ -133,11 +124,10 @@ const INVALID_READ_PATH: &str = "path must be relative to the repository root, o
 pub(crate) const MAX_TOOL_RESULT_BYTES: usize = 64 * 1024;
 const WRITE_DESCRIPTION: &str = concat!(
     "Apply one unified diff to one repository-relative text file. Hunk line counts are taken ",
-    "from the hunk body. A hunk whose context and removed lines do not match at its `@@` start ",
-    "line applies only where they match exactly one place in the file; copy those lines exactly ",
-    "and add context when they repeat. A hunk with only `+` lines needs a `-N,0` header to ",
-    "insert after line N. To create an empty file, use only `--- /dev/null` and `+++ b/<path>` ",
-    "headers."
+    "from the hunk body. Copy context and removed lines exactly: a hunk that does not match at ",
+    "its `@@` line applies only where it matches exactly one place, so add context when lines ",
+    "repeat. A hunk with only `+` lines needs a `-N,0` header to insert after line N. To create ",
+    "an empty file, send only `--- /dev/null` and `+++ b/<path>` headers."
 );
 const WRITE_NAME: &str = "write";
 
@@ -261,7 +251,8 @@ impl ToolDefinition {
     }
 
     /// Defines shell source as [`Self::bash`] does for `configuration`'s
-    /// enforcement, also naming the programs whose simple commands run
+    /// enforcement, also pointing scratch files at a granted temporary
+    /// directory, naming the programs whose simple commands run
     /// outside the sandbox once approved, so the description never
     /// presents them as sandboxed, and offering `outside_sandbox_reason`
     /// when the configuration honours the model's requests to leave it.
@@ -269,6 +260,10 @@ impl ToolDefinition {
         let mut definition = Self::bash(configuration.enforcement());
         if configuration.enforcement() == Enforcement::None {
             return definition;
+        }
+        if configuration.snapshot.temporary_directory.is_some() {
+            definition.description =
+                format!("{} {BASH_TEMPORARY_DIRECTORY}", definition.description);
         }
         let programs = configuration
             .snapshot
@@ -371,7 +366,6 @@ impl ToolDefinition {
             properties["action"]["description"] = json!(READ_ACTION_PARAMETER_WITHOUT_BASE);
             properties["side"]["enum"] = json!(["head", null]);
             properties["side"]["description"] = json!(READ_SIDE_PARAMETER_WITHOUT_BASE);
-            definition.description = READ_DESCRIPTION_WITHOUT_BASE.to_string();
         }
 
         definition
@@ -900,6 +894,76 @@ impl ReadArguments {
 
     pub(crate) fn validation_error(&self) -> Option<&'static str> {
         self.validation_error
+    }
+
+    /// Returns these arguments as the JSON object of a `read` call, for
+    /// feedback on a rejected call. The action is always named, and a path
+    /// or query is cut to [`MAX_READ_ECHO_CHARS`] characters.
+    pub(crate) fn call_value(&self) -> Value {
+        let echoed = |text: &String| {
+            let mut echoed = text.chars().take(MAX_READ_ECHO_CHARS).collect::<String>();
+            if echoed.len() < text.len() {
+                echoed.push('…');
+            }
+
+            echoed
+        };
+        let mut call = json!(Self {
+            path: self.path.as_ref().map(echoed),
+            query: self.query.as_ref().map(echoed),
+            ..self.clone()
+        });
+        call["action"] = self.action.as_str().into();
+
+        call
+    }
+
+    /// Returns the fields the action requires that these arguments lack.
+    pub(crate) fn missing_fields(&self) -> Vec<&'static str> {
+        let pages = matches!(self.action, ReadAction::File | ReadAction::Show);
+
+        [
+            ("path", pages && self.path.is_none()),
+            (
+                "query",
+                self.action == ReadAction::Search && self.query.is_none(),
+            ),
+            (
+                "side",
+                self.action == ReadAction::Show && self.side.is_none(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(field, missing)| missing.then_some(field))
+        .collect()
+    }
+
+    /// Returns a call its action accepts that is closest to this one: it
+    /// keeps every argument the action takes, drops the others and an
+    /// unsafe path, and fills a missing required one with an example value.
+    pub(crate) fn corrected_example(&self) -> Self {
+        let action = self.action;
+        let pages = matches!(action, ReadAction::File | ReadAction::Show);
+        let path = self
+            .path
+            .clone()
+            .filter(|path| validate_repository_path(path).is_ok())
+            .or_else(|| pages.then(|| READ_EXAMPLE_PATH.to_string()));
+        let query = self
+            .query
+            .clone()
+            .unwrap_or_else(|| READ_EXAMPLE_QUERY.to_string());
+
+        Self {
+            action,
+            ignore_case: action == ReadAction::Search && self.ignore_case,
+            limit: self.limit.filter(|_| action != ReadAction::Diff),
+            offset: self.offset.filter(|_| pages),
+            path,
+            query: (action == ReadAction::Search).then_some(query),
+            side: (action == ReadAction::Show).then(|| self.side.unwrap_or(ReadSide::Head)),
+            validation_error: None,
+        }
     }
 
     /// Returns these arguments with `path` in place of their own,
