@@ -356,6 +356,125 @@ async fn env_admission_ignores_session_worktree_work_for_a_node_in_another_env()
     }
 }
 
+/// Whether a node of `graph` with `access` in `env` must wait for the
+/// active work of its session.
+async fn waits(
+    database: &crate::Database,
+    graph: &ag_session::ExecutionGraph,
+    access: GraphWorkspaceAccess,
+    env: &EnvId,
+) -> bool {
+    let mut node = reader("candidate");
+    node.execution.workspace_access = access;
+    node.env_id = env.clone();
+    let mut connection = database.pool().acquire().await.expect("connection");
+
+    SqliteGraphRepository::env_busy(&mut connection, graph, &node)
+        .await
+        .expect("admission")
+}
+
+#[tokio::test]
+async fn an_orchestrator_turn_reads_the_session_worktree_beside_other_readers() {
+    // Arrange: an orchestrator turn runs in the session worktree.
+    let database = crate::test_support::task_database_fixture().await;
+    let graph = graph();
+    database
+        .operations()
+        .insert_session_operation(
+            "orchestrating",
+            "session",
+            crate::ORCHESTRATOR_TURN_OPERATION_KIND,
+        )
+        .await
+        .expect("orchestrator turn");
+    database
+        .operations()
+        .mark_session_operation_running("orchestrating")
+        .await
+        .expect("running");
+    let session_env = EnvId::SessionWorktree("session".into());
+    let task_env = EnvId::TaskWorktree(TaskWorktreeId {
+        session_id: "session".into(),
+        worktree_id: "isolated".into(),
+    });
+    let mut connection = database.pool().acquire().await.expect("connection");
+    let active = SqliteGraphRepository::active_work(&mut connection, "session")
+        .await
+        .expect("active work");
+    drop(connection);
+
+    // Act
+    let mut beside_it = Vec::new();
+    for (access, env) in [
+        (GraphWorkspaceAccess::SharedRead, &session_env),
+        (GraphWorkspaceAccess::BackgroundRead, &session_env),
+        (GraphWorkspaceAccess::ExclusiveWrite, &session_env),
+        (GraphWorkspaceAccess::ExclusiveWrite, &task_env),
+    ] {
+        beside_it.push(waits(&database, &graph, access, env).await);
+    }
+
+    // Assert: only a writer in the session worktree waits, and the turn
+    // holds no task worktree.
+    assert_eq!(beside_it, [false, false, true, false]);
+    assert!(
+        active
+            .iter()
+            .all(|work| !work.uses_task_worktree(&task_env))
+    );
+}
+
+#[tokio::test]
+async fn other_session_work_still_holds_the_session_worktree_against_readers() {
+    // Arrange: a chat turn beside an orchestrator turn; later, work of a
+    // kind the store does not know takes the chat turn's place.
+    let database = crate::test_support::task_database_fixture().await;
+    let graph = graph();
+    for (id, kind) in [
+        ("orchestrating", crate::ORCHESTRATOR_TURN_OPERATION_KIND),
+        ("turn", "reply"),
+    ] {
+        database
+            .operations()
+            .insert_session_operation(id, "session", kind)
+            .await
+            .expect("session work");
+    }
+    let session_env = EnvId::SessionWorktree("session".into());
+
+    // Act
+    let beside_a_reply = waits(
+        &database,
+        &graph,
+        GraphWorkspaceAccess::SharedRead,
+        &session_env,
+    )
+    .await;
+    database
+        .operations()
+        .mark_session_operation_done("turn")
+        .await
+        .expect("reply done");
+    database
+        .operations()
+        .insert_session_operation("unknown", "session", "a_kind_from_a_later_version")
+        .await
+        .expect("unknown work");
+    let mut beside_unknown = Vec::new();
+    for access in [
+        GraphWorkspaceAccess::SharedRead,
+        GraphWorkspaceAccess::BackgroundRead,
+    ] {
+        beside_unknown.push(waits(&database, &graph, access, &session_env).await);
+    }
+
+    // Assert: a reply excludes readers, and an unknown kind holds the
+    // session worktree as session work always has.
+    assert!(beside_a_reply);
+    assert_eq!(beside_unknown, [true, false]);
+}
+
 #[tokio::test]
 async fn settlement_rejects_unlinked_receipts_malformed_responses_and_conflicting_failures() {
     // Arrange

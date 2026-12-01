@@ -15,6 +15,13 @@ pub use ag_worker::GraphExecutionRecord;
 /// never block graph claims.
 pub const GRAPH_NODE_ACTIVITY_OPERATION_KIND: &str = "graph_node_activity";
 
+/// Session operation kind of an orchestrated session's chat turn, which
+/// only reads the session worktree.
+///
+/// Graph claims treat it as a shared reader there: readers overlap it, and
+/// only a writer in the session worktree waits for it.
+pub const ORCHESTRATOR_TURN_OPERATION_KIND: &str = "orchestrator_turn";
+
 /// Trusted host evidence for an exact result, supplied separately from output.
 ///
 /// This boundary is for host adapters. Model output must never be converted

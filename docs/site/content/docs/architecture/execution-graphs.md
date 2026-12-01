@@ -93,7 +93,9 @@ Workspace access is explicit:
 
 These rules apply within one Env; work in different Envs never conflicts. Session work
 that is not a graph node, such as chat turns, sync, merges, publication, and session
-utilities, holds the session worktree.
+utilities, holds the session worktree. An operation of kind `orchestrator_turn`, an
+orchestrated session's read-only chat turn, is a `SharedRead` reader of the session
+worktree instead: readers overlap it, and only a writer there waits for it.
 
 A shared budget ID names a host-owned provider-call budget that covers retries and
 protocol repairs. The executor resolves it to one shared counter, reserves the first
