@@ -622,7 +622,9 @@ a corrective tool error rather than an empty result.
 A call is journaled and replayed with the arguments the model sent: the same keys, in
 the same order, with the same values, as compact JSON (`ToolCall::arguments_json`). Only
 a resolved absolute `read` path and a `write` patch cleared to fit the context take the
-place of what was sent, where it was sent. A model imitates the calls in its history, so
+place of what was sent, where it was sent; a key the tool ignores, such as a `bash`
+`timeout`, is kept only with a short scalar value; and arguments sent as an array of the
+fields replay as the decoded object. A model imitates the calls in its history, so
 replaying them reordered or without keys it sent explicitly would teach it a form it
 never wrote. Repeat detection compares calls by their decoded arguments, whatever the
 key order.

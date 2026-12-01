@@ -117,6 +117,9 @@ const MAX_PATCH_BYTES: usize = 1024 * 1024;
 const MAX_PATH_BYTES: usize = 4 * 1024;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const MAX_TOOL_CALL_ID_BYTES: usize = 1024;
+/// Longest value, as JSON text, replayed for a key a tool accepts and
+/// ignores.
+const MAX_IGNORED_ARGUMENT_BYTES: usize = 64;
 /// Corrective feedback for a read path that is not a safe repository path.
 const INVALID_READ_PATH: &str = "path must be relative to the repository root, or absolute inside \
                                  it, without empty, `.`, `..`, or `.git` components; omit it to \
@@ -502,21 +505,21 @@ impl ToolCall {
         // actual mistake. Any other string keeps the original error.
         let decoded = tool
             .decode(arguments)
-            .map(|decoded| (decoded, Self::as_sent(arguments)))
+            .map(|decoded| (Self::as_sent(arguments, &decoded), decoded))
             .or_else(|error| match serde_json::from_str::<String>(arguments) {
                 Ok(inner) if inner.trim_start().starts_with('{') => tool
                     .decode(&inner)
-                    .map(|decoded| (decoded, Self::as_sent(&inner))),
+                    .map(|decoded| (Self::as_sent(&inner, &decoded), decoded)),
                 _ => Err(error),
             });
-        let (arguments, sent) = decoded.unwrap_or_else(|error| {
+        let (sent, arguments) = decoded.unwrap_or_else(|error| {
             let malformed = ToolArguments::Malformed(MalformedArguments {
                 raw: arguments.to_string(),
                 reason: schema_contract::bounded_diagnostic(error),
                 tool,
             });
 
-            (malformed, None)
+            (None, malformed)
         });
 
         Ok(Self {
@@ -528,12 +531,28 @@ impl ToolCall {
         })
     }
 
-    /// Returns the decoded arguments object `text` as compact JSON, with
-    /// the keys it holds in the order it holds them.
-    fn as_sent(text: &str) -> Option<String> {
-        serde_json::from_str::<Value>(text)
-            .ok()
-            .map(|sent| sent.to_string())
+    /// Returns the arguments object `text`, which decoded as `decoded`, as
+    /// compact JSON with the keys it holds in the order it holds them.
+    ///
+    /// A key the tool accepts and ignores, such as a `bash` `timeout`, is
+    /// kept only with a scalar of at most [`MAX_IGNORED_ARGUMENT_BYTES`]
+    /// bytes, so an ignored value cannot grow the replayed history. `None`
+    /// for arguments sent as anything but a JSON object, such as an array
+    /// of the fields in order, which replay in their canonical form.
+    fn as_sent(text: &str, decoded: &ToolArguments) -> Option<String> {
+        let Ok(Value::Object(mut sent)) = serde_json::from_str::<Value>(text) else {
+            return None;
+        };
+        let canonical = decoded.canonical().ok()?;
+        let canonical = serde_json::from_str::<Map<String, Value>>(&canonical).ok()?;
+        sent.retain(|name, value| {
+            canonical.contains_key(name)
+                || (!value.is_array()
+                    && !value.is_object()
+                    && value.to_string().len() <= MAX_IGNORED_ARGUMENT_BYTES)
+        });
+
+        Some(Value::Object(sent).to_string())
     }
 
     /// Attaches the assistant text the model wrote beside its calls, such as
@@ -680,13 +699,7 @@ impl ToolCall {
     /// # Errors
     /// Returns an error if the argument values cannot be serialized as JSON.
     pub(crate) fn canonical_arguments(&self) -> Result<String, serde_json::Error> {
-        match &self.arguments {
-            ToolArguments::Bash(arguments) => serde_json::to_string(arguments),
-            ToolArguments::Read(arguments) => serde_json::to_string(arguments),
-            ToolArguments::Write(arguments) => serde_json::to_string(arguments),
-            ToolArguments::Malformed(arguments) => Ok(arguments.raw.clone()),
-            ToolArguments::Unknown(call) => Ok(call.raw.clone()),
-        }
+        self.arguments.canonical()
     }
 
     /// Returns the arguments as the JSON object a [`ToolHandler`] receives.
@@ -769,6 +782,20 @@ enum ToolArguments {
     Write(WriteArguments),
     Malformed(MalformedArguments),
     Unknown(UnknownToolCall),
+}
+
+impl ToolArguments {
+    /// Serializes decoded arguments in their one canonical form; arguments
+    /// kept verbatim are returned as that text.
+    fn canonical(&self) -> Result<String, serde_json::Error> {
+        match self {
+            Self::Bash(arguments) => serde_json::to_string(arguments),
+            Self::Read(arguments) => serde_json::to_string(arguments),
+            Self::Write(arguments) => serde_json::to_string(arguments),
+            Self::Malformed(arguments) => Ok(arguments.raw.clone()),
+            Self::Unknown(call) => Ok(call.raw.clone()),
+        }
+    }
 }
 
 /// Arguments of a built-in tool call that the tool could not decode.
