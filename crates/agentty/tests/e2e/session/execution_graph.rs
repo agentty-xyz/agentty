@@ -2461,7 +2461,7 @@ case "$prompt" in
           *) reply '{\"answer\":\"Built.\"}' ;;
         esac ;;
     esac ;;
-  *'orchestrator-status'*)
+  *'<orchestrator-status>'*)
     case "$prompt" in
       *'Automatic turn '*)
         if printf '%s' "$prompt" | grep -q 'node_failed'; then

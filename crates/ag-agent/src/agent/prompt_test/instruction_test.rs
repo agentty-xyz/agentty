@@ -86,13 +86,13 @@ fn test_prepend_protocol_instructions_adds_session_protocol_instructions() {
     assert!(normalized_prompt.contains("project files only inside this workspace root"));
     assert!(rendered_prompt.contains("repository-root-relative POSIX paths"));
     assert!(normalized_prompt.contains("Git commands must be read-only"));
-    assert!(normalized_prompt.contains("Never run mutating commands"));
+    assert!(normalized_prompt.contains("Never run one that changes repository state"));
     assert!(rendered_prompt.contains("Quality check requirements:"));
     assert!(rendered_prompt.contains("repository-defined checks"));
-    assert!(normalized_prompt.contains("every touched file and for the code that depends on it"));
+    assert!(normalized_prompt.contains("every touched file and the code that depends on it"));
     assert!(normalized_prompt.contains("Unchanged dependencies need no retest."));
     assert!(!normalized_prompt.contains("affected dependencies and dependents"));
-    assert!(normalized_prompt.contains("full repository test/check suite"));
+    assert!(normalized_prompt.contains("or the full suite when targeted checks cannot cover"));
     assert!(rendered_prompt.contains("Structured response protocol:"));
     assert!(normalized_prompt.contains("exactly one JSON object"));
     assert!(normalized_prompt.contains("Follow this JSON Schema exactly"));
