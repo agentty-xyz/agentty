@@ -387,6 +387,8 @@ fn every_wait_has_distinct_host_wording() {
         NodePublishWait::TooManyCommits,
         NodePublishWait::CommitTooLarge,
         NodePublishWait::ReachesBelowBase,
+        NodePublishWait::BaseBranchAbsent,
+        NodePublishWait::BaseTooFar,
     ];
 
     // Act

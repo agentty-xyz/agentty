@@ -1,7 +1,8 @@
 //! What the host finds before publishing the node worktrees of a session,
 //! through the stages of [`ag_session::NodePublishCheck`]: the remote's
 //! configuration and forge, the user's decision, each worktree, and what
-//! its pull request starts from.
+//! its pull request starts from. A worktree found publishable is pushed
+//! by [`super::node_push`] in the same hold of its gate.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use ag_session::{
     NodeRemoteRefusal, TaskWorktreeBase, TaskWorktreeId,
 };
 
+use super::node_push::ReadyWorktree;
 use super::session_folder;
 use super::task::is_clean_node_commit_message;
 use crate::app::execution_graph::EnvironmentLease;
@@ -25,10 +27,10 @@ use crate::infra::db::{TaskWorktreeRow, TaskWorktreeState};
 pub(super) const NODE_PUBLISH_REMOTE: &str = "origin";
 
 impl SessionManager {
-    /// Finds whether the node worktrees of `session_id` may be published. A
-    /// read that fails is a wait that says so, never an earlier status; a
-    /// worktree `previous` found ready at the head it still has keeps its
-    /// history read.
+    /// Finds whether the node worktrees of `session_id` may be published,
+    /// and pushes each one that may. A read that fails is a wait that says
+    /// so, never an earlier status; a worktree `previous` found ready at the
+    /// head it still has keeps its history read.
     pub(crate) async fn find_node_publish_status(
         services: &AppServices,
         session_id: &str,
@@ -147,8 +149,10 @@ impl SessionManager {
     }
 
     /// Returns the status of the node worktree `read.row`, `None` when its
-    /// graph is gone. Graph and progress are read at one revision, and the
-    /// worktree under its Env gate.
+    /// graph is gone, and pushes it when it may be published. One hold of the
+    /// worktree's Env gate for reading covers everything after the record:
+    /// the settled state, the worktree, its base, the session's stage read
+    /// again, and the push, so the commit pushed is the head that hold read.
     async fn worktree_publish_status(
         services: &AppServices,
         read: &WorktreeRead<'_>,
@@ -166,6 +170,11 @@ impl SessionManager {
         else {
             return waiting_on(NodePublishWorktree::NotReady);
         };
+        let env = EnvId::TaskWorktree(row.id.clone());
+        let Ok(gate) = services.graph_resources.environment(&env).try_read_owned() else {
+            return waiting_on(NodePublishWorktree::Busy);
+        };
+        let _lease = EnvironmentLease::reader(gate, services.graph_wake.clone());
         let graphs = services.db().graphs();
         let Some(progress) = graphs.progress(&owner.graph_id).await? else {
             return Ok(None);
@@ -180,14 +189,8 @@ impl SessionManager {
             return waiting_on(NodePublishWorktree::StillWorking);
         }
         let folder = Self::task_worktree_folder(services.base_path(), &row.id);
-        let env = EnvId::TaskWorktree(row.id.clone());
-        let Ok(gate) = services.graph_resources.environment(&env).try_read_owned() else {
-            return waiting_on(NodePublishWorktree::Busy);
-        };
-        let lease = EnvironmentLease::reader(gate, services.graph_wake.clone());
-        let facts = Self::node_worktree_facts(services, read, folder.clone(), base_commit).await?;
-        drop(lease);
-        let (worktree, head) = facts;
+        let (worktree, head) =
+            Self::node_worktree_facts(services, read, folder.clone(), base_commit).await?;
         let (checked, head) = match (read.consented.worktree(worktree), head) {
             (Ok(checked), Some(head)) => (checked, head),
             (checked, _) => return Ok(checked.err().map(NodePublishStatus::Wait)),
@@ -195,15 +198,31 @@ impl SessionManager {
         let base = graph
             .task_worktree_base(&row.id)
             .map_err(|error| SessionError::Workflow(format!("{error:?}")))?;
-        let base = Self::node_base_facts(services, (&base, &row.id), folder, base_commit).await?;
+        let base_facts =
+            Self::node_base_facts(services, (&base, &row.id), folder.clone(), base_commit).await?;
+        if let NodePublishReadiness::Wait(wait) = checked.base(base_facts) {
+            return Ok(Some(NodePublishStatus::Wait(wait)));
+        }
+        // The decision and the remote read again beside the push: a run reads
+        // and pushes worktrees one after another, and either can change. The
+        // worktree's address was compared with the one read first.
+        match Self::session_publish_stage(services, row.id.session_id.as_str()).await? {
+            Err(stopped) => return Ok(Some(stopped)),
+            Ok((_, repo_url)) if repo_url != read.repo_url => {
+                return waiting_on(NodePublishWorktree::OtherRemote);
+            }
+            Ok(_) => {}
+        }
+        let ready = ReadyWorktree {
+            base,
+            base_commit,
+            folder,
+            head,
+            owner,
+            row,
+        };
 
-        Ok(Some(match checked.base(base) {
-            NodePublishReadiness::Ready => NodePublishStatus::Ready {
-                base: base_commit.clone(),
-                head,
-            },
-            NodePublishReadiness::Wait(wait) => NodePublishStatus::Wait(wait),
-        }))
+        Self::push_node_worktree(services, &ready).await.map(Some)
     }
 
     /// Reads the worktree in `folder` under its Env gate, in the order of

@@ -421,10 +421,11 @@ a single `-f` leaves nested repositories alone. Only paths Git reports removing 
 the chat hears each worktree's outcome, and a reclaim that removed anything measures the
 session again and wakes the graph drivers once.
 
-Publishing a settled worktree's branch as a draft pull request rests on pieces nothing
-calls yet. `GitClient::push_commit_with_lease` pushes one exact commit under an explicit
-expected value and refuses an unsafe remote, including one that hands pushes to a remote
-helper; a push the remote rejects keeps the remote's own lines.
+Publishing a settled worktree's branch as a draft pull request goes as far as its push;
+nothing records the user's decision yet, so no worktree reaches it, and the forge's part
+is not built. `GitClient::push_commit_with_lease` pushes one exact commit under an
+explicit expected value and refuses an unsafe remote, including one that hands pushes to
+a remote helper; a push the remote rejects keeps the remote's own lines.
 `GitClient::tracks_lfs_files` tells, by the attributes of the commit pushed, whether
 such a push would leave file content behind. `NodePublishCheck` names the first
 condition missing, in stages that go in one order, each reached only through the one
@@ -454,7 +455,19 @@ those Git writes, or whose message is empty, holds a NUL byte, or is not UTF-8, 
 unclean; a range of more than `MAX_RANGE_COMMITS` commits, a commit larger than
 `MAX_COMMIT_BYTES`, or history reaching below the base another way waits with its own
 wording. A worktree found ready keeps the base and head it was read at, and a later run
-does not read that history again while both are the same. These checks hold against an
+does not read that history again while both are the same. A worktree found publishable
+is pushed in that same hold of its gate, once the session's stages, read again, still
+allow it at the address the worktree was compared with. A record already on its head
+reaches no remote. Otherwise its head must store no file through LFS, and the branch its
+pull request targets must be on the remote with a tip that reaches its base commit
+through objects the host hashed: an absent branch or one too far ahead waits, and a tip
+that does not reach the base is a problem. Its intent is then recorded, resolved against
+the remote branch, and pushed by ID under the lease of the last push. A problem is
+stored on the latest unfinished generation, a rejection with the remote's lines, and the
+same head is not pushed again after a rejection or after its branch was found holding
+someone else's commit. The push runs no hook and fixes its own options, but Git still
+reads the repository's credential, proxy, and transport settings for it, and what it
+publishes, such as workflow files, can run on the forge. These checks hold against an
 agent that can create any commit and file in its worktree. An agent that can write Git's
 own files or configuration can already run code as the user, so there they are defence
 in depth, not a guarantee.

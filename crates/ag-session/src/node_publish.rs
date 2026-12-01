@@ -145,6 +145,9 @@ pub enum NodePushOutcome {
     LeaseRefused,
     /// The remote is not one the host pushes to.
     RemoteRefused(NodeRemoteRefusal),
+    /// The remote refused the update for a reason of its own, such as a
+    /// hook or a protection rule, so the branch did not change.
+    Rejected,
     /// The push failed for another reason, which may have left the commit
     /// on the remote.
     Failed {
@@ -234,6 +237,7 @@ impl NodePushNext {
             NodePushOutcome::Failed { needs_sign_in } => {
                 Self::ReadRemote(NodeRemoteReadReason::PushFailed { needs_sign_in })
             }
+            NodePushOutcome::Rejected => Self::Stop(NodePublishProblem::RemoteRejected),
             NodePushOutcome::RemoteRefused(refusal) => {
                 Self::Stop(NodePublishProblem::from(refusal))
             }
@@ -343,8 +347,8 @@ pub enum NodePublishProblem {
     Mirror,
     /// The remote hands pushes to a remote helper program.
     RemoteHelper,
-    /// The branch the pull request targets is missing on the remote.
-    BaseBranchMissing,
+    /// The remote refused the push for a reason of its own.
+    RemoteRejected,
     /// The base commit is not on the remote base branch, so local commits
     /// nobody pushed would be published.
     BaseCommitNotOnRemote,
@@ -380,7 +384,7 @@ impl NodePublishProblem {
             Self::RemoteHelper => {
                 format!("the remote `{remote_name}` hands pushes to a remote helper program")
             }
-            Self::BaseBranchMissing => "the branch it targets is missing on the remote".to_string(),
+            Self::RemoteRejected => format!("the remote `{remote_name}` rejected its push"),
             Self::BaseCommitNotOnRemote => "it starts from local commits that are not on the \
                                             remote, which it would publish"
                 .to_string(),
@@ -398,6 +402,23 @@ impl NodePublishProblem {
             }
             Self::LostStoreRace => "another step changed its record first".to_string(),
         }
+    }
+
+    /// The problem stored on `record` that holds back another push of
+    /// `local_head`: the remote rejected a push of that same intent, or its
+    /// branch holds a commit the host did not push. Pushing the same commit
+    /// again would meet the same answer, so the host waits for a new head.
+    /// Read from the stored wording, which begins with the host's own.
+    #[must_use]
+    pub fn holding_push(record: &NodePullRequest, local_head: &str) -> Option<Self> {
+        if record.intended_commit.as_deref() != Some(local_head) {
+            return None;
+        }
+        let stored = record.problem.as_deref()?;
+
+        [Self::RemoteRejected, Self::ForeignRemoteBranch]
+            .into_iter()
+            .find(|problem| stored.starts_with(&problem.wording(&record.remote_name)))
     }
 }
 

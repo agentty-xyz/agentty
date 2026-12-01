@@ -1,6 +1,7 @@
 //! The background run that checks whether the node worktrees of a session
-//! may be published, one run per session at a time. It keeps what it found
-//! in memory and pushes nothing.
+//! may be published and pushes each one that may, one run per session at a
+//! time. It keeps what it found in memory; the push is in each worktree's
+//! record.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -125,9 +126,10 @@ impl Drop for RunEnd<'_> {
 
 impl AppServices {
     /// Checks again whether each node worktree of `session_id` may be
-    /// published, in a tracked background run; asked while one runs, that
-    /// run goes once more. Until the user decides, a run reads the remote's
-    /// configuration and the decision, and nothing else.
+    /// published, and pushes each one that may, in a tracked background
+    /// run; asked while one runs, that run goes once more. Until the user
+    /// decides, a run reads the remote's configuration and the decision, and
+    /// nothing else.
     pub(crate) fn check_node_publishing(&self, session_id: &str) {
         let Some(mut previous) = self.node_publish_statuses.begin(session_id) else {
             return;
