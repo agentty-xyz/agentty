@@ -86,6 +86,7 @@ semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 serde_yaml_ng = "0.10"
+sha1 = "0.11.0"
 sha2 = "0.11.0"
 # `use-chacha20poly1305` only makes snow 0.10.0 compile: its AES-GCM code relies on a
 # trait import that this feature gates. Remote control uses AES-GCM alone.

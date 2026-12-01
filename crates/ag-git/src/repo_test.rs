@@ -12,12 +12,12 @@ use tempfile::tempdir;
 
 use crate::error::GitError;
 use crate::repo::{
-    AsyncGitCommand, GIT_COMMAND_TIMEOUT, NETWORK_GIT_COMMAND_TIMEOUT,
-    apply_non_interactive_environment, batch_mode_ssh_command, command_output_detail,
-    disables_hooks, format_git_invocation, host_configuration, main_checkout_working_tree,
-    main_checkout_working_tree_sync, main_repo_root, normalize_repo_url, parse_git_directory_paths,
-    parse_repo_root, repo_root_from_git_dir_async, resolve_git_dir, run_git_command_sync,
-    run_git_command_with_timeout,
+    AsyncGitCommand, AsyncGitCommandRunner, GIT_COMMAND_TIMEOUT, NETWORK_GIT_COMMAND_TIMEOUT,
+    ProcessAsyncGitCommandRunner, apply_non_interactive_environment, batch_mode_ssh_command,
+    command_output_detail, disables_hooks, format_git_invocation, host_configuration,
+    main_checkout_working_tree, main_checkout_working_tree_sync, main_repo_root,
+    normalize_repo_url, parse_git_directory_paths, parse_repo_root, repo_root_from_git_dir_async,
+    resolve_git_dir, run_git_command_sync, run_git_command_with_timeout,
 };
 use crate::telemetry_support::{SpanCapture, attribute, attribute_keys};
 
@@ -81,11 +81,13 @@ fn host_configuration_appends_isolation_fsmonitor_and_hook_overrides_after_confi
             ("GIT_CONFIG_VALUE_3", "false"),
             ("GIT_CONFIG_KEY_4", "maintenance.worktree-prune.auto"),
             ("GIT_CONFIG_VALUE_4", "0"),
-            ("GIT_CONFIG_KEY_5", "core.fsmonitor"),
-            ("GIT_CONFIG_VALUE_5", "false"),
-            ("GIT_CONFIG_KEY_6", "core.hooksPath"),
-            ("GIT_CONFIG_VALUE_6", "/dev/null"),
-            ("GIT_CONFIG_COUNT", "7"),
+            ("GIT_CONFIG_KEY_5", "i18n.commitEncoding"),
+            ("GIT_CONFIG_VALUE_5", "UTF-8"),
+            ("GIT_CONFIG_KEY_6", "core.fsmonitor"),
+            ("GIT_CONFIG_VALUE_6", "false"),
+            ("GIT_CONFIG_KEY_7", "core.hooksPath"),
+            ("GIT_CONFIG_VALUE_7", "/dev/null"),
+            ("GIT_CONFIG_COUNT", "8"),
         ])
     );
     let without_hooks_override = pairs(&[
@@ -95,9 +97,11 @@ fn host_configuration_appends_isolation_fsmonitor_and_hook_overrides_after_confi
         ("GIT_CONFIG_VALUE_1", "false"),
         ("GIT_CONFIG_KEY_2", "maintenance.worktree-prune.auto"),
         ("GIT_CONFIG_VALUE_2", "0"),
-        ("GIT_CONFIG_KEY_3", "core.fsmonitor"),
-        ("GIT_CONFIG_VALUE_3", "false"),
-        ("GIT_CONFIG_COUNT", "4"),
+        ("GIT_CONFIG_KEY_3", "i18n.commitEncoding"),
+        ("GIT_CONFIG_VALUE_3", "UTF-8"),
+        ("GIT_CONFIG_KEY_4", "core.fsmonitor"),
+        ("GIT_CONFIG_VALUE_4", "false"),
+        ("GIT_CONFIG_COUNT", "5"),
     ]);
     assert_eq!(configuration_reader, without_hooks_override);
     assert_eq!(alone, without_hooks_override);
@@ -900,4 +904,52 @@ fn expected_command_span(
         Some(Value::from(outcome)),
         error_type.map(Value::from),
     )
+}
+
+#[tokio::test]
+async fn an_answer_past_its_bound_stops_the_command_and_fails_it() {
+    // Arrange
+    let directory = tempdir().expect("repository");
+    let git = |arguments: &[&str]| {
+        Command::new("git")
+            .args(arguments)
+            .current_dir(directory.path())
+            .status()
+            .expect("git")
+            .success()
+    };
+    assert!(git(&["init", "-q"]));
+    assert!(git(&[
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "One"
+    ]));
+    let command = || {
+        AsyncGitCommand::new(
+            directory.path().to_path_buf(),
+            vec!["cat-file".to_string(), "--batch".to_string()],
+        )
+        .with_stdin(b"HEAD\n".to_vec())
+    };
+
+    // Act
+    let bounded = ProcessAsyncGitCommandRunner
+        .run(command().with_max_stdout(10))
+        .await;
+    let whole = ProcessAsyncGitCommandRunner
+        .run(command().with_max_stdout(4096))
+        .await;
+
+    // Assert
+    assert!(
+        matches!(&bounded, Err(GitError::CommandFailed { stderr, .. }) if stderr.contains("more output")),
+        "{bounded:?}"
+    );
+    assert!(whole.expect("read").success());
 }

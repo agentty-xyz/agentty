@@ -409,6 +409,28 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
         expected: "Ok(true)",
     },
     ContractCase {
+        operation: "has_commits_since",
+        prepare: |repository| {
+            // A file named like the range would make it ambiguous.
+            repository.git(&["checkout", "--quiet", "feature"])?;
+            repository.commit_file("main..HEAD", "range\n", "Name a file like the range")
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let has_commits = RealGitClient
+                    .has_commits_since(repository.local.clone(), "main".to_string())
+                    .await;
+                let messages = RealGitClient
+                    .commit_messages_since(repository.local, "main".to_string())
+                    .await
+                    .map(|messages| messages.len());
+
+                format!("{has_commits:?} {messages:?}")
+            })
+        },
+        expected: "Ok(true) Ok(2)",
+    },
+    ContractCase {
         operation: "commit_messages_since",
         prepare: |repository| {
             repository.git(&["checkout", "--quiet", "feature"])?;
@@ -425,6 +447,58 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
             })
         },
         expected: r#"Ok(["Add feature", "Follow up\n\nExplain it"])"#,
+    },
+    ContractCase {
+        operation: "read_commit_range",
+        prepare: KEEP_STANDARD_LAYOUT,
+        observe: |repository| {
+            Box::pin(async move {
+                let base = repository.observe_git(&["rev-parse", "main"]);
+                let head = repository.observe_git(&["rev-parse", "feature"]);
+                let range = RealGitClient
+                    .read_commit_range(repository.local, base, head)
+                    .await;
+
+                format!("{range:?}")
+            })
+        },
+        expected: r#"Ok(Commits([Text("Add feature\n")]))"#,
+    },
+    ContractCase {
+        operation: "commit_reaches",
+        prepare: KEEP_STANDARD_LAYOUT,
+        observe: |repository| {
+            Box::pin(async move {
+                let main = repository.observe_git(&["rev-parse", "main"]);
+                let feature = repository.observe_git(&["rev-parse", "feature"]);
+                let forward = RealGitClient
+                    .commit_reaches(repository.local.clone(), main.clone(), feature.clone())
+                    .await;
+                let backward = RealGitClient
+                    .commit_reaches(repository.local, feature, main)
+                    .await;
+
+                format!("{forward:?} {backward:?}")
+            })
+        },
+        expected: "Ok(Reaches) Ok(DoesNotReach)",
+    },
+    ContractCase {
+        operation: "is_shallow_repository",
+        prepare: KEEP_STANDARD_LAYOUT,
+        observe: |repository| {
+            Box::pin(async move {
+                let complete = RealGitClient
+                    .is_shallow_repository(repository.local.clone())
+                    .await;
+                let main = repository.observe_git(&["rev-parse", "main"]);
+                let marked = fs::write(repository.local.join(".git/shallow"), format!("{main}\n"));
+                let shallow = RealGitClient.is_shallow_repository(repository.local).await;
+
+                format!("{complete:?} {marked:?} {shallow:?}")
+            })
+        },
+        expected: "Ok(false) Ok(()) Ok(true)",
     },
     ContractCase {
         operation: "get_ref_ahead_behind",

@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use crate::GitError;
 use crate::repo::{
     AsyncGitCommand, AsyncGitCommandRunner, ProcessAsyncGitCommandRunner,
-    run_git_command_with_runner,
+    run_git_command_with_runner, run_history_git_command,
 };
 
 /// What a push of one exact commit under an explicit lease did.
@@ -327,6 +327,36 @@ pub(crate) async fn is_ancestor(
                 String::from_utf8_lossy(&output.stderr).trim()
             ),
         }),
+    }
+}
+
+/// Returns whether `repo_path` is shallow: commits its `shallow` file names
+/// read as having no parents, so history read there can end early.
+///
+/// # Errors
+/// Returns an error when Git cannot tell.
+pub(crate) async fn is_shallow_repository(repo_path: PathBuf) -> Result<bool, GitError> {
+    let answer = run_history_git_command(
+        repo_path,
+        vec![
+            "rev-parse".to_string(),
+            "--is-shallow-repository".to_string(),
+        ],
+        "Git could not tell whether the repository is shallow".to_string(),
+    )
+    .await?;
+
+    parse_shallow_answer(&answer)
+}
+
+/// Reads Git's `true` or `false` answer to `--is-shallow-repository`.
+fn parse_shallow_answer(answer: &str) -> Result<bool, GitError> {
+    match answer.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(GitError::OutputParse(format!(
+            "Git answered `{other}` to whether the repository is shallow"
+        ))),
     }
 }
 
