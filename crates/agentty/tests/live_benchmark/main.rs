@@ -25,6 +25,9 @@ type DynError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Branch of the scratch clone that sessions start from.
 const BASE_BRANCH: &str = "benchmark";
+/// Remote-tracking ref of the scratch clone that this repository's checks
+/// resolve their comparison base from.
+const ORIGIN_MAIN_REF: &str = "refs/remotes/origin/main";
 /// Settings that pick the agent and model of work besides the session's own
 /// turns, such as the focused review, titles, and commit messages; each run
 /// sets them to its model so every model call goes to the provider under
@@ -275,6 +278,11 @@ async fn run_case(
 
 /// Clones `revision` of `source` into `project` as one shallow commit on
 /// [`BASE_BRANCH`], without the source's hooks or local configuration.
+///
+/// [`ORIGIN_MAIN_REF`] names the same commit, because this repository's
+/// checks compare a session's work with `origin/main`. The clone has no
+/// `origin` remote, so a session can neither fetch from nor push to the
+/// source checkout.
 fn clone_repository(source: &Path, revision: &str, project: &Path) -> Result<(), DynError> {
     fs::create_dir_all(project)?;
     let source_url = format!("file://{}", source.display());
@@ -282,6 +290,7 @@ fn clone_repository(source: &Path, revision: &str, project: &Path) -> Result<(),
         &["init", "-q", "-b", BASE_BRANCH][..],
         &["fetch", "-q", "--depth", "1", &source_url, revision],
         &["reset", "-q", "--hard", "FETCH_HEAD"],
+        &["update-ref", ORIGIN_MAIN_REF, "HEAD"],
         &["config", "user.name", "Agentty Benchmark"],
         &["config", "user.email", "benchmark@agentty.invalid"],
     ] {
