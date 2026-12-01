@@ -776,9 +776,10 @@ async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
 }
 
 #[tokio::test]
-/// Verifies compaction notices, including one that arrives inside a burst of
-/// progress events, are saved once, in order, before the turn's answer.
-async fn test_run_channel_turn_saves_compaction_notices_before_the_answer() {
+/// Verifies compaction and incomplete-answer notices, including one that
+/// arrives inside a burst of progress events, are saved once, in order,
+/// before the turn's answer.
+async fn test_run_channel_turn_saves_turn_notices_before_the_answer() {
     // Arrange
     let mut channel = MockAgentChannel::new();
     channel
@@ -795,6 +796,7 @@ async fn test_run_channel_turn_saves_compaction_notices_before_the_answer() {
                         reason: "invalid output".to_string(),
                     }),
                     TurnEvent::Notice(TurnNotice::ContextCompacted { model: None }),
+                    TurnEvent::Notice(TurnNotice::OutputIncomplete),
                 ] {
                     events.send(event).expect("turn event");
                 }
@@ -835,6 +837,8 @@ async fn test_run_channel_turn_saves_compaction_notices_before_the_answer() {
             "[Context Warning] Could not summarize earlier turns (invalid output); the oldest no \
              longer fit and were dropped from the context.",
             "[Context] Summarized earlier turns to fit the context window.",
+            "[Incomplete Answer] The model kept hitting its output limit, so the answer below is \
+             cut off. Ask it to continue, or to answer in smaller pieces.",
         ]
     );
     let position = |kind: &str| messages.iter().position(|message| message.kind == kind);

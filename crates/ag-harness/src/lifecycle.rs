@@ -370,6 +370,9 @@ pub enum ModelResponseType {
     Output,
     /// An intermediate native tool request.
     ToolCall,
+    /// A response the provider stopped before it finished, at its
+    /// output-token limit or on a paused turn.
+    Truncated,
 }
 
 impl fmt::Display for ModelResponseType {
@@ -377,6 +380,7 @@ impl fmt::Display for ModelResponseType {
         match self {
             Self::Output => formatter.write_str("output"),
             Self::ToolCall => formatter.write_str("tool call"),
+            Self::Truncated => formatter.write_str("truncated"),
         }
     }
 }

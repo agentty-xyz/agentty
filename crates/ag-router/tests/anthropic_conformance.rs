@@ -721,22 +721,28 @@ async fn maps_stop_reasons_to_failures() -> Result<(), Box<dyn Error>> {
     let refusal = server(200, REFUSAL).await;
     let truncated = server(200, &stopped("max_tokens")).await;
     let overflowed = server(200, &stopped("model_context_window_exceeded")).await;
-    let execute = |server: MockServer| async move {
+    let send = |server: MockServer| async move {
         let request = structured(
             "custom/claude",
             vec![ModelMessage::User("Find the name".to_string())],
         )?;
 
-        Router::new([custom(&server).with_display_name("Claude Gateway")])
-            .execute(request)
-            .await
+        Ok::<_, Box<dyn Error>>(
+            Router::new([custom(&server).with_display_name("Claude Gateway")])
+                .execute(request)
+                .await,
+        )
+    };
+    let execute = |server: MockServer| async move {
+        send(server)
+            .await?
             .err()
             .ok_or_else(|| Box::<dyn Error>::from("the request should fail"))
     };
 
     // Act
     let refused = execute(refusal).await?;
-    let incomplete = execute(truncated).await?;
+    let incomplete = send(truncated).await??;
     let overflow = execute(overflowed).await?;
 
     // Assert
@@ -752,15 +758,13 @@ async fn maps_stop_reasons_to_failures() -> Result<(), Box<dyn Error>> {
         Some("refusal")
     );
     assert!(matches!(
-        incomplete.root_cause(),
-        ModelError::IncompleteResponse { reason, tail: Some(tail) }
-            if reason == "max_tokens" && tail == "{\"na"
+        &incomplete,
+        Completion::Truncated { calls, metadata, text, .. }
+            if calls.is_empty()
+                && text == "{\"na"
+                && metadata.finish_reason() == "max_tokens"
+                && metadata.usage().is_some()
     ));
-    assert!(
-        incomplete
-            .to_string()
-            .contains("max_tokens; it ended with \"{\\\"na\"")
-    );
     assert_eq!(overflow.error_class(), ErrorClass::ContextOverflow);
     assert!(overflow.to_string().contains("Claude Gateway"));
     assert!(

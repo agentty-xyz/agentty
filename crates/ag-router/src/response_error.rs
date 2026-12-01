@@ -18,7 +18,10 @@ macro_rules! define_model_response_error {
             /// No usable assistant response was returned.
             #[error("model returned no response content")]
             InvalidResponse,
-            /// Provider response ended before completion.
+            /// Provider response ended before completion for another reason
+            /// than its output-token limit or a paused turn, such as a
+            /// refusal or a content filter; built-in providers return a
+            /// response those stopped as a truncated completion instead.
             #[error(
                 "model response is incomplete: {reason}{}",
                 .tail.as_ref().map_or_else(String::new, |tail| format!("; it ended with {tail:?}"))
@@ -26,9 +29,9 @@ macro_rules! define_model_response_error {
             IncompleteResponse {
                 /// Provider finish reason.
                 reason: String,
-                /// Bounded last part of a response the output-token bound cut
-                /// short, kept to diagnose a runaway response; `None` for
-                /// other stops or a response with no content.
+                /// Bounded last part of a response cut short, which a custom
+                /// model may report to diagnose a runaway response; built-in
+                /// providers leave it `None`.
                 tail: Option<String>,
             },
             /// Response body exceeded its bound.

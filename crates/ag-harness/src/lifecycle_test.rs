@@ -61,13 +61,17 @@ fn emit_tool_terminal_events(emitter: &LifecycleEmitter, turn_id: LifecycleId) {
 #[test]
 fn model_response_types_have_stable_display_names() {
     // Arrange
-    let response_types = [ModelResponseType::Output, ModelResponseType::ToolCall];
+    let response_types = [
+        ModelResponseType::Output,
+        ModelResponseType::ToolCall,
+        ModelResponseType::Truncated,
+    ];
 
     // Act
     let display_names = response_types.map(|response_type| response_type.to_string());
 
     // Assert
-    assert_eq!(display_names, ["output", "tool call"]);
+    assert_eq!(display_names, ["output", "tool call", "truncated"]);
 }
 
 fn recording_emitter() -> (LifecycleEmitter, Arc<Mutex<Vec<LifecycleEvent>>>) {

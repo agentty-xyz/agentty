@@ -489,7 +489,8 @@ impl ModelClient {
                 let metadata = match &completion {
                     ag_router::Completion::Output { metadata, .. }
                     | ag_router::Completion::Text { metadata, .. }
-                    | ag_router::Completion::ToolCalls { metadata, .. } => metadata.clone(),
+                    | ag_router::Completion::ToolCalls { metadata, .. }
+                    | ag_router::Completion::Truncated { metadata, .. } => metadata.clone(),
                 };
                 (Self::from_router_completion(completion), Some(metadata))
             }
@@ -696,6 +697,18 @@ impl ModelClient {
                     ModelResponse::ToolCalls(calls)
                 };
                 ModelCompletion::new(metadata, response)
+            }
+            ag_router::Completion::Truncated {
+                calls,
+                metadata,
+                reasoning_content,
+                text,
+            } => {
+                let truncated = TruncatedResponse::new(metadata.finish_reason(), text)
+                    .with_calls(Self::from_router_calls(calls)?);
+
+                ModelCompletion::new(metadata, ModelResponse::Truncated(truncated))
+                    .with_reasoning_content(reasoning_content)
             }
         })
     }
@@ -1705,6 +1718,12 @@ pub enum ModelResponse {
     ///
     /// The harness rejects an empty batch as a missing tool call.
     ToolCalls(Vec<tool::ToolCall>),
+    /// A response its provider stopped before it finished, at its
+    /// output-token limit or on a paused turn, as far as it got.
+    ///
+    /// The harness never validates it as a final answer and never runs its
+    /// calls; it continues the turn instead (see [`TruncatedResponse`]).
+    Truncated(TruncatedResponse),
 }
 
 impl ModelResponse {
@@ -1712,7 +1731,7 @@ impl ModelResponse {
     pub fn output(&self) -> Option<&Value> {
         match self {
             Self::Output(output) => Some(output),
-            Self::Text(_) | Self::ToolCall(_) | Self::ToolCalls(_) => None,
+            Self::Text(_) | Self::ToolCall(_) | Self::ToolCalls(_) | Self::Truncated(_) => None,
         }
     }
 
@@ -1720,7 +1739,7 @@ impl ModelResponse {
     pub fn text(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(text),
-            Self::Output(_) | Self::ToolCall(_) | Self::ToolCalls(_) => None,
+            Self::Output(_) | Self::ToolCall(_) | Self::ToolCalls(_) | Self::Truncated(_) => None,
         }
     }
 
@@ -1728,16 +1747,26 @@ impl ModelResponse {
     pub fn call(&self) -> Option<&tool::ToolCall> {
         match self {
             Self::ToolCall(call) => Some(call),
-            Self::Output(_) | Self::Text(_) | Self::ToolCalls(_) => None,
+            Self::Output(_) | Self::Text(_) | Self::ToolCalls(_) | Self::Truncated(_) => None,
         }
     }
 
-    /// Returns every intermediate native function call in this response.
+    /// Returns every intermediate native function call in this response
+    /// that may run; a truncated response's calls never do.
     pub fn calls(&self) -> &[tool::ToolCall] {
         match self {
-            Self::Output(_) | Self::Text(_) => &[],
+            Self::Output(_) | Self::Text(_) | Self::Truncated(_) => &[],
             Self::ToolCall(call) => std::slice::from_ref(call),
             Self::ToolCalls(calls) => calls,
+        }
+    }
+
+    /// Returns the response its provider stopped before it finished, when
+    /// present.
+    pub fn truncated(&self) -> Option<&TruncatedResponse> {
+        match self {
+            Self::Truncated(truncated) => Some(truncated),
+            Self::Output(_) | Self::Text(_) | Self::ToolCall(_) | Self::ToolCalls(_) => None,
         }
     }
 
@@ -1745,7 +1774,64 @@ impl ModelResponse {
         match self {
             Self::Output(_) | Self::Text(_) => ModelResponseType::Output,
             Self::ToolCall(_) | Self::ToolCalls(_) => ModelResponseType::ToolCall,
+            Self::Truncated(_) => ModelResponseType::Truncated,
         }
+    }
+}
+
+/// A model response its provider stopped before it finished, as far as it
+/// got: at its output-token limit (`max_tokens`, `length`, or
+/// `max_output_tokens`), or on an Anthropic paused turn (`pause_turn`).
+///
+/// A harness turn keeps its text, answers each of its calls with an error
+/// result instead of running it, and continues; after two such responses in
+/// a row, a third ends the turn with its partial answer as
+/// [`crate::RunOutput::Incomplete`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TruncatedResponse {
+    calls: Vec<tool::ToolCall>,
+    reason: String,
+    text: String,
+}
+
+impl TruncatedResponse {
+    /// Creates a truncated response stopped for `reason`, the provider's
+    /// finish reason, after writing `text`: assistant text, or the raw JSON
+    /// of a structured answer cut short.
+    pub fn new(reason: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            calls: Vec::new(),
+            reason: reason.into(),
+            text: text.into(),
+        }
+    }
+
+    /// Adds the calls the response started; the last may carry arguments
+    /// the stop cut short.
+    #[must_use]
+    pub fn with_calls(mut self, calls: Vec<tool::ToolCall>) -> Self {
+        self.calls = calls;
+
+        self
+    }
+
+    /// Returns the provider's finish reason.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// Returns the text written before the stop.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Returns the calls the response started, none of which run.
+    pub fn calls(&self) -> &[tool::ToolCall] {
+        &self.calls
+    }
+
+    pub(crate) fn into_parts(self) -> (String, String, Vec<tool::ToolCall>) {
+        (self.reason, self.text, self.calls)
     }
 }
 

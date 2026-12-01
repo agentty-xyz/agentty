@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::num::NonZeroU32;
+use std::ops::ControlFlow;
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -36,7 +37,7 @@ use crate::lifecycle::{
 use crate::limit::LimitKind;
 use crate::model::{
     CompletionMetadata, Model, ModelError, ModelMessage, ModelRequest, ModelResponse,
-    ReasoningEffort, ensure_unique_tool_call_ids,
+    ReasoningEffort, TruncatedResponse, ensure_unique_tool_call_ids,
 };
 use crate::read::{self, ReadTool};
 use crate::repetition::{self, RepeatedCalls, Repetition};
@@ -90,6 +91,32 @@ pub(crate) const MAX_CONSECUTIVE_MALFORMED_TOOL_RESPONSES: usize = 3;
 /// one, while a provider whose window cannot hold even the mandatory content
 /// stops after a bounded number of wasted requests.
 pub(crate) const MAX_CONTEXT_OVERFLOW_RECOVERIES: usize = 2;
+
+/// Responses in a row the provider may stop before they finish, at their
+/// output-token limit or on a paused turn, that a turn continues; one more
+/// ends the turn with the partial answer marked incomplete instead of
+/// failing it. A response that finishes resets the count.
+pub(crate) const MAX_OUTPUT_CONTINUATIONS: usize = 2;
+
+/// Request-only feedback after an answer the provider stopped before it
+/// finished; the cut-off answer itself stays in the turn's history.
+const OUTPUT_CONTINUATION_FEEDBACK: &str =
+    "[harness] Your previous response hit the output limit and was cut off. Do not recap or start \
+     over: continue from where it stopped, and finish in smaller pieces, such as several smaller \
+     tool calls or a shorter answer.";
+
+/// Request-only feedback after a structured answer the provider stopped
+/// before it finished, which must be whole to validate.
+const STRUCTURED_OUTPUT_CONTINUATION_FEEDBACK: &str =
+    "[harness] Your previous response hit the output limit and was cut off. Do not recap or start \
+     over: do any remaining work in smaller pieces, such as several smaller tool calls, then \
+     reply with one complete, shorter JSON value that matches the output schema.";
+
+/// Error that answers each call of a response the provider stopped before
+/// it finished; none of its calls run.
+const TRUNCATED_CALL_FEEDBACK: &str = "Not run: your response hit the output limit before this \
+                                       tool call was complete. Resend it with smaller arguments, \
+                                       such as splitting a large write into several calls.";
 
 /// Status of the error result answering a host tool call that ran but whose
 /// result was too large to send.
@@ -357,35 +384,216 @@ impl Engine<'_> {
             self.record_turn_request(state, activity, &sent);
             self.publish_requests(state).await?;
 
-            let (calls, batched) = match response {
-                ModelResponse::Output(output) => {
-                    let content = output.to_string();
-
-                    return Ok(self
-                        .finish(request, output, content, reasoning_content, open)
-                        .await);
-                }
-                ModelResponse::Text(text) => {
-                    let output = Value::String(text.clone());
-
-                    return Ok(self
-                        .finish(request, output, text, reasoning_content, open)
-                        .await);
-                }
-                ModelResponse::ToolCall(call) => (vec![call], false),
-                ModelResponse::ToolCalls(calls) => {
-                    if calls.is_empty() {
-                        return Err(ModelError::MissingToolCall.into());
-                    }
-                    ensure_unique_tool_call_ids(&calls)?;
-
-                    (calls, true)
-                }
-            };
-            let calls = self.resolve_read_paths(calls).await;
-            self.run_tool_round(&calls, batched, turn_id, &mut request, state, open)
-                .await?;
+            let answered = (response, reasoning_content, open);
+            match self
+                .act_on_response(answered, request, turn_id, state)
+                .await?
+            {
+                ControlFlow::Break(finished) => return Ok(finished),
+                ControlFlow::Continue(next) => request = next,
+            }
         }
+    }
+
+    /// Acts on one accepted `response` with its reasoning and the items it
+    /// streamed: ends the turn with a final answer, runs its tool calls, or
+    /// continues after a response cut short, or ends the turn incomplete
+    /// once it stays cut short. Returns the request the turn continues with.
+    async fn act_on_response(
+        &self,
+        (response, reasoning_content, open): (ModelResponse, Option<String>, OpenItems),
+        mut request: ModelRequest,
+        turn_id: Option<LifecycleId>,
+        state: &mut TurnState,
+    ) -> Result<ControlFlow<(Value, ModelRequest), ModelRequest>, TurnError> {
+        let (calls, batched) = match response {
+            ModelResponse::Output(output) => {
+                let content = output.to_string();
+                let finished = self
+                    .finish(request, output, content, reasoning_content, open)
+                    .await;
+
+                return Ok(ControlFlow::Break(finished));
+            }
+            // A text answer finishes the one cut short before it.
+            ModelResponse::Text(text) => {
+                let output = Value::String(state.continuations.answer(&text));
+                let finished = self
+                    .finish(request, output, text, reasoning_content, open)
+                    .await;
+
+                return Ok(ControlFlow::Break(finished));
+            }
+            ModelResponse::Truncated(truncated) => {
+                if state.continuations.consecutive == MAX_OUTPUT_CONTINUATIONS {
+                    let finished = self
+                        .finish_incomplete(request, truncated, reasoning_content, open, state)
+                        .await;
+
+                    return Ok(ControlFlow::Break(finished));
+                }
+                self.continue_truncated(truncated, reasoning_content, &mut request, state, open)
+                    .await?;
+
+                return Ok(ControlFlow::Continue(request));
+            }
+            ModelResponse::ToolCall(call) => (vec![call], false),
+            ModelResponse::ToolCalls(calls) => {
+                if calls.is_empty() {
+                    return Err(ModelError::MissingToolCall.into());
+                }
+                ensure_unique_tool_call_ids(&calls)?;
+
+                (calls, true)
+            }
+        };
+        // Tool calls may finish an answer cut short, which the turn's final
+        // answer still joins.
+        state.continuations.consecutive = 0;
+        let calls = self.resolve_read_paths(calls).await;
+        self.run_tool_round(&calls, batched, turn_id, &mut request, state, open)
+            .await?;
+
+        Ok(ControlFlow::Continue(request))
+    }
+
+    /// Continues the turn after `truncated`, a response the provider
+    /// stopped before it finished. A cut-off answer is journaled and
+    /// followed by request-only feedback asking the model to finish it in
+    /// smaller pieces; cut-off calls are journaled and each answered with an
+    /// error result asking to resend it smaller, without running any.
+    async fn continue_truncated(
+        &self,
+        truncated: TruncatedResponse,
+        reasoning_content: Option<String>,
+        request: &mut ModelRequest,
+        state: &mut TurnState,
+        open: OpenItems,
+    ) -> Result<(), TurnError> {
+        let (_, text, calls) = truncated.into_parts();
+        state.continuations.consecutive += 1;
+        state.continuations.count += 1;
+        if !calls.is_empty() {
+            // Text beside calls is no part of the answer.
+            return self
+                .answer_truncated_calls(&calls, request, &state.rounds, open)
+                .await;
+        }
+        state
+            .continuations
+            .cut_short(&text, request.schema().is_none());
+        self.publish_message(
+            (reasoning_content.as_deref(), open.reasoning),
+            (Some(text.as_str()), open.message),
+        )
+        .await;
+        request.record_output_with_reasoning(text, reasoning_content);
+        if let Some(message) = request.messages().last() {
+            Self::persist(state.rounds.recorder.as_ref(), message).await?;
+        }
+        request.record_feedback(
+            if request.schema().is_some() {
+                STRUCTURED_OUTPUT_CONTINUATION_FEEDBACK
+            } else {
+                OUTPUT_CONTINUATION_FEEDBACK
+            }
+            .to_string(),
+        );
+
+        Ok(())
+    }
+
+    /// Records the `calls` of a response cut short and journals them, then
+    /// answers each with an error result asking to resend it smaller.
+    async fn answer_truncated_calls(
+        &self,
+        calls: &[ToolCall],
+        request: &mut ModelRequest,
+        rounds: &ToolRounds,
+        open: OpenItems,
+    ) -> Result<(), TurnError> {
+        let OpenItems {
+            calls: mut call_items,
+            message,
+            reasoning,
+        } = open;
+        self.publish_calls_message(calls, reasoning, message).await;
+        Self::record_calls(calls, calls.len() > 1, request, rounds).await?;
+        for (index, call) in calls.iter().enumerate() {
+            let item = match call_items.remove(&index) {
+                Some(id) => Some(id),
+                None => self.start_item(ItemKind::ToolCall).await,
+            };
+            if let Some(id) = item {
+                self.publish(RunEventKind::ToolCallRequested {
+                    arguments: call.arguments_json().unwrap_or_default(),
+                    call_id: call.id().to_string(),
+                    id,
+                    name: call.name().to_string(),
+                })
+                .await;
+            }
+            let (result, activity) = rejected_call(
+                call.name(),
+                HostToolOutcome::Rejected,
+                TRUNCATED_CALL_FEEDBACK,
+                Instant::now(),
+            );
+            let item = item.map(|id| (id, ToolCallItem::new(call, &result, &activity)));
+            Self::persist(
+                rounds.recorder.as_ref(),
+                request.record_tool_result(call, result),
+            )
+            .await?;
+            if let Some((id, item)) = item {
+                self.publish(RunEventKind::ItemCompleted {
+                    id,
+                    item: Item::ToolCall(item),
+                })
+                .await;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Ends the turn with `truncated`, a response still cut short after
+    /// the turn's continuations, as its partial answer marked incomplete:
+    /// in text mode joined after the answers cut short before it, otherwise
+    /// the latest nonblank one. Text beside calls is no part of the answer;
+    /// the calls are dropped unrun, and their streamed items stay open. The
+    /// turn's final assistant message records what the answer holds beyond
+    /// the turn's earlier messages: in text mode the response's own answer,
+    /// otherwise the whole partial answer.
+    async fn finish_incomplete(
+        &self,
+        request: ModelRequest,
+        truncated: TruncatedResponse,
+        reasoning_content: Option<String>,
+        open: OpenItems,
+        state: &mut TurnState,
+    ) -> (Value, ModelRequest) {
+        let (_, text, calls) = truncated.into_parts();
+        let text_mode = request.schema().is_none();
+        let answered = if calls.is_empty() {
+            text
+        } else {
+            String::new()
+        };
+        state.continuations.cut_short(&answered, text_mode);
+        state.continuations.incomplete = true;
+        let mut partial = state.continuations.finished();
+        schema_contract::clip_to_content_bound(&mut partial);
+        let content = if text_mode { answered } else { partial.clone() };
+
+        self.finish(
+            request,
+            Value::String(partial),
+            content,
+            reasoning_content,
+            open,
+        )
+        .await
     }
 
     /// Returns `calls` with each `read` path sent as an absolute path inside
@@ -518,8 +726,8 @@ impl Engine<'_> {
     /// provider rejected as exceeding its context window is refitted under
     /// a lower calibrated ceiling and re-sent; the rejection fails the turn
     /// only once the recoveries are spent or the refit cannot shrink it. Any
-    /// other failed request whose provider reported usage, such as one cut
-    /// off at its output-token limit, is recorded like an answered one, so
+    /// other failed request whose provider reported usage, such as a
+    /// refusal, is recorded like an answered one, so
     /// its usage counts toward the turn's usage, cost, and report; a
     /// rejected output past the recoveries is still reported as rejected.
     fn recover(
@@ -1041,6 +1249,11 @@ impl Engine<'_> {
                 estimated_weight,
                 calibration,
             ));
+            // A summary cut short cannot be continued: it fails like a
+            // request the provider failed, its usage counted.
+            if matches!(response, ModelResponse::Truncated(_)) {
+                return Err(ContextSummaryErrorType::Model.into());
+            }
             let ModelResponse::Output(summary) = response else {
                 if corrections == MAX_OUTPUT_CORRECTIONS || request.tools().is_empty() {
                     return Err(ContextSummaryErrorType::InvalidOutput.into());
@@ -1493,7 +1706,8 @@ impl Engine<'_> {
 
     /// Validates a final answer against the request's `output` mode:
     /// structured output against its schema, text as nonblank and bounded.
-    /// An answer in the other mode is invalid; tool calls pass.
+    /// An answer in the other mode is invalid; tool calls and a response
+    /// cut short pass.
     fn validate_output(output: &OutputMode, response: &ModelResponse) -> Result<(), ModelError> {
         match (output.schema(), response) {
             (Some(schema), ModelResponse::Output(output)) => schema
@@ -1502,7 +1716,12 @@ impl Engine<'_> {
             (None, ModelResponse::Text(text)) if !text.trim().is_empty() => {
                 schema_contract::ensure_content_size(text).map_err(ModelError::from_validation)
             }
-            (_, ModelResponse::ToolCall(_) | ModelResponse::ToolCalls(_)) => Ok(()),
+            (
+                _,
+                ModelResponse::ToolCall(_)
+                | ModelResponse::ToolCalls(_)
+                | ModelResponse::Truncated(_),
+            ) => Ok(()),
             _ => Err(ModelError::InvalidResponse),
         }
     }
@@ -1851,6 +2070,57 @@ struct TurnState {
     /// The turn's switch to its model's fallback structured-output mode,
     /// if it made one.
     structured_output_fallbacks: Vec<StructuredOutputFallback>,
+    /// The turn's continuations of responses cut short.
+    continuations: Continuations,
+}
+
+/// What a turn did with the responses its provider stopped before they
+/// finished.
+#[derive(Default)]
+struct Continuations {
+    /// Responses cut short in a row since the last one that finished.
+    consecutive: usize,
+    /// Responses cut short that the turn continued.
+    count: usize,
+    /// The turn ended with a response still cut short.
+    incomplete: bool,
+    /// Answer of the responses cut short since the turn's last answer,
+    /// across any tool rounds between them: in text mode their text joined,
+    /// otherwise the latest nonblank one.
+    partial: String,
+}
+
+impl Continuations {
+    /// Records a response that finished with the text answer `text`, and
+    /// returns it joined after the partial answer cut short before it. An
+    /// answer the join takes past the response content bound keeps its
+    /// leading text within it and leaves the turn incomplete.
+    fn answer(&mut self, text: &str) -> String {
+        let mut answer = self.finished() + text;
+        if schema_contract::clip_to_content_bound(&mut answer) {
+            self.incomplete = true;
+        }
+
+        answer
+    }
+
+    /// Keeps `text`, the answer of a response cut short, in a text-mode
+    /// turn when `text_mode` holds.
+    fn cut_short(&mut self, text: &str, text_mode: bool) {
+        if text_mode {
+            self.partial.push_str(text);
+        } else if !text.trim().is_empty() {
+            text.clone_into(&mut self.partial);
+        }
+    }
+
+    /// Records a response that finished, and returns the partial answer
+    /// cut short before it.
+    fn finished(&mut self) -> String {
+        self.consecutive = 0;
+
+        std::mem::take(&mut self.partial)
+    }
 }
 
 impl TurnState {
@@ -1871,6 +2141,7 @@ impl TurnState {
             running_tools: false,
             sandbox_warning: None,
             structured_output_fallbacks: Vec::new(),
+            continuations: Continuations::default(),
         }
     }
 
@@ -1905,6 +2176,7 @@ impl TurnState {
         .with_context_summary_failures(self.context_fit.summary_failures())
         .with_sandbox_warning(self.sandbox_warning.clone())
         .with_structured_output_fallbacks(std::mem::take(&mut self.structured_output_fallbacks))
+        .with_output_continuations(self.continuations.count, self.continuations.incomplete)
     }
 
     /// Records the already published `prior` requests ahead of the turn's

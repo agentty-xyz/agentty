@@ -155,11 +155,11 @@ model, it stays stored; resume it with a matching harness.
 `Session::usage` sums the tokens and cost of every settled turn into `UsageTotals`. Each
 turn records its usage when admitted and as its model requests complete, so failed,
 limit-stopped, and interrupted turns keep the usage of their completed requests; a
-failed usage write stops the turn. A request that fails with provider-reported usage,
-such as a response cut off at its output-token limit, counts like a completed one in the
-turn's usage, cost, and report; a custom `Model` reports it with
-`ModelError::with_metadata`. Turns stored before usage was recorded take unpriced usage
-from their stored outcome when run with a host request ID, and otherwise count as
+failed usage write stops the turn. A response cut off at its output-token limit counts
+like any completed one, and so does a request that fails with provider-reported usage,
+such as a refusal, in the turn's usage, cost, and report; a custom `Model` reports it
+with `ModelError::with_metadata`. Turns stored before usage was recorded take unpriced
+usage from their stored outcome when run with a host request ID, and otherwise count as
 `unknown_turns`, never as zero.
 
 ## Custom tools
@@ -349,13 +349,24 @@ async fn review(
   output limit, whichever is larger; `ModelClient` sends it to every provider that
   accepts a bound, and other `Model` implementations read it from
   `ModelRequest::sized_output_tokens` and report applying it through
-  `Model::applies_output_bound`. A response the bound cuts short fails as an incomplete
-  response that keeps the last 512 characters it generated. Text output needs a model
-  whose `Model::supports_text_output` holds (`ModelClient` does), and a bound must suit
-  the provider (the ChatGPT plan takes none, the OpenAI API at least 16); otherwise the
-  run fails with `ErrorKind::Config` before any request. Providers that state the schema
-  in a leading prompt message (Kimi, Qwen, OpenAI-compatible) miss the cached prefix
-  when a run changes the output mode.
+  `Model::applies_output_bound`. A response the bound cuts short, or an Anthropic
+  `pause_turn`, arrives as `ModelResponse::Truncated` (a custom `Model` returns a
+  `TruncatedResponse`) and continues the turn: a cut-off answer is journaled and
+  followed by request-only feedback asking the model to finish in smaller pieces, and
+  each cut-off tool call is answered with an error result asking to resend it smaller,
+  never run; text beside cut-off calls is no part of the answer. A text answer finishes
+  the ones cut short before it, also across tool rounds between them, so the run's text
+  joins them; a join past the response content bound is cut to it and ends incomplete.
+  After two such responses in a row, a third ends the run with `RunOutput::Incomplete`
+  holding the partial answer (in a JSON run, the raw text of the latest one) and
+  `TurnReport::output_incomplete`; `TurnReport::output_continuations` counts the
+  continuations. A response that finishes resets the count, and a summary request cut
+  short fails like any other failed summary. Text output needs a model whose
+  `Model::supports_text_output` holds (`ModelClient` does), and a bound must suit the
+  provider (the ChatGPT plan takes none, the OpenAI API at least 16); otherwise the run
+  fails with `ErrorKind::Config` before any request. Providers that state the schema in
+  a leading prompt message (Kimi, Qwen, OpenAI-compatible) miss the cached prefix when a
+  run changes the output mode.
 - **Runs can be bounded.** `RunRequest::limits` takes `RunLimits` for model requests,
   tool calls, input plus output tokens, and wall-clock time; every limit is unset by
   default and none is stored with the session. A run that reaches one fails with
@@ -1009,9 +1020,10 @@ note. The API requires an output bound, so a request sent without a generation o
 harness-sized bound sends `max_tokens` 38,400, the capped output limit, for a cataloged
 model through `ModelClient::anthropic`, and otherwise 16,000
 (`ProviderSpec::with_fallback_max_tokens`). Usage counts cache reads and cache writes as
-input, and `Usage::cache_write` reports the writes. A `refusal` or `max_tokens` stop
-fails as an incomplete response, a `model_context_window_exceeded` stop or a "prompt is
-too long" `400` as a context overflow, and an HTTP `529` as `ErrorKind::Overloaded`.
+input, and `Usage::cache_write` reports the writes. A `max_tokens` or `pause_turn` stop
+returns a truncated response, a `refusal` stop fails as an incomplete response, a
+`model_context_window_exceeded` stop or a "prompt is too long" `400` as a context
+overflow, and an HTTP `529` as `ErrorKind::Overloaded`.
 
 `ModelProvider::pricing` returns each per-token model's list prices as
 `catalog::Pricing` in integer micro-USD per million tokens, and

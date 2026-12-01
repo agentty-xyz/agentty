@@ -1294,6 +1294,7 @@ impl core::marker::StructuralPartialEq for ag_harness::lifecycle::LifecycleEvent
 #[non_exhaustive] pub enum ag_harness::lifecycle::ModelResponseType
 pub ag_harness::lifecycle::ModelResponseType::Output
 pub ag_harness::lifecycle::ModelResponseType::ToolCall
+pub ag_harness::lifecycle::ModelResponseType::Truncated
 impl core::clone::Clone for ag_harness::lifecycle::ModelResponseType
 pub fn ag_harness::lifecycle::ModelResponseType::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::lifecycle::ModelResponseType
@@ -1637,11 +1638,13 @@ pub ag_harness::model::ModelResponse::Output(serde_json::value::Value)
 pub ag_harness::model::ModelResponse::Text(alloc::string::String)
 pub ag_harness::model::ModelResponse::ToolCall(ag_harness::tool::ToolCall)
 pub ag_harness::model::ModelResponse::ToolCalls(alloc::vec::Vec<ag_harness::tool::ToolCall>)
+pub ag_harness::model::ModelResponse::Truncated(ag_harness::model::TruncatedResponse)
 impl ag_harness::model::ModelResponse
 pub fn ag_harness::model::ModelResponse::call(&self) -> core::option::Option<&ag_harness::tool::ToolCall>
 pub fn ag_harness::model::ModelResponse::calls(&self) -> &[ag_harness::tool::ToolCall]
 pub fn ag_harness::model::ModelResponse::output(&self) -> core::option::Option<&serde_json::value::Value>
 pub fn ag_harness::model::ModelResponse::text(&self) -> core::option::Option<&str>
+pub fn ag_harness::model::ModelResponse::truncated(&self) -> core::option::Option<&ag_harness::model::TruncatedResponse>
 impl core::clone::Clone for ag_harness::model::ModelResponse
 pub fn ag_harness::model::ModelResponse::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::model::ModelResponse
@@ -1860,6 +1863,21 @@ pub fn ag_harness::model::ModelRequest::eq(&self, &Self) -> bool
 impl core::fmt::Debug for ag_harness::model::ModelRequest
 pub fn ag_harness::model::ModelRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_harness::model::ModelRequest
+pub struct ag_harness::model::TruncatedResponse
+impl ag_harness::model::TruncatedResponse
+pub fn ag_harness::model::TruncatedResponse::calls(&self) -> &[ag_harness::tool::ToolCall]
+pub fn ag_harness::model::TruncatedResponse::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ag_harness::model::TruncatedResponse::reason(&self) -> &str
+pub fn ag_harness::model::TruncatedResponse::text(&self) -> &str
+pub fn ag_harness::model::TruncatedResponse::with_calls(self, alloc::vec::Vec<ag_harness::tool::ToolCall>) -> Self
+impl core::clone::Clone for ag_harness::model::TruncatedResponse
+pub fn ag_harness::model::TruncatedResponse::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::model::TruncatedResponse
+impl core::cmp::PartialEq for ag_harness::model::TruncatedResponse
+pub fn ag_harness::model::TruncatedResponse::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::model::TruncatedResponse
+pub fn ag_harness::model::TruncatedResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_harness::model::TruncatedResponse
 pub trait ag_harness::model::ContextEstimator: core::marker::Send + core::marker::Sync
 pub fn ag_harness::model::ContextEstimator::message_weight(&self, &ag_harness::model::ModelMessage) -> u64
 pub fn ag_harness::model::ContextEstimator::request_weight(&self, core::option::Option<&ag_router::schema::OutputSchema>) -> u64
@@ -3542,7 +3560,9 @@ pub fn ag_harness::turn::TurnReport::duration(&self) -> core::time::Duration
 pub fn ag_harness::turn::TurnReport::history(&self) -> ag_harness::turn::HistoryActivity
 pub fn ag_harness::turn::TurnReport::malformed_tool_calls(&self) -> usize
 pub fn ag_harness::turn::TurnReport::model_requests(&self) -> &[ag_harness::turn::ModelRequestActivity]
+pub fn ag_harness::turn::TurnReport::output_continuations(&self) -> usize
 pub fn ag_harness::turn::TurnReport::output_corrections(&self) -> usize
+pub fn ag_harness::turn::TurnReport::output_incomplete(&self) -> bool
 pub fn ag_harness::turn::TurnReport::repetition_nudges(&self) -> usize
 pub fn ag_harness::turn::TurnReport::sandbox_warning(&self) -> core::option::Option<&ag_harness::sandbox::SandboxWarning>
 pub fn ag_harness::turn::TurnReport::structured_output_fallbacks(&self) -> &[ag_harness::turn::StructuredOutputFallback]
@@ -3898,6 +3918,7 @@ pub fn ag_harness::event::RunEventKind::serialize<__S>(&self, __S) -> core::resu
 impl<'de> serde_core::de::Deserialize<'de> for ag_harness::event::RunEventKind
 pub fn ag_harness::event::RunEventKind::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub enum ag_harness::RunOutput
+pub ag_harness::RunOutput::Incomplete(alloc::string::String)
 pub ag_harness::RunOutput::Json(serde_json::value::Value)
 pub ag_harness::RunOutput::Text(alloc::string::String)
 impl ag_harness::RunOutput
@@ -4700,7 +4721,9 @@ pub fn ag_harness::turn::TurnReport::duration(&self) -> core::time::Duration
 pub fn ag_harness::turn::TurnReport::history(&self) -> ag_harness::turn::HistoryActivity
 pub fn ag_harness::turn::TurnReport::malformed_tool_calls(&self) -> usize
 pub fn ag_harness::turn::TurnReport::model_requests(&self) -> &[ag_harness::turn::ModelRequestActivity]
+pub fn ag_harness::turn::TurnReport::output_continuations(&self) -> usize
 pub fn ag_harness::turn::TurnReport::output_corrections(&self) -> usize
+pub fn ag_harness::turn::TurnReport::output_incomplete(&self) -> bool
 pub fn ag_harness::turn::TurnReport::repetition_nudges(&self) -> usize
 pub fn ag_harness::turn::TurnReport::sandbox_warning(&self) -> core::option::Option<&ag_harness::sandbox::SandboxWarning>
 pub fn ag_harness::turn::TurnReport::structured_output_fallbacks(&self) -> &[ag_harness::turn::StructuredOutputFallback]

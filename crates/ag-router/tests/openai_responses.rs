@@ -665,32 +665,38 @@ async fn classifies_other_stream_failures_as_provider_errors()
 }
 
 #[tokio::test]
-async fn keeps_the_tail_of_the_last_item_a_response_cut_short_generated()
--> Result<(), Box<dyn std::error::Error>> {
+async fn keeps_what_a_response_cut_short_generated() -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
     let cut_short = json!({
         "type": "response.incomplete",
-        "response": {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
+        "response": {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": {"input_tokens": 5, "output_tokens": 128_000}
+        }
     });
-    let thinking = [
+    let reasoning = json!({
+        "type": "reasoning",
+        "summary": [{"type": "summary_text", "text": "Plan."}]
+    });
+    let answer = [
+        item_done(reasoning.clone()),
         item_done(json!({
-            "type": "reasoning",
-            "summary": [{"type": "summary_text", "text": "Plan."}],
-            "content": [{"type": "reasoning_text", "text": "think think"}]
+            "type": "message",
+            "role": "assistant",
+            "content": [
+                {"type": "output_text", "text": "again "},
+                {"type": "output_text", "text": "and again"}
+            ]
         })),
         cut_short.clone(),
     ];
-    let summarized = [
-        item_done(json!({
-            "type": "reasoning",
-            "summary": [{"type": "summary_text", "text": "Summary only."}]
-        })),
-        cut_short.clone(),
-    ];
+    let thinking = [item_done(reasoning.clone()), cut_short.clone()];
     let call = [
+        item_done(function_call_item("call_1", "a")),
         item_done(json!({
             "type": "function_call",
-            "call_id": "call_1",
+            "call_id": "call_2",
             "name": "write",
             "arguments": "{\"content\":\"aaa"
         })),
@@ -698,24 +704,60 @@ async fn keeps_the_tail_of_the_last_item_a_response_cut_short_generated()
     ];
 
     // Act
-    let mut tails = Vec::new();
-    for events in [&thinking[..], &summarized, &call] {
-        match streamed_failure(events, user_request("openai/gpt-6.1-sol")?)
-            .await?
-            .root_cause()
-        {
-            ModelError::IncompleteResponse { tail, .. } => tails.push(tail.clone()),
-            error => return Err(format!("unexpected failure: {error:?}").into()),
+    let mut truncated = Vec::new();
+    for events in [&answer[..], &thinking, &call] {
+        let server = MockServer::start().await;
+        mount_stream(&server, events).await;
+        let request = user_request("openai/gpt-6.1-sol")?;
+        match router(&server, &request.model).execute(request).await? {
+            Completion::Truncated {
+                calls,
+                metadata,
+                reasoning_content,
+                text,
+            } => truncated.push((
+                text,
+                reasoning_content.is_some(),
+                calls
+                    .iter()
+                    .map(|call| format!("{}: {}", call.id(), call.arguments_json()))
+                    .collect::<Vec<_>>(),
+                metadata.finish_reason().to_string(),
+                metadata.usage().and_then(|usage| usage.output_tokens()),
+            )),
+            completion => return Err(format!("unexpected completion: {completion:?}").into()),
         }
     }
 
     // Assert
+    let limit = "max_output_tokens".to_string();
     assert_eq!(
-        tails,
+        truncated,
         [
-            Some("think think".to_string()),
-            Some("Summary only.".to_string()),
-            Some("{\"content\":\"aaa".to_string()),
+            (
+                "again and again".to_string(),
+                true,
+                Vec::new(),
+                limit.clone(),
+                Some(128_000)
+            ),
+            (
+                String::new(),
+                false,
+                Vec::new(),
+                limit.clone(),
+                Some(128_000)
+            ),
+            (
+                String::new(),
+                false,
+                vec![
+                    "call_1: {\"path\":\"a\"}".to_string(),
+                    "call_2: {}".to_string()
+                ],
+                limit,
+                Some(128_000)
+            ),
         ]
     );
 
@@ -727,18 +769,6 @@ async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn 
 {
     // Arrange
     let incomplete = [
-        item_done(json!({
-            "type": "reasoning",
-            "summary": [{"type": "summary_text", "text": "Plan."}]
-        })),
-        item_done(json!({
-            "type": "message",
-            "role": "assistant",
-            "content": [
-                {"type": "output_text", "text": "again "},
-                {"type": "output_text", "text": "and again"}
-            ]
-        })),
         item_done(json!({"type": "web_search_call"})),
         json!({
             "type": "response.incomplete",
@@ -749,6 +779,10 @@ async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn 
             }
         }),
     ];
+    let filtered = [json!({
+        "type": "response.incomplete",
+        "response": {"status": "incomplete", "incomplete_details": {"reason": "content_filter"}}
+    })];
     let unknown_status = [json!({"type": "response.completed", "response": {"status": "queued"}})];
     let refused = [
         item_done(json!({
@@ -762,6 +796,7 @@ async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn 
 
     // Act
     let incomplete = streamed_failure(&incomplete, user_request("openai/gpt-6.1-sol")?).await?;
+    let filtered = streamed_failure(&filtered, user_request("openai/gpt-6.1-sol")?).await?;
     let unknown_status =
         streamed_failure(&unknown_status, user_request("openai/gpt-6.1-sol")?).await?;
     let refused = streamed_failure(&refused, user_request("openai/gpt-6.1-sol")?).await?;
@@ -770,8 +805,11 @@ async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn 
     // Assert
     assert!(matches!(
         incomplete.root_cause(),
-        ModelError::IncompleteResponse { reason, tail: Some(tail) }
-            if reason == "max_output_tokens" && tail == "again and again"
+        ModelError::UnsupportedToolType { kind } if kind == "web_search_call"
+    ));
+    assert!(matches!(
+        filtered.root_cause(),
+        ModelError::IncompleteResponse { reason, tail: None } if reason == "content_filter"
     ));
     assert_eq!(
         incomplete

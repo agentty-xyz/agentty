@@ -260,6 +260,102 @@ async fn unavailable_tool_provider() -> MockServer {
     server
 }
 
+/// Partial answer every response to the long-report prompt gets to before
+/// its output limit cuts it off.
+const CUT_OFF_ANSWER: &str = "The report covers three sections. The first";
+
+/// Scripts a provider whose every response to the long-report prompt is cut
+/// off at its output limit, continuations included.
+async fn cut_off_provider() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_string_contains("Write the long report"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "length",
+                "message": {"content": format!("{{\"answer\": \"{CUT_OFF_ANSWER}")}
+            }],
+            "usage": {"prompt_tokens": 30, "completion_tokens": 4_096, "total_tokens": 4_126}
+        })))
+        .mount(&server)
+        .await;
+
+    server
+}
+
+#[tokio::test]
+async fn test_harness_session_keeps_an_answer_cut_off_at_the_output_limit() -> E2eResult {
+    // Arrange
+    let server = cut_off_provider().await;
+
+    // Act, Assert
+    FeatureTest::new("harness_cut_off_answer")
+        .with_git()
+        .env("OPENAI_COMPATIBLE_BASE_URL", NO_LOCAL_SERVER)
+        .env("MODEL_API_KEY", "test-key")
+        .env("MODEL_API_BASE_URL", server.uri())
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .press_key("a")
+                    .wait_for_text("Start immediately", 5000)
+                    .press_key("Enter")
+                    .step(common::wait_for_prompt_composer())
+                    .compose(&switch_to_harness_muse_model())
+                    .write_text("Write the long report")
+                    .wait_for_text("Write the long report", 3000)
+                    .press_key("Enter")
+                    .eventually(
+                        Duration::from_secs(30),
+                        Duration::from_millis(100),
+                        |frame| {
+                            let full = Region::full(frame.cols(), frame.rows());
+                            assertion::match_text_in_region(frame, "[Incomplete Answer]", &full)?;
+                            assertion::match_text_in_region(frame, CUT_OFF_ANSWER, &full)?;
+                            for hidden in ["Working...", "Status:"] {
+                                assertion::match_not_visible(frame, hidden)?;
+                            }
+
+                            Ok(())
+                        },
+                    )
+                    .capture_labeled(
+                        "harness_cut_off_answer",
+                        "Harness session kept an answer cut off at the output limit",
+                    )
+            },
+            |frame, _report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(frame, "[Incomplete Answer]", &full);
+                    assertion::assert_text_in_region(frame, CUT_OFF_ANSWER, &full);
+                    // The notice describes how the turn ran, so it precedes
+                    // the partial answer it marks.
+                    let text = frame.all_text();
+                    assert!(text.find("[Incomplete Answer]") < text.rfind(CUT_OFF_ANSWER));
+                })
+            },
+        )
+        .await?;
+
+    let continued = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| String::from_utf8_lossy(&request.body).contains("hit the output limit"))
+        .count();
+    assert!(
+        continued >= 2,
+        "the turn should continue twice, got {continued}"
+    );
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn test_harness_session_continues_after_an_unavailable_tool_call() -> E2eResult {
     // Arrange

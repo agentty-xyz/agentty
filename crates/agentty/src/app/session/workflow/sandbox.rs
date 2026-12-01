@@ -126,9 +126,9 @@ impl SandboxNotices {
 
                 (!shown).then_some(text)
             }
-            TurnNotice::ContextCompacted { .. } | TurnNotice::ContextCompactionFailed { .. } => {
-                None
-            }
+            TurnNotice::ContextCompacted { .. }
+            | TurnNotice::ContextCompactionFailed { .. }
+            | TurnNotice::OutputIncomplete => None,
         }
     }
 

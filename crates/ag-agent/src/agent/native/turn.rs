@@ -18,6 +18,7 @@ use super::activity::ActivityBridge;
 use super::api_key::with_stored_api_keys;
 use super::config::{self, HarnessContext, ModelSelection, NativeHarnessConfig, RunOptions};
 use super::failure;
+use super::output::partial_answer;
 use super::sandbox::UTILITY_SANDBOX;
 use super::turn_error::NativeTurnError;
 use super::usage::UsageMeter;
@@ -25,6 +26,12 @@ use crate::agent::{
     InstructionDeliveryMode, PromptPreparationRequest, execution_policy, parse_turn_response,
     prepare_prompt_text,
 };
+
+/// Failure of a utility run whose answer stayed cut off at the model's
+/// output limit.
+const INCOMPLETE_UTILITY_OUTPUT: &str = "Harness turn failed: the model's answer stayed cut off \
+                                         at its output limit, so this prompt has no complete \
+                                         answer.";
 
 /// Prompt inputs for one native turn.
 pub(crate) struct NativePrompt<'a> {
@@ -85,7 +92,8 @@ pub(crate) fn reject_attachments(attachments: &[TurnPromptAttachment]) -> Result
 }
 
 /// Parses the validated output of a settled harness run into the shared
-/// protocol response.
+/// protocol response. A run left incomplete answers with the partial answer
+/// its last response got to.
 ///
 /// # Errors
 /// Returns an error when the schema-valid output still fails strict protocol
@@ -94,6 +102,9 @@ pub(crate) fn parse_output(
     output: &RunOutput,
     profile: ProtocolRequestProfile,
 ) -> Result<AgentResponse, String> {
+    if let RunOutput::Incomplete(text) = output {
+        return Ok(AgentResponse::plain(partial_answer(text)));
+    }
     let output = output.parse::<Value>().unwrap_or_default();
 
     parse_turn_response(AgentKind::Harness, &output.to_string(), profile)
@@ -185,6 +196,13 @@ pub(crate) async fn run_one_shot(
         .map_err(Unsettled::error)
         .map_err(cleanup_failure)?;
     let output = outcome.result.map_err(NativeTurnError::from_run)?;
+    // A utility run has no notice to mark a partial answer with, so it
+    // fails rather than hand its caller one as finished.
+    if matches!(output, RunOutput::Incomplete(_)) {
+        return Err(NativeTurnError::Failed(
+            INCOMPLETE_UTILITY_OUTPUT.to_string(),
+        ));
+    }
     let response = parse_output(&output, profile)?;
 
     Ok(OneShotSubmission { response, usage })

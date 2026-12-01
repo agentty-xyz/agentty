@@ -55,6 +55,8 @@ pub enum TranscriptNotice {
     MergeError,
     /// Main checkout changed during a provider turn.
     MainCheckoutWarning,
+    /// The turn's answer stayed cut off at the model's output limit.
+    OutputIncomplete,
     /// Prompt image-paste failure.
     PasteImageError,
     /// Queued prompt failure.
@@ -115,6 +117,7 @@ impl TranscriptNotice {
             Self::Merge => "[Merge]",
             Self::MergeError => "[Merge Error]",
             Self::MainCheckoutWarning => "[Main Checkout Warning]",
+            Self::OutputIncomplete => "[Incomplete Answer]",
             Self::PasteImageError => "[Paste Image Error]",
             Self::QueueError => "[Queue Error]",
             Self::Rebase => "[Sync]",

@@ -95,10 +95,12 @@ fn a_working_sandbox_adds_nothing_to_a_session_without_warnings() {
     // Act
     let available = sandbox.notice(&TurnNotice::SandboxAvailable, &[]);
     let compacted = sandbox.notice(&TurnNotice::ContextCompacted { model: None }, &[]);
+    let incomplete = sandbox.notice(&TurnNotice::OutputIncomplete, &[]);
 
     // Assert
     assert_eq!(available, None);
     assert_eq!(compacted, None);
+    assert_eq!(incomplete, None);
 }
 
 #[test]

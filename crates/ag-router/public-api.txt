@@ -99,6 +99,11 @@ pub ag_router::Completion::Text::text: alloc::string::String
 pub ag_router::Completion::ToolCalls
 pub ag_router::Completion::ToolCalls::calls: alloc::vec::Vec<ag_router::ToolCall>
 pub ag_router::Completion::ToolCalls::metadata: ag_router::CompletionMetadata
+pub ag_router::Completion::Truncated
+pub ag_router::Completion::Truncated::calls: alloc::vec::Vec<ag_router::ToolCall>
+pub ag_router::Completion::Truncated::metadata: ag_router::CompletionMetadata
+pub ag_router::Completion::Truncated::reasoning_content: core::option::Option<alloc::string::String>
+pub ag_router::Completion::Truncated::text: alloc::string::String
 impl core::clone::Clone for ag_router::Completion
 pub fn ag_router::Completion::clone(&self) -> Self
 impl core::cmp::Eq for ag_router::Completion

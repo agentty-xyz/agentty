@@ -316,7 +316,8 @@ pub(crate) async fn run() -> Result<(), DynError> {
             Ok(Ok(
                 Completion::Output { metadata, .. }
                 | Completion::Text { metadata, .. }
-                | Completion::ToolCalls { metadata, .. },
+                | Completion::ToolCalls { metadata, .. }
+                | Completion::Truncated { metadata, .. },
             )) => Ok(metadata),
             Ok(Err(error)) => error
                 .metadata()

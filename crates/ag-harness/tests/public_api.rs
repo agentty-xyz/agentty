@@ -21,6 +21,10 @@ mod model_registry_test;
 mod recovery_test;
 
 #[cfg(test)]
+#[path = "support/continuation.rs"]
+mod continuation_test;
+
+#[cfg(test)]
 #[path = "support/run_cost.rs"]
 mod run_cost_test;
 

@@ -27,11 +27,12 @@ use crate::file_system::MockFileSystem;
 use crate::harness::{Harness, HarnessBuilder};
 use crate::lifecycle::{
     ContextSummaryErrorType, ContextSummaryTrigger, LifecycleEvent, LifecycleEventKind,
+    ModelResponseType,
 };
 use crate::limit::{LimitKind, RunLimits};
 use crate::model::{
     CompletionMetadata, CompletionUsage, Model, ModelCompletion, ModelError, ModelMessage,
-    ModelMetadata, ModelProfile, ModelRequest, ModelResponse, ReasoningEffort,
+    ModelMetadata, ModelProfile, ModelRequest, ModelResponse, ReasoningEffort, TruncatedResponse,
 };
 use crate::repository::Repository;
 use crate::request_option::{GenerationParams, OutputMode};
@@ -40,7 +41,7 @@ use crate::run::{RunOutcome, RunRequest, Usage};
 use crate::schema_contract::OutputSchema;
 use crate::store::MemoryStore;
 use crate::tool::{ToolCall, ToolDefinition, ToolSet};
-use crate::turn::{ModelRequestPurpose, TurnOutcome};
+use crate::turn::{ModelRequestActivity, ModelRequestPurpose, TurnOutcome};
 use crate::usage::Cost;
 
 /// Weight budget that holds about five 8 KB file reads.
@@ -629,20 +630,19 @@ async fn failed_summaries_fall_back_and_stop_after_the_limit() {
 }
 
 #[tokio::test]
-async fn summaries_cut_off_at_their_output_limit_still_count_their_usage() {
+async fn summaries_cut_off_at_their_output_limit_fail_and_still_count_their_usage() {
     // Arrange
-    let usage = CompletionUsage::default()
-        .with_input_tokens(Some(900))
-        .with_output_tokens(Some(512));
     let cut_off = || {
-        Err(ModelError::IncompleteResponse {
-            reason: "max_tokens".to_string(),
-            tail: None,
-        }
-        .with_metadata(CompletionMetadata::new("max_tokens").with_usage(Some(usage))))
+        Ok(ModelResponse::Truncated(TruncatedResponse::new(
+            "max_tokens",
+            r#"{"context": "unfin"#,
+        )))
     };
     let (model, requests) = SummarizingModel::new((0..4).map(|_| cut_off()).collect());
-    let harness = harness(model, ContextSummaryPolicy::Enabled);
+    let (harness, events) = observed(harness(
+        model.reporting_summary_usage(900),
+        ContextSummaryPolicy::Enabled,
+    ));
 
     // Act
     let outcome = read_files(&harness).await;
@@ -651,14 +651,25 @@ async fn summaries_cut_off_at_their_output_limit_still_count_their_usage() {
     assert_eq!(summary_requests(&requests).len(), 2);
     let report = outcome.report();
     assert_eq!(report.context_summary_failures(), 2);
+    assert_eq!(report.output_continuations(), 0);
     let summaries = report
         .model_requests()
         .iter()
         .filter(|request| request.purpose() == ModelRequestPurpose::ContextSummary)
-        .map(|request| request.completion().and_then(CompletionMetadata::usage))
+        .map(ModelRequestActivity::response_type)
         .collect::<Vec<_>>();
-    assert_eq!(summaries, [Some(&usage), Some(&usage)]);
-    assert_eq!(Usage::from_report(report).output, 1_024);
+    assert_eq!(
+        summaries,
+        [ModelResponseType::Truncated, ModelResponseType::Truncated]
+    );
+    assert_eq!(Usage::from_report(report).input, 1_800);
+    assert!(summary_events(&events).iter().any(|event| matches!(
+        event,
+        LifecycleEventKind::ContextSummaryFailed {
+            error_type: ContextSummaryErrorType::Model,
+            ..
+        }
+    )));
 }
 
 #[tokio::test]

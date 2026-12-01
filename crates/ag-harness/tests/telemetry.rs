@@ -299,7 +299,6 @@ fn assert_duration_metric(metrics: &[&SdkMetric]) {
                         ("gen_ai.request.model", "invalid-output".to_string()),
                     ],
                     vec![
-                        ("error.type", "invalid_response".to_string()),
                         ("gen_ai.operation.name", "chat".to_string()),
                         ("gen_ai.provider.name", "alibaba_cloud".to_string()),
                         ("gen_ai.request.model", "incomplete".to_string()),
@@ -1404,7 +1403,7 @@ async fn records_client_metrics_after_late_provider_installation_for_all_outcome
     let incomplete = client(&incomplete_server, "incomplete")
         .complete(request("incomplete request"))
         .await
-        .expect_err("incomplete provider response should be returned");
+        .expect("a response cut short should complete as truncated");
     let failure = client(&failure_server, "failed")
         .complete(request("failing request"))
         .await
@@ -1429,10 +1428,7 @@ async fn records_client_metrics_after_late_provider_installation_for_all_outcome
         invalid_output.root_cause(),
         ag_harness::ModelError::SchemaViolation { .. }
     ));
-    assert!(matches!(
-        incomplete.root_cause(),
-        ag_harness::ModelError::IncompleteResponse { .. }
-    ));
+    assert!(incomplete.response().truncated().is_some());
     assert!(cancellation.is_cancelled());
     let resource_metrics = exporter
         .get_finished_metrics()

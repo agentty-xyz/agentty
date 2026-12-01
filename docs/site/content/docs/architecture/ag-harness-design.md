@@ -132,6 +132,8 @@ flowchart TD
     Model --> Tool{"Tool requested?"}
     Tool -->|yes| Execute["Persist call, run tool, persist result"]
     Execute --> Model
+    Model -->|cut off| Continue["Persist partial, ask to continue"]
+    Continue --> Model
     Tool -->|no| Complete["Persist output, complete turn"]
     Model -->|error| Failed["Persist failed turn"]
 ```
@@ -494,6 +496,12 @@ response. Diagnostics never include model content.
 - Validation forgives weak models without weakening the schema: leading `<think>`
   reasoning is dropped, and under a schema requiring only `answer` a plain-text reply
   stands as that answer.
+- A response cut off at its output-token limit, or an Anthropic paused turn, is a
+  truncated response rather than a failure. The engine journals its partial answer and
+  asks the model to finish in smaller pieces, and answers each cut-off tool call with an
+  error result instead of running it. After two such responses in a row, a third
+  completes the turn with its partial answer as `RunOutput::Incomplete`, which skips
+  schema validation and is flagged in the turn report.
 
 ## Observability
 

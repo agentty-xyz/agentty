@@ -269,6 +269,47 @@ fn final_output_replaces_the_committed_answer_it_streamed_as() {
 }
 
 #[test]
+fn incomplete_output_replaces_the_cut_off_answer_with_its_decoded_part() {
+    // Arrange
+    let mut projector = OutputProjector::default();
+    project(
+        &mut projector,
+        [
+            started(0, "message"),
+            text(0, "{\"answer\":\"Half an"),
+            request_completed(),
+        ],
+    );
+
+    // Act
+    let answered = project(
+        &mut projector,
+        [
+            completed(0, message("{\"answer\":\"Half an")),
+            completed(
+                9,
+                json!({"type": "output", "output": {"type": "incomplete", "value": "{\"answer\":\"Half an"}}),
+            ),
+        ],
+    );
+
+    // Assert
+    assert_eq!(
+        answered,
+        [
+            OutputEvent::Completed {
+                id: 0,
+                text: "Half an".to_string(),
+            },
+            OutputEvent::Answer {
+                replaces: Some(0),
+                text: "Half an".to_string(),
+            },
+        ]
+    );
+}
+
+#[test]
 fn discarded_response_is_dropped_once_the_next_response_streams() {
     // Arrange
     let mut projector = OutputProjector::default();

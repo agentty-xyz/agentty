@@ -939,8 +939,7 @@ async fn rejects_terminal_incomplete_and_unsupported_tool_call_completions()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
     let lookup = json!({"name": "lookup", "arguments": "{}"});
-    let partial_call = json!({"name": "write", "arguments": "{\"content\":\"aaa"});
-    let cases: [(&str, Value, ErrorPredicate); 9] = [
+    let cases: [(&str, Value, ErrorPredicate); 7] = [
         (
             "stop",
             json!({"content": "done", "tool_calls": [tool_call("function", &lookup)]}),
@@ -951,27 +950,8 @@ async fn rejects_terminal_incomplete_and_unsupported_tool_call_completions()
         }),
         (
             "length",
-            json!({"content": "partial", "reasoning_content": "plan"}),
-            |error| {
-                matches!(error, ModelError::IncompleteResponse { reason, tail: Some(tail) }
-                    if reason == "length" && tail == "partial")
-            },
-        ),
-        (
-            "length",
-            json!({"content": " ", "reasoning_content": "think think"}),
-            |error| {
-                matches!(error, ModelError::IncompleteResponse { tail: Some(tail), .. }
-                    if tail == "think think")
-            },
-        ),
-        (
-            "length",
-            json!({"content": "Writing.", "tool_calls": [tool_call("function", &partial_call)]}),
-            |error| {
-                matches!(error, ModelError::IncompleteResponse { tail: Some(tail), .. }
-                    if tail == "{\"content\":\"aaa")
-            },
+            json!({"content": "Writing.", "tool_calls": [tool_call("custom", &lookup)]}),
+            |error| matches!(error, ModelError::UnsupportedToolType { kind } if kind == "custom"),
         ),
         ("content_filter", json!({"content": "partial"}), |error| {
             matches!(error, ModelError::IncompleteResponse { reason, tail: None }
@@ -1034,6 +1014,76 @@ async fn rejects_terminal_incomplete_and_unsupported_tool_call_completions()
             "{finish_reason}: {error:?}"
         );
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeps_what_a_completion_cut_short_at_its_length_generated()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let lookup = json!({"name": "lookup", "arguments": "{\"id\":7}"});
+    let partial_call = json!({"name": "write", "arguments": "{\"content\":\"aaa"});
+    let answer = json!({"content": "partial", "reasoning_content": "plan"});
+    let calls = json!({"content": "Writing.", "tool_calls": [
+        tool_call("function", &lookup),
+        {"id": "call-2", "type": "function", "function": partial_call},
+    ]});
+
+    // Act
+    let mut truncated = Vec::new();
+    for message in [answer, calls] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{"finish_reason": "length", "message": message}],
+                "id": "response-1",
+                "usage": {"completion_tokens": 4, "prompt_tokens": 3, "total_tokens": 7}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        match router("muse/muse-spark-1.3", &server)
+            .execute(lookup_request()?)
+            .await?
+        {
+            Completion::Truncated {
+                calls,
+                metadata,
+                text,
+                ..
+            } => truncated.push((
+                text,
+                calls
+                    .iter()
+                    .map(|call| format!("{}: {}", call.id(), call.arguments_json()))
+                    .collect::<Vec<_>>(),
+                metadata.finish_reason().to_string(),
+                metadata.usage().and_then(|usage| usage.output_tokens()),
+            )),
+            completion => return Err(format!("unexpected completion: {completion:?}").into()),
+        }
+    }
+
+    // Assert
+    assert_eq!(
+        truncated,
+        [
+            (
+                "partial".to_string(),
+                Vec::new(),
+                "length".to_string(),
+                Some(4)
+            ),
+            (
+                "Writing.".to_string(),
+                vec!["call-1: {\"id\":7}".to_string(), "call-2: {}".to_string()],
+                "length".to_string(),
+                Some(4)
+            ),
+        ]
+    );
 
     Ok(())
 }

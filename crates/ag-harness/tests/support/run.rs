@@ -201,14 +201,17 @@ async fn root_only_embedder_runs_and_parses_output() -> Result<(), Box<dyn Error
 fn run_output_parses_text_as_a_string_and_rejects_mismatches() {
     // Arrange
     let text = RunOutput::Text("plain".into());
+    let incomplete = RunOutput::Incomplete(r#"{"name": "Ad"#.into());
     let json = RunOutput::Json(json!({"name": 7}));
 
     // Act
     let parsed = text.parse::<String>();
+    let partial = incomplete.parse::<String>();
     let mismatch = json.parse::<Named>();
 
     // Assert
     assert_eq!(parsed.ok().as_deref(), Some("plain"));
+    assert_eq!(partial.ok().as_deref(), Some(r#"{"name": "Ad"#));
     assert_eq!(
         mismatch.map_err(|error| error.kind()).err(),
         Some(ErrorKind::InvalidOutput)
