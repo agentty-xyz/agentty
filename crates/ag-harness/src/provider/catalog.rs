@@ -388,11 +388,12 @@ impl ModelProvider {
     /// [`LocalServer::running_model`] reads it, or `None` for providers
     /// whose catalog models the host profiles itself.
     ///
-    /// For [`Self::OpenAiCompatible`], a window the server holds the model
-    /// in memory with caps a larger declared
-    /// `OPENAI_COMPATIBLE_CONTEXT_WINDOW`, like [`Self::running_profile`]. A
-    /// window the models API states sizes the profile only without a
-    /// declared one, which is never lowered, and counts up to
+    /// For [`Self::OpenAiCompatible`], a window the server enforces, such as
+    /// the one Ollama loaded or vLLM's `max_model_len`, caps a larger
+    /// declared `OPENAI_COMPATIBLE_CONTEXT_WINDOW`, like
+    /// [`Self::running_profile`]. A window the models API only states the
+    /// model supports sizes the profile without a declared one, which it
+    /// never lowers, and counts up to
     /// [`super::MAX_REPORTED_CONTEXT_WINDOW_TOKENS`]. An undeclared output
     /// reservation is a quarter of the window, at most 8,192 tokens and the
     /// largest response the server reports.

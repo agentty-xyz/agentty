@@ -1,11 +1,11 @@
 //! Host configuration, provider credentials, and per-turn harness assembly.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{env, io};
 
@@ -60,6 +60,12 @@ const REGISTRATION_REVISION: &str = "agentty-native-2";
 /// small requests whose fixed provider cost it never weighs.
 const FALLBACK_MODEL_PROFILE: ModelProfile =
     ModelProfile::new(128_000).with_estimate_margin(16_384, 50);
+/// Last context window and response limit each local server reported for a
+/// model, by base URL and model, kept for the life of the process. A later
+/// lookup that fails reuses it, so a slow or briefly unreachable models
+/// listing does not shrink a turn back to the default window.
+static REPORTED_MODELS: LazyLock<Mutex<HashMap<(String, String), RunningModel>>> =
+    LazyLock::new(Mutex::default);
 /// Placeholder endpoint for resume-only registrations, which never send
 /// requests.
 const RESUME_ONLY_BASE_URL: &str = "http://127.0.0.1";
@@ -482,15 +488,17 @@ async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessMode
             inventory.kind
         });
     let provider = kind.display_name();
+    let configured_window = configured_context_window(environment);
     // Ollama's running window is read before each turn, loading the model
-    // first, so no declared or default window stands in for it here.
-    let fallback_context_window = if kind == LocalServerKind::Ollama {
+    // first, so no declared or default window stands in for one it has not
+    // reported yet.
+    let unreported_window = if kind == LocalServerKind::Ollama {
         None
     } else {
-        configured_context_window(environment)
+        configured_window
     };
     let local_option = |model: AgentModel, status: HarnessModelStatus| HarnessModelOption {
-        configured_context_window: fallback_context_window,
+        configured_context_window: unreported_window,
         context_window: None,
         cost: ModelCost::Local,
         loaded_context_window: None,
@@ -509,9 +517,15 @@ async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessMode
                 HarnessModelStatus::Ready
             };
 
+            let (configured_context_window, loaded_context_window) = match served.running_model() {
+                Some(running) => turn_context_window(environment, configured_window, running),
+                None => (unreported_window, None),
+            };
+
             Some(HarnessModelOption {
+                configured_context_window,
                 context_window: served.context_window,
-                loaded_context_window: served.loaded_context_window,
+                loaded_context_window,
                 ..local_option(
                     AgentModel::OpenAiCompatible(ServedModel::new(&served.id)?),
                     status,
@@ -532,8 +546,8 @@ async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessMode
 }
 
 /// Returns the context window turns use on a local server that reports none:
-/// the one `OPENAI_COMPATIBLE_CONTEXT_WINDOW` declares, which also replaces
-/// a window the server's models API states, else the harness default.
+/// the one `OPENAI_COMPATIBLE_CONTEXT_WINDOW` declares, else the harness
+/// default.
 /// Returns `None` for an invalid declared profile, which the turn reports.
 fn configured_context_window(
     environment: &BTreeMap<String, String>,
@@ -548,6 +562,27 @@ fn configured_context_window(
     }
 
     Some(ConfiguredContextWindow::Default(window))
+}
+
+/// Returns the context window a turn uses on a model its server reports
+/// `running` for, as the harness sizes it: the declared window when it is
+/// the one that applies, else the reported one, bounded like the turn's.
+fn turn_context_window(
+    environment: &BTreeMap<String, String>,
+    configured_window: Option<ConfiguredContextWindow>,
+    running: RunningModel,
+) -> (Option<ConfiguredContextWindow>, Option<u64>) {
+    let window = ModelProvider::OpenAiCompatible
+        .reported_profile(lookup(environment), running)
+        .ok()
+        .flatten()
+        .map_or(running.context_window, ModelProfile::context_window_tokens);
+    match configured_window {
+        Some(ConfiguredContextWindow::Declared(declared)) if declared == window => {
+            (configured_window, Some(window))
+        }
+        _ => (None, Some(window)),
+    }
 }
 
 /// Returns one paid catalog model with the API key, variable, or sign-in its
@@ -616,9 +651,10 @@ fn provider_display_name(provider: ModelProvider) -> &'static str {
 /// report no window.
 ///
 /// Ollama loads the model first when needed, as the turn's first request
-/// would. A server that cannot be queried, or that reports no window, is
-/// logged and reports nothing, leaving the declared or default profile and
-/// the turn's own request to surface a failure.
+/// would. A server that cannot be queried is logged and answers with its
+/// last report in this process, when it gave one. Without one, or when the
+/// server reports no window, nothing is reported, leaving the declared or
+/// default profile and the turn's own request to surface a failure.
 ///
 /// # Errors
 /// Returns an actionable error when the server runs the model with a window
@@ -633,17 +669,31 @@ pub(crate) async fn running_model(
         return Ok(None);
     };
     let model = &selection.model;
+    let provider = selection.provider;
+    let base_url = nonblank(environment, provider.base_url_environment())
+        .or(provider.default_base_url())
+        .unwrap_or_default();
+    let report_key = (base_url.to_string(), model.clone());
     let running = match server.running_model(model).await {
-        Ok(Some(running)) => running,
+        Ok(Some(running)) => {
+            lock_reported_models().insert(report_key, running);
+
+            running
+        }
         Ok(None) => {
             tracing::info!(%model, "server reports no context window; using the declared or default one");
 
             return Ok(None);
         }
         Err(error) => {
-            tracing::warn!(%model, %error, "context window lookup failed; using the declared or default one");
+            let Some(remembered) = lock_reported_models().get(&report_key).copied() else {
+                tracing::warn!(%model, %error, "context window lookup failed; using the declared or default one");
 
-            return Ok(None);
+                return Ok(None);
+            };
+            tracing::warn!(%model, %error, "context window lookup failed; reusing the server's last report");
+
+            remembered
         }
     };
     let window = running.context_window;
@@ -670,6 +720,14 @@ pub(crate) async fn running_model(
          `/model`, or set `{OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV}` to the window the server \
          really runs it with."
     ))
+}
+
+/// Locks the last reports local servers gave, which hold no invariant a
+/// panicking holder could break.
+fn lock_reported_models() -> MutexGuard<'static, HashMap<(String, String), RunningModel>> {
+    REPORTED_MODELS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Reads `environment` as the lookup the harness provider catalog expects.

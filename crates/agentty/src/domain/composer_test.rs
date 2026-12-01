@@ -1424,10 +1424,10 @@ fn harness_model_stage_tells_where_a_local_context_window_comes_from() {
             .map(|item| item.detail.as_deref().unwrap_or_default())
             .collect::<Vec<_>>(),
         [
-            "OpenAI-compatible server · assumes 32k ctx",
-            "OpenAI-compatible server · runs 1M ctx",
-            "OpenAI-compatible server · runs 1.9M ctx",
-            "OpenAI-compatible server · set to 40k ctx",
+            "assumes 32k ctx · OpenAI-compatible server",
+            "runs 1M ctx · OpenAI-compatible server",
+            "runs 1.9M ctx · OpenAI-compatible server",
+            "set to 40k ctx · OpenAI-compatible server",
         ]
     );
 }
@@ -1503,9 +1503,9 @@ fn harness_model_stage_labels_free_local_models_and_paid_price_classes() {
     assert_eq!(
         rows,
         vec![
-            ("local", "qwen3:latest", "Ollama · runs 32k ctx"),
-            ("local", "llama3.2:3b", "Ollama · runs 4k ctx, needs 16k"),
-            ("local", "gemma:latest", "Ollama · no tool calls"),
+            ("local", "qwen3:latest", "runs 32k ctx · Ollama"),
+            ("local", "llama3.2:3b", "runs 4k ctx, needs 16k · Ollama"),
+            ("local", "gemma:latest", "no tool calls · Ollama"),
             (
                 "paid",
                 "muse-spark-1.3",
@@ -1522,7 +1522,7 @@ fn harness_model_stage_labels_free_local_models_and_paid_price_classes() {
                 "chatgpt/gpt-6.1-sol",
                 AgentModel::ChatGptGpt61Sol.description()
             ),
-            ("local", "tiny", "OpenAI-compatible server · up to 512 ctx"),
+            ("local", "tiny", "up to 512 ctx · OpenAI-compatible server"),
             ("local", "plain", "OpenAI-compatible server"),
         ]
     );

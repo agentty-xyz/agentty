@@ -88,8 +88,9 @@ pub struct HarnessModelOption {
     /// it.
     pub context_window: Option<u64>,
     /// Context window turns use in place of a reported one, or `None` for a
-    /// hosted model and for an Ollama model, whose running window is read
-    /// from the server before each turn.
+    /// hosted model, for a model whose reported window applies, and for an
+    /// Ollama model not loaded yet, whose running window is read from the
+    /// server before each turn.
     pub configured_context_window: Option<ConfiguredContextWindow>,
     /// Context window in tokens the server currently runs the model with,
     /// when it reports one. It can be smaller than

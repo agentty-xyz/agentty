@@ -721,7 +721,9 @@ async fn harness_models_tell_where_a_local_window_comes_from() {
         &server,
         ResponseTemplate::new(200).set_body_json(json!({"data": [
             {"id": "listed", "context_length": 1_048_576},
-            {"id": "unreported"}
+            {"id": "unreported"},
+            {"id": "enforced", "max_model_len": 32_768},
+            {"id": "malformed", "context_length": 9_000_000_000_u64}
         ]})),
     )
     .await;
@@ -747,18 +749,90 @@ async fn harness_models_tell_where_a_local_window_comes_from() {
     let declared = harness_models(&declared_environment, |_| false).await;
     let invalid = harness_models(&invalid_environment, |_| false).await;
 
-    // Assert
+    // Assert: each row carries the window a turn would use, so a reported
+    // one is bounded and a declared one yields to a window the server
+    // enforces.
     let default = Some(ConfiguredContextWindow::Default(32_768));
     assert_eq!(
         windows(assumed),
-        [(Some(1_048_576), default), (None, default)]
+        [
+            (Some(1_048_576), None),
+            (None, default),
+            (Some(32_768), None),
+            (Some(2_097_152), None)
+        ]
     );
     let declared_window = Some(ConfiguredContextWindow::Declared(40_960));
     assert_eq!(
         windows(declared),
-        [(Some(1_048_576), declared_window), (None, declared_window)]
+        [
+            (Some(40_960), declared_window),
+            (None, declared_window),
+            (Some(32_768), None),
+            (Some(40_960), declared_window)
+        ]
     );
-    assert_eq!(windows(invalid), [(Some(1_048_576), None), (None, None)]);
+    assert_eq!(
+        windows(invalid),
+        [
+            (Some(1_048_576), None),
+            (None, None),
+            (Some(32_768), None),
+            (Some(9_000_000_000), None)
+        ]
+    );
+}
+
+#[tokio::test]
+/// Reuses the window a server last reported when a later lookup fails, and
+/// keeps a declared window in charge of it.
+async fn running_model_reuses_the_last_report_when_a_lookup_fails() {
+    // Arrange: the listing answers once, then fails.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"data": [{"id": "vendor/large", "context_length": 1_048_576}]}),
+            ),
+        )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mount_models(&server, ResponseTemplate::new(500)).await;
+    let never_answering = MockServer::start().await;
+    mount_models(&never_answering, ResponseTemplate::new(500)).await;
+    let large = ModelSelection::resolve("openai-compatible/vendor/large", &environment(&[]))
+        .expect("served model");
+    let other = ModelSelection::resolve("openai-compatible/vendor/other", &environment(&[]))
+        .expect("served model");
+    let undeclared_environment = local_endpoint(&server, &[]);
+    let declared_environment =
+        local_endpoint(&server, &[("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "40960")]);
+
+    // Act
+    let reported = running_model(&large, &undeclared_environment).await;
+    let reused = running_model(&large, &undeclared_environment).await;
+    let reused_with_a_declared_window = running_model(&large, &declared_environment).await;
+    let other_model = running_model(&other, &undeclared_environment).await;
+    let other_server = running_model(&large, &local_endpoint(&never_answering, &[])).await;
+
+    // Assert
+    let listed = Some(RunningModel::listed(1_048_576, None));
+    assert_eq!(reported, Ok(listed));
+    assert_eq!(reused, Ok(listed));
+    assert_eq!(
+        large.context_window(&undeclared_environment, listed),
+        Some(1_048_576)
+    );
+    assert_eq!(reused_with_a_declared_window, Ok(listed));
+    assert_eq!(
+        large.context_window(&declared_environment, listed),
+        Some(40_960)
+    );
+    assert_eq!(other_model, Ok(None));
+    assert_eq!(other_server, Ok(None));
 }
 
 #[test]

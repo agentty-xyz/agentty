@@ -815,13 +815,14 @@ under the default estimator with a 50% margin. `ModelProvider::local_server` ret
 (`LocalServer::inventory`) and reports the window the server runs a model with and the
 largest response it writes (`LocalServer::running_model`). Ollama reports the window it
 loaded the model with, loading it first; other servers state it in the model's entry of
-`GET {base}/models`, as `context_length`, `context_window`, `loaded_context_length`,
-`max_context_length`, `max_model_len`, or `top_provider.context_length`, of which the
+`GET {base}/models`: the window they enforce as `max_model_len` or
+`loaded_context_length`, else the one the model supports as `context_length`,
+`context_window`, `max_context_length`, or `top_provider.context_length`, of which the
 smallest positive integer counts. `ModelProvider::reported_profile` sizes the profile to
-that report: a loaded window caps a larger declared one, a listed window applies only
-without a declared one and up to `MAX_REPORTED_CONTEXT_WINDOW_TOKENS`, and an undeclared
-response reservation never exceeds the reported limit. Without a report the declared
-profile applies, so the 32,768-token default is only a last resort:
+that report: an enforced window caps a larger declared one, a supported window applies
+only without a declared one and up to `MAX_REPORTED_CONTEXT_WINDOW_TOKENS`, and an
+undeclared response reservation never exceeds the reported limit. Without a report the
+declared profile applies, so the 32,768-token default is only a last resort:
 
 ```rust
 use ag_harness::provider::{ModelConfiguration, ModelProvider};

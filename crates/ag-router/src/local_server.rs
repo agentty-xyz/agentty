@@ -30,16 +30,14 @@ const TOOLS_CAPABILITY: &str = "tools";
 /// Suffix of the Ollama `model_info` key holding the trained context length,
 /// as in `qwen3.context_length`.
 const CONTEXT_LENGTH_SUFFIX: &str = ".context_length";
-/// Fields of a models API entry stating its context window in tokens: vLLM's
-/// `max_model_len`, `OpenRouter`'s `context_length`, and the names other
+/// Fields of a models API entry stating the context window in tokens the
+/// server runs the model with and rejects or truncates longer input at:
+/// vLLM's `max_model_len` and the window a server loaded the model with.
+const LOADED_WINDOW_FIELDS: [&str; 2] = ["loaded_context_length", "max_model_len"];
+/// Fields of a models API entry stating the context window in tokens the
+/// model supports: `OpenRouter`'s `context_length` and the names other
 /// servers use.
-const CONTEXT_WINDOW_FIELDS: [&str; 5] = [
-    "context_length",
-    "context_window",
-    "loaded_context_length",
-    "max_context_length",
-    "max_model_len",
-];
+const LISTED_WINDOW_FIELDS: [&str; 3] = ["context_length", "context_window", "max_context_length"];
 /// Fields of a models API entry stating the largest response in tokens.
 const MAX_OUTPUT_FIELDS: [&str; 2] = ["max_completion_tokens", "max_output_tokens"];
 /// Field of an `OpenRouter` models API entry describing the provider that
@@ -74,6 +72,11 @@ pub struct LocalModel {
     pub context_window: Option<u64>,
     /// Model identifier sent in chat requests, such as `qwen3:latest`.
     pub id: String,
+    /// Whether [`Self::loaded_context_window`] is a limit the server
+    /// enforces: the window Ollama loaded the model with, or one the models
+    /// API states as `max_model_len` or `loaded_context_length`. It is
+    /// `false` for a window the models API only states the model supports.
+    pub is_loaded: bool,
     /// Context window in tokens the server runs the model with now, when
     /// reported. Ollama reports it only while the model is loaded.
     pub loaded_context_window: Option<u64>,
@@ -85,6 +88,18 @@ pub struct LocalModel {
     pub supports_tools: Option<bool>,
 }
 
+impl LocalModel {
+    /// Returns the window the server runs the model with now and the largest
+    /// response it writes, or `None` when the server reports no window.
+    pub fn running_model(&self) -> Option<RunningModel> {
+        Some(RunningModel {
+            context_window: self.loaded_context_window?,
+            is_loaded: self.is_loaded,
+            max_output_tokens: self.max_output_tokens,
+        })
+    }
+}
+
 /// Context window and response limit a server reports for a model it
 /// serves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,17 +107,18 @@ pub struct LocalModel {
 pub struct RunningModel {
     /// Context window in tokens.
     pub context_window: u64,
-    /// Whether the server holds the model in memory with this window and
-    /// drops the start of longer input, as Ollama does; `false` for a window
-    /// the models API states.
+    /// Whether the server enforces this window, dropping or rejecting longer
+    /// input: the window Ollama loaded the model with, or one the models API
+    /// states as `max_model_len` or `loaded_context_length`. It is `false`
+    /// for a window the models API only states the model supports.
     pub is_loaded: bool,
     /// Largest response in tokens the server writes, when reported.
     pub max_output_tokens: Option<u64>,
 }
 
 impl RunningModel {
-    /// Returns a model its models API entry states a `context_window`-token
-    /// window and, when reported, a response limit for.
+    /// Returns a model its models API entry states to support a
+    /// `context_window`-token window, with a response limit when reported.
     pub const fn listed(context_window: u64, max_output_tokens: Option<u64>) -> Self {
         Self {
             context_window,
@@ -111,7 +127,7 @@ impl RunningModel {
         }
     }
 
-    /// Returns a model the server holds in memory with a
+    /// Returns a model the server runs with an enforced
     /// `context_window`-token window.
     pub const fn loaded(context_window: u64) -> Self {
         Self {
@@ -218,10 +234,12 @@ impl LocalServer {
     /// Ollama reports the window only for a loaded model, so an unloaded
     /// model is loaded first, as the next chat request would load it, with
     /// the server's default options. Other servers state the window in the
-    /// model's entry of the models API, under `context_length`,
-    /// `context_window`, `loaded_context_length`, `max_context_length`,
-    /// `max_model_len`, or `top_provider.context_length`; of several, the
-    /// smallest counts. A value that is not a positive integer is ignored.
+    /// model's entry of the models API: the one they enforce under
+    /// `max_model_len` or `loaded_context_length`, else the one the model
+    /// supports under `context_length`, `context_window`,
+    /// `max_context_length`, or `top_provider.context_length`; of several,
+    /// the smallest counts. A value that is not a positive integer is
+    /// ignored.
     ///
     /// # Errors
     /// Returns an error when the server cannot be reached or Ollama cannot
@@ -236,12 +254,7 @@ impl LocalServer {
                 .await?
                 .into_iter()
                 .find(|served| served.id == model)
-                .and_then(|served| {
-                    Some(RunningModel::listed(
-                        served.loaded_context_window?,
-                        served.max_output_tokens,
-                    ))
-                }));
+                .and_then(|served| served.running_model()));
         };
         if let Some(window) = loaded.get(model) {
             return Ok(Some(RunningModel::loaded(*window)));
@@ -301,6 +314,7 @@ impl LocalServer {
             }
             models.push(LocalModel {
                 context_window,
+                is_loaded: loaded.contains_key(&tag.name),
                 loaded_context_window: loaded.get(&tag.name).copied(),
                 max_output_tokens: None,
                 supports_tools: has(TOOLS_CAPABILITY),
@@ -353,10 +367,13 @@ impl LocalServer {
             .data
             .into_iter()
             .map(|model| {
-                let context_window = model.token_count(&CONTEXT_WINDOW_FIELDS);
+                let loaded_window = model.token_count(&LOADED_WINDOW_FIELDS);
+                let context_window =
+                    loaded_window.or_else(|| model.token_count(&LISTED_WINDOW_FIELDS));
 
                 LocalModel {
                     context_window,
+                    is_loaded: loaded_window.is_some(),
                     loaded_context_window: context_window,
                     max_output_tokens: model.token_count(&MAX_OUTPUT_FIELDS),
                     supports_tools: None,

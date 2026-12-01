@@ -600,9 +600,12 @@ impl core::marker::StructuralPartialEq for ag_router::LocalInventory
 #[non_exhaustive] pub struct ag_router::LocalModel
 pub ag_router::LocalModel::context_window: core::option::Option<u64>
 pub ag_router::LocalModel::id: alloc::string::String
+pub ag_router::LocalModel::is_loaded: bool
 pub ag_router::LocalModel::loaded_context_window: core::option::Option<u64>
 pub ag_router::LocalModel::max_output_tokens: core::option::Option<u64>
 pub ag_router::LocalModel::supports_tools: core::option::Option<bool>
+impl ag_router::LocalModel
+pub fn ag_router::LocalModel::running_model(&self) -> core::option::Option<ag_router::RunningModel>
 impl core::clone::Clone for ag_router::LocalModel
 pub fn ag_router::LocalModel::clone(&self) -> Self
 impl core::cmp::Eq for ag_router::LocalModel

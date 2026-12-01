@@ -317,10 +317,17 @@ async fn running_model_reads_every_window_field_of_the_models_api() {
     }
 
     // Assert
+    // Assert: the server enforces the two windows it runs a model with.
     assert_eq!(
         windows,
-        [1_048_576, 200_000, 8192, 131_072, 32_768, 65_536]
-            .map(|window| Some(RunningModel::listed(window, None)))
+        [
+            Some(RunningModel::listed(1_048_576, None)),
+            Some(RunningModel::listed(200_000, None)),
+            Some(RunningModel::loaded(8192)),
+            Some(RunningModel::listed(131_072, None)),
+            Some(RunningModel::loaded(32_768)),
+            Some(RunningModel::listed(65_536, None)),
+        ]
     );
 }
 
@@ -349,7 +356,8 @@ async fn running_model_takes_the_smallest_window_and_response_limit_listed() {
                 "loaded_context_length": 4096,
                 "max_output_tokens": 2048,
                 "max_completion_tokens": 1024
-            }
+            },
+            {"id": "enforced", "context_length": 8192, "max_model_len": 32_768}
         ]}),
     )
     .await;
@@ -358,6 +366,7 @@ async fn running_model_takes_the_smallest_window_and_response_limit_listed() {
     // Act
     let routed = local_server.running_model("vendor/model").await;
     let loaded = local_server.running_model("local-model").await;
+    let enforced = local_server.running_model("enforced").await;
     let inventory = local_server.inventory().await.expect("models API answers");
 
     // Assert
@@ -365,17 +374,35 @@ async fn running_model_takes_the_smallest_window_and_response_limit_listed() {
         routed.expect("models API answers"),
         Some(RunningModel::listed(262_144, Some(65_536)))
     );
+    // The window the server runs counts, not the smaller or larger one the
+    // model supports.
     assert_eq!(
-        loaded.expect("models API answers"),
-        Some(RunningModel::listed(4096, Some(1024)))
+        loaded.expect("models API answers").map(|running| (
+            running.context_window,
+            running.is_loaded,
+            running.max_output_tokens
+        )),
+        Some((4096, true, Some(1024)))
+    );
+    assert_eq!(
+        enforced.expect("models API answers"),
+        Some(RunningModel::loaded(32_768))
     );
     assert_eq!(
         inventory
             .models
             .iter()
-            .map(|model| model.max_output_tokens)
+            .map(|model| (
+                model.loaded_context_window,
+                model.is_loaded,
+                model.max_output_tokens
+            ))
             .collect::<Vec<_>>(),
-        [Some(65_536), Some(1024)]
+        [
+            (Some(262_144), false, Some(65_536)),
+            (Some(4096), true, Some(1024)),
+            (Some(32_768), true, None)
+        ]
     );
 }
 
@@ -428,7 +455,7 @@ async fn running_model_ignores_malformed_windows_and_missing_models() {
     assert_eq!(windows, [None; 7]);
     assert_eq!(
         partly_valid.expect("models API answers"),
-        Some(RunningModel::listed(16_384, None))
+        Some(RunningModel::loaded(16_384))
     );
 }
 

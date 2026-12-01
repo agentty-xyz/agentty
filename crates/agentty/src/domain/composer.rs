@@ -1431,18 +1431,21 @@ fn billing_badge(cost: ModelCost) -> &'static str {
 }
 
 /// Describes one harness model row: a hosted model's catalog description, or
-/// a local model's server with its context window or missing tool support.
+/// a local model's context window or missing tool support, then its server.
+/// The window comes first so a narrow picker cuts the server name short, not
+/// the only sign of an assumed window.
 fn harness_model_detail(option: &HarnessModelOption) -> String {
     if option.cost.is_paid() {
         return option.model.description().to_string();
     }
 
-    let mut parts = vec![option.provider.clone()];
+    let mut parts = Vec::new();
     if option.status == HarnessModelStatus::NoToolSupport {
         parts.push("no tool calls".to_string());
     } else {
         parts.extend(context_window_label(option));
     }
+    parts.push(option.provider.clone());
 
     parts.join(" · ")
 }

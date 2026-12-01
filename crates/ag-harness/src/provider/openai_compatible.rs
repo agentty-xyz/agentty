@@ -65,9 +65,9 @@ pub(crate) fn profile_from_environment(
 /// Returns the profile of an OpenAI-compatible model the server reports
 /// `running` for.
 ///
-/// A window the server holds the model in memory with caps a larger declared
-/// one, so requests never exceed what the server keeps. A window the models
-/// API states applies only without a declared one, up to
+/// A window the server enforces caps a larger declared one, so requests
+/// never exceed what the server keeps. A window the models API only states
+/// the model supports applies only without a declared one, up to
 /// [`MAX_REPORTED_CONTEXT_WINDOW_TOKENS`]. Without a declared reservation, a
 /// quarter of the window, at most [`DEFAULT_MAX_OUTPUT_TOKENS`] and the
 /// largest response the server reports, is reserved for the response.
