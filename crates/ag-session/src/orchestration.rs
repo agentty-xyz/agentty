@@ -26,10 +26,9 @@ use crate::{
 /// Whether every writer an orchestrator adds works in the session's own
 /// worktree, whatever its directive asks.
 ///
-/// True until node pull requests are on `main`: before then a standalone
-/// writer's branch has nowhere to go. Flipping it to `false` makes a
-/// top-level writer work in a standalone worktree unless its directive sets
-/// `shares_session_worktree`.
+/// With `false`, a top-level writer works in a standalone worktree unless
+/// its directive sets `shares_session_worktree`; the host does not push a
+/// standalone worktree's branch.
 pub const ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE: bool = true;
 
 /// The one output every node an orchestrator adds produces.

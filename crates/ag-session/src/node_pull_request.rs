@@ -2,8 +2,8 @@
 //! nodes: where one stands, and whether a worktree is ready to publish.
 
 use crate::{
-    EnvId, ExecutionGraph, ExecutionGraphProgress, ForgeKind, GraphNodeStatus, SessionId,
-    TaskWorktreeId,
+    EnvId, ExecutionGraph, ExecutionGraphProgress, ForgeKind, GraphNodeStatus, NodePublishProblem,
+    NodeRemoteRefusal, SessionId, TaskWorktreeId,
 };
 
 /// Where the pull request of one generation of a node worktree stands. It
@@ -244,6 +244,12 @@ impl NodePublishConsent {
 /// operation in progress, it checks out its own branch, its branch holds
 /// commits since its base commit, and each of their messages is in its
 /// cleaned form.
+///
+/// The messages checked are those of every commit from the base commit to
+/// the head, whoever made it: the host, an agent that ran `git commit`
+/// itself, or an earlier version of Agentty. The commits below the base
+/// commit are the publisher's to check: it pushes only once the remote
+/// holds the base commit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NodePublishWorktree {
     /// Every condition holds.
@@ -263,20 +269,6 @@ pub enum NodePublishWorktree {
     UncleanCommitMessage,
 }
 
-/// What the host found before publishing one node worktree.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NodePublishFacts {
-    /// The user's decision for the session, against the remote and
-    /// repository a push would use now.
-    pub consent: NodePublishConsent,
-    /// The forge the remote is on, if the host recognizes it.
-    pub forge: Option<ForgeKind>,
-    /// The worktree itself.
-    pub worktree: NodePublishWorktree,
-    /// What the pull request starts from.
-    pub base: NodePublishBase,
-}
-
 /// Why a node worktree is not published yet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NodePublishWait {
@@ -287,8 +279,8 @@ pub enum NodePublishWait {
     /// The user allowed publishing to another remote or repository than a
     /// push would use now.
     NotConsented,
-    /// The remote is not on GitHub, the only forge whose text the cleaners
-    /// are tested for in this version.
+    /// The remote is not on a forge Agentty publishes node pull requests to
+    /// in this version.
     ForgeNotSupported,
     /// The worktree is still being created or removed.
     WorktreeNotReady,
@@ -328,7 +320,7 @@ impl NodePublishWait {
                 "waits for you to allow publishing to the repository the remote now points at"
             }
             Self::ForgeNotSupported => {
-                "node pull requests are available for GitHub remotes in this version"
+                "node pull requests are not available for this remote's forge yet"
             }
             Self::WorktreeNotReady => "waits for its worktree",
             Self::NodesStillWork => "waits for its nodes to finish",
@@ -358,31 +350,125 @@ pub enum NodePublishReadiness {
     Wait(NodePublishWait),
 }
 
-impl NodePublishReadiness {
-    /// Decides from `facts`, checking consent first, then the forge, then
-    /// the worktree, then its base.
-    #[must_use]
-    pub fn decide(facts: NodePublishFacts) -> Self {
-        let consent_wait = match facts.consent {
-            NodePublishConsent::Undecided => Some(NodePublishWait::AwaitingConsent),
-            NodePublishConsent::Declined => Some(NodePublishWait::Declined),
-            NodePublishConsent::OtherRemote => Some(NodePublishWait::NotConsented),
-            NodePublishConsent::Allowed => None,
-        };
-        let forge_wait =
-            (facts.forge != Some(ForgeKind::GitHub)).then_some(NodePublishWait::ForgeNotSupported);
-        let worktree_wait = match facts.worktree {
-            NodePublishWorktree::Publishable => None,
-            NodePublishWorktree::NotReady => Some(NodePublishWait::WorktreeNotReady),
-            NodePublishWorktree::StillWorking => Some(NodePublishWait::NodesStillWork),
-            NodePublishWorktree::Uncommitted => Some(NodePublishWait::Uncommitted),
-            NodePublishWorktree::OtherBranch => Some(NodePublishWait::OtherBranch),
-            NodePublishWorktree::NoCommits => Some(NodePublishWait::NothingToPublish),
-            NodePublishWorktree::UncleanCommitMessage => {
-                Some(NodePublishWait::UncleanCommitMessage)
+/// The stages of deciding whether a node worktree may be published, in
+/// their one order: the forge, the remote, the user's decision, the
+/// worktree, and what its pull request starts from. Each stage is reached
+/// only through the one before it and returns the next or what holds the
+/// worktree back, so a host stops at the first and reads nothing a later
+/// stage needs: on a remote Agentty cannot publish to it never reads, or
+/// asks for, the user's decision.
+#[derive(Debug)]
+#[must_use]
+pub struct NodePublishCheck {
+    _stage: (),
+}
+
+impl NodePublishCheck {
+    /// Admits a remote on `forge`. Only GitHub is admitted in this version:
+    /// the cleaners leave other forges' references and commands intact.
+    ///
+    /// # Errors
+    /// Returns [`NodePublishWait::ForgeNotSupported`] for any other forge,
+    /// or none.
+    pub fn forge(forge: Option<ForgeKind>) -> Result<NodePublishOnForge, NodePublishWait> {
+        match forge {
+            Some(ForgeKind::GitHub) => Ok(NodePublishOnForge { _stage: () }),
+            Some(ForgeKind::GitLab) | None => Err(NodePublishWait::ForgeNotSupported),
+        }
+    }
+}
+
+/// A remote on an admitted forge, whose push setup comes next.
+#[derive(Debug)]
+#[must_use]
+pub struct NodePublishOnForge {
+    _stage: (),
+}
+
+impl NodePublishOnForge {
+    /// Admits the remote unless Git `refusal` keeps the host from pushing
+    /// to it, before the user is asked about it.
+    ///
+    /// # Errors
+    /// Returns the problem the refusal stands for.
+    pub fn remote(
+        self,
+        refusal: Option<NodeRemoteRefusal>,
+    ) -> Result<NodePublishOnRemote, NodePublishProblem> {
+        match refusal {
+            None => Ok(NodePublishOnRemote { _stage: () }),
+            Some(refusal) => Err(refusal.into()),
+        }
+    }
+}
+
+/// A remote the host can push to, whose user's decision comes next.
+#[derive(Debug)]
+#[must_use]
+pub struct NodePublishOnRemote {
+    _stage: (),
+}
+
+impl NodePublishOnRemote {
+    /// Goes on when `consent` allows this remote and repository.
+    ///
+    /// # Errors
+    /// Returns the wait for a decision that is missing, declined, or for
+    /// another remote or repository.
+    pub fn consent(
+        self,
+        consent: NodePublishConsent,
+    ) -> Result<NodePublishConsented, NodePublishWait> {
+        match consent {
+            NodePublishConsent::Allowed => Ok(NodePublishConsented { _stage: () }),
+            NodePublishConsent::Undecided => Err(NodePublishWait::AwaitingConsent),
+            NodePublishConsent::Declined => Err(NodePublishWait::Declined),
+            NodePublishConsent::OtherRemote => Err(NodePublishWait::NotConsented),
+        }
+    }
+}
+
+/// A session whose user allowed publishing, whose worktrees come next.
+#[derive(Clone, Copy, Debug)]
+#[must_use]
+pub struct NodePublishConsented {
+    _stage: (),
+}
+
+impl NodePublishConsented {
+    /// Goes on when `worktree` is publishable.
+    ///
+    /// # Errors
+    /// Returns the wait the worktree's own state holds it in.
+    pub fn worktree(
+        self,
+        worktree: NodePublishWorktree,
+    ) -> Result<NodePublishWorktreeChecked, NodePublishWait> {
+        Err(match worktree {
+            NodePublishWorktree::Publishable => {
+                return Ok(NodePublishWorktreeChecked { _stage: () });
             }
-        };
-        let base_wait = match facts.base {
+            NodePublishWorktree::NotReady => NodePublishWait::WorktreeNotReady,
+            NodePublishWorktree::StillWorking => NodePublishWait::NodesStillWork,
+            NodePublishWorktree::Uncommitted => NodePublishWait::Uncommitted,
+            NodePublishWorktree::OtherBranch => NodePublishWait::OtherBranch,
+            NodePublishWorktree::NoCommits => NodePublishWait::NothingToPublish,
+            NodePublishWorktree::UncleanCommitMessage => NodePublishWait::UncleanCommitMessage,
+        })
+    }
+}
+
+/// A publishable worktree, whose base comes last.
+#[derive(Debug)]
+#[must_use]
+pub struct NodePublishWorktreeChecked {
+    _stage: (),
+}
+
+impl NodePublishWorktreeChecked {
+    /// Decides from what the pull request starts from.
+    pub fn base(self, base: NodePublishBase) -> NodePublishReadiness {
+        let wait = match base {
             NodePublishBase::Trunk
             | NodePublishBase::SessionBranch {
                 published: true,
@@ -391,14 +477,14 @@ impl NodePublishReadiness {
             | NodePublishBase::Dependency {
                 state: Some(NodePullRequestState::Open),
                 on_pushed_commit: true,
-            } => None,
+            } => return NodePublishReadiness::Ready,
             NodePublishBase::SessionBranch {
                 published: false, ..
-            } => Some(NodePublishWait::SessionNotPublished),
+            } => NodePublishWait::SessionNotPublished,
             NodePublishBase::SessionBranch {
                 published: true,
                 holds_base: false,
-            } => Some(NodePublishWait::SessionBaseNotPushed),
+            } => NodePublishWait::SessionBaseNotPushed,
             NodePublishBase::Dependency {
                 state: Some(NodePullRequestState::Open),
                 on_pushed_commit: false,
@@ -406,22 +492,18 @@ impl NodePublishReadiness {
             | NodePublishBase::Dependency {
                 state: Some(NodePullRequestState::Merged),
                 ..
-            } => Some(NodePublishWait::NeedsRestack),
+            } => NodePublishWait::NeedsRestack,
             NodePublishBase::Dependency {
                 state: Some(NodePullRequestState::Closed),
                 ..
-            } => Some(NodePublishWait::BaseClosed),
+            } => NodePublishWait::BaseClosed,
             NodePublishBase::Dependency {
                 state: None | Some(NodePullRequestState::Publishing | NodePullRequestState::Pushed),
                 ..
-            } => Some(NodePublishWait::BaseNotOpen),
+            } => NodePublishWait::BaseNotOpen,
         };
 
-        consent_wait
-            .or(forge_wait)
-            .or(worktree_wait)
-            .or(base_wait)
-            .map_or(Self::Ready, Self::Wait)
+        NodePublishReadiness::Wait(wait)
     }
 }
 

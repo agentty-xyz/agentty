@@ -423,10 +423,14 @@ session again and wakes the graph drivers once.
 
 Publishing a settled worktree's branch as a draft pull request rests on pieces nothing
 calls yet. `GitClient::push_commit_with_lease` pushes one exact commit under an explicit
-expected value and refuses an unsafe remote. `NodePublishReadiness::decide` names the
-first missing condition: consent for the remote and repository allowed, a settled, clean
-worktree on its own branch with cleaned commit messages, and a published base; a stacked
-one waits while the pull request below it is not open on its pushed commit.
+expected value and refuses an unsafe remote. `NodePublishCheck` names the first
+condition missing, in stages that go in one order, each reached only through the one
+before: an admitted forge (GitHub only in this version), a remote Git pushes to, consent
+for that remote and repository, a settled, clean worktree on its own branch whose commit
+messages from its base commit on are all in their cleaned form, whoever made them, and a
+published base; a stacked one waits while the pull request below it is not open on its
+pushed commit. A host stops at the first stage that holds a worktree back, so on a
+remote Agentty cannot publish to it never reads or asks for consent.
 `NodePublishStep::next` and `NodePushNext::after_remote_read` decide each step from the
 record, the local head, the push, and the remote's head, never begin over an unresolved
 intent, and accept a finished predecessor's unresolved intent only until the new

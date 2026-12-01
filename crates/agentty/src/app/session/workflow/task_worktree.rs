@@ -1,8 +1,10 @@
 //! Host layout and removal of task worktree Envs.
 //!
 //! A task worktree is a sibling of its session's worktree under the Agentty
-//! worktree base, on its own branch. The session owns it: deleting or
-//! canceling the session removes every task worktree it still keeps.
+//! worktree base, on its own branch. The session owns it: deleting the
+//! session, or a cancel the user confirmed in the terminal, removes every
+//! task worktree it still keeps; any other end of the session keeps those
+//! that hold work.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
