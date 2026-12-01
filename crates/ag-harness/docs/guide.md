@@ -619,6 +619,14 @@ or unmatched hunks reject the whole patch, and insertion-only hunks still need a
 `-N,0` anchor. A `read` `list` or `search` path that matches no repository file returns
 a corrective tool error rather than an empty result.
 
+A call is journaled and replayed with the arguments the model sent: the same keys, in
+the same order, with the same values, as compact JSON (`ToolCall::arguments_json`). Only
+a resolved absolute `read` path and a `write` patch cleared to fit the context take the
+place of what was sent, where it was sent. A model imitates the calls in its history, so
+replaying them reordered or without keys it sent explicitly would teach it a form it
+never wrote. Repeat detection compares calls by their decoded arguments, whatever the
+key order.
+
 ### Instruction files
 
 `instruction_files` hands the model the repository's `AGENTS.md` files, falling back to

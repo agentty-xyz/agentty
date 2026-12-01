@@ -72,7 +72,7 @@ impl RepeatedCalls {
         call.name().hash(&mut hasher);
         // Typed arguments serialize deterministically; a call whose arguments
         // fail to serialize keys on its tool and result alone.
-        call.arguments_json().ok().hash(&mut hasher);
+        call.canonical_arguments().ok().hash(&mut hasher);
         result_digest.hash(&mut hasher);
 
         self.count(

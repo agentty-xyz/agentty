@@ -584,6 +584,120 @@ async fn client_returns_multiple_tool_calls() {
     );
 }
 
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[tokio::test]
+async fn every_wire_replays_a_call_with_the_keys_and_order_the_model_sent() {
+    // Arrange
+    // The keys are not in alphabetical order, and `action` is sent although
+    // it names the default.
+    let sent = r#"{"action":"file","path":"Cargo.toml","offset":1,"limit":12}"#;
+    let chat = MockServer::start().await;
+    let responses = MockServer::start().await;
+    let messages = MockServer::start().await;
+    let completed = json!({"type": "response.completed", "response": {
+        "id": "response", "model": GPT_6_LUNA, "status": "completed",
+        "output": [{"type": "message", "role": "assistant", "content": [
+            {"type": "output_text", "text": "{\"name\":\"Ada\"}"}
+        ]}]
+    }});
+    let answers = [
+        (
+            &chat,
+            ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"content": "{\"name\":\"Ada\"}"}
+                }]
+            })),
+        ),
+        (
+            &responses,
+            ResponseTemplate::new(200)
+                .set_body_raw(format!("data: {completed}\n\n"), "text/event-stream"),
+        ),
+        (
+            &messages,
+            ResponseTemplate::new(200).set_body_json(json!({
+                "id": "response", "model": CLAUDE_OPUS_5_5, "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "{\"name\":\"Ada\"}"}],
+                "usage": {"input_tokens": 1, "output_tokens": 1}
+            })),
+        ),
+    ];
+    for (server, answer) in answers {
+        Mock::given(method("POST"))
+            .respond_with(answer)
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+    let clients = [
+        ModelClient::qwen(QwenConfig {
+            api_key: "key".to_string(),
+            base_url: chat.uri(),
+            model: "qwen-plus".to_string(),
+        }),
+        ModelClient::openai(OpenAiConfig {
+            api_key: "key".to_string(),
+            base_url: responses.uri(),
+            model: GPT_6_LUNA.to_string(),
+        }),
+        ModelClient::anthropic(AnthropicConfig {
+            api_key: "key".to_string(),
+            base_url: messages.uri(),
+            model: CLAUDE_OPUS_5_5.to_string(),
+        }),
+    ]
+    .map(|client| client.expect("fixture configuration should be valid"));
+    let call = ToolCall::from_json("call_read".to_string(), "read", sent, None).expect("read call");
+    let mut request = test_request().with_tool(tool::ToolDefinition::read());
+    request.record_tool_call(call.clone());
+    request.record_tool_result(&call, "{}".to_string());
+
+    // Act
+    for client in &clients {
+        client
+            .complete(request.clone())
+            .await
+            .expect("the continued request should complete");
+    }
+
+    // Assert
+    let mut bodies = Vec::new();
+    for server in [&chat, &responses, &messages] {
+        let requests = server.received_requests().await.expect("recording");
+        let body: serde_json::Value =
+            serde_json::from_slice(&requests[0].body).expect("JSON request body");
+        bodies.push(body);
+    }
+    let chat_call = bodies[0]["messages"]
+        .as_array()
+        .expect("chat messages")
+        .iter()
+        .find_map(|message| message["tool_calls"][0]["function"]["arguments"].as_str());
+    let responses_call = bodies[1]["input"]
+        .as_array()
+        .expect("responses input")
+        .iter()
+        .find(|item| item["type"] == "function_call")
+        .and_then(|item| item["arguments"].as_str());
+    let messages_call = bodies[2]["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter_map(|message| message["content"].as_array())
+        .flatten()
+        .find(|block| block["type"] == "tool_use")
+        .map(|block| block["input"].to_string());
+    assert_eq!(chat_call, Some(sent));
+    assert_eq!(responses_call, Some(sent));
+    assert_eq!(messages_call.as_deref(), Some(sent));
+}
+
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 #[tokio::test]
 async fn client_classifies_provider_context_overflow() {

@@ -522,13 +522,15 @@ async fn records_absolute_read_paths_inside_the_repository_as_relative_paths() {
         ToolCall::from_json(
             id.to_string(),
             "read",
-            &json!({"path": path}).to_string(),
+            &json!({"action": "file", "path": path, "limit": 5}).to_string(),
             None,
         )
         .expect("read call")
     });
     let replayed = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&replayed);
+    let replayed_arguments = Arc::new(Mutex::new(Vec::new()));
+    let recorded_arguments = Arc::clone(&replayed_arguments);
     let mut model = model();
     let mut sequence = Sequence::new();
     model
@@ -553,6 +555,10 @@ async fn records_absolute_read_paths_inside_the_repository_as_relative_paths() {
                             .filter_map(ToolCall::read_arguments)
                             .map(|arguments| arguments.path().to_string()),
                     );
+                    recorded_arguments
+                        .lock()
+                        .expect("replayed arguments lock")
+                        .extend(calls.iter().filter_map(|call| call.arguments_json().ok()));
                 }
             }
 
@@ -579,6 +585,15 @@ async fn records_absolute_read_paths_inside_the_repository_as_relative_paths() {
             git_internal.as_str(),
             "notes.txt"
         ]
+    );
+    // The resolved path replaces the sent one where the model wrote it.
+    assert_eq!(
+        replayed_arguments
+            .lock()
+            .expect("replayed arguments lock")
+            .first()
+            .map(String::as_str),
+        Some(r#"{"action":"file","path":"notes.txt","limit":5}"#)
     );
 }
 

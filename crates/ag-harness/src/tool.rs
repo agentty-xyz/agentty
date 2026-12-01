@@ -11,7 +11,7 @@ use std::fmt;
 use std::num::NonZeroU64;
 
 use serde::{Deserialize, Deserializer, Serialize, de};
-use serde_json::{Number, Value, json};
+use serde_json::{Map, Number, Value, json};
 use thiserror::Error;
 
 use crate::bash::{
@@ -428,6 +428,10 @@ pub struct ToolCall {
     assistant_text: Option<String>,
     id: String,
     reasoning_content: Option<String>,
+    /// The decoded arguments object as the model wrote it: its keys, their
+    /// order, and their values, as compact JSON. `None` for arguments kept
+    /// verbatim as malformed or unknown.
+    sent: Option<String>,
 }
 
 impl ToolCall {
@@ -437,7 +441,9 @@ impl ToolCall {
     /// 1,024 UTF-8 bytes. Accepted identifiers are preserved verbatim.
     /// Arguments and optional provider reasoning are bounded before decoding.
     /// Arguments sent as a JSON string that holds the arguments object are
-    /// decoded from that string. Arguments the tool cannot decode, such as
+    /// decoded from that string. Decoded arguments keep the keys the model
+    /// sent, in the order it sent them, for [`Self::arguments_json`] to
+    /// replay. Arguments the tool cannot decode, such as
     /// invalid JSON, an unknown
     /// field, an oversized read path, or an unsafe write path, are kept
     /// verbatim as [`MalformedArguments`] so the harness answers the call
@@ -482,6 +488,7 @@ impl ToolCall {
                     assistant_text: None,
                     id,
                     reasoning_content,
+                    sent: None,
                 });
             }
             None => {
@@ -493,18 +500,23 @@ impl ToolCall {
         // Some models send the arguments object JSON-encoded as a string; it
         // is decoded once more, and its own failure names the model's
         // actual mistake. Any other string keeps the original error.
-        let decoded = tool.decode(arguments).or_else(|error| {
-            match serde_json::from_str::<String>(arguments) {
-                Ok(inner) if inner.trim_start().starts_with('{') => tool.decode(&inner),
+        let decoded = tool
+            .decode(arguments)
+            .map(|decoded| (decoded, Self::as_sent(arguments)))
+            .or_else(|error| match serde_json::from_str::<String>(arguments) {
+                Ok(inner) if inner.trim_start().starts_with('{') => tool
+                    .decode(&inner)
+                    .map(|decoded| (decoded, Self::as_sent(&inner))),
                 _ => Err(error),
-            }
-        });
-        let arguments = decoded.unwrap_or_else(|error| {
-            ToolArguments::Malformed(MalformedArguments {
+            });
+        let (arguments, sent) = decoded.unwrap_or_else(|error| {
+            let malformed = ToolArguments::Malformed(MalformedArguments {
                 raw: arguments.to_string(),
                 reason: schema_contract::bounded_diagnostic(error),
                 tool,
-            })
+            });
+
+            (malformed, None)
         });
 
         Ok(Self {
@@ -512,7 +524,16 @@ impl ToolCall {
             assistant_text: None,
             id,
             reasoning_content,
+            sent,
         })
+    }
+
+    /// Returns the decoded arguments object `text` as compact JSON, with
+    /// the keys it holds in the order it holds them.
+    fn as_sent(text: &str) -> Option<String> {
+        serde_json::from_str::<Value>(text)
+            .ok()
+            .map(|sent| sent.to_string())
     }
 
     /// Attaches the assistant text the model wrote beside its calls, such as
@@ -579,16 +600,12 @@ impl ToolCall {
         }
     }
 
-    /// Returns mutable typed `read` arguments when this is a `read` call,
-    /// for the engine to resolve their path before the call is recorded.
-    pub(crate) fn read_arguments_mut(&mut self) -> Option<&mut ReadArguments> {
-        match &mut self.arguments {
-            ToolArguments::Read(arguments) => Some(arguments),
-            ToolArguments::Write(_)
-            | ToolArguments::Bash(_)
-            | ToolArguments::Malformed(_)
-            | ToolArguments::Unknown(_) => None,
-        }
+    /// Replaces a `read` call's arguments with `resolved`, whose path the
+    /// engine resolved before the call is recorded, and names that path in
+    /// the replayed arguments too.
+    pub(crate) fn resolve_read(&mut self, resolved: ReadArguments) {
+        self.sent = self.arguments_with(&[("path", resolved.path_filter())]);
+        self.arguments = ToolArguments::Read(resolved);
     }
 
     /// Returns typed `write` arguments when this is a `write` call.
@@ -619,11 +636,50 @@ impl ToolCall {
         }
     }
 
-    /// Serializes the validated arguments for replay to a provider.
+    /// Returns the arguments for replay to a provider: the keys the model
+    /// sent, in the order it sent them, with the values it sent, as compact
+    /// JSON. Arguments kept verbatim are returned as that text.
+    ///
+    /// A model imitates the calls in its history, so a replay that reordered
+    /// keys or dropped ones sent explicitly, such as `"action":"file"`,
+    /// would teach it a form it never wrote.
     ///
     /// # Errors
     /// Returns an error if the argument values cannot be serialized as JSON.
     pub fn arguments_json(&self) -> Result<String, serde_json::Error> {
+        match &self.sent {
+            Some(sent) => Ok(sent.clone()),
+            None => self.canonical_arguments(),
+        }
+    }
+
+    /// Returns the replayed arguments with each of `fields` set to its
+    /// text, or removed without one, keeping every other key and the order
+    /// of the keys already present; `None` for arguments that are not a
+    /// JSON object.
+    pub(crate) fn arguments_with(&self, fields: &[(&str, Option<&str>)]) -> Option<String> {
+        let sent = self.arguments_json().ok()?;
+        let mut arguments = serde_json::from_str::<Map<String, Value>>(&sent).ok()?;
+        for (key, text) in fields {
+            match text {
+                Some(text) => {
+                    arguments.insert((*key).to_string(), Value::String((*text).to_string()));
+                }
+                None => {
+                    arguments.shift_remove(*key);
+                }
+            }
+        }
+
+        Some(Value::Object(arguments).to_string())
+    }
+
+    /// Serializes the validated arguments in one canonical form, whatever
+    /// keys and order the model sent, for comparing calls.
+    ///
+    /// # Errors
+    /// Returns an error if the argument values cannot be serialized as JSON.
+    pub(crate) fn canonical_arguments(&self) -> Result<String, serde_json::Error> {
         match &self.arguments {
             ToolArguments::Bash(arguments) => serde_json::to_string(arguments),
             ToolArguments::Read(arguments) => serde_json::to_string(arguments),
@@ -681,34 +737,7 @@ impl ToolCall {
             assistant_text,
             id: self.id.clone(),
             reasoning_content,
-        }
-    }
-
-    #[cfg(any(feature = "sqlite", test))]
-    pub(crate) fn read(
-        id: String,
-        arguments: ReadArguments,
-        reasoning_content: Option<String>,
-    ) -> Self {
-        Self {
-            arguments: ToolArguments::Read(arguments),
-            assistant_text: None,
-            id,
-            reasoning_content,
-        }
-    }
-
-    #[cfg(any(feature = "sqlite", test))]
-    pub(crate) fn write(
-        id: String,
-        arguments: WriteArguments,
-        reasoning_content: Option<String>,
-    ) -> Self {
-        Self {
-            arguments: ToolArguments::Write(arguments),
-            assistant_text: None,
-            id,
-            reasoning_content,
+            sent: self.sent.clone(),
         }
     }
 }
@@ -728,6 +757,7 @@ impl fmt::Debug for ToolCall {
                 "reasoning_content",
                 &self.reasoning_content.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("sent", &self.sent.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
 }
@@ -898,7 +928,9 @@ impl ReadArguments {
 
     /// Returns these arguments as the JSON object of a `read` call, for
     /// feedback on a rejected call. The action is always named, and a path
-    /// or query is cut to [`MAX_READ_ECHO_CHARS`] characters.
+    /// or query is cut to [`MAX_READ_ECHO_CHARS`] characters. The keys follow
+    /// the order the `read` schema declares them in, which is the order a
+    /// model should write them in.
     pub(crate) fn call_value(&self) -> Value {
         let echoed = |text: &String| {
             let mut echoed = text.chars().take(MAX_READ_ECHO_CHARS).collect::<String>();
@@ -908,14 +940,20 @@ impl ReadArguments {
 
             echoed
         };
-        let mut call = json!(Self {
+        let fields = json!(Self {
             path: self.path.as_ref().map(echoed),
             query: self.query.as_ref().map(echoed),
             ..self.clone()
         });
-        call["action"] = self.action.as_str().into();
+        let mut call = Map::new();
+        call.insert("action".to_string(), self.action.as_str().into());
+        for name in ["path", "query", "ignore_case", "side", "offset", "limit"] {
+            if let Some(value) = fields.get(name) {
+                call.insert(name.to_string(), value.clone());
+            }
+        }
 
-        call
+        Value::Object(call)
     }
 
     /// Returns the fields the action requires that these arguments lack.

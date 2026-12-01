@@ -219,7 +219,7 @@ pub(super) async fn mount_qwen_3_8_continuation(
                     "role": "assistant",
                     "tool_calls": [{
                         "function": {
-                            "arguments": r#"{"limit":12,"offset":1,"path":"Cargo.toml"}"#,
+                            "arguments": r#"{"path":"Cargo.toml","offset":1,"limit":12}"#,
                             "name": "read"
                         },
                         "id": "call_qwen_read",
