@@ -2294,6 +2294,7 @@ pub fn ag_harness::provider::RetryPolicy::with_jitter(self, ag_harness::provider
 pub fn ag_harness::provider::RetryPolicy::with_max_attempts(self, u32) -> Self
 pub fn ag_harness::provider::RetryPolicy::with_max_backoff(self, core::time::Duration) -> Self
 pub fn ag_harness::provider::RetryPolicy::with_max_connection_retries(self, u32) -> Self
+pub fn ag_harness::provider::RetryPolicy::with_max_rate_limit_wait(self, core::time::Duration) -> Self
 pub fn ag_harness::provider::RetryPolicy::with_max_retry_after(self, core::time::Duration) -> Self
 pub fn ag_harness::provider::RetryPolicy::with_retried(self, ag_harness::provider::RetryKind, bool) -> Self
 impl core::clone::Clone for ag_harness::provider::RetryPolicy

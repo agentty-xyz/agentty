@@ -103,18 +103,29 @@ requested schema after the conversation; Muse receives the requested schema nati
 Provider selection is explicit; routing does not retry a request on another provider.
 
 Each specification retries failed requests under its `RetryPolicy`
-(`ProviderSpec::with_retry`). The default, which every preset keeps, retries a `429`
-without a spent-quota marker, a server error (`500`, `502`-`504`), or an overloaded
-`529` up to five times, and two connection failures. Each retry waits an exponential
-backoff from one second capped at five, with equal jitter, or the provider's
-`Retry-After` (delta-seconds or an HTTP date, capped at sixty seconds) when longer. A
-stream that drops or closes before any output arrives, or reports a retried failure such
-as Anthropic's `overloaded_error` before its content, is sent again under the same
-budget; a stream is never sent again once output arrived. `with_retried` turns a
-`RetryKind` off, and the builder also sets the attempts, base delay, caps, and `Jitter`.
-A spent quota (`402`, or a `429` reporting one) and a timed-out request are never
-retried. `Router::execute_observed` reports each retry to a `RetryObserver` before its
-wait, and dropping the request future stops a pending wait.
+(`ProviderSpec::with_retry`). The default, which every preset keeps, retries a server
+error (`500`, `502`-`504`) or an overloaded `529` up to five times, and two connection
+failures. Each of those retries waits an exponential backoff from one second capped at
+five, with equal jitter, or the provider's `Retry-After` (delta-seconds or an HTTP date,
+capped at sixty seconds) when longer. A stream that drops or closes before any output
+arrives, or reports a retried failure such as Anthropic's `overloaded_error` before its
+content, is sent again under the same budget; a stream is never sent again once output
+arrived. `with_retried` turns a `RetryKind` off, and the builder also sets the attempts,
+base delay, caps, and `Jitter`. A spent quota (`402`, or a `429` reporting one) and a
+timed-out request are never retried. `Router::execute_observed` reports each retry to a
+`RetryObserver` before its wait, and dropping the request future stops a pending wait.
+
+A `429` without a spent-quota marker is waited out instead, on its own budget. Each
+retry waits until the reset the response reports, plus a jittered margin of up to a
+second: its `Retry-After`, or else the soonest of `x-ratelimit-reset-requests` and
+`x-ratelimit-reset-tokens` (durations such as `6m0s`), the `anthropic-ratelimit-*-reset`
+headers (RFC 3339), and `x-ratelimit-reset` (seconds from now, or Unix seconds or
+milliseconds), read from the response headers or from the headers a gateway echoes in a
+JSON error body. Without a reported reset the backoff doubles up to thirty seconds. One
+call waits on rate limits for at most five minutes in total
+(`RetryPolicy::with_max_rate_limit_wait`) and thirty retries. A reset more than two
+minutes away, or past what is left of that total, fails the request at once: its error
+says when the limit resets, and `ModelError::retry_after` returns that reset uncapped.
 
 Requests of every protocol stream (`stream: true`). Chat Completions also asks for usage
 with `stream_options.include_usage`, which every preset keeps;

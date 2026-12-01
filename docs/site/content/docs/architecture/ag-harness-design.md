@@ -462,7 +462,9 @@ Requests have bounded timeouts and retry under each provider specification's
 responses, and streams that drop before any output, with jittered backoff and a capped
 `Retry-After` as delta-seconds or an HTTP date; a spent quota (`402`, or a `429`
 reporting an exhausted quota), a timed-out request, and a stream that already delivered
-output are not retried. The router's transport reports each retry before waiting, and
+output are not retried. A rate-limit `429` is waited out until the reset its headers or
+error body report, for at most five minutes per request, and fails at once when the
+reset lies further ahead. The router's transport reports each retry before waiting, and
 the engine scopes the run's event sink around every model request, so a streamed run
 emits it as `Retrying`; cancelling the run drops the request future and its wait.
 Responses, Chat Completions, and Anthropic Messages requests stream under a 30-minute

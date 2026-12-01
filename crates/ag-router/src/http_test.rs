@@ -18,8 +18,9 @@ use crate::model;
 use crate::retry::RetryPolicy;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_mins(3);
-/// Rate-limit retries of the default policy.
-const DEFAULT_RATE_LIMIT_RETRIES: usize = 5;
+/// Rate-limit retries a fixture server answers before it reports a reset
+/// too far ahead to wait for.
+const RATE_LIMIT_RETRIES: usize = 2;
 
 /// Returns a production transport whose retries do not wait.
 fn transport(request_timeout: Duration) -> HttpTransport {
@@ -526,9 +527,13 @@ async fn retains_http_status_when_error_body_read_fails() {
         .local_addr()
         .expect("truncated-response listener should have an address");
     let server = tokio::task::spawn_blocking(move || {
-        for attempt in 0..=DEFAULT_RATE_LIMIT_RETRIES {
+        for attempt in 0..=RATE_LIMIT_RETRIES {
             // Only the final response's `Retry-After` should be surfaced.
-            let retry_after = u8::from(attempt == DEFAULT_RATE_LIMIT_RETRIES);
+            let retry_after = if attempt == RATE_LIMIT_RETRIES {
+                600
+            } else {
+                0
+            };
             let (mut stream, _) = listener
                 .accept()
                 .expect("truncated-response listener should accept a request");
@@ -573,7 +578,7 @@ async fn retains_http_status_when_error_body_read_fails() {
         Some(reqwest::StatusCode::TOO_MANY_REQUESTS)
     );
     let error = error.into_model_error("Provider", &[]);
-    assert_eq!(error.retry_after(), Some(Duration::from_secs(1)));
+    assert_eq!(error.retry_after(), Some(Duration::from_mins(10)));
     assert!(!error.is_quota_exceeded());
 }
 

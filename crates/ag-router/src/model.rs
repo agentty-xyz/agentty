@@ -579,10 +579,11 @@ impl ModelError {
         }
     }
 
-    /// Returns the provider-declared `Retry-After` delay of an unsuccessful
-    /// HTTP response, sent as whole delta-seconds or an HTTP date, capped
+    /// Returns the wait an unsuccessful HTTP response asked for: its
+    /// `Retry-After`, sent as whole delta-seconds or an HTTP date, capped
     /// at the provider's [`crate::RetryPolicy::with_max_retry_after`], by
-    /// default sixty seconds.
+    /// default sixty seconds, or, for a `429`, the time until its rate
+    /// limit resets, uncapped, as [`crate::RetryPolicy`] reads it.
     pub fn retry_after(&self) -> Option<Duration> {
         self.provider_rejection()
             .and_then(|rejection| rejection.retry_after)
@@ -798,12 +799,16 @@ pub(crate) struct ProviderRejection {
     pub(crate) context_overflow: bool,
     /// The account's quota or credit balance is spent.
     pub(crate) quota_exceeded: bool,
-    /// Provider-declared `Retry-After` delay.
+    /// Wait the provider asked for: its `Retry-After` capped by the retry
+    /// policy, or a `429`'s reported reset in full.
     pub(crate) retry_after: Option<Duration>,
 }
 
 #[derive(Debug, Error)]
-#[error("{provider} returned HTTP {status}: {body}")]
+#[error(
+    "{provider} returned HTTP {status}: {body}{}",
+    Self::reset_note(*.status, .rejection.retry_after)
+)]
 struct ProviderRequestError {
     provider: String,
     body: String,
@@ -811,6 +816,29 @@ struct ProviderRequestError {
     #[source]
     source: reqwest::Error,
     status: reqwest::StatusCode,
+}
+
+impl ProviderRequestError {
+    /// Returns the end of a `429`'s message that says when its rate limit
+    /// resets, rounded up to the second, or nothing when the response
+    /// reported no reset still ahead.
+    fn reset_note(status: reqwest::StatusCode, reset: Option<Duration>) -> String {
+        let seconds = reset
+            .filter(|_| status == reqwest::StatusCode::TOO_MANY_REQUESTS)
+            .map_or(0, |reset| {
+                reset
+                    .as_secs()
+                    .saturating_add(u64::from(reset.subsec_nanos() > 0))
+            });
+        let wait = match seconds {
+            0 => return String::new(),
+            1..60 => format!("{seconds}s"),
+            60..3_600 => format!("{}m {}s", seconds / 60, seconds % 60),
+            _ => format!("{}h {}m", seconds / 3_600, seconds % 3_600 / 60),
+        };
+
+        format!("; the rate limit resets in {wait}")
+    }
 }
 
 #[derive(Debug, Error)]

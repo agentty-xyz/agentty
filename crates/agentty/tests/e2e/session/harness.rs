@@ -507,6 +507,81 @@ async fn test_harness_session_notes_a_temporary_provider_failure() -> E2eResult 
     Ok(())
 }
 
+/// Answer the provider returns once its rate limit has reset.
+const RATE_LIMIT_ANSWER: &str = "Answered after the rate limit reset.";
+
+#[tokio::test]
+async fn test_harness_session_waits_out_a_provider_rate_limit() -> E2eResult {
+    // Arrange
+    // The session turn's first request meets a rate limit that resets in
+    // four seconds; the harness waits that long plus a margin of up to one
+    // more, which the progress text rounds up to five.
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(|request: &wiremock::Request| !is_title_request(request))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "4")
+                .set_body_string("Rate limit exceeded. Please retry shortly."),
+        )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(answer(RATE_LIMIT_ANSWER))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+
+    // Act, Assert
+    FeatureTest::new("harness_rate_limit_wait")
+        .with_git()
+        .env("OPENAI_COMPATIBLE_BASE_URL", NO_LOCAL_SERVER)
+        .env("MODEL_API_KEY", "test-key")
+        .env("MODEL_API_BASE_URL", server.uri())
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .press_key("a")
+                    .wait_for_text("Start immediately", 5000)
+                    .press_key("Enter")
+                    .step(common::wait_for_prompt_composer())
+                    .compose(&switch_to_harness_muse_model())
+                    .write_text("Create notes")
+                    .wait_for_text("Create notes", 3000)
+                    .press_key("Enter")
+                    .wait_for_text("Rate limited · retrying in 5s", 15000)
+                    .capture_labeled(
+                        "harness_rate_limit_wait",
+                        "Harness session said it waits for a rate limit to reset",
+                    )
+                    .wait_for_text(RATE_LIMIT_ANSWER, 30000)
+            },
+            |frame, _report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(frame, RATE_LIMIT_ANSWER, &full);
+                    assertion::assert_not_visible(frame, "Harness turn failed");
+                })
+            },
+        )
+        .await?;
+
+    let requests = server.received_requests().await.unwrap_or_default();
+    let turn_requests = requests
+        .iter()
+        .filter(|request| !is_title_request(request))
+        .count();
+    assert_eq!(turn_requests, 2, "the rate-limited request is sent again");
+
+    Ok(())
+}
+
 /// Returns a fresh directory where Agentty's Cargo cache fetch may run:
 /// under the first of the test process's `TMPDIR`, `XDG_RUNTIME_DIR`,
 /// `/run`, and `/root` whose every ancestor only root or the current user

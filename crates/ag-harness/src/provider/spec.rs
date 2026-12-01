@@ -270,21 +270,37 @@ impl Jitter {
 /// a [`crate::event::RunEventKind::Retrying`] event before its wait.
 ///
 /// The default, which every preset uses, retries every [`RetryKind`]: a
-/// `429` without a spent-quota marker, a server error (`500`, `502`-`504`),
-/// or an overloaded `529` up to five times, and two connection failures,
-/// including a stream that drops before any output. Each retry waits an
-/// exponential backoff from one second, doubled per status retry, capped at
-/// five seconds, and spread by [`Jitter::Equal`], or the provider's
-/// `Retry-After`, as delta-seconds or an HTTP date capped at sixty seconds,
-/// whichever is longer. A spent quota (`402`, or a `429` reporting one) and
-/// a timed-out request are never retried, and a stream is never sent again
-/// once output arrived. [`Self::with_retried`] turns kinds off. Cancelling
-/// a run stops a pending wait.
+/// server error (`500`, `502`-`504`) or an overloaded `529` up to five
+/// times, two connection failures, including a stream that drops before
+/// any output, and a `429` without a spent-quota marker until its limit
+/// clears. Each retry of a server error or overload waits an exponential
+/// backoff from one second, doubled per retry, capped at five seconds, and
+/// spread by [`Jitter::Equal`], or the provider's `Retry-After`, as
+/// delta-seconds or an HTTP date capped at sixty seconds, whichever is
+/// longer. A spent quota (`402`, or a `429` reporting one) and a timed-out
+/// request are never retried, and a stream is never sent again once output
+/// arrived. [`Self::with_retried`] turns kinds off. Cancelling a run stops
+/// a pending wait.
 ///
-/// Unsuccessful statuses and connection failures have separate budgets: a
-/// model request sends at most [`Self::with_max_attempts`] requests
-/// answered with retried statuses, and retries at most
-/// [`Self::with_max_connection_retries`] connection failures beside them.
+/// A rate limit is waited out, since waiting is what clears it. Each retry
+/// of a `429` waits until the reset the response reports plus a jittered
+/// margin of up to a second: its `Retry-After`, or else the soonest of
+/// `x-ratelimit-reset-requests` and `x-ratelimit-reset-tokens` (durations
+/// such as `6m0s`), the `anthropic-ratelimit-*-reset` headers (RFC 3339),
+/// and `x-ratelimit-reset` (seconds from now, or Unix seconds or
+/// milliseconds), read from the headers or from the headers a gateway
+/// echoes in a JSON error body. Without a reported reset it waits the
+/// backoff, doubled up to thirty seconds. One model request waits on rate
+/// limits for at most [`Self::with_max_rate_limit_wait`] in total, five
+/// minutes by default, and retries them at most thirty times; a reset more
+/// than two minutes away, or past what is left of that total, fails the
+/// request at once with the reset in its error.
+///
+/// Server errors and overloads, rate limits, and connection failures have
+/// separate budgets: a model request sends at most
+/// [`Self::with_max_attempts`] requests answered with a server error or
+/// overload, and retries at most [`Self::with_max_connection_retries`]
+/// connection failures beside them.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RetryPolicy(ag_router::RetryPolicy);
 
@@ -309,9 +325,10 @@ impl RetryPolicy {
     }
 
     /// Sets the most requests one model request sends while each is
-    /// answered with a retried status, the first included, so at most
-    /// `max_attempts - 1` status retries; `0` reads as `1`, retrying no
-    /// status. Connection retries do not count against it.
+    /// answered with a retried server error or overload, the first
+    /// included, so at most `max_attempts - 1` such retries; `0` reads as
+    /// `1`, retrying none. Rate-limit and connection retries do not count
+    /// against it.
     #[must_use]
     pub fn with_max_attempts(self, max_attempts: u32) -> Self {
         Self(self.0.with_max_attempts(max_attempts))
@@ -332,7 +349,17 @@ impl RetryPolicy {
         Self(self.0.with_max_connection_retries(max_connection_retries))
     }
 
-    /// Sets the ceiling of a provider-declared `Retry-After`.
+    /// Sets how long one model request waits on rate limits in total,
+    /// across all its `429` retries; once a wait would pass it, the `429`
+    /// fails the request. Zero retries no rate limit.
+    #[must_use]
+    pub fn with_max_rate_limit_wait(self, max_rate_limit_wait: Duration) -> Self {
+        Self(self.0.with_max_rate_limit_wait(max_rate_limit_wait))
+    }
+
+    /// Sets the ceiling of the `Retry-After` a server error or overload
+    /// declares. A rate limit's reset is bounded by
+    /// [`Self::with_max_rate_limit_wait`] instead.
     #[must_use]
     pub fn with_max_retry_after(self, max_retry_after: Duration) -> Self {
         Self(self.0.with_max_retry_after(max_retry_after))

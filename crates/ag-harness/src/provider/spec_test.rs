@@ -195,6 +195,7 @@ fn maps_every_retry_option_onto_the_routed_policy() {
             .with_max_attempts(3)
             .with_max_backoff(Duration::from_secs(2))
             .with_max_connection_retries(2)
+            .with_max_rate_limit_wait(Duration::from_secs(90))
             .with_max_retry_after(Duration::from_secs(9))
             .with_retried(kind, true);
         let router_retry = ag_router::RetryPolicy::none()
@@ -203,6 +204,7 @@ fn maps_every_retry_option_onto_the_routed_policy() {
             .with_max_attempts(3)
             .with_max_backoff(Duration::from_secs(2))
             .with_max_connection_retries(2)
+            .with_max_rate_limit_wait(Duration::from_secs(90))
             .with_max_retry_after(Duration::from_secs(9))
             .with_retried(router_kind, true);
 

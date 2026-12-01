@@ -2201,7 +2201,7 @@ async fn overloaded_provider_is_retried_after_the_requested_wait() {
     let started = std::time::Instant::now();
 
     // Act
-    let (result, _) = run_turn(
+    let (result, events) = run_turn(
         &channel,
         "session-overloaded",
         turn_request(worktree.path(), MUSE_MODEL, "Busy provider"),
@@ -2211,6 +2211,12 @@ async fn overloaded_provider_is_retried_after_the_requested_wait() {
     // Assert
     let result = result.expect("a retried overloaded provider should answer");
     assert_eq!(result.assistant_message.answer, "Recovered");
+    assert!(
+        events.contains(&TurnEvent::ThoughtDelta(
+            "Provider overloaded · retrying in 1s".to_string()
+        )),
+        "{events:?}"
+    );
     assert!(started.elapsed() >= Duration::from_secs(1));
     assert_eq!(chat_requests(&server).await.len(), 2);
 }

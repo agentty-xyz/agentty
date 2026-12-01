@@ -1,7 +1,7 @@
 //! HTTP transport tests for retries under a provider's [`RetryPolicy`]:
 //! retried and final statuses, `Retry-After` forms and caps, jitter,
-//! exhausted and mixed budgets, observer reports, and cancellation during a
-//! wait.
+//! rate limits waited out until their reset, exhausted and mixed budgets,
+//! observer reports, and cancellation during a wait.
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
@@ -168,6 +168,11 @@ async fn fails_at_once_on_statuses_the_policy_does_not_retry() {
         (RetryPolicy::none(), ResponseTemplate::new(429), 429),
         (default, quota, 429),
         (default, ResponseTemplate::new(400), 400),
+        (
+            default,
+            ResponseTemplate::new(402).insert_header("Retry-After", "1"),
+            402,
+        ),
         (default, ResponseTemplate::new(501), 501),
     ];
 
@@ -195,10 +200,10 @@ async fn fails_at_once_on_statuses_the_policy_does_not_retry() {
 }
 
 #[tokio::test]
-async fn honors_retry_after_on_each_transient_status_within_the_cap() {
+async fn honors_retry_after_on_each_server_error_and_overload_within_the_cap() {
     // Arrange
     let cases = [
-        (429, "30", Duration::from_secs(30)),
+        (503, "30", Duration::from_secs(30)),
         (
             503,
             "Wed, 21 Oct 2026 07:28:45 GMT",
@@ -244,7 +249,7 @@ async fn jitter_spreads_the_backoff_but_never_shortens_a_retry_after() {
 
     for (jitter, retry_after, expected) in cases {
         let server = MockServer::start().await;
-        let mut response = ResponseTemplate::new(429);
+        let mut response = ResponseTemplate::new(503);
         if let Some(retry_after) = retry_after {
             response = response.insert_header("Retry-After", retry_after);
         }
@@ -262,6 +267,250 @@ async fn jitter_spreads_the_backoff_but_never_shortens_a_retry_after() {
         // Assert
         assert_eq!(observer.delays(), vec![expected], "{jitter:?}");
     }
+}
+
+/// A reset 23 seconds after [`now`], waited out with the default policy's
+/// margin of one second spread by equal jitter at the midpoint sample.
+const RESET_WAIT: Duration = Duration::from_millis(23_750);
+
+/// A `429` body as a gateway sends it, echoing the upstream reset 23
+/// seconds after [`now`] as Unix milliseconds in its error metadata.
+const ECHOED_RESET_BODY: &str = r#"{"error":{"message":"Rate limit exceeded: limited to 20 requests per minute for this model. Please retry shortly.","code":429,"metadata":{"headers":{"X-RateLimit-Limit":"20","X-RateLimit-Remaining":"0","X-RateLimit-Reset":"1792567703000"},"provider_name":null}}}"#;
+
+#[tokio::test]
+async fn waits_out_a_rate_limit_until_each_form_of_reported_reset() {
+    // Arrange
+    let header = |name: &'static str, value: &'static str| {
+        ResponseTemplate::new(429).insert_header(name, value)
+    };
+    let cases = [
+        header("Retry-After", "23"),
+        header("Retry-After", "Wed, 21 Oct 2026 07:28:23 GMT"),
+        header("X-RateLimit-Reset", "1792567703"),
+        header("X-RateLimit-Reset", "1792567703000"),
+        header("x-ratelimit-reset-requests", "23s"),
+        header("x-ratelimit-reset-tokens", "0m23s"),
+        header("anthropic-ratelimit-requests-reset", "2026-10-21T07:28:23Z"),
+        ResponseTemplate::new(429).set_body_string(ECHOED_RESET_BODY),
+    ];
+
+    for (case, response) in cases.into_iter().enumerate() {
+        let server = MockServer::start().await;
+        respond(&server, response, 1).await;
+        succeed(&server).await;
+        let observer = Arc::new(RecordingObserver::default());
+
+        // Act
+        let body = instant_transport()
+            .post_json::<Value>(&request(&server, RetryPolicy::default(), &observer))
+            .await
+            .expect("the retry after the reset should succeed");
+
+        // Assert
+        assert_eq!(body, json!({"ok": true}), "case {case}");
+        assert_eq!(
+            observer.notices(),
+            vec![RetryNotice {
+                after: RESET_WAIT,
+                attempt: 1,
+                kind: RetryKind::RateLimited,
+                status: Some(429),
+            }],
+            "case {case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn backs_off_up_to_thirty_seconds_while_a_rate_limit_reports_no_reset() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, ResponseTemplate::new(429), 8).await;
+    succeed(&server).await;
+    let observer = Arc::new(RecordingObserver::default());
+
+    // Act
+    instant_transport()
+        .post_json::<Value>(&request(&server, RetryPolicy::default(), &observer))
+        .await
+        .expect("the limit should clear within the total wait");
+
+    // Assert
+    let milliseconds: Vec<_> = observer.delays().iter().map(Duration::as_millis).collect();
+    assert_eq!(
+        milliseconds,
+        [750, 1_500, 3_000, 6_000, 12_000, 22_500, 22_500, 22_500]
+    );
+    let attempts: Vec<_> = observer
+        .notices()
+        .iter()
+        .map(|notice| notice.attempt)
+        .collect();
+    assert_eq!(attempts, [1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
+#[tokio::test]
+async fn fails_at_once_with_the_reset_when_a_rate_limit_resets_too_late() {
+    // Arrange
+    let default = RetryPolicy::default();
+    let brief = default.with_max_rate_limit_wait(Duration::from_secs(10));
+    let ten_minutes = Duration::from_mins(10);
+    let cases = [
+        (default, "Retry-After", "600", ten_minutes, "10m 0s"),
+        (
+            default,
+            "Retry-After",
+            "7260",
+            Duration::from_mins(121),
+            "2h 1m",
+        ),
+        (
+            default,
+            "X-RateLimit-Reset",
+            "1792568280000",
+            ten_minutes,
+            "10m 0s",
+        ),
+        (
+            brief,
+            "x-ratelimit-reset-requests",
+            "44.5s",
+            Duration::from_millis(44_500),
+            "45s",
+        ),
+    ];
+
+    for (policy, name, value, reset, expected) in cases {
+        let server = MockServer::start().await;
+        respond(
+            &server,
+            ResponseTemplate::new(429)
+                .insert_header(name, value)
+                .set_body_string("Rate limit exceeded"),
+            u64::MAX,
+        )
+        .await;
+        let observer = Arc::new(RecordingObserver::default());
+
+        // Act
+        let error = instant_transport()
+            .post_json::<Value>(&request(&server, policy, &observer))
+            .await
+            .expect_err("a reset past the bounds should fail");
+
+        // Assert
+        assert!(observer.notices().is_empty(), "{value}");
+        let requests = server.received_requests().await.expect("recording on");
+        assert_eq!(requests.len(), 1, "{value}");
+        let model_error = error.into_model_error("Provider", &[]);
+        assert_eq!(model_error.retry_after(), Some(reset), "{value}");
+        assert!(
+            model_error.to_string().ends_with(&format!(
+                "Provider returned HTTP 429 Too Many Requests: Rate limit exceeded; the rate \
+                 limit resets in {expected}"
+            )),
+            "{model_error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn fails_once_the_total_rate_limit_wait_is_spent() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        ResponseTemplate::new(429).insert_header("Retry-After", "59"),
+        u64::MAX,
+    )
+    .await;
+    let observer = Arc::new(RecordingObserver::default());
+
+    // Act
+    let error = instant_transport()
+        .post_json::<Value>(&request(&server, RetryPolicy::default(), &observer))
+        .await
+        .expect_err("a limit that never clears should fail");
+
+    // Assert
+    assert_eq!(observer.delays(), vec![Duration::from_millis(59_750); 5]);
+    let requests = server.received_requests().await.expect("recording on");
+    assert_eq!(requests.len(), 6);
+    let model_error = error.into_model_error("Provider", &[]);
+    assert_eq!(model_error.http_status(), Some(429));
+    assert_eq!(model_error.retry_after(), Some(Duration::from_secs(59)));
+    assert!(
+        model_error
+            .to_string()
+            .ends_with("; the rate limit resets in 59s"),
+        "{model_error}"
+    );
+}
+
+#[tokio::test]
+async fn stops_retrying_a_rate_limit_whose_waits_shrink_to_nothing() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, ResponseTemplate::new(429), u64::MAX).await;
+    let observer = Arc::new(RecordingObserver::default());
+    let policy = RetryPolicy::default().with_jitter(Jitter::Full);
+    let transport = HttpTransport {
+        clock: RetryClock {
+            jitter: || 0.0,
+            now,
+            sleep: |_| tokio::time::sleep(Duration::ZERO),
+        },
+        ..HttpTransport::new(REQUEST_TIMEOUT)
+    };
+
+    // Act
+    let error = transport
+        .post_json::<Value>(&request(&server, policy, &observer))
+        .await
+        .expect_err("a limit that never clears should fail");
+
+    // Assert
+    assert!(
+        matches!(&error, TransportError::Http { status, .. } if status.as_u16() == 429),
+        "{error:?}"
+    );
+    assert_eq!(observer.delays(), vec![Duration::ZERO; 30]);
+    let model_error = error.into_model_error("Provider", &[]);
+    assert_eq!(model_error.retry_after(), None);
+    assert!(!model_error.to_string().contains("resets"), "{model_error}");
+}
+
+#[tokio::test]
+async fn rate_limit_waits_leave_the_server_error_attempts_unspent() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, ResponseTemplate::new(429), 3).await;
+    respond(&server, ResponseTemplate::new(503), 1).await;
+    succeed(&server).await;
+    let observer = Arc::new(RecordingObserver::default());
+    let policy = RetryPolicy::default().with_max_attempts(2);
+
+    // Act
+    instant_transport()
+        .post_json::<Value>(&request(&server, policy, &observer))
+        .await
+        .expect("the retries should recover");
+
+    // Assert
+    let retries: Vec<_> = observer
+        .notices()
+        .iter()
+        .map(|notice| (notice.attempt, notice.kind, notice.after))
+        .collect();
+    assert_eq!(
+        retries,
+        vec![
+            (1, RetryKind::RateLimited, Duration::from_millis(750)),
+            (2, RetryKind::RateLimited, Duration::from_millis(1_500)),
+            (3, RetryKind::RateLimited, Duration::from_secs(3)),
+            (4, RetryKind::ServerError, FIRST_BACKOFF),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -463,6 +712,16 @@ async fn resends_only_streams_that_failed_transiently_without_timing_out() {
             failed(Some(429), "insufficient_quota"),
             None,
         ),
+        (
+            RetryPolicy::default(),
+            failed(Some(429), "rate_limit_error"),
+            Some(RetryKind::RateLimited),
+        ),
+        (
+            RetryPolicy::default().with_max_rate_limit_wait(Duration::ZERO),
+            failed(Some(429), "rate_limit_error"),
+            None,
+        ),
         (RetryPolicy::default(), failed(Some(400), "invalid"), None),
         (RetryPolicy::default(), failed(None, "server_error"), None),
         (
@@ -504,6 +763,36 @@ async fn resends_only_streams_that_failed_transiently_without_timing_out() {
             "{failure:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn cancelling_while_waiting_for_a_rate_limit_reset_stops_promptly() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        ResponseTemplate::new(429).insert_header("Retry-After", "100"),
+        u64::MAX,
+    )
+    .await;
+    let observer = Arc::new(RecordingObserver::default());
+    let request = request(&server, RetryPolicy::default(), &observer);
+    let transport = HttpTransport::new(REQUEST_TIMEOUT);
+    let mut retries = RetryCount::default();
+
+    // Act
+    let finished = tokio::select! {
+        result = transport.send(&request, &mut retries) => Some(result.map(drop)),
+        () = observer.reported.notified() => None,
+    };
+
+    // Assert
+    assert!(finished.is_none(), "the wait must not finish: {finished:?}");
+    let delays = observer.delays();
+    assert_eq!(delays.len(), 1);
+    assert!(delays[0] >= Duration::from_secs(100), "{delays:?}");
+    let requests = server.received_requests().await.expect("recording on");
+    assert_eq!(requests.len(), 1, "a cancelled retry must not be sent");
 }
 
 #[tokio::test]
