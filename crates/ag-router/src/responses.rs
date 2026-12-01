@@ -332,7 +332,7 @@ impl<'spec> ResponsesBackend<'spec> {
         http::streamed_failure(
             &self.policy.display_name,
             &self.policy.overflow_markers,
-            failure.code,
+            (failure.code, None),
             failure.message,
         )
     }

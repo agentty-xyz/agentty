@@ -323,3 +323,32 @@ fn bounds_the_accumulated_content() {
         Err(TransportError::ResponseBodyTooLarge)
     ));
 }
+
+#[test]
+fn reports_nothing_read_after_the_provider_reported_a_failure() {
+    // Arrange
+    let mut chunks = ChunkStream::new(true).with_output_tool(true);
+    let answer = json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+        "index": 0, "id": "call_0", "type": "function",
+        "function": {"name": "final_output", "arguments": "{\"name\":"}
+    }]}}]});
+    let failed = json!({"choices": [], "error": {"code": 504, "message": "Timed out"}});
+    let late = json!({"choices": [{"index": 0, "delta": {"content": "late"}}]});
+    let stream = format!("data: {answer}\n\ndata: {failed}\n\ndata: {late}\n\n");
+
+    // Act
+    chunks.push(stream.as_bytes()).expect("chunks should read");
+    chunks.release_answer();
+    let failure = chunks.take_failure(&[]);
+
+    // Assert
+    assert_eq!(chunks.deltas, []);
+    assert!(matches!(
+        failure,
+        Some(TransportError::StreamFailed {
+            status: Some(reqwest::StatusCode::GATEWAY_TIMEOUT),
+            usage: None,
+            ..
+        })
+    ));
+}

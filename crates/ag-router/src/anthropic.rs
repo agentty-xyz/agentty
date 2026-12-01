@@ -1088,6 +1088,7 @@ impl EventReader for MessageStream {
 
                 return Err(TransportError::StreamFailed {
                     code: error.kind,
+                    kind: None,
                     message: error.message,
                     status,
                     usage: self

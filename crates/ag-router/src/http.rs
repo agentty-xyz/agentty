@@ -24,6 +24,10 @@ pub(crate) const SUCCESS_BODY_LIMIT_BYTES: usize = schema_contract::RESPONSE_CON
     * JSON_STRING_MAX_EXPANSION
     + RESPONSE_ENVELOPE_LIMIT_BYTES;
 
+/// How long a stream is read on after its provider reported a failure
+/// inside it, for the usage of the failed response.
+const STREAM_FAILURE_GRACE: Duration = Duration::from_secs(3);
+
 /// Lowercase markers that, in an unsuccessful response body from any
 /// OpenAI-compatible provider, mean the request input exceeded the model's
 /// context window: the `context_length_exceeded` code and "maximum
@@ -286,14 +290,15 @@ impl HttpTransport {
         match failure {
             TransportError::StreamFailed {
                 code,
+                kind,
                 message,
                 status: Some(status),
                 ..
             } => {
-                let description = format!(
-                    "{} {}",
-                    code.as_deref().unwrap_or_default(),
-                    message.as_deref().unwrap_or_default()
+                let description = stream_failure_description(
+                    code.as_deref(),
+                    kind.as_deref(),
+                    message.as_deref(),
                 );
                 !is_quota_exceeded(*status, &description)
                     && self
@@ -368,6 +373,14 @@ impl HttpTransport {
         }
 
         (self.clock.sleep)(delay).await;
+    }
+
+    /// Returns the wait that bounds reading on a stream after its provider
+    /// reported a failure inside it: what follows may carry the failed
+    /// response's usage, but a server that keeps the connection open must
+    /// not hold the failure back until the stream's idle timeout.
+    pub(crate) fn stream_failure_grace(&self) -> tokio::time::Sleep {
+        (self.clock.sleep)(STREAM_FAILURE_GRACE)
     }
 }
 
@@ -559,32 +572,49 @@ const STREAM_FAILURE_STATUSES: [(&str, u16); 16] = [
     ("timeout_error", 504),
 ];
 
-/// Returns the HTTP status the first of `names`, the `code` and `type` of a
-/// failure reported inside a stream, stands for, or `None` when neither
-/// names a transient failure.
-pub(crate) fn stream_failure_status(names: [Option<&str>; 2]) -> Option<reqwest::StatusCode> {
-    names.into_iter().flatten().find_map(|name| {
-        STREAM_FAILURE_STATUSES
-            .iter()
-            .find(|(known, _)| *known == name)
-            .and_then(|(_, status)| reqwest::StatusCode::from_u16(*status).ok())
-    })
+/// Returns the HTTP status that the `code` of a failure reported inside a
+/// stream stands for, or its `kind`, the error's `type`, when it has no
+/// code, or `None` when that names no transient failure. A code always
+/// decides, so a failure whose code is not transient is never retried for
+/// its type.
+pub(crate) fn stream_failure_status(
+    code: Option<&str>,
+    kind: Option<&str>,
+) -> Option<reqwest::StatusCode> {
+    let name = code.or(kind)?;
+
+    STREAM_FAILURE_STATUSES
+        .iter()
+        .find(|(known, _)| *known == name)
+        .and_then(|(_, status)| reqwest::StatusCode::from_u16(*status).ok())
+}
+
+/// Returns the text of a failure reported inside a stream in which quota
+/// and context-overflow markers are looked for: its `code`, its `kind`,
+/// the error's `type`, and its `message`.
+pub(crate) fn stream_failure_description(
+    code: Option<&str>,
+    kind: Option<&str>,
+    message: Option<&str>,
+) -> String {
+    format!(
+        "{} {} {}",
+        code.unwrap_or_default(),
+        kind.unwrap_or_default(),
+        message.unwrap_or_default()
+    )
 }
 
 /// Classifies a failure `provider` reported inside a stream it had already
 /// begun answering, such as an input over the context window, by its
-/// `code` and `message`.
+/// `code`, its `kind`, and its `message`.
 pub(crate) fn streamed_failure(
     provider: &str,
     overflow_markers: &[String],
-    code: Option<String>,
+    (code, kind): (Option<String>, Option<&str>),
     message: Option<String>,
 ) -> model::ModelError {
-    let description = format!(
-        "{} {}",
-        code.as_deref().unwrap_or_default(),
-        message.as_deref().unwrap_or_default()
-    );
+    let description = stream_failure_description(code.as_deref(), kind, message.as_deref());
     let error_type = if has_context_overflow_marker(&description, overflow_markers) {
         model::ModelErrorType::ContextOverflow
     } else {
@@ -604,18 +634,18 @@ pub(crate) fn streamed_failure(
 
 /// Classifies a failure `provider` reported inside a stream it had already
 /// begun answering, by the HTTP `status` its error type names, exactly as an
-/// unsuccessful response with that status and the failure's `code` and
-/// `message` as its body: an Anthropic `overloaded_error` fails as a `529`
-/// does, a `request_too_large` as a context-window overflow, and a
+/// unsuccessful response with that status and the failure's `code`, `kind`,
+/// and `message` as its body: an Anthropic `overloaded_error` fails as a
+/// `529` does, a `request_too_large` as a context-window overflow, and a
 /// `billing_error` as a spent quota.
 pub(crate) fn streamed_rejection(
     provider: &str,
     overflow_markers: &[String],
     status: reqwest::StatusCode,
-    code: String,
+    (code, kind): (String, Option<&str>),
     message: Option<String>,
 ) -> model::ModelError {
-    let description = format!("{code} {}", message.as_deref().unwrap_or_default());
+    let description = stream_failure_description(Some(&code), kind, message.as_deref());
     let rejection = model::ProviderRejection {
         context_overflow: is_context_overflow(status, &description, overflow_markers),
         quota_exceeded: is_quota_exceeded(status, &description),
@@ -701,6 +731,8 @@ pub(crate) enum TransportError {
     #[error("model API stream reported a failure")]
     StreamFailed {
         code: Option<String>,
+        /// The error's `type`, when it reports one beside its `code`.
+        kind: Option<String>,
         message: Option<String>,
         status: Option<reqwest::StatusCode>,
         /// Usage the provider reported for the failed response.
@@ -767,15 +799,28 @@ impl TransportError {
             Self::RepetitiveOutput => model::ModelError::RepetitiveOutput,
             Self::StreamFailed {
                 code,
+                kind,
                 message,
                 status,
                 usage,
             } => {
+                // A failure without a code is named by its type.
+                let (code, kind) = match code {
+                    Some(code) => (Some(code), kind),
+                    None => (kind, None),
+                };
+                let kind = kind.as_deref();
                 let error = match (code, status) {
-                    (Some(code), Some(status)) => {
-                        streamed_rejection(provider, overflow_markers, status, code, message)
+                    (Some(code), Some(status)) => streamed_rejection(
+                        provider,
+                        overflow_markers,
+                        status,
+                        (code, kind),
+                        message,
+                    ),
+                    (code, _) => {
+                        streamed_failure(provider, overflow_markers, (code, kind), message)
                     }
-                    (code, _) => streamed_failure(provider, overflow_markers, code, message),
                 };
                 // A failed response that reported usage keeps it, so the
                 // request is still charged what it cost.

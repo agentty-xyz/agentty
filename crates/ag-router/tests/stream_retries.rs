@@ -523,11 +523,21 @@ async fn never_resends_a_stream_failure_that_is_not_transient() -> Result<(), Bo
     let rejected = json!({"code": "content_policy_violation", "message": "Blocked"});
     let overflow = json!({"code": 500, "message": "This exceeds the maximum context length"});
     let quota = json!({"code": 429, "message": "You exceeded your current quota"});
+    // The error's type is read for the markers too, and never makes a
+    // failure transient that its code does not.
+    let typed_quota =
+        json!({"code": 429, "type": "insufficient_quota", "message": "Out of credits"});
+    let typed_overflow =
+        json!({"code": 500, "type": "context_length_exceeded", "message": "Too long"});
+    let typed_rejection = json!({"code": 400, "type": "api_error", "message": "Bad request"});
 
     for (error, overflows, quota_exceeded, status) in [
         (rejected, false, false, None),
         (overflow, true, false, None),
         (quota, false, true, Some(429)),
+        (typed_quota, false, true, Some(429)),
+        (typed_overflow, true, false, None),
+        (typed_rejection, false, false, None),
     ] {
         let server = ScriptedServer::start(vec![
             (failed_chat_stream(&error, 30), Ending::Closed),

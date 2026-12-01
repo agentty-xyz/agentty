@@ -285,10 +285,12 @@ fn completion_usage_counts_the_responses_discarded_before_it() {
         .with_discarded_usage(vec![reported(30), reported(20)]);
     let failed = CompletionMetadata::new("error").with_discarded_usage(vec![reported(30)]);
     let unreported = CompletionMetadata::new("stop");
+    let silent = CompletionMetadata::new("stop").with_discarded_usage(vec![reported(30)]);
 
     // Act
     let answered = Usage::from_completion(Some(&answered));
     let failed = Usage::from_completion(Some(&failed));
+    let silent = Usage::from_completion(Some(&silent));
     let unreported = Usage::from_completion(Some(&unreported));
     let unanswered = Usage::from_completion(None);
 
@@ -296,6 +298,10 @@ fn completion_usage_counts_the_responses_discarded_before_it() {
     assert_eq!(answered, usage(90, 0, 3));
     // A failure without a response of its own is not an unreported request.
     assert_eq!(failed, usage(30, 0, 1));
+    // An answer without usage keeps the request's charge unknown, whatever
+    // its discarded responses reported.
+    assert_eq!(silent.unreported_requests, 1);
+    assert_eq!(silent.input, 30);
     assert_eq!(unreported.unreported_requests, 1);
     assert_eq!(unanswered, unreported);
 }

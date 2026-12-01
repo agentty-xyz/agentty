@@ -386,6 +386,7 @@ fn stream_failures_classify_by_their_code_and_message() {
     // Arrange
     let failure = |code: Option<&str>| TransportError::StreamFailed {
         code: code.map(str::to_string),
+        kind: None,
         message: Some("try later".to_string()),
         status: None,
         usage: None,
@@ -409,25 +410,62 @@ fn stream_failures_classify_by_their_code_and_message() {
 fn stream_failure_names_stand_for_the_status_of_a_transient_failure() {
     // Arrange
     let cases = [
-        ([Some("504"), None], Some(504)),
-        ([Some("429"), None], Some(429)),
-        ([Some("529"), None], Some(529)),
-        ([Some("rate_limit_exceeded"), None], Some(429)),
-        ([Some("server_error"), None], Some(500)),
-        ([None, Some("overloaded_error")], Some(529)),
-        ([Some("unlisted"), Some("timeout")], Some(504)),
-        ([Some("400"), Some("invalid_request_error")], None),
-        ([Some("content_policy_violation"), None], None),
-        ([None, None], None),
+        ((Some("504"), None), Some(504)),
+        ((Some("429"), None), Some(429)),
+        ((Some("529"), None), Some(529)),
+        ((Some("rate_limit_exceeded"), None), Some(429)),
+        ((Some("server_error"), None), Some(500)),
+        ((None, Some("overloaded_error")), Some(529)),
+        // A code decides alone, so a transient type never overrides it.
+        ((Some("unlisted"), Some("timeout")), None),
+        ((Some("400"), Some("api_error")), None),
+        (
+            (Some("content_policy_violation"), Some("server_error")),
+            None,
+        ),
+        ((Some("400"), Some("invalid_request_error")), None),
+        ((Some("content_policy_violation"), None), None),
+        ((None, None), None),
     ];
 
-    for (names, expected) in cases {
+    for ((code, kind), expected) in cases {
         // Act
-        let status = stream_failure_status(names).map(|status| status.as_u16());
+        let status = stream_failure_status(code, kind).map(|status| status.as_u16());
 
         // Assert
-        assert_eq!(status, expected, "{names:?}");
+        assert_eq!(status, expected, "{code:?} {kind:?}");
     }
+}
+
+#[test]
+fn a_stream_failure_type_is_read_for_quota_and_overflow_markers() {
+    // Arrange
+    let failure = |code: &str, kind: &str, status: Option<u16>| TransportError::StreamFailed {
+        code: Some(code.to_string()),
+        kind: Some(kind.to_string()),
+        message: Some("out of credits".to_string()),
+        status: status.and_then(|status| reqwest::StatusCode::from_u16(status).ok()),
+        usage: None,
+    };
+
+    // Act
+    let quota = failure("429", "insufficient_quota", Some(429)).into_model_error("Gateway", &[]);
+    let overflow = failure("400", "context_length_exceeded", None).into_model_error("Gateway", &[]);
+    let named = TransportError::StreamFailed {
+        code: None,
+        kind: Some("server_error".to_string()),
+        message: None,
+        status: Some(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
+        usage: None,
+    }
+    .into_model_error("Gateway", &[]);
+
+    // Assert
+    assert!(quota.is_quota_exceeded());
+    assert_eq!(quota.http_status(), Some(429));
+    assert!(overflow.is_context_overflow());
+    assert_eq!(named.http_status(), Some(500));
+    assert!(error_chain(&named).contains("Gateway response failed with `server_error`"));
 }
 
 #[test]
@@ -438,6 +476,7 @@ fn a_stream_failure_with_usage_keeps_it_with_the_status_it_stands_for() {
         .with_output_tokens(Some(3));
     let failure = TransportError::StreamFailed {
         code: Some("504".to_string()),
+        kind: Some("upstream_error".to_string()),
         message: Some("Upstream idle timeout exceeded".to_string()),
         status: Some(reqwest::StatusCode::GATEWAY_TIMEOUT),
         usage: Some(Box::new(usage)),

@@ -33,6 +33,10 @@ use crate::turn::{ModelRequestActivity, TurnOptions, TurnReport};
 use crate::usage::Cost;
 use crate::write_journal::{WriteRecord, WriteStatus};
 
+/// Finish reason in the metadata the router gives a request that failed
+/// inside its stream, including one that reported nothing of its own.
+const STREAM_FAILURE_REASON: &str = "error";
+
 /// Input and per-run options of one [`Run`], started with
 /// [`crate::Session::run`] or [`crate::Harness::run`].
 ///
@@ -576,17 +580,25 @@ impl Usage {
     /// its provider reported for that response and for each earlier
     /// response to the request that failed inside its stream and was
     /// discarded and sent again. A response without usage counts as
-    /// unreported unless a discarded one reported some.
+    /// unreported, so its charge is unknown whatever the discarded ones
+    /// reported. Only a request that failed in the end without a response of
+    /// its own, whose metadata exists for its discarded responses alone,
+    /// counts just those.
     pub(crate) fn from_completion(completion: Option<&CompletionMetadata>) -> Self {
         let answered = completion.and_then(CompletionMetadata::usage);
         let discarded = completion.map_or(&[][..], CompletionMetadata::discarded_usage);
+        let failed_unanswered = answered.is_none()
+            && !discarded.is_empty()
+            && completion
+                .is_some_and(|completion| completion.finish_reason() == STREAM_FAILURE_REASON);
+        let own = (!failed_unanswered).then(|| Self::from_request(answered));
 
         discarded
             .iter()
-            .chain(answered)
             .map(|usage| Self::from_request(Some(usage)))
+            .chain(own)
             .reduce(Self::saturating_add)
-            .unwrap_or_else(|| Self::from_request(None))
+            .unwrap_or_default()
     }
 
     /// Adds `other` to these counts, saturating; `cache_write` stays known

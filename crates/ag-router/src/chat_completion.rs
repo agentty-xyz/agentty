@@ -612,13 +612,27 @@ impl<'spec> ChatCompletionBackend<'spec> {
 
     /// Reads `response` into `chunks` until its `[DONE]` or its end,
     /// reporting deltas as they arrive and a lone answering call's
-    /// arguments once it ends.
+    /// arguments once it ends. Once the provider reported a failure, the
+    /// stream is read on only for [`HttpTransport::stream_failure_grace`],
+    /// for the usage that may follow.
     async fn read(
         &self,
         response: &mut reqwest::Response,
         chunks: &mut ChunkStream,
     ) -> Result<(), TransportError> {
-        while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
+        let mut grace = None;
+        loop {
+            let next = match &mut grace {
+                Some(grace) => tokio::select! {
+                    biased;
+                    next = response.chunk() => next,
+                    () = grace => return Ok(()),
+                },
+                None => response.chunk().await,
+            };
+            let Some(chunk) = next.map_err(TransportError::reqwest)? else {
+                break;
+            };
             if chunks.push(&chunk)? {
                 chunks.release_answer();
                 self.report(chunks).await;
@@ -626,6 +640,9 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 return Ok(());
             }
             self.report(chunks).await;
+            if chunks.failure.is_some() && grace.is_none() {
+                grace = Some(Box::pin(self.http.stream_failure_grace()));
+            }
         }
         chunks.close()?;
         chunks.release_answer();
@@ -945,9 +962,10 @@ impl ChunkStream {
         Ok(())
     }
 
-    /// Keeps `delta` for the observer, when there is one.
+    /// Keeps `delta` for the observer, when there is one; nothing read
+    /// after the provider reported a failure is part of a response.
     fn report(&mut self, delta: ResponseDelta) {
-        if self.observed {
+        if self.observed && self.failure.is_none() {
             self.deltas.push(delta);
         }
     }
@@ -1258,9 +1276,9 @@ struct ChunkError {
 
 impl ChunkError {
     /// Returns this failure with the `usage` reported for its response and
-    /// the HTTP status its code or type stands for when either names a
-    /// transient failure, so it is retried and classified as that status
-    /// is; one carrying a shared or one of the provider's
+    /// the HTTP status its code, or without a code its type, stands for
+    /// when that names a transient failure, so it is retried and classified
+    /// as that status is; one carrying a shared or one of the provider's
     /// `overflow_markers` stays a context-window overflow.
     fn into_transport_error(
         self,
@@ -1272,19 +1290,20 @@ impl ChunkError {
             Value::Number(code) => Some(code.to_string()),
             _ => None,
         };
-        let description = format!(
-            "{} {}",
-            code.as_deref().unwrap_or_default(),
-            self.message.as_deref().unwrap_or_default()
+        let description = http::stream_failure_description(
+            code.as_deref(),
+            self.kind.as_deref(),
+            self.message.as_deref(),
         );
         let status = if http::has_context_overflow_marker(&description, overflow_markers) {
             None
         } else {
-            http::stream_failure_status([code.as_deref(), self.kind.as_deref()])
+            http::stream_failure_status(code.as_deref(), self.kind.as_deref())
         };
 
         TransportError::StreamFailed {
-            code: code.or(self.kind),
+            code,
+            kind: self.kind,
             message: self.message,
             status,
             usage: usage.map(Box::new),
