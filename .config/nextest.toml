@@ -17,6 +17,48 @@ path = "junit.xml"
 inherits = "ci"
 fail-fast = true
 
+# The focused hooks select this profile in place of `local` when
+# `AGENTTY_SANDBOX` is set, as it is for commands inside Agentty's command
+# sandbox. Its default filter leaves out the tests that cannot pass there,
+# and nextest reports how many it skipped. List a test here only for
+# something the sandbox denies, one filter line per reason, in this order:
+#
+# 1. The real-sandbox suite of `ag-agent` starts the native sandbox, which
+#    cannot start inside another sandbox.
+# 2. The real-sandbox suite of `ag-harness`, for the same reason.
+# 3. Copies from the project Cargo cache are published with a hard link,
+#    which the sandbox denies.
+# 4. The same copy, through a session's sandbox preparation.
+# 5. The fixture hard-links a Cargo lock file.
+# 6. The fixture binds a Unix-domain socket, which the sandbox denies.
+# 7. The test reads a process state with `ps`, a setuid program the sandbox
+#    does not start.
+# 8. The fixtures bind Unix-domain sockets.
+# 9. The fixture binds a Unix-domain socket.
+# 10. The fixture hard-links a cache lock file.
+# 11. The fixture hard-links an installed program.
+[profile.local-sandbox]
+inherits = "local"
+default-filter = '''
+not (
+  (package(=ag-agent) and binary(=native_sandbox))
+  or (package(=ag-harness) and binary(=sandbox))
+  or (package(=ag-agent) and test(/^agent::native::cargo_cache::tests::(copies_stay_private_and_verified|copy_into_copies_verified_archives_without_clobbering|copy_into_ignores_held_cargo_locks|copy_into_never_blocks_on_a_planted_fifo|copy_into_never_follows_planted_links)$/))
+  or (package(=ag-agent) and test(=agent::native::config::tests::session_sandbox_copies_from_the_project_cargo_cache))
+  or (package(=ag-agent) and test(=agent::native::sandbox::tests::sharing_keeps_caches_the_sandbox_would_refuse_per_session))
+  or (package(=ag-agent) and test(=agent::native::sandbox::tests::grant_adds_the_coding_agent_grant_set))
+  or (package(=ag-agent) and test(=channel::cli::tests::cancellation::cancellation_and_future_drop_terminate_tool_descendants))
+  or (package(=ag-harness) and test(/^bash::tests::(coding_grant_limits_reject_the_next_entry|coding_grants_validate_and_record_only_what_they_set)$/))
+  or (package(=ag-harness) and test(=sandbox::tests::socket_grants_outside_macos_warn_inside_the_sandbox_or_refuse))
+  or (package(=ag-harness) and test(=execution::native::tests::host_caches_refuse_homes_credentials_programs_and_other_grants))
+  or (package(=ag-release) and test(=shell_installer::installer_installs_replaces_and_puts_binaries_on_path_idempotently))
+)
+'''
+
+# Keep the report where the `local` profile writes it.
+[profile.local-sandbox.junit]
+path = "../local/junit.xml"
+
 [test-groups]
 agentty-e2e = { max-threads = 4 }
 harness-sandbox = { max-threads = 1 }

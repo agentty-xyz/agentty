@@ -388,7 +388,9 @@ a key or sign-in is never chosen as the default.
   keychains, and browser profiles stay hidden, and so do Agentty's database, pasted
   images, harness history, stored API keys, and ChatGPT sign-in. Agentty shows a
   `[Sandbox]` hint when a command may have been blocked, and never reruns one outside
-  the sandbox on its own.
+  the sandbox on its own. Commands inside the sandbox have `AGENTTY_SANDBOX=1` in their
+  environment, so a project's checks can skip what cannot pass there; commands that run
+  without the sandbox do not.
 - <a id="backends-harness-outside-sandbox"></a> When a command needs to run outside the
   sandbox, such as one that uses the Podman machine, the agent asks with a reason. At
   the end of the turn the session asks **Run outside the sandbox?** as a question,

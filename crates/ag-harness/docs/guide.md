@@ -690,6 +690,7 @@ too:
 | `with_excluded_environment` | Passes one environment value to excluded and requested commands only                                                                                                           |
 | `with_environment`          | Passes one environment value, up to 64                                                                                                                                         |
 | `with_reserved_environment` | Passes one of up to eight host-reserved values, such as build job limits, that never take the place of a `with_environment` value                                              |
+| `with_sandbox_environment`  | Passes one `with_environment` value only to commands that run under isolation, such as a marker that they are sandboxed                                                        |
 | `with_host_information`     | Exposes host details such as `uname`; required                                                                                                                                 |
 
 Grants are paths: the sandbox never walks a granted directory, so a toolchain-sized read

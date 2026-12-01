@@ -90,6 +90,7 @@ impl Fixture {
             .envs(environment.iter().copied());
         for name in [
             "AGENTTY_COVERAGE_PATHS",
+            "AGENTTY_SANDBOX",
             "AGENTTY_TEST_FILTER",
             "AGENTTY_TEST_PACKAGES",
             "CARGO_LLVM_COV_TARGET_DIR",
@@ -438,6 +439,35 @@ fn focused_hook_defaults_to_all_tests_and_every_reported_file() -> Result<(), Bo
         fixture.arguments("check-arguments")?[6..],
         ["check-coverage", FOCUSED_REPORT]
     );
+
+    Ok(())
+}
+
+#[test]
+fn focused_hook_skips_sandbox_incompatible_tests_only_in_the_sandbox() -> Result<(), Box<dyn Error>>
+{
+    for (marker, profile, is_announced) in [("1", "local-sandbox", true), ("", "local", false)] {
+        // Arrange
+        let fixture = Fixture::new("coverage-focused")?;
+
+        // Act
+        let output = fixture.run(&[
+            ("AGENTTY_TEST_WRITE_REPORT", "1"),
+            ("AGENTTY_TEST_PACKAGES", "ag-agent"),
+            ("AGENTTY_SANDBOX", marker),
+        ])?;
+
+        // Assert
+        let notice = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{notice}");
+        let coverage = fixture.arguments("coverage-arguments")?;
+        assert_eq!(values_after(&coverage, "--profile"), [profile]);
+        assert_eq!(
+            notice.contains("AGENTTY_SANDBOX is set: skipping the tests"),
+            is_announced,
+            "{notice}"
+        );
+    }
 
     Ok(())
 }
