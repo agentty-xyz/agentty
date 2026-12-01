@@ -31,10 +31,10 @@ One boundary does not mean one global queue. Session commands stay ordered throu
 post-processing, and each turn waits for a
 [Scheduler](@/docs/core-components/control-plane/scheduler.md) slot. Isolated utility
 runs execute concurrently within a bounded capacity, so a session workflow can await a
-utility child without queueing it behind itself. The worker's static graph executor
-dispatches ready
-[execution graph](@/docs/architecture/execution-graphs.md#static-dispatch) nodes through
-these same paths.
+utility child without queueing it behind itself. The
+[Graph Executor](@/docs/core-components/execution-components/graph-executor.md) hands
+graph nodes to these paths and to lanes beside the serial session worker for readers and
+task-worktree nodes.
 
 ## Admission and Budgets
 
