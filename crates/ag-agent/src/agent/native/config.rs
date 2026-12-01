@@ -1221,12 +1221,16 @@ impl RunOptions {
         unsandboxed_requests: bool,
     ) -> Result<Self, String> {
         let output = output_schema(profile)?;
-        if permission_mode == PermissionMode::ReadOnly {
-            return Ok(Self {
-                bash: None,
-                output,
-                tools: ToolSet::empty().with_read(),
-            });
+        // Every mode is decided here, so a new one cannot get `bash`.
+        match permission_mode {
+            PermissionMode::ReadOnly | PermissionMode::ReadOnlyOffline => {
+                return Ok(Self {
+                    bash: None,
+                    output,
+                    tools: ToolSet::empty().with_read(),
+                });
+            }
+            PermissionMode::AutoEdit => {}
         }
 
         let bash = bash_config(

@@ -284,6 +284,48 @@ async fn test_run_turn_returns_error_for_invalid_structured_output_for_claude() 
 }
 
 #[tokio::test]
+async fn the_repair_of_an_offline_claude_turn_stays_offline() {
+    // Arrange
+    let folder = tempdir().expect("workspace");
+    let mut request = make_turn_request(folder.path().to_owned());
+    request.permission_mode = ag_contracts::PermissionMode::ReadOnlyOffline;
+    let mut backend = MockAgentBackend::new();
+    backend
+        .expect_build_command()
+        .times(1)
+        .returning(|request| {
+            assert_eq!(
+                request.permission_mode,
+                ag_contracts::PermissionMode::ReadOnlyOffline
+            );
+            let mut command = std::process::Command::new("sh");
+            command
+                .arg("-c")
+                .arg(r#"printf '{"answer":"repaired","questions":[]}'"#);
+
+            Ok(command)
+        });
+    let backend: Arc<dyn AgentBackend> = Arc::new(backend);
+    let (events, _receiver) = mpsc::unbounded_channel();
+    let mut repairs = Vec::new();
+
+    // Act
+    let repaired = parse_or_repair_cli_response(
+        AgentKind::Claude,
+        "malformed answer",
+        &request,
+        &backend,
+        &events,
+        &mut repairs,
+    )
+    .await
+    .expect("repair");
+
+    // Assert: the mock checks the repair's mode.
+    assert_eq!(repaired.answer, "repaired");
+}
+
+#[tokio::test]
 async fn repair_receives_complete_response_and_rejects_oversize_before_execution() {
     // Arrange
     let folder = tempdir().expect("workspace");

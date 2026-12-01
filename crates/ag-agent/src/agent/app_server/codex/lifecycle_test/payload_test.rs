@@ -207,6 +207,75 @@ fn read_only_payloads_allow_network_and_deny_writes_and_pre_action_requests() {
 }
 
 #[test]
+fn offline_payloads_disable_web_search_and_network_and_stay_read_only() {
+    // Arrange
+    let folder = PathBuf::from("/tmp/agentty-codex-offline");
+    let modes = [PermissionMode::ReadOnly, PermissionMode::ReadOnlyOffline];
+
+    // Act
+    let payloads = modes.map(|permission_mode| {
+        let thread_payload = build_thread_start_payload(
+            &folder,
+            model_fixture::CODEX_MODEL.as_str(),
+            permission_mode,
+            ReasoningLevel::Medium,
+            SpeedMode::default(),
+            "thread-start-1",
+        );
+        // An automatic turn resumes the session's thread.
+        let resume_payload = build_thread_resume_payload(
+            &folder,
+            "thread-resume-1",
+            "thread-1",
+            model_fixture::CODEX_MODEL.as_str(),
+            permission_mode,
+            ReasoningLevel::Medium,
+            SpeedMode::default(),
+        );
+        let turn_payload = build_turn_start_payload(&CodexTurnStartPayloadInput {
+            folder: &folder,
+            model: model_fixture::CODEX_MODEL.as_str(),
+            permission_mode,
+            prompt: "Direct the graphs".into(),
+            protocol_profile: ProtocolRequestProfile::SessionTurn,
+            reasoning_level: ReasoningLevel::Medium,
+            speed_mode: SpeedMode::default(),
+            thread_id: "thread-1",
+            turn_start_id: "turn-start-1",
+        });
+
+        (
+            thread_payload.pointer("/params/sandbox").cloned(),
+            thread_payload.pointer("/params/config/web_search").cloned(),
+            resume_payload.pointer("/params/sandbox").cloned(),
+            resume_payload.pointer("/params/config/web_search").cloned(),
+            turn_payload.pointer("/params/sandboxPolicy").cloned(),
+        )
+    });
+
+    // Assert
+    assert_eq!(
+        payloads,
+        [
+            (
+                Some(serde_json::json!("read-only")),
+                Some(serde_json::json!("live")),
+                Some(serde_json::json!("read-only")),
+                Some(serde_json::json!("live")),
+                Some(serde_json::json!({"type": "readOnly", "networkAccess": true})),
+            ),
+            (
+                Some(serde_json::json!("read-only")),
+                Some(serde_json::json!("disabled")),
+                Some(serde_json::json!("read-only")),
+                Some(serde_json::json!("disabled")),
+                Some(serde_json::json!({"type": "readOnly", "networkAccess": false})),
+            ),
+        ]
+    );
+}
+
+#[test]
 fn build_turn_input_items_emits_single_text_item_when_no_attachments_present() {
     // Arrange
     let prompt = TurnPrompt::from_text("Hello, agent.".to_string());

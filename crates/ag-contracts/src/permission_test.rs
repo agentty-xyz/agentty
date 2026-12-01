@@ -7,7 +7,7 @@ use crate::permission::PermissionMode;
 #[test]
 fn test_from_str_accepts_supported_modes() {
     // Arrange
-    let permission_modes = ["auto_edit", "read_only"];
+    let permission_modes = ["auto_edit", "read_only", "read_only_offline"];
 
     // Act
     let parsed_permission_modes = permission_modes.map(PermissionMode::from_str);
@@ -15,7 +15,11 @@ fn test_from_str_accepts_supported_modes() {
     // Assert
     assert_eq!(
         parsed_permission_modes,
-        [Ok(PermissionMode::AutoEdit), Ok(PermissionMode::ReadOnly)]
+        [
+            Ok(PermissionMode::AutoEdit),
+            Ok(PermissionMode::ReadOnly),
+            Ok(PermissionMode::ReadOnlyOffline)
+        ]
     );
 }
 
@@ -72,4 +76,50 @@ fn test_display_uses_persisted_label() {
 
     // Assert
     assert_eq!(formatted, "auto_edit");
+}
+
+#[test]
+fn test_read_only_offline_is_read_only_and_offline_and_no_selector_offers_it() {
+    // Arrange
+    let permission_mode = PermissionMode::ReadOnlyOffline;
+
+    // Act
+    let described = (
+        permission_mode.label(),
+        permission_mode.display_label(),
+        permission_mode.is_read_only(),
+        permission_mode.is_offline(),
+    );
+    let offline = PermissionMode::ALL.map(PermissionMode::is_offline);
+
+    // Assert
+    assert_eq!(
+        described,
+        ("read_only_offline", "Read Only, Offline", true, true)
+    );
+    assert_eq!(offline, [false, false]);
+    assert!(!PermissionMode::ALL.contains(&permission_mode));
+}
+
+#[test]
+fn test_a_repair_never_edits_and_stays_offline_for_an_offline_turn() {
+    // Arrange
+    let permission_modes = [
+        PermissionMode::AutoEdit,
+        PermissionMode::ReadOnly,
+        PermissionMode::ReadOnlyOffline,
+    ];
+
+    // Act
+    let repair_modes = permission_modes.map(PermissionMode::for_repair);
+
+    // Assert
+    assert_eq!(
+        repair_modes,
+        [
+            PermissionMode::ReadOnly,
+            PermissionMode::ReadOnly,
+            PermissionMode::ReadOnlyOffline
+        ]
+    );
 }

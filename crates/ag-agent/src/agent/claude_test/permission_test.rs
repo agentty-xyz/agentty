@@ -112,74 +112,92 @@ fn test_claude_auto_edit_mode_uses_write_capable_allowed_tools() {
 
 #[test]
 /// Verifies Claude research turns expose only non-mutating tools and a
-/// read-only sandbox.
+/// read-only sandbox, and offline turns no web tool and no MCP server.
 fn test_claude_read_only_mode_uses_plan_tools_and_denies_writes() {
-    // Arrange
-    let temp_directory = tempdir().expect("failed to create temp dir");
-    let main_checkout_root = temp_directory.path().join("main");
-    let backend = ClaudeBackend;
+    for (permission_mode, tools, is_offline) in [
+        (
+            ag_contracts::PermissionMode::ReadOnly,
+            CLAUDE_READ_ONLY_TOOLS,
+            false,
+        ),
+        (
+            ag_contracts::PermissionMode::ReadOnlyOffline,
+            "Read,Glob,Grep",
+            true,
+        ),
+    ] {
+        // Arrange
+        let temp_directory = tempdir().expect("failed to create temp dir");
+        let main_checkout_root = temp_directory.path().join("main");
+        let backend = ClaudeBackend;
 
-    // Act
-    let command = AgentBackend::build_command(
-        &backend,
-        BuildCommandRequest {
-            execution_policy: &ag_contracts::ExecutionPolicy::default(),
-            attachments: &[],
-            folder: temp_directory.path(),
-            main_checkout_root: Some(main_checkout_root.as_path()),
-            replay_transcript: None,
-            model: "claude-sonnet-5-5",
-            permission_mode: ag_contracts::PermissionMode::ReadOnly,
-            agent_profile_prompt: None,
-            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
-            prompt: "Inspect the architecture",
-            reasoning_level: ReasoningLevel::default(),
-            request_kind: &session_start_request_kind(),
-            speed_mode: ag_contracts::SpeedMode::default(),
-            tool_environment: &ag_contracts::ToolEnvironment::default(),
-        },
-    )
-    .expect("command should build");
-    let args = command
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    let flag_value = |flag: &str| {
-        let position = args
-            .iter()
-            .position(|argument| argument == flag)
-            .expect("flag should be present");
+        // Act
+        let command = AgentBackend::build_command(
+            &backend,
+            BuildCommandRequest {
+                execution_policy: &ag_contracts::ExecutionPolicy::default(),
+                attachments: &[],
+                folder: temp_directory.path(),
+                main_checkout_root: Some(main_checkout_root.as_path()),
+                replay_transcript: None,
+                model: "claude-sonnet-5-5",
+                permission_mode,
+                agent_profile_prompt: None,
+                agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+                prompt: "Inspect the architecture",
+                reasoning_level: ReasoningLevel::default(),
+                request_kind: &session_start_request_kind(),
+                speed_mode: ag_contracts::SpeedMode::default(),
+                tool_environment: &ag_contracts::ToolEnvironment::default(),
+            },
+        )
+        .expect("command should build");
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let flag_value = |flag: &str| {
+            let position = args
+                .iter()
+                .position(|argument| argument == flag)
+                .expect("flag should be present");
 
-        args[position + 1].as_str()
-    };
-    let settings = settings_argument(&command);
+            args[position + 1].as_str()
+        };
+        let settings = settings_argument(&command);
 
-    // Assert
-    assert_eq!(flag_value("--tools"), CLAUDE_READ_ONLY_TOOLS);
-    assert_eq!(flag_value("--allowedTools"), CLAUDE_READ_ONLY_TOOLS);
-    assert_eq!(flag_value("--permission-mode"), "plan");
-    assert!(!CLAUDE_READ_ONLY_TOOLS.contains("Bash"));
-    assert!(!CLAUDE_READ_ONLY_TOOLS.contains("Write"));
-    assert_eq!(
-        settings
-            .pointer("/sandbox/enabled")
-            .and_then(Value::as_bool),
-        Some(true)
-    );
-    assert_eq!(
-        settings.pointer("/sandbox/filesystem/allowWrite"),
-        Some(&serde_json::json!([]))
-    );
-    assert_eq!(
-        settings
-            .pointer("/sandbox/network/allowLocalBinding")
-            .and_then(Value::as_bool),
-        Some(false)
-    );
-    assert_eq!(
-        settings
-            .pointer("/sandbox/allowUnsandboxedCommands")
-            .and_then(Value::as_bool),
-        Some(false)
-    );
+        // Assert
+        assert_eq!(flag_value("--tools"), tools);
+        assert_eq!(flag_value("--allowedTools"), tools);
+        assert_eq!(flag_value("--permission-mode"), "plan");
+        assert_eq!(
+            args.iter()
+                .any(|argument| argument == "--strict-mcp-config"),
+            is_offline
+        );
+        assert!(!tools.contains("Bash"));
+        assert!(!tools.contains("Write"));
+        assert_eq!(
+            settings
+                .pointer("/sandbox/enabled")
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            settings.pointer("/sandbox/filesystem/allowWrite"),
+            Some(&serde_json::json!([]))
+        );
+        assert_eq!(
+            settings
+                .pointer("/sandbox/network/allowLocalBinding")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            settings
+                .pointer("/sandbox/allowUnsandboxedCommands")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+    }
 }

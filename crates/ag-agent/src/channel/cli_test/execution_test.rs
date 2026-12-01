@@ -486,6 +486,51 @@ async fn test_run_turn_returns_exit_error_for_non_zero_status() {
 }
 
 #[tokio::test]
+/// Verifies an offline Claude turn that Claude refuses at startup, as it
+/// refuses `--strict-mcp-config` where a managed MCP file is deployed, fails
+/// with Claude's reason, once, and is never rebuilt with a weaker mode.
+async fn an_offline_turn_claude_refuses_at_startup_fails_closed_with_its_reason() {
+    // Arrange
+    let dir = tempdir().expect("failed to create temp dir");
+    let mut mock_backend = MockAgentBackend::new();
+    mock_backend
+        .expect_build_command()
+        .times(1)
+        .returning(|request| {
+            assert_eq!(
+                request.permission_mode,
+                ag_contracts::PermissionMode::ReadOnlyOffline
+            );
+            let mut command = std::process::Command::new("sh");
+            command
+                .arg("-c")
+                .arg("printf '%s' 'managed MCP servers cannot be skipped' >&2; exit 1");
+
+            Ok(command)
+        });
+    let channel = CliAgentChannel {
+        active: Arc::default(),
+        backend: Arc::new(mock_backend),
+        kind: AgentKind::Claude,
+        steering: TurnSteeringRegistry::default(),
+    };
+    let (events_tx, _events_rx) = mpsc::unbounded_channel();
+    let mut req = make_turn_request(dir.path().to_path_buf());
+    req.permission_mode = ag_contracts::PermissionMode::ReadOnlyOffline;
+
+    // Act
+    let error_message = channel
+        .run_turn("sess-1".to_string(), req, events_tx)
+        .await
+        .expect_err("a refused start should fail")
+        .to_string();
+
+    // Assert
+    assert!(error_message.contains("Agent command failed with exit code 1"));
+    assert!(error_message.contains("managed MCP servers cannot be skipped"));
+}
+
+#[tokio::test]
 /// Verifies CLI channels surface only transient loader text while the
 /// final assistant response is returned at turn completion.
 async fn test_run_turn_surfaces_only_loader_updates_for_strict_protocol_provider() {

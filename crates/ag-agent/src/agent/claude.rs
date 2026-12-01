@@ -75,7 +75,9 @@ impl AgentBackend for ClaudeBackend {
             .arg("--append-system-prompt")
             .arg(ag_protocol::workspace_instructions(folder));
         command.arg("--input-format").arg("stream-json");
-        if execution_policy.mcp == ag_contracts::McpPolicy::Disabled {
+        if execution_policy.mcp == ag_contracts::McpPolicy::Disabled
+            || !loads_mcp_servers(permission_mode)
+        {
             command.arg("--strict-mcp-config");
         }
         command.arg("--verbose");
@@ -199,6 +201,16 @@ fn append_claude_workspace_settings(
     });
 
     command.arg("--settings").arg(settings.to_string());
+}
+
+/// Returns whether a Claude turn in `permission_mode` loads the MCP servers
+/// configured for the CLI; every mode is decided here, so a new one cannot
+/// load them by default.
+fn loads_mcp_servers(permission_mode: ag_contracts::PermissionMode) -> bool {
+    match permission_mode {
+        ag_contracts::PermissionMode::AutoEdit | ag_contracts::PermissionMode::ReadOnly => true,
+        ag_contracts::PermissionMode::ReadOnlyOffline => false,
+    }
 }
 
 /// Returns a Claude Code permission-rule absolute path using the `//`

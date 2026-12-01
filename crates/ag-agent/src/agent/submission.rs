@@ -10,9 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
-use ag_contracts::{
-    OneShotClient, OneShotError, OneShotRequest, OneShotSubmission, PermissionMode, TurnUsage,
-};
+use ag_contracts::{OneShotClient, OneShotError, OneShotRequest, OneShotSubmission, TurnUsage};
 use ag_protocol::{
     AgentResponse, ProtocolRequestProfile, build_protocol_repair_prompt,
     format_protocol_parse_debug_details, parse_protocol_response_strict,
@@ -366,7 +364,7 @@ async fn submit_one_shot_with_backend(
                     build_protocol_repair_prompt(&parse_error, &parsed_response.content)?;
                 let request = OneShotRequest {
                     attachments: Vec::new(),
-                    permission_mode: PermissionMode::ReadOnly,
+                    permission_mode: request.permission_mode.for_repair(),
                     ..request
                 };
                 let repair_response =

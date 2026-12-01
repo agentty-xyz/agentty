@@ -188,7 +188,10 @@ async fn repair_preserves_permissions_for_the_next_session_turn() {
         (AgentKind::Codex, model_fixture::CODEX_MODEL),
         (AgentKind::Antigravity, AgentModel::Gemini4Argon),
     ] {
-        for permission_mode in ag_contracts::PermissionMode::ALL {
+        for permission_mode in ag_contracts::PermissionMode::ALL
+            .into_iter()
+            .chain([ag_contracts::PermissionMode::ReadOnlyOffline])
+        {
             // Arrange
             let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
             let mut client = MockAppServerClient::new();
