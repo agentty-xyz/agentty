@@ -311,184 +311,30 @@ add to it. `SessionService::get_session_document` reads it for hosts.
 
 ## Orchestrated Sessions
 
-The approval of a session's first graph proposal inserts its `session_orchestration` row
-in the same transaction, with a provider-call pool of 200; later approvals, and canceled
-proposals, change nothing, and sessions without a row keep plain chat turns. Whether a
-session orchestrates is decided from that row alone, never from a brief having been
-built, so a failed read cannot turn an orchestrated session's turn back into a writing
-one once those turns are read-only. The row's `is_enabled` is the switch the graph
-view's `O` turns, together with `is_automatic_turn_enabled`, in one transaction: while
-it is off, no turn reads a brief, no automatic turn is claimed, no settlement is
-recorded as an event, and switching it off refuses every directive still pending or
-awaiting confirmation with `the orchestrator was switched off`. A turn that persists
-while it is off records each directive it sent pending as refused with the same reason,
-in the transaction that persists the turn, and applying a batch whose row reads off
-applies nothing and says so in the chat. Each turn that answers a chat message the user
-wrote carries an `OrchestratorBrief` that the worker builds through `AppServices` when
-the turn starts; only message admission marks such a turn: a new or queued message,
-answers to questions, or a shown message from a device. Prompts the host composes, such
-as `/apply`, automatic fixes, hidden durable messages, task messages, review-thread
-turns, and graph nodes, carry none. The brief reads only this session's state,
-projecting each graph's progress once so its parts agree, and says it is partial when a
-graph changed in between: the graphs a new graph request may extend, with their handles,
-names, revisions, statuses, and calls left; each node's agent, status, parent,
-environment, error, and the waits the inspector shows; the items waiting for a reply;
-the session document's newest entries; the agent catalog; and the pool, worktree, and
-writer use. Its `limits.calls_allotted_by_chat` counts the calls the chat allotted to
-graphs it started or extended, not calls graphs spend from budgets the user approved, as
-the inspector's `Calls n/200` does. Each identifier, note author, error, wait, and agent
-description has its own bound, a node error loses home-directory paths and
-credential-like words, and a worktree conflict is worded without internal graph
-identities. The brief is bounded to 8 graphs of 16 nodes, 8 waiting items, 3 KiB of
-notes, and 12 KiB in all, dropping notes, then agent descriptions, then the nodes of
-settled graphs, then the oldest graphs; limits and waiting items stay. The turn's
-`OrchestratorScope` keeps exactly the handles and identifiers the bounded brief lists.
-The host applies every directive kind. It reads at most 8 of a turn's directives, at
-most 2 of them `start_graph` or `expand_graph` and one expansion per graph; the worker
-resolves each against the scope into the exact execution, output version, or revision
-the brief showed and records it in `session_orchestration_directive`, `pending` or
-`refused`, in the transaction that persists the turn, writing one `[Graph Refused]`
-notice of one line per kind and reason with its count, plus one counting the entries
-past that bound. An `AppEvent::OrchestratorDirectivesRecorded` then makes the reducer
-apply each pending directive through the command gateway as
-`CommandInitiator::Orchestrator`, under an action identity derived from its batch and
-position, after checking its target is still the one the turn saw; it writes a `[Graph]`
-or `[Graph Refused]` notice and records the outcome, which the next brief reports. The
-gateway admits only withdrawing, answering, accepting, and resuming from that initiator;
-that allowlist covers gateway mutations, and the store transactions of a pool extension
-and of a structural directive, which each change several things at once, are the choke
-point for the rest. A structural directive is a proposal the host writes and approves in
-one step: `ag_session::directive_proposal` converts its nodes, each a task conversation
-answering with a session turn whose `task` is its objective and whose shared request is
-the user's message while nothing was steered in after it, and a neutral host sentence
-otherwise, checking identifiers, agents, tasks, labels, and that dependencies and
-parents name the directive's own nodes or ones the brief listed for the expanded graph;
-`DirectivePublication` resolves it with the same choice and launch as a generated
-proposal, so `ExecutionGraph::validate` checks it. After node directives, the reducer
-refuses it when the session's graphs would hold more than 32 nodes still to run, a new
-graph would get less than a call per node from the pool, up to the 48 a proposal's
-budget gets, or the session is in a state a `/graph` approval refuses;
-`GraphProposalRepository::publish` then runs the checks of `create`, the body of
-`approve`, the allotment, and the directive's settlement in one write transaction,
-keeping an expansion's shown revision, allotting exactly the new graph's budget, and
-refusing while the user's own proposal is generating or awaits approval, and the graph
-launches as an approved proposal does. Its proposal identity starts with
-`orchestrator:`, and `GraphProposalRepository::latest` leaves such proposals out, so
-every surface of the pending proposal reads the user's. Until node pull requests land,
-`ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE` keeps every writer in the session
-worktree. The reducer applies only the batch the event names, so a pending directive of
-an earlier turn never runs after a later message. A model-written answer reaches the
-node as `GraphNodeContinuation::OrchestratorReply`, framed as the orchestrator's and
-never as the user's reply; its notice quotes a bounded line and says when it shortened
-it, and the node's conversation keeps the whole answer. Accepting an output needs the
-user's own turn, and forwarding needs the user's message verbatim: a turn answering
-questions, or one a later prompt was steered into, has nothing to forward. An extension
-does not go through the gateway's budget mutation: it refuses a completed graph as that
-mutation does, then allots its calls from the session's pool and records the budget
-extension in one store transaction, and a grant tells paired devices to refetch; the
-user raises the pool with the terminal-only `ExtendSessionCallPool` mutation. A cancel
-is never applied from a directive: it waits as `awaiting_confirmation`, the session view
-asks, and only the user's confirmation admits it for that exact execution; the brief
-lists it as a waiting confirmation until then. A second cancel of an execution already
-asked about is refused, and a cancel whose execution ended before the answer is closed
-as moot instead of asked. An outcome counts as reported only while it still holds the
-state the brief showed. Directives a restart left pending or unanswered are refused at
-startup, and a failed refusal fails startup, as switching the orchestrator off refuses
-its session's. While its orchestrator is on, a terminal message of an orchestrated
-session reaches the orchestrator unless `n` moved it to a waiting item, and while it is
-off it answers the first waiting item, as in a session without one; the session API
-keeps answering items first, and no orchestrator mutation is served to remote devices. A
-brief that cannot be read lets the turn run without one.
+Directives are requests, not authority: a turn can name only what its brief showed, and
+the host applies each through the same command gateway or store transaction a user's
+action takes, after checking its target still holds. A cancel is never applied on the
+model's word, because it can drop a running node's work; it waits for the user's
+confirmation. Events come from stored graph state, not from a driver's memory, so a
+restart, a failed pass, or a second process announces each settlement exactly once.
 
-In an orchestrated session, the host reconciles `session_orchestration_event` with the
-stored state of each graph a proposal launched: when its driver starts, after every pass
-whether the pass succeeded or failed, as nodes settle beside a running pass, and after a
-withdrawal, which may complete a graph no live driver runs. It records one event per
-node whose latest execution succeeded, failed, or asked, and one when the graph
-completes at a revision, unique by session, kind, graph, node, and execution or
-revision, so a repeat records nothing; a canceled or withdrawn node records none. An
-execution whose settlement its graph's executor has not stored yet, sampled just before
-the read, waits for a later reconcile rather than reading as failed. Only executions
-created since the session first orchestrated, its `enabled_at`, count, so nothing that
-ran before is announced; a graph whose every execution is older records no completion.
-The switch never moves `enabled_at`; switching on sets `switched_on_at`, and a
-settlement counts only while the switch is on and when its execution's run finished at
-or after `switched_on_at`, or has not finished, so what settled while the orchestrator
-was off is never recorded and work still running when it is switched on is. A reconcile
-reads the node results and graph name only for settlements not recorded yet, and writes
-nothing when none is new. Each event carries its `[Graph]` notice, naming the node and
-graph in code spans with a failure's cleaned error on one line; one transaction marks
-the event announced, only if it was not, and appends the notice to the transcript, so
-each notice is written exactly once, even by reconciles in two processes, and a notice
-that fails to be written stays for the next reconcile. Once the last reconcile in flight
-for a session ends after one recorded events, the session is reported updated once for
-that wave. A question and an output awaiting approval have their own notice instead. The
-excerpt, the node's answer, error, or questions, keeps its lines, is stripped of hidden
-characters and redacted like node errors, and is cut to 1024 bytes as escaped. The next
-user chat turn's brief lists up to 16 unclaimed events, oldest first, each excerpt an
-equal share of 4 KiB, halved for the brief's size but never below a short start; the
-turn claims exactly the events it lists when it persists, in `claimed_batch_id`, and a
-turn that fails first leaves them for the next one. A row of a kind this version does
-not know is skipped and stays unclaimed. A user turn also shows and claims the events of
-an automatic turn that ended before it finished.
+A settlement may start a turn without the user once the session is quiescent, so settled
+work moves on while nobody watches. Such a turn can only direct graphs: it runs
+read-only and offline, and its prompt is host text, so node output reaches it only as
+escaped brief data. Unattended provider calls stay bounded by each turn's attempt
+budget, by a cap on counted automatic turns per message the user writes, and by the
+calls each claim takes from the session's pool, which only the user raises. Only recent
+events start one, so a session left alone, such as one the first start after an upgrade
+finds, starts no turn nobody asked for.
 
-The app starts an automatic orchestrator turn in a session that has an unclaimed event
-younger than an hour once the whole session is quiescent; older events wait for the
-user's next brief. When the app starts it looks once at every session of every loaded
-page, so events no turn claimed before a quit start a turn if they are that young. It
-looks whenever the app reports the session updated, which includes when a turn of the
-session ends, when the user cancels a proposal or a graph or withdraws a node, and when
-the session's last settlement reconcile in flight ends having recorded events or after a
-look found it reconciling. A look whose read fails looks again 10 seconds later.
-Quiescent means all of these hold:
-
-- the session is in review or watching;
-- its worker neither runs nor holds work, no message is queued, and no chat turn's
-  operation is queued or running, so a message the user just sent keeps the session busy
-  before its turn shows in the status;
-- no reconcile is in flight;
-- no proposal of the user's generates or waits for approval;
-- no cancel waits for a confirmation;
-- no node is queued, running, or settling, asks a question, or has an output waiting for
-  acceptance;
-- no pending node waits only for a resource the host frees itself (the workspace, worker
-  or writer capacity, a parent's worktree, a worktree conflict, or disk space), or for a
-  resume.
-
-A failed node or graph counts as quiescent, and so does a pending node with a reason the
-brief reports and only a directive or the user lifts, whatever else it waits for: a
-spent budget, the worktree limit, an unmet dependency, or a withdrawal. One store
-transaction then queues the turn under a new batch, counts it, allots its 3 calls from
-the pool, and claims the 16 newest unclaimed events for it, as many as a brief lists,
-through `claimed_batch_id`, oldest first, so the event that started it is among them;
-older ones stay for the next turn or the user's brief. The turn is recorded in
-`session_orchestration_automatic_turn`. The turn's brief lists exactly those events and
-offers only `start_graph`, `expand_graph`, `resume_graph`, and `extend_budget`, and the
-brief's rules say the host started it and that it can only direct graphs. Its prompt is
-host text that names nothing a model or node wrote. It runs read-only and offline, as
-[the backends page](@/docs/agents/backends.md) states for each backend, with its branch
-effects withheld and a budget of 3 provider attempts, and a message the user sends
-meanwhile waits behind it instead of being steered into it. The nodes of the graphs it
-starts or extends run with their own permissions, network included.
-
-The turn's directives carry its batch, and when it finishes it gives back the held
-events its record does not list. A turn that applied none, because it sent none or the
-host refused them all, no longer counts; its calls stay allotted, since the pool never
-takes calls back. A turn that fails, is stopped, or is skipped, and one a restart left
-queued, is released: a notice says so, its events never start another automatic turn,
-and the next user turn's brief shows them. A failed turn stays counted, so failing turns
-stop at the cap; a stopped, skipped, or restarted one gives its count back. A turn is
-never queued for a session in `Question`, and one that finds its session there, or
-cannot build its brief, is released before it runs. A `[Automatic Turn]` notice names
-each turn's place in the row and the settlements that started it. Three counted turns in
-a row, or a pool with fewer than 3 calls left, stop automatic turns with one notice
-until a message the user writes to the chat, queued or not, or their answers to its
-questions, start a new row; a reply to a node's waiting item does not. Raising the pool
-in the graph view looks at the session again, so the turn the notice promises starts.
-
-Unattended provider calls stay bounded: at most 3 provider attempts per automatic turn,
-at most 3 counted automatic turns per message the user writes, and every claim takes 3
-calls from the session's pool, which only the user raises.
+The user can switch a session's orchestrator off and on again, because once a chat
+orchestrates nothing else would take that back. Off means nothing the model asked for
+acts later, and what settles while it is off is never recorded, so switching it on
+follows up only events already recorded, work that settles after it came back on, and
+work still running then, never what settled while it was off. See
+[automatic turns](@/docs/core-components/execution-components/orchestrator.md#automatic-turns),
+[Orchestrator](@/docs/core-components/execution-components/orchestrator.md), and
+[Session Orchestration](@/docs/core-components/durable-components/session-orchestration.md).
 
 ## Focused Review Graph
 
