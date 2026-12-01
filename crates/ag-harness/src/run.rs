@@ -23,7 +23,7 @@ use crate::error::{ErrorKind, RunError};
 use crate::event::{EventSink, EventStream, RunId};
 use crate::input::TurnInput;
 use crate::limit::RunLimits;
-use crate::model::CompletionUsage;
+use crate::model::{CompletionMetadata, CompletionUsage};
 use crate::request_option::{GenerationParams, OutputMode};
 use crate::session::SessionError;
 use crate::store::SessionStore;
@@ -32,6 +32,10 @@ use crate::tool_handler::ToolSelection;
 use crate::turn::{ModelRequestActivity, TurnOptions, TurnReport};
 use crate::usage::Cost;
 use crate::write_journal::{WriteRecord, WriteStatus};
+
+/// Finish reason in the metadata the router gives a request that failed
+/// inside its stream, including one that reported nothing of its own.
+const STREAM_FAILURE_REASON: &str = "error";
 
 /// Input and per-run options of one [`Run`], started with
 /// [`crate::Session::run`] or [`crate::Harness::run`].
@@ -567,13 +571,32 @@ impl Usage {
     pub(crate) fn from_requests(requests: &[ModelRequestActivity]) -> Self {
         requests
             .iter()
-            .map(|request| {
-                Self::from_request(
-                    request
-                        .completion()
-                        .and_then(|completion| completion.usage()),
-                )
-            })
+            .map(|request| Self::from_completion(request.completion()))
+            .reduce(Self::saturating_add)
+            .unwrap_or_default()
+    }
+
+    /// Converts the usage of one request answered with `completion`: what
+    /// its provider reported for that response and for each earlier
+    /// response to the request that failed inside its stream and was
+    /// discarded and sent again. A response without usage counts as
+    /// unreported, so its charge is unknown whatever the discarded ones
+    /// reported. Only a request that failed in the end without a response of
+    /// its own, whose metadata exists for its discarded responses alone,
+    /// counts just those.
+    pub(crate) fn from_completion(completion: Option<&CompletionMetadata>) -> Self {
+        let answered = completion.and_then(CompletionMetadata::usage);
+        let discarded = completion.map_or(&[][..], CompletionMetadata::discarded_usage);
+        let failed_unanswered = answered.is_none()
+            && !discarded.is_empty()
+            && completion
+                .is_some_and(|completion| completion.finish_reason() == STREAM_FAILURE_REASON);
+        let own = (!failed_unanswered).then(|| Self::from_request(answered));
+
+        discarded
+            .iter()
+            .map(|usage| Self::from_request(Some(usage)))
+            .chain(own)
             .reduce(Self::saturating_add)
             .unwrap_or_default()
     }

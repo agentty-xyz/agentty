@@ -4,7 +4,7 @@
 //! observer reports, and cancellation during a wait.
 
 use std::io::{Read as _, Write as _};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -17,6 +17,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::test_support::PostJson as _;
 use super::{HttpTransport, ProviderRequest, RetryClock, RetryCount, TransportError};
+use crate::chat_completion::ChatCompletionBackend;
+use crate::model;
+use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::retry::{Jitter, RetryKind, RetryNotice, RetryObserver, RetryPolicy};
 use crate::stream::StreamClosed;
 
@@ -753,8 +756,10 @@ async fn resends_only_streams_that_failed_transiently_without_timing_out() {
     assert!(timed_out.is_timeout());
     let failed = |status: Option<u16>, code: &str| TransportError::StreamFailed {
         code: Some(code.to_string()),
+        kind: None,
         message: None,
         status: status.map(|status| reqwest::StatusCode::from_u16(status).expect("valid status")),
+        usage: None,
     };
     let closed = || TransportError::transport(StreamClosed);
     let cases = [
@@ -814,7 +819,7 @@ async fn resends_only_streams_that_failed_transiently_without_timing_out() {
 
         // Act
         let resent = transport
-            .retry_stream(&request, &failure, &mut RetryCount::default())
+            .retry_stream(&request, &failure, true, &mut RetryCount::default())
             .await;
 
         // Assert
@@ -830,6 +835,46 @@ async fn resends_only_streams_that_failed_transiently_without_timing_out() {
             "{failure:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn resends_after_output_only_a_failure_the_provider_reported() {
+    // Arrange
+    let transport = instant_transport();
+    let usage = model::CompletionUsage::default().with_input_tokens(Some(7));
+    let reported = TransportError::StreamFailed {
+        code: Some("504".to_string()),
+        kind: None,
+        message: Some("Upstream idle timeout exceeded".to_string()),
+        status: Some(reqwest::StatusCode::GATEWAY_TIMEOUT),
+        usage: Some(Box::new(usage)),
+    };
+    let dropped = TransportError::transport(StreamClosed);
+    let observer = Arc::new(RecordingObserver::default());
+    let request = request_to(
+        "http://unused".to_string(),
+        RetryPolicy::default(),
+        &observer,
+    );
+    let mut retries = RetryCount::default();
+
+    // Act
+    let resent_reported = transport
+        .retry_stream(&request, &reported, false, &mut retries)
+        .await;
+    let resent_dropped = transport
+        .retry_stream(&request, &dropped, false, &mut retries)
+        .await;
+
+    // Assert
+    assert!(resent_reported);
+    assert!(!resent_dropped);
+    let notices = observer.notices();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, RetryKind::ServerError);
+    assert_eq!(notices[0].status, Some(504));
+    assert_eq!(reported.discarded_usage(), Some(usage));
+    assert_eq!(dropped.discarded_usage(), None);
 }
 
 #[tokio::test]
@@ -889,4 +934,90 @@ async fn cancelling_during_a_backoff_stops_promptly() {
     assert_eq!(observer.notices().len(), 1);
     let requests = server.received_requests().await.expect("recording on");
     assert_eq!(requests.len(), 1, "a cancelled retry must not be sent");
+}
+
+/// Reads one HTTP request with a body from `stream`.
+fn read_request(stream: &mut TcpStream) -> std::io::Result<()> {
+    let mut request = Vec::new();
+    let mut buffer = [0; 1_024];
+    loop {
+        let read = stream.read(&mut buffer)?;
+        request.extend_from_slice(&buffer[..read]);
+        let text = String::from_utf8_lossy(&request);
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            continue;
+        };
+        let length = head
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+            .unwrap_or_default();
+        if body.len() >= length {
+            return Ok(());
+        }
+    }
+}
+
+#[tokio::test]
+async fn stops_reading_a_silent_stream_soon_after_its_provider_reported_a_failure() {
+    // Arrange
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+    let address = listener.local_addr().expect("listener has an address");
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+    std::thread::spawn(move || -> std::io::Result<()> {
+        // The first stream reports a failure and then stays open in silence.
+        let (mut silent, _) = listener.accept()?;
+        read_request(&mut silent)?;
+        let failed = json!({"choices": [], "error": {"code": 504, "message": "Timed out"}});
+        write!(silent, "{head}data: {failed}\n\n")?;
+        silent.flush()?;
+        let (mut answered, _) = listener.accept()?;
+        read_request(&mut answered)?;
+        let text = json!({"choices": [{"index": 0, "delta": {"content": "Ada"},
+            "finish_reason": "stop"}]});
+        write!(answered, "{head}data: {text}\n\ndata: [DONE]\n\n")?;
+        drop(answered);
+        let _ = released.recv();
+        drop(silent);
+
+        Ok(())
+    });
+    let observer = Arc::new(RecordingObserver::default());
+    let spec = ProviderSpec::new(
+        "custom",
+        WireProtocol::ChatCompletions,
+        format!("http://{address}/v1"),
+    );
+    let backend = ChatCompletionBackend::new(
+        &spec,
+        "model".to_string(),
+        HeaderMap::new(),
+        Arc::new(instant_transport()),
+        Some(observer.clone()),
+        None,
+    );
+    let request = model::ModelRequest::text_chat(
+        "custom/model",
+        vec![model::ModelMessage::User("Name someone".to_string())],
+        Vec::new(),
+    );
+
+    // Act
+    let generated = backend.generate(&request).await;
+    drop(release);
+
+    // Assert
+    // The failed response reported no usage before the reading stopped.
+    let answered = match generated {
+        Ok(model::GeneratedResponse::Output {
+            metadata, output, ..
+        }) => Some((output, metadata.discarded_usage().to_vec())),
+        _ => None,
+    };
+    assert_eq!(answered, Some(("Ada".to_string(), Vec::new())));
+    let notices = observer.notices();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].status, Some(504));
 }

@@ -108,12 +108,19 @@ error (`500`, `502`-`504`) or an overloaded `529` up to five times, and two conn
 failures. Each of those retries waits an exponential backoff from one second capped at
 five, with equal jitter, or the provider's `Retry-After` (delta-seconds or an HTTP date,
 capped at sixty seconds) when longer. A stream that drops or closes before any output
-arrives, or reports a retried failure such as Anthropic's `overloaded_error` before its
-content, is sent again under the same budget; a stream is never sent again once output
-arrived. `with_retried` turns a `RetryKind` off, and the builder also sets the attempts,
-base delay, caps, and `Jitter`. A spent quota (`402`, or a `429` reporting one) and a
-timed-out request are never retried. `Router::execute_observed` reports each retry to a
-`RetryObserver` before its wait, and dropping the request future stops a pending wait.
+arrives is sent again under the same budget; one that drops once output arrived never
+is. A transient failure a provider reports inside a Chat Completions or Anthropic
+Messages stream is retried as the HTTP status it stands for, even after output arrived:
+an `error` whose `code` is `429`, `500`, `502`-`504`, or `529` or names a rate limit,
+server error, overload, or timeout, or whose `type` does when it has no `code`, such as
+Anthropic's `overloaded_error`. The failed response is discarded, so none of its text or
+tool calls reaches the completion, and `CompletionMetadata::discarded_usage` keeps the
+usage it reported; a Chat Completions stream is read on for at most three seconds after
+its error for that usage. `with_retried` turns a `RetryKind` off, and the builder also
+sets the attempts, base delay, caps, and `Jitter`. A spent quota (`402`, or a `429`
+reporting one) and a timed-out request are never retried. `Router::execute_observed`
+reports each retry to a `RetryObserver` before its wait, and dropping the request future
+stops a pending wait.
 
 A `429` without a spent-quota marker is waited out instead, on its own budget. Each
 retry waits until the reset the response reports, plus a jittered margin of up to a
@@ -146,7 +153,10 @@ such as filler looping inside a JSON string, stops the stream with
 `ModelError::RepetitiveOutput` instead of running to the output bound; reasoning and
 ordinary tool arguments are not watched. A failure reported inside a stream is
 classified like an HTTP rejection, and a stream that ends before its response finishes
-is a transport failure.
+is a transport failure. When a failed stream is sent again, the retry reported to the
+`RetryObserver` ends the deltas of the discarded response, and the retried response
+reports its own from the start. A Responses stream's `error` and `response.failed`
+events are not retried.
 
 `openai-compatible` applies a conservative policy for servers whose extensions are
 unknown: the API key is optional (`None` sends no `Authorization` header), requests
@@ -228,9 +238,8 @@ content it generated, here and for the other protocols, so a runaway response ca
 diagnosed. A `model_context_window_exceeded` stop or a "prompt is too long" `400` is a
 context overflow, and an HTTP `529` keeps its status for the caller's overload handling.
 A stream `error` event fails as the HTTP status its type stands for, such as `529` for
-`overloaded_error`. One that arrives before any content is retried as the policy retries
-that status, reported to the `RetryObserver`; one after content began is not, since its
-deltas were already reported.
+`overloaded_error`, and is retried as the policy retries that status, reported to the
+`RetryObserver`, whether or not content had begun.
 
 `chatgpt` sends the same Responses requests billed to the user's ChatGPT plan through
 OpenAI's "Sign in with ChatGPT" instead of API credits. Its preset authenticates with

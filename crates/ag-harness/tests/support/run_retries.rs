@@ -1,20 +1,25 @@
 //! Public retry contract of built-in clients: each retry a provider's
 //! `RetryPolicy` sends streams as a `Retrying` event before the run
-//! completes, and cancelling a run during a retry's wait stops it.
+//! completes, cancelling a run during a retry's wait stops it, and a
+//! response its provider failed while streaming is discarded before its
+//! request is sent again.
 
 use std::error::Error;
+use std::fmt::Write as _;
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ag_harness::event::Item;
 use ag_harness::model::ModelClient;
 use ag_harness::provider::{Jitter, ProviderSpec, RetryPolicy, WireProtocol};
 use ag_harness::{
-    ErrorKind, EventStream, Harness, OutputSchema, RunEvent, RunEventKind, RunOutcome, RunRequest,
+    ErrorKind, EventStream, Harness, OutputMode, OutputSchema, RunEvent, RunEventKind, RunOutcome,
+    RunOutput, RunRequest,
 };
 use futures_core::Stream;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 use wiremock::matchers::method;
@@ -226,6 +231,190 @@ async fn cancelling_during_a_retry_wait_stops_the_run() -> Result<(), Box<dyn Er
     assert_eq!(failure(outcome), Some(ErrorKind::Cancelled));
     let requests = server.received_requests().await.ok_or("recording on")?;
     assert_eq!(requests.len(), 1, "a cancelled retry must not be sent");
+
+    Ok(())
+}
+
+/// Mounts the next streamed answer of `server`: `chunks` and `[DONE]`, sent
+/// once.
+async fn mount_stream(server: &MockServer, chunks: &[Value]) {
+    let mut body = String::new();
+    for chunk in chunks {
+        let _ = write!(body, "data: {chunk}\n\n");
+    }
+    body.push_str("data: [DONE]\n\n");
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+        .up_to_n_times(1)
+        .mount(server)
+        .await;
+}
+
+/// Returns one streamed chunk carrying `delta`.
+fn chunk(delta: &Value) -> Value {
+    json!({"choices": [{"index": 0, "delta": delta}]})
+}
+
+/// Returns the chunk finishing a response for `finish_reason` and reporting
+/// `prompt_tokens` of usage.
+fn finished(finish_reason: &str, prompt_tokens: u64) -> Value {
+    json!({
+        "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
+        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 5,
+            "total_tokens": prompt_tokens + 5}
+    })
+}
+
+/// Returns the chunk streaming a whole or partial `lookup` call `id`.
+fn call(id: &str, arguments: &str) -> Value {
+    chunk(
+        &json!({"tool_calls": [{"index": 0, "id": id, "type": "function",
+        "function": {"name": "lookup", "arguments": arguments}}]}),
+    )
+}
+
+/// Runs a text turn whose first response streams reasoning, text, and the
+/// start of a call and then fails inside the stream with a `504` error,
+/// whose retried response calls a tool, and whose last response answers.
+/// Returns the run's events, its outcome, and the body of each request.
+async fn run_failed_while_streaming()
+-> Result<(Vec<RunEvent>, RunOutcome, Vec<String>), Box<dyn Error>> {
+    let server = MockServer::start().await;
+    let failed = [
+        chunk(&json!({"reasoning_content": "Partial thought"})),
+        chunk(&json!({"content": "Half an"})),
+        call("call_discarded", "{\"q\":"),
+        json!({"choices": [], "error": {"code": 504, "message": "Upstream idle timeout exceeded"}}),
+        finished("error", 30),
+    ];
+    mount_stream(&server, &failed).await;
+    mount_stream(
+        &server,
+        &[
+            call("call_kept", "{\"q\":\"a\"}"),
+            finished("tool_calls", 40),
+        ],
+    )
+    .await;
+    mount_stream(
+        &server,
+        &[chunk(&json!({"content": "Ada"})), finished("stop", 50)],
+    )
+    .await;
+    let retry = RetryPolicy::default()
+        .with_base_delay(Duration::from_millis(1))
+        .with_jitter(Jitter::None);
+    let harness = harness(format!("{}/v1", server.uri()), retry)?;
+    let request = RunRequest::new("Who?").output(OutputMode::Text);
+    let (stream, handle) = harness.run(request).into_parts();
+    let (events, outcome) = timeout(HANG, async {
+        tokio::join!(drain(stream), handle.outcome())
+    })
+    .await?;
+    let requests = server.received_requests().await.ok_or("recording on")?;
+    let bodies = requests
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect();
+
+    Ok((events, outcome, bodies))
+}
+
+#[tokio::test]
+async fn discards_the_items_of_a_response_its_provider_failed_while_streaming()
+-> Result<(), Box<dyn Error>> {
+    // Arrange / Act
+    let (events, outcome, _) = run_failed_while_streaming().await?;
+
+    // Assert
+    let output = RunOutput::Text("Ada".to_string());
+    assert_eq!(outcome.result.as_ref().ok(), Some(&output));
+    assert_eq!(
+        retries(&events),
+        [(1, ErrorKind::Overloaded, Duration::from_millis(1))]
+    );
+    // Only the retried response's call ran.
+    let requested: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            RunEventKind::ToolCallRequested { call_id, .. } => Some(call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(requested, ["call_kept"]);
+    // The discarded response's text items close before the retry is
+    // reported, and the retried response opens its own items.
+    let retrying = events
+        .iter()
+        .position(|event| matches!(event.kind, RunEventKind::Retrying { .. }))
+        .ok_or("the retry is streamed")?;
+    let closed: Vec<_> = events[..retrying]
+        .iter()
+        .filter_map(|event| match &event.kind {
+            RunEventKind::ItemCompleted { id, item, .. } => Some((id.get(), item.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        closed,
+        [
+            (
+                0,
+                Item::Reasoning {
+                    text: "Partial thought".to_string()
+                }
+            ),
+            (
+                1,
+                Item::Message {
+                    text: "Half an".to_string()
+                }
+            ),
+        ]
+    );
+    let reopened: Vec<_> = events[retrying..]
+        .iter()
+        .filter_map(|event| match &event.kind {
+            RunEventKind::ItemStarted { id, .. } => Some(id.get()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        reopened.iter().all(|id| *id > 2),
+        "the retried response reused a discarded item: {reopened:?}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeps_the_usage_but_not_the_content_of_a_response_that_failed_while_streaming()
+-> Result<(), Box<dyn Error>> {
+    // Arrange / Act
+    let (events, outcome, requests) = run_failed_while_streaming().await?;
+
+    // Assert
+    // The failed response's usage is charged with the request that was
+    // sent again.
+    let usage: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            RunEventKind::ModelRequestCompleted { usage, .. } => Some(usage.input),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usage, [70, 50]);
+    assert_eq!(outcome.usage.input, 120);
+    assert_eq!(outcome.usage.unreported_requests, 0);
+    // History holds only the retried response: the request is sent again
+    // unchanged, and the request after it replays the kept call alone.
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0], requests[1]);
+    let replayed = &requests[2];
+    assert!(replayed.contains("call_kept"), "{replayed}");
+    assert!(!replayed.contains("call_discarded"), "{replayed}");
+    assert!(!replayed.contains("Half an"), "{replayed}");
+    assert!(!replayed.contains("Partial thought"), "{replayed}");
 
     Ok(())
 }

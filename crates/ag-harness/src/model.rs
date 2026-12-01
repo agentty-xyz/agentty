@@ -466,14 +466,11 @@ impl ModelClient {
                 Some(event::RequestEvents { sink, streamed }) => {
                     let deltas = DeltaEvents {
                         sink: Arc::clone(&sink),
-                        streamed,
+                        streamed: streamed.clone(),
                     };
+                    let retries = RetryEvents { sink, streamed };
                     self.router
-                        .execute_streamed(
-                            routed,
-                            Arc::new(deltas),
-                            Some(Arc::new(RetryEvents(sink))),
-                        )
+                        .execute_streamed(routed, Arc::new(deltas), Some(Arc::new(retries)))
                         .await
                 }
                 None => self.router.execute(routed).await,
@@ -887,13 +884,18 @@ impl Model for ModelClient {
 }
 
 /// Reports a routed request's retries to the streamed run it belongs to as
-/// [`RunEventKind::Retrying`] events.
+/// [`RunEventKind::Retrying`] events. A retry discards the response that
+/// was streaming, so the items its deltas opened in `streamed` are closed
+/// first, and the retried response opens its own.
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
-struct RetryEvents(Arc<EventSink>);
+struct RetryEvents {
+    sink: Arc<EventSink>,
+    streamed: Option<Arc<StreamedItems>>,
+}
 
 #[cfg(any(
     feature = "providers-anthropic",
@@ -922,7 +924,10 @@ impl RetryEvents {
 #[async_trait]
 impl ag_router::RetryObserver for RetryEvents {
     async fn retrying(&self, notice: ag_router::RetryNotice) {
-        self.0
+        if let Some(streamed) = &self.streamed {
+            streamed.discard(&self.sink).await;
+        }
+        self.sink
             .emit(RunEventKind::retrying(
                 notice.after,
                 notice.attempt,

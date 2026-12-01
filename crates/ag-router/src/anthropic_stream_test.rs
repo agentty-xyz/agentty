@@ -348,8 +348,10 @@ fn an_error_event_without_a_type_names_no_status() {
         error,
         Err(TransportError::StreamFailed {
             code: None,
+            kind: None,
             message: None,
             status: None,
+            usage: None,
         })
     ));
 }

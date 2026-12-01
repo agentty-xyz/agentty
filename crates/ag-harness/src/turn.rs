@@ -1514,6 +1514,7 @@ impl TurnError {
 
 pub(crate) fn sanitized_completion_metadata(metadata: &CompletionMetadata) -> CompletionMetadata {
     CompletionMetadata::new(sanitize_report_text(metadata.finish_reason()))
+        .with_discarded_usage(metadata.discarded_usage().to_vec())
         .with_response_id(metadata.response_id().map(sanitize_report_text))
         .with_response_model(metadata.response_model().map(sanitize_report_text))
         .with_system_fingerprint(metadata.system_fingerprint().map(sanitize_report_text))

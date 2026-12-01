@@ -1177,8 +1177,8 @@ async fn fails_a_stream_error_event_as_its_unstreamed_rejection() -> Result<(), 
         "id": "msg_failed", "model": "claude-opus-5-5", "content": [],
         "usage": {"input_tokens": 10, "output_tokens": 1}
     }});
-    // Each failure follows streamed content, so even a retried status is
-    // not retried.
+    // Each failure follows streamed content: only the one standing for a
+    // retried status is sent again, until its retries run out.
     let partial = json!({"type": "content_block_start", "index": 0,
         "content_block": {"type": "text", "text": ""}});
     let delta = json!({"type": "content_block_delta", "index": 0,
@@ -1234,7 +1234,14 @@ async fn fails_a_stream_error_event_as_its_unstreamed_rejection() -> Result<(), 
     assert_eq!(unknown.error_class(), ErrorClass::Provider);
     assert_eq!(unknown.http_status(), None);
     assert!(unknown.to_string().contains("novel_error"));
-    assert!(retries.0.lock().map_err(|_| "poisoned")?.is_empty());
+    let notices: Vec<_> = retries
+        .0
+        .lock()
+        .map_err(|_| "poisoned")?
+        .iter()
+        .map(|notice| (notice.kind, notice.status))
+        .collect();
+    assert_eq!(notices, vec![(RetryKind::Overloaded, Some(529)); 5]);
 
     Ok(())
 }

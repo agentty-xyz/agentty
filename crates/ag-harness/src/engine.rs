@@ -947,7 +947,7 @@ impl Engine<'_> {
             estimated_weight,
             activity.completion(),
         );
-        let usage = Usage::from_request(activity.completion().and_then(CompletionMetadata::usage));
+        let usage = Usage::from_completion(activity.completion());
         let cost = answerer.pricing.map(|pricing| Cost::of(&usage, pricing));
 
         activity
@@ -1330,8 +1330,7 @@ impl Engine<'_> {
             return Ok(());
         }
         for activity in &state.model_requests[state.published_requests..] {
-            let usage =
-                Usage::from_request(activity.completion().and_then(CompletionMetadata::usage));
+            let usage = Usage::from_completion(activity.completion());
             let cost = activity.cost();
             state.cost = Cost::sum(state.cost, cost);
             self.publish(RunEventKind::ModelRequestCompleted {
@@ -1598,7 +1597,7 @@ impl Engine<'_> {
             Err(failure) => &failure.activity,
         };
         if let Some(completion) = activity.completion() {
-            let usage = Usage::from_request(completion.usage());
+            let usage = Usage::from_completion(Some(completion));
             let cost = answerer.pricing.map(|pricing| Cost::of(&usage, pricing));
             charge.commit(&usage, cost);
         }
@@ -2208,11 +2207,7 @@ impl TurnState {
         self.model_requests
             .iter()
             .map(|request| {
-                let usage = Usage::from_request(
-                    request
-                        .completion()
-                        .and_then(|completion| completion.usage()),
-                );
+                let usage = Usage::from_completion(request.completion());
 
                 usage.input.saturating_add(usage.output)
             })

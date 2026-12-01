@@ -965,8 +965,13 @@ every preset keeps, retries a server error (`500`, `502`-`504`) or an overloaded
 up to five times and two connection failures, waiting a backoff from one second doubled
 up to five with equal jitter, or a longer `Retry-After` (delta-seconds or an HTTP date,
 capped at sixty seconds). A stream that drops before any output arrives is sent again;
-one that already streamed output never is. `with_retried` turns a kind off; other
-builder methods set the attempts, delays, caps, and `Jitter`. A spent quota and a
+one that drops after it streamed output never is. A transient failure a provider reports
+inside a stream, such as an `error` with code `504` or an `overloaded_error`, is retried
+as the status it stands for even after output streamed: the failed response is
+discarded, so none of its tool calls run and nothing of it enters history, its streamed
+reasoning and message items complete before the `Retrying` event, and the usage it
+reported counts toward the request that was sent again. `with_retried` turns a kind off;
+other builder methods set the attempts, delays, caps, and `Jitter`. A spent quota and a
 timed-out request are never retried, and cancelling a run stops a pending wait.
 
 A `429` that reports no spent quota is waited out on its own budget: each retry waits
