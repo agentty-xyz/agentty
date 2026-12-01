@@ -539,11 +539,11 @@ fn write_definition_exposes_native_function_contract() {
         definition.description(),
         concat!(
             "Apply one unified diff to one repository-relative text file. Hunk line counts are ",
-            "taken from the hunk body. A hunk whose context and removed lines do not match at ",
-            "its `@@` start line applies only where they match exactly one place in the file; ",
-            "copy those lines exactly and add context when they repeat. A hunk with only `+` ",
-            "lines needs a `-N,0` header to insert after line N. To create an empty file, use ",
-            "only `--- /dev/null` and `+++ b/<path>` headers."
+            "taken from the hunk body. Copy context and removed lines exactly: a hunk that does ",
+            "not match at its `@@` line applies only where it matches exactly one place, so add ",
+            "context when lines repeat. A hunk with only `+` lines needs a `-N,0` header to ",
+            "insert after line N. To create an empty file, send only `--- /dev/null` and ",
+            "`+++ b/<path>` headers."
         )
     );
     assert!(validator.is_valid(&json!({
@@ -558,8 +558,9 @@ fn bash_definition_states_exactly_the_executor_enforcement() {
     let limits = " Output and duration are bounded; long output keeps each stream's start and \
                   end. Applied writes are not rolled back.";
     let git = " Git metadata is read-only: `git status`, `git diff`, and `git log` work, but \
-               staging, committing, stashing, and creating or switching branches fail. Do not \
-               retry them; the host commits your changes after the turn.";
+               staging, committing, stashing, and creating or switching branches fail, as do hook \
+               runners that stash the work tree unless given explicit files (e.g. `--files \
+               <paths>`). Do not retry them; the host commits your changes after the turn.";
 
     // Act
     let unsandboxed = ToolDefinition::bash(Enforcement::None);
@@ -570,23 +571,22 @@ fn bash_definition_states_exactly_the_executor_enforcement() {
     assert_eq!(
         unsandboxed.description(),
         format!(
-            "Run Bash directly on the host without a sandbox. Commands run with the host \
-             process's own access; writes and network access are not restricted by the \
-             harness.{limits}"
+            "Run Bash on the host without a sandbox: commands have the host process's own file \
+             and network access.{limits}"
         )
     );
     assert_eq!(
         file_system.description(),
         format!(
-            "Run Bash inside a host filesystem sandbox. Workspace reads are allowed; writes \
-             require host grants. Network access is not restricted by the harness.{git}{limits}"
+            "Run Bash in a host filesystem sandbox: workspace reads are allowed, writes need host \
+             grants, and network access is unrestricted.{git}{limits}"
         )
     );
     assert_eq!(
         full.description(),
         format!(
-            "Run Bash inside the host sandbox. Workspace reads are allowed; writes require host \
-             grants. Network access is denied.{git}{limits}"
+            "Run Bash in the host sandbox: workspace reads are allowed, writes need host grants, \
+             and network access is denied.{git}{limits}"
         )
     );
     assert!(
@@ -632,8 +632,8 @@ fn bash_offers_an_outside_sandbox_reason_only_where_requests_are_honoured() {
             "type": "string",
             "minLength": 1,
             "maxLength": 1000,
-            "description": "Why this command must run outside the sandbox, shown to the user who \
-                            decides whether it may."
+            "description": "Why the command must run outside the sandbox, shown to the user. \
+                            Omit it for commands that work inside the sandbox."
         })
     );
     assert_eq!(granted.parameters()["required"], json!(["command"]));
@@ -641,10 +641,8 @@ fn bash_offers_an_outside_sandbox_reason_only_where_requests_are_honoured() {
         granted.description(),
         format!(
             "{} If the sandbox blocks a command that genuinely needs to run outside it, call \
-             `bash` again with the same command and `outside_sandbox_reason` explaining why. The \
-             host asks the user, and the command runs outside the sandbox, with the user's full \
-             access, only if they approve. Omit `outside_sandbox_reason` for commands that work \
-             inside the sandbox.",
+             `bash` again with the same command and `outside_sandbox_reason`. The command then \
+             runs outside the sandbox, with the user's full access, only if the user approves.",
             plain.description()
         )
     );
@@ -1101,7 +1099,8 @@ fn read_capabilities_and_description_follow_the_selected_base() {
     assert!(!disabled_schema.is_valid(&comparison));
     assert!(!disabled_schema.is_valid(&show_base));
     assert!(disabled_schema.is_valid(&show_head));
-    assert!(disabled.description().contains("unavailable"));
+    // Without a base the schema alone withholds `diff` and `base`.
+    assert_eq!(disabled.description(), READ_DESCRIPTION);
     assert!(
         serde_json::from_value::<ReadArguments>(json!({"action":"diff", "revision":"HEAD"}))
             .is_err()
@@ -1288,4 +1287,197 @@ fn only_a_name_providers_cannot_replay_is_marked_renamed() {
 
     // Assert
     assert_eq!(renamed, [true, true, false]);
+}
+
+/// Bytes of the `name`, `description`, and `parameters` every provider wire
+/// sends for `definition`, serialized as compact JSON.
+fn serialized_size(definition: &ToolDefinition) -> usize {
+    json!({
+        "name": definition.name(),
+        "description": definition.description(),
+        "parameters": definition.parameters(),
+    })
+    .to_string()
+    .len()
+}
+
+#[test]
+fn built_in_definitions_stay_within_their_size_budgets() {
+    // Arrange
+    // Every request of every turn carries the definitions, so each budget
+    // sits a little above the definition's current size. Raise one only for
+    // guidance that fixes an observed model failure, and say so in the change.
+    let base = ComparisonBase::fixture("repo");
+    let sandboxed = BashConfig::for_executor(
+        Arc::new(IsolatingExecutor),
+        "/bin/bash".into(),
+        "revision".into(),
+        Duration::from_secs(1),
+        1024,
+    )
+    .expect("configuration")
+    .with_temporary_directory("/private/tmp/session".into())
+    .expect("temporary directory")
+    .with_unsandboxed_requests();
+    let budgets = [
+        (
+            "read",
+            ToolDefinition::read_with_comparison_base(None),
+            1_700,
+        ),
+        (
+            "read with a comparison base",
+            ToolDefinition::read_with_comparison_base(Some(&base)),
+            1_850,
+        ),
+        ("write", ToolDefinition::write(), 1_000),
+        ("bash", ToolDefinition::bash(Enforcement::None), 450),
+        (
+            "bash in a filesystem sandbox",
+            ToolDefinition::bash(Enforcement::FileSystem),
+            800,
+        ),
+        (
+            "bash in a full sandbox",
+            ToolDefinition::bash(Enforcement::FileSystemAndNetwork),
+            780,
+        ),
+        (
+            "bash with a temporary directory and sandbox-exit requests",
+            ToolDefinition::bash_for(&sandboxed),
+            1_300,
+        ),
+    ];
+
+    // Act
+    let oversized = budgets
+        .iter()
+        .map(|(name, definition, budget)| (*name, serialized_size(definition), *budget))
+        .filter(|(_, size, budget)| size > budget)
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(oversized, []);
+}
+
+#[test]
+fn bash_points_scratch_files_at_a_granted_temporary_directory() {
+    // Arrange
+    let configuration = |executor: Arc<dyn BashExecutor>| {
+        BashConfig::for_executor(
+            executor,
+            "/bin/bash".into(),
+            "revision".into(),
+            Duration::from_secs(1),
+            1024,
+        )
+        .expect("configuration")
+    };
+    let with_directory = |executor| {
+        configuration(executor)
+            .with_temporary_directory("/private/tmp/session".into())
+            .expect("temporary directory")
+    };
+
+    // Act
+    let granted = ToolDefinition::bash_for(&with_directory(Arc::new(IsolatingExecutor)));
+    let without = ToolDefinition::bash_for(&configuration(Arc::new(IsolatingExecutor)));
+    let unenforced = ToolDefinition::bash_for(&with_directory(Arc::new(
+        UnsandboxedExecutor::without_isolation(),
+    )));
+
+    // Assert
+    assert_eq!(
+        granted.description(),
+        format!(
+            "{} Write scratch files under `$TMPDIR`, not `/tmp`.",
+            without.description()
+        )
+    );
+    assert_eq!(
+        without,
+        ToolDefinition::bash(Enforcement::FileSystemAndNetwork)
+    );
+    assert_eq!(unenforced, ToolDefinition::bash(Enforcement::None));
+}
+
+#[test]
+fn rejected_read_arguments_are_echoed_with_the_action_and_bounded_text() {
+    // Arrange
+    let long = "é".repeat(300);
+    let decode = |value: Value| {
+        serde_json::from_value::<ReadArguments>(value).expect("arguments should decode")
+    };
+
+    // Act
+    let omitted_action = decode(json!({ "limit": "40" })).call_value();
+    let search =
+        decode(json!({ "action": "search", "query": long, "path": long, "ignore_case": true }))
+            .call_value();
+
+    // Assert
+    assert_eq!(omitted_action, json!({ "action": "file", "limit": 40 }));
+    let cut = format!("{}…", "é".repeat(256));
+    assert_eq!(
+        search,
+        json!({ "action": "search", "ignore_case": true, "path": cut, "query": cut })
+    );
+}
+
+#[test]
+fn corrected_read_examples_keep_what_each_action_accepts() {
+    // Arrange
+    let cases = [
+        (
+            json!({ "action": "search", "limit": 40 }),
+            json!({ "action": "search", "limit": 40, "query": "text to find" }),
+        ),
+        (
+            json!({
+                "action": "search", "query": "needle", "path": "../src", "offset": 2,
+                "side": "head", "ignore_case": true
+            }),
+            json!({ "action": "search", "ignore_case": true, "query": "needle" }),
+        ),
+        (
+            json!({ "query": "needle", "offset": 3 }),
+            json!({ "action": "file", "offset": 3, "path": "src/lib.rs" }),
+        ),
+        (
+            json!({ "action": "list", "path": "src", "offset": 2, "limit": 5 }),
+            json!({ "action": "list", "limit": 5, "path": "src" }),
+        ),
+        (
+            json!({ "action": "diff", "path": "src", "limit": 5, "ignore_case": true }),
+            json!({ "action": "diff", "path": "src" }),
+        ),
+        (
+            json!({ "action": "show", "path": "a.rs", "limit": 5 }),
+            json!({ "action": "show", "limit": 5, "path": "a.rs", "side": "head" }),
+        ),
+        (
+            json!({ "action": "show", "side": "base", "query": "needle" }),
+            json!({ "action": "show", "path": "src/lib.rs", "side": "base" }),
+        ),
+    ];
+
+    // Act
+    let examples = cases.clone().map(|(rejected, _)| {
+        let rejected =
+            serde_json::from_value::<ReadArguments>(rejected).expect("arguments should decode");
+
+        (rejected.validation_error(), rejected.corrected_example())
+    });
+
+    // Assert
+    for ((error, example), (_, expected)) in examples.into_iter().zip(cases) {
+        assert!(error.is_some());
+        assert_eq!(example.call_value(), expected);
+        assert_eq!(
+            serde_json::from_value::<ReadArguments>(expected)
+                .expect("an example should decode")
+                .validation_error(),
+            None
+        );
+    }
 }

@@ -538,10 +538,15 @@ async fn session_commands_write_a_linked_worktree_but_not_its_git_metadata() -> 
         .iter()
         .map(|request| String::from_utf8_lossy(&request.body).into_owned())
         .collect::<Vec<_>>();
+    // The session's description continues with its temporary directory, so
+    // the sandbox statement is matched without its closing quote.
     let sandboxed = json!(ToolDefinition::bash(Enforcement::FileSystem).description()).to_string();
+    let sandboxed = sandboxed.trim_end_matches('"');
     assert!(
-        bodies.first().is_some_and(|body| body.contains(&sandboxed)),
-        "the bash tool must state the filesystem sandbox"
+        bodies.first().is_some_and(|body| body.contains(&format!(
+            "{sandboxed} Write scratch files under `$TMPDIR`, not `/tmp`."
+        ))),
+        "the bash tool must state the filesystem sandbox and its temporary directory"
     );
     assert!(
         bodies

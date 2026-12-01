@@ -9,7 +9,12 @@ use thiserror::Error;
 
 use super::runtime::ReadTool;
 use crate::schema_contract;
-use crate::tool::MAX_TOOL_RESULT_BYTES;
+use crate::tool::{MAX_TOOL_RESULT_BYTES, ReadArguments};
+
+/// What to do about a `read` call its action rejected.
+const INVALID_ARGUMENTS_HINT: &str = "This call did not run, and repeating it unchanged fails \
+                                      again. Send a call like `example` instead, with your own \
+                                      values.";
 
 /// Bounded text returned by one successful `read` execution.
 ///
@@ -437,11 +442,27 @@ pub(crate) fn fit_tool_result(content: &str, fits: ResultFits<'_>) -> Option<Str
     fits(&result).then_some(result)
 }
 
+/// Renders the result that answers a `read` whose `arguments` its action
+/// rejects with `error`: the arguments as received and the closest call the
+/// action accepts, so the model can correct the call instead of repeating
+/// it. The example is built from `resolved`, the arguments with an absolute
+/// path already resolved. `path` is the call's summary, as in every
+/// rejected `read` result.
 pub(crate) fn invalid_arguments_tool_result(
     error: &str,
     path: &str,
-) -> Result<String, serde_json::Error> {
-    rejected_tool_result(error, path)
+    arguments: &ReadArguments,
+    resolved: &ReadArguments,
+) -> String {
+    serde_json::json!({
+        "error": schema_contract::bounded_diagnostic(error),
+        "example": resolved.corrected_example().call_value(),
+        "hint": INVALID_ARGUMENTS_HINT,
+        "path": path,
+        "received": arguments.call_value(),
+        "status": "rejected",
+    })
+    .to_string()
 }
 
 fn rejected_tool_result(error: impl fmt::Display, path: &str) -> Result<String, serde_json::Error> {

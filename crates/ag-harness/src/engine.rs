@@ -976,6 +976,12 @@ impl Engine<'_> {
                 )
                 .await?;
             let unavailable = matches!(activity, ToolActivity::Unavailable { .. });
+            // A rejected read is never remembered, so repeating it returns
+            // its corrective feedback again, not a pointer to the first one.
+            let rejected = matches!(
+                activity,
+                ToolActivity::ReadRejected { .. } | ToolActivity::ReadInspectionRejected { .. }
+            );
             if !share.keeps(call, &result, ran_read && !unavailable)
                 && let Some(arguments) = call.read_arguments()
             {
@@ -1016,7 +1022,7 @@ impl Engine<'_> {
                 call,
                 result_index,
                 (result_bytes, digest),
-                repeated.is_some() || deferred || unavailable,
+                repeated.is_some() || deferred || unavailable || rejected,
             );
             let counted = if unavailable {
                 rounds.repeated_calls.record_unavailable(call)
@@ -2339,8 +2345,8 @@ impl RepeatedReads {
     /// executed `read` as the latest
     /// for its arguments, and any `write` or `bash` call as a possible
     /// change. A call `answered` without running, such as a repeated or
-    /// deferred `read` or a call to an unavailable tool, and a malformed call
-    /// change nothing.
+    /// deferred `read`, a rejected `read`, or a call to an unavailable tool,
+    /// and a malformed call change nothing.
     fn record(
         &mut self,
         call: &ToolCall,
