@@ -425,7 +425,10 @@ session again and wakes the graph drivers once.
 
 Publishing a settled worktree's branch as a draft pull request rests on pieces nothing
 calls yet. `GitClient::push_commit_with_lease` pushes one exact commit under an explicit
-expected value and refuses an unsafe remote. `NodePublishCheck` names the first
+expected value and refuses an unsafe remote, including one that hands pushes to a remote
+helper; a push the remote rejects keeps the remote's own lines.
+`GitClient::tracks_lfs_files` tells, by the attributes of the commit pushed, whether
+such a push would leave file content behind. `NodePublishCheck` names the first
 condition missing, in stages that go in one order, each reached only through the one
 before: an admitted forge (GitHub only in this version), a remote Git pushes to, consent
 for that remote and repository, a settled, clean worktree on its own branch whose commit
@@ -438,24 +441,25 @@ record, the local head, the push, and the remote's head, never begin over an unr
 intent, and accept a finished predecessor's unresolved intent only until the new
 generation pushed. `clean_forge_title` and `clean_forge_markdown` break HTML, images,
 definitions, quick actions, mentions, and references in the text itself. The store keeps
-one `node_pull_request` record per generation, moved by compare-and-set.
-`NodePullRequestText::compose` puts host lines before the cleaned commit message. After
-a dispatch pass settles nodes of a graph with a worktree of its own, and at startup,
-`AppServices::check_node_publishing` goes through these stages for the session in a
-background run and keeps what it found in memory: the remote's configuration first, then
-the decision, then each worktree under its Env gate for reading, in its own folder. A
-worktree's history is read with `GitClient::read_commit_range`, from its base commit to
-its branch's head by their IDs, as the objects a push would send: the host hashes each
-commit and requires it to match its ID, and requires every parent to be in the range or
-the base, so no commit-graph, `shallow` file, graft, or replacement can hide a commit. A
-commit whose headers are not those Git writes, or whose message is empty, holds a NUL
-byte, or is not UTF-8, is unclean; a range of more than `MAX_RANGE_COMMITS` commits, a
-commit larger than `MAX_COMMIT_BYTES`, or history reaching below the base another way
-waits with its own wording. A worktree found ready keeps the base and head it was read
-at, and a later run does not read that history again while both are the same. These
-checks hold against an agent that can create any commit and file in its worktree. An
-agent that can write Git's own files or configuration can already run code as the user,
-so there they are defence in depth, not a guarantee.
+one `node_pull_request` record per generation, moved by compare-and-set, and reads the
+latest generation or any earlier one. `NodePullRequestText::compose` puts host lines
+before the cleaned commit message. After a dispatch pass settles nodes of a graph with a
+worktree of its own, and at startup, `AppServices::check_node_publishing` goes through
+these stages for the session in a background run and keeps what it found in memory: the
+remote's configuration first, then the decision, then each worktree under its Env gate
+for reading, in its own folder. A worktree's history is read with
+`GitClient::read_commit_range`, from its base commit to its branch's head by their IDs,
+as the objects a push would send: the host hashes each commit and requires it to match
+its ID, and requires every parent to be in the range or the base, so no commit-graph,
+`shallow` file, graft, or replacement can hide a commit. A commit whose headers are not
+those Git writes, or whose message is empty, holds a NUL byte, or is not UTF-8, is
+unclean; a range of more than `MAX_RANGE_COMMITS` commits, a commit larger than
+`MAX_COMMIT_BYTES`, or history reaching below the base another way waits with its own
+wording. A worktree found ready keeps the base and head it was read at, and a later run
+does not read that history again while both are the same. These checks hold against an
+agent that can create any commit and file in its worktree. An agent that can write Git's
+own files or configuration can already run code as the user, so there they are defence
+in depth, not a guarantee.
 
 ## Controlled Expansion
 

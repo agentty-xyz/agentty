@@ -27,8 +27,8 @@ use super::{
     push_session_branch, read_commit_range, rebase, rebase_continue, rebase_start, ref_hash,
     remote_branch_exists, remote_branch_head, remote_refusal, remove_worktree, repo_url,
     run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync,
-    tracked_rule_ignored_directories, tracked_worktree_status, unlock_worktree, worktree_lock,
-    worktree_status,
+    tracked_rule_ignored_directories, tracked_worktree_status, tracks_lfs_files, unlock_worktree,
+    worktree_lock, worktree_status,
 };
 
 /// Boxed async result used by [`GitClient`] trait methods.
@@ -597,6 +597,19 @@ pub trait GitClient: Send + Sync {
         head: String,
     ) -> GitFuture<Result<crate::CommitReach, GitError>>;
 
+    /// Returns whether `commit` stores a file through the Git LFS filter,
+    /// whose content a push of commits does not upload, by the attributes
+    /// the commit holds, whatever is checked out.
+    ///
+    /// # Errors
+    /// Returns an error for a commit that is no full object ID and when Git
+    /// cannot read the commit's files or attributes.
+    fn tracks_lfs_files(
+        &self,
+        repo_path: PathBuf,
+        commit: String,
+    ) -> GitFuture<Result<bool, GitError>>;
+
     /// Returns whether `repo_path` is shallow, so history read there can end
     /// before the commits it names.
     ///
@@ -1086,6 +1099,14 @@ impl GitClient for RealGitClient {
 
     fn is_shallow_repository(&self, repo_path: PathBuf) -> GitFuture<Result<bool, GitError>> {
         Box::pin(async move { is_shallow_repository(repo_path).await })
+    }
+
+    fn tracks_lfs_files(
+        &self,
+        repo_path: PathBuf,
+        commit: String,
+    ) -> GitFuture<Result<bool, GitError>> {
+        Box::pin(async move { tracks_lfs_files(repo_path, commit).await })
     }
 
     fn commit_reaches(

@@ -50,9 +50,10 @@ pub use hook::MockCommitHookRunner;
 pub use hook::{CommitHookRunner, HookOutput, PRE_COMMIT_HOOK_COMMAND, PRE_COMMIT_HOOK_LABEL};
 pub use merge::SquashMergeOutcome;
 pub(crate) use merge::{has_merge_conflicts, squash_merge, squash_merge_diff};
-pub use publish::{CommitPushOutcome, RemoteRefusal};
+pub use publish::{CommitPushOutcome, REMOTE_LINES_MAX_CHARS, RemoteRefusal};
 pub(crate) use publish::{
     is_ancestor, is_shallow_repository, push_commit_with_lease, remote_branch_head, remote_refusal,
+    tracks_lfs_files,
 };
 pub use rebase::{InProgressGitOperation, RebaseStepResult};
 pub(crate) use rebase::{

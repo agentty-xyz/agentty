@@ -414,6 +414,7 @@ fn every_problem_is_worded_briefly_by_the_host_and_names_no_forge() {
         NodePublishProblem::PushUrlDiffers,
         NodePublishProblem::SeveralUrls,
         NodePublishProblem::Mirror,
+        NodePublishProblem::RemoteHelper,
         NodePublishProblem::BaseBranchMissing,
         NodePublishProblem::BaseCommitNotOnRemote,
         NodePublishProblem::ForeignRemoteBranch,

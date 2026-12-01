@@ -128,6 +128,8 @@ pub enum NodeRemoteRefusal {
     SeveralUrls,
     /// The remote is a mirror.
     Mirror,
+    /// The remote hands pushes to a remote helper program.
+    RemoteHelper,
 }
 
 /// What a push of one commit under its lease did, as the host maps it from
@@ -339,6 +341,8 @@ pub enum NodePublishProblem {
     SeveralUrls,
     /// The remote is a mirror.
     Mirror,
+    /// The remote hands pushes to a remote helper program.
+    RemoteHelper,
     /// The branch the pull request targets is missing on the remote.
     BaseBranchMissing,
     /// The base commit is not on the remote base branch, so local commits
@@ -373,6 +377,9 @@ impl NodePublishProblem {
             }
             Self::SeveralUrls => format!("the remote `{remote_name}` has several URLs"),
             Self::Mirror => format!("the remote `{remote_name}` is a mirror"),
+            Self::RemoteHelper => {
+                format!("the remote `{remote_name}` hands pushes to a remote helper program")
+            }
             Self::BaseBranchMissing => "the branch it targets is missing on the remote".to_string(),
             Self::BaseCommitNotOnRemote => "it starts from local commits that are not on the \
                                             remote, which it would publish"
@@ -401,6 +408,7 @@ impl From<NodeRemoteRefusal> for NodePublishProblem {
             NodeRemoteRefusal::PushUrlDiffers => Self::PushUrlDiffers,
             NodeRemoteRefusal::SeveralUrls => Self::SeveralUrls,
             NodeRemoteRefusal::Mirror => Self::Mirror,
+            NodeRemoteRefusal::RemoteHelper => Self::RemoteHelper,
         }
     }
 }

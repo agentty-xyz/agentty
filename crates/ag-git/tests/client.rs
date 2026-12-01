@@ -501,6 +501,73 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
         expected: "Ok(false) Ok(()) Ok(true)",
     },
     ContractCase {
+        operation: "fetch_remote_branch_commits",
+        prepare: |repository| {
+            // The remote's `main` moves on without the local repository.
+            repository.git(&["push", "--quiet", "origin", "feature:main"])?;
+            repository.git(&["branch", "--quiet", "-D", "feature"])?;
+
+            Ok(())
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let tips = RealGitClient
+                    .fetch_remote_branch_commits(
+                        repository.local.clone(),
+                        "origin".to_string(),
+                        "main".to_string(),
+                        "main".to_string(),
+                    )
+                    .await;
+                let Ok((base, source)) = tips else {
+                    return format!("{tips:?}");
+                };
+                let on_remote = run_git(&repository.origin, &["rev-parse", "main"]);
+                let subject = repository.subject(&base);
+
+                format!(
+                    "equal={} remote={} {subject}",
+                    base == source,
+                    on_remote.ok() == Some(base)
+                )
+            })
+        },
+        expected: "equal=true remote=true Add feature",
+    },
+    ContractCase {
+        operation: "tracks_lfs_files",
+        prepare: |repository| {
+            repository.write(
+                ".gitattributes",
+                "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+            )?;
+            repository.git(&["add", ".gitattributes"])?;
+            repository.commit_file("model.bin", "weights\n", "Add a model")
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let head = repository.git(&["rev-parse", "HEAD"]).unwrap_or_default();
+                let tracks = RealGitClient.tracks_lfs_files(repository.local, head).await;
+
+                format!("{tracks:?}")
+            })
+        },
+        expected: "Ok(true)",
+    },
+    ContractCase {
+        operation: "tracks_lfs_files",
+        prepare: KEEP_STANDARD_LAYOUT,
+        observe: |repository| {
+            Box::pin(async move {
+                let head = repository.git(&["rev-parse", "HEAD"]).unwrap_or_default();
+                let tracks = RealGitClient.tracks_lfs_files(repository.local, head).await;
+
+                format!("{tracks:?}")
+            })
+        },
+        expected: "Ok(false)",
+    },
+    ContractCase {
         operation: "get_ref_ahead_behind",
         prepare: KEEP_STANDARD_LAYOUT,
         observe: |repository| {

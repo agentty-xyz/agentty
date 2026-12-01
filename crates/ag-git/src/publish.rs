@@ -26,7 +26,7 @@ use crate::repo::{
 };
 
 /// What a push of one exact commit under an explicit lease did.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CommitPushOutcome {
     /// The remote branch now holds the commit.
     Pushed,
@@ -41,6 +41,32 @@ pub enum CommitPushOutcome {
     LeaseRefused,
     /// The remote cannot be pushed to safely, so nothing was sent.
     RemoteRefused(RemoteRefusal),
+    /// The remote refused the update, for a reason of its own such as a
+    /// hook or a protection rule, so the branch did not change.
+    Rejected {
+        /// What the remote said, from its `remote:` lines, without control
+        /// characters and at most [`REMOTE_LINES_MAX_CHARS`] characters.
+        remote_lines: String,
+    },
+}
+
+/// Characters of a remote's own answer a rejected push keeps.
+pub const REMOTE_LINES_MAX_CHARS: usize = 400;
+
+/// The `remote:` lines of a push's error output, joined, without control
+/// characters, and cut to [`REMOTE_LINES_MAX_CHARS`] characters.
+fn remote_lines(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("remote:"))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(REMOTE_LINES_MAX_CHARS)
+        .collect()
 }
 
 /// Why a remote is not one the host pushes to.
@@ -57,11 +83,18 @@ pub enum RemoteRefusal {
     SeveralUrls,
     /// The remote is configured as a mirror, so a push would send every ref.
     Mirror,
+    /// The remote names a remote helper through `remote.<name>.vcs`, a
+    /// program Git would hand the push to.
+    RemoteHelper,
 }
 
-/// Environment under which Git prints untranslated status words.
+/// Environment under which Git prints untranslated status words and
+/// fetches no object on demand.
 fn untranslated() -> Vec<(String, String)> {
-    vec![("LC_ALL".to_string(), "C".to_string())]
+    let mut environment = history_environment();
+    environment.push(("LC_ALL".to_string(), "C".to_string()));
+
+    environment
 }
 
 /// Pushes `commit` to `refs/heads/<remote_branch>` on `remote` only while
@@ -106,6 +139,8 @@ pub(crate) async fn push_commit_with_lease_with_runner(
     let destination = format!("refs/heads/{remote_branch}");
     let arguments = vec![
         "-c".to_string(),
+        "core.commitGraph=false".to_string(),
+        "-c".to_string(),
         "push.pushOption=".to_string(),
         "push".to_string(),
         "--porcelain".to_string(),
@@ -127,6 +162,11 @@ pub(crate) async fn push_commit_with_lease_with_runner(
         Some(('=', "[up to date]")) => Ok(CommitPushOutcome::AlreadyThere),
         Some((' ' | '+' | '*', _)) if output.success() => Ok(CommitPushOutcome::Pushed),
         Some(('!', "[rejected] (stale info)")) => Ok(CommitPushOutcome::LeaseRefused),
+        Some(('!', summary)) if summary.starts_with("[remote rejected]") => {
+            Ok(CommitPushOutcome::Rejected {
+                remote_lines: remote_lines(&String::from_utf8_lossy(&output.stderr)),
+            })
+        }
         _ => Err(GitError::CommandFailed {
             command: "git push --porcelain".to_string(),
             stderr: format!(
@@ -197,6 +237,15 @@ async fn remote_refusal_with_runner(
     .await?;
     if String::from_utf8_lossy(&mirror.stdout).trim() == "true" {
         return Ok(Some(RemoteRefusal::Mirror));
+    }
+    let helper = read(vec![
+        "config".to_string(),
+        "--get".to_string(),
+        format!("remote.{remote}.vcs"),
+    ])
+    .await?;
+    if helper.success() {
+        return Ok(Some(RemoteRefusal::RemoteHelper));
     }
     let url = |push: bool| {
         let mut arguments = vec![
@@ -307,15 +356,20 @@ pub(crate) async fn is_ancestor(
     check_object_id(&ancestor)?;
     check_object_id(&descendant)?;
     let output = ProcessAsyncGitCommandRunner
-        .run(AsyncGitCommand::new(
-            repo_path,
-            vec![
-                "merge-base".to_string(),
-                "--is-ancestor".to_string(),
-                ancestor,
-                descendant,
-            ],
-        ))
+        .run(
+            AsyncGitCommand::new(
+                repo_path,
+                vec![
+                    "-c".to_string(),
+                    "core.commitGraph=false".to_string(),
+                    "merge-base".to_string(),
+                    "--is-ancestor".to_string(),
+                    ancestor,
+                    descendant,
+                ],
+            )
+            .with_environment(history_environment()),
+        )
         .await?;
     match output.exit_code {
         Some(0) => Ok(true),
@@ -328,6 +382,68 @@ pub(crate) async fn is_ancestor(
             ),
         }),
     }
+}
+
+/// Returns whether `commit` stores a file through the Git LFS filter, whose
+/// content a push of commits does not upload, by the attributes `commit`
+/// itself holds, whatever is checked out.
+///
+/// # Errors
+/// Returns an error for a commit that is no full object ID and when Git
+/// cannot list the commit's files or their attributes.
+pub(crate) async fn tracks_lfs_files(repo_path: PathBuf, commit: String) -> Result<bool, GitError> {
+    check_object_id(&commit)?;
+    let run = |arguments: Vec<String>, stdin: Option<Vec<u8>>| {
+        let command = AsyncGitCommand::new(repo_path.clone(), arguments)
+            .with_environment(history_environment());
+        ProcessAsyncGitCommandRunner.run(match stdin {
+            Some(stdin) => command.with_stdin(stdin),
+            None => command,
+        })
+    };
+    let files = run(
+        ["ls-tree", "-r", "-z", "--name-only", &commit]
+            .map(String::from)
+            .to_vec(),
+        None,
+    )
+    .await?;
+    let attributes = run(
+        [
+            "check-attr",
+            "-z",
+            "--stdin",
+            &format!("--source={commit}"),
+            "filter",
+        ]
+        .map(String::from)
+        .to_vec(),
+        Some(files.stdout.clone()),
+    )
+    .await?;
+    if !files.success() || !attributes.success() {
+        return Err(GitError::CommandFailed {
+            command: "git check-attr".to_string(),
+            stderr: format!(
+                "Git could not read the attributes of a commit: {}",
+                String::from_utf8_lossy(&attributes.stderr).trim()
+            ),
+        });
+    }
+
+    // Records of path, attribute, and value, each ended by a NUL byte.
+    Ok(attributes
+        .stdout
+        .split(|byte| *byte == 0)
+        .skip(2)
+        .step_by(3)
+        .any(|value| value == b"lfs"))
+}
+
+/// Environment for host reads of history: no object fetched on demand,
+/// which would run what the repository configures.
+fn history_environment() -> Vec<(String, String)> {
+    vec![("GIT_NO_LAZY_FETCH".to_string(), "1".to_string())]
 }
 
 /// Returns whether `repo_path` is shallow: commits its `shallow` file names

@@ -8,8 +8,9 @@ use std::process::Command;
 use tempfile::{TempDir, tempdir};
 
 use super::{
-    CommitPushOutcome, RemoteRefusal, is_ancestor, is_shallow_repository, parse_shallow_answer,
-    push_commit_with_lease, push_commit_with_lease_with_runner, remote_branch_head, remote_refusal,
+    CommitPushOutcome, REMOTE_LINES_MAX_CHARS, RemoteRefusal, is_ancestor, is_shallow_repository,
+    parse_shallow_answer, push_commit_with_lease, push_commit_with_lease_with_runner,
+    remote_branch_head, remote_lines, remote_refusal, tracks_lfs_files,
 };
 use crate::repo::{AsyncGitCommand, AsyncGitCommandOutput, MockAsyncGitCommandRunner};
 use crate::{GitClient, GitError, RealGitClient};
@@ -518,7 +519,10 @@ async fn a_remote_that_is_unconfigured_a_mirror_or_pushes_elsewhere_is_refused()
     );
     assert_eq!(
         several.map(|outcome| outcome.expect("refused")),
-        [CommitPushOutcome::RemoteRefused(RemoteRefusal::SeveralUrls); 2]
+        [
+            CommitPushOutcome::RemoteRefused(RemoteRefusal::SeveralUrls),
+            CommitPushOutcome::RemoteRefused(RemoteRefusal::SeveralUrls)
+        ]
     );
     assert_eq!(usable.expect("read"), None);
     assert!(matches!(refused_name, Err(GitError::OutputParse(_))));
@@ -568,8 +572,9 @@ async fn the_remote_head_matches_the_branch_exactly_not_a_branch_ending_like_it(
 }
 
 #[tokio::test]
-async fn a_missing_commit_or_a_status_that_is_not_the_outcome_is_an_error() {
-    // Arrange: the commit does not exist in the repository.
+async fn a_commit_the_remote_cannot_receive_is_rejected_and_changes_nothing() {
+    // Arrange: the commit does not exist in the repository, so the remote
+    // misses its objects.
     let remote = Remote::new();
     let missing = "1".repeat(40);
 
@@ -577,7 +582,10 @@ async fn a_missing_commit_or_a_status_that_is_not_the_outcome_is_an_error() {
     let pushed = remote.push(&missing, None).await;
 
     // Assert
-    assert!(matches!(pushed, Err(GitError::CommandFailed { .. })));
+    assert!(
+        matches!(pushed, Ok(CommitPushOutcome::Rejected { .. })),
+        "{pushed:?}"
+    );
     assert_eq!(remote.remote_head(), "");
 }
 
@@ -594,10 +602,10 @@ fn runner(exit_code: i32, stdout: String) -> MockAsyncGitCommandRunner {
                 .find(|argument| !argument.starts_with('-') && !argument.contains('='))
                 .cloned()
                 .unwrap_or_default();
-            let mirror = command
-                .arguments
-                .iter()
-                .any(|argument| argument.ends_with(".mirror"));
+            let mirror = command.arguments.iter().any(|argument| {
+                argument.strip_suffix(".mirror").is_some()
+                    || argument.strip_suffix(".vcs").is_some()
+            });
             let output = match subcommand.as_str() {
                 "config" if mirror => (1, String::new()),
                 "config" | "remote" => (0, "/remote.git\n".to_string()),
@@ -618,7 +626,7 @@ fn runner(exit_code: i32, stdout: String) -> MockAsyncGitCommandRunner {
 #[tokio::test]
 async fn only_the_exact_status_of_the_destination_is_an_outcome() {
     // Arrange: another ref's status, a new branch that Git still reports
-    // failing, a hook's message that mentions the lease, and silence.
+    // failing, a local refusal that mentions the lease, and silence.
     let destination = format!("refs/heads/{BRANCH}");
     let cases: [(i32, String); 5] = [
         (
@@ -631,11 +639,11 @@ async fn only_the_exact_status_of_the_destination_is_an_outcome() {
         ),
         (
             1,
-            format!("!\tabc:{destination}\t[remote rejected] (stale info from hook)\n"),
+            format!("!\tabc:{destination}\t[rejected] (stale info from hook)\n"),
         ),
         (
             1,
-            format!("!\tabc:{destination}\t[remote rejected] (hook declined)\n"),
+            format!("!\tabc:{destination}\t[rejected] (missing necessary objects)\n"),
         ),
         (0, String::new()),
     ];
@@ -694,4 +702,100 @@ fn only_true_or_false_answers_whether_a_repository_is_shallow() {
     assert!(
         matches!(&parsed[2], Err(GitError::OutputParse(message)) if message.contains("`maybe`"))
     );
+}
+
+#[tokio::test]
+async fn a_remote_that_names_a_remote_helper_is_refused() {
+    // Arrange
+    let remote = Remote::new();
+    let ours = remote.commit("ours");
+    git(&remote.local, &["config", "remote.origin.vcs", "helper"]);
+
+    // Act
+    let refusal = remote_refusal(remote.local.clone(), "origin".to_string()).await;
+    let pushed = remote.push(&ours, None).await;
+
+    // Assert
+    assert_eq!(refusal.expect("read"), Some(RemoteRefusal::RemoteHelper));
+    assert_eq!(
+        pushed.expect("refused"),
+        CommitPushOutcome::RemoteRefused(RemoteRefusal::RemoteHelper)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_push_the_remote_rejects_keeps_what_the_remote_said() {
+    // Arrange: the remote's pre-receive hook declines every update.
+    let remote = Remote::new();
+    let ours = remote.commit("ours");
+    let origin = PathBuf::from(output(&remote.local, &["remote", "get-url", "origin"]));
+    let hook = origin.join("hooks/pre-receive");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho 'GH013: push declined by a rule' >&2\nexit 1\n",
+    )
+    .expect("hook");
+    git(&remote.local, &["update-index", "--refresh"]);
+    let status = Command::new("chmod")
+        .args(["+x", path(&hook)])
+        .status()
+        .expect("chmod");
+    assert!(status.success());
+
+    // Act
+    let pushed = remote.push(&ours, None).await;
+
+    // Assert
+    assert_eq!(
+        pushed.expect("rejected"),
+        CommitPushOutcome::Rejected {
+            remote_lines: "GH013: push declined by a rule".to_string()
+        }
+    );
+    assert_eq!(remote.remote_head(), "");
+}
+
+#[test]
+fn a_remote_s_answer_keeps_only_its_own_lines_without_control_characters() {
+    // Arrange
+    let stderr = format!(
+        "To origin\nremote: Rule \u{1b}[31mviolated\u{1b}[0m\nremote:   \nremote: {}\nerror: \
+         failed",
+        "x".repeat(REMOTE_LINES_MAX_CHARS)
+    );
+
+    // Act
+    let lines = remote_lines(&stderr);
+
+    // Assert
+    assert!(lines.starts_with("Rule [31mviolated[0m x"));
+    assert_eq!(lines.chars().count(), REMOTE_LINES_MAX_CHARS);
+}
+
+#[tokio::test]
+async fn lfs_is_judged_on_the_commit_asked_whatever_is_checked_out() {
+    // Arrange: a commit storing a file through LFS, with the checkout back
+    // on the commit before it.
+    let remote = Remote::new();
+    let before = output(&remote.local, &["rev-parse", "HEAD"]);
+    std::fs::write(
+        remote.local.join(".gitattributes"),
+        "*.bin filter=lfs -text\n",
+    )
+    .expect("attributes");
+    std::fs::write(remote.local.join("model.bin"), "weights\n").expect("model");
+    git(&remote.local, &["add", "."]);
+    let with_lfs = remote.commit("Add a model");
+    git(&remote.local, &["checkout", "-q", "--detach", &before]);
+
+    // Act
+    let asked = tracks_lfs_files(remote.local.clone(), with_lfs).await;
+    let before = tracks_lfs_files(remote.local.clone(), before).await;
+    let missing = tracks_lfs_files(remote.local.clone(), "1".repeat(40)).await;
+
+    // Assert
+    assert!(matches!(asked, Ok(true)));
+    assert!(matches!(before, Ok(false)));
+    assert!(missing.is_err());
 }
