@@ -1925,6 +1925,7 @@ pub use ag_harness::provider::LocalModel
 pub use ag_harness::provider::LocalServer
 pub use ag_harness::provider::LocalServerError
 pub use ag_harness::provider::LocalServerKind
+pub use ag_harness::provider::RunningModel
 #[non_exhaustive] pub enum ag_harness::provider::Auth
 pub ag_harness::provider::Auth::Bearer(alloc::string::String)
 pub ag_harness::provider::Auth::Credential(alloc::rcs::arc::Arc<dyn ag_harness::provider::CredentialSource>)
@@ -2072,6 +2073,7 @@ pub const fn ag_harness::provider::ModelProvider::known_models(self) -> &'static
 pub fn ag_harness::provider::ModelProvider::local_server(self, impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>) -> core::result::Result<core::option::Option<ag_router::local_server::LocalServer>, ag_harness::provider::ModelConfigurationError>
 pub fn ag_harness::provider::ModelProvider::model_spec(self, &str) -> core::option::Option<ag_harness::catalog::ModelSpec>
 pub fn ag_harness::provider::ModelProvider::pricing(self, &str) -> core::option::Option<ag_harness::catalog::Pricing>
+pub fn ag_harness::provider::ModelProvider::reported_profile(self, impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>, ag_router::local_server::RunningModel) -> core::result::Result<core::option::Option<ag_harness::model::ModelProfile>, ag_harness::provider::ModelConfigurationError>
 pub const fn ag_harness::provider::ModelProvider::requires_api_key(self) -> bool
 pub const fn ag_harness::provider::ModelProvider::requires_sign_in(self) -> bool
 pub fn ag_harness::provider::ModelProvider::running_profile(self, impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>, u64) -> core::result::Result<core::option::Option<ag_harness::model::ModelProfile>, ag_harness::provider::ModelConfigurationError>
@@ -2350,6 +2352,7 @@ pub const ag_harness::provider::GPT_6_ASTRA: &str
 pub const ag_harness::provider::GPT_6_LUNA: &str
 pub const ag_harness::provider::KIMI_K2_6: &str
 pub const ag_harness::provider::KIMI_K3: &str
+pub const ag_harness::provider::MAX_REPORTED_CONTEXT_WINDOW_TOKENS: u64
 pub const ag_harness::provider::MUSE_SPARK_1_3: &str
 pub const ag_harness::provider::MUSE_SPARK_1_3_CONTRIBUTOR: &str
 pub const ag_harness::provider::OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV: &str

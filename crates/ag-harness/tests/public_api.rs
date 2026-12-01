@@ -1099,10 +1099,18 @@ fn external_consumer_configures_a_local_server_from_the_environment() {
         .declared_profile("qwen3:latest", environment)
         .expect("declared window should be valid")
         .expect("OpenAI-compatible models declare their profile");
+    let reported = ModelProvider::OpenAiCompatible
+        .reported_profile(
+            |_| Err(std::env::VarError::NotPresent),
+            ag_harness::provider::RunningModel::listed(1_048_576, Some(4096)),
+        )
+        .expect("reported window should be valid")
+        .expect("OpenAI-compatible models take the reported window");
 
     // Assert
     assert_eq!(client.metadata().model(), "qwen3:latest");
     assert_eq!(profile.context_window_tokens(), 40_960);
+    assert_eq!(reported.context_window_tokens(), 1_048_576);
     assert_eq!(
         ModelProvider::OpenAiCompatible.default_base_url(),
         Some("http://127.0.0.1:11434/v1")

@@ -3,14 +3,16 @@
 
 use std::env;
 
+use ag_router::RunningModel;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{
-    DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, OPENAI_COMPATIBLE_BASE_URL_ENV,
-    OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV,
-    OpenAiCompatibleConfig, local_server, profile_from_environment, running_profile,
+    DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, MAX_REPORTED_CONTEXT_WINDOW_TOKENS,
+    OPENAI_COMPATIBLE_BASE_URL_ENV, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV,
+    OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV, OpenAiCompatibleConfig, local_server,
+    profile_from_environment, running_profile,
 };
 use crate::model::{HeuristicContextEstimator, Model, ModelClient, ModelProfile, ModelRequest};
 use crate::provider::catalog::ModelConfigurationError;
@@ -31,6 +33,14 @@ fn environment(
 
         value.map(str::to_string).ok_or(env::VarError::NotPresent)
     }
+}
+
+/// Returns the profile of a `context_window`-token window reserving
+/// `max_output_tokens` for the response.
+fn sized_profile(context_window: u64, max_output_tokens: u64) -> ModelProfile {
+    ModelProfile::new(context_window)
+        .with_estimate_margin(max_output_tokens, 50)
+        .with_estimator(HeuristicContextEstimator::DEFAULT.with_output_schema_in_prompt())
 }
 
 fn person_schema_value() -> Value {
@@ -86,22 +96,87 @@ fn profile_uses_the_declared_window_and_output_reservation() {
 #[test]
 fn running_profile_fits_the_window_the_server_runs() {
     // Arrange and Act
-    let undeclared = running_profile(environment(None, None), 4096)
+    let undeclared = running_profile(environment(None, None), RunningModel::loaded(4096))
         .expect("a running window should form a valid profile");
-    let larger_declared = running_profile(environment(Some("32768"), None), 16_384)
-        .expect("a capped declared window should form a valid profile");
-    let smaller_declared = running_profile(environment(Some("8192"), Some("2048")), 40_960)
-        .expect("a smaller declared window should form a valid profile");
+    let larger_declared = running_profile(
+        environment(Some("32768"), None),
+        RunningModel::loaded(16_384),
+    )
+    .expect("a capped declared window should form a valid profile");
+    let smaller_declared = running_profile(
+        environment(Some("8192"), Some("2048")),
+        RunningModel::loaded(40_960),
+    )
+    .expect("a smaller declared window should form a valid profile");
 
     // Assert
-    assert_eq!(
-        undeclared,
-        ModelProfile::new(4096)
-            .with_estimate_margin(1024, 50)
-            .with_estimator(HeuristicContextEstimator::DEFAULT.with_output_schema_in_prompt())
-    );
+    assert_eq!(undeclared, sized_profile(4096, 1024));
     assert_eq!(larger_declared.context_window_tokens(), 16_384);
     assert_eq!(smaller_declared.context_window_tokens(), 8192);
+}
+
+#[test]
+fn running_profile_takes_a_listed_window_only_without_a_declared_one() {
+    // Arrange
+    let listed = RunningModel::listed(1_048_576, None);
+
+    // Act
+    let undeclared = running_profile(environment(None, None), listed)
+        .expect("a listed window should form a valid profile");
+    let smaller_declared = running_profile(environment(Some("40960"), None), listed)
+        .expect("a declared window should form a valid profile");
+    let larger_declared = running_profile(
+        environment(Some("65536"), None),
+        RunningModel::listed(16_384, None),
+    )
+    .expect("a declared window should form a valid profile");
+    let malformed = running_profile(
+        environment(None, None),
+        RunningModel::listed(u64::MAX, None),
+    )
+    .expect("a clamped window should form a valid profile");
+
+    // Assert: the declared window is never lowered, and a reported one is
+    // bounded.
+    assert_eq!(undeclared, sized_profile(1_048_576, 8192));
+    assert_eq!(smaller_declared.context_window_tokens(), 40_960);
+    assert_eq!(larger_declared.context_window_tokens(), 65_536);
+    assert_eq!(
+        malformed.context_window_tokens(),
+        MAX_REPORTED_CONTEXT_WINDOW_TOKENS
+    );
+}
+
+#[test]
+fn running_profile_reserves_at_most_the_response_the_server_writes() {
+    // Arrange
+    let reserved = |max_output_tokens: Option<u64>, declared: Option<&'static str>| {
+        running_profile(
+            environment(None, declared),
+            RunningModel::listed(131_072, max_output_tokens),
+        )
+        .expect("a listed model should form a valid profile")
+    };
+
+    // Act
+    let smaller_limit = reserved(Some(4096), None);
+    let larger_limit = reserved(Some(943_718), None);
+    let zero_limit = reserved(Some(0), None);
+    let unreported_limit = reserved(None, None);
+    let declared_reservation = reserved(Some(4096), Some("16384"));
+    let small_window = running_profile(
+        environment(None, None),
+        RunningModel::listed(16_384, Some(65_536)),
+    )
+    .expect("a listed model should form a valid profile");
+
+    // Assert
+    assert_eq!(smaller_limit, sized_profile(131_072, 4096));
+    assert_eq!(larger_limit, sized_profile(131_072, 8192));
+    assert_eq!(zero_limit, sized_profile(131_072, 8192));
+    assert_eq!(unreported_limit, sized_profile(131_072, 8192));
+    assert_eq!(declared_reservation, sized_profile(131_072, 16_384));
+    assert_eq!(small_window, sized_profile(16_384, 4096));
 }
 
 #[test]

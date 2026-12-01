@@ -6,8 +6,9 @@ use std::path::PathBuf;
 pub use ag_protocol::render_prompt_text_for_agent;
 
 use crate::domain::agent::{
-    AgentKind, AgentModel, AgentSelection, AgentSelectionMetadata, HarnessModelOption,
-    HarnessModelStatus, MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost, ReasoningLevel, ResponseStyle,
+    AgentKind, AgentModel, AgentSelection, AgentSelectionMetadata, ConfiguredContextWindow,
+    HarnessModelOption, HarnessModelStatus, MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost,
+    ReasoningLevel, ResponseStyle,
 };
 use crate::domain::input::{InputCommand, InputEffect, InputState};
 
@@ -1430,26 +1431,40 @@ fn billing_badge(cost: ModelCost) -> &'static str {
 }
 
 /// Describes one harness model row: a hosted model's catalog description, or
-/// a local model's server with its context window or missing tool support.
+/// a local model's context window or missing tool support, then its server.
+/// The window comes first so a narrow picker cuts the server name short, not
+/// the only sign of an assumed window.
 fn harness_model_detail(option: &HarnessModelOption) -> String {
     if option.cost.is_paid() {
         return option.model.description().to_string();
     }
 
-    let mut parts = vec![option.provider.clone()];
+    let mut parts = Vec::new();
     if option.status == HarnessModelStatus::NoToolSupport {
         parts.push("no tool calls".to_string());
     } else {
         parts.extend(context_window_label(option));
     }
+    parts.push(option.provider.clone());
 
     parts.join(" · ")
 }
 
-/// Labels the window the server runs a model with, flagging one too small
-/// for harness turns, else the model's own window, which a local server may
-/// run below.
+/// Labels the window turns on a model use and where it comes from: the one
+/// the user declared in place of a reported one, as in `set to 40k ctx`, the
+/// one the server runs the model with, flagging one too small for harness
+/// turns, else the model's own window, which a local server may run below,
+/// else the default the harness assumes, as in `assumes 32k ctx`.
 fn context_window_label(option: &HarnessModelOption) -> Option<String> {
+    let configured = match option.configured_context_window {
+        Some(ConfiguredContextWindow::Declared(declared)) => {
+            return Some(format!("set to {} ctx", token_count_label(declared)));
+        }
+        Some(ConfiguredContextWindow::Default(default)) => {
+            Some(format!("assumes {} ctx", token_count_label(default)))
+        }
+        None => None,
+    };
     if let Some(loaded) = option.loaded_context_window {
         let label = format!("runs {} ctx", token_count_label(loaded));
         if loaded < MINIMUM_RUNNING_CONTEXT_WINDOW {
@@ -1465,15 +1480,26 @@ fn context_window_label(option: &HarnessModelOption) -> Option<String> {
     option
         .context_window
         .map(|window| format!("up to {} ctx", token_count_label(window)))
+        .or(configured)
 }
 
-/// Formats a token count in binary thousands, as in `32k`.
+/// Formats a token count in binary thousands, as in `32k`, or in binary
+/// millions with at most one decimal, as in `1M` and `1.9M`.
 fn token_count_label(tokens: u64) -> String {
+    const MILLION: u64 = 1024 * 1024;
+
     if tokens < 1024 {
         return tokens.to_string();
     }
+    if tokens < MILLION {
+        return format!("{}k", tokens / 1024);
+    }
+    let tenths = tokens / (MILLION / 10);
+    if tenths.is_multiple_of(10) {
+        return format!("{}M", tenths / 10);
+    }
 
-    format!("{}k", tokens / 1024)
+    format!("{}.{}M", tenths / 10, tenths % 10)
 }
 
 /// Returns the fixed description text for one slash command label.

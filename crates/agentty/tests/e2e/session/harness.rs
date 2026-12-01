@@ -1571,8 +1571,8 @@ fn assert_picker_captures(report: &ProofReport, full: Region) {
         .collect::<Vec<_>>()
         .join(" ");
     for row in [
-        "[local] qwen3:latest Ollama · runs 32k ctx",
-        "[local] gemma:latest Ollama · no tool calls",
+        "[local] qwen3:latest runs 32k ctx · Ollama",
+        "[local] gemma:latest no tool calls · Ollama",
         "[paid] muse-spark-1.3 Muse Spark model",
         "[paid] muse-spark-1.3-contributor Cheap Muse Spark tier",
         "[paid] kimi-k3 Latest Kimi model",
@@ -1687,6 +1687,64 @@ async fn test_harness_model_picker_switches_between_local_and_paid_models() -> E
     );
 
     Ok(())
+}
+
+#[tokio::test]
+async fn test_harness_model_picker_tells_a_reported_window_from_the_assumed_default() -> E2eResult {
+    // Arrange: a server other than Ollama whose models listing states the
+    // window of one model only, beside a gateway id longer than every other
+    // label, which leaves the least room for the row's detail.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": "large-model", "context_length": 1_048_576},
+            {"id": "plain-model"},
+            {"id": "vendor/long-model-name-preview"}
+        ]})))
+        .mount(&server)
+        .await;
+    let git_directory = git_only_path()?;
+
+    // Act, Assert
+    FeatureTest::new("harness_model_window_source")
+        .with_git()
+        .with_stub_only_path()
+        .env("PATH", git_directory.path().to_string_lossy())
+        .env("OPENAI_COMPATIBLE_BASE_URL", server.uri())
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .press_key("a")
+                    .wait_for_text("Start immediately", 5000)
+                    .press_key("Enter")
+                    .wait_for_text("harness/openai-compatible/large-model", 5000)
+                    .compose(&open_model_picker())
+                    .wait_for_text("plain-model", 3000)
+            },
+            |frame, _report| {
+                Box::pin(async move {
+                    // Rows pad labels into a column, so compare words. The
+                    // window leads the detail, so the 80-column picker cuts
+                    // only the server name short.
+                    let picker_text = frame
+                        .all_text()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    for row in [
+                        "[local] large-model runs 1M ctx · OpenAI",
+                        "[local] plain-model assumes 32k ctx · OpenAI",
+                        "[local] vendor/long-model-name-preview assumes 32k ctx · OpenAI",
+                    ] {
+                        assert!(picker_text.contains(row), "{row} in {picker_text}");
+                    }
+                })
+            },
+        )
+        .await
 }
 
 #[tokio::test]

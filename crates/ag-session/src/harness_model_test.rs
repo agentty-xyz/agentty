@@ -8,6 +8,7 @@ use crate::harness_model::{
 /// Returns one served local model option.
 fn local(name: &str, status: HarnessModelStatus) -> HarnessModelOption {
     HarnessModelOption {
+        configured_context_window: None,
         context_window: Some(40_960),
         cost: ModelCost::Local,
         loaded_context_window: None,
@@ -21,6 +22,7 @@ fn local(name: &str, status: HarnessModelStatus) -> HarnessModelOption {
 /// Returns one hosted paid model option.
 fn paid(model: AgentModel, status: HarnessModelStatus) -> HarnessModelOption {
     HarnessModelOption {
+        configured_context_window: None,
         context_window: None,
         cost: ModelCost::Standard,
         loaded_context_window: None,

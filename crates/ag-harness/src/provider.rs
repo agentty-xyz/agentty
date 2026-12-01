@@ -26,10 +26,10 @@
 //! self-hosted OpenAI-compatible server, by default Ollama's
 //! `http://127.0.0.1:11434/v1`, with an optional API key and a context
 //! profile declared through [`ModelProvider::declared_profile`] or sized to
-//! the window the server runs through [`ModelProvider::running_profile`].
-//! [`ModelProvider::local_server`] lists that server's models through
-//! [`LocalServer`]. [`ModelProvider::pricing`] and
-//! [`ModelProvider::capabilities`] declare each cataloged model's list
+//! what the server reports through [`ModelProvider::reported_profile`].
+//! [`ModelProvider::local_server`] lists that server's models and reads a
+//! model's [`RunningModel`] through [`LocalServer`]. [`ModelProvider::pricing`]
+//! and [`ModelProvider::capabilities`] declare each cataloged model's list
 //! prices and capabilities, and [`ModelProvider::cost_tier`] derives its
 //! [`CostTier`], so hosts can route simple tasks to cheap models;
 //! [`ModelProvider::cost_tier_at`] classifies an OpenAI-compatible server
@@ -121,7 +121,9 @@ pub use ag_router::chatgpt::{ChatGptAuth, ChatGptCredentials, ChatGptLogin};
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
-pub use ag_router::{LocalInventory, LocalModel, LocalServer, LocalServerError, LocalServerKind};
+pub use ag_router::{
+    LocalInventory, LocalModel, LocalServer, LocalServerError, LocalServerKind, RunningModel,
+};
 #[cfg(feature = "providers-anthropic")]
 pub use anthropic::AnthropicConfig;
 pub use anthropic::{
@@ -198,8 +200,8 @@ pub use openai_compatible::OpenAiCompatibleConfig;
     feature = "providers-openai"
 ))]
 pub use openai_compatible::{
-    DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV,
-    OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV,
+    DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, MAX_REPORTED_CONTEXT_WINDOW_TOKENS,
+    OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV,
 };
 #[cfg(feature = "providers-compat")]
 pub use qwen::QwenConfig;

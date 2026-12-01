@@ -600,8 +600,12 @@ impl core::marker::StructuralPartialEq for ag_router::LocalInventory
 #[non_exhaustive] pub struct ag_router::LocalModel
 pub ag_router::LocalModel::context_window: core::option::Option<u64>
 pub ag_router::LocalModel::id: alloc::string::String
+pub ag_router::LocalModel::is_loaded: bool
 pub ag_router::LocalModel::loaded_context_window: core::option::Option<u64>
+pub ag_router::LocalModel::max_output_tokens: core::option::Option<u64>
 pub ag_router::LocalModel::supports_tools: core::option::Option<bool>
+impl ag_router::LocalModel
+pub fn ag_router::LocalModel::running_model(&self, ag_router::LocalServerKind) -> core::option::Option<ag_router::RunningModel>
 impl core::clone::Clone for ag_router::LocalModel
 pub fn ag_router::LocalModel::clone(&self) -> Self
 impl core::cmp::Eq for ag_router::LocalModel
@@ -615,6 +619,7 @@ impl ag_router::LocalServer
 pub async fn ag_router::LocalServer::inventory(&self) -> core::result::Result<ag_router::LocalInventory, ag_router::LocalServerError>
 pub fn ag_router::LocalServer::new(impl core::convert::Into<alloc::string::String>, core::option::Option<alloc::string::String>) -> Self
 pub async fn ag_router::LocalServer::running_context_window(&self, &str) -> core::result::Result<core::option::Option<u64>, ag_router::LocalServerError>
+pub async fn ag_router::LocalServer::running_model(&self, &str) -> core::result::Result<core::option::Option<ag_router::RunningModel>, ag_router::LocalServerError>
 pub struct ag_router::ModelRequest
 pub ag_router::ModelRequest::model: alloc::string::String
 pub ag_router::ModelRequest::options: ag_router::GenerationOptions
@@ -732,6 +737,24 @@ pub fn ag_router::Router::validate_generation(&self, &str, &ag_router::Generatio
 pub fn ag_router::Router::validate_input(&self, &str, &ag_router::TurnInput) -> core::result::Result<(), ag_router::ModelError>
 pub fn ag_router::Router::validate_schema(&self, &str, &ag_router::OutputSchema) -> core::result::Result<(), ag_router::ModelError>
 pub fn ag_router::Router::with_override(self, ag_router::ProviderSpec) -> Self
+#[non_exhaustive] pub struct ag_router::RunningModel
+pub ag_router::RunningModel::context_window: u64
+pub ag_router::RunningModel::is_loaded: bool
+pub ag_router::RunningModel::max_output_tokens: core::option::Option<u64>
+pub ag_router::RunningModel::server: ag_router::LocalServerKind
+impl ag_router::RunningModel
+pub const fn ag_router::RunningModel::listed(u64, core::option::Option<u64>) -> Self
+pub const fn ag_router::RunningModel::loaded(u64) -> Self
+pub const fn ag_router::RunningModel::loaded_by_ollama(u64) -> Self
+impl core::clone::Clone for ag_router::RunningModel
+pub fn ag_router::RunningModel::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::RunningModel
+impl core::cmp::PartialEq for ag_router::RunningModel
+pub fn ag_router::RunningModel::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::RunningModel
+pub fn ag_router::RunningModel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_router::RunningModel
+impl core::marker::StructuralPartialEq for ag_router::RunningModel
 pub struct ag_router::ThinkingOptions
 impl ag_router::ThinkingOptions
 pub fn ag_router::ThinkingOptions::with_disable_supported(self, bool) -> Self

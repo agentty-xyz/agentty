@@ -829,10 +829,17 @@ profile the environment declares (`OPENAI_COMPATIBLE_CONTEXT_WINDOW`, default 32
 `OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS`, default a quarter of the window, at most 8,192)
 under the default estimator with a 50% margin. `ModelProvider::local_server` returns a
 `LocalServer` for that endpoint, which lists the served models
-(`LocalServer::inventory`) and reports the window the server runs a model with
-(`LocalServer::running_context_window`, loading an unloaded Ollama model first);
-`ModelProvider::running_profile` sizes the profile to that window, capping a larger
-declared one:
+(`LocalServer::inventory`) and reports the window the server runs a model with and the
+largest response it writes (`LocalServer::running_model`). Ollama reports the window it
+loaded the model with, loading it first; other servers state it in the model's entry of
+`GET {base}/models`: the window they enforce as `max_model_len` or
+`loaded_context_length`, else the one the model supports as `context_length`,
+`context_window`, `max_context_length`, or `top_provider.context_length`, of which the
+smallest positive integer counts. `ModelProvider::reported_profile` sizes the profile to
+that report: an enforced window caps a larger declared one, a supported window applies
+only without a declared one and up to `MAX_REPORTED_CONTEXT_WINDOW_TOKENS`, and an
+undeclared response reservation never exceeds the reported limit. Without a report the
+declared profile applies, so the 32,768-token default is only a last resort:
 
 ```rust
 use ag_harness::provider::{ModelConfiguration, ModelProvider};
@@ -843,9 +850,9 @@ async fn local_model() -> Result<(), Box<dyn std::error::Error>> {
     let server = ModelProvider::OpenAiCompatible
         .local_server(|name| std::env::var(name))?
         .expect("OpenAI-compatible models have a local server");
-    let profile = match server.running_context_window("qwen3:latest").await? {
-        Some(window) => ModelProvider::OpenAiCompatible
-            .running_profile(|name| std::env::var(name), window)?,
+    let profile = match server.running_model("qwen3:latest").await? {
+        Some(running) => ModelProvider::OpenAiCompatible
+            .reported_profile(|name| std::env::var(name), running)?,
         None => ModelProvider::OpenAiCompatible
             .declared_profile("qwen3:latest", |name| std::env::var(name))?,
     }
