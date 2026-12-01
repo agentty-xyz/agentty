@@ -44,6 +44,9 @@ const INCOMPLETE_FAILURES: [&str; 4] = [
 /// before it finished rather than because it went wrong.
 const STOPPED_NOTICE_PREFIX: &str = "[Stopped]";
 
+/// Failure of a send that started no turn and left no notice saying why.
+const NO_TURN_FAILURE: &str = "The message started no turn";
+
 /// What one headless run sends to its session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HeadlessRequest {
@@ -128,7 +131,7 @@ impl HeadlessOutcome {
     /// was cut off when it was stopped, only when it left its backend's
     /// error as a notice; otherwise it reached review, also when it gave no
     /// answer text. A send that started no turn failed with the notice saying
-    /// why.
+    /// why, or with [`NO_TURN_FAILURE`] when it left none.
     fn of_messages(messages: &[&SessionMessage]) -> (Self, Option<String>) {
         let mut notices = messages
             .iter()
@@ -139,10 +142,11 @@ impl HeadlessOutcome {
             .iter()
             .rposition(|message| message.kind.is_prompt())
         else {
-            return (
-                Self::Failed,
-                notices.next_back().map(|(_, notice)| notice.to_string()),
-            );
+            let failure = notices
+                .next_back()
+                .map_or(NO_TURN_FAILURE, |(_, notice)| notice);
+
+            return (Self::Failed, Some(failure.to_string()));
         };
         let Some((_, error)) =
             notices.find(|(index, notice)| *index > prompt && is_turn_error(notice))
@@ -490,13 +494,15 @@ impl HeadlessRun {
         loop {
             app.process_pending_app_events().await;
             app.publish_reported_state_changes();
+            // The session is read first: the worker records a queued
+            // message's operation before the session's queue lets go of it.
+            let session = self.load(app).await?;
             let unfinished_operations = app
                 .services
                 .db()
                 .operations()
                 .load_unfinished_session_operations()
                 .await?;
-            let session = self.load(app).await?;
             self.write_progress(&session, output);
             if is_settled(&session, &unfinished_operations)
                 && !app.has_pending_review_work(&self.session_id)
@@ -546,16 +552,16 @@ impl HeadlessRun {
         before: &Session,
         session: &Session,
     ) -> Result<(HeadlessOutcome, Option<String>), AppError> {
+        let new_messages = new_messages(before, session);
         if self.agent != AgentKind::Harness {
-            return Ok(HeadlessOutcome::of_messages(&new_messages(before, session)));
+            return Ok(HeadlessOutcome::of_messages(&new_messages));
         }
         let turns = self.new_turns(app).await?;
-        let failure = turns
-            .last()
-            .and_then(|turn| turn.failure.clone())
-            .or(latest_notice(&session.messages));
 
-        Ok((HeadlessOutcome::of_turns(&turns), failure))
+        Ok((
+            HeadlessOutcome::of_turns(&turns),
+            turn_failure(&turns, &new_messages),
+        ))
     }
 
     /// Returns the harness turns that settled since the previous call.
@@ -739,13 +745,23 @@ fn new_messages<'session>(
         .collect()
 }
 
-/// Returns the latest workflow notice of `messages`.
-fn latest_notice(messages: &[SessionMessage]) -> Option<String> {
-    messages
-        .iter()
-        .rev()
-        .find(|message| message.kind == SessionMessageKind::WorkflowNotice)
-        .map(|message| message.content.clone())
+/// Returns the failure of the last of the harness `turns` a send started:
+/// its failure kind, or else the latest workflow notice among the transcript
+/// `messages` the send added. A send that started no turn failed with that
+/// notice, or with [`NO_TURN_FAILURE`] when it left none.
+fn turn_failure(turns: &[TranscriptTurn], messages: &[&SessionMessage]) -> Option<String> {
+    let notice = || {
+        messages
+            .iter()
+            .rev()
+            .find(|message| message.kind == SessionMessageKind::WorkflowNotice)
+            .map(|message| message.content.clone())
+    };
+
+    match turns.last() {
+        Some(turn) => turn.failure.clone().or_else(notice),
+        None => Some(notice().unwrap_or_else(|| NO_TURN_FAILURE.to_string())),
+    }
 }
 
 /// Returns each question of `session` answered with its first option, or

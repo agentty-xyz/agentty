@@ -16,7 +16,7 @@ use serde_json::json;
 use super::{
     CostSummary, FocusedReviewSummary, HeadlessOutcome, QuestionPolicy, TokenSummary, TurnSummary,
     agent_selection, first_option_answers, is_settled, missing_session, report_activity,
-    workflow_error, write_message,
+    turn_failure, workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::infra::db::{SessionOperationRow, SessionUsageRow};
@@ -249,7 +249,41 @@ fn an_agent_cli_send_fails_only_when_its_last_turn_left_its_backend_error() {
         outcome(&failed_after_a_notice),
         (HeadlessOutcome::Failed, Some("claude exited 1".to_string()))
     );
-    assert_eq!(outcome(&[]), (HeadlessOutcome::Failed, None));
+    assert_eq!(
+        outcome(&[]),
+        (
+            HeadlessOutcome::Failed,
+            Some("The message started no turn".to_string())
+        )
+    );
+}
+
+#[test]
+fn a_harness_send_names_its_turn_failure_its_own_notice_or_that_no_turn_started() {
+    // Arrange
+    let notice = SessionMessage::new(1, SessionMessageKind::WorkflowNotice, "[Error] Busy");
+    let prompt = SessionMessage::new(0, SessionMessageKind::UserPrompt, "Create notes");
+    let failed = [turn(TranscriptTurnStatus::Failed, Some("auth"))];
+    let unexplained = [turn(TranscriptTurnStatus::Failed, None)];
+
+    // Act, Assert
+    assert_eq!(
+        turn_failure(&failed, &[&prompt, &notice]),
+        Some("auth".to_string())
+    );
+    assert_eq!(
+        turn_failure(&unexplained, &[&prompt, &notice]),
+        Some("[Error] Busy".to_string())
+    );
+    assert_eq!(turn_failure(&unexplained, &[&prompt]), None);
+    assert_eq!(
+        turn_failure(&[], &[&notice]),
+        Some("[Error] Busy".to_string())
+    );
+    assert_eq!(
+        turn_failure(&[], &[]),
+        Some("The message started no turn".to_string())
+    );
 }
 
 #[test]
