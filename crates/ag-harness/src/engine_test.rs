@@ -744,13 +744,47 @@ async fn a_second_empty_response_in_a_row_fails_the_turn_with_both_usages() {
             .iter()
             .map(ModelRequestActivity::rejected_output)
             .collect::<Vec<_>>(),
-        [true, false]
+        [true, true]
     );
     assert!(
         reported.iter().all(
             |request| request.completion().and_then(CompletionMetadata::usage) == Some(&usage)
         )
     );
+}
+
+#[tokio::test]
+async fn a_blank_text_answer_is_asked_again_as_an_empty_response() {
+    // Arrange
+    let responses = vec![
+        Ok(ModelResponse::Text(" \n".to_string())),
+        Ok(ModelResponse::Output(json!({"answer": "ok"}))),
+    ];
+
+    // Act
+    let (outcome, requests) = run_scripted(unbounded_context_budget(), responses).await;
+
+    // Assert
+    let outcome = outcome.expect("the answer after the blank one should be accepted");
+    assert_eq!(outcome.report().output_corrections(), 1);
+    assert_eq!(harness_feedback(&requests[1]).len(), 1);
+    assert!(harness_feedback(&requests[1])[0].contains("was empty"));
+}
+
+#[tokio::test]
+async fn an_answer_in_the_other_output_mode_fails_the_turn_without_a_retry() {
+    // Arrange
+    let responses = vec![Ok(ModelResponse::Text("plain".to_string()))];
+
+    // Act
+    let (outcome, requests) = run_scripted(unbounded_context_budget(), responses).await;
+
+    // Assert
+    assert!(matches!(
+        outcome,
+        Err(TurnError::Model(ModelError::InvalidResponse))
+    ));
+    assert_eq!(requests.len(), 1);
 }
 
 #[tokio::test]

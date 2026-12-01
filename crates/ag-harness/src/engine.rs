@@ -755,14 +755,16 @@ impl Engine<'_> {
     /// one that finished with neither an answer nor a tool call, is
     /// re-requested the same way once; the next response in a row that is
     /// empty too fails the turn, while any accepted response in between
-    /// allows another re-request. A request the
+    /// allows another re-request. An answer in the other output mode than
+    /// the request's is not empty and fails the turn at once. A request the
     /// provider rejected as exceeding its context window is refitted under
     /// a lower calibrated ceiling and re-sent; the rejection fails the turn
     /// only once the recoveries are spent or the refit cannot shrink it. Any
     /// other failed request whose provider reported usage, such as a
     /// refusal, is recorded like an answered one, so
     /// its usage counts toward the turn's usage, cost, and report; a
-    /// rejected output past the recoveries is still reported as rejected.
+    /// rejected output or empty response past the recoveries is still
+    /// reported as rejected.
     fn recover(
         &self,
         failure: RequestFailure,
@@ -770,8 +772,12 @@ impl Engine<'_> {
         state: &mut TurnState,
         sent: &SentRequest,
     ) -> Result<(), TurnError> {
-        let RequestFailure { error, activity } = failure;
-        if matches!(error, ModelError::InvalidResponse) && !state.asked_after_empty_response {
+        let RequestFailure {
+            error,
+            activity,
+            empty_response,
+        } = failure;
+        if empty_response && !state.asked_after_empty_response {
             state.asked_after_empty_response = true;
             state.empty_response_corrections += 1;
             request.record_feedback(EMPTY_RESPONSE_FEEDBACK.to_string());
@@ -812,7 +818,7 @@ impl Engine<'_> {
             return Ok(());
         }
         if activity.completion().is_some() {
-            let activity = if rejected_output {
+            let activity = if rejected_output || empty_response {
                 activity.rejected()
             } else {
                 *activity
@@ -1233,6 +1239,7 @@ impl Engine<'_> {
                         | ModelError::SchemaViolation { .. }
                         | ModelError::RepetitiveOutput),
                     activity,
+                    ..
                 }) => {
                     model_requests.push(Self::accepted_request(
                         answerer,
@@ -1710,7 +1717,8 @@ impl Engine<'_> {
                 error,
                 completion.as_ref(),
                 (started_at, structured_output),
-            ));
+            )
+            .of_answer(&response));
         }
         let response_type = response.response_type();
         let activity = ModelRequestActivity::new(
@@ -1998,6 +2006,9 @@ impl From<ContextSummaryErrorType> for SummaryFailure {
 struct RequestFailure {
     error: ModelError,
     activity: Box<ModelRequestActivity>,
+    /// Whether the response finished with neither an answer nor a tool
+    /// call, which the turn asks again once.
+    empty_response: bool,
 }
 
 impl RequestFailure {
@@ -2017,9 +2028,20 @@ impl RequestFailure {
         .with_structured_output(structured_output);
 
         Self {
+            empty_response: matches!(error, ModelError::InvalidResponse),
             error,
             activity: Box::new(activity),
         }
+    }
+
+    /// Describes the failure as the rejection of the answer `response`,
+    /// which is empty only as blank text: an answer in the other output
+    /// mode than the request's fails with the same error but is not empty.
+    fn of_answer(mut self, response: &ModelResponse) -> Self {
+        self.empty_response =
+            matches!(response, ModelResponse::Text(text) if text.trim().is_empty());
+
+        self
     }
 }
 
