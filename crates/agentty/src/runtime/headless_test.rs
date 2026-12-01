@@ -19,7 +19,7 @@ use super::{
     workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
-use crate::infra::db::SessionUsageRow;
+use crate::infra::db::{SessionOperationRow, SessionUsageRow};
 
 /// Returns a settled harness turn with `status` and `failure`.
 fn turn(status: TranscriptTurnStatus, failure: Option<&str>) -> TranscriptTurn {
@@ -253,11 +253,24 @@ fn an_agent_cli_send_fails_only_when_its_last_turn_left_its_backend_error() {
 }
 
 #[test]
-fn a_message_settles_once_its_prompt_ended_with_nothing_queued() {
+fn a_message_settles_once_its_operation_finished_with_nothing_queued() {
     // Arrange
-    let before = session(SessionStatus::Review, &[]);
+    let operation = |session_id: &str| SessionOperationRow {
+        cancel_requested: false,
+        finished_at: None,
+        heartbeat_at: None,
+        id: "operation-1".to_string(),
+        kind: "reply".to_string(),
+        last_error: None,
+        queued_at: 0,
+        session_id: session_id.to_string(),
+        started_at: None,
+        status: "queued".to_string(),
+    };
+    let admitted = [operation("session-1")];
+    let other_session = [operation("session-2")];
     let running = session(SessionStatus::InProgress, &[SessionMessageKind::UserPrompt]);
-    let prompted = session(SessionStatus::Review, &[SessionMessageKind::UserPrompt]);
+    let silent = session(SessionStatus::Review, &[SessionMessageKind::UserPrompt]);
     let answered = session(
         SessionStatus::Review,
         &[
@@ -283,15 +296,18 @@ fn a_message_settles_once_its_prompt_ended_with_nothing_queued() {
     };
 
     // Act, Assert
-    assert!(!is_settled(&before, &before));
-    assert!(!is_settled(&before, &running));
-    assert!(!is_settled(&before, &prompted));
-    assert!(is_settled(&before, &answered));
-    assert!(is_settled(&before, &asked));
-    assert!(is_settled(&before, &refused));
-    assert!(!is_settled(&before, &queued));
-    assert!(!is_settled(&before, &committing));
-    assert!(!is_settled(&answered, &answered));
+    assert!(!is_settled(&running, &[]));
+    // A follow-up is admitted while the session still reads as in review.
+    assert!(!is_settled(&silent, &admitted));
+    // A turn without an answer or changes leaves only its prompt.
+    assert!(is_settled(&silent, &[]));
+    assert!(is_settled(&silent, &other_session));
+    assert!(!is_settled(&answered, &admitted));
+    assert!(is_settled(&answered, &[]));
+    assert!(is_settled(&asked, &[]));
+    assert!(is_settled(&refused, &[]));
+    assert!(!is_settled(&queued, &[]));
+    assert!(!is_settled(&committing, &[]));
 }
 
 #[test]

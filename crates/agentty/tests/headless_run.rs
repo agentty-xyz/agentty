@@ -57,8 +57,8 @@ const CLAUDE_FAILURE: &str = "claude stub refused the turn";
 /// names its commits, reviews its changes without suggestions, writes
 /// `notes.txt` for `Create notes`, asks [`QUESTION`] for `Pick an approach`
 /// and answers [`CHOSEN_ANSWER`] to its first option, changes a file without
-/// answer text for `Stay silent`, fails for `Break the turn`, and gives every
-/// other message a plain answer.
+/// answer text for `Stay silent`, does nothing for `Do nothing`, fails for
+/// `Break the turn`, and gives every other message a plain answer.
 /// Each result reports the same usage.
 const CLAUDE_STUB: &str = r#"#!/bin/sh
 if [ "$1" = "--version" ]; then
@@ -77,6 +77,8 @@ case "$request" in
     output='{"answer":"Going with Option Alpha.","questions":[]}' ;;
   *"Stay silent"*)
     printf 'quiet\n' > notes.txt
+    output='{"answer":"","questions":[]}' ;;
+  *"Do nothing"*)
     output='{"answer":"","questions":[]}' ;;
   *"Break the turn"*)
     printf 'claude stub refused the turn\n' >&2
@@ -835,6 +837,83 @@ async fn an_agent_cli_run_continues_past_a_first_option_and_a_turn_without_answe
     assert_eq!(silent_summary["failure"], Value::Null);
     assert_eq!(silent_summary["answer"], FOLLOW_UP_ANSWER);
     assert_eq!(silent_summary["diff"]["files"], 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_without_an_answer_or_changes_settles_and_the_follow_up_is_sent() -> TestResult {
+    // Arrange
+    let harness = Fixture::new()?;
+    let claude = Fixture::new()?.with_claude()?;
+    let server = provider().await;
+    respond(&server, "Summarize the notes", 2, answer("", &json!([]))).await;
+    respond(&server, "Do nothing", 3, answer("", &json!([]))).await;
+    let harness_summary = harness.file("summary.json");
+    let claude_summary = claude.file("summary.json");
+    let messages = [
+        "--prompt",
+        "Do nothing",
+        "--follow-up",
+        "Summarize the notes",
+    ];
+
+    // Act
+    let on_harness = harness
+        .run(
+            &server,
+            &[
+                &messages[..],
+                &["--json-out", &harness_summary.to_string_lossy()],
+            ]
+            .concat(),
+        )
+        .await?;
+    let on_claude = claude
+        .run_on_claude(
+            &server,
+            &[
+                &messages[..],
+                &["--json-out", &claude_summary.to_string_lossy()],
+            ]
+            .concat(),
+        )
+        .await?;
+
+    // Assert
+    let harness_stdout = String::from_utf8_lossy(&on_harness.stdout);
+    assert_eq!(on_harness.status.code(), Some(0), "{harness_stdout}");
+    assert!(
+        harness_stdout.contains("> Summarize the notes"),
+        "{harness_stdout}"
+    );
+    let harness_summary = summary(&harness_summary)?;
+    assert_eq!(harness_summary["outcome"], "review");
+    assert_eq!(harness_summary["answer"], Value::Null);
+    assert_eq!(harness_summary["failure"], Value::Null);
+    assert_eq!(harness_summary["diff"]["files"], 0);
+    assert_eq!(
+        harness_summary["turns"],
+        json!([
+            {"failure": null, "status": "completed"},
+            {"failure": null, "status": "completed"}
+        ])
+    );
+    let claude_stdout = String::from_utf8_lossy(&on_claude.stdout);
+    assert_eq!(on_claude.status.code(), Some(0), "{claude_stdout}");
+    let silent_prompt = claude_stdout
+        .find("> Do nothing")
+        .expect("silent prompt streamed");
+    let follow_up = claude_stdout
+        .find("> Summarize the notes")
+        .expect("follow-up streamed");
+    assert!(silent_prompt < follow_up, "{claude_stdout}");
+    assert!(claude_stdout.contains(FOLLOW_UP_ANSWER), "{claude_stdout}");
+    let claude_summary = summary(&claude_summary)?;
+    assert_eq!(claude_summary["outcome"], "review");
+    assert_eq!(claude_summary["answer"], FOLLOW_UP_ANSWER);
+    assert_eq!(claude_summary["failure"], Value::Null);
+    assert_eq!(claude_summary["diff"]["files"], 0);
 
     Ok(())
 }

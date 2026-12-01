@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use crate::app::{App, AppError};
 use crate::domain::agent::{AgentKind, AgentSelection};
-use crate::infra::db::SessionUsageRow;
+use crate::infra::db::{SessionOperationRow, SessionUsageRow};
 
 /// How often a waiting run refreshes sessions, as the terminal's frame tick
 /// does, so it never depends on an event arriving.
@@ -437,7 +437,7 @@ impl HeadlessRun {
                 .await
                 .map_err(workflow_error)?;
             loop {
-                let settled = self.settle(app, &session, output).await?;
+                let settled = self.settle(app, output).await?;
                 let (outcome, failure) = self.send_outcome(app, &session, &settled).await?;
                 session = settled;
                 if outcome != HeadlessOutcome::Review {
@@ -474,26 +474,33 @@ impl HeadlessRun {
             .ok_or_else(missing_session)
     }
 
-    /// Runs the app until the message sent after `before` settled, along
-    /// with the focused review, and the turns applying its suggestions, that
-    /// the session's project runs after each turn, writing each new
-    /// transcript message and progress line to `output`, and returns the
-    /// settled session.
-    async fn settle(
-        &mut self,
-        app: &mut App,
-        before: &Session,
-        output: &mut dyn Write,
-    ) -> Result<Session, AppError> {
+    /// Runs the app until the message just sent settled, along with the
+    /// focused review, and the turns applying its suggestions, that the
+    /// session's project runs after each turn, writing each new transcript
+    /// message and progress line to `output`, and returns the settled
+    /// session.
+    ///
+    /// The session worker's operations decide when a turn is over, since a
+    /// turn that gave no answer and changed nothing leaves no transcript
+    /// message.
+    async fn settle(&mut self, app: &mut App, output: &mut dyn Write) -> Result<Session, AppError> {
         let _session_runtime_consumer = app.sessions.foreground_consumer();
         let mut refresh = tokio::time::interval(REFRESH_INTERVAL);
 
         loop {
             app.process_pending_app_events().await;
             app.publish_reported_state_changes();
+            let unfinished_operations = app
+                .services
+                .db()
+                .operations()
+                .load_unfinished_session_operations()
+                .await?;
             let session = self.load(app).await?;
             self.write_progress(&session, output);
-            if is_settled(before, &session) && !app.has_pending_review_work(&self.session_id) {
+            if is_settled(&session, &unfinished_operations)
+                && !app.has_pending_review_work(&self.session_id)
+            {
                 return Ok(session);
             }
             tokio::select! {
@@ -687,42 +694,31 @@ impl TurnSummary {
     }
 }
 
-/// Returns whether the message sent after `before` settled in `session`:
-/// the session waits for review or answers with no progress line and
-/// nothing queued, and a prompt started after `before` ended in an answer
-/// or a notice, or a notice says why no prompt started.
+/// Returns whether the message last sent to `session` settled: the session
+/// waits for review or answers with no progress line and nothing queued,
+/// and none of the `unfinished_operations`, the queued or running ones of
+/// every session, is its own.
+///
+/// A message is admitted with its operation before the worker shows it in
+/// the session's status, and the operation finishes only after the turn's
+/// post-processing, such as the commit. The transcript does not decide: a
+/// turn that gave no answer and changed nothing adds no message to it.
 ///
 /// The status is the stored one, which the worker updates before the live
 /// session hears of it; the progress line follows the live session, so it
-/// stays until post-processing, such as the commit, finished.
-fn is_settled(before: &Session, session: &Session) -> bool {
+/// stays until the app heard that the turn ended.
+fn is_settled(session: &Session, unfinished_operations: &[SessionOperationRow]) -> bool {
     let waiting = matches!(
         session.status,
         SessionStatus::Review | SessionStatus::Question
     ) && session.progress.is_none()
         && session.queued_messages.is_empty()
         && session.queued_actions.is_empty();
-    let new_messages = new_messages(before, session);
-    let answered = new_messages
+    let working = unfinished_operations
         .iter()
-        .rposition(|message| message.kind == SessionMessageKind::UserPrompt)
-        .map_or_else(
-            || {
-                new_messages
-                    .iter()
-                    .any(|message| message.kind == SessionMessageKind::WorkflowNotice)
-            },
-            |prompt| {
-                new_messages[prompt..].iter().any(|message| {
-                    matches!(
-                        message.kind,
-                        SessionMessageKind::AssistantAnswer | SessionMessageKind::WorkflowNotice
-                    )
-                })
-            },
-        );
+        .any(|operation| operation.session_id == session.id.as_str());
 
-    waiting && answered
+    waiting && !working
 }
 
 /// Returns the transcript messages `session` holds after the last one of
