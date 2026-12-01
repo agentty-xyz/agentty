@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::{
     CostSummary, FocusedReviewSummary, HeadlessOutcome, QuestionPolicy, TokenSummary, TurnSummary,
-    first_option_answers, harness_selection, is_settled, missing_session, report_activity,
+    agent_selection, first_option_answers, is_settled, missing_session, report_activity,
     workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
@@ -126,8 +126,10 @@ fn a_model_the_host_does_not_serve_on_the_harness_names_the_available_ones() {
     ];
 
     // Act
-    let selected = harness_selection(&models, "muse-spark-1.3").expect("served model");
-    let error = harness_selection(&models, "claude-opus-5-5").expect_err("CLI-only model");
+    let selected =
+        agent_selection(&models, AgentKind::Harness, "muse-spark-1.3").expect("served model");
+    let error = agent_selection(&models, AgentKind::Harness, "claude-opus-5-5")
+        .expect_err("CLI-only model");
 
     // Assert
     assert_eq!(selected.kind(), AgentKind::Harness);
@@ -137,6 +139,100 @@ fn a_model_the_host_does_not_serve_on_the_harness_names_the_available_ones() {
         ),
         "{error}"
     );
+}
+
+#[test]
+fn an_agent_cli_selects_its_own_models_and_names_them_or_its_missing_executable() {
+    // Arrange
+    let models = [
+        AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeOpus55),
+        AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55),
+        AgentSelection::new(AgentKind::Harness, AgentModel::ClaudeSonnet55),
+        AgentSelection::new(AgentKind::Harness, AgentModel::MuseSpark13),
+    ];
+
+    // Act
+    let selected =
+        agent_selection(&models, AgentKind::Claude, "claude-sonnet-5-5").expect("offered model");
+    let unknown_model = agent_selection(&models, AgentKind::Claude, "muse-spark-1.3")
+        .expect_err("harness-only model");
+    let missing_cli =
+        agent_selection(&models, AgentKind::Codex, "gpt-6.1-sol").expect_err("no Codex CLI");
+
+    // Assert
+    assert_eq!(
+        selected,
+        AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55)
+    );
+    assert!(
+        unknown_model.to_string().contains(
+            "Model `muse-spark-1.3` is not an available claude model. Available: claude-opus-5-5, \
+             claude-sonnet-5-5."
+        ),
+        "{unknown_model}"
+    );
+    assert!(
+        missing_cli
+            .to_string()
+            .contains("Agent `codex` is not available: its `codex` CLI was not found on `PATH`."),
+        "{missing_cli}"
+    );
+}
+
+#[test]
+fn an_agent_cli_send_ends_as_its_last_turn_answered_or_as_its_notice_says() {
+    // Arrange
+    let message = |kind, content: &str| SessionMessage::new(0, kind, content);
+    let answered = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(SessionMessageKind::ActivitySummary, "turn-summary v1"),
+        message(SessionMessageKind::AssistantAnswer, "Created notes.txt."),
+        message(SessionMessageKind::WorkflowNotice, "[Commit] committed"),
+    ];
+    let failed_while_applying_review = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(SessionMessageKind::AssistantAnswer, "Created notes.txt."),
+        message(SessionMessageKind::AgentPrompt, "Apply the suggestions"),
+        message(SessionMessageKind::WorkflowNotice, "\nclaude exited 1\n"),
+    ];
+    let stopped = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(
+            SessionMessageKind::WorkflowNotice,
+            "\n[Stopped] Agent run canceled\n",
+        ),
+    ];
+    let refused = [message(
+        SessionMessageKind::WorkflowNotice,
+        "[Error] Session is busy",
+    )];
+    let silent = [message(SessionMessageKind::UserPrompt, "Create notes")];
+    let outcome = |messages: &[SessionMessage]| {
+        HeadlessOutcome::of_messages(&messages.iter().collect::<Vec<_>>())
+    };
+
+    // Act, Assert
+    assert_eq!(outcome(&answered), (HeadlessOutcome::Review, None));
+    assert_eq!(
+        outcome(&failed_while_applying_review),
+        (HeadlessOutcome::Failed, Some("claude exited 1".to_string()))
+    );
+    assert_eq!(
+        outcome(&stopped),
+        (
+            HeadlessOutcome::Incomplete,
+            Some("[Stopped] Agent run canceled".to_string())
+        )
+    );
+    assert_eq!(
+        outcome(&refused),
+        (
+            HeadlessOutcome::Failed,
+            Some("[Error] Session is busy".to_string())
+        )
+    );
+    assert_eq!(outcome(&silent), (HeadlessOutcome::Failed, None));
+    assert_eq!(outcome(&[]), (HeadlessOutcome::Failed, None));
 }
 
 #[test]
@@ -261,6 +357,7 @@ fn usage_sums_tokens_and_charges_and_drops_details_some_row_lacks() {
     let rows = [
         SessionUsageRow {
             cache_read_tokens: Some(5),
+            cache_write_tokens: Some(4),
             cost_micro_usd: Some(1_500_000),
             input_tokens: 30,
             output_tokens: 7,
@@ -270,6 +367,7 @@ fn usage_sums_tokens_and_charges_and_drops_details_some_row_lacks() {
         SessionUsageRow {
             api_equivalent_micro_usd: Some(250_000),
             cache_read_tokens: Some(1),
+            cache_write_tokens: Some(3),
             input_tokens: 10,
             is_api_equivalent_upper_bound: true,
             output_tokens: 3,
@@ -286,6 +384,7 @@ fn usage_sums_tokens_and_charges_and_drops_details_some_row_lacks() {
         tokens,
         TokenSummary {
             cache_read: Some(6),
+            cache_write: Some(7),
             input: 40,
             output: 10,
             reasoning: None,

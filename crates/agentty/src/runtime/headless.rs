@@ -1,10 +1,11 @@
-//! Headless session runs: `agentty run` drives one native harness session
-//! through the session API, without a terminal, until it settles.
+//! Headless session runs: `agentty run` drives one session, on the native
+//! harness or on an agent CLI backend, through the session API, without a
+//! terminal, until it settles.
 //!
 //! The run takes the place of the terminal loop: it reduces app events and
 //! session commands and refreshes sessions on a tick exactly as the terminal
 //! does, so the session takes the interactive path through the Run Worker,
-//! the agent runtime, and the harness, and stays in the database for the
+//! the agent runtime, and its backend, and stays in the database for the
 //! terminal to open afterwards.
 
 use std::fmt::Display;
@@ -39,9 +40,15 @@ const INCOMPLETE_FAILURES: [&str; 4] = [
     "repetition",
 ];
 
+/// Start of the notice a CLI backend's turn leaves when it was stopped
+/// before it finished rather than because it went wrong.
+const STOPPED_NOTICE_PREFIX: &str = "[Stopped]";
+
 /// What one headless run sends to its session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HeadlessRequest {
+    /// Backend the session runs on: the native harness or an agent CLI.
+    pub agent: AgentKind,
     /// How the run answers clarification questions.
     pub answer_questions: QuestionPolicy,
     /// Reasoning level of the session's turns; `None` keeps the project's.
@@ -49,7 +56,7 @@ pub struct HeadlessRequest {
     /// Messages sent one after another once the previous turn reached
     /// review.
     pub follow_ups: Vec<String>,
-    /// Native harness model id, such as `muse-spark-1.3`.
+    /// Id of a model `agent` offers, such as `muse-spark-1.3`.
     pub model: String,
     /// First message of the session.
     pub prompt: String,
@@ -110,11 +117,48 @@ impl HeadlessOutcome {
             (TranscriptTurnStatus::Failed, _) => Self::Failed,
         }
     }
+
+    /// Returns the outcome of the last turn among the transcript `messages`
+    /// a send added, with the notice that explains a turn that did not
+    /// answer. Every backend records these messages, so this serves agent CLI
+    /// backends, which keep no harness turns.
+    ///
+    /// The last turn starts after the last prompt, the user's or one Agentty
+    /// generated, such as a turn applying review suggestions. It reached
+    /// review when it answered; otherwise it failed, or was cut off when its
+    /// notice says it was stopped. A send that started no turn failed with
+    /// the notice saying why.
+    fn of_messages(messages: &[&SessionMessage]) -> (Self, Option<String>) {
+        let turn_start = messages
+            .iter()
+            .rposition(|message| message.kind.is_prompt())
+            .map_or(0, |prompt| prompt + 1);
+        let turn = &messages[turn_start..];
+        if turn
+            .iter()
+            .any(|message| message.kind == SessionMessageKind::AssistantAnswer)
+        {
+            return (Self::Review, None);
+        }
+        let notice = turn
+            .iter()
+            .rev()
+            .find(|message| message.kind == SessionMessageKind::WorkflowNotice)
+            .map(|message| message.content.trim().to_string());
+        let outcome = match &notice {
+            Some(notice) if notice.starts_with(STOPPED_NOTICE_PREFIX) => Self::Incomplete,
+            _ => Self::Failed,
+        };
+
+        (outcome, notice)
+    }
 }
 
 /// Summary of a settled headless run, which `--json-out` writes.
 #[derive(Clone, Debug, Serialize)]
 pub struct HeadlessReport {
+    /// Backend the session ran on, such as `harness` or `claude`.
+    pub agent: String,
     /// The session's latest answer, if it answered.
     pub answer: Option<String>,
     /// Estimated charge of the session's model work.
@@ -123,8 +167,8 @@ pub struct HeadlessReport {
     pub diff: DiffStat,
     /// Process exit code of `outcome`.
     pub exit_code: u8,
-    /// Failure kind of the last turn, or the notice explaining why a
-    /// message started no turn.
+    /// Failure kind of the last harness turn, or the notice explaining why
+    /// an agent CLI's turn did not answer or why a message started no turn.
     pub failure: Option<String>,
     /// The focused review the project ran on the session's changes, when
     /// one finished.
@@ -136,15 +180,18 @@ pub struct HeadlessReport {
     /// Questions the session still asks.
     pub questions: Vec<QuestionItem>,
     /// Tool calls the harness answered with an error instead of running, in
-    /// order, as each completed turn's report records them.
+    /// order, as each completed turn's report records them; empty on an
+    /// agent CLI backend.
     pub rejected_tool_calls: Vec<Value>,
-    /// Model requests of the completed turns, in order.
+    /// Model requests of the completed harness turns, in order; empty on an
+    /// agent CLI backend.
     pub requests: Vec<RequestSummary>,
     /// Session identifier, which the terminal opens.
     pub session_id: String,
     /// Tokens of the session's model work, utilities included.
     pub tokens: TokenSummary,
-    /// Every harness turn of the session, in order.
+    /// Every harness turn of the session, in order; empty on an agent CLI
+    /// backend.
     pub turns: Vec<TurnSummary>,
     /// Milliseconds from the first message until the session settled.
     pub wall_ms: u64,
@@ -212,6 +259,8 @@ pub struct RequestSummary {
 pub struct TokenSummary {
     /// Input tokens served from the prompt cache, when reported.
     pub cache_read: Option<u64>,
+    /// Input tokens written to the prompt cache, when reported.
+    pub cache_write: Option<u64>,
     /// Input tokens, cache included.
     pub input: u64,
     /// Output tokens, reasoning included.
@@ -229,15 +278,15 @@ pub struct TurnSummary {
     pub status: &'static str,
 }
 
-/// Runs `request` in a new native harness session of the app's project and
-/// streams its transcript to `output` until every message settled or one
-/// fails, is cut off, or asks a question the run does not answer. Failed
-/// writes to `output` are ignored, so a closed output never stops the
-/// session.
+/// Runs `request` in a new session of the app's project, on the native
+/// harness or the requested agent CLI, and streams its transcript to
+/// `output` until every message settled or one fails, is cut off, or asks a
+/// question the run does not answer. Failed writes to `output` are ignored,
+/// so a closed output never stops the session.
 ///
 /// # Errors
-/// Returns an error when the model is not an available harness model, or
-/// the session cannot be created, messaged, read, or summarized.
+/// Returns an error when the model is not one the agent offers now, or the
+/// session cannot be created, messaged, read, or summarized.
 pub async fn run(
     app: &mut App,
     request: HeadlessRequest,
@@ -248,11 +297,15 @@ pub async fn run(
         .drive_session_request(service.host_context())
         .await
         .map_err(workflow_error)?;
-    let selection = harness_selection(&context.models, &request.model)?;
+    let selection = agent_selection(&context.models, request.agent, &request.model)?;
+    let mode = match request.agent {
+        AgentKind::Harness => CreateSessionMode::Harness,
+        AgentKind::Antigravity | AgentKind::Claude | AgentKind::Codex => CreateSessionMode::Regular,
+    };
     let session_id = app
         .drive_session_request(service.create_session(CreateSessionRequest {
             inherit_from_session_id: None,
-            mode: CreateSessionMode::Harness,
+            mode,
             project_id: context.project_id,
         }))
         .await
@@ -273,6 +326,7 @@ pub async fn run(
     let clock = app.services.clock();
     let started_at = clock.now_instant();
     let mut run = HeadlessRun {
+        agent: request.agent,
         printed_position: -1,
         progress: None,
         service,
@@ -289,32 +343,42 @@ pub async fn run(
     report
 }
 
-/// Selects the native harness model `model_id` among the models the host
-/// offers now.
-fn harness_selection(
+/// Selects the model `model_id` of `kind` among the agents and models the
+/// host offers now, or names the models `kind` offers.
+fn agent_selection(
     models: &[AgentSelection],
+    kind: AgentKind,
     model_id: &str,
 ) -> Result<AgentSelection, AppError> {
-    let harness_models = models
+    let kind_models = models
         .iter()
-        .filter(|selection| selection.kind() == AgentKind::Harness)
+        .filter(|selection| selection.kind() == kind)
         .collect::<Vec<_>>();
-    if let Some(selection) = harness_models
+    if let Some(selection) = kind_models
         .iter()
         .find(|selection| selection.model().as_str() == model_id)
     {
         return Ok(**selection);
     }
-    let available = harness_models
+    let available = kind_models
         .iter()
         .map(|selection| selection.model().as_str())
         .collect::<Vec<_>>()
         .join(", ");
+    let message = match kind.executable_name() {
+        None => format!(
+            "Model `{model_id}` is not an available harness model. Available: {available}. Set \
+             the provider's key to make its models available."
+        ),
+        Some(executable) if kind_models.is_empty() => format!(
+            "Agent `{kind}` is not available: its `{executable}` CLI was not found on `PATH`."
+        ),
+        Some(_) => {
+            format!("Model `{model_id}` is not an available {kind} model. Available: {available}.")
+        }
+    };
 
-    Err(AppError::Workflow(format!(
-        "Model `{model_id}` is not an available harness model. Available: {available}. Set the \
-         provider's key to make its models available."
-    )))
+    Err(AppError::Workflow(message))
 }
 
 /// Reports a session API or transcript failure as an application error.
@@ -330,6 +394,8 @@ fn missing_session() -> AppError {
 
 /// State of one headless run while it messages its session.
 struct HeadlessRun {
+    /// Backend the session runs on.
+    agent: AgentKind,
     /// Transcript position of the last message written to the output.
     printed_position: i64,
     /// Progress line last written to the output.
@@ -357,15 +423,10 @@ impl HeadlessRun {
                 .await
                 .map_err(workflow_error)?;
             loop {
-                session = self.settle(app, &session, output).await?;
-                let turns = self.new_turns(app).await?;
-                let outcome = HeadlessOutcome::of_turns(&turns);
+                let settled = self.settle(app, &session, output).await?;
+                let (outcome, failure) = self.send_outcome(app, &session, &settled).await?;
+                session = settled;
                 if outcome != HeadlessOutcome::Review {
-                    let failure = turns
-                        .last()
-                        .and_then(|turn| turn.failure.clone())
-                        .or(latest_notice(&session.messages));
-
                     return Ok((outcome, failure, session));
                 }
                 if session.status != SessionStatus::Question {
@@ -453,6 +514,29 @@ impl HeadlessRun {
         let _ = output.flush();
     }
 
+    /// Returns how the send that took the session from `before` to the
+    /// settled `session` ended, with the failure that ended it: from the
+    /// harness turns it started on the native harness, and from the
+    /// transcript messages it added on an agent CLI backend, which keeps no
+    /// harness turns.
+    async fn send_outcome(
+        &mut self,
+        app: &App,
+        before: &Session,
+        session: &Session,
+    ) -> Result<(HeadlessOutcome, Option<String>), AppError> {
+        if self.agent != AgentKind::Harness {
+            return Ok(HeadlessOutcome::of_messages(&new_messages(before, session)));
+        }
+        let turns = self.new_turns(app).await?;
+        let failure = turns
+            .last()
+            .and_then(|turn| turn.failure.clone())
+            .or(latest_notice(&session.messages));
+
+        Ok((HeadlessOutcome::of_turns(&turns), failure))
+    }
+
     /// Returns the harness turns that settled since the previous call.
     async fn new_turns(&mut self, app: &App) -> Result<Vec<TranscriptTurn>, AppError> {
         let turns = self.transcript(app).await?;
@@ -506,6 +590,7 @@ impl HeadlessRun {
             .map(|message| message.content.clone());
 
         Ok(HeadlessReport {
+            agent: self.agent.to_string(),
             answer,
             cost: CostSummary::of(&usage_rows),
             diff: DiffStat {
@@ -566,6 +651,7 @@ impl TokenSummary {
 
         Self {
             cache_read: detail(|row| row.cache_read_tokens),
+            cache_write: detail(|row| row.cache_write_tokens),
             input: rows.iter().map(|row| count(row.input_tokens)).sum(),
             output: rows.iter().map(|row| count(row.output_tokens)).sum(),
             reasoning: detail(|row| row.reasoning_tokens),
@@ -602,15 +688,7 @@ fn is_settled(before: &Session, session: &Session) -> bool {
     ) && session.progress.is_none()
         && session.queued_messages.is_empty()
         && session.queued_actions.is_empty();
-    let last_before = before
-        .messages
-        .last()
-        .map_or(-1, |message| message.position);
-    let new_messages = session
-        .messages
-        .iter()
-        .filter(|message| message.position > last_before)
-        .collect::<Vec<_>>();
+    let new_messages = new_messages(before, session);
     let answered = new_messages
         .iter()
         .rposition(|message| message.kind == SessionMessageKind::UserPrompt)
@@ -631,6 +709,24 @@ fn is_settled(before: &Session, session: &Session) -> bool {
         );
 
     waiting && answered
+}
+
+/// Returns the transcript messages `session` holds after the last one of
+/// `before`.
+fn new_messages<'session>(
+    before: &Session,
+    session: &'session Session,
+) -> Vec<&'session SessionMessage> {
+    let last_before = before
+        .messages
+        .last()
+        .map_or(-1, |message| message.position);
+
+    session
+        .messages
+        .iter()
+        .filter(|message| message.position > last_before)
+        .collect()
 }
 
 /// Returns the latest workflow notice of `messages`.
