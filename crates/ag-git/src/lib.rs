@@ -12,6 +12,8 @@ mod history;
 mod hook;
 /// Squash-merge workflows.
 mod merge;
+/// Network commands with the repository's configuration ignored.
+mod network;
 /// Pushes of one exact commit under an explicit lease.
 mod publish;
 /// Rebase and conflict workflows.
@@ -50,10 +52,11 @@ pub use hook::MockCommitHookRunner;
 pub use hook::{CommitHookRunner, HookOutput, PRE_COMMIT_HOOK_COMMAND, PRE_COMMIT_HOOK_LABEL};
 pub use merge::SquashMergeOutcome;
 pub(crate) use merge::{has_merge_conflicts, squash_merge, squash_merge_diff};
+pub use network::ObjectStoreRefusal;
 pub use publish::{CommitPushOutcome, REMOTE_LINES_MAX_CHARS, RemoteRefusal};
 pub(crate) use publish::{
-    is_ancestor, is_shallow_repository, push_commit_with_lease, remote_branch_head, remote_refusal,
-    tracks_lfs_files,
+    fetch_branch_tip, is_ancestor, is_shallow_repository, push_commit_with_lease,
+    remote_branch_head, remote_refusal, tracks_lfs_files,
 };
 pub use rebase::{InProgressGitOperation, RebaseStepResult};
 pub(crate) use rebase::{
@@ -61,7 +64,8 @@ pub(crate) use rebase::{
     list_conflicted_files, list_staged_conflict_marker_files, rebase, rebase_continue,
     rebase_start,
 };
-pub(crate) use repo::{main_checkout_working_tree, main_repo_root, repo_url};
+pub use repo::normalize_repo_url;
+pub(crate) use repo::{main_checkout_working_tree, main_repo_root, remote_url, repo_url};
 pub(crate) use sleeper::{Sleeper, ThreadSleeper};
 pub use sync::{
     BranchPushOutcome, BranchTrackingMap, BranchTrackingStatus, DiffStats, PullRebaseResult,

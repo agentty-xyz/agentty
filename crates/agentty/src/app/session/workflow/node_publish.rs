@@ -5,7 +5,7 @@
 //! by [`super::node_push`] in the same hold of its gate.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ag_session::{
     EnvId, NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
@@ -189,10 +189,12 @@ impl SessionManager {
             return waiting_on(NodePublishWorktree::StillWorking);
         }
         let folder = Self::task_worktree_folder(services.base_path(), &row.id);
-        let (worktree, head) =
-            Self::node_worktree_facts(services, read, folder.clone(), base_commit).await?;
-        let (checked, head) = match (read.consented.worktree(worktree), head) {
-            (Ok(checked), Some(head)) => (checked, head),
+        let common_dir = Self::session_common_dir(services, row.id.session_id.as_str()).await?;
+        let (worktree, reached) =
+            Self::node_worktree_facts(services, read, (folder.clone(), &common_dir), base_commit)
+                .await?;
+        let (checked, (head, url)) = match (read.consented.worktree(worktree), reached) {
+            (Ok(checked), Some(reached)) => (checked, reached),
             (checked, _) => return Ok(checked.err().map(NodePublishStatus::Wait)),
         };
         let base = graph
@@ -220,27 +222,36 @@ impl SessionManager {
             head,
             owner,
             row,
+            url,
+            common_dir,
         };
 
         Self::push_node_worktree(services, &ready).await.map(Some)
     }
 
     /// Reads the worktree in `folder` under its Env gate, in the order of
-    /// [`NodePublishWorktree`], and returns what it found with the head it
-    /// read once publishable. The history is read by object IDs, from
+    /// [`NodePublishWorktree`], and returns what it found with, once
+    /// publishable, the head it read and the address its remote reaches,
+    /// which is the session's. The history is read by object IDs, from
     /// `base_commit` to the branch's head, unless the last run found that
     /// range ready.
     async fn node_worktree_facts(
         services: &AppServices,
         read: &WorktreeRead<'_>,
-        folder: PathBuf,
+        (folder, common_dir): (PathBuf, &Path),
         base_commit: &str,
-    ) -> Result<(NodePublishWorktree, Option<String>), SessionError> {
+    ) -> Result<(NodePublishWorktree, Option<(String, String)>), SessionError> {
         let git_client = services.git_client();
         let refusal = git_client
             .remote_refusal(folder.clone(), NODE_PUBLISH_REMOTE.to_string())
             .await?;
-        if refusal.is_some() || git_client.repo_url(folder.clone()).await? != read.repo_url {
+        if refusal.is_some() {
+            return Ok((NodePublishWorktree::OtherRemote, None));
+        }
+        let url = git_client
+            .remote_url(folder.clone(), NODE_PUBLISH_REMOTE.to_string())
+            .await?;
+        if ag_git::normalize_repo_url(&url) != read.repo_url {
             return Ok((NodePublishWorktree::OtherRemote, None));
         }
         if !git_client.is_worktree_clean(folder.clone()).await? {
@@ -258,11 +269,20 @@ impl SessionManager {
         if git_client.is_shallow_repository(folder.clone()).await? {
             return Ok((NodePublishWorktree::Shallow, None));
         }
+        // Objects come only from the repository the host recorded, through
+        // no link and no alternate object directory: a push could otherwise
+        // carry objects of another repository its tree names.
+        let refused = git_client
+            .object_store_refusal(folder.clone(), common_dir.to_path_buf())
+            .await?;
+        if let Some(refusal) = refused {
+            return Ok((store_wait(refusal, common_dir), None));
+        }
         // A shallow file written after this check cannot shorten the read:
         // it takes each commit's parents from objects it hashed itself. The
         // check gives a shallow repository its own wording.
         if read.read_range == Some((base_commit, head.as_str())) {
-            return Ok((NodePublishWorktree::Publishable, Some(head)));
+            return Ok((NodePublishWorktree::Publishable, Some((head, url))));
         }
         let messages = match git_client
             .read_commit_range(folder, base_commit.to_string(), head.clone())
@@ -290,7 +310,42 @@ impl SessionManager {
             return Ok((NodePublishWorktree::UncleanCommitMessage, None));
         }
 
-        Ok((NodePublishWorktree::Publishable, Some(head)))
+        Ok((NodePublishWorktree::Publishable, Some((head, url))))
+    }
+
+    /// Returns the common Git directory the host recorded for the repository
+    /// of `session_id`, recording it the first time. The source is the
+    /// project's path the host stores, the user's own checkout, which agents
+    /// do not work in, never the session folder, whose `.git` pointer the
+    /// session's agent can redirect before any node worktree exists. A
+    /// session older than the record takes it at its first check: trust on
+    /// first use, after which the first record stands.
+    pub(super) async fn session_common_dir(
+        services: &AppServices,
+        session_id: &str,
+    ) -> Result<PathBuf, SessionError> {
+        let sessions = services.db().sessions();
+        if let Some(recorded) = sessions
+            .load_session_repository_common_dir(session_id)
+            .await?
+        {
+            return Ok(PathBuf::from(recorded));
+        }
+        let project = match sessions.load_session_project_id(session_id).await? {
+            Some(project_id) => services.db().projects().get_project(project_id).await?,
+            None => None,
+        };
+        // A missing project names no path, which Git then fails to read.
+        let path = project.map_or_else(String::new, |project| project.path);
+        let derived = services
+            .git_client()
+            .repository_common_dir(PathBuf::from(path))
+            .await?;
+        let recorded = sessions
+            .record_session_repository_common_dir(session_id, &derived.to_string_lossy())
+            .await?;
+
+        Ok(recorded.map_or(derived, PathBuf::from))
     }
 
     /// Reads what the pull request of `worktree`, on `base`, starts from.
@@ -345,6 +400,23 @@ impl SessionManager {
     }
 }
 
+/// The worktree stage of an object store the host refuses, against the
+/// common Git directory `common_dir` it recorded.
+fn store_wait(refusal: ag_git::ObjectStoreRefusal, common_dir: &Path) -> NodePublishWorktree {
+    match refusal {
+        ag_git::ObjectStoreRefusal::OtherRepository { found } => {
+            NodePublishWorktree::OtherRepository {
+                found: found.display().to_string(),
+                expected: common_dir.display().to_string(),
+            }
+        }
+        ag_git::ObjectStoreRefusal::LinkedObjects => NodePublishWorktree::LinkedObjects,
+        ag_git::ObjectStoreRefusal::LinkedObjectsInfo => NodePublishWorktree::LinkedObjectsInfo,
+        ag_git::ObjectStoreRefusal::Alternates => NodePublishWorktree::ObjectAlternates,
+        ag_git::ObjectStoreRefusal::HttpAlternates => NodePublishWorktree::HttpObjectAlternates,
+    }
+}
+
 /// One node worktree to read, with what the session's stages found.
 struct WorktreeRead<'run> {
     /// The session's decision allows publishing.
@@ -373,6 +445,7 @@ pub(super) fn node_refusal(refusal: ag_git::RemoteRefusal) -> NodeRemoteRefusal 
         ag_git::RemoteRefusal::SeveralUrls => NodeRemoteRefusal::SeveralUrls,
         ag_git::RemoteRefusal::Mirror => NodeRemoteRefusal::Mirror,
         ag_git::RemoteRefusal::RemoteHelper => NodeRemoteRefusal::RemoteHelper,
+        ag_git::RemoteRefusal::UnsafeAddress => NodeRemoteRefusal::UnsafeAddress,
     }
 }
 

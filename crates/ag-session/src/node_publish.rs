@@ -130,6 +130,8 @@ pub enum NodeRemoteRefusal {
     Mirror,
     /// The remote hands pushes to a remote helper program.
     RemoteHelper,
+    /// The remote's address is neither HTTPS, SSH, nor a local path.
+    UnsafeAddress,
 }
 
 /// What a push of one commit under its lease did, as the host maps it from
@@ -143,8 +145,6 @@ pub enum NodePushOutcome {
     AlreadyThere,
     /// The remote branch did not hold the expected value.
     LeaseRefused,
-    /// The remote is not one the host pushes to.
-    RemoteRefused(NodeRemoteRefusal),
     /// The remote refused the update for a reason of its own, such as a
     /// hook or a protection rule, so the branch did not change.
     Rejected,
@@ -238,9 +238,6 @@ impl NodePushNext {
                 Self::ReadRemote(NodeRemoteReadReason::PushFailed { needs_sign_in })
             }
             NodePushOutcome::Rejected => Self::Stop(NodePublishProblem::RemoteRejected),
-            NodePushOutcome::RemoteRefused(refusal) => {
-                Self::Stop(NodePublishProblem::from(refusal))
-            }
         }
     }
 
@@ -347,6 +344,9 @@ pub enum NodePublishProblem {
     Mirror,
     /// The remote hands pushes to a remote helper program.
     RemoteHelper,
+    /// The remote's address is neither HTTPS, SSH, nor a local path, so
+    /// the host does not speak it.
+    UnsafeAddress,
     /// The remote refused the push for a reason of its own.
     RemoteRejected,
     /// The base commit is not on the remote base branch, so local commits
@@ -383,6 +383,9 @@ impl NodePublishProblem {
             Self::Mirror => format!("the remote `{remote_name}` is a mirror"),
             Self::RemoteHelper => {
                 format!("the remote `{remote_name}` hands pushes to a remote helper program")
+            }
+            Self::UnsafeAddress => {
+                format!("the remote `{remote_name}` is not an HTTPS or SSH address")
             }
             Self::RemoteRejected => format!("the remote `{remote_name}` rejected its push"),
             Self::BaseCommitNotOnRemote => "it starts from local commits that are not on the \
@@ -430,6 +433,7 @@ impl From<NodeRemoteRefusal> for NodePublishProblem {
             NodeRemoteRefusal::SeveralUrls => Self::SeveralUrls,
             NodeRemoteRefusal::Mirror => Self::Mirror,
             NodeRemoteRefusal::RemoteHelper => Self::RemoteHelper,
+            NodeRemoteRefusal::UnsafeAddress => Self::UnsafeAddress,
         }
     }
 }

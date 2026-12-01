@@ -424,10 +424,26 @@ session again and wakes the graph drivers once.
 Publishing a settled worktree's branch as a draft pull request goes as far as its push;
 nothing records the user's decision yet, so no worktree reaches it, and the forge's part
 is not built. `GitClient::push_commit_with_lease` pushes one exact commit under an
-explicit expected value and refuses an unsafe remote, including one that hands pushes to
-a remote helper; a push the remote rejects keeps the remote's own lines.
-`GitClient::tracks_lfs_files` tells, by the attributes of the commit pushed, whether
-such a push would leave file content behind. `NodePublishCheck` names the first
+explicit expected value to an address it is given; a push the remote rejects keeps the
+remote's own lines. It, `GitClient::remote_branch_head`, and
+`GitClient::fetch_branch_tip` run in a host-owned empty bare repository that names the
+address literally and uses the repository's objects, so nothing the repository
+configures takes part, such as a credential helper, a proxy, an address rewrite, or a
+remote helper; the user's global and system configuration still apply. They speak only
+HTTPS, SSH, and local paths, and no user name or token the address carries reaches an
+error. Their objects come from the common Git directory the host recorded for the
+session (`session.repository_common_dir`) from the project's stored path, never from the
+session folder, whose `.git` pointer an agent can redirect: when it makes the first node
+worktree, or, for an older session, the first time it checks one, after which the record
+stands. A session folder leading to another repository makes no node worktree. Git still
+follows a link at `objects` or `objects/info` and reads alternate object directories,
+and the host trusts none of them, so they refuse a store with any of those, and
+`GitClient::object_store_refusal` names it, or a worktree whose common Git directory is
+not the recorded one, for the publishing check. No alternate directory from the host's
+environment reaches them. `GitClient::remote_refusal` refuses a remote that is a mirror,
+has several addresses, pushes elsewhere, names a remote helper, or is at another kind of
+address. `GitClient::tracks_lfs_files` tells, by the attributes of the commit pushed,
+whether such a push would leave file content behind. `NodePublishCheck` names the first
 condition missing, in stages that go in one order, each reached only through the one
 before: an admitted forge (GitHub only in this version), a remote Git pushes to, consent
 for that remote and repository, a settled, clean worktree on its own branch whose commit
@@ -465,12 +481,12 @@ that does not reach the base is a problem. Its intent is then recorded, resolved
 the remote branch, and pushed by ID under the lease of the last push. A problem is
 stored on the latest unfinished generation, a rejection with the remote's lines, and the
 same head is not pushed again after a rejection or after its branch was found holding
-someone else's commit. The push runs no hook and fixes its own options, but Git still
-reads the repository's credential, proxy, and transport settings for it, and what it
-publishes, such as workflow files, can run on the forge. These checks hold against an
-agent that can create any commit and file in its worktree. An agent that can write Git's
-own files or configuration can already run code as the user, so there they are defence
-in depth, not a guarantee.
+someone else's commit. The push and its reads name the worktree's own address, which
+must be the session's, run no hook, and fix their own options; what the push publishes,
+such as workflow files, can still run on the forge. These checks hold against an agent
+that can create any commit and file in its worktree. An agent that can write Git's own
+files or configuration can already run code as the user, so there they are defence in
+depth, not a guarantee.
 
 ## Controlled Expansion
 

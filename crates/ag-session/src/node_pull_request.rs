@@ -251,7 +251,7 @@ impl NodePublishConsent {
 /// itself, or an earlier version of Agentty. The commits below the base
 /// commit are the publisher's to check: it pushes only once the remote
 /// holds the base commit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NodePublishWorktree {
     /// Every condition holds.
     Publishable,
@@ -266,6 +266,24 @@ pub enum NodePublishWorktree {
     OtherRemote,
     /// Its repository is shallow, so its history read can end early.
     Shallow,
+    /// Its common Git directory, `found`, is not the one the host recorded
+    /// for the session, `expected`.
+    OtherRepository {
+        /// The common Git directory the worktree names now.
+        found: String,
+        /// The one the host recorded.
+        expected: String,
+    },
+    /// Its repository's `objects` is a symbolic link or no directory.
+    LinkedObjects,
+    /// Its repository's `objects/info` is a symbolic link.
+    LinkedObjectsInfo,
+    /// Its repository reads objects from other repositories through
+    /// `objects/info/alternates`, so a push could carry their content.
+    ObjectAlternates,
+    /// Its repository reads objects from other places through
+    /// `objects/info/http-alternates`.
+    HttpObjectAlternates,
     /// Its branch holds more commits than the host reads.
     TooManyCommits,
     /// A commit on its branch is larger than the host reads.
@@ -285,7 +303,7 @@ pub enum NodePublishWorktree {
 }
 
 /// Why a node worktree is not published yet.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NodePublishWait {
     /// The user has not decided about publishing this session's nodes.
     AwaitingConsent,
@@ -329,6 +347,25 @@ pub enum NodePublishWait {
     /// Its repository is shallow, so Agentty cannot read all it would
     /// publish.
     ShallowHistory,
+    /// Its common Git directory, `found`, is not the one the host recorded
+    /// for the session, `expected`, so a push could carry another
+    /// repository's objects.
+    OtherRepository {
+        /// The common Git directory the worktree names now.
+        found: String,
+        /// The one the host recorded.
+        expected: String,
+    },
+    /// Its repository's `objects` is a symbolic link or no directory.
+    LinkedObjects,
+    /// Its repository's `objects/info` is a symbolic link.
+    LinkedObjectsInfo,
+    /// Its repository reads objects from other repositories through
+    /// `objects/info/alternates`, so a push could carry their content.
+    ObjectAlternates,
+    /// Its repository reads objects from other places through
+    /// `objects/info/http-alternates`.
+    HttpObjectAlternates,
     /// Its branch holds more commits than Agentty checks before publishing.
     TooManyCommits,
     /// A commit on its branch is larger than Agentty checks before
@@ -347,8 +384,22 @@ pub enum NodePublishWait {
 impl NodePublishWait {
     /// The host's wording of the wait, for the inspector and the chat.
     #[must_use]
-    pub fn wording(self) -> &'static str {
-        match self {
+    pub fn wording(&self) -> String {
+        let fixed = match self {
+            Self::OtherRepository { found, expected } => {
+                return format!(
+                    "its Git directory `{found}` is not `{expected}`, the repository Agentty \
+                     recorded for this session"
+                );
+            }
+            Self::LinkedObjects => {
+                "its repository's `objects` is a link or no directory, so a push could carry \
+                 another repository's objects"
+            }
+            Self::LinkedObjectsInfo => {
+                "its repository's `objects/info` is a link, so a push could carry another \
+                 repository's objects"
+            }
             Self::AwaitingConsent => "waits for you to allow publishing this session's nodes",
             Self::Declined => "publishing is off for this session",
             Self::NotConsented => {
@@ -379,6 +430,14 @@ impl NodePublishWait {
             Self::ShallowHistory => {
                 "its repository is shallow, so Agentty cannot read all it would publish"
             }
+            Self::ObjectAlternates => {
+                "its repository reads objects of other repositories through \
+                 `objects/info/alternates`, which a push could carry"
+            }
+            Self::HttpObjectAlternates => {
+                "its repository reads objects from elsewhere through \
+                 `objects/info/http-alternates`, which a push could carry"
+            }
             Self::TooManyCommits => {
                 "its branch holds more commits than Agentty checks before publishing"
             }
@@ -392,12 +451,14 @@ impl NodePublishWait {
             Self::BaseTooFar => {
                 "the branch it targets is too far ahead of where it started for Agentty to check"
             }
-        }
+        };
+
+        fixed.to_string()
     }
 }
 
 /// Whether a node worktree may be published now.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NodePublishReadiness {
     /// Everything holds; the host may push and open the pull request.
     Ready,
@@ -508,6 +569,13 @@ impl NodePublishConsented {
             NodePublishWorktree::Busy => NodePublishWait::WorktreeBusy,
             NodePublishWorktree::OtherRemote => NodePublishWait::NotConsented,
             NodePublishWorktree::Shallow => NodePublishWait::ShallowHistory,
+            NodePublishWorktree::OtherRepository { found, expected } => {
+                NodePublishWait::OtherRepository { found, expected }
+            }
+            NodePublishWorktree::LinkedObjects => NodePublishWait::LinkedObjects,
+            NodePublishWorktree::LinkedObjectsInfo => NodePublishWait::LinkedObjectsInfo,
+            NodePublishWorktree::ObjectAlternates => NodePublishWait::ObjectAlternates,
+            NodePublishWorktree::HttpObjectAlternates => NodePublishWait::HttpObjectAlternates,
             NodePublishWorktree::TooManyCommits => NodePublishWait::TooManyCommits,
             NodePublishWorktree::CommitTooLarge => NodePublishWait::CommitTooLarge,
             NodePublishWorktree::ReachesBelowBase => NodePublishWait::ReachesBelowBase,

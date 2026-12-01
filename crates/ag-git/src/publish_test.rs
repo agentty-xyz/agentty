@@ -9,10 +9,9 @@ use tempfile::{TempDir, tempdir};
 
 use super::{
     CommitPushOutcome, REMOTE_LINES_MAX_CHARS, RemoteRefusal, is_ancestor, is_shallow_repository,
-    parse_shallow_answer, push_commit_with_lease, push_commit_with_lease_with_runner,
-    remote_branch_head, remote_lines, remote_refusal, tracks_lfs_files,
+    parse_shallow_answer, push_answer, push_commit_with_lease, remote_branch_head, remote_lines,
+    remote_refusal, tracks_lfs_files,
 };
-use crate::repo::{AsyncGitCommand, AsyncGitCommandOutput, MockAsyncGitCommandRunner};
 use crate::{GitClient, GitError, RealGitClient};
 
 /// Branch the tests publish.
@@ -22,6 +21,8 @@ const BRANCH: &str = "wt/0123abcd-4567ef01";
 /// and a second clone, `other`, that pushes as someone else would.
 struct Remote {
     local: PathBuf,
+    /// The bare remote's address, as pushes name it.
+    origin: String,
     other: PathBuf,
     _directory: TempDir,
 }
@@ -44,9 +45,15 @@ impl Remote {
 
         Self {
             local,
+            origin: path(&origin).to_string(),
             other,
             _directory: directory,
         }
+    }
+
+    /// The local repository's common Git directory, as the host records it.
+    fn git_dir(&self) -> PathBuf {
+        std::fs::canonicalize(self.local.join(".git")).expect("Git directory")
     }
 
     /// Commits in the local repository and returns the commit.
@@ -89,8 +96,8 @@ impl Remote {
         expected: Option<&str>,
     ) -> Result<CommitPushOutcome, GitError> {
         push_commit_with_lease(
-            self.local.clone(),
-            "origin".to_string(),
+            self.git_dir(),
+            self.origin.clone(),
             commit.to_string(),
             BRANCH.to_string(),
             expected.map(str::to_string),
@@ -277,10 +284,16 @@ async fn pushes_refuse_names_and_commits_git_could_misread() {
     ];
 
     for (remote_name, commit, branch, expected) in cases {
+        let url = if remote_name == "origin" {
+            remote.origin.clone()
+        } else {
+            remote_name.to_string()
+        };
+
         // Act
         let pushed = push_commit_with_lease(
-            remote.local.clone(),
-            remote_name.to_string(),
+            remote.git_dir(),
+            url,
             commit.clone(),
             branch.to_string(),
             expected.clone(),
@@ -301,41 +314,28 @@ async fn the_remote_branch_head_is_read_from_the_remote_itself() {
     // Arrange
     let remote = Remote::new();
     let ours = remote.commit("ours");
-    let before = remote_branch_head(
-        remote.local.clone(),
-        "origin".to_string(),
-        BRANCH.to_string(),
-    )
-    .await
-    .expect("absent");
+    let before = remote_branch_head(remote.git_dir(), remote.origin.clone(), BRANCH.to_string())
+        .await
+        .expect("absent");
     remote.push(&ours, None).await.expect("first push");
     let theirs = remote.push_from_other();
 
     // Act: no fetch ran since someone else pushed.
     let after = RealGitClient
-        .remote_branch_head(
-            remote.local.clone(),
-            "origin".to_string(),
-            BRANCH.to_string(),
-        )
+        .remote_branch_head(remote.git_dir(), remote.origin.clone(), BRANCH.to_string())
         .await
         .expect("present");
-    let refused =
-        remote_branch_head(remote.local.clone(), "-u".to_string(), BRANCH.to_string()).await;
-    let unreachable = remote_branch_head(
-        remote.local.clone(),
-        "nowhere".to_string(),
-        BRANCH.to_string(),
-    )
-    .await;
+    let refused = remote_branch_head(remote.git_dir(), "-u".to_string(), BRANCH.to_string()).await;
+    let unreachable =
+        remote_branch_head(remote.git_dir(), "nowhere".to_string(), BRANCH.to_string()).await;
 
     // Assert
     assert_eq!(before, None);
     assert_eq!(after, Some(theirs));
     assert!(matches!(refused, Err(GitError::OutputParse(_))));
     assert!(
-        matches!(unreachable, Err(GitError::OutputParse(_))),
-        "an unconfigured remote is refused before Git reads it as a path"
+        matches!(unreachable, Err(GitError::CommandFailed { .. })),
+        "an address that names no repository fails"
     );
 }
 
@@ -357,8 +357,8 @@ async fn ancestry_is_decided_by_git_and_unknown_commits_are_errors() {
     let not_an_id = is_ancestor(remote.local.clone(), "main".to_string(), ours).await;
     let pushed = client
         .push_commit_with_lease(
-            remote.local.clone(),
-            "origin".to_string(),
+            remote.git_dir(),
+            remote.origin.clone(),
             base,
             BRANCH.to_string(),
             None,
@@ -434,18 +434,9 @@ async fn a_push_sends_no_tag_option_or_signature_the_user_configured() {
 async fn a_remote_that_is_unconfigured_a_mirror_or_pushes_elsewhere_is_refused() {
     // Arrange
     let remote = Remote::new();
-    let ours = remote.commit("ours");
     let elsewhere = tempdir().expect("elsewhere");
-    git(elsewhere.path(), &["init", "-q", "--bare"]);
-    git(
-        &remote.local,
-        &[
-            "remote",
-            "add",
-            "fork",
-            &output(&remote.local, &["remote", "get-url", "origin"]),
-        ],
-    );
+    let origin_url = output(&remote.local, &["remote", "get-url", "origin"]);
+    git(&remote.local, &["remote", "add", "fork", &origin_url]);
     git(
         &remote.local,
         &[
@@ -456,17 +447,8 @@ async fn a_remote_that_is_unconfigured_a_mirror_or_pushes_elsewhere_is_refused()
             path(elsewhere.path()),
         ],
     );
-    git(
-        &remote.local,
-        &[
-            "remote",
-            "add",
-            "mirror",
-            &output(&remote.local, &["remote", "get-url", "origin"]),
-        ],
-    );
+    git(&remote.local, &["remote", "add", "mirror", &origin_url]);
     git(&remote.local, &["config", "remote.mirror.mirror", "true"]);
-    let origin_url = output(&remote.local, &["remote", "get-url", "origin"]);
     for (name, push) in [("several", false), ("several-push", true)] {
         git(&remote.local, &["remote", "add", name, &origin_url]);
         let mut add = vec!["remote", "set-url", "--add"];
@@ -480,59 +462,66 @@ async fn a_remote_that_is_unconfigured_a_mirror_or_pushes_elsewhere_is_refused()
         add.extend([name, path(elsewhere.path())]);
         git(&remote.local, &add);
     }
-    let push_to = |name: &str| {
-        push_commit_with_lease(
-            remote.local.clone(),
-            name.to_string(),
-            ours.clone(),
-            BRANCH.to_string(),
-            None,
-        )
-    };
+    let refusal = |name: &str| remote_refusal(remote.local.clone(), name.to_string());
 
     // Act
-    let unconfigured = push_to("../origin.git").await;
-    let nowhere = push_to("nowhere").await;
-    let fork = push_to("fork").await;
-    let mirror = push_to("mirror").await;
-    let several = [push_to("several").await, push_to("several-push").await];
+    let refusals = [
+        refusal("nowhere").await.expect("read"),
+        refusal("fork").await.expect("read"),
+        refusal("mirror").await.expect("read"),
+        refusal("several").await.expect("read"),
+        refusal("several-push").await.expect("read"),
+    ];
     let usable = RealGitClient
         .remote_refusal(remote.local.clone(), "origin".to_string())
         .await;
-    let refused_name = remote_refusal(remote.local.clone(), "-x".to_string()).await;
-    let head =
-        remote_branch_head(remote.local.clone(), "fork".to_string(), BRANCH.to_string()).await;
+    let refused_name = refusal("-x").await;
 
     // Assert
-    assert!(matches!(unconfigured, Err(GitError::OutputParse(_))));
     assert_eq!(
-        nowhere.expect("refused"),
-        CommitPushOutcome::RemoteRefused(RemoteRefusal::NotConfigured)
-    );
-    assert_eq!(
-        fork.expect("refused"),
-        CommitPushOutcome::RemoteRefused(RemoteRefusal::PushUrlDiffers)
-    );
-    assert_eq!(
-        mirror.expect("refused"),
-        CommitPushOutcome::RemoteRefused(RemoteRefusal::Mirror)
-    );
-    assert_eq!(
-        several.map(|outcome| outcome.expect("refused")),
+        refusals,
         [
-            CommitPushOutcome::RemoteRefused(RemoteRefusal::SeveralUrls),
-            CommitPushOutcome::RemoteRefused(RemoteRefusal::SeveralUrls)
+            Some(RemoteRefusal::NotConfigured),
+            Some(RemoteRefusal::PushUrlDiffers),
+            Some(RemoteRefusal::Mirror),
+            Some(RemoteRefusal::SeveralUrls),
+            Some(RemoteRefusal::SeveralUrls),
         ]
     );
     assert_eq!(usable.expect("read"), None);
     assert!(matches!(refused_name, Err(GitError::OutputParse(_))));
-    assert!(matches!(head, Err(GitError::OutputParse(_))));
-    assert_eq!(remote.remote_head(), "", "nothing was pushed");
-    assert_eq!(
-        output(elsewhere.path(), &["for-each-ref"]),
-        "",
-        "nothing reached the push URL"
-    );
+}
+
+#[tokio::test]
+async fn only_an_https_ssh_or_local_address_is_one_the_host_speaks() {
+    // Arrange
+    let remote = Remote::new();
+    let cases = [
+        ("https://github.com/owner/repo.git", None),
+        ("ssh://git@github.com/owner/repo.git", None),
+        ("git@github.com:owner/repo.git", None),
+        ("../origin.git", None),
+        (
+            "http://github.com/owner/repo.git",
+            Some(RemoteRefusal::UnsafeAddress),
+        ),
+        (
+            "git://github.com/owner/repo.git",
+            Some(RemoteRefusal::UnsafeAddress),
+        ),
+        ("file:///srv/repo.git", Some(RemoteRefusal::UnsafeAddress)),
+        ("ext::sh -c true", Some(RemoteRefusal::UnsafeAddress)),
+    ];
+
+    for (url, expected) in cases {
+        git(&remote.local, &["remote", "set-url", "origin", url]);
+
+        // Act
+        let refusal = remote_refusal(remote.local.clone(), "origin".to_string()).await;
+
+        // Assert
+        assert_eq!(refusal.expect("read"), expected, "{url}");
+    }
 }
 
 #[tokio::test]
@@ -550,21 +539,13 @@ async fn the_remote_head_matches_the_branch_exactly_not_a_branch_ending_like_it(
             &format!("{decoy}:refs/heads/x/refs/heads/{BRANCH}"),
         ],
     );
-    let before = remote_branch_head(
-        remote.local.clone(),
-        "origin".to_string(),
-        BRANCH.to_string(),
-    )
-    .await;
+    let before =
+        remote_branch_head(remote.git_dir(), remote.origin.clone(), BRANCH.to_string()).await;
     remote.push(&ours, None).await.expect("first push");
 
     // Act
-    let after = remote_branch_head(
-        remote.local.clone(),
-        "origin".to_string(),
-        BRANCH.to_string(),
-    )
-    .await;
+    let after =
+        remote_branch_head(remote.git_dir(), remote.origin.clone(), BRANCH.to_string()).await;
 
     // Assert
     assert_eq!(before.expect("read"), None);
@@ -589,80 +570,34 @@ async fn a_commit_the_remote_cannot_receive_is_rejected_and_changes_nothing() {
     assert_eq!(remote.remote_head(), "");
 }
 
-/// A runner that answers the remote checks for a usable `origin` and
-/// answers the push with `exit_code` and `stdout`.
-fn runner(exit_code: i32, stdout: String) -> MockAsyncGitCommandRunner {
-    let mut command_runner = MockAsyncGitCommandRunner::new();
-    command_runner
-        .expect_run()
-        .returning(move |command: AsyncGitCommand| {
-            let subcommand = command
-                .arguments
-                .iter()
-                .find(|argument| !argument.starts_with('-') && !argument.contains('='))
-                .cloned()
-                .unwrap_or_default();
-            let mirror = command.arguments.iter().any(|argument| {
-                argument.strip_suffix(".mirror").is_some()
-                    || argument.strip_suffix(".vcs").is_some()
-            });
-            let output = match subcommand.as_str() {
-                "config" if mirror => (1, String::new()),
-                "config" | "remote" => (0, "/remote.git\n".to_string()),
-                _ => (exit_code, stdout.clone()),
-            };
-            Box::pin(async move {
-                Ok(AsyncGitCommandOutput {
-                    exit_code: Some(output.0),
-                    stderr: b"rejected".to_vec(),
-                    stdout: output.1.into_bytes(),
-                })
-            })
-        });
-
-    command_runner
-}
-
-#[tokio::test]
-async fn only_the_exact_status_of_the_destination_is_an_outcome() {
+#[test]
+fn only_the_exact_status_of_the_destination_is_an_outcome() {
     // Arrange: another ref's status, a new branch that Git still reports
     // failing, a local refusal that mentions the lease, and silence.
     let destination = format!("refs/heads/{BRANCH}");
-    let cases: [(i32, String); 5] = [
+    let cases: [(bool, String); 5] = [
         (
-            0,
+            true,
             "To origin\n*\tabc:refs/heads/other\t[new branch]\nDone\n".to_string(),
         ),
         (
-            1,
+            false,
             format!("To origin\n*\tabc:{destination}\t[new branch]\nDone\n"),
         ),
         (
-            1,
+            false,
             format!("!\tabc:{destination}\t[rejected] (stale info from hook)\n"),
         ),
         (
-            1,
+            false,
             format!("!\tabc:{destination}\t[rejected] (missing necessary objects)\n"),
         ),
-        (0, String::new()),
+        (true, String::new()),
     ];
 
-    for (exit_code, stdout) in cases {
-        let command_runner = runner(exit_code, stdout.clone());
-
+    for (success, stdout) in cases {
         // Act
-        let pushed = push_commit_with_lease_with_runner(
-            PathBuf::from("repo"),
-            (
-                "origin".to_string(),
-                "a".repeat(40),
-                BRANCH.to_string(),
-                None,
-            ),
-            &command_runner,
-        )
-        .await;
+        let pushed = push_answer(&stdout, "rejected", success, &destination);
 
         // Assert
         assert!(
@@ -715,12 +650,9 @@ async fn a_remote_that_names_a_remote_helper_is_refused() {
     let refusal = remote_refusal(remote.local.clone(), "origin".to_string()).await;
     let pushed = remote.push(&ours, None).await;
 
-    // Assert
+    // Assert: the push reaches its address without the configured helper.
     assert_eq!(refusal.expect("read"), Some(RemoteRefusal::RemoteHelper));
-    assert_eq!(
-        pushed.expect("refused"),
-        CommitPushOutcome::RemoteRefused(RemoteRefusal::RemoteHelper)
-    );
+    assert_eq!(pushed.expect("pushed"), CommitPushOutcome::Pushed);
 }
 
 #[cfg(unix)]

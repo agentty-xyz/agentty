@@ -254,6 +254,24 @@ pub(crate) async fn repo_url(repo_path: PathBuf) -> Result<String, GitError> {
     Ok(normalize_repo_url(remote.trim()))
 }
 
+/// Returns the address of `remote` as Git reaches it from `repo_path`,
+/// after its address rewriting, unchanged otherwise.
+///
+/// # Errors
+/// Returns an error for a name Git could read as an option and when the
+/// remote has no address.
+pub(crate) async fn remote_url(repo_path: PathBuf, remote: String) -> Result<String, GitError> {
+    crate::publish::check_name("remote", &remote)?;
+    let url = run_git_command(
+        repo_path,
+        vec!["remote".to_string(), "get-url".to_string(), remote],
+        "Git remote get-url failed".to_string(),
+    )
+    .await?;
+
+    Ok(url.trim().to_string())
+}
+
 /// Resolves the main repository root for a repository or linked worktree.
 ///
 /// Uses `git rev-parse --git-dir --git-common-dir`, normalizes both paths to
@@ -968,8 +986,10 @@ async fn resolve_shared_repo(repo_path: &Path) -> Result<SharedRepo, GitError> {
     Ok(SharedRepo::Working(repo_root))
 }
 
-/// Converts SSH-style GitHub remotes into HTTPS while preserving other URLs.
-fn normalize_repo_url(remote: &str) -> String {
+/// Converts SSH-style GitHub remotes into HTTPS while preserving other URLs,
+/// as [`repo_url`] answers.
+#[must_use]
+pub fn normalize_repo_url(remote: &str) -> String {
     let trimmed = remote.trim_end_matches(".git");
     if let Some(path) = trimmed.strip_prefix("git@github.com:") {
         return format!("https://github.com/{path}");

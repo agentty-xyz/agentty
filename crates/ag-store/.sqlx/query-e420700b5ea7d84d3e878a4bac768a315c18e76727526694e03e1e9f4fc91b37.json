@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT repository_common_dir FROM session WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "repository_common_dir",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session",
+            "name": "repository_common_dir"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "e420700b5ea7d84d3e878a4bac768a315c18e76727526694e03e1e9f4fc91b37"
+}

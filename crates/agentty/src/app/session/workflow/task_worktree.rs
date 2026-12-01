@@ -102,6 +102,19 @@ impl SessionManager {
         let repo_root = git_client
             .main_repo_root(session_folder.to_path_buf())
             .await?;
+        // Node publishing reads and pushes objects only from the repository
+        // the host recorded from the project's path. A session folder whose
+        // `.git` pointer leads to another repository makes no node worktree.
+        let recorded = Self::session_common_dir(services, worktree.session_id.as_str()).await?;
+        let found = git_client.repository_common_dir(repo_root.clone()).await?;
+        if found != recorded {
+            let wait = ag_session::NodePublishWait::OtherRepository {
+                found: found.display().to_string(),
+                expected: recorded.display().to_string(),
+            };
+
+            return Err(task_worktree_error(&resources, &wait.wording()));
+        }
         Self::discard_creation_leftovers(
             (fs_client.as_ref(), git_client.as_ref()),
             &resources,
