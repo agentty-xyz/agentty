@@ -61,7 +61,9 @@ apply review suggestions automatically, before it sends the next message.
 | `5`  | The session asked a question the run did not answer.                       |
 
 A failed or cut-off turn ends the run without sending later follow-ups. On an agent CLI,
-a turn that ends without an answer failed, or was cut off when it was stopped.
+a turn failed, or was cut off when it was stopped, only when it left its backend's
+error. A turn that completes without answer text or changes still counts as run, and the
+next message is sent.
 
 ## JSON Summary
 

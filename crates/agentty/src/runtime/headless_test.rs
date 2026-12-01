@@ -16,10 +16,10 @@ use serde_json::json;
 use super::{
     CostSummary, FocusedReviewSummary, HeadlessOutcome, QuestionPolicy, TokenSummary, TurnSummary,
     agent_selection, first_option_answers, is_settled, missing_session, report_activity,
-    workflow_error, write_message,
+    turn_failure, workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
-use crate::infra::db::SessionUsageRow;
+use crate::infra::db::{SessionOperationRow, SessionUsageRow};
 
 /// Returns a settled harness turn with `status` and `failure`.
 fn turn(status: TranscriptTurnStatus, failure: Option<&str>) -> TranscriptTurn {
@@ -249,15 +249,62 @@ fn an_agent_cli_send_fails_only_when_its_last_turn_left_its_backend_error() {
         outcome(&failed_after_a_notice),
         (HeadlessOutcome::Failed, Some("claude exited 1".to_string()))
     );
-    assert_eq!(outcome(&[]), (HeadlessOutcome::Failed, None));
+    assert_eq!(
+        outcome(&[]),
+        (
+            HeadlessOutcome::Failed,
+            Some("The message started no turn".to_string())
+        )
+    );
 }
 
 #[test]
-fn a_message_settles_once_its_prompt_ended_with_nothing_queued() {
+fn a_harness_send_names_its_turn_failure_its_own_notice_or_that_no_turn_started() {
     // Arrange
-    let before = session(SessionStatus::Review, &[]);
+    let notice = SessionMessage::new(1, SessionMessageKind::WorkflowNotice, "[Error] Busy");
+    let prompt = SessionMessage::new(0, SessionMessageKind::UserPrompt, "Create notes");
+    let failed = [turn(TranscriptTurnStatus::Failed, Some("auth"))];
+    let unexplained = [turn(TranscriptTurnStatus::Failed, None)];
+
+    // Act, Assert
+    assert_eq!(
+        turn_failure(&failed, &[&prompt, &notice]),
+        Some("auth".to_string())
+    );
+    assert_eq!(
+        turn_failure(&unexplained, &[&prompt, &notice]),
+        Some("[Error] Busy".to_string())
+    );
+    assert_eq!(turn_failure(&unexplained, &[&prompt]), None);
+    assert_eq!(
+        turn_failure(&[], &[&notice]),
+        Some("[Error] Busy".to_string())
+    );
+    assert_eq!(
+        turn_failure(&[], &[]),
+        Some("The message started no turn".to_string())
+    );
+}
+
+#[test]
+fn a_message_settles_once_its_operation_finished_with_nothing_queued() {
+    // Arrange
+    let operation = |session_id: &str| SessionOperationRow {
+        cancel_requested: false,
+        finished_at: None,
+        heartbeat_at: None,
+        id: "operation-1".to_string(),
+        kind: "reply".to_string(),
+        last_error: None,
+        queued_at: 0,
+        session_id: session_id.to_string(),
+        started_at: None,
+        status: "queued".to_string(),
+    };
+    let admitted = [operation("session-1")];
+    let other_session = [operation("session-2")];
     let running = session(SessionStatus::InProgress, &[SessionMessageKind::UserPrompt]);
-    let prompted = session(SessionStatus::Review, &[SessionMessageKind::UserPrompt]);
+    let silent = session(SessionStatus::Review, &[SessionMessageKind::UserPrompt]);
     let answered = session(
         SessionStatus::Review,
         &[
@@ -283,15 +330,18 @@ fn a_message_settles_once_its_prompt_ended_with_nothing_queued() {
     };
 
     // Act, Assert
-    assert!(!is_settled(&before, &before));
-    assert!(!is_settled(&before, &running));
-    assert!(!is_settled(&before, &prompted));
-    assert!(is_settled(&before, &answered));
-    assert!(is_settled(&before, &asked));
-    assert!(is_settled(&before, &refused));
-    assert!(!is_settled(&before, &queued));
-    assert!(!is_settled(&before, &committing));
-    assert!(!is_settled(&answered, &answered));
+    assert!(!is_settled(&running, &[]));
+    // A follow-up is admitted while the session still reads as in review.
+    assert!(!is_settled(&silent, &admitted));
+    // A turn without an answer or changes leaves only its prompt.
+    assert!(is_settled(&silent, &[]));
+    assert!(is_settled(&silent, &other_session));
+    assert!(!is_settled(&answered, &admitted));
+    assert!(is_settled(&answered, &[]));
+    assert!(is_settled(&asked, &[]));
+    assert!(is_settled(&refused, &[]));
+    assert!(!is_settled(&queued, &[]));
+    assert!(!is_settled(&committing, &[]));
 }
 
 #[test]
