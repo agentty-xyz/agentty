@@ -409,7 +409,7 @@ repos:
           package_args=(); for package in "${packages[@]}"; do package_args+=(-p "$package"); done;
           filter_args=(); if [[ -n "${AGENTTY_TEST_FILTER:-}" ]]; then filter_args=(-E "$AGENTTY_TEST_FILTER"); fi;
           profile=local; if [[ -n "${AGENTTY_SANDBOX:-}" ]]; then profile=local-sandbox;
-          echo "AGENTTY_SANDBOX is set: skipping the tests that cannot pass inside the command sandbox, which .config/nextest.toml lists with their reasons. nextest counts them below as skipped via profile.local-sandbox.default-filter, and the lines only they cover are reported as uncovered." >&2; fi;
+          echo "AGENTTY_SANDBOX is set: skipping the tests that cannot pass inside the command sandbox, which .config/nextest.toml lists with their reasons. nextest counts them below as skipped via profile.local-sandbox.default-filter." >&2; fi;
           check_args=("$report");
           for coverage_path in ${coverage_paths[@]+"${coverage_paths[@]}"}; do check_args+=(--path "$coverage_path"); done;
           coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation --cfg=curve25519_dalek_backend=\"serial\"";
@@ -434,7 +434,11 @@ repos:
           "(/rustc/|/(tests|benches)/|/(tests\.rs|[0-9a-zA-Z_-]+[_-]tests?\.rs)$|/target/llvm-cov-target/|/\.cargo/(registry|git)/|/\.rustup/toolchains/)"
           --output-path "$report" ${filter_args[@]+"${filter_args[@]}"};
           test -s "$report";
-          cargo run -q --locked -p ag-xtask -- check-coverage "${check_args[@]}"'
+          check_status=0;
+          cargo run -q --locked -p ag-xtask -- check-coverage "${check_args[@]}" || check_status=$?;
+          if [[ $check_status -ne 0 && -n "${AGENTTY_SANDBOX:-}" ]]; then
+          echo "This coverage result is incomplete inside the command sandbox: gaps in code that only the skipped tests exercise are expected. Rerun outside the sandbox, or rely on the CI coverage gate, before treating a gap above as real." >&2; fi;
+          exit "$check_status"'
         language: system
         always_run: true
         pass_filenames: false
