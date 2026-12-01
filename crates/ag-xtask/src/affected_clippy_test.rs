@@ -58,6 +58,8 @@ fn explicit_pty_targets_preserve_features_and_skip_only_known_unrelated_packages
                 "protocol_compliance_e2e",
                 "--test",
                 "showcase",
+                "--test",
+                "live_benchmark",
                 "--",
                 "-D",
                 "warnings"
@@ -115,7 +117,9 @@ fn compile_checks_keep_the_lint_selection_without_lint_flags() {
             "--test",
             "protocol_compliance_e2e",
             "--test",
-            "showcase"
+            "showcase",
+            "--test",
+            "live_benchmark"
         ]
     );
     assert_eq!(cargo_arguments(Some(&unrelated), true, true), None);

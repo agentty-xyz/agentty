@@ -1387,6 +1387,15 @@ impl App {
         }
     }
 
+    /// Applies one event [`Self::next_runtime_event`] returned: reduces a
+    /// background app event, or serves a session actor command.
+    pub(crate) async fn apply_runtime_event(&mut self, event: AppRuntimeEvent) {
+        match event {
+            AppRuntimeEvent::App(event) => self.apply_app_events(*event).await,
+            AppRuntimeEvent::Session(command) => self.apply_session_runtime_command(*command).await,
+        }
+    }
+
     /// Applies the batch's completed turns, then the directives that its
     /// sessions' orchestrator turns recorded.
     async fn apply_completed_turns(&mut self, event_batch: &mut AppEventBatch) {

@@ -37,6 +37,16 @@ bench = false
 name = "prompt_evaluation"
 harness = false
 
+# Live benchmark of `agentty run` on every configured provider: its own
+# harness, run only by hand because it makes live model calls. Keeping it
+# out of `--tests` keeps it out of CI test and coverage runs.
+[[test]]
+name = "live_benchmark"
+path = "tests/live_benchmark/main.rs"
+harness = false
+test = false
+bench = false
+
 # Marketing asset generators: a plain binary without the test harness that
 # only the `e2e-container` hook runs, when `AGENTTY_MARKETING_ASSETS` names
 # assets. Cargo still builds it with dev-dependencies and the `agentty` binary.

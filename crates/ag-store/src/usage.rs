@@ -98,6 +98,11 @@ pub trait UsageRepository: Send + Sync {
         session_id: &str,
     ) -> Result<SessionUsageContextRow, DbError>;
 
+    /// Loads the content-free reports of a session's completed in-process
+    /// harness turns as recorded JSON, oldest first; other agents and failed
+    /// turns record none.
+    async fn load_harness_turn_reports(&self, session_id: &str) -> Result<Vec<String>, DbError>;
+
     /// Records one invocation's usage of every model under `purpose`, and
     /// adds its tokens to the session's totals.
     async fn upsert_session_usage(
@@ -175,6 +180,22 @@ WHERE session.id = ?
         .await?;
 
         Ok(row.unwrap_or_default())
+    }
+
+    async fn load_harness_turn_reports(&self, session_id: &str) -> Result<Vec<String>, DbError> {
+        let reports = sqlx::query_scalar!(
+            r"
+SELECT report
+FROM harness_turn_report
+WHERE session_id = ?
+ORDER BY id
+",
+            session_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(reports)
     }
 
     async fn upsert_session_usage(

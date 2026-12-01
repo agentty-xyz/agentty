@@ -17,3 +17,5 @@ sort_by = "weight"
   phone or another computer's browser through an Agentty Platform.
 - [Agentty Platform](@/docs/usage/platform.md) - Sign in so paired devices reach Agentty
   through the platform's relay.
+- [Headless Runs](@/docs/usage/headless-runs.md) - Run one harness session from a script
+  with `agentty run` and read its outcome.

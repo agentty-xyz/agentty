@@ -59,7 +59,7 @@ copies from it into each sandboxed session's `CARGO_HOME`.
 | `app/`               | Workflows, state transitions, event reduction, service adapters |
 | `domain/`            | Pure Agentty entities and interaction policies                  |
 | `infra/`             | External integrations behind injectable traits                  |
-| `runtime/`           | Terminal lifecycle, event loop, input dispatch                  |
+| `runtime/`           | Terminal and headless event loops, input dispatch               |
 | `presentation/`      | Shared interaction, selection, editor, and viewport state       |
 | `ui/`                | Snapshot projection, layout, and rendering                      |
 

@@ -690,7 +690,7 @@ fn coordinated_clippy_and_compile_checks_keep_their_scope_through_cataloged_comm
             Some(
                 "clippy -q --locked --all-targets --all-features -p agentty -p core -- -D \
                  warnings\nclippy -q --locked -p agentty --test e2e --test \
-                 protocol_compliance_e2e --test showcase -- -D warnings\n",
+                 protocol_compliance_e2e --test showcase --test live_benchmark -- -D warnings\n",
             ),
         ),
         (
@@ -698,7 +698,7 @@ fn coordinated_clippy_and_compile_checks_keep_their_scope_through_cataloged_comm
             "core",
             Some(
                 "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-                 showcase -- -D warnings\n",
+                 showcase --test live_benchmark -- -D warnings\n",
             ),
         ),
         ("clippy-agentty-e2e", "other", None),
