@@ -1,0 +1,159 @@
+//! The background run that checks whether the node worktrees of a session
+//! may be published, one run per session at a time. It keeps what it found
+//! in memory and pushes nothing.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use ag_session::{EnvId, ExecutionGraph, NodePublishProblem, NodePublishWait, TaskWorktreeId};
+
+use crate::app::session::SessionTaskService;
+use crate::app::{AppServices, SessionManager, spawn};
+use crate::domain::session::SessionId;
+
+/// What the host last found for a node worktree, or for every node
+/// worktree of a session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum NodePublishStatus {
+    /// It waits for this.
+    Wait(NodePublishWait),
+    /// The host cannot publish it for this reason.
+    Problem(NodePublishProblem),
+}
+
+/// What the last run of a session found.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum SessionNodePublishStatus {
+    /// Every node worktree of the session is held back by this, so none was
+    /// read.
+    Session(NodePublishStatus),
+    /// Each node worktree's own status.
+    Worktrees(HashMap<TaskWorktreeId, NodePublishStatus>),
+}
+
+impl Default for SessionNodePublishStatus {
+    fn default() -> Self {
+        Self::Worktrees(HashMap::new())
+    }
+}
+
+/// One session's run and what the last run found.
+#[derive(Default)]
+struct SessionRun {
+    /// Whether another run was asked for while one ran.
+    again: bool,
+    found: SessionNodePublishStatus,
+    running: bool,
+}
+
+/// The publishing checks of every session, and what each found.
+#[derive(Clone, Default)]
+pub(crate) struct NodePublishStatuses {
+    sessions: Arc<Mutex<HashMap<String, SessionRun>>>,
+}
+
+impl NodePublishStatuses {
+    /// Starts a run of `session_id` and returns what the last one found, or
+    /// returns `None` and has the run in progress go once more.
+    fn begin(&self, session_id: &str) -> Option<SessionNodePublishStatus> {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let run = sessions.entry(session_id.to_string()).or_default();
+        if run.running {
+            run.again = true;
+
+            return None;
+        }
+        run.running = true;
+
+        Some(run.found.clone())
+    }
+
+    /// Stores what a run of `session_id` found and returns whether it runs
+    /// again, which it does when asked to meanwhile.
+    fn finish(&self, session_id: &str, found: SessionNodePublishStatus) -> bool {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let run = sessions.entry(session_id.to_string()).or_default();
+        run.found = found;
+        let again = run.again;
+        run.again = false;
+        run.running = again;
+
+        again
+    }
+}
+
+/// Ends one run of a session: when the run unwinds before it finishes,
+/// its drop stores a failed read, so the session is never left running.
+struct RunEnd<'run> {
+    session_id: &'run str,
+    statuses: Option<&'run NodePublishStatuses>,
+}
+
+impl RunEnd<'_> {
+    /// Stores `found` and returns whether the session runs again.
+    fn finish(mut self, found: SessionNodePublishStatus) -> bool {
+        self.statuses
+            .take()
+            .is_some_and(|statuses| statuses.finish(self.session_id, found))
+    }
+}
+
+impl Drop for RunEnd<'_> {
+    fn drop(&mut self) {
+        if let Some(statuses) = self.statuses.take() {
+            let failed = NodePublishStatus::Wait(NodePublishWait::ReadFailed);
+            statuses.finish(self.session_id, SessionNodePublishStatus::Session(failed));
+        }
+    }
+}
+
+impl AppServices {
+    /// Checks again whether each node worktree of `session_id` may be
+    /// published, in a tracked background run; asked while one runs, that
+    /// run goes once more. Until the user decides, a run reads the remote's
+    /// configuration and the decision, and nothing else.
+    pub(crate) fn check_node_publishing(&self, session_id: &str) {
+        let Some(mut previous) = self.node_publish_statuses.begin(session_id) else {
+            return;
+        };
+        let services = self.clone();
+        let session_id = session_id.to_string();
+        self.track_cleanup_task(spawn::spawn_detached(async move {
+            loop {
+                let run = RunEnd {
+                    session_id: &session_id,
+                    statuses: Some(&services.node_publish_statuses),
+                };
+                let found = SessionManager::find_node_publish_status(&services, &session_id).await;
+                if found != previous {
+                    SessionTaskService::emit_session_updated(
+                        &services.event_sender(),
+                        &services.session_update_versions(),
+                        &SessionId::from(session_id.clone()),
+                    );
+                }
+                previous = found.clone();
+                if !run.finish(found) {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Starts a publishing check of the session of `graph` after a dispatch
+    /// pass settled nodes of it, when one of its nodes has a worktree of its
+    /// own.
+    pub(super) fn check_graph_node_publishing(&self, graph: &ExecutionGraph) {
+        if graph
+            .nodes
+            .iter()
+            .any(|node| matches!(node.env_id, EnvId::TaskWorktree(_)))
+        {
+            self.check_node_publishing(graph.session_id.as_str());
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "node_pull_request_test.rs"]
+mod tests;

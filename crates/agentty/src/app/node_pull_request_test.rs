@@ -1,0 +1,147 @@
+//! The publishing run of a session: one at a time, once more when asked
+//! meanwhile, and started after a pass only for graphs with worktrees of
+//! their own.
+
+use std::num::NonZeroU64;
+use std::sync::{Arc, PoisonError};
+
+use ag_session::{EnvId, ExecutionGraph, NodePublishWait, TaskWorktreeId};
+
+use super::{NodePublishStatus, NodePublishStatuses, RunEnd, SessionNodePublishStatus};
+use crate::test_support::new_test_app;
+
+const SESSION: &str = "a1b2c3d4-session";
+
+impl NodePublishStatuses {
+    /// Returns what the runs of `session_id` found.
+    pub(crate) fn found(&self, session_id: &str) -> Option<SessionNodePublishStatus> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session_id)
+            .map(|run| run.found.clone())
+    }
+}
+
+#[test]
+fn a_session_runs_once_at_a_time_and_once_more_when_asked_meanwhile() {
+    // Arrange
+    let statuses = NodePublishStatuses::default();
+    let found =
+        SessionNodePublishStatus::Session(NodePublishStatus::Wait(NodePublishWait::Declined));
+
+    // Act
+    let first = statuses.begin(SESSION);
+    let asked_twice = [statuses.begin(SESSION), statuses.begin(SESSION)];
+    let again = statuses.finish(SESSION, SessionNodePublishStatus::default());
+    let done = statuses.finish(SESSION, found.clone());
+    let next = statuses.begin(SESSION);
+
+    // Assert
+    assert_eq!(first, Some(SessionNodePublishStatus::default()));
+    assert_eq!(asked_twice, [None, None]);
+    assert!(again);
+    assert!(!done);
+    assert_eq!(next, Some(found.clone()));
+    assert_eq!(statuses.found(SESSION), Some(found));
+}
+
+#[test]
+fn a_run_that_unwinds_leaves_a_failed_read_and_the_session_free() {
+    // Arrange
+    let statuses = NodePublishStatuses::default();
+    statuses.begin(SESSION);
+    let run = RunEnd {
+        session_id: SESSION,
+        statuses: Some(&statuses),
+    };
+
+    // Act
+    drop(run);
+
+    // Assert
+    assert_eq!(
+        statuses.begin(SESSION),
+        Some(SessionNodePublishStatus::Session(NodePublishStatus::Wait(
+            NodePublishWait::ReadFailed
+        )))
+    );
+}
+
+#[tokio::test]
+async fn requests_during_a_run_make_exactly_one_more_run() {
+    // Arrange: each run reads the remote's address once.
+    let (mut app, _directory) = new_test_app().await;
+    app.services.set_git_client(Arc::new(remote_read_times(2)));
+    app.services.set_review_request_client(Arc::new(forge()));
+
+    // Act
+    for _ in 0..3 {
+        app.services.check_node_publishing(SESSION);
+    }
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert_eq!(
+        app.services.node_publish_statuses.found(SESSION),
+        Some(SessionNodePublishStatus::Session(NodePublishStatus::Wait(
+            NodePublishWait::ForgeNotSupported
+        )))
+    );
+}
+
+#[tokio::test]
+async fn a_pass_starts_a_run_only_for_a_graph_with_a_worktree_of_its_own() {
+    // Arrange
+    let (mut app, _directory) = new_test_app().await;
+    app.services.set_git_client(Arc::new(remote_read_times(1)));
+    app.services.set_review_request_client(Arc::new(forge()));
+    let shared = ag_session::test_support::graph_node("survey", SESSION);
+    let mut standalone = ag_session::test_support::graph_node("api", SESSION);
+    standalone.env_id =
+        EnvId::TaskWorktree(TaskWorktreeId::for_node(&SESSION.into(), "graph", "api"));
+    let graph = |id: &str, nodes| ExecutionGraph {
+        id: id.into(),
+        nodes,
+        revision: NonZeroU64::MIN,
+        session_id: SESSION.into(),
+    };
+
+    // Act
+    app.services
+        .check_graph_node_publishing(&graph("shared", vec![shared.clone()]));
+    app.services.wait_for_cleanup_tasks(None).await;
+    let after_shared = app.services.node_publish_statuses.found(SESSION);
+    app.services
+        .check_graph_node_publishing(&graph("standalone", vec![shared, standalone]));
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert_eq!(after_shared, None);
+    assert!(app.services.node_publish_statuses.found(SESSION).is_some());
+}
+
+/// Git whose `origin` is on no forge Agentty publishes to, read `times`
+/// times.
+fn remote_read_times(times: usize) -> ag_git::MockGitClient {
+    let mut git_client = ag_git::MockGitClient::new();
+    git_client
+        .expect_remote_refusal()
+        .times(times)
+        .returning(|_, _| Box::pin(async { Ok(None) }));
+    git_client.expect_repo_url().times(times).returning(|_| {
+        Box::pin(async { Ok("https://git.example.com/owner/repo.git".to_string()) })
+    });
+
+    git_client
+}
+
+/// A forge port that reads remotes as Agentty does.
+fn forge() -> ag_forge::MockReviewRequestClient {
+    let mut forge = ag_forge::MockReviewRequestClient::new();
+    forge
+        .expect_detect_remote()
+        .returning(|repo_url| ag_forge::detect_remote(&repo_url));
+
+    forge
+}

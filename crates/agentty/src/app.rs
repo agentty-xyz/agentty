@@ -34,6 +34,7 @@ pub(crate) mod graph_view;
 mod link_copy;
 mod merge_queue;
 mod message_admission;
+mod node_pull_request;
 mod orchestration_event;
 mod orchestration_reconcile;
 pub(crate) mod orchestrator;

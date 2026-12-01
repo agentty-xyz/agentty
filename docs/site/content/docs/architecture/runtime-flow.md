@@ -412,24 +412,25 @@ work; it does not submit an empty reply.
 
 <a id="architecture-runtime-flow-background-tasks"></a>
 
-| Work                                | Trigger                                   |
-| ----------------------------------- | ----------------------------------------- |
-| Project status and forge refresh    | Startup, project switch, periodic refresh |
-| Agentty update                      | Startup and hourly                        |
-| Agent CLI discovery and update      | Startup                                   |
-| Harness model listing               | Session picker or `ag-harness` `/model`   |
-| `ChatGPT` plan sign-in              | Composer sign-in popup                    |
-| Project discovery                   | Accepted discovery suggestion             |
-| Worktree preparation and cleanup    | Session lifecycle                         |
-| Archived worktree sweep             | Startup                                   |
-| File indexing and image capture     | Composer interaction                      |
-| Full diff and Markdown preview      | Inspection request; every 10 s while open |
-| Session size and line totals        | Finished tool calls, at most every 3 s    |
-| Process resource sampling           | Foreground ticks, rate-limited            |
-| Title and commit-message generation | Session input and changed turns           |
-| Focused review                      | Eligible changed diff or manual request   |
-| Publish, sync, merge                | User request or ordered workflow          |
-| Platform Sync task requests         | First message, turns, session end         |
+| Work                                | Trigger                                               |
+| ----------------------------------- | ----------------------------------------------------- |
+| Project status and forge refresh    | Startup, project switch, periodic refresh             |
+| Agentty update                      | Startup and hourly                                    |
+| Agent CLI discovery and update      | Startup                                               |
+| Harness model listing               | Session picker or `ag-harness` `/model`               |
+| `ChatGPT` plan sign-in              | Composer sign-in popup                                |
+| Project discovery                   | Accepted discovery suggestion                         |
+| Worktree preparation and cleanup    | Session lifecycle                                     |
+| Archived worktree sweep             | Startup                                               |
+| File indexing and image capture     | Composer interaction                                  |
+| Full diff and Markdown preview      | Inspection request; every 10 s while open             |
+| Session size and line totals        | Finished tool calls, at most every 3 s                |
+| Process resource sampling           | Foreground ticks, rate-limited                        |
+| Title and commit-message generation | Session input and changed turns                       |
+| Focused review                      | Eligible changed diff or manual request               |
+| Publish, sync, merge                | User request or ordered workflow                      |
+| Platform Sync task requests         | First message, turns, session end                     |
+| Node worktree publishing check      | Pass settling a graph with a standalone node; startup |
 
 <a id="architecture-runtime-flow-platform-sync"></a> While the account answer enables a
 platform's Sync, a session's first message records a `checking` row and sends its start
@@ -449,6 +450,10 @@ preparation. The row also keeps the milestone of the task the session holds, whi
 fork copies into a row of its own without the task or claim; each session, task-agent,
 and graph-node turn reads it into `TurnRequest::task_milestone`, and every channel
 prepends it, fenced as reference data, beside the response style.
+
+The node worktree publishing check runs once per session at a time; a request while it
+runs makes it go once more. A read it needs that fails is a wait saying so, never an
+earlier status. It keeps what it found in memory and pushes nothing.
 
 All model-backed tasks use `RunClient` or `SessionRunClient`. Commit hooks, which need
 no model, run through `SessionCommandClient` from `RuntimeConfig::session_commands`
