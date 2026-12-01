@@ -319,8 +319,6 @@ async fn session_turn_answers_and_resumes_with_stored_history() {
     );
 }
 
-/// Returns a Chat Completions response cut off at its output limit after
-/// `content`, with 30 input and 4,096 output tokens.
 /// Returns a terminal structured answer asking one clarification question.
 fn question(text: &str, options: &[&str]) -> ResponseTemplate {
     let content = json!({
@@ -445,6 +443,8 @@ async fn session_turn_delivers_a_usable_question_without_a_correction() {
     assert_eq!(request_bodies(&server).await.len(), 1);
 }
 
+/// Returns a Chat Completions response cut off at its output limit after
+/// `content`, with 30 input and 4,096 output tokens.
 fn cut_off_completion(content: &str) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({
         "choices": [{"finish_reason": "length", "message": {"content": content}}],
