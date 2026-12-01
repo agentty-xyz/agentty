@@ -400,6 +400,19 @@ impl Fixture {
             .collect()
     }
 
+    /// Waits, without the wall clock, until the services report the session
+    /// updated, dropping the events before it.
+    pub(in crate::app::session::workflow) async fn session_updated(&self) {
+        loop {
+            let event = self.events.lock().expect("events").try_recv();
+            match event {
+                Ok(crate::app::AppEvent::SessionUpdated { .. }) => return,
+                Ok(_) => {}
+                Err(_) => tokio::task::yield_now().await,
+            }
+        }
+    }
+
     pub(in crate::app::session::workflow) fn git(&self, args: &[&str]) -> String {
         git_in(&self.repository, args)
     }

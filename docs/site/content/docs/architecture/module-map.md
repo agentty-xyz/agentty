@@ -96,8 +96,9 @@ platform's Sync puts its HTTP routes in `infra/platform.rs`, what a request may 
 the credential-free remote `host/path` in `ag-forge`, the held task in `ag-store`, and
 the fenced milestone block of session turns in `ag-agent`. It is unrelated to project
 sync in `app/sync.rs`. Node worktree publishing keeps its check per session and what it
-found in `app/node_pull_request.rs`, reads a session's remote and decision in
-`app/session/workflow/node_publish.rs`, and decides through the stages in `ag-session`.
+found in `app/node_pull_request.rs`, reads a session's remote, decision, worktrees, and
+bases in `app/session/workflow/node_publish.rs`, and decides through the stages in
+`ag-session`.
 
 See [Testability Boundaries](@/docs/architecture/testability-boundaries.md) for external
 ports and [Change Recipes](@/docs/architecture/change-recipes.md) for contribution

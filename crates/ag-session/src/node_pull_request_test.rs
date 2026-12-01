@@ -206,6 +206,30 @@ fn readiness_checks_consent_before_the_worktree() {
             Some(NodePublishWait::NodesStillWork),
         ),
         (
+            NodePublishWorktree::Busy,
+            Some(NodePublishWait::WorktreeBusy),
+        ),
+        (
+            NodePublishWorktree::OtherRemote,
+            Some(NodePublishWait::NotConsented),
+        ),
+        (
+            NodePublishWorktree::Shallow,
+            Some(NodePublishWait::ShallowHistory),
+        ),
+        (
+            NodePublishWorktree::TooManyCommits,
+            Some(NodePublishWait::TooManyCommits),
+        ),
+        (
+            NodePublishWorktree::CommitTooLarge,
+            Some(NodePublishWait::CommitTooLarge),
+        ),
+        (
+            NodePublishWorktree::ReachesBelowBase,
+            Some(NodePublishWait::ReachesBelowBase),
+        ),
+        (
             NodePublishWorktree::Uncommitted,
             Some(NodePublishWait::Uncommitted),
         ),
@@ -358,6 +382,11 @@ fn every_wait_has_distinct_host_wording() {
         NodePublishWait::UncleanCommitMessage,
         NodePublishWait::NeedsRestack,
         NodePublishWait::ReadFailed,
+        NodePublishWait::WorktreeBusy,
+        NodePublishWait::ShallowHistory,
+        NodePublishWait::TooManyCommits,
+        NodePublishWait::CommitTooLarge,
+        NodePublishWait::ReachesBelowBase,
     ];
 
     // Act

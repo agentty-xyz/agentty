@@ -152,7 +152,7 @@ impl ReviewGraphHost {
             )
             .await
             .map_err(|_| ReviewDeadlineClient::expired())?;
-            let lease = EnvironmentLease::background_reader(shared_gate, self.wake.clone());
+            let lease = EnvironmentLease::reader(shared_gate, self.wake.clone());
 
             // Summary calls dropped by the deadline keep the lease through
             // their worker-owned cleanup, so graph writers stay excluded.
