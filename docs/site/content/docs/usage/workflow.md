@@ -894,7 +894,9 @@ Messages from a [remote device](@/docs/usage/remote-control.md) answer only what
 device shows, never what you chose with `n`: the pending proposal first, then the node
 whose questions it shows, then an output of the graph its summary shows. When only other
 items wait, the message is refused and names the item to answer in the terminal, or
-whose output to accept from the graph view.
+whose output to accept from the graph view. See
+[reply order](@/docs/core-components/execution-components/graph-proposals.md#reply-order)
+for the exact rule.
 
 Once you approve a session's first graph proposal, the session's chat orchestrates its
 graphs: each message you write reaches the session's model with a status of the
@@ -1060,7 +1062,8 @@ panel keeps the history.
 Programmatic integrations can track outcomes through the
 [Task API](@/docs/core-components/durable-components/task.md) and query, answer, retry,
 resume, extend, or cancel graphs, and withdraw or stop their nodes, through
-`SessionService`; see [Execution Graphs](@/docs/architecture/execution-graphs.md).
+`SessionService`; see
+[Execution Graph](@/docs/core-components/durable-components/execution-graph.md).
 
 ## Telemetry
 

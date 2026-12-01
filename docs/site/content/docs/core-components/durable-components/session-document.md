@@ -19,6 +19,7 @@ flowchart LR
   N[Graph node] -->|reads at admission| D
   N -->|response notes append| E[Entry]
   D -->|one per write| E
+  B[Orchestrator brief] -->|reads newest entries| D
 ```
 
 ## Records
@@ -51,5 +52,27 @@ flowchart LR
 - The document persists across all graphs of the session until the user clears it.
 - Deleting the owning session deletes its document and entries.
 
-See [Execution Graphs](@/docs/architecture/execution-graphs.md#session-document) for how
-nodes read and write it.
+## Reading and Writing
+
+- At admission, a task-conversation node's prompt carries the entries since the newest
+  replacement as host-framed data within 16 KiB, oldest left out first; only each
+  entry's `text` is the author's.
+- An [orchestrator](@/docs/core-components/execution-components/orchestrator.md) turn's
+  brief carries the newest entries, 3 KiB of text in all.
+- A document that cannot be read fails no node: the node runs without it, and one
+  warning per graph says so.
+- The prompt invites up to five notes through the response's `notes` field. Notes stay
+  out of the saved response and of the output that bound consumers read.
+- The host publishes notes after the turn's effects succeed, when it asked no questions,
+  and before the node settles, attributing each to the execution. A failed, canceled, or
+  asking turn publishes nothing; a cancel or failure while the node settles can leave
+  published notes in place.
+- Each retry or continuation is a new execution, which may publish similar notes again.
+  Notes the document refuses become one session notice, and a write failure leaves a
+  warning instead of failing the node. A crash between the saved response and
+  publication loses that turn's notes.
+- Fresh utility nodes neither read the document nor add to it.
+  `SessionService::get_session_document` reads it for hosts.
+
+See [Execution Graphs](@/docs/architecture/execution-graphs.md#session-document) for why
+nodes read entries rather than the body.
