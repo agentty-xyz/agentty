@@ -286,6 +286,18 @@ impl SessionManager {
             archive_page.archived_session_count,
             archive_page.has_more_archived_sessions,
         );
+        for session in &sessions {
+            crate::diag!(
+                "reload_sessions session={} status={:?} previous={:?}",
+                session.id,
+                session.status,
+                self.state
+                    .sessions()
+                    .iter()
+                    .find(|previous| previous.id == session.id)
+                    .map(|previous| previous.status)
+            );
+        }
         self.state.replace_sessions(sessions);
         self.state
             .replace_session_worktree_availability(session_worktree_availability);

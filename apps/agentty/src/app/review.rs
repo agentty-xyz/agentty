@@ -56,6 +56,29 @@ pub(crate) enum ReviewCacheEntry {
     Suppressed,
 }
 
+/// Temporary diagnostics: names a cache entry.
+pub(crate) fn diag_cache_kind(entry: Option<&ReviewCacheEntry>) -> String {
+    match entry {
+        None => "none".to_string(),
+        Some(ReviewCacheEntry::Loading {
+            request_id,
+            diff_hash,
+            ..
+        }) => format!("Loading(req={request_id}, hash={diff_hash})"),
+        Some(ReviewCacheEntry::Ready {
+            request_id,
+            diff_hash,
+            ..
+        }) => format!("Ready(req={request_id}, hash={diff_hash})"),
+        Some(ReviewCacheEntry::Failed {
+            request_id,
+            diff_hash,
+            error,
+        }) => format!("Failed(req={request_id}, hash={diff_hash}, {error})"),
+        Some(ReviewCacheEntry::Suppressed) => "Suppressed".to_string(),
+    }
+}
+
 impl ReviewCacheEntry {
     /// Returns the diff content hash stored by generated review states.
     pub(crate) fn diff_hash(&self) -> Option<u64> {
@@ -702,12 +725,18 @@ fn apply_review_update(
         request_id,
         result,
     } = review_update;
+    crate::diag!(
+        "review_update session={session_id} req={request_id} hash={diff_hash} ok={} cache={}",
+        result.is_ok(),
+        diag_cache_kind(review_cache.get(session_id))
+    );
     let cache_entry = review_cache.get(session_id)?;
 
     if !matches!(cache_entry, ReviewCacheEntry::Loading { .. })
         || cache_entry.diff_hash() != Some(diff_hash)
         || cache_entry.request_id() != Some(request_id)
     {
+        crate::diag!("review_update DROPPED session={session_id}");
         return None;
     }
 
