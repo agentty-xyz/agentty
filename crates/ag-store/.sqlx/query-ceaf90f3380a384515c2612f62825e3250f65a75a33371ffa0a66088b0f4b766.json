@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT COUNT(*) AS \"count!: i64\"\nFROM session_orchestration\nWHERE session_id = ? AND is_enabled = 1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ceaf90f3380a384515c2612f62825e3250f65a75a33371ffa0a66088b0f4b766"
+}

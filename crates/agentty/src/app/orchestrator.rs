@@ -819,12 +819,36 @@ impl App {
     /// Applies each pending directive of the batch `batch_id` of
     /// `session_id` in the order its turn sent them, writing a notice for
     /// each and recording where it stands. A pending directive of any other
-    /// batch stays as it is, so none is applied after a later message.
+    /// batch stays as it is, so none is applied after a later message. When
+    /// the orchestrator reads off, which refused the batch as it persisted
+    /// or as it was switched off, nothing applies and the chat says so.
     pub(crate) async fn apply_orchestrator_directives(
         &mut self,
         session_id: &SessionId,
         batch_id: &str,
     ) {
+        let is_off = self
+            .services
+            .db()
+            .session_orchestration()
+            .load_session_orchestration(session_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|orchestration| !orchestration.is_enabled);
+        if is_off {
+            self.append_output_for_session(
+                session_id,
+                &TranscriptNotice::GraphRefused.format(
+                    "The orchestrator is off, so the graph directives of the turn that just \
+                     finished were not applied.",
+                ),
+            )
+            .await;
+            self.settle_orchestrator_batch(session_id, batch_id).await;
+
+            return;
+        }
         let pending = match self
             .services
             .db()
@@ -848,9 +872,15 @@ impl App {
         for record in others.into_iter().chain(structural) {
             Box::pin(self.apply_orchestrator_directive(session_id, record)).await;
         }
+        self.settle_orchestrator_batch(session_id, batch_id).await;
+    }
+
+    /// Ends the application of the batch `batch_id` of `session_id`: the
+    /// chat is drawn again, and an automatic turn that applied nothing no
+    /// longer counts toward the automatic turns in a row; a user turn's
+    /// batch has none.
+    async fn settle_orchestrator_batch(&mut self, session_id: &SessionId, batch_id: &str) {
         self.graph_chat.invalidate();
-        // An automatic turn that applied nothing no longer counts toward
-        // the automatic turns in a row; a user turn's batch has none.
         if let Err(error) = self
             .services
             .db()

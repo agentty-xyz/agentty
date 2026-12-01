@@ -148,17 +148,23 @@ fn the_header_shows_worktree_use_once_a_worktree_is_kept_or_named() {
 }
 
 #[test]
-fn the_header_shows_call_pool_use_once_the_session_orchestrates() {
+fn the_header_shows_call_pool_use_while_the_orchestrator_is_on_and_says_when_it_is_off() {
     // Arrange
     let plain = graph_view();
     let mut orchestrated = graph_view();
+    orchestrated.is_orchestrating = Some(true);
     orchestrated.orchestrator_calls = Some((48, 200));
+    let mut off = graph_view();
+    off.is_orchestrating = Some(false);
 
     // Act
-    let uses = [&plain, &orchestrated].map(GraphView::call_pool_use);
+    let uses = [&plain, &orchestrated, &off].map(GraphView::orchestrator_header);
 
     // Assert
-    assert_eq!(uses, ["", " | Calls 48/200"].map(String::from));
+    assert_eq!(
+        uses,
+        ["", " | Calls 48/200", " | Orchestrator off"].map(String::from)
+    );
 }
 
 pub(crate) fn graph_view() -> GraphView {

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration_directive\nSET state = 'refused', detail = ?1, is_reported = 0, settled_at = ?2\nWHERE (?3 IS NULL OR session_id = ?3) AND state IN ('pending', 'awaiting_confirmation')\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "9ffceb29424296f040df120e44ab237705b4a9aae4ea8b49a15c1452d68dfdae"
+}

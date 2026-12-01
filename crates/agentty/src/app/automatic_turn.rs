@@ -587,8 +587,8 @@ pub(crate) async fn release_automatic_turn(
                 session_update_versions,
                 session_id,
                 &TranscriptNotice::AutomaticTurn.format(
-                    "The automatic turn ended before it finished. Your next message's status \
-                     shows the settlements it held.",
+                    "The automatic turn ended before it finished. The settlements it held show in \
+                     your next message's status while the orchestrator is on.",
                 ),
             )
             .await;

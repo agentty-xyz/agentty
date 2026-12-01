@@ -7,7 +7,9 @@ use ag_session::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::{AdmittedAction, GraphKeyAction, open_editor, resolve_editor_key, resolve_key};
+use super::{
+    AdmittedAction, GraphKeyAction, NO_ORCHESTRATOR, open_editor, resolve_editor_key, resolve_key,
+};
 use crate::app::graph_view::GraphViewAction;
 use crate::domain::input::InputState;
 use crate::presentation::execution_graph::tests::{
@@ -502,4 +504,29 @@ fn b_raises_the_chat_call_pool_once_no_spent_budget_is_selected() {
     ));
     assert!(reconciling.can_reconcile_editor(&reconciling.clone()));
     assert!(!reconciling.can_reconcile_editor(&refreshed));
+}
+
+#[test]
+fn o_switches_an_orchestrated_sessions_orchestrator_the_other_way_and_explains_none() {
+    // Arrange
+    let mut never = graph_view();
+    let mut on = graph_view();
+    on.is_orchestrating = Some(true);
+    let mut off = graph_view();
+    off.is_orchestrating = Some(false);
+
+    // Act
+    let actions = [&mut never, &mut on, &mut off].map(|view| key(view, KeyCode::Char('O')));
+
+    // Assert: a session that never orchestrated says why nothing switched.
+    assert!(matches!(actions[0], GraphKeyAction::None));
+    assert_eq!(never.notice, NO_ORCHESTRATOR);
+    assert!(matches!(
+        actions[1],
+        GraphKeyAction::SwitchOrchestrator(false)
+    ));
+    assert!(matches!(
+        actions[2],
+        GraphKeyAction::SwitchOrchestrator(true)
+    ));
 }

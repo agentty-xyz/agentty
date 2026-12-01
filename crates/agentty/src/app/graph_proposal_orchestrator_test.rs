@@ -439,15 +439,17 @@ async fn a_structural_directive_that_lacks_what_it_needs_starts_nothing() {
 
     for (missing, starts, expected) in cases {
         let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
-        break_app(&mut app, &pool, missing).await;
         let action = if starts {
             start(&["a"])
         } else {
             expand("proposal:base:1", &["b"], 1)
         };
 
-        // Act
-        apply(&mut app, "one", vec![action]).await;
+        // Act: what it lacks goes missing after the turn persisted.
+        record_pending(&app, "one", "first", vec![Some(action)]).await;
+        break_app(&mut app, &pool, missing).await;
+        app.apply_orchestrator_directives(&SessionId::from("sess"), "one")
+            .await;
         let refused = details(&app, OrchestratorDirectiveState::Refused).await;
         outcomes.push(refused.len() == 1 && refused[0].contains(expected));
         stop(&app).await;
@@ -716,6 +718,7 @@ async fn a_failed_launch_whose_record_cannot_be_amended_still_says_it_did_not_st
                 is_enabled: true,
                 provider_call_allotted_count: 0,
                 provider_call_pool_limit: 200,
+                switched_on_at: 0,
             }))
         });
     orchestration
@@ -1791,4 +1794,249 @@ async fn raising_the_pool_after_the_settled_work_aged_says_it_waits_for_the_user
             .count(),
         1
     );
+}
+
+/// Switches `sess`'s orchestrator on or off as the graph view's `O` does.
+async fn switch_orchestrator(app: &mut App, is_enabled: bool) {
+    app.admit_session_command(crate::app::command_gateway::SessionCommand::new(
+        crate::app::command_gateway::CommandInitiator::SessionView,
+        crate::app::command_gateway::CommandDelivery::Admission {
+            request: crate::app::command_gateway::SessionMutation::SetOrchestration(
+                crate::app::command_gateway::OrchestrationSwitch {
+                    is_enabled,
+                    session_id: "sess".into(),
+                },
+            ),
+            response_tx: None,
+        },
+    ))
+    .await
+    .expect("the switch is admitted");
+}
+
+#[tokio::test]
+async fn a_switched_off_orchestrator_shows_no_brief_starts_no_turn_and_refuses_what_waits() {
+    // Arrange: `research` completed, so two settlements are unclaimed, and
+    // a turn left one directive pending and a cancel waiting for the
+    // user's confirmation.
+    let (mut app, directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    let session = SessionId::from("sess");
+    record_pending(&app, "left", "inspect", vec![None, None]).await;
+    app.services
+        .db()
+        .session_orchestration()
+        .settle_orchestrator_directive(
+            &crate::infra::db::OrchestratorDirectiveKey {
+                batch_id: "left".into(),
+                position: 1,
+            },
+            OrchestratorDirectiveState::Pending,
+            OrchestratorDirectiveState::AwaitingConfirmation,
+            "asks first",
+        )
+        .await
+        .expect("waits for the user");
+
+    // Act
+    switch_orchestrator(&mut app, false).await;
+    switch_orchestrator(&mut app, false).await;
+    let brief_while_off = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await;
+    start_automatic(&mut app).await;
+    let refused = app
+        .services
+        .db()
+        .session_orchestration()
+        .orchestrator_directives("sess", OrchestratorDirectiveState::Refused)
+        .await
+        .expect("directives");
+    switch_orchestrator(&mut app, true).await;
+    let brief_after = app
+        .services
+        .orchestrator_turn(&session, directory.path())
+        .await
+        .expect("orchestrated");
+    let automatic_turns: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_orchestration_automatic_turn")
+            .fetch_one(&pool)
+            .await
+            .expect("automatic turns");
+
+    // Assert: the chat says what off means and what it dropped, once.
+    let shown = transcript(&app);
+    assert_eq!(
+        shown
+            .matches(
+                "[Graph] The orchestrator is off: your messages carry no graph status, their \
+                 graph directives are not applied, and no automatic turn starts. Running graphs \
+                 keep running and `/graph` still proposes new ones; while a node's question or an \
+                 output waits, a message answers it. Press `O` in the graph view to switch it on. \
+                 Graph actions dropped while they waited to be applied or confirmed: 2."
+            )
+            .count(),
+        1
+    );
+    assert_eq!(
+        shown
+            .matches("[Graph] The orchestrator is on: your messages carry the graphs' status")
+            .count(),
+        1
+    );
+    assert!(brief_while_off.is_none());
+    assert_eq!(automatic_turns, 0);
+    assert_eq!(
+        refused
+            .iter()
+            .map(|record| record.detail.as_str())
+            .collect::<Vec<_>>(),
+        [ag_store::ORCHESTRATOR_OFF_REFUSAL; 2]
+    );
+    // What was recorded before the switch is shown once it is on again.
+    assert_eq!(brief_after.brief.events.len(), 2);
+}
+
+#[tokio::test]
+async fn switching_off_with_nothing_waiting_drops_nothing_and_releases_a_queued_automatic_turn() {
+    // Arrange: `research` completed, so an automatic turn was queued on
+    // its two settlements before the user switched the orchestrator off.
+    let (mut app, directory, _pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    app.services
+        .db()
+        .session_orchestration()
+        .claim_automatic_turn("sess", "auto")
+        .await
+        .expect("claim");
+
+    // Act
+    switch_orchestrator(&mut app, false).await;
+    let automatic = app
+        .services
+        .automatic_turn(&SessionId::from("sess"), directory.path(), "auto")
+        .await;
+
+    // Assert: the queued turn finds no brief, so its worker releases it.
+    assert!(automatic.is_none());
+    let shown = transcript(&app);
+    assert!(shown.contains("Press `O` in the graph view to switch it on."));
+    assert!(!shown.contains("Graph actions dropped"));
+}
+
+#[tokio::test]
+async fn directives_of_a_turn_that_ran_while_the_orchestrator_went_off_are_not_applied() {
+    // Arrange: a user turn and an automatic turn were running when the
+    // user switched the orchestrator off, and a third batch is pending
+    // when the stored switch reads off at apply.
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    app.services
+        .db()
+        .session_orchestration()
+        .claim_automatic_turn("sess", "auto")
+        .await
+        .expect("claim");
+    let pool_before = allotted(&app).await;
+    switch_orchestrator(&mut app, false).await;
+
+    // Act: both turns persist and the app applies them.
+    apply(&mut app, "user", vec![start(&["one"])]).await;
+    apply(&mut app, "auto", vec![start(&["two"])]).await;
+    switch_orchestrator(&mut app, true).await;
+    record_pending(&app, "late", "first", vec![Some(start(&["three"]))]).await;
+    sqlx::query("UPDATE session_orchestration SET is_enabled = 0")
+        .execute(&pool)
+        .await
+        .expect("off at apply");
+    app.apply_orchestrator_directives(&SessionId::from("sess"), "late")
+        .await;
+
+    // Assert: no graph started, each batch says why, and the two that
+    // persisted after the switch went off were refused with its reason.
+    let shown = transcript(&app);
+    assert!(!shown.contains("Started graph"));
+    assert_eq!(
+        shown
+            .matches(
+                "[Graph Refused] The orchestrator is off, so the graph directives of the turn \
+                 that just finished were not applied."
+            )
+            .count(),
+        3
+    );
+    assert_eq!(allotted(&app).await, pool_before);
+    let refused = app
+        .services
+        .db()
+        .session_orchestration()
+        .orchestrator_directives("sess", OrchestratorDirectiveState::Refused)
+        .await
+        .expect("directives");
+    let refused = refused
+        .iter()
+        .map(|record| (record.key.batch_id.as_str(), record.detail.as_str()))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        refused,
+        BTreeSet::from([
+            ("auto", ag_store::ORCHESTRATOR_OFF_REFUSAL),
+            ("user", ag_store::ORCHESTRATOR_OFF_REFUSAL),
+        ])
+    );
+    assert_eq!(automatic_count(&app).await.0, 0);
+}
+
+#[tokio::test]
+async fn a_message_sent_through_the_session_api_to_a_switched_off_session_reads_no_brief() {
+    // Arrange: `research` completed, so two settlements are unclaimed, the
+    // user switched the orchestrator off, and the session's agent holds
+    // the turn open once it starts, in a worktree on the session's branch,
+    // recording whether it carried a brief.
+    let (mut app, directory, _pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    switch_orchestrator(&mut app, false).await;
+    app.sessions.sessions_mut()[0].folder = directory.path().to_path_buf();
+    let mut git = ag_git::MockGitClient::new();
+    git.expect_detect_git_info()
+        .returning(|_| Box::pin(async { Some(ag_session::session_branch("sess")) }));
+    git.expect_main_checkout_working_tree()
+        .returning(|_| Box::pin(async { Ok(None) }));
+    app.services.set_git_client(Arc::new(git));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let briefed = Arc::new(std::sync::Mutex::new(None));
+    let mut channel = ag_contracts::MockAgentChannel::new();
+    let (started_for_agent, briefed_for_agent) = (Arc::clone(&started), Arc::clone(&briefed));
+    channel
+        .expect_run_turn()
+        .once()
+        .returning(move |_, request, _| {
+            *briefed_for_agent.lock().expect("briefed") =
+                Some(request.orchestrator_brief.is_some());
+            started_for_agent.notify_one();
+
+            Box::pin(std::future::pending())
+        });
+    crate::app::service::test_support::TestSessionRunFactory::install(&mut app.services)
+        .register("sess", Arc::new(channel));
+    let service = app.session_service();
+
+    // Act: a remote device or script sends a message the same way.
+    let sent = app
+        .drive_session_request(async move {
+            service
+                .send_message(&SessionId::from("sess"), "Carry on".to_string())
+                .await
+        })
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(30), started.notified())
+        .await
+        .expect("the turn starts");
+
+    // Assert: the message is admitted as an ordinary turn, with no brief,
+    // so nothing it would show is taken from the user's next brief.
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(*briefed.lock().expect("briefed"), Some(false));
+    assert_eq!(unclaimed(&app).await.len(), 2);
 }

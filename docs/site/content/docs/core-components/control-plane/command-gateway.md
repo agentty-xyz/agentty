@@ -33,8 +33,8 @@ ordinary and role-aware attempt submission, plan acceptance, and explicit comple
 For [execution graphs](@/docs/core-components/durable-components/execution-graph.md), it
 accepts proposal generation, actions on an exact proposal version, explicit start,
 cancellation, resume, node withdrawal, cancellation of one running node, node
-continuation, and acceptance of an exact result. Session, task, and graph reads remain
-separate queries.
+continuation, acceptance of an exact result, and switching a session's orchestrator off
+or on. Session, task, and graph reads remain separate queries.
 
 Each request carries a fresh command ID and an initiator: terminal, session API, remote
 control, or a session's orchestrator applying a graph directive its chat turn sent,

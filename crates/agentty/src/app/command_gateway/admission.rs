@@ -21,6 +21,19 @@ const REMOTE_NOT_SERVED: &str = "Remote control does not serve this operation";
 /// directive applies through.
 const ORCHESTRATOR_NOT_ALLOWED: &str = "The session's orchestrator may not do this";
 
+/// What the chat says when the user switches its orchestrator on.
+const ORCHESTRATOR_ON_NOTICE: &str = "The orchestrator is on: your messages carry the graphs' \
+                                      status and direct them, and automatic turns follow up on \
+                                      what settles from now on. Press `O` in the graph view to \
+                                      switch it off.";
+
+/// What the chat says when the user switches its orchestrator off.
+const ORCHESTRATOR_OFF_NOTICE: &str =
+    "The orchestrator is off: your messages carry no graph status, their graph directives are not \
+     applied, and no automatic turn starts. Running graphs keep running and `/graph` still \
+     proposes new ones; while a node's question or an output waits, a message answers it. Press \
+     `O` in the graph view to switch it on.";
+
 impl App {
     /// Admits a typed mutation on the foreground owner. Response senders retain
     /// their existing lifetime: immediate admission, prepared creation, or
@@ -311,6 +324,9 @@ impl App {
             SessionMutation::ExtendSessionCallPool(extension) => {
                 self.extend_session_call_pool(extension).await
             }
+            SessionMutation::SetOrchestration(switch) => {
+                self.set_session_orchestration(switch).await
+            }
             SessionMutation::ContinueExecutionGraphNode { request } => {
                 self.continue_api_execution_graph_node(*request).await
             }
@@ -405,6 +421,42 @@ impl App {
             &extension.session_id,
         );
         self.say_when_settled_work_waits_for_the_user(&extension.session_id)
+            .await;
+
+        Ok(())
+    }
+
+    /// Switches the orchestrator of `session_id` on or off and says so in
+    /// its chat; one already in that state changes nothing.
+    async fn set_session_orchestration(
+        &mut self,
+        switch: super::OrchestrationSwitch,
+    ) -> Result<(), SessionError> {
+        let super::OrchestrationSwitch {
+            is_enabled,
+            session_id,
+        } = switch;
+        let refused = self
+            .services
+            .db()
+            .session_orchestration()
+            .set_session_orchestration_enabled(&session_id, is_enabled)
+            .await
+            .map_err(|error| SessionError::Operation(error.to_string()))?;
+        let Some(refused) = refused else {
+            return Ok(());
+        };
+        let notice = if is_enabled {
+            ORCHESTRATOR_ON_NOTICE.to_string()
+        } else if refused == 0 {
+            ORCHESTRATOR_OFF_NOTICE.to_string()
+        } else {
+            format!(
+                "{ORCHESTRATOR_OFF_NOTICE} Graph actions dropped while they waited to be applied \
+                 or confirmed: {refused}."
+            )
+        };
+        self.append_output_for_session(&session_id, &TranscriptNotice::Graph.format(notice))
             .await;
 
         Ok(())

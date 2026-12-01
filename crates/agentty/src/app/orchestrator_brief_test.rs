@@ -66,6 +66,7 @@ fn orchestration() -> SessionOrchestration {
         is_enabled: true,
         provider_call_allotted_count: 48,
         provider_call_pool_limit: SessionOrchestration::DEFAULT_PROVIDER_CALL_POOL,
+        switched_on_at: 1,
     }
 }
 

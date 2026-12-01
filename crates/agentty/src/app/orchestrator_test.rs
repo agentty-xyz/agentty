@@ -1372,6 +1372,9 @@ async fn failed_orchestration_reads_and_writes_change_nothing() {
     let (mut failing_app, _failing_directory) = orchestrated_app(None).await;
     let mut failing = ag_store::MockSessionOrchestrationRepository::new();
     failing
+        .expect_load_session_orchestration()
+        .returning(|_| Err(unavailable()));
+    failing
         .expect_settle_automatic_turn()
         .returning(|_, _| Ok(false));
     failing
@@ -1389,6 +1392,9 @@ async fn failed_orchestration_reads_and_writes_change_nothing() {
         OrchestratorDirectiveState::Pending,
     );
     let mut settling = ag_store::MockSessionOrchestrationRepository::new();
+    settling
+        .expect_load_session_orchestration()
+        .returning(|_| Ok(None));
     settling
         .expect_settle_automatic_turn()
         .returning(|_, _| Ok(false));
@@ -1700,7 +1706,11 @@ async fn a_cancel_is_refused_when_its_asked_cancels_cannot_be_read() {
         OrchestratorDirectiveState::Pending,
     );
     let mut repository = ag_store::MockSessionOrchestrationRepository::new();
-    // Settling the batch's automatic turn fails too, and is only logged.
+    // A switch that cannot be read stops nothing; settling the batch's
+    // automatic turn fails too, and is only logged.
+    repository
+        .expect_load_session_orchestration()
+        .returning(|_| Err(unavailable()));
     repository
         .expect_settle_automatic_turn()
         .returning(|_, _| Err(unavailable()));
@@ -2002,4 +2012,28 @@ async fn a_settled_directive_reports_what_its_record_says() {
         )
     );
     assert_eq!(unknown.state, OrchestratorDirectiveState::Refused);
+}
+
+#[tokio::test]
+async fn the_graph_view_switches_its_sessions_orchestrator_whatever_it_shows() {
+    // Arrange: a view of an orchestrated session with no graph selected.
+    let (mut app, _directory) = orchestrated_app(None).await;
+    let mut view = crate::presentation::execution_graph::GraphView::new(
+        crate::presentation::app_mode::ConfirmationViewMode {
+            scroll_offset: None,
+            session_id: "sess".into(),
+        },
+    );
+    app.load_graph_view(&mut view).await.expect("view");
+    let before = view.is_orchestrating;
+
+    // Act
+    let switched = app.switch_orchestrator(&view, false).await;
+    app.load_graph_view(&mut view).await.expect("view");
+
+    // Assert
+    assert_eq!(before, Some(true));
+    assert!(switched.is_ok());
+    assert_eq!(view.is_orchestrating, Some(false));
+    assert!(view.orchestrator_calls.is_none());
 }

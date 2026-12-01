@@ -12,6 +12,11 @@ use crate::execution_graph::SqliteGraphRepository;
 use crate::session_message::SessionMessageStore;
 use crate::{DbError, TimestampSource};
 
+/// Why a directive was refused because its session's orchestrator is off:
+/// it was pending or waiting for a confirmation when the user switched the
+/// orchestrator off, or its turn persisted after that.
+pub const ORCHESTRATOR_OFF_REFUSAL: &str = "the orchestrator was switched off";
+
 /// The orchestration state of one session, which the approval of its
 /// first graph proposal creates.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -19,7 +24,9 @@ pub struct SessionOrchestration {
     /// Automatic turns counted in the current row, since the user last
     /// wrote: the queued one and those that applied a directive.
     pub automatic_turn_count: u64,
-    /// When orchestration switched on, in Unix seconds.
+    /// When the session first orchestrated its graphs, in Unix seconds: no
+    /// settlement of work dispatched before it is recorded. Switching the
+    /// orchestrator off and on leaves it as it is.
     pub enabled_at: i64,
     /// Whether the session was told that its automatic turns stopped, at
     /// their cap or for its pool, since the user last wrote.
@@ -32,6 +39,10 @@ pub struct SessionOrchestration {
     pub provider_call_allotted_count: u64,
     /// Provider calls the orchestrator may allot in all.
     pub provider_call_pool_limit: u64,
+    /// When the orchestrator was last switched on, in Unix seconds, and
+    /// `enabled_at` until it is switched off and on again: no settlement of
+    /// an execution that finished before it is recorded.
+    pub switched_on_at: i64,
 }
 
 impl SessionOrchestration {
@@ -403,11 +414,13 @@ pub trait SessionOrchestrationRepository: Send + Sync {
 
     /// Records `events` of `session_id` once each, in one transaction, and
     /// returns how many are new. A session that does not orchestrate its
-    /// graphs records none, and neither does a settlement from before the
-    /// session began to orchestrate, at `enabled_at`: a node event needs the
-    /// node's latest execution, and a graph event any execution of the
-    /// graph, to be created at or after it. A repeated event, as from a
-    /// restarted or repeated reconcile, is not new and changes nothing.
+    /// graphs, or whose orchestrator is off, records none. A node event
+    /// needs the node's latest execution, and a graph event some execution
+    /// of the graph, to be created at or after `enabled_at`, when the
+    /// session first orchestrated, and to have finished at or after
+    /// `switched_on_at`, or not yet, so what settled while the orchestrator
+    /// was off is never recorded. A repeated event, as from a restarted or
+    /// repeated reconcile, is not new and changes nothing.
     async fn record_orchestration_events(
         &self,
         session_id: &str,
@@ -448,6 +461,25 @@ pub trait SessionOrchestrationRepository: Send + Sync {
     /// for a confirmation, such as the ones a restart left behind, so none
     /// is applied or asked late. Returns how many it refused.
     async fn refuse_unsettled_orchestrator_directives(&self, detail: &str) -> Result<u64, DbError>;
+
+    /// Switches the orchestrator of `session_id`, and its automatic turns
+    /// with it, on or off, in one transaction. Switching off refuses, with
+    /// [`ORCHESTRATOR_OFF_REFUSAL`], every directive of the session still
+    /// pending or waiting for a confirmation. Switching on sets
+    /// `switched_on_at` to now, so nothing that settled while it was off is
+    /// ever recorded, while work still running then is recorded when it
+    /// settles; `enabled_at` stays, and events recorded before it was
+    /// switched off stay for the next brief. Returns
+    /// how many directives it refused, or `None` when the session does not
+    /// orchestrate or is already in that state.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    async fn set_session_orchestration_enabled(
+        &self,
+        session_id: &str,
+        is_enabled: bool,
+    ) -> Result<Option<u64>, DbError>;
 
     /// Whether `session_id` has something an automatic turn could act on,
     /// in one read: it orchestrates with automatic turns on, has none
@@ -524,17 +556,42 @@ pub trait SessionOrchestrationRepository: Send + Sync {
 }
 
 /// Records an orchestrator turn's directives and marks what its brief
-/// reported, inside the caller's write transaction.
+/// reported, inside the caller's write transaction. A turn that persists
+/// after its session's orchestrator was switched off records every
+/// directive it sent pending as refused, with [`ORCHESTRATOR_OFF_REFUSAL`],
+/// so none is applied.
 pub(crate) async fn record_orchestrator_turn(
     connection: &mut SqliteConnection,
     session_id: &str,
     record: &OrchestratorTurnRecord,
     now: i64,
 ) -> Result<(), DbError> {
+    let is_enabled = sqlx::query_scalar!(
+        r#"
+SELECT COUNT(*) AS "count!: i64"
+FROM session_orchestration
+WHERE session_id = ? AND is_enabled = 1
+"#,
+        session_id
+    )
+    .fetch_one(&mut *connection)
+    .await?
+        > 0;
+    let mut has_pending = false;
     for directive in &record.directives {
         let position = i64::from(directive.position);
-        let state = directive.state.as_str();
-        let settled_at = (directive.state != OrchestratorDirectiveState::Pending).then_some(now);
+        let is_pending = directive.state == OrchestratorDirectiveState::Pending;
+        let (state, detail) = if is_pending && !is_enabled {
+            (
+                OrchestratorDirectiveState::Refused,
+                ORCHESTRATOR_OFF_REFUSAL,
+            )
+        } else {
+            (directive.state, directive.detail.as_str())
+        };
+        has_pending |= state == OrchestratorDirectiveState::Pending;
+        let settled_at = (state != OrchestratorDirectiveState::Pending).then_some(now);
+        let state = state.as_str();
         sqlx::query!(
             r"
 INSERT INTO session_orchestration_directive
@@ -546,7 +603,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             session_id,
             directive.directive,
             state,
-            directive.detail,
+            detail,
             now,
             settled_at
         )
@@ -569,12 +626,7 @@ WHERE batch_id = ? AND session_id = ? AND state = 'queued'
     .execute(&mut *connection)
     .await?
     .rows_affected();
-    if finished == 1
-        && !record
-            .directives
-            .iter()
-            .any(|directive| directive.state == OrchestratorDirectiveState::Pending)
-    {
+    if finished == 1 && !has_pending {
         uncount_automatic_turn(connection, session_id, &record.batch_id).await?;
     }
     for reported in &record.reported {
@@ -596,6 +648,31 @@ WHERE batch_id = ? AND position = ? AND session_id = ? AND state = ?
     }
 
     Ok(())
+}
+
+/// Refuses, with `detail`, every directive still pending or waiting for a
+/// confirmation, of `session_id` or of every session when it is `None`,
+/// and returns how many it refused.
+async fn refuse_unsettled_directives(
+    connection: &mut SqliteConnection,
+    session_id: Option<&str>,
+    detail: &str,
+    now: i64,
+) -> Result<u64, DbError> {
+    let refused = sqlx::query!(
+        r"
+UPDATE session_orchestration_directive
+SET state = 'refused', detail = ?1, is_reported = 0, settled_at = ?2
+WHERE (?3 IS NULL OR session_id = ?3) AND state IN ('pending', 'awaiting_confirmation')
+",
+        detail,
+        now,
+        session_id
+    )
+    .execute(&mut *connection)
+    .await?;
+
+    Ok(refused.rows_affected())
 }
 
 /// Claims for the turn `record` the events its brief showed, inside the
@@ -932,7 +1009,8 @@ SELECT
     is_automatic_turn_enabled AS "is_automatic_turn_enabled!: bool",
     is_enabled AS "is_enabled!: bool",
     provider_call_allotted_count AS "provider_call_allotted_count!: i64",
-    provider_call_pool_limit AS "provider_call_pool_limit!: i64"
+    provider_call_pool_limit AS "provider_call_pool_limit!: i64",
+    switched_on_at AS "switched_on_at!: i64"
 FROM session_orchestration
 WHERE session_id = ?
 "#,
@@ -951,6 +1029,7 @@ WHERE session_id = ?
             is_enabled: row.is_enabled,
             provider_call_allotted_count: count(row.provider_call_allotted_count),
             provider_call_pool_limit: count(row.provider_call_pool_limit),
+            switched_on_at: row.switched_on_at,
         }))
     }
 
@@ -1174,6 +1253,17 @@ SELECT EXISTS (
         WHERE e.execution_graph_id = ?
             AND (? = '' OR e.node_id = ?)
             AND e.created_at >= o.enabled_at
+            AND COALESCE(
+                (SELECT run.finished_at FROM agent_run run WHERE run.id = e.agent_run_id),
+                (
+                    SELECT operation.finished_at
+                    FROM task_attempt attempt
+                    JOIN session_operation operation
+                        ON operation.id = attempt.session_operation_id
+                    WHERE attempt.id = e.task_attempt_id
+                ),
+                o.switched_on_at
+            ) >= o.switched_on_at
             AND (? = '' OR e.id = (
                 SELECT MAX(latest.id)
                 FROM execution_graph_execution latest
@@ -1213,8 +1303,9 @@ SELECT EXISTS (
         for event in events {
             let kind = event.kind.as_str();
             let is_announced = event.notice.is_none();
-            // Only an orchestrated session records, and only settlements of
-            // executions created since it began to orchestrate.
+            // Only a session whose orchestrator is on records, and only
+            // settlements of executions created since it first orchestrated
+            // that finished since it was last switched on.
             let inserted = sqlx::query!(
                 r"
 INSERT OR IGNORE INTO session_orchestration_event
@@ -1227,6 +1318,16 @@ WHERE o.session_id = ? AND o.is_enabled = 1 AND EXISTS (
     WHERE e.execution_graph_id = ?
         AND (? = '' OR e.node_id = ?)
         AND e.created_at >= o.enabled_at
+        AND COALESCE(
+            (SELECT run.finished_at FROM agent_run run WHERE run.id = e.agent_run_id),
+            (
+                SELECT operation.finished_at
+                FROM task_attempt attempt
+                JOIN session_operation operation ON operation.id = attempt.session_operation_id
+                WHERE attempt.id = e.task_attempt_id
+            ),
+            o.switched_on_at
+        ) >= o.switched_on_at
         AND (? = '' OR e.id = (
             SELECT MAX(latest.id)
             FROM execution_graph_execution latest
@@ -1394,19 +1495,50 @@ WHERE state IN ('pending', 'awaiting_confirmation')
             return Ok(0);
         }
         let now = self.timestamp_source.now_timestamp_seconds();
-        let refused = sqlx::query!(
-            r"
-UPDATE session_orchestration_directive
-SET state = 'refused', detail = ?, is_reported = 0, settled_at = ?
-WHERE state IN ('pending', 'awaiting_confirmation')
-",
-            detail,
-            now
-        )
-        .execute(&self.pool)
-        .await?;
+        let mut connection = self.pool.acquire().await?;
 
-        Ok(refused.rows_affected())
+        refuse_unsettled_directives(&mut connection, None, detail, now).await
+    }
+
+    async fn set_session_orchestration_enabled(
+        &self,
+        session_id: &str,
+        is_enabled: bool,
+    ) -> Result<Option<u64>, DbError> {
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let mut transaction = begin_write(&self.pool, "switch session orchestration").await?;
+        let switched = sqlx::query!(
+            r"
+UPDATE session_orchestration
+SET is_enabled = ?1,
+    is_automatic_turn_enabled = ?1,
+    switched_on_at = CASE WHEN ?1 = 1 THEN ?2 ELSE switched_on_at END
+WHERE session_id = ?3 AND is_enabled != ?1
+",
+            is_enabled,
+            now,
+            session_id
+        )
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected()
+            > 0;
+        let refused = match (switched, is_enabled) {
+            (false, _) => return Ok(None),
+            (true, true) => 0,
+            (true, false) => {
+                refuse_unsettled_directives(
+                    &mut transaction,
+                    Some(session_id),
+                    ORCHESTRATOR_OFF_REFUSAL,
+                    now,
+                )
+                .await?
+            }
+        };
+        transaction.commit().await?;
+
+        Ok(Some(refused))
     }
 
     async fn awaits_automatic_turn(&self, session_id: &str) -> Result<bool, DbError> {

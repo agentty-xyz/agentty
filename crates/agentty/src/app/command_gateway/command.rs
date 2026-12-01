@@ -189,6 +189,14 @@ pub(crate) struct SessionCallPoolExtension {
     pub(crate) session_id: SessionId,
 }
 
+/// Switching the orchestrator of `session_id` on or off.
+pub(crate) struct OrchestrationSwitch {
+    /// Whether the orchestrator is to be on.
+    pub(crate) is_enabled: bool,
+    /// The orchestrated session.
+    pub(crate) session_id: SessionId,
+}
+
 /// Application inputs for workflows that return an admission result.
 pub(crate) enum SessionMutation {
     GraphProposal {
@@ -220,6 +228,9 @@ pub(crate) enum SessionMutation {
     /// Raises a session's provider-call pool, which its chat allots from;
     /// only the terminal may.
     ExtendSessionCallPool(SessionCallPoolExtension),
+    /// Switches a session's orchestrator, and its automatic turns with it,
+    /// on or off.
+    SetOrchestration(OrchestrationSwitch),
     ContinueExecutionGraphNode {
         request: Box<ag_session::ContinueGraphNodeRequest>,
     },
@@ -334,6 +345,7 @@ impl SessionMutation {
             Self::ExtendSessionCallPool(extension) => {
                 ("extend_session_call_pool", Some(&extension.session_id))
             }
+            Self::SetOrchestration(switch) => ("set_orchestration", Some(&switch.session_id)),
             Self::ContinueExecutionGraphNode { .. } => ("continue_execution_graph_node", None),
             Self::AcceptExecutionGraphResult { .. } => ("accept_execution_graph_result", None),
             Self::ActOnSessionGraph { request } => {
@@ -399,6 +411,7 @@ impl SessionMutation {
             | Self::ResumeExecutionGraph { .. }
             | Self::ExtendExecutionGraphBudget { .. }
             | Self::ExtendSessionCallPool(_)
+            | Self::SetOrchestration(_)
             | Self::ContinueExecutionGraphNode { .. }
             | Self::StartExecutionGraph { .. }
             | Self::AcceptExecutionGraphResult { .. }
@@ -441,6 +454,7 @@ impl SessionMutation {
             | Self::DiscardTaskWorktree { .. }
             | Self::ExtendExecutionGraphBudget { .. }
             | Self::ExtendSessionCallPool(_)
+            | Self::SetOrchestration(_)
             | Self::StartExecutionGraph { .. }
             | Self::SubmitAgentTask { .. }
             | Self::AcceptAgentPlan { .. }

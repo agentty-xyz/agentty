@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use ag_contracts::TurnUsage;
 use ag_protocol::GraphDirectiveNode;
@@ -14,9 +16,9 @@ use ag_session::{
 };
 use ag_store::{
     AutomaticTurnClaim, AutomaticTurnRelease, Database, NewOrchestrationEvent,
-    NewOrchestratorDirective, OrchestrationEventKind, OrchestratorDirectiveKey,
-    OrchestratorDirectiveState, OrchestratorTurnRecord, PoolAllotment, PoolGrant,
-    ReportedOrchestratorDirective, SessionOrchestration, SessionTurnMetadata,
+    NewOrchestratorDirective, ORCHESTRATOR_OFF_REFUSAL, OrchestrationEventKind,
+    OrchestratorDirectiveKey, OrchestratorDirectiveState, OrchestratorTurnRecord, PoolAllotment,
+    PoolGrant, ReportedOrchestratorDirective, SessionOrchestration, SessionTurnMetadata,
 };
 
 use super::graph_proposal::{approve_new_graph, seed};
@@ -1697,6 +1699,203 @@ async fn only_an_event_younger_than_an_hour_awaits_an_automatic_turn() -> Result
     // Assert: the old one waits for the user's next brief.
     assert_eq!(awaits, [false, true]);
     assert_eq!(shown_to_user(&database).await?.len(), 1);
+
+    Ok(())
+}
+
+/// An in-memory store whose clock reads the returned value, which starts
+/// at `start`, with `session` seeded.
+async fn clocked(start: i64) -> Result<(Database, Arc<AtomicI64>), Box<dyn Error>> {
+    let clock = Arc::new(AtomicI64::new(start));
+    let reading = Arc::clone(&clock);
+    let database = Database::open_in_memory_with_timestamp_source(Arc::new(move || {
+        reading.load(Ordering::SeqCst)
+    }))
+    .await?;
+    seed(&database).await?;
+
+    Ok((database, clock))
+}
+
+/// Records that every execution's run of `session`'s graphs finished `at`.
+async fn finish_executions(database: &Database, at: i64) -> Result<(), Box<dyn Error>> {
+    sqlx::query(
+        "UPDATE agent_run SET finished_at = ? WHERE id IN (SELECT agent_run_id FROM \
+         execution_graph_execution)",
+    )
+    .bind(at)
+    .execute(database.pool())
+    .await?;
+    sqlx::query(
+        "UPDATE session_operation SET finished_at = ? WHERE id IN (SELECT \
+         attempt.session_operation_id FROM task_attempt attempt JOIN execution_graph_execution \
+         execution ON execution.task_attempt_id = attempt.id)",
+    )
+    .bind(at)
+    .execute(database.pool())
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn switching_the_orchestrator_off_refuses_what_waits_and_on_keeps_its_first_time()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: `session` orchestrates with one directive pending, one
+    // waiting for the user's confirmation, and one unclaimed settlement.
+    const FIRST: i64 = 2_000_000;
+    let (database, clock) = clocked(FIRST).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    persist(&database, pending("one", 2)).await?;
+    let orchestration = database.session_orchestration();
+    orchestration
+        .settle_orchestrator_directive(
+            &key("one", 1),
+            OrchestratorDirectiveState::Pending,
+            OrchestratorDirectiveState::AwaitingConfirmation,
+            "asks first",
+        )
+        .await?;
+    settle_each(&database, &["x1"]).await?;
+
+    // Act
+    clock.store(FIRST + 100, Ordering::SeqCst);
+    let off = orchestration
+        .set_session_orchestration_enabled("session", false)
+        .await?;
+    let off_again = orchestration
+        .set_session_orchestration_enabled("session", false)
+        .await?;
+    let while_off = orchestration_of(&database).await?;
+    let awaits_while_off = orchestration.awaits_automatic_turn("session").await?;
+    let refusals = orchestration
+        .orchestrator_directives("session", OrchestratorDirectiveState::Refused)
+        .await?;
+    clock.store(FIRST + 200, Ordering::SeqCst);
+    let on = orchestration
+        .set_session_orchestration_enabled("session", true)
+        .await?;
+    let switched_on = orchestration_of(&database).await?;
+    let missing = orchestration
+        .set_session_orchestration_enabled("elsewhere", false)
+        .await?;
+
+    // Assert
+    assert_eq!(
+        (off, off_again, on, missing),
+        (Some(2), None, Some(0), None)
+    );
+    assert!(!while_off.is_enabled && !while_off.is_automatic_turn_enabled);
+    assert!(!awaits_while_off);
+    assert_eq!(
+        refusals
+            .iter()
+            .map(|refusal| (refusal.key.position, refusal.detail.as_str()))
+            .collect::<Vec<_>>(),
+        [(0, ORCHESTRATOR_OFF_REFUSAL), (1, ORCHESTRATOR_OFF_REFUSAL)]
+    );
+    assert!(switched_on.is_enabled && switched_on.is_automatic_turn_enabled);
+    assert_eq!(
+        (switched_on.enabled_at, switched_on.switched_on_at),
+        (FIRST, FIRST + 200)
+    );
+    // The settlement recorded before the switch stays for the next brief.
+    assert_eq!(shown_to_user(&database).await?.len(), 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn work_running_across_a_switch_is_recorded_when_it_settles_and_not_what_settled_while_off()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: a node runs while the orchestrator is on, which the user
+    // switches off and on again.
+    const FIRST: i64 = 3_000_000;
+    let (database, clock) = clocked(FIRST).await?;
+    approve_new_graph(&database, "first", "research").await?;
+    clock.store(FIRST + 10, Ordering::SeqCst);
+    claim_inspect(&database).await?;
+    let orchestration = database.session_orchestration();
+    clock.store(FIRST + 20, Ordering::SeqCst);
+    orchestration
+        .set_session_orchestration_enabled("session", false)
+        .await?;
+    clock.store(FIRST + 30, Ordering::SeqCst);
+    orchestration
+        .set_session_orchestration_enabled("session", true)
+        .await?;
+    let succeeded = [
+        settled(OrchestrationEventKind::NodeSucceeded, "inspect", "a1", true),
+        settled(OrchestrationEventKind::GraphSettled, "", "revision:1", true),
+    ];
+
+    // Act: it settles while on; then it settles again, as if it had while
+    // the orchestrator was off.
+    finish_executions(&database, FIRST + 40).await?;
+    let recorded_running = orchestration
+        .record_orchestration_events("session", &succeeded)
+        .await?;
+    finish_executions(&database, FIRST + 25).await?;
+    let settled_while_off = [
+        settled(OrchestrationEventKind::NodeFailed, "inspect", "a2", true),
+        settled(OrchestrationEventKind::GraphSettled, "", "revision:2", true),
+    ];
+    let recordable_while_off = orchestration
+        .recordable_orchestration_events("session", &settled_while_off)
+        .await?;
+    let recorded_while_off = orchestration
+        .record_orchestration_events("session", &settled_while_off)
+        .await?;
+
+    // Assert
+    assert_eq!(recorded_running, 2);
+    assert_eq!(recordable_while_off, [false, false]);
+    assert_eq!(recorded_while_off, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_that_persists_after_the_switch_went_off_has_its_directives_refused()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: a user turn and a queued automatic turn run while the user
+    // switches the orchestrator off.
+    let database = orchestrated_with(&["x1"]).await?;
+    claim(&database, "auto-1").await?;
+    let orchestration = database.session_orchestration();
+    orchestration
+        .set_session_orchestration_enabled("session", false)
+        .await?;
+
+    // Act
+    persist(&database, pending("auto-1", 1)).await?;
+    persist(&database, batch("user", Vec::new())).await?;
+    let refused = orchestration
+        .orchestrator_directives("session", OrchestratorDirectiveState::Refused)
+        .await?;
+    let still_pending = orchestration
+        .orchestrator_directives("session", OrchestratorDirectiveState::Pending)
+        .await?;
+
+    // Assert: what the host refused for itself keeps its reason, and the
+    // automatic turn that applied nothing no longer counts.
+    assert_eq!(still_pending.len(), 0);
+    assert_eq!(
+        refused
+            .iter()
+            .map(|refusal| (
+                refusal.key.batch_id.as_str(),
+                refusal.key.position,
+                refusal.detail.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("auto-1", 0, ORCHESTRATOR_OFF_REFUSAL),
+            ("user", 0, ORCHESTRATOR_OFF_REFUSAL),
+            ("user", 1, "it names a graph the status did not list"),
+        ]
+    );
+    assert_eq!(counted(&database).await?.0, 0);
 
     Ok(())
 }

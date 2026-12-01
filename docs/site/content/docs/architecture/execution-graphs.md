@@ -581,20 +581,27 @@ in the same transaction, with a provider-call pool of 200; later approvals, and 
 proposals, change nothing, and sessions without a row keep plain chat turns. Whether a
 session orchestrates is decided from that row alone, never from a brief having been
 built, so a failed read cannot turn an orchestrated session's turn back into a writing
-one once those turns are read-only. Each turn that answers a chat message the user wrote
-carries an `OrchestratorBrief` that the worker builds through `AppServices` when the
-turn starts; only message admission marks such a turn: a new or queued message, answers
-to questions, or a shown message from a device. Prompts the host composes, such as
-`/apply`, automatic fixes, hidden durable messages, task messages, review-thread turns,
-and graph nodes, carry none. The brief reads only this session's state, projecting each
-graph's progress once so its parts agree, and says it is partial when a graph changed in
-between: the graphs a new graph request may extend, with their handles, names,
-revisions, statuses, and calls left; each node's agent, status, parent, environment,
-error, and the waits the inspector shows; the items waiting for a reply; the session
-document's newest entries; the agent catalog; and the pool, worktree, and writer use.
-Its `limits.calls_allotted_by_chat` counts the calls the chat allotted to graphs it
-started or extended, not calls graphs spend from budgets the user approved, as the
-inspector's `Calls n/200` does. Each identifier, note author, error, wait, and agent
+one once those turns are read-only. The row's `is_enabled` is the switch the graph
+view's `O` turns, together with `is_automatic_turn_enabled`, in one transaction: while
+it is off, no turn reads a brief, no automatic turn is claimed, no settlement is
+recorded as an event, and switching it off refuses every directive still pending or
+awaiting confirmation with `the orchestrator was switched off`. A turn that persists
+while it is off records each directive it sent pending as refused with the same reason,
+in the transaction that persists the turn, and applying a batch whose row reads off
+applies nothing and says so in the chat. Each turn that answers a chat message the user
+wrote carries an `OrchestratorBrief` that the worker builds through `AppServices` when
+the turn starts; only message admission marks such a turn: a new or queued message,
+answers to questions, or a shown message from a device. Prompts the host composes, such
+as `/apply`, automatic fixes, hidden durable messages, task messages, review-thread
+turns, and graph nodes, carry none. The brief reads only this session's state,
+projecting each graph's progress once so its parts agree, and says it is partial when a
+graph changed in between: the graphs a new graph request may extend, with their handles,
+names, revisions, statuses, and calls left; each node's agent, status, parent,
+environment, error, and the waits the inspector shows; the items waiting for a reply;
+the session document's newest entries; the agent catalog; and the pool, worktree, and
+writer use. Its `limits.calls_allotted_by_chat` counts the calls the chat allotted to
+graphs it started or extended, not calls graphs spend from budgets the user approved, as
+the inspector's `Calls n/200` does. Each identifier, note author, error, wait, and agent
 description has its own bound, a node error loses home-directory paths and
 credential-like words, and a worktree conflict is worded without internal graph
 identities. The brief is bounded to 8 graphs of 16 nodes, 8 waiting items, 3 KiB of
@@ -651,8 +658,10 @@ lists it as a waiting confirmation until then. A second cancel of an execution a
 asked about is refused, and a cancel whose execution ended before the answer is closed
 as moot instead of asked. An outcome counts as reported only while it still holds the
 state the brief showed. Directives a restart left pending or unanswered are refused at
-startup, and a failed refusal fails startup. In an orchestrated session a terminal
-message reaches the orchestrator unless `n` moved it to a waiting item; the session API
+startup, and a failed refusal fails startup, as switching the orchestrator off refuses
+its session's. While its orchestrator is on, a terminal message of an orchestrated
+session reaches the orchestrator unless `n` moved it to a waiting item, and while it is
+off it answers the first waiting item, as in a session without one; the session API
 keeps answering items first, and no orchestrator mutation is served to remote devices. A
 brief that cannot be read lets the turn run without one.
 
@@ -665,24 +674,28 @@ completes at a revision, unique by session, kind, graph, node, and execution or
 revision, so a repeat records nothing; a canceled or withdrawn node records none. An
 execution whose settlement its graph's executor has not stored yet, sampled just before
 the read, waits for a later reconcile rather than reading as failed. Only executions
-created since the session began to orchestrate, its `enabled_at`, count, so nothing that
-ran before is announced; a graph whose every execution is older records no completion. A
-reconcile reads the node results and graph name only for settlements not recorded yet,
-and writes nothing when none is new. Each event carries its `[Graph]` notice, naming the
-node and graph in code spans with a failure's cleaned error on one line; one transaction
-marks the event announced, only if it was not, and appends the notice to the transcript,
-so each notice is written exactly once, even by reconciles in two processes, and a
-notice that fails to be written stays for the next reconcile. Once the last reconcile in
-flight for a session ends after one recorded events, the session is reported updated
-once for that wave. A question and an output awaiting approval have their own notice
-instead. The excerpt, the node's answer, error, or questions, keeps its lines, is
-stripped of hidden characters and redacted like node errors, and is cut to 1024 bytes as
-escaped. The next user chat turn's brief lists up to 16 unclaimed events, oldest first,
-each excerpt an equal share of 4 KiB, halved for the brief's size but never below a
-short start; the turn claims exactly the events it lists when it persists, in
-`claimed_batch_id`, and a turn that fails first leaves them for the next one. A row of a
-kind this version does not know is skipped and stays unclaimed. A user turn also shows
-and claims the events of an automatic turn that ended before it finished.
+created since the session first orchestrated, its `enabled_at`, count, so nothing that
+ran before is announced; a graph whose every execution is older records no completion.
+The switch never moves `enabled_at`; switching on sets `switched_on_at`, and a
+settlement counts only while the switch is on and when its execution's run finished at
+or after `switched_on_at`, or has not finished, so what settled while the orchestrator
+was off is never recorded and work still running when it is switched on is. A reconcile
+reads the node results and graph name only for settlements not recorded yet, and writes
+nothing when none is new. Each event carries its `[Graph]` notice, naming the node and
+graph in code spans with a failure's cleaned error on one line; one transaction marks
+the event announced, only if it was not, and appends the notice to the transcript, so
+each notice is written exactly once, even by reconciles in two processes, and a notice
+that fails to be written stays for the next reconcile. Once the last reconcile in flight
+for a session ends after one recorded events, the session is reported updated once for
+that wave. A question and an output awaiting approval have their own notice instead. The
+excerpt, the node's answer, error, or questions, keeps its lines, is stripped of hidden
+characters and redacted like node errors, and is cut to 1024 bytes as escaped. The next
+user chat turn's brief lists up to 16 unclaimed events, oldest first, each excerpt an
+equal share of 4 KiB, halved for the brief's size but never below a short start; the
+turn claims exactly the events it lists when it persists, in `claimed_batch_id`, and a
+turn that fails first leaves them for the next one. A row of a kind this version does
+not know is skipped and stays unclaimed. A user turn also shows and claims the events of
+an automatic turn that ended before it finished.
 
 The app starts an automatic orchestrator turn in a session that has an unclaimed event
 younger than an hour once the whole session is quiescent; older events wait for the
