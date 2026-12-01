@@ -22,7 +22,7 @@ use crate::model::{ModelError, ModelMessage, ModelRequest, ModelResponse};
 use crate::model_profile::ModelProfile;
 use crate::model_registry::{ModelCapabilities, ModelRegistry};
 use crate::recovery::ExecutionIdentity;
-use crate::repetition::{REPETITION_STOP_AT, REPETITION_WINDOW};
+use crate::repetition::REPETITION_STOP_AT;
 use crate::repository::Repository;
 use crate::session::SessionError;
 use crate::store::MemoryStore;
@@ -1612,58 +1612,37 @@ async fn notes_in_reasoning_outlive_the_results_they_describe() {
     }
 }
 
-/// Whether `request` still carries whole the result of the latest read of
-/// `anchor.txt`.
-fn sends_anchor_whole(request: &ModelRequest) -> bool {
-    request
-        .messages()
-        .iter()
-        .rev()
-        .find_map(|message| match message {
-            ModelMessage::ToolResult {
-                call_id, content, ..
-            } if call_id.starts_with("anchor_") => {
-                Some(!content.starts_with(r#"{"context_cleared":"#))
-            }
-            _ => None,
-        })
-        .unwrap_or(false)
-}
+/// Files the rereading model keeps returning to: more than its window
+/// holds, and enough that no three reads of one share the window of recent
+/// identical calls.
+const ANCHORS: usize = 8;
 
-/// A model that reads `anchor.txt`, then a new file in every response until
-/// its request no longer carries the anchor's result whole, and then reads
-/// the anchor again, as a model does whose task needs more than its context
-/// window holds. It reads enough new files in between that no two reads of
-/// the anchor share the window of recent identical calls. It answers
-/// instead of reading the anchor for the `answer_at`th time, or never; it
-/// records every request it received.
+/// A model that reads the same [`ANCHORS`] files in turn, again and again,
+/// as a model does whose task needs more than its context window holds,
+/// with `new_per_cycle` files it never read before after each pass. It
+/// answers in place of its `answer_at`th read, or never; it records every
+/// request it received.
 fn rereading_model(
+    new_per_cycle: usize,
     answer_at: Option<usize>,
 ) -> (crate::model::MockModel, Arc<Mutex<Vec<ModelRequest>>>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&requests);
-    let anchor_reads = AtomicUsize::new(0);
-    let fillers = AtomicUsize::new(REPETITION_WINDOW);
     let mut model = model();
     model.expect_complete().returning(move |request| {
-        let whole = sends_anchor_whole(&request);
         let mut requests = recorded.lock().expect("requests lock");
-        let path = if whole || fillers.fetch_add(1, Ordering::SeqCst) < REPETITION_WINDOW {
-            format!("filler_{}.txt", requests.len())
-        } else if Some(anchor_reads.fetch_add(1, Ordering::SeqCst)) == answer_at {
-            requests.push(request);
-
-            return Ok(response_without_metadata(output()));
-        } else {
-            fillers.store(0, Ordering::SeqCst);
-
-            "anchor.txt".to_string()
-        };
-        let call = read_of(
-            &format!("{}_{}", &path[..6], requests.len()),
-            &json!({"path": path}),
-        );
+        let read = requests.len();
         requests.push(request);
+        if Some(read) == answer_at {
+            return Ok(response_without_metadata(output()));
+        }
+        let position = read % (ANCHORS + new_per_cycle);
+        let path = if position < ANCHORS {
+            format!("anchor_{position}.txt")
+        } else {
+            format!("new_{read}.txt")
+        };
+        let call = read_of(&format!("read_{read}"), &json!({"path": path}));
 
         Ok(response_without_metadata(ModelResponse::ToolCall(call)))
     });
@@ -1697,13 +1676,13 @@ fn small_window_harness(
 #[tokio::test]
 async fn a_turn_that_keeps_fetching_a_removed_result_is_corrected_once_then_stops() {
     // Arrange
-    let (model, requests) = rereading_model(None);
+    let (model, requests) = rereading_model(0, None);
     let events = Arc::new(Mutex::new(Vec::new()));
     let harness = small_window_harness(model, &events);
 
     // Act
     let error = harness
-        .run_once("review the anchor against the fillers", object_schema())
+        .run_once("review the anchors against each other", object_schema())
         .await
         .expect_err("the fifth fetch of the removed result fails the turn");
 
@@ -1713,7 +1692,8 @@ async fn a_turn_that_keeps_fetching_a_removed_result_is_corrected_once_then_stop
         TurnError::RemovedResultsRefetched { fetches: 5, tool } if tool == "read"
     ));
     assert_eq!(error.kind(), crate::ErrorKind::Repetition);
-    assert_eq!(error.error_type(), TurnErrorType::RepeatedToolCalls);
+    assert_eq!(error.error_type(), TurnErrorType::RemovedResultsRefetched);
+    assert_eq!(error.error_type().as_str(), "removed_results_refetched");
     assert_eq!(
         error.to_string(),
         "the task does not fit the model's context window: `read` returned the same result 5 \
@@ -1728,9 +1708,9 @@ async fn a_turn_that_keeps_fetching_a_removed_result_is_corrected_once_then_stop
         ]
     );
     let requests = requests.lock().expect("requests lock");
-    // The turn ends after a bounded number of requests instead of looping:
-    // five reads of the anchor with the new files between them.
-    assert!(requests.len() < 100, "{} requests", requests.len());
+    // The turn ends within six passes over the anchors instead of looping:
+    // a pass may find a file's last result still whole, which is no refetch.
+    assert!(requests.len() <= 6 * ANCHORS, "{} requests", requests.len());
     let corrections: HashSet<String> = requests
         .iter()
         .flat_map(harness_feedback)
@@ -1745,13 +1725,13 @@ async fn a_turn_that_keeps_fetching_a_removed_result_is_corrected_once_then_stop
 #[tokio::test]
 async fn a_turn_that_fetches_a_removed_result_once_more_and_answers_completes() {
     // Arrange
-    let (model, requests) = rereading_model(Some(2));
+    let (model, requests) = rereading_model(0, Some(2 * ANCHORS));
     let events = Arc::new(Mutex::new(Vec::new()));
     let harness = small_window_harness(model, &events);
 
     // Act
     let outcome = harness
-        .run_once("review the anchor against the fillers", object_schema())
+        .run_once("review the anchors against each other", object_schema())
         .await
         .expect("turn succeeds");
 
@@ -1764,6 +1744,28 @@ async fn a_turn_that_fetches_a_removed_result_once_more_and_answers_completes() 
             .iter()
             .all(|feedback| !feedback.contains("with the same arguments"))
     }));
+}
+
+#[tokio::test]
+async fn a_turn_that_revisits_files_among_mostly_new_ones_is_never_stopped() {
+    // Arrange
+    // Ten passes return to the same files, each after three times as many
+    // files the turn never read.
+    let passes = 10;
+    let (model, _requests) = rereading_model(3 * ANCHORS, Some(passes * 4 * ANCHORS));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let harness = small_window_harness(model, &events);
+
+    // Act
+    let outcome = harness
+        .run_once("review the anchors against the new files", object_schema())
+        .await
+        .expect("turn succeeds");
+
+    // Assert
+    assert_eq!(outcome.report().repetition_nudges(), 0);
+    assert_eq!(repetition_events(&events), []);
+    assert_eq!(outcome.report().tool_calls().len(), passes * 4 * ANCHORS);
 }
 
 #[tokio::test]

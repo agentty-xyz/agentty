@@ -1511,9 +1511,8 @@ impl TurnError {
             Self::RepositoryRequired => TurnErrorType::RepositoryRequired,
             Self::ComparisonRepositoryMismatch => TurnErrorType::ComparisonRepositoryMismatch,
             Self::ContextBudgetExceeded { .. } => TurnErrorType::ContextBudget,
-            Self::RepeatedToolCalls { .. } | Self::RemovedResultsRefetched { .. } => {
-                TurnErrorType::RepeatedToolCalls
-            }
+            Self::RepeatedToolCalls { .. } => TurnErrorType::RepeatedToolCalls,
+            Self::RemovedResultsRefetched { .. } => TurnErrorType::RemovedResultsRefetched,
             Self::LimitReached { limit } => TurnErrorType::RunLimit(*limit),
             Self::BudgetRefused { limit } => TurnErrorType::BudgetLedger(*limit),
             Self::CommandJournal { .. }

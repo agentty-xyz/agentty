@@ -985,6 +985,7 @@ impl Engine<'_> {
         let mut share = RoundShare::new(Arc::clone(self.context_estimator), budget);
         let mut repetition = Repetition::None;
         let mut refetch = Repetition::None;
+        rounds.refetched_results.start_round();
         for (index, call) in calls.iter().enumerate() {
             let repeated = rounds.reads.repeat_of(call, context_fit);
             let shortcut = match &repeated {
@@ -1054,15 +1055,21 @@ impl Engine<'_> {
                 (result_bytes, digest),
                 repeated.is_some() || deferred || unavailable || rejected,
             );
-            let counted = if unavailable {
-                rounds.repeated_calls.record_unavailable(call)
-            } else {
+            if matches!(activity, ToolActivity::Write { .. }) {
+                rounds.refetched_results.restart();
+                refetch = Repetition::None;
+            }
+            // A call answered without running fetched nothing.
+            if !unavailable && !deferred {
                 refetch = refetch.max(rounds.refetched_results.record(
                     call,
                     (digest, result_index),
-                    |earlier| context_fit.sends_whole(earlier),
+                    |earlier| context_fit.removed_to_fit(earlier),
                 ));
-
+            }
+            let counted = if unavailable {
+                rounds.repeated_calls.record_unavailable(call)
+            } else {
                 rounds.repeated_calls.record(call, digest)
             };
             repetition = repetition.max(counted);

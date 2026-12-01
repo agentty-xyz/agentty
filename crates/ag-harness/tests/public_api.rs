@@ -1579,53 +1579,24 @@ impl FileSystem for NotesFileSystem {
     }
 }
 
-/// Reads `anchor.txt` again whenever its 12,000-token window no longer
-/// holds the result, after at least twelve reads of new files, and never
-/// answers: its task needs more than the window holds.
+/// Reads the same eight files in turn, again and again, and never answers:
+/// its task needs more than its 12,000-token window holds.
 #[derive(Default)]
 struct RereadingModel {
     /// Requests answered so far.
     requests: AtomicUsize,
-    /// Requests answered since the last anchor read.
-    since_anchor: AtomicUsize,
 }
 
 #[async_trait]
 impl Model for RereadingModel {
-    async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
-        let holds_anchor = request
-            .messages()
-            .iter()
-            .rev()
-            .find_map(|message| match message {
-                ModelMessage::ToolResult {
-                    call_id, content, ..
-                } if call_id.starts_with("anchor-") => {
-                    Some(!content.starts_with(r#"{"context_cleared":"#))
-                }
-                _ => None,
-            });
+    async fn complete(&self, _request: ModelRequest) -> Result<ModelCompletion, ModelError> {
         let requests = self.requests.fetch_add(1, Ordering::SeqCst);
-        let since_anchor = self.since_anchor.fetch_add(1, Ordering::SeqCst);
-        let reads_anchor = requests == 0 || (holds_anchor != Some(true) && since_anchor >= 12);
-        if reads_anchor {
-            self.since_anchor.store(0, Ordering::SeqCst);
-        }
-        let call = if reads_anchor {
-            ToolCall::from_json(
-                format!("anchor-{requests}"),
-                "read",
-                r#"{"path":"anchor.txt"}"#,
-                None,
-            )?
-        } else {
-            ToolCall::from_json(
-                format!("filler-{requests}"),
-                "read",
-                &json!({"path": format!("filler_{requests}.txt")}).to_string(),
-                None,
-            )?
-        };
+        let call = ToolCall::from_json(
+            format!("read-{requests}"),
+            "read",
+            &json!({"path": format!("anchor_{}.txt", requests % 8)}).to_string(),
+            None,
+        )?;
 
         Ok(ModelCompletion::from_response(ModelResponse::ToolCall(
             call,
@@ -1670,7 +1641,7 @@ async fn external_consumer_observes_a_turn_stopped_for_refetching_removed_result
             .starts_with("the task does not fit the model's context window")
     );
     let requests = model.requests.load(Ordering::SeqCst);
-    assert!(requests < 100, "{requests} requests");
+    assert!(requests <= 48, "{requests} requests");
 
     Ok(())
 }

@@ -409,6 +409,10 @@ pub enum TurnErrorType {
     ContextBudget,
     /// The model kept repeating an identical tool call after a nudge.
     RepeatedToolCalls,
+    /// The model kept fetching again results that context fitting had
+    /// removed, after a correction: the task does not fit its context
+    /// window.
+    RemovedResultsRefetched,
     /// The turn reached this limit of its run's [`crate::RunLimits`].
     RunLimit(LimitKind),
     /// The turn's [`crate::budget::BudgetLedger`] refused a request at this
@@ -435,6 +439,7 @@ impl TurnErrorType {
             Self::ApprovalTimeout => crate::telemetry::ERROR_APPROVAL_TIMEOUT,
             Self::ContextBudget => crate::telemetry::ERROR_CONTEXT_BUDGET,
             Self::RepeatedToolCalls => crate::telemetry::ERROR_REPEATED_TOOL_CALLS,
+            Self::RemovedResultsRefetched => crate::telemetry::ERROR_REMOVED_RESULTS_REFETCHED,
             Self::RunLimit(LimitKind::ModelRequests) => {
                 crate::telemetry::ERROR_RUN_LIMIT_MODEL_REQUESTS
             }

@@ -1350,6 +1350,7 @@ pub ag_harness::lifecycle::TurnErrorType::Cancelled
 pub ag_harness::lifecycle::TurnErrorType::ComparisonRepositoryMismatch
 pub ag_harness::lifecycle::TurnErrorType::ContextBudget
 pub ag_harness::lifecycle::TurnErrorType::Model(ag_harness::model::ModelErrorType)
+pub ag_harness::lifecycle::TurnErrorType::RemovedResultsRefetched
 pub ag_harness::lifecycle::TurnErrorType::RepeatedToolCalls
 pub ag_harness::lifecycle::TurnErrorType::RepositoryRequired
 pub ag_harness::lifecycle::TurnErrorType::RunLimit(ag_harness::LimitKind)

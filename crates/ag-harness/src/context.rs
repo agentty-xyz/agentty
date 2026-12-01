@@ -1679,6 +1679,18 @@ impl ContextFit {
                 .is_none_or(|entry| entry.changes == 0)
     }
 
+    /// Returns whether the last request left out, cleared, or cut the
+    /// current turn's canonical message at `index` to fit the context
+    /// window. A result cleared because a later call superseded it was not:
+    /// the request still shows what it held, in the newer result.
+    pub(crate) fn removed_to_fit(&self, index: usize) -> bool {
+        !self.sends_whole(index)
+            && self
+                .messages
+                .get(index)
+                .is_none_or(|entry| entry.changes & SUPERSEDED_FLAG == 0)
+    }
+
     /// Returns the capacity `budget` leaves after reserved output.
     fn capacity(budget: ContextBudget) -> u64 {
         budget.max_request_weight().get() - budget.reserved_output_weight()

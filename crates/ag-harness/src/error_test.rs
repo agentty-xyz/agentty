@@ -283,7 +283,9 @@ fn label_admits(label: TurnErrorType, kind: ErrorKind) -> bool {
         TurnErrorType::Tool => matches!(kind, ErrorKind::ToolFailed | ErrorKind::Config),
         TurnErrorType::ApprovalTimeout => kind == ErrorKind::ApprovalTimeout,
         TurnErrorType::ContextBudget => kind == ErrorKind::ContextOverflow,
-        TurnErrorType::RepeatedToolCalls => kind == ErrorKind::Repetition,
+        TurnErrorType::RepeatedToolCalls | TurnErrorType::RemovedResultsRefetched => {
+            kind == ErrorKind::Repetition
+        }
         TurnErrorType::RunLimit(limit) | TurnErrorType::BudgetLedger(limit) => {
             kind == ErrorKind::BudgetExhausted(limit)
         }

@@ -19,14 +19,14 @@ pub(crate) const REPETITION_NUDGE_AT: usize = 3;
 pub(crate) const REPETITION_STOP_AT: usize = 5;
 
 /// Fetches of one identical result, each after context fitting removed the
-/// copy before it, after which the next request carries a request-only
-/// correction. The note that stands in for removed results invites one
-/// narrowed re-read, so the first fetch after a removal is not counted
-/// against the turn.
+/// copy before it, from which the next request may carry a request-only
+/// correction (see [`RefetchedResults`]). The note that stands in for
+/// removed results invites one narrowed re-read, so the first fetch after a
+/// removal is not counted against the turn.
 pub(crate) const REFETCH_NUDGE_AT: usize = 3;
 
 /// Fetches of one identical result, each after context fitting removed the
-/// copy before it, that fail the turn with
+/// copy before it, from which a turn that mostly refetches fails with
 /// [`crate::TurnError::RemovedResultsRefetched`]; the model ignored the
 /// correction. It equals [`REPETITION_STOP_AT`]: the same call returned the
 /// same result that many times.
@@ -142,73 +142,107 @@ impl RepeatedCalls {
 
 /// Results the current turn fetched again after context fitting removed
 /// them: the same tool with the same canonical arguments returned the same
-/// result as an earlier call whose result the last request no longer sent
-/// whole. A turn whose task fits its context window re-reads a removed
-/// result at most now and then; one that keeps fetching the same result
-/// only for it to be removed again makes no progress, however many valid
-/// requests it sends, and no identical calls ever gather in the window of
-/// [`RepeatedCalls`].
+/// result as an earlier call whose result was removed or cut to fit the
+/// context window. A turn whose task fits its window re-reads a removed
+/// result now and then among mostly new results; one that mostly fetches
+/// results it already had, only for them to be removed again, makes no
+/// progress, however many valid requests it sends, and no identical calls
+/// ever gather in the window of [`RepeatedCalls`].
 ///
+/// The turn is corrected, then stopped, only while both hold: one result
+/// reached its fetch threshold, and the turn's refetches are not fewer than
+/// the distinct results it acquired. An investigation that keeps reaching
+/// new results may therefore return to one file any number of times, and a
+/// new search or command counts as a new result rather than as a reset.
 /// Keying on the result keeps re-reading a changed file or polling a
-/// changing command from counting. A `write` or `bash` call that ran and
-/// differs from every call counted so far is progress, so it restarts the
-/// counts: a long turn that edits between its re-reads is never stopped.
+/// changing command from counting as a refetch. An applied `write` is
+/// progress whatever was read around it, so it restarts every count (see
+/// [`Self::restart`]).
+///
+/// The correction is sent once between restarts: it describes the turn's
+/// pattern, not one result, and repeating it would spend the window it
+/// asks the model to save. A model that reaches enough new results between
+/// its refetches, such as by varying a search, is not stopped.
 #[derive(Default)]
 pub(crate) struct RefetchedResults {
     /// Fetches and the latest result's request index, by identical call.
     fetched: HashMap<u64, (usize, usize)>,
-    nudged: bool,
+    /// Distinct results acquired since the last restart.
+    new_results: usize,
+    /// Round whose calls earned the correction, if it was sent.
+    nudged_in: Option<usize>,
+    /// Fetches of results removed before, since the last restart.
+    refetches: usize,
+    round: usize,
 }
 
 impl RefetchedResults {
+    /// Starts the next response's calls. The turn stops only for a call of
+    /// a later response than the one that earned the correction, so the
+    /// model has seen the correction first.
+    pub(crate) fn start_round(&mut self) {
+        self.round += 1;
+    }
+
+    /// Forgets every count and the correction: an applied `write` changed
+    /// the repository, so the turn progressed.
+    pub(crate) fn restart(&mut self) {
+        self.fetched.clear();
+        self.new_results = 0;
+        self.nudged_in = None;
+        self.refetches = 0;
+    }
+
     /// Records one handled `call` whose result, with digest `result_digest`,
     /// is the request message at `result_index`, and returns what fetching
-    /// it again means when `sends_whole` reports that the last request no
-    /// longer sent the earlier identical result whole. A call with malformed
-    /// arguments has its own bound and is never recorded.
+    /// it again means when `removed` reports that the earlier identical
+    /// result at the given index was removed or cut to fit the context
+    /// window. A call with malformed arguments has its own bound and is
+    /// never recorded.
     pub(crate) fn record<'a>(
         &mut self,
         call: &'a ToolCall,
         (result_digest, result_index): (u64, usize),
-        sends_whole: impl FnOnce(usize) -> bool,
+        removed: impl FnOnce(usize) -> bool,
     ) -> Repetition<'a> {
         if call.malformed_arguments().is_some() {
             return Repetition::None;
         }
         let key = identical_call_key(call, result_digest);
         let Some((fetches, latest_index)) = self.fetched.get_mut(&key) else {
-            if call.read_arguments().is_none() {
-                self.fetched.clear();
-                self.nudged = false;
-            }
             self.fetched.insert(key, (1, result_index));
+            self.new_results += 1;
 
             return Repetition::None;
         };
-        let removed = !sends_whole(*latest_index);
+        let refetched = removed(*latest_index);
         *latest_index = result_index;
-        if !removed {
+        if !refetched {
             return Repetition::None;
         }
         *fetches += 1;
+        self.refetches += 1;
         let repeats = *fetches;
+        if repeats < REFETCH_NUDGE_AT || self.refetches < self.new_results {
+            return Repetition::None;
+        }
 
-        if repeats >= REFETCH_STOP_AT {
-            Repetition::Stop {
+        match self.nudged_in {
+            None => {
+                self.nudged_in = Some(self.round);
+
+                Repetition::Nudge {
+                    repeats,
+                    tool: call.name(),
+                    unavailable: false,
+                }
+            }
+            Some(round) if round < self.round && repeats >= REFETCH_STOP_AT => Repetition::Stop {
                 repeats,
                 tool: call.name(),
                 unavailable: false,
-            }
-        } else if repeats >= REFETCH_NUDGE_AT && !self.nudged {
-            self.nudged = true;
-
-            Repetition::Nudge {
-                repeats,
-                tool: call.name(),
-                unavailable: false,
-            }
-        } else {
-            Repetition::None
+            },
+            Some(_) => Repetition::None,
         }
     }
 }

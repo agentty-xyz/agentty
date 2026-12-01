@@ -590,15 +590,20 @@ async fn review(
   the context window holds, context fitting removes earlier results and the model may
   fetch them again, only for them to be removed again; every such request succeeds, and
   the calls are too far apart to count as repeated. The turn therefore also counts each
-  call that returns the same result as an earlier identical call whose result the last
-  request no longer carried whole. One such fetch is expected. At the third fetch of one
-  result the next request carries request-only feedback, once, telling the model to work
-  from what it still has and to read narrower ranges; at the fifth the turn fails with
-  `TurnError::RemovedResultsRefetched`, which reports `ErrorKind::Repetition` and whose
-  message says the task does not fit the model's context window. A `write` or `bash`
-  call that ran unlike any counted so far restarts the counts, so a turn that keeps
-  editing is never stopped, however long it runs. The feedback and the stop are counted
-  and emitted like those of repeated calls.
+  call that returns the same result as an earlier identical call whose result was
+  removed or cut to fit the window; a result cleared because a newer call superseded it
+  does not count. The turn acts only while it mostly re-acquires: its refetches are not
+  fewer than the distinct results it acquired, and one result reached its threshold. An
+  investigation that keeps reaching new results may therefore revisit a file any number
+  of times. From the third fetch of one result the next request carries request-only
+  feedback, once, telling the model to work from what it still has and to read narrower
+  ranges; from the fifth, in a later response, the turn fails with
+  `TurnError::RemovedResultsRefetched`, which reports `ErrorKind::Repetition`, is
+  labeled `removed_results_refetched` in telemetry, and says the task does not fit the
+  model's context window. An applied `write` restarts every count, so a turn that keeps
+  editing is never stopped, however long it runs. A model that reaches enough new
+  results between its refetches, such as by varying a search, is not stopped. The
+  feedback and the stop are counted and emitted like those of repeated calls.
 
 Input is anything `Into<TurnInput>`: a string, or ordered `InputBlock`s mixing text with
 PNG/JPEG images for models that declare image support.

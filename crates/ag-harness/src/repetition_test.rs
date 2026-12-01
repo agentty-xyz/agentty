@@ -296,8 +296,8 @@ fn unavailable_feedback_says_the_calls_did_not_run() {
     )));
 }
 
-/// Records `call` returning `result` `times` times, each after the copy
-/// before it was removed, and returns each outcome.
+/// Records `call` returning `result` `times` times, each in its own
+/// response after the copy before it was removed, and returns each outcome.
 fn refetch_times<'a>(
     results: &mut RefetchedResults,
     call: &'a ToolCall,
@@ -305,8 +305,115 @@ fn refetch_times<'a>(
     times: usize,
 ) -> Vec<Repetition<'a>> {
     (0..times)
-        .map(|index| results.record(call, (result_digest(result), index), |_| false))
+        .map(|index| {
+            results.start_round();
+
+            results.record(call, (result_digest(result), index), |_| true)
+        })
         .collect()
+}
+
+/// Records `count` reads of files named after `prefix`, none read before.
+fn record_new_results(results: &mut RefetchedResults, prefix: &str, count: usize) {
+    for index in 0..count {
+        let call = read(&format!("src/{prefix}_{index}.rs"));
+        let outcome = results.record(&call, (result_digest(prefix), index), |_| true);
+        assert_eq!(outcome, Repetition::None);
+    }
+}
+
+#[test]
+fn steady_progress_with_occasional_revisits_is_never_stopped() {
+    // Arrange
+    let mut results = RefetchedResults::default();
+    let anchor = read("src/lib.rs");
+    let mut outcomes = Vec::new();
+
+    // Act
+    for cycle in 0..REFETCH_STOP_AT * 4 {
+        record_new_results(&mut results, &format!("cycle_{cycle}"), 3);
+        outcomes.extend(refetch_times(&mut results, &anchor, "same", 1));
+    }
+
+    // Assert
+    assert!(outcomes.iter().all(|outcome| *outcome == Repetition::None));
+}
+
+#[test]
+fn a_turn_that_mostly_refetches_beside_new_searches_is_corrected_then_stops() {
+    // Arrange
+    // Each cycle fetches the same two files again and runs one new search.
+    let mut results = RefetchedResults::default();
+    let files = [read("src/lib.rs"), read("src/lib_test.rs")];
+    let mut outcomes = Vec::new();
+
+    // Act
+    for cycle in 0..REFETCH_STOP_AT {
+        for file in &files {
+            outcomes.extend(refetch_times(&mut results, file, "same", 1));
+        }
+        record_new_results(&mut results, &format!("search_{cycle}"), 1);
+    }
+
+    // Assert
+    let acted: Vec<_> = outcomes
+        .iter()
+        .enumerate()
+        .filter(|(_, outcome)| **outcome != Repetition::None)
+        .collect();
+    assert_eq!(
+        acted,
+        [
+            (
+                5,
+                &Repetition::Nudge {
+                    repeats: REFETCH_NUDGE_AT,
+                    tool: "read",
+                    unavailable: false,
+                }
+            ),
+            (
+                8,
+                &Repetition::Stop {
+                    repeats: REFETCH_STOP_AT,
+                    tool: "read",
+                    unavailable: false,
+                }
+            ),
+            (
+                9,
+                &Repetition::Stop {
+                    repeats: REFETCH_STOP_AT,
+                    tool: "read",
+                    unavailable: false,
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn the_turn_stops_only_in_a_later_response_than_its_correction() {
+    // Arrange
+    // New results outnumber the refetches until the anchor passed the stop
+    // threshold, so the correction comes late.
+    let mut results = RefetchedResults::default();
+    let anchor = read("src/lib.rs");
+    record_new_results(&mut results, "new", REFETCH_STOP_AT * 2);
+    let quiet = refetch_times(&mut results, &anchor, "same", REFETCH_STOP_AT * 2 + 1);
+
+    // Act
+    results.start_round();
+    let corrected = results.record(&anchor, (result_digest("same"), 90), |_| true);
+    let same_response = results.record(&anchor, (result_digest("same"), 91), |_| true);
+    results.start_round();
+    let next_response = results.record(&anchor, (result_digest("same"), 92), |_| true);
+
+    // Assert
+    assert!(quiet.iter().all(|outcome| *outcome == Repetition::None));
+    assert!(matches!(corrected, Repetition::Nudge { .. }));
+    assert_eq!(same_response, Repetition::None);
+    assert!(matches!(next_response, Repetition::Stop { .. }));
 }
 
 #[test]
@@ -380,7 +487,7 @@ fn a_repeat_of_a_result_still_sent_whole_is_not_a_refetch() {
             results.record(&call, (result_digest("same"), index + 10), |earlier| {
                 asked.push(earlier);
 
-                true
+                false
             })
         })
         .collect();
@@ -403,7 +510,7 @@ fn a_changed_result_is_not_a_refetch() {
             results.record(
                 &call,
                 (result_digest(&format!("tick {index}")), index),
-                |_| false,
+                |_| true,
             )
         })
         .collect();
@@ -413,19 +520,17 @@ fn a_changed_result_is_not_a_refetch() {
 }
 
 #[test]
-fn a_new_write_restarts_the_refetch_counts_and_the_correction() {
+fn a_restart_forgets_the_refetch_counts_and_the_correction() {
     // Arrange
     let mut results = RefetchedResults::default();
     let call = read("src/lib.rs");
-    let edit = write("src/lib.rs");
     refetch_times(&mut results, &call, "same", REFETCH_STOP_AT - 1);
 
     // Act
-    let after_write = results.record(&edit, (result_digest("applied"), 9), |_| false);
+    results.restart();
     let outcomes = refetch_times(&mut results, &call, "same", REFETCH_NUDGE_AT);
 
     // Assert
-    assert_eq!(after_write, Repetition::None);
     assert_eq!(
         outcomes,
         [
@@ -441,7 +546,7 @@ fn a_new_write_restarts_the_refetch_counts_and_the_correction() {
 }
 
 #[test]
-fn a_command_refetched_with_the_same_output_does_not_restart_the_counts() {
+fn a_command_refetched_with_the_same_output_stops_like_a_read() {
     // Arrange
     let mut results = RefetchedResults::default();
     let call = bash("cargo test");
@@ -486,9 +591,13 @@ fn calls_whose_arguments_differ_only_in_spelling_fetch_the_same_result() {
     let outcomes: Vec<_> = calls
         .iter()
         .enumerate()
-        .map(|(index, call)| results.record(call, (result_digest("same"), index), |_| false))
+        .map(|(index, call)| {
+            results.start_round();
+
+            results.record(call, (result_digest("same"), index), |_| true)
+        })
         .collect();
-    let other_range = results.record(&narrower, (result_digest("same"), 9), |_| false);
+    let other_range = results.record(&narrower, (result_digest("same"), 9), |_| true);
 
     // Assert
     assert_eq!(
