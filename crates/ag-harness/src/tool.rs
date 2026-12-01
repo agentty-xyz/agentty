@@ -1114,7 +1114,9 @@ impl<'de> Deserialize<'de> for WriteArguments {
     }
 }
 
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+/// Whether `value` is its type's default, which serialized records leave
+/// out.
+pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     value == &T::default()
 }
 

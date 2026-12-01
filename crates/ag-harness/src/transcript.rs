@@ -21,6 +21,7 @@ use crate::input::InputBlock;
 use crate::limit::LimitKind;
 use crate::model::ModelMessage;
 use crate::run::{RunOutput, Usage};
+use crate::schema_contract;
 use crate::store::StoredTurn;
 use crate::tool::ToolCall;
 use crate::usage::{Cost, TurnUsage};
@@ -209,8 +210,22 @@ impl TurnRecord {
             turn: TurnIndex::from_position(turn.position),
             usage: usage.map(|usage| usage.usage),
         };
-        for message in turn.messages {
-            record.push_message(message, turn.text_output);
+        // Only a completed turn has a final answer; a failed or interrupted
+        // one keeps the answers cut short before it stopped as messages.
+        let last = (turn.status == TurnStatus::Completed)
+            .then(|| {
+                turn.messages.iter().rposition(|message| {
+                    matches!(
+                        message,
+                        ModelMessage::Assistant(_) | ModelMessage::AssistantReasoning { .. }
+                    )
+                })
+            })
+            .flatten();
+        let mut cut_short = String::new();
+        for (index, message) in turn.messages.into_iter().enumerate() {
+            let answer = (Some(index) == last, &mut cut_short);
+            record.push_message(message, turn.text_output, answer);
         }
 
         record
@@ -222,8 +237,15 @@ impl TurnRecord {
         ErrorKind::from_stored_name(stored).map(|kind| TurnFailure { kind })
     }
 
-    /// Adds one persisted message of the turn.
-    fn push_message(&mut self, message: ModelMessage, text_output: bool) {
+    /// Adds one persisted message of the turn; `answer` says whether it is
+    /// the turn's last answer, and holds the text answers cut short before
+    /// it.
+    fn push_message(
+        &mut self,
+        message: ModelMessage,
+        text_output: bool,
+        answer: (bool, &mut String),
+    ) {
         match message {
             ModelMessage::User(text) => self.input.push(TranscriptInput::Text { text }),
             ModelMessage::UserInput(input) => self
@@ -235,13 +257,13 @@ impl TurnRecord {
             ModelMessage::ToolResult {
                 call_id, content, ..
             } => self.answer_call(&call_id, content),
-            ModelMessage::Assistant(content) => self.push_output(content, text_output),
+            ModelMessage::Assistant(content) => self.push_answer(content, text_output, answer),
             ModelMessage::AssistantReasoning {
                 content,
                 reasoning_content,
             } => {
                 self.push_reasoning(Some(&reasoning_content));
-                self.push_output(content, text_output);
+                self.push_answer(content, text_output, answer);
             }
             ModelMessage::System(_) => {}
         }
@@ -288,11 +310,30 @@ impl TurnRecord {
         }
     }
 
-    /// Adds the final output: text in text output mode, otherwise its JSON,
-    /// kept as text if it does not parse.
-    fn push_output(&mut self, content: String, text_output: bool) {
+    /// Adds an assistant answer. Only a completed turn's last answer is its
+    /// final output: text in text output mode, joined after the answers cut
+    /// short before it as the live run joined them, otherwise its JSON, kept
+    /// as text if it does not parse. Any other answer is one its provider
+    /// cut short, added as a message as the live run streamed it.
+    fn push_answer(
+        &mut self,
+        content: String,
+        text_output: bool,
+        (last, cut_short): (bool, &mut String),
+    ) {
+        if !last {
+            if text_output {
+                cut_short.push_str(&content);
+            }
+            self.items.push(Item::Message { text: content });
+
+            return;
+        }
         let output = if text_output {
-            RunOutput::Text(content)
+            let mut answer = std::mem::take(cut_short) + &content;
+            schema_contract::clip_to_content_bound(&mut answer);
+
+            RunOutput::Text(answer)
         } else {
             serde_json::from_str(&content).map_or(RunOutput::Text(content.clone()), RunOutput::Json)
         };

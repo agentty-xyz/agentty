@@ -132,6 +132,10 @@ impl TurnActivity {
                     "Could not summarize earlier turns ({reason}); the oldest no longer fit and \
                      were dropped from the context."
                 )),
+            TurnNotice::OutputIncomplete => TranscriptNotice::OutputIncomplete.format(
+                "The model kept hitting its output limit, so the answer below is cut off. Ask it \
+                 to continue, or to answer in smaller pieces.",
+            ),
         };
         self.notices.push(text);
     }

@@ -77,6 +77,8 @@ async fn ask() -> Result<(), Box<dyn std::error::Error>> {
             // request.
             println!("{} function calls", calls.len());
         }
+        // The output-token limit cut the response short; continue or give up.
+        Completion::Truncated { text, .. } => println!("cut short after: {text}"),
     }
 
     Ok(())
@@ -86,17 +88,19 @@ async fn ask() -> Result<(), Box<dyn std::error::Error>> {
 The public response contract is always JSON Schema. Muse receives native `json_schema`
 wire requests; Kimi and Qwen use their supported `json_object` mode plus a schema
 instruction, then all three undergo the same local validation. Tool calls are
-intermediate responses and are never executed by this crate. Text a model writes beside
-its calls is kept on the first call (`ToolCall::assistant_text`) and replayed as that
-assistant message's `content`. An optional `GenerationOptions::prompt_cache_key` is sent
-as `prompt_cache_key` to Muse and Kimi, which route requests sharing a key to the
-backend holding their cached prefix; Qwen requests leave it off. A request that asks for
-another schema than the conversation it continues sets
-`GenerationOptions::prefix_schema` to the conversation's schema: Kimi and Qwen keep
-stating that one in their leading schema instruction, so the request keeps the cached
-prefix (`Router::keeps_prefix_across_schemas`), and the caller states the requested
-schema after the conversation; Muse receives the requested schema natively. Provider
-selection is explicit; routing does not retry a request on another provider.
+intermediate responses and are never executed by this crate. A response stopped at its
+output-token limit, or an Anthropic paused turn, returns as `Completion::Truncated` with
+the text and calls it got to; it is never validated, and the call the stop cut short
+carries `{}` as its arguments. Text a model writes beside its calls is kept on the first
+call (`ToolCall::assistant_text`) and replayed as that assistant message's `content`. An
+optional `GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse and
+Kimi, which route requests sharing a key to the backend holding their cached prefix;
+Qwen requests leave it off. A request that asks for another schema than the conversation
+it continues sets `GenerationOptions::prefix_schema` to the conversation's schema: Kimi
+and Qwen keep stating that one in their leading schema instruction, so the request keeps
+the cached prefix (`Router::keeps_prefix_across_schemas`), and the caller states the
+requested schema after the conversation; Muse receives the requested schema natively.
+Provider selection is explicit; routing does not retry a request on another provider.
 
 Each specification retries failed requests under its `RetryPolicy`
 (`ProviderSpec::with_retry`). The default, which every preset keeps, retries a `429`

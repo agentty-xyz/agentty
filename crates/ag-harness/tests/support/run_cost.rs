@@ -12,6 +12,8 @@ use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::sync::Arc;
 
+#[cfg(feature = "providers-anthropic")]
+use ag_harness::RunOutput;
 use ag_harness::catalog::{ModelSpec, Pricing, PricingSource};
 #[cfg(feature = "providers-anthropic")]
 use ag_harness::model::ModelClient;
@@ -230,7 +232,8 @@ async fn max_tokens_server() -> MockServer {
 
 #[cfg(feature = "providers-anthropic")]
 #[tokio::test]
-async fn requests_cut_off_at_max_tokens_keep_their_usage_and_cost() -> Result<(), Box<dyn Error>> {
+async fn responses_still_cut_off_after_two_continuations_end_incomplete_with_their_usage()
+-> Result<(), Box<dyn Error>> {
     // Arrange
     let server = max_tokens_server().await;
     let spec = ProviderSpec::new(
@@ -263,30 +266,47 @@ async fn requests_cut_off_at_max_tokens_keep_their_usage_and_cost() -> Result<()
     let totals = session.usage().await?;
 
     // Assert
-    let error = outcome.result.as_ref().err().ok_or("the run must fail")?;
-    assert!(error.to_string().contains("max_tokens"), "{error}");
-    assert_eq!((outcome.usage.input, outcome.usage.output), (1_000, 4_096));
-    assert_eq!(outcome.usage.unreported_requests, 0);
-    // 1,000 input tokens at $3 and 4,096 output tokens at $15 per million.
-    let cost = Some((3_000 + 61_440, PricingSource::Host));
-    assert_eq!(priced(outcome.cost), cost);
-    let [request] = outcome.report.model_requests() else {
-        return Err("the report must list the failed request".into());
-    };
     assert_eq!(
-        request.completion().map(CompletionMetadata::finish_reason),
-        Some("max_tokens")
+        outcome.result.as_ref().ok(),
+        Some(&RunOutput::Incomplete(
+            "{\"answer\": \"unfinish".to_string()
+        ))
     );
-    let streamed_usage: Vec<_> = events
+    assert_eq!(outcome.report.output_continuations(), 2);
+    assert!(outcome.report.output_incomplete());
+    assert_eq!((outcome.usage.input, outcome.usage.output), (3_000, 12_288));
+    assert_eq!(outcome.usage.unreported_requests, 0);
+    // 1,000 input tokens at $3 and 4,096 output tokens at $15 per million,
+    // for each of the three requests.
+    let request_cost = 3_000 + 61_440;
+    let cost = Some((3 * request_cost, PricingSource::Host));
+    assert_eq!(priced(outcome.cost), cost);
+    let finish_reasons: Vec<_> = outcome
+        .report
+        .model_requests()
+        .iter()
+        .map(|request| request.completion().map(CompletionMetadata::finish_reason))
+        .collect();
+    assert_eq!(finish_reasons, [Some("max_tokens"); 3]);
+    let streamed_costs: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.kind {
-            RunEventKind::ModelRequestCompleted { cost, usage, .. } => {
-                Some((priced(*cost), *usage))
-            }
+            RunEventKind::ModelRequestCompleted { cost, .. } => Some(priced(*cost)),
             _ => None,
         })
         .collect();
-    assert_eq!(streamed_usage, [(cost, outcome.usage)]);
+    assert_eq!(
+        streamed_costs,
+        [Some((request_cost, PricingSource::Host)); 3]
+    );
+    let continued = server
+        .received_requests()
+        .await
+        .and_then(|requests| requests.get(1).map(|request| request.body.clone()))
+        .ok_or("the turn must continue")?;
+    let continued = String::from_utf8(continued)?;
+    assert!(continued.contains("unfinish"), "{continued}");
+    assert!(continued.contains("hit the output limit"), "{continued}");
     assert_eq!(transcript[0].usage, Some(outcome.usage));
     assert_eq!(priced(transcript[0].cost), cost);
     assert_eq!(totals.usage, outcome.usage);

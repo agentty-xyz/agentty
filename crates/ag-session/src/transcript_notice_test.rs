@@ -32,6 +32,7 @@ fn test_transcript_notice_prefixes_match_canonical_labels() {
             TranscriptNotice::MainCheckoutWarning,
             "[Main Checkout Warning]",
         ),
+        (TranscriptNotice::OutputIncomplete, "[Incomplete Answer]"),
         (TranscriptNotice::PasteImageError, "[Paste Image Error]"),
         (TranscriptNotice::QueueError, "[Queue Error]"),
         (TranscriptNotice::Rebase, "[Sync]"),

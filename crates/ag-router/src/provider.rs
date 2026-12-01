@@ -290,6 +290,35 @@ impl Router {
                 .await?
             }
         };
+
+        Self::complete(&request, response)
+    }
+
+    /// Resolves a `provider/model` identifier to its configured, valid
+    /// provider specification: the one restricted to `model`, or else the
+    /// one serving every model of the provider.
+    fn route<'id>(&self, id: &'id str) -> Result<(&ProviderSpec, &'id str), ModelError> {
+        let (prefix, model) = id.split_once('/').ok_or(ModelError::InvalidModelId)?;
+        if model.trim().is_empty() || prefix.trim().is_empty() {
+            return Err(ModelError::InvalidModelId);
+        }
+        let spec = self
+            .specs
+            .get(&(prefix.to_string(), Some(model.to_string())))
+            .or_else(|| self.specs.get(&(prefix.to_string(), None)))
+            .ok_or(ModelError::NoProviderSpec)?;
+        spec.validate()?;
+
+        Ok((spec, model))
+    }
+
+    /// Validates the decoded `response` to `request` into its completion: an
+    /// answer against the request's schema, or as bounded nonblank text
+    /// without one; text cut short is bounded too.
+    fn complete(
+        request: &ModelRequest,
+        response: GeneratedResponse,
+    ) -> Result<Completion, ModelError> {
         match response {
             GeneratedResponse::Output {
                 metadata,
@@ -326,26 +355,24 @@ impl Router {
             GeneratedResponse::ToolCalls { calls, metadata } => {
                 Ok(Completion::ToolCalls { calls, metadata })
             }
+            GeneratedResponse::Truncated {
+                calls,
+                metadata,
+                reasoning_content,
+                text,
+            } => {
+                ensure_content_size(&text)
+                    .map_err(|error| ModelError::from(error).with_metadata(metadata.clone()))?;
+
+                Ok(Completion::Truncated {
+                    calls,
+                    metadata,
+                    reasoning_content,
+                    text,
+                })
+            }
             GeneratedResponse::Failed { error, metadata } => Err(error.with_metadata(metadata)),
         }
-    }
-
-    /// Resolves a `provider/model` identifier to its configured, valid
-    /// provider specification: the one restricted to `model`, or else the
-    /// one serving every model of the provider.
-    fn route<'id>(&self, id: &'id str) -> Result<(&ProviderSpec, &'id str), ModelError> {
-        let (prefix, model) = id.split_once('/').ok_or(ModelError::InvalidModelId)?;
-        if model.trim().is_empty() || prefix.trim().is_empty() {
-            return Err(ModelError::InvalidModelId);
-        }
-        let spec = self
-            .specs
-            .get(&(prefix.to_string(), Some(model.to_string())))
-            .or_else(|| self.specs.get(&(prefix.to_string(), None)))
-            .ok_or(ModelError::NoProviderSpec)?;
-        spec.validate()?;
-
-        Ok((spec, model))
     }
 }
 

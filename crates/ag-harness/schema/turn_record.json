@@ -412,7 +412,7 @@
       ]
     },
     "RunOutput": {
-      "description": "Validated final output of a successful run.\n\nIt serializes as `{\"type\": \"json\" | \"text\", \"value\": ...}`.",
+      "description": "Final output of a successful run.\n\nIt serializes as `{\"type\": \"json\" | \"text\" | \"incomplete\", \"value\": ...}`.",
       "oneOf": [
         {
           "description": "JSON output validated against the run's output schema.",
@@ -436,6 +436,23 @@
             "type": {
               "type": "string",
               "const": "text"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "description": "The partial answer of a run whose final response its provider still\nstopped before it finished after the turn's continuations, as\n[`crate::turn::TurnReport::output_incomplete`] reports: in text\noutput mode the text of the responses cut short joined, otherwise\nthe raw, unvalidated JSON text of the latest one. A text answer\njoined past the response content bound is also cut to it and\nreported incomplete.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "incomplete"
             },
             "value": {
               "type": "string"

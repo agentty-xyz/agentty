@@ -43,4 +43,8 @@ pub enum TurnNotice {
         /// The caches kept per session, named for the user, such as `Cargo`.
         caches: Vec<String>,
     },
+    /// The model's final response stayed cut off at its output limit after
+    /// the turn asked it to continue, so the turn's answer is the partial
+    /// one it got to.
+    OutputIncomplete,
 }

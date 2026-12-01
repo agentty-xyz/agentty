@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use super::{
     ContentSizeWriter, DIAGNOSTIC_LIMIT_CHARS, OutputSchema, OutputSchemaError,
-    OutputValidationError, RESPONSE_CONTENT_LIMIT_BYTES, RESPONSE_TAIL_LIMIT_CHARS,
-    SCHEMA_LIMIT_BYTES, bounded_diagnostic, response_tail, strip_reasoning,
+    OutputValidationError, RESPONSE_CONTENT_LIMIT_BYTES, SCHEMA_LIMIT_BYTES, bounded_diagnostic,
+    strip_reasoning,
 };
 
 fn object_schema() -> Value {
@@ -696,17 +696,4 @@ fn bounds_long_diagnostic() {
         summary,
         format!("{} ...", "é".repeat(DIAGNOSTIC_LIMIT_CHARS))
     );
-}
-
-#[test]
-fn response_tail_keeps_the_last_characters_of_nonblank_content() {
-    // Arrange
-    let fitting = "é".repeat(RESPONSE_TAIL_LIMIT_CHARS);
-    let long = format!("start{fitting}");
-
-    // Act / Assert
-    assert_eq!(response_tail(&fitting), Some(fitting.clone()));
-    assert_eq!(response_tail(&long), Some(format!("...{fitting}")));
-    assert_eq!(response_tail(" \n"), None);
-    assert_eq!(response_tail(""), None);
 }

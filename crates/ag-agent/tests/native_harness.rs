@@ -319,18 +319,67 @@ async fn session_turn_answers_and_resumes_with_stored_history() {
     );
 }
 
+/// Returns a Chat Completions response cut off at its output limit after
+/// `content`, with 30 input and 4,096 output tokens.
+fn cut_off_completion(content: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{"finish_reason": "length", "message": {"content": content}}],
+        "usage": {"prompt_tokens": 30, "completion_tokens": 4_096, "total_tokens": 4_126}
+    }))
+}
+
 #[tokio::test]
-async fn session_turn_cut_off_at_its_output_limit_still_reports_its_usage() {
+async fn session_turn_cut_off_at_its_output_limit_continues_to_a_finished_answer() {
     // Arrange
     let server = MockServer::start().await;
-    let cut_off = ResponseTemplate::new(200).set_body_json(json!({
-        "choices": [{
-            "finish_reason": "length",
-            "message": {"content": "{\"answer\": \"unfinish"}
-        }],
-        "usage": {"prompt_tokens": 30, "completion_tokens": 4_096, "total_tokens": 4_126}
-    }));
-    respond(&server, "Long question", cut_off, 1).await;
+    respond(
+        &server,
+        "hit the output limit",
+        answer("Finished in smaller pieces."),
+        1,
+    )
+    .await;
+    respond(
+        &server,
+        "Long question",
+        cut_off_completion("{\"answer\": \"unfinish"),
+        2,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, events) = run_turn(
+        &channel,
+        "session-continued",
+        turn_request(worktree.path(), MUSE_MODEL, "Long question"),
+    )
+    .await;
+
+    // Assert
+    let result = result.expect("a continued turn finishes");
+    assert_eq!(
+        result.assistant_message.answer,
+        "Finished in smaller pieces."
+    );
+    assert!(!events.contains(&TurnEvent::Notice(TurnNotice::OutputIncomplete)));
+    assert_eq!(request_bodies(&server).await.len(), 2);
+}
+
+#[tokio::test]
+async fn session_turn_still_cut_off_after_its_continuations_keeps_its_partial_answer() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "Long question",
+        cut_off_completion("{\"answer\": \"unfinish"),
+        1,
+    )
+    .await;
     let data_root = tempfile::tempdir().expect("data root");
     let worktree = tempfile::tempdir().expect("worktree");
     let config = config(data_root.path(), environment(&server));
@@ -345,8 +394,15 @@ async fn session_turn_cut_off_at_its_output_limit_still_reports_its_usage() {
     .await;
 
     // Assert
-    let error = result.expect_err("a response cut off at its limit fails the turn");
-    assert!(error.contains("length"), "{error}");
+    let result = result.expect("a turn still cut off keeps its partial answer");
+    assert_eq!(result.assistant_message.answer, "unfinish");
+    assert!(events.contains(&TurnEvent::Notice(TurnNotice::OutputIncomplete)));
+    let report: Value =
+        serde_json::from_str(result.harness_report.as_deref().expect("harness report"))
+            .expect("report JSON");
+    assert_eq!(report["output_continuations"], 2);
+    assert_eq!(report["output_incomplete"], true);
+    assert_eq!(request_bodies(&server).await.len(), 3);
     let reported = events
         .iter()
         .filter_map(|event| match event {
@@ -354,7 +410,7 @@ async fn session_turn_cut_off_at_its_output_limit_still_reports_its_usage() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(reported, [(30, 4_096)]);
+    assert_eq!(reported.last(), Some(&(90, 12_288)));
 }
 
 /// Returns every string inside the JSON `value`.
@@ -2808,6 +2864,38 @@ async fn interrupted_provider_stream_fails_the_utility_run_as_possibly_temporary
         ),
         "{error}"
     );
+}
+
+/// A utility caller gets no notice marking a partial answer, so a run still
+/// cut off after its continuations fails instead of answering with one.
+#[tokio::test]
+async fn utility_run_still_cut_off_after_its_continuations_fails() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "Name this session",
+        cut_off_completion("{\"answer\": \"Harness ti"),
+        1,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let client = RealOneShotClient::pooled(None)
+        .with_native_harness(config(data_root.path(), environment(&server)));
+
+    // Act
+    let result = client.submit(utility_request(worktree.path(), None)).await;
+
+    // Assert
+    let error = result
+        .expect_err("a utility run still cut off must fail")
+        .to_string();
+    assert!(
+        error.contains("stayed cut off at its output limit"),
+        "{error}"
+    );
+    assert_eq!(request_bodies(&server).await.len(), 3);
 }
 
 #[tokio::test]

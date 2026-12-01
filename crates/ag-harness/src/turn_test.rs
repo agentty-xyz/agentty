@@ -330,6 +330,28 @@ fn structured_output_modes_and_fallbacks_round_trip_and_default_in_legacy_report
 }
 
 #[test]
+fn output_continuations_round_trip_and_stay_out_of_reports_without_them() {
+    // Arrange
+    let continued = TurnReport::new(Duration::from_millis(1), Vec::new(), Vec::new())
+        .with_output_continuations(2, true);
+    let finished = TurnReport::new(Duration::from_millis(1), Vec::new(), Vec::new());
+
+    // Act
+    let encoded = serde_json::to_value(&continued).expect("encoded report");
+    let decoded: TurnReport = serde_json::from_value(encoded.clone()).expect("decoded report");
+    let plain = serde_json::to_value(&finished).expect("encoded report");
+
+    // Assert
+    assert_eq!(decoded, continued);
+    assert_eq!(decoded.output_continuations(), 2);
+    assert!(decoded.output_incomplete());
+    assert_eq!(encoded["output_continuations"], 2);
+    assert_eq!(encoded["output_incomplete"], true);
+    assert!(plain.get("output_continuations").is_none());
+    assert!(plain.get("output_incomplete").is_none());
+}
+
+#[test]
 fn inspection_arguments_default_in_legacy_reports() {
     // Arrange
     let inspection = ToolActivity::ReadInspection {

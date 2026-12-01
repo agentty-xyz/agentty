@@ -459,6 +459,23 @@ pub enum Completion {
         /// Provider response metadata.
         metadata: CompletionMetadata,
     },
+    /// A response the provider stopped before it finished, at its
+    /// output-token limit or on a paused turn, as far as it got. The
+    /// metadata's finish reason names the stop. Nothing in it is validated
+    /// as a final answer, and its calls must not run: the call the stop cut
+    /// short carries `{}` as its arguments.
+    Truncated {
+        /// Calls the response started, in order.
+        calls: Vec<ToolCall>,
+        /// Provider response metadata.
+        metadata: CompletionMetadata,
+        /// Provider reasoning required for continuation, or `None` when
+        /// the stop cut the reasoning itself short.
+        reasoning_content: Option<String>,
+        /// Assistant text, or the raw JSON of a structured answer, written
+        /// before the stop; bounded like structured output.
+        text: String,
+    },
 }
 
 crate::define_model_response_error! {
@@ -745,6 +762,12 @@ pub(crate) enum GeneratedResponse {
     ToolCalls {
         calls: Vec<ToolCall>,
         metadata: CompletionMetadata,
+    },
+    Truncated {
+        calls: Vec<ToolCall>,
+        metadata: CompletionMetadata,
+        reasoning_content: Option<String>,
+        text: String,
     },
 }
 

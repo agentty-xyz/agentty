@@ -569,6 +569,42 @@ async fn a_rejected_output_past_the_correction_limit_is_reported_rejected_with_i
 }
 
 #[tokio::test]
+async fn a_refused_request_fails_the_turn_and_is_reported_with_its_usage() {
+    // Arrange
+    let usage = CompletionUsage::default()
+        .with_input_tokens(Some(40))
+        .with_output_tokens(Some(7));
+    let refusal = ModelError::IncompleteResponse {
+        reason: "refusal".to_string(),
+        tail: None,
+    }
+    .with_metadata(CompletionMetadata::new("refusal").with_usage(Some(usage)));
+
+    // Act
+    let (outcome, _) = run_scripted_with(
+        unbounded_context_budget(),
+        vec![Err(refusal)],
+        TurnBash::default(),
+    )
+    .await;
+
+    // Assert
+    let failure = outcome.expect_err("a refusal fails the turn");
+    assert!(matches!(
+        failure.error,
+        TurnError::Model(ModelError::IncompleteResponse { .. })
+    ));
+    let report = failure.report.expect("failed turn report");
+    assert_eq!(report.model_requests().len(), 1);
+    let request = &report.model_requests()[0];
+    assert!(!request.rejected_output());
+    assert_eq!(
+        request.completion().and_then(CompletionMetadata::usage),
+        Some(&usage)
+    );
+}
+
+#[tokio::test]
 async fn feedback_that_overflows_a_tool_free_request_fails_the_turn_typed() {
     // Arrange
     let input_weight =

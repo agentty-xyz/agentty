@@ -24,7 +24,7 @@ use ag_harness::provider::chatgpt_is_signed_in;
 use ag_harness::transcript::TranscriptInput;
 use ag_harness::{
     ApprovalHandler, CancelToken, ErrorKind, EventStream, Harness, HarnessError, Repository, Run,
-    RunOutcome, Session, SessionError, TurnRange, TurnRecord, Unsettled,
+    RunOutcome, RunOutput, Session, SessionError, TurnRange, TurnRecord, Unsettled,
 };
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::AgentKind;
@@ -207,6 +207,9 @@ async fn run_session_turn(
         let _ = events.send(TurnEvent::Notice(TurnNotice::SandboxAvailable));
     }
     let output = outcome.result.map_err(NativeTurnError::from_run)?;
+    if matches!(output, RunOutput::Incomplete(_)) {
+        let _ = events.send(TurnEvent::Notice(TurnNotice::OutputIncomplete));
+    }
     let mut assistant_message = parse_output(&output, profile)?;
     // The user approves commands that leave the sandbox by answering these.
     if let Some(approvals) = &escape_approvals {

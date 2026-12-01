@@ -310,56 +310,21 @@ impl<'spec> ResponsesBackend<'spec> {
                     .as_ref()
                     .and_then(|details| details.reason.as_deref())
                     .unwrap_or(status);
-                let tail = (reason == "max_output_tokens")
-                    .then(|| Self::response_tail(&response))
-                    .flatten();
-                let reason = schema_contract::bounded_diagnostic(reason);
-                let metadata = response.metadata(reason.clone());
+                let bounded = schema_contract::bounded_diagnostic(reason);
+                if reason == "max_output_tokens" {
+                    return Self::decode_truncated(&response, bounded);
+                }
+                let metadata = response.metadata(bounded.clone());
 
                 GeneratedResponse::failed(
-                    model::ModelError::IncompleteResponse { reason, tail },
+                    model::ModelError::IncompleteResponse {
+                        reason: bounded,
+                        tail: None,
+                    },
                     metadata,
                 )
             }
         }
-    }
-
-    /// Returns the bounded tail of the last output item of `response` that
-    /// generated content: a message's text, a call's arguments, or the
-    /// summary or text of its reasoning.
-    fn response_tail(response: &ResponsesResponse) -> Option<String> {
-        response.output.iter().flatten().rev().find_map(|item| {
-            let content = match item.get("type").and_then(Value::as_str) {
-                Some("function_call") => item
-                    .get("arguments")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                Some("message") => Self::item_text(item, "content", "output_text"),
-                Some("reasoning") => {
-                    let text = Self::item_text(item, "content", "reasoning_text");
-                    if text.trim().is_empty() {
-                        Self::item_text(item, "summary", "summary_text")
-                    } else {
-                        text
-                    }
-                }
-                _ => String::new(),
-            };
-
-            schema_contract::response_tail(&content)
-        })
-    }
-
-    /// Joins the `text` of the `kind` parts in `item`'s `field` array.
-    fn item_text(item: &Value, field: &str, kind: &str) -> String {
-        item.get(field)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|part| part.get("type").and_then(Value::as_str) == Some(kind))
-            .filter_map(|part| part.get("text").and_then(Value::as_str))
-            .collect()
     }
 
     /// Classifies a response that failed after streaming began, such as an
@@ -373,45 +338,64 @@ impl<'spec> ResponsesBackend<'spec> {
         )
     }
 
-    fn decode_completed(response: &ResponsesResponse) -> GeneratedResponse {
-        let mut calls = Vec::new();
-        let mut reasoning = Vec::new();
-        let mut refusal = None;
-        let mut text = String::new();
-        let mut unsupported_call = None;
-        for item in response.output.iter().flatten() {
-            match item.get("type").and_then(Value::as_str).unwrap_or_default() {
-                "function_call" => calls.push(item),
-                "message" => {
-                    for part in item
-                        .get("content")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                    {
-                        match part.get("type").and_then(Value::as_str) {
-                            Some("output_text") => {
-                                text.push_str(
-                                    part.get("text").and_then(Value::as_str).unwrap_or_default(),
-                                );
-                            }
-                            Some("refusal") => {
-                                refusal = part.get("refusal").and_then(Value::as_str);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                "reasoning" => reasoning.push(item),
-                kind if kind.ends_with("_call") => {
-                    unsupported_call.get_or_insert(kind);
-                }
-                _ => {}
-            }
+    /// Decodes a response the output-token limit cut short for `reason` as
+    /// far as it got. Its last item is the one the limit cut short: a call
+    /// there keeps `{}` as its arguments, and reasoning there drops the
+    /// response's reasoning, which cannot be replayed unfinished. An
+    /// unsupported call still fails.
+    fn decode_truncated(response: &ResponsesResponse, reason: String) -> GeneratedResponse {
+        let metadata = response.metadata(reason);
+        let items = OutputItems::sort(response);
+        if let Some(kind) = items.unsupported_call {
+            let kind = schema_contract::bounded_diagnostic(kind);
+
+            return GeneratedResponse::failed(
+                model::ModelError::UnsupportedToolType { kind },
+                metadata,
+            );
         }
-        let reasoning_content = (!reasoning.is_empty())
-            .then(|| serde_json::to_string(&reasoning).ok())
-            .flatten();
+        let reasoning_content = if items.last_kind == "reasoning" {
+            None
+        } else {
+            items.reasoning_content()
+        };
+        let mut calls: Vec<Value> = items.calls.into_iter().cloned().collect();
+        if items.last_kind == "function_call"
+            && let Some(call) = calls.last_mut().and_then(Value::as_object_mut)
+        {
+            call.insert("arguments".to_string(), Value::String("{}".to_string()));
+        }
+        let decoded = if calls.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Self::decode_calls(
+                &calls.iter().collect::<Vec<_>>(),
+                &items.text,
+                reasoning_content.clone(),
+            )
+        };
+
+        match decoded {
+            Ok(calls) => GeneratedResponse::Truncated {
+                calls,
+                metadata,
+                reasoning_content,
+                text: items.text,
+            },
+            Err(error) => GeneratedResponse::failed(error, metadata),
+        }
+    }
+
+    fn decode_completed(response: &ResponsesResponse) -> GeneratedResponse {
+        let items = OutputItems::sort(response);
+        let reasoning_content = items.reasoning_content();
+        let OutputItems {
+            calls,
+            refusal,
+            text,
+            unsupported_call,
+            ..
+        } = items;
         if let Some(kind) = unsupported_call {
             let kind = schema_contract::bounded_diagnostic(kind);
 
@@ -478,6 +462,68 @@ impl<'spec> ResponsesBackend<'spec> {
         model::ensure_unique_tool_call_ids(&decoded)?;
 
         Ok(decoded)
+    }
+}
+
+/// Output items of one response, sorted into its calls, reasoning, and
+/// answer text.
+#[derive(Default)]
+struct OutputItems<'a> {
+    calls: Vec<&'a Value>,
+    /// Type of the last item.
+    last_kind: &'a str,
+    reasoning: Vec<&'a Value>,
+    refusal: Option<&'a str>,
+    text: String,
+    unsupported_call: Option<&'a str>,
+}
+
+impl<'a> OutputItems<'a> {
+    /// Sorts the output items of `response`.
+    fn sort(response: &'a ResponsesResponse) -> Self {
+        let mut items = Self::default();
+        for item in response.output.iter().flatten() {
+            let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
+            items.last_kind = kind;
+            match kind {
+                "function_call" => items.calls.push(item),
+                "message" => {
+                    for part in item
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        match part.get("type").and_then(Value::as_str) {
+                            Some("output_text") => {
+                                items.text.push_str(
+                                    part.get("text").and_then(Value::as_str).unwrap_or_default(),
+                                );
+                            }
+                            Some("refusal") => {
+                                items.refusal = part.get("refusal").and_then(Value::as_str);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "reasoning" => items.reasoning.push(item),
+                kind if kind.ends_with("_call") => {
+                    items.unsupported_call.get_or_insert(kind);
+                }
+                _ => {}
+            }
+        }
+
+        items
+    }
+
+    /// Returns the reasoning items as the content requests replay, or
+    /// `None` without any.
+    fn reasoning_content(&self) -> Option<String> {
+        (!self.reasoning.is_empty())
+            .then(|| serde_json::to_string(&self.reasoning).ok())
+            .flatten()
     }
 }
 

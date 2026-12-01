@@ -238,8 +238,13 @@ pub(crate) fn turn_notice(event: &RunEventKind) -> Option<TurnNotice> {
     }
 }
 
-/// Returns the answer text of a validated protocol response.
+/// Returns the answer text of a validated protocol response, or of the
+/// partial one a run left incomplete.
 fn answer(output: &RunOutput) -> String {
+    if let RunOutput::Incomplete(text) = output {
+        return partial_answer(text);
+    }
+
     output
         .parse::<Value>()
         .ok()
@@ -248,6 +253,12 @@ fn answer(output: &RunOutput) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+/// Returns the display text of `text`, a response cut short: the `answer`
+/// string a partial protocol response got to, or plain text verbatim.
+pub(super) fn partial_answer(text: &str) -> String {
+    AnswerDecoder::default().push(text)
 }
 
 /// Incremental decoder of one assistant message's display text.

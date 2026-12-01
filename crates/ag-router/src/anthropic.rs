@@ -35,7 +35,6 @@
 //! the caller cleared to save context or another provider's reasoning, is
 //! omitted.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use reqwest::StatusCode;
@@ -448,14 +447,11 @@ impl<'spec> AnthropicBackend<'spec> {
         let stop_reason = response.stop_reason.clone().unwrap_or_default();
         let content = DecodedContent::read(response.content.iter().flatten(), output_tool);
         let failure = match stop_reason.as_str() {
-            "max_tokens" => Some(model::ModelError::IncompleteResponse {
-                reason: stop_reason.clone(),
-                tail: response_tail(response.content.iter().flatten()),
-            }),
-            "pause_turn" => Some(model::ModelError::IncompleteResponse {
-                reason: stop_reason.clone(),
-                tail: None,
-            }),
+            "max_tokens" | "pause_turn" => {
+                let reason = schema_contract::bounded_diagnostic(&stop_reason);
+
+                return content.into_truncated(response, reason);
+            }
             "model_context_window_exceeded" => Some(model::ModelError::classified_request(
                 ModelErrorType::ContextOverflow,
                 None,
@@ -478,26 +474,6 @@ impl<'spec> AnthropicBackend<'spec> {
 
         content.into_response(response)
     }
-}
-
-/// Returns the bounded tail of the last of `blocks` that generated content:
-/// its text, its thinking, or a call's input, which a response cut short
-/// mid-call carries as the partial JSON it streamed.
-fn response_tail<'a>(blocks: impl DoubleEndedIterator<Item = &'a Value>) -> Option<String> {
-    blocks.rev().find_map(|block| {
-        let content = match block.get("input") {
-            Some(Value::String(partial)) => Cow::Borrowed(partial.as_str()),
-            Some(input) => Cow::Owned(input.to_string()),
-            None => Cow::Borrowed(
-                ["text", "thinking"]
-                    .into_iter()
-                    .find_map(|field| block.get(field).and_then(Value::as_str))
-                    .unwrap_or_default(),
-            ),
-        };
-
-        schema_contract::response_tail(&content)
-    })
 }
 
 /// Returns the readable view of reasoning content holding Anthropic
@@ -708,6 +684,10 @@ fn push_blocks(messages: &mut Vec<MessagePayload>, role: &'static str, blocks: V
 #[derive(Default)]
 struct DecodedContent {
     calls: Vec<Value>,
+    /// The last block is a call in [`Self::calls`].
+    ends_in_call: bool,
+    /// The last block is thinking.
+    ends_in_thinking: bool,
     has_thinking: bool,
     output: Option<String>,
     record: Vec<Value>,
@@ -717,7 +697,8 @@ struct DecodedContent {
 
 impl DecodedContent {
     /// Sorts `blocks`, reading a call to [`OUTPUT_TOOL_NAME`] as the answer
-    /// when `output_tool` holds.
+    /// when `output_tool` holds. A call's input that a stop cut short is the
+    /// partial JSON it streamed, kept verbatim as the answer.
     fn read<'a>(blocks: impl Iterator<Item = &'a Value>, output_tool: bool) -> Self {
         let mut content = Self::default();
         for block in blocks {
@@ -725,8 +706,11 @@ impl DecodedContent {
                 .get("type")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            content.ends_in_call = kind == "tool_use";
+            content.ends_in_thinking = false;
             match kind {
                 "redacted_thinking" | "thinking" => {
+                    content.ends_in_thinking = true;
                     content.has_thinking = true;
                     content.record.push(block.clone());
                 }
@@ -743,8 +727,11 @@ impl DecodedContent {
                     if output_tool
                         && block.get("name").and_then(Value::as_str) == Some(OUTPUT_TOOL_NAME) =>
                 {
-                    content.output =
-                        Some(block.get("input").cloned().unwrap_or_default().to_string());
+                    content.ends_in_call = false;
+                    content.output = Some(match block.get("input") {
+                        Some(Value::String(partial)) => partial.clone(),
+                        input => input.cloned().unwrap_or_default().to_string(),
+                    });
                     content.record.push(json!({"type": "text"}));
                 }
                 "tool_use" => {
@@ -764,6 +751,45 @@ impl DecodedContent {
         }
 
         content
+    }
+
+    /// Converts the sorted content of a response stopped before it finished
+    /// for `reason`, whose last block is the one the stop cut short: a call
+    /// there keeps `{}` as its input, and thinking there drops the
+    /// response's reasoning, which the API rejects without its signature. An
+    /// unsupported call still fails.
+    fn into_truncated(mut self, response: &MessagesResponse, reason: String) -> GeneratedResponse {
+        let metadata = response.metadata(reason);
+        if let Some(kind) = self.unsupported_call {
+            return GeneratedResponse::failed(
+                model::ModelError::UnsupportedToolType { kind },
+                metadata,
+            );
+        }
+        if self.ends_in_call
+            && let Some(call) = self.calls.last_mut()
+        {
+            call["input"] = json!({});
+        }
+        let reasoning_content = (self.has_thinking && !self.ends_in_thinking)
+            .then(|| serde_json::to_string(&self.record).ok())
+            .flatten();
+        let text = self.output.unwrap_or(self.text);
+        let calls = if self.calls.is_empty() {
+            Ok(Vec::new())
+        } else {
+            decode_calls(&self.calls, &text, reasoning_content.clone())
+        };
+
+        match calls {
+            Ok(calls) => GeneratedResponse::Truncated {
+                calls,
+                metadata,
+                reasoning_content,
+                text,
+            },
+            Err(error) => GeneratedResponse::failed(error, metadata),
+        }
     }
 
     /// Converts the sorted content of a response that stopped normally: an

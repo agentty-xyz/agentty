@@ -11,10 +11,13 @@ use serde_json::json;
 use super::Router;
 use crate::credential::CredentialSource;
 use crate::input::{ImageContent, ImageMediaType, InputBlock, TurnInput};
-use crate::model::{ErrorClass, GenerationOptions, ModelError};
+use crate::model::{
+    CompletionMetadata, ErrorClass, GeneratedResponse, GenerationOptions, ModelError, ModelMessage,
+    ModelRequest,
+};
 use crate::preset;
 use crate::provider_spec::{Auth, ProviderSpec, WireProtocol};
-use crate::schema::OutputSchema;
+use crate::schema::{OutputSchema, RESPONSE_CONTENT_LIMIT_BYTES};
 
 const BASE_URL: &str = "https://example.com/v1";
 
@@ -336,4 +339,33 @@ fn validates_the_output_bound_each_preset_accepts() {
             assert_eq!(error.error_class(), ErrorClass::UnsupportedOutput);
         }
     }
+}
+
+#[test]
+fn text_cut_short_past_the_content_limit_fails_with_its_metadata() {
+    // Arrange
+    let request = ModelRequest::text_chat(
+        "openai/gpt-6-luna",
+        vec![ModelMessage::User("write".to_string())],
+        Vec::new(),
+    );
+    let response = GeneratedResponse::Truncated {
+        calls: Vec::new(),
+        metadata: CompletionMetadata::new("length"),
+        reasoning_content: None,
+        text: "x".repeat(RESPONSE_CONTENT_LIMIT_BYTES + 1),
+    };
+
+    // Act
+    let error = Router::complete(&request, response).expect_err("oversized text fails");
+
+    // Assert
+    assert!(matches!(
+        error.root_cause(),
+        ModelError::ResponseContentTooLarge
+    ));
+    assert_eq!(
+        error.metadata().map(CompletionMetadata::finish_reason),
+        Some("length")
+    );
 }

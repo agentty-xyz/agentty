@@ -274,7 +274,10 @@ impl Run {
             Ok(outcome) => {
                 let (output, report) = outcome.into_parts();
 
-                (Ok(journal.output(output)), report)
+                (
+                    Ok(journal.output(output, report.output_incomplete())),
+                    report,
+                )
             }
             Err(error) => {
                 let report = report.unwrap_or_else(|| {
@@ -436,9 +439,9 @@ impl From<WriteRecord> for FileChange {
     }
 }
 
-/// Validated final output of a successful run.
+/// Final output of a successful run.
 ///
-/// It serializes as `{"type": "json" | "text", "value": ...}`.
+/// It serializes as `{"type": "json" | "text" | "incomplete", "value": ...}`.
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -447,11 +450,19 @@ pub enum RunOutput {
     Json(Value),
     /// The final assistant text of a run in text output mode.
     Text(String),
+    /// The partial answer of a run whose final response its provider still
+    /// stopped before it finished after the turn's continuations, as
+    /// [`crate::turn::TurnReport::output_incomplete`] reports: in text
+    /// output mode the text of the responses cut short joined, otherwise
+    /// the raw, unvalidated JSON text of the latest one. A text answer
+    /// joined past the response content bound is also cut to it and
+    /// reported incomplete.
+    Incomplete(String),
 }
 
 impl RunOutput {
-    /// Deserializes the output into `T`; text output deserializes as a
-    /// JSON string.
+    /// Deserializes the output into `T`; text and incomplete output
+    /// deserialize as a JSON string.
     ///
     /// # Errors
     /// Returns an [`ErrorKind::InvalidOutput`] failure when the output does
@@ -459,7 +470,9 @@ impl RunOutput {
     pub fn parse<T: DeserializeOwned>(&self) -> Result<T, RunError> {
         let parsed = match self {
             Self::Json(value) => T::deserialize(value),
-            Self::Text(text) => T::deserialize(Value::String(text.clone())),
+            Self::Text(text) | Self::Incomplete(text) => {
+                T::deserialize(Value::String(text.clone()))
+            }
         };
 
         parsed.map_err(|error| RunError::with_kind(ErrorKind::InvalidOutput, error))
@@ -633,10 +646,12 @@ impl RunJournal {
         }
     }
 
-    /// Wraps the validated output of the run's turn: a text turn's output is
-    /// a JSON string holding its text.
-    fn output(&self, output: Value) -> RunOutput {
+    /// Wraps the output of the run's turn: a text turn's output, and the
+    /// partial answer of an `incomplete` one, is a JSON string holding its
+    /// text.
+    fn output(&self, output: Value, incomplete: bool) -> RunOutput {
         match output {
+            Value::String(text) if incomplete => RunOutput::Incomplete(text),
             Value::String(text) if self.text => RunOutput::Text(text),
             output => RunOutput::Json(output),
         }

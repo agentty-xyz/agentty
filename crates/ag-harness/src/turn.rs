@@ -232,6 +232,14 @@ pub struct TurnReport {
     /// turns that kept their model's structured-output mode.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     structured_output_fallbacks: Vec<StructuredOutputFallback>,
+    /// Absent from reports recorded before this field existed and from
+    /// turns whose responses all finished.
+    #[serde(default, skip_serializing_if = "crate::tool::is_default")]
+    output_continuations: usize,
+    /// Absent from reports recorded before this field existed and from
+    /// turns that ended with a finished answer.
+    #[serde(default, skip_serializing_if = "crate::tool::is_default")]
+    output_incomplete: bool,
     tool_calls: Vec<ToolActivity>,
 }
 
@@ -254,9 +262,10 @@ impl TurnReport {
     /// Returns one entry for every provider request whose response the turn
     /// accepted, including requests that summarized earlier tool rounds
     /// ([`ModelRequestPurpose::ContextSummary`]); rejected final outputs are
-    /// counted by [`Self::output_corrections`]. A request that failed with
-    /// provider-reported usage, such as a response cut off at its
-    /// output-token limit, is listed too, so its usage and cost count.
+    /// counted by [`Self::output_corrections`]. A response cut off at its
+    /// output-token limit is listed like any other, and a request that
+    /// failed with provider-reported usage, such as a refusal, is listed
+    /// too, so its usage and cost count.
     pub fn model_requests(&self) -> &[ModelRequestActivity] {
         &self.model_requests
     }
@@ -320,6 +329,24 @@ impl TurnReport {
         &self.structured_output_fallbacks
     }
 
+    /// Returns how many responses the provider stopped before they
+    /// finished, at their output-token limit or on a paused turn, that the
+    /// turn continued: a cut-off answer with a request to finish it in
+    /// smaller pieces, and cut-off tool calls with error results asking to
+    /// resend them smaller. Reports recorded before this field existed
+    /// report none.
+    pub fn output_continuations(&self) -> usize {
+        self.output_continuations
+    }
+
+    /// Returns whether the turn ended with a response still cut short after
+    /// its continuations, or with a text answer its continuations joined
+    /// past the response content bound, so its output is the partial answer
+    /// ([`crate::RunOutput::Incomplete`]) rather than a validated one.
+    pub fn output_incomplete(&self) -> bool {
+        self.output_incomplete
+    }
+
     /// Returns successful repository tool activity without file contents.
     pub fn tool_calls(&self) -> &[ToolActivity] {
         &self.tool_calls
@@ -341,6 +368,8 @@ impl TurnReport {
             context_summary_failures: 0,
             sandbox_warning: None,
             structured_output_fallbacks: Vec::new(),
+            output_continuations: 0,
+            output_incomplete: false,
             tool_calls,
         }
     }
@@ -385,6 +414,17 @@ impl TurnReport {
         fallbacks: Vec<StructuredOutputFallback>,
     ) -> Self {
         self.structured_output_fallbacks = fallbacks;
+
+        self
+    }
+
+    pub(crate) fn with_output_continuations(
+        mut self,
+        continuations: usize,
+        incomplete: bool,
+    ) -> Self {
+        self.output_continuations = continuations;
+        self.output_incomplete = incomplete;
 
         self
     }

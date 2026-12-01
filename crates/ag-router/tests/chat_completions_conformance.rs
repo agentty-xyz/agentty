@@ -411,7 +411,7 @@ async fn forced_tool_fallback_checks_each_final_output_answer() -> Result<(), Bo
         ),
         (
             calls_completion("length", &[("final_output", name())]),
-            "incomplete",
+            "truncated",
         ),
     ];
 
@@ -432,7 +432,9 @@ async fn forced_tool_fallback_checks_each_final_output_answer() -> Result<(), Bo
             "beside calls" => matches!(&result, Ok(Completion::ToolCalls { calls, .. })
                 if calls.len() == 1 && calls[0].name() == "read"),
             "two answers" => matches!(error, Some(ModelError::TerminalResponseWithToolCalls)),
-            _ => matches!(error, Some(ModelError::IncompleteResponse { .. })),
+            // A cut-off answer is a truncated call that must not run.
+            _ => matches!(&result, Ok(Completion::Truncated { calls, .. })
+                if calls.len() == 1 && calls[0].name() == "final_output"),
         };
         assert!(matched, "{expected}: {result:?}");
     }

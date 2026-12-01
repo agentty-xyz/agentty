@@ -37,9 +37,33 @@ fn failure(response: GeneratedResponse) -> ModelError {
         GeneratedResponse::Failed { error, .. } => Some(error),
         GeneratedResponse::Output { .. }
         | GeneratedResponse::ToolCall { .. }
-        | GeneratedResponse::ToolCalls { .. } => None,
+        | GeneratedResponse::ToolCalls { .. }
+        | GeneratedResponse::Truncated { .. } => None,
     }
     .expect("the response should fail")
+}
+
+/// Returns the finish reason, text, reasoning, and calls of a truncated
+/// response.
+fn truncated(response: GeneratedResponse) -> (String, String, Option<String>, Vec<ToolCall>) {
+    match response {
+        GeneratedResponse::Truncated {
+            calls,
+            metadata,
+            reasoning_content,
+            text,
+        } => Some((
+            metadata.finish_reason().to_string(),
+            text,
+            reasoning_content,
+            calls,
+        )),
+        GeneratedResponse::Failed { .. }
+        | GeneratedResponse::Output { .. }
+        | GeneratedResponse::ToolCall { .. }
+        | GeneratedResponse::ToolCalls { .. } => None,
+    }
+    .expect("the response should be truncated")
 }
 
 /// Returns a call to `read` with `arguments` under `id`.
@@ -194,20 +218,14 @@ fn rejects_malformed_and_duplicate_calls() {
 }
 
 #[test]
-fn reports_a_paused_turn_and_an_unexplained_refusal_as_incomplete() {
+fn reports_an_unexplained_refusal_as_incomplete() {
     // Arrange
-    let paused = json!({"content": [], "stop_reason": "pause_turn"});
     let refused = json!({"content": null, "stop_reason": "refusal", "stop_details": null});
 
     // Act
-    let paused = failure(decode(&paused, false));
     let refused = failure(decode(&refused, false));
 
     // Assert
-    assert!(matches!(
-        paused,
-        ModelError::IncompleteResponse { reason, tail: None } if reason == "pause_turn"
-    ));
     assert!(matches!(
         refused,
         ModelError::IncompleteResponse { reason, tail: None } if reason == "refusal"
@@ -215,44 +233,117 @@ fn reports_a_paused_turn_and_an_unexplained_refusal_as_incomplete() {
 }
 
 #[test]
-fn keeps_the_tail_of_the_last_block_a_response_cut_short_generated() {
+fn keeps_what_a_response_cut_short_or_paused_generated() {
     // Arrange
-    let stopped = |content: Value| json!({"content": content, "stop_reason": "max_tokens"});
-    let text = stopped(json!([
-        {"type": "thinking", "thinking": "plan", "signature": "sig"},
-        {"type": "text", "text": "loop loop"},
-        {"type": "text", "text": ""}
-    ]));
-    let thinking =
-        stopped(json!([{"type": "thinking", "thinking": "think think", "signature": ""}]));
-    let partial_call = stopped(json!([
-        {"type": "tool_use", "id": "call_1", "name": "write", "input": "{\"content\":\"aaa"}
-    ]));
-    let parsed_call = stopped(json!([
-        {"type": "tool_use", "id": "call_1", "name": "write", "input": {"path": "a"}}
-    ]));
-    let empty = stopped(json!([]));
+    let stopped = |content: Value, reason: &str| json!({"content": content, "stop_reason": reason});
+    let text = stopped(
+        json!([
+            {"type": "thinking", "thinking": "plan", "signature": "sig"},
+            {"type": "text", "text": "loop loop"}
+        ]),
+        "max_tokens",
+    );
+    let thinking = stopped(
+        json!([{"type": "thinking", "thinking": "think think", "signature": ""}]),
+        "max_tokens",
+    );
+    let paused = stopped(json!([]), "pause_turn");
 
     // Act
-    let tails = [text, thinking, partial_call, parsed_call, empty].map(|response| {
-        match failure(decode(&response, false)) {
-            ModelError::IncompleteResponse { reason, tail } => (reason, tail),
-            error => (error.to_string(), None),
-        }
-    });
+    let text = truncated(decode(&text, false));
+    let thinking = truncated(decode(&thinking, false));
+    let paused = truncated(decode(&paused, false));
 
     // Assert
-    let limit = |tail: Option<&str>| ("max_tokens".to_string(), tail.map(str::to_string));
+    let record = json!([
+        {"type": "thinking", "thinking": "plan", "signature": "sig"},
+        {"type": "text"}
+    ])
+    .to_string();
     assert_eq!(
-        tails,
-        [
-            limit(Some("loop loop")),
-            limit(Some("think think")),
-            limit(Some("{\"content\":\"aaa")),
-            limit(Some("{\"path\":\"a\"}")),
-            limit(None),
-        ]
+        text,
+        (
+            "max_tokens".to_string(),
+            "loop loop".to_string(),
+            Some(record),
+            Vec::new()
+        )
     );
+    assert_eq!(
+        thinking,
+        ("max_tokens".to_string(), String::new(), None, Vec::new())
+    );
+    assert_eq!(
+        paused,
+        ("pause_turn".to_string(), String::new(), None, Vec::new())
+    );
+}
+
+#[test]
+fn empties_the_input_of_the_call_a_response_was_cut_short_in() {
+    // Arrange
+    let response = json!({
+        "content": [
+            {"type": "text", "text": "Writing."},
+            {"type": "tool_use", "id": "call_1", "name": "read", "input": {"path": "a"}},
+            {"type": "tool_use", "id": "call_2", "name": "write", "input": "{\"content\":\"aaa"}
+        ],
+        "stop_reason": "max_tokens"
+    });
+
+    // Act
+    let (_, text, _, calls) = truncated(decode(&response, false));
+
+    // Assert
+    assert_eq!(text, "Writing.");
+    let arguments: Vec<_> = calls
+        .iter()
+        .map(|call| format!("{}: {}", call.id(), call.arguments_json()))
+        .collect();
+    assert_eq!(arguments, ["call_1: {\"path\":\"a\"}", "call_2: {}"]);
+    assert_eq!(calls[0].assistant_text(), Some("Writing."));
+}
+
+#[test]
+fn keeps_the_partial_json_of_a_forced_answer_cut_short() {
+    // Arrange
+    let response = json!({
+        "content": [
+            {"type": "tool_use", "id": "out", "name": "structured_output", "input": "{\"answer\":\"Ad"}
+        ],
+        "stop_reason": "max_tokens"
+    });
+
+    // Act
+    let (_, text, _, calls) = truncated(decode(&response, true));
+
+    // Assert
+    assert_eq!(text, "{\"answer\":\"Ad");
+    assert_eq!(calls, Vec::new());
+}
+
+#[test]
+fn fails_a_truncated_response_with_an_unsupported_or_invalid_call() {
+    // Arrange
+    let unsupported = json!({
+        "content": [{"type": "server_tool_use", "id": "srv", "name": "web_search"}],
+        "stop_reason": "pause_turn"
+    });
+    let unnamed = json!({
+        "content": [{"type": "tool_use", "id": "call_1", "input": {}}],
+        "stop_reason": "max_tokens"
+    });
+
+    // Act
+    let unsupported = failure(decode(&unsupported, false));
+    let unnamed = failure(decode(&unnamed, false));
+
+    // Assert
+    assert!(matches!(
+        unsupported,
+        ModelError::UnsupportedToolType { .. }
+    ));
+    assert!(matches!(unnamed, ModelError::InvalidToolArguments { .. }));
 }
 
 #[test]
@@ -269,7 +360,8 @@ fn ignores_unknown_blocks_and_leaves_input_and_total_unknown_without_uncached_in
         GeneratedResponse::Output { metadata, .. } => Some(metadata),
         GeneratedResponse::Failed { .. }
         | GeneratedResponse::ToolCall { .. }
-        | GeneratedResponse::ToolCalls { .. } => None,
+        | GeneratedResponse::ToolCalls { .. }
+        | GeneratedResponse::Truncated { .. } => None,
     };
 
     // Assert

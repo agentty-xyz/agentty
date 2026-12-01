@@ -26,7 +26,7 @@ use super::RetryEvents;
 use super::{
     CompletionMetadata, CompletionUsage, Model, ModelCompletion, ModelError, ModelErrorType,
     ModelMessage, ModelMetadata, ModelMetadataError, ModelRequest, ModelResponse, ProviderStatus,
-    ReasoningEffort,
+    ReasoningEffort, TruncatedResponse,
 };
 use crate::error::ErrorKind;
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
@@ -981,6 +981,31 @@ fn response_exposes_a_text_answer_only_for_text() {
     assert_eq!(answers, [Some("Ada"), None, None]);
     assert_eq!(call.call().map(ToolCall::id), Some("call"));
     assert!(text.call().is_none());
+}
+
+#[test]
+fn a_truncated_response_exposes_only_what_it_got_to_and_no_runnable_call() {
+    // Arrange
+    let call = ToolCall::from_json("call".into(), "write", "{}", None).expect("call");
+    let truncated = TruncatedResponse::new("max_tokens", "Writ").with_calls(vec![call]);
+    let response = ModelResponse::Truncated(truncated.clone());
+    let output = ModelResponse::Output(json!({}));
+
+    // Act
+    let accessors = (
+        response.output(),
+        response.text(),
+        response.call(),
+        response.calls(),
+    );
+
+    // Assert
+    assert_eq!(accessors, (None, None, None, &[][..]));
+    assert_eq!(response.truncated(), Some(&truncated));
+    assert_eq!(output.truncated(), None);
+    assert_eq!(truncated.reason(), "max_tokens");
+    assert_eq!(truncated.text(), "Writ");
+    assert_eq!(truncated.calls()[0].id(), "call");
 }
 
 #[test]

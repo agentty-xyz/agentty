@@ -221,6 +221,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// answer, calls are calls, and any other finish is incomplete.
     fn decode(&self, completion: ChatCompletion, output_tool: bool) -> GeneratedResponse {
         let (metadata, content, reasoning_content, tool_calls) = completion.into_parts();
+        let reasoning_content = self
+            .policy
+            .replay
+            .reasoning_text
+            .then_some(reasoning_content)
+            .flatten();
         let answered = output_tool && tool_calls.iter().any(ChatCompletionToolCall::answers);
         if answered && matches!(metadata.finish_reason(), "stop" | "tool_calls") {
             let (answers, calls): (Vec<_>, Vec<_>) = tool_calls
@@ -231,11 +237,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 // answers again once it has seen them.
                 return Self::decode_tool_call(
                     content.as_deref(),
-                    self.policy
-                        .replay
-                        .reasoning_text
-                        .then_some(reasoning_content.as_deref())
-                        .flatten(),
+                    reasoning_content.as_deref(),
                     calls,
                     metadata,
                 );
@@ -245,12 +247,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 Ok([answer]) => GeneratedResponse::Output {
                     metadata,
                     output: answer.arguments(),
-                    reasoning_content: self
-                        .policy
-                        .replay
-                        .reasoning_text
-                        .then_some(reasoning_content)
-                        .flatten(),
+                    reasoning_content,
                 },
                 Err(_) => GeneratedResponse::failed(
                     model::ModelError::TerminalResponseWithToolCalls,
@@ -267,39 +264,27 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 Some(output) => GeneratedResponse::Output {
                     metadata,
                     output,
-                    reasoning_content: self
-                        .policy
-                        .replay
-                        .reasoning_text
-                        .then_some(reasoning_content)
-                        .flatten(),
+                    reasoning_content,
                 },
                 None => GeneratedResponse::failed(model::ModelError::InvalidResponse, metadata),
             },
             "tool_calls" => Self::decode_tool_call(
                 content.as_deref(),
-                self.policy
-                    .replay
-                    .reasoning_text
-                    .then_some(reasoning_content.as_deref())
-                    .flatten(),
+                reasoning_content.as_deref(),
+                tool_calls,
+                metadata,
+            ),
+            "length" => Self::decode_truncated(
+                content.unwrap_or_default(),
+                reasoning_content,
                 tool_calls,
                 metadata,
             ),
             finish_reason => {
-                let tail = (finish_reason == "length")
-                    .then(|| {
-                        Self::response_tail(
-                            content.as_deref(),
-                            reasoning_content.as_deref(),
-                            &tool_calls,
-                        )
-                    })
-                    .flatten();
                 let reason = schema_contract::bounded_diagnostic(finish_reason);
 
                 GeneratedResponse::failed(
-                    model::ModelError::IncompleteResponse { reason, tail },
+                    model::ModelError::IncompleteResponse { reason, tail: None },
                     metadata,
                 )
             }
@@ -656,23 +641,40 @@ impl<'spec> ChatCompletionBackend<'spec> {
         }
     }
 
-    /// Returns the bounded tail of what a response generated last: the
-    /// arguments of its last call, else its content, else its reasoning.
-    fn response_tail(
-        content: Option<&str>,
-        reasoning_content: Option<&str>,
-        tool_calls: &[ChatCompletionToolCall],
-    ) -> Option<String> {
-        let arguments = tool_calls.last().and_then(|call| {
-            call.function
-                .get("arguments")
-                .and_then(Value::as_str)
-                .and_then(schema_contract::response_tail)
-        });
+    /// Decodes a response the output-token limit cut short as far as it
+    /// got. Its last call is the one the limit cut short, so it keeps `{}`
+    /// as its arguments. Reasoning streams before content and calls, so
+    /// when neither started, the limit cut the reasoning itself short and
+    /// it is dropped.
+    fn decode_truncated(
+        content: String,
+        reasoning_content: Option<String>,
+        mut tool_calls: Vec<ChatCompletionToolCall>,
+        metadata: model::CompletionMetadata,
+    ) -> GeneratedResponse {
+        let reasoning_content =
+            reasoning_content.filter(|_| !content.is_empty() || !tool_calls.is_empty());
+        if let Some(function) = tool_calls
+            .last_mut()
+            .and_then(|call| call.function.as_object_mut())
+        {
+            function.insert("arguments".to_string(), Value::String("{}".to_string()));
+        }
+        let calls = if tool_calls.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Self::decode_tool_call_parts(Some(&content), reasoning_content.as_deref(), tool_calls)
+        };
 
-        arguments
-            .or_else(|| content.and_then(schema_contract::response_tail))
-            .or_else(|| reasoning_content.and_then(schema_contract::response_tail))
+        match calls {
+            Ok(calls) => GeneratedResponse::Truncated {
+                calls,
+                metadata,
+                reasoning_content,
+                text: content,
+            },
+            Err(error) => GeneratedResponse::failed(error, metadata),
+        }
     }
 
     fn decode_tool_call_parts(

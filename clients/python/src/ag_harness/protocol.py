@@ -838,14 +838,36 @@ class RunOutputText(TypedDict):
     value: str
 
 
-# Validated final output of a successful run.
+class RunOutputIncomplete(TypedDict):
+    """The partial answer of a run whose final response its provider still
+    stopped before it finished after the turn's continuations, as
+    [`crate::turn::TurnReport::output_incomplete`] reports: in text
+    output mode the text of the responses cut short joined, otherwise
+    the raw, unvalidated JSON text of the latest one. A text answer
+    joined past the response content bound is also cut to it and
+    reported incomplete.
+    """
+
+    type: Literal["incomplete"]
+    value: str
+
+
+# Final output of a successful run.
 #
-# It serializes as `{"type": "json" | "text", "value": ...}`.
+# It serializes as `{"type": "json" | "text" | "incomplete", "value": ...}`.
 type RunOutput = (
     # JSON output validated against the run's output schema.
     RunOutputJson
     # The final assistant text of a run in text output mode.
     | RunOutputText
+    # The partial answer of a run whose final response its provider still
+    # stopped before it finished after the turn's continuations, as
+    # [`crate::turn::TurnReport::output_incomplete`] reports: in text
+    # output mode the text of the responses cut short joined, otherwise
+    # the raw, unvalidated JSON text of the latest one. A text answer
+    # joined past the response content bound is also cut to it and
+    # reported incomplete.
+    | RunOutputIncomplete
 )
 
 

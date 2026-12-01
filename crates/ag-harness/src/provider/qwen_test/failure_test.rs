@@ -12,7 +12,7 @@ use crate::provider::test_support::{
 use crate::{model, schema_contract};
 
 #[tokio::test]
-async fn rejects_structured_response_stopped_for_length() {
+async fn returns_structured_response_stopped_for_length_as_truncated() {
     // Arrange
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -28,23 +28,19 @@ async fn rejects_structured_response_stopped_for_length() {
     let model = qwen(&server);
 
     // Act
-    let error = model
+    let completion = model
         .complete(request("extract the name"))
         .await
-        .expect_err("truncated response should fail");
+        .expect("a truncated response should complete");
 
     // Assert
-    let expected_tail = format!("...{}", "ab".repeat(256));
-    assert!(matches!(
-        error.root_cause(),
-        model::ModelError::IncompleteResponse { reason, tail: Some(tail) }
-            if reason == "length" && *tail == expected_tail
-    ));
-    assert!(
-        error
-            .to_string()
-            .ends_with(&format!("length; it ended with \"{expected_tail}\""))
-    );
+    let truncated = completion
+        .response()
+        .truncated()
+        .expect("the response should be truncated");
+    assert_eq!(truncated.reason(), "length");
+    assert_eq!(truncated.text(), "ab".repeat(400));
+    assert_eq!(truncated.calls(), []);
 }
 
 #[tokio::test]
