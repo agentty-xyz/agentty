@@ -5,6 +5,7 @@
 
 mod client;
 mod lifecycle;
+mod offline;
 mod policy;
 mod stream_parser;
 mod usage;

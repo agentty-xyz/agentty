@@ -46,16 +46,29 @@ account, plan, and usage pattern.
   `Grep`, `WebSearch`, and `WebFetch`. Antigravity denies shell commands and file
   writes.
 - **Automatic orchestrator turns**: a turn Agentty starts on graph events, without the
-  user, runs read-only and keeps its own tools off the web. Codex runs it with web
-  search disabled and without shell network access, but still loads its configured MCP
-  servers; Claude without `WebSearch`, `WebFetch`, or MCP servers; Antigravity with URL
-  reads, page visits, downloads, and MCP tools denied. The in-process harness gives
-  every read-only turn only its `read` tool. A protocol repair of the turn runs in the
-  same mode. Where a managed MCP configuration makes Claude refuse to start without its
-  servers, the turn fails at startup with Claude's reason in the chat and stays counted,
-  so such turns stop at the cap; the mode is never relaxed to start one. The turn's
-  model requests still reach the provider, and the nodes of the graphs it directs run
-  with their own permissions, network included.
+- **Automatic orchestrator turns**: a turn Agentty starts on graph events, without the
+  user, runs read-only and keeps its own tools off the web and the network. A protocol
+  repair of the turn runs in the same mode.
+  - Codex runs it with web search disabled and without shell network access. When the
+    offline process starts, Agentty reads `codex mcp list --json` and
+    `codex features list` for the session folder, and starts the process with every
+    listed MCP server switched off by name and every feature that is on switched off,
+    including ChatGPT apps, browser and computer use, and plugins, except `fast_mode`
+    and `ultrafast_mode`, which only choose a service tier. A feature Agentty does not
+    know is switched off too. When either list cannot be read, the turn does not start
+    and the chat says why. The lists are read once per offline process. Not confirmed:
+    which features a Codex thread needs to answer at all, so a Codex version that needs
+    one may fail offline turns, which then stop at the cap.
+  - Claude runs it with only `Read`, `Glob`, and `Grep`, and no MCP server. Hooks in the
+    user's Claude settings still run. Where a managed MCP configuration makes Claude
+    refuse to start without its servers, the turn fails at startup with Claude's reason
+    in the chat and stays counted, so such turns stop at the cap; the mode is never
+    relaxed to start one.
+  - Antigravity denies its commands, file writes, URL reads, page visits, downloads, and
+    MCP tools.
+  - The in-process harness gives every read-only turn only its `read` tool.
+  - On every backend the turn's model requests still reach the provider, and the nodes
+    of the graphs it directs run with their own permissions, network included.
 - Claude turns can always use `WebSearch` and `WebFetch` without a permission prompt,
   and Claude's file-edit tool cannot edit the main checkout. Treat fetched web content
   as untrusted, keep web-backed prompts specific, and review the diff before merging.

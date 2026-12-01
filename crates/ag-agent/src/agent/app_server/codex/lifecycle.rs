@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::super::stdio_transport::{AppServerRuntimeTransport, AppServerStdioTransport};
-use super::{policy, stream_parser, usage};
+use super::{offline, policy, stream_parser, usage};
 use crate::agent;
 use crate::agent::usage::priced_turn_usage;
 use crate::app_server::{
@@ -72,7 +72,8 @@ impl CodexRuntimeState {
 }
 
 /// Starts `codex app-server`, initializes it, and creates or resumes a
-/// thread.
+/// thread. An offline runtime starts with what [`runtime_command`] switches
+/// off, and does not start when it cannot be listed.
 pub(super) async fn start_runtime(
     request: &AppServerTurnRequest,
 ) -> Result<
@@ -83,31 +84,45 @@ pub(super) async fn start_runtime(
     ),
     AppServerError,
 > {
-    let request_kind = ag_contracts::AgentRequestKind::SessionStart;
-    let command = agent::create_backend(AgentKind::Codex)
-        .build_command(agent::BuildCommandRequest {
-            execution_policy: &request.execution_policy,
-            attachments: &[],
-            folder: request.folder.as_path(),
-            main_checkout_root: request.main_checkout_root.as_deref(),
-            replay_transcript: None,
-            model: &request.model,
-            permission_mode: request.permission_mode,
-            agent_profile_prompt: None,
-            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
-            prompt: "",
-            reasoning_level: request.reasoning_level,
-            request_kind: &request_kind,
-            speed_mode: request.speed_mode,
-            tool_environment: &request.tool_environment,
-        })
-        .map_err(|error| {
+    let command = runtime_command(request, offline::Listings::of(&request.folder)).await?;
+
+    start_runtime_with_built_command(command, request).await
+}
+
+/// Builds the `codex app-server` command for `request`: for an offline
+/// runtime, with every MCP server and every feature but the kept ones that
+/// `listings` name switched off.
+///
+/// # Errors
+/// Returns why an offline runtime cannot start, or why the execution
+/// policy cannot be enforced.
+pub(super) async fn runtime_command(
+    request: &AppServerTurnRequest,
+    listings: offline::Listings,
+) -> Result<std::process::Command, AppServerError> {
+    let overrides = offline::offline_overrides(request.permission_mode, listings)
+        .await
+        .map_err(|reason| {
+            AppServerError::Provider(format!(
+                "Codex did not start an offline turn, since its MCP servers and features could \
+                 not be switched off: {reason}"
+            ))
+        })?;
+    agent::execution_policy::validate(AgentKind::Codex, &request.execution_policy).map_err(
+        |error| {
             AppServerError::Provider(format!(
                 "Failed to build `codex app-server` command: {error}"
             ))
-        })?;
+        },
+    )?;
 
-    start_runtime_with_built_command(command, request).await
+    Ok(agent::app_server::build_codex_app_server_command(
+        &request.folder,
+        &request.model,
+        &request.execution_policy,
+        &request.tool_environment,
+        &overrides,
+    ))
 }
 
 /// Starts one pre-built Codex app-server command and bootstraps the session

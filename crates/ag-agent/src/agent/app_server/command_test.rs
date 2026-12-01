@@ -1,6 +1,8 @@
 //! Codex app-server command argument tests.
 
-use super::toml_basic_string;
+use std::path::Path;
+
+use super::{build_codex_app_server_command, toml_basic_string};
 
 #[test]
 fn tool_values_are_quoted_as_valid_toml_basic_strings() {
@@ -23,4 +25,38 @@ fn tool_values_are_quoted_as_valid_toml_basic_strings() {
         let parsed: toml::Value = toml::from_str(&format!("value = {quoted}")).expect("valid TOML");
         assert_eq!(parsed["value"].as_str(), Some(value));
     }
+}
+
+#[test]
+fn config_overrides_are_passed_before_the_app_server_subcommand() {
+    // Arrange
+    let overrides = [
+        "mcp_servers.github.enabled=false".to_string(),
+        "mcp_servers.docs.enabled=false".to_string(),
+    ];
+
+    // Act
+    let command = build_codex_app_server_command(
+        Path::new("/tmp/agentty-session"),
+        "gpt-5.5",
+        &ag_contracts::ExecutionPolicy::default(),
+        &ag_contracts::ToolEnvironment::default(),
+        &overrides,
+    );
+
+    // Assert
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        [
+            "--model",
+            "gpt-5.5",
+            "-c",
+            "mcp_servers.github.enabled=false",
+            "-c",
+            "mcp_servers.docs.enabled=false",
+            "app-server",
+            "--listen",
+            "stdio://",
+        ]
+    );
 }

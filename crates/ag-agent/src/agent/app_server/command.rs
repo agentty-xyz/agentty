@@ -17,12 +17,14 @@ use std::process::Command;
 /// after inheritance and the default excludes. An `include_only` list in
 /// the user's configuration applies last and drops every variable it does
 /// not name, these included. The values travel as arguments, which other
-/// local processes can list.
+/// local processes can list. Each of `config_overrides`, such as one that
+/// switches off an MCP server, is passed as one more `-c` override.
 pub(crate) fn build_codex_app_server_command(
     folder: &Path,
     model: &str,
     policy: &ag_contracts::ExecutionPolicy,
     tool_environment: &ag_contracts::ToolEnvironment,
+    config_overrides: &[String],
 ) -> Command {
     let mut command = Command::new("codex");
     command.arg("--model").arg(model);
@@ -36,6 +38,9 @@ pub(crate) fn build_codex_app_server_command(
             "shell_environment_policy.set.{name}={}",
             toml_basic_string(value)
         ));
+    }
+    for config_override in config_overrides {
+        command.arg("-c").arg(config_override);
     }
     command
         .arg("app-server")
