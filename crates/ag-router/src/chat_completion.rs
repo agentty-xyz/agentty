@@ -643,13 +643,17 @@ impl<'spec> ChatCompletionBackend<'spec> {
 
     /// Decodes a response the output-token limit cut short as far as it
     /// got. Its last call is the one the limit cut short, so it keeps `{}`
-    /// as its arguments.
+    /// as its arguments. Reasoning streams before content and calls, so
+    /// when neither started, the limit cut the reasoning itself short and
+    /// it is dropped.
     fn decode_truncated(
         content: String,
         reasoning_content: Option<String>,
         mut tool_calls: Vec<ChatCompletionToolCall>,
         metadata: model::CompletionMetadata,
     ) -> GeneratedResponse {
+        let reasoning_content =
+            reasoning_content.filter(|_| !content.is_empty() || !tool_calls.is_empty());
         if let Some(function) = tool_calls
             .last_mut()
             .and_then(|call| call.function.as_object_mut())

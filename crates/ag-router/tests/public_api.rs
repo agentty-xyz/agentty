@@ -1089,6 +1089,44 @@ async fn keeps_what_a_completion_cut_short_at_its_length_generated()
 }
 
 #[tokio::test]
+async fn drops_reasoning_a_completion_cut_short_inside_its_reasoning()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let reasoning_only = json!({"content": "", "reasoning_content": "first I"});
+    let reasoned_answer = json!({"content": "partial", "reasoning_content": "plan"});
+
+    // Act
+    let mut reasoning = Vec::new();
+    for message in [reasoning_only, reasoned_answer] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{"finish_reason": "length", "message": message}],
+                "id": "response-1",
+                "usage": {"completion_tokens": 4, "prompt_tokens": 3, "total_tokens": 7}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        match router("kimi/kimi-k2.6", &server)
+            .execute(request("kimi/kimi-k2.6")?)
+            .await?
+        {
+            Completion::Truncated {
+                reasoning_content, ..
+            } => reasoning.push(reasoning_content),
+            completion => return Err(format!("unexpected completion: {completion:?}").into()),
+        }
+    }
+
+    // Assert
+    assert_eq!(reasoning, [None, Some("plan".to_string())]);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn replays_assistant_system_reasoning_and_single_tool_call_history()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange

@@ -264,13 +264,15 @@ async fn unavailable_tool_provider() -> MockServer {
 /// its output limit cuts it off.
 const CUT_OFF_ANSWER: &str = "The report covers three sections. The first";
 
-/// Scripts a provider whose every response to the long-report prompt is cut
-/// off at its output limit, continuations included.
+/// Scripts a provider whose every response to the long-report session turn
+/// is cut off at its output limit, continuations included. Title generation,
+/// which repeats the request, gets `404 Not Found`.
 async fn cut_off_provider() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .and(body_string_contains("Write the long report"))
+        .and(|request: &wiremock::Request| !is_title_request(request))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "choices": [{
                 "finish_reason": "length",
@@ -346,14 +348,19 @@ async fn test_harness_session_keeps_an_answer_cut_off_at_the_output_limit() -> E
         .await
         .unwrap_or_default()
         .iter()
-        .filter(|request| String::from_utf8_lossy(&request.body).contains("hit the output limit"))
+        .filter(|request| {
+            !is_title_request(request)
+                && String::from_utf8_lossy(&request.body).contains("hit the output limit")
+        })
         .count();
-    assert!(
-        continued >= 2,
-        "the turn should continue twice, got {continued}"
-    );
+    assert_eq!(continued, 2, "the session turn should continue twice");
 
     Ok(())
+}
+
+/// Returns whether `request` asks the provider for a session title.
+fn is_title_request(request: &wiremock::Request) -> bool {
+    String::from_utf8_lossy(&request.body).contains(TITLE_PROMPT)
 }
 
 #[tokio::test]
