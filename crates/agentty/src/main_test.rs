@@ -187,7 +187,13 @@ fn cli_parses_a_headless_run_with_the_trace_flags_after_it() {
             .map(|Command::Run(args)| args.agent),
         Some(AgentKind::Claude)
     );
-    assert_eq!(bad_agent.kind(), ErrorKind::ValueValidation);
+    assert_eq!(bad_agent.kind(), ErrorKind::InvalidValue);
+    assert!(
+        bad_agent
+            .to_string()
+            .contains("[possible values: harness, claude, codex, antigravity]"),
+        "{bad_agent}"
+    );
     assert_eq!(both_prompts.kind(), ErrorKind::ArgumentConflict);
     assert_eq!(no_prompt.kind(), ErrorKind::MissingRequiredArgument);
     assert_eq!(bad_effort.kind(), ErrorKind::ValueValidation);

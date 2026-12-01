@@ -1,7 +1,7 @@
 //! Manual, key-gated live benchmark: runs each repository task through
-//! `agentty run` on every provider whose credentials are set and every agent
-//! CLI on `PATH`, in a scratch clone of this repository, and records
-//! pass/fail with the run's summary.
+//! `agentty run` on every harness provider whose credentials are set, or on
+//! the agent CLI selected by name, in a scratch clone of this repository, and
+//! records pass/fail with the run's summary.
 //!
 //! It makes live model calls, so it never runs in CI; see `README.md`.
 
@@ -14,7 +14,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use ag_session::SettingName;
+use ag_session::{AgentKind, SettingName};
 use agentty::db::{DB_DIR, DB_FILE, Database};
 use serde_json::{Map, Value, json};
 
@@ -103,8 +103,8 @@ struct Config {
 }
 
 impl Config {
-    /// Reads the selection and outputs, skipping providers whose
-    /// credentials are unset unless one was selected by name.
+    /// Reads the selection and outputs, skipping agent CLIs and providers
+    /// whose credentials are unset unless one was selected by name.
     fn from_env() -> Result<Self, DynError> {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -126,6 +126,16 @@ impl Config {
                 .as_deref()
                 .is_some_and(|filter| filter != provider.as_str())
             {
+                continue;
+            }
+            if provider_filter.is_none() && provider.agent() != AgentKind::Harness {
+                writeln!(
+                    stderr,
+                    "SKIP provider={} an agent CLI runs only when AGENTTY_BENCHMARK_PROVIDER \
+                     names it",
+                    provider.as_str()
+                )?;
+
                 continue;
             }
             match provider.credentials() {

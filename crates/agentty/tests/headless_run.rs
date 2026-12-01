@@ -55,8 +55,10 @@ const CLAUDE_FAILURE: &str = "claude stub refused the turn";
 /// A Claude Code CLI that reads one `stream-json` user message and answers
 /// it with one `result`, using only shell builtins: it titles the session,
 /// names its commits, reviews its changes without suggestions, writes
-/// `notes.txt` for `Create notes`, asks [`QUESTION`] for `Pick an approach`,
-/// fails for `Break the turn`, and gives every other message a plain answer.
+/// `notes.txt` for `Create notes`, asks [`QUESTION`] for `Pick an approach`
+/// and answers [`CHOSEN_ANSWER`] to its first option, changes a file without
+/// answer text for `Stay silent`, fails for `Break the turn`, and gives every
+/// other message a plain answer.
 /// Each result reports the same usage.
 const CLAUDE_STUB: &str = r#"#!/bin/sh
 if [ "$1" = "--version" ]; then
@@ -69,11 +71,16 @@ case "$request" in
     output='{"answer":"Add notes"}' ;;
   *"Review the Git diff for display in a terminal UI."*)
     output='{"candidate_decisions":[],"project_impact":["Adds a notes file."],"suggestions":[]}' ;;
+  *"Summarize the notes"*)
+    output='{"answer":"The notes say harness.","questions":[]}' ;;
+  *"Option Alpha"*)
+    output='{"answer":"Going with Option Alpha.","questions":[]}' ;;
+  *"Stay silent"*)
+    printf 'quiet\n' > notes.txt
+    output='{"answer":"","questions":[]}' ;;
   *"Break the turn"*)
     printf 'claude stub refused the turn\n' >&2
     exit 1 ;;
-  *"Summarize the notes"*)
-    output='{"answer":"The notes say harness.","questions":[]}' ;;
   *"Create notes"*)
     printf 'harness\n' > notes.txt
     output='{"answer":"Created notes.txt.","questions":[]}' ;;
@@ -774,6 +781,65 @@ async fn an_agent_cli_turn_that_fails_or_asks_ends_the_run_as_a_harness_one_does
 }
 
 #[tokio::test]
+async fn an_agent_cli_run_continues_past_a_first_option_and_a_turn_without_answer_text()
+-> TestResult {
+    // Arrange
+    let answering = Fixture::new()?.with_claude()?;
+    let silent = Fixture::new()?.with_claude()?;
+    let server = provider().await;
+    let answered_summary = answering.file("summary.json");
+    let silent_summary = silent.file("summary.json");
+
+    // Act
+    let answered = answering
+        .run_on_claude(
+            &server,
+            &[
+                "--prompt",
+                "Pick an approach",
+                "--answer-questions",
+                "first",
+                "--json-out",
+                &answered_summary.to_string_lossy(),
+            ],
+        )
+        .await?;
+    let continued = silent
+        .run_on_claude(
+            &server,
+            &[
+                "--prompt",
+                "Stay silent",
+                "--follow-up",
+                "Summarize the notes",
+                "--json-out",
+                &silent_summary.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert
+    let answered_stdout = String::from_utf8_lossy(&answered.stdout);
+    assert_eq!(answered.status.code(), Some(0), "{answered_stdout}");
+    let answered_summary = summary(&answered_summary)?;
+    assert_eq!(answered_summary["outcome"], "review");
+    assert_eq!(answered_summary["answer"], CHOSEN_ANSWER);
+    let continued_stdout = String::from_utf8_lossy(&continued.stdout);
+    assert_eq!(continued.status.code(), Some(0), "{continued_stdout}");
+    assert!(
+        continued_stdout.contains("> Summarize the notes"),
+        "{continued_stdout}"
+    );
+    let silent_summary = summary(&silent_summary)?;
+    assert_eq!(silent_summary["outcome"], "review");
+    assert_eq!(silent_summary["failure"], Value::Null);
+    assert_eq!(silent_summary["answer"], FOLLOW_UP_ANSWER);
+    assert_eq!(silent_summary["diff"]["files"], 1);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_agent_cli_run_names_the_models_it_offers_or_its_missing_executable() -> TestResult {
     // Arrange
     let fixture = Fixture::new()?.with_claude()?;
@@ -820,7 +886,7 @@ async fn an_agent_cli_run_names_the_models_it_offers_or_its_missing_executable()
     );
     assert_eq!(unknown_agent.status.code(), Some(2));
     assert!(
-        stderr(&unknown_agent).contains("unknown agent kind: cursor"),
+        stderr(&unknown_agent).contains("invalid value 'cursor' for '--agent <KIND>'"),
         "{}",
         stderr(&unknown_agent)
     );

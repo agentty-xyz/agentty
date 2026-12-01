@@ -119,39 +119,53 @@ impl HeadlessOutcome {
     }
 
     /// Returns the outcome of the last turn among the transcript `messages`
-    /// a send added, with the notice that explains a turn that did not
-    /// answer. Every backend records these messages, so this serves agent CLI
-    /// backends, which keep no harness turns.
+    /// a send added, with the notice that explains a failure. Every backend
+    /// records these messages, so this serves agent CLI backends, which keep
+    /// no harness turns.
     ///
     /// The last turn starts after the last prompt, the user's or one Agentty
-    /// generated, such as a turn applying review suggestions. It reached
-    /// review when it answered; otherwise it failed, or was cut off when its
-    /// notice says it was stopped. A send that started no turn failed with
-    /// the notice saying why.
+    /// generated, such as a turn applying review suggestions. It failed, or
+    /// was cut off when it was stopped, only when it left its backend's
+    /// error as a notice; otherwise it reached review, also when it gave no
+    /// answer text. A send that started no turn failed with the notice saying
+    /// why.
     fn of_messages(messages: &[&SessionMessage]) -> (Self, Option<String>) {
-        let turn_start = messages
+        let mut notices = messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| message.kind == SessionMessageKind::WorkflowNotice)
+            .map(|(index, message)| (index, message.content.trim()));
+        let Some(prompt) = messages
             .iter()
             .rposition(|message| message.kind.is_prompt())
-            .map_or(0, |prompt| prompt + 1);
-        let turn = &messages[turn_start..];
-        if turn
-            .iter()
-            .any(|message| message.kind == SessionMessageKind::AssistantAnswer)
-        {
+        else {
+            return (
+                Self::Failed,
+                notices.next_back().map(|(_, notice)| notice.to_string()),
+            );
+        };
+        let Some((_, error)) =
+            notices.find(|(index, notice)| *index > prompt && is_turn_error(notice))
+        else {
             return (Self::Review, None);
-        }
-        let notice = turn
-            .iter()
-            .rev()
-            .find(|message| message.kind == SessionMessageKind::WorkflowNotice)
-            .map(|message| message.content.trim().to_string());
-        let outcome = match &notice {
-            Some(notice) if notice.starts_with(STOPPED_NOTICE_PREFIX) => Self::Incomplete,
-            _ => Self::Failed,
+        };
+        let outcome = if error.starts_with(STOPPED_NOTICE_PREFIX) {
+            Self::Incomplete
+        } else {
+            Self::Failed
         };
 
-        (outcome, notice)
+        (outcome, Some(error.to_string()))
     }
+}
+
+/// Returns whether the trimmed workflow `notice` is the error a turn's
+/// backend ended with, which the transcript keeps as the backend wrote it.
+/// Every other notice of a turn, such as its commit, starts with the
+/// bracketed label of its [`ag_session::TranscriptNotice`]; among backend
+/// errors only a stopped turn's starts with a bracket.
+fn is_turn_error(notice: &str) -> bool {
+    !notice.starts_with('[') || notice.starts_with(STOPPED_NOTICE_PREFIX)
 }
 
 /// Summary of a settled headless run, which `--json-out` writes.

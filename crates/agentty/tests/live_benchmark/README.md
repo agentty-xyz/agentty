@@ -27,8 +27,9 @@ code moves.
 
 ## Providers
 
-A provider runs only when its credentials are set, or its agent CLI is on `PATH`; others
-print `SKIP` with the reason.
+A harness provider runs only when its credentials are set. An agent CLI runs only when
+`AGENTTY_BENCHMARK_PROVIDER` names it, because it spends that CLI's own subscription.
+Others print `SKIP` with the reason.
 
 | Provider            | Backend  | Requires                                                   | Default model                      |
 | ------------------- | -------- | ---------------------------------------------------------- | ---------------------------------- |
@@ -64,7 +65,7 @@ AGENTTY_BENCHMARK_CASE=code_search \
   cargo test --locked -p agentty --test live_benchmark
 ```
 
-Leave both unset to run every case on every configured provider. Other settings:
+Leave both unset to run every case on every configured harness provider. Other settings:
 
 - `AGENTTY_BENCHMARK_MODEL` replaces the selected provider's default model; it requires
   `AGENTTY_BENCHMARK_PROVIDER`, because one model id belongs to one provider.

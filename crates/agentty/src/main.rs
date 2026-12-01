@@ -23,6 +23,7 @@ use agentty::infra::db::{
 use agentty::infra::home::agentty_home;
 use agentty::infra::platform::{DEFAULT_PLATFORM_URL, HttpPlatformClient};
 use agentty::runtime::headless::{self, HeadlessRequest, QuestionPolicy};
+use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand};
 
 /// Command-line options for launching Agentty.
@@ -84,9 +85,15 @@ enum Command {
 /// Options of `agentty run`.
 #[derive(Debug, Args)]
 struct RunArgs {
-    /// Backend the session runs on: `harness`, or an agent CLI on `PATH`
-    /// such as `claude` or `codex`.
-    #[arg(long, value_name = "KIND", default_value = "harness")]
+    /// Backend the session runs on: the native harness, or an agent CLI on
+    /// `PATH`.
+    #[arg(
+        long,
+        value_name = "KIND",
+        default_value = "harness",
+        value_parser = PossibleValuesParser::new(["harness", "claude", "codex", "antigravity"])
+            .try_map(|kind| kind.parse::<AgentKind>())
+    )]
     agent: AgentKind,
     /// How to answer clarification questions: `first` picks each
     /// question's first option, `fail` stops at the first question.

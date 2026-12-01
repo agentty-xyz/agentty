@@ -180,7 +180,7 @@ fn an_agent_cli_selects_its_own_models_and_names_them_or_its_missing_executable(
 }
 
 #[test]
-fn an_agent_cli_send_ends_as_its_last_turn_answered_or_as_its_notice_says() {
+fn an_agent_cli_send_fails_only_when_its_last_turn_left_its_backend_error() {
     // Arrange
     let message = |kind, content: &str| SessionMessage::new(0, kind, content);
     let answered = [
@@ -206,7 +206,17 @@ fn an_agent_cli_send_ends_as_its_last_turn_answered_or_as_its_notice_says() {
         SessionMessageKind::WorkflowNotice,
         "[Error] Session is busy",
     )];
-    let silent = [message(SessionMessageKind::UserPrompt, "Create notes")];
+    let committed_without_answer = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(SessionMessageKind::WorkflowNotice, "\n[Auto Address] on\n"),
+        message(SessionMessageKind::ActivitySummary, "turn-summary v1"),
+        message(SessionMessageKind::WorkflowNotice, "\n[Commit] committed\n"),
+    ];
+    let failed_after_a_notice = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(SessionMessageKind::WorkflowNotice, "\n[Auto Address] on\n"),
+        message(SessionMessageKind::WorkflowNotice, "\nclaude exited 1\n"),
+    ];
     let outcome = |messages: &[SessionMessage]| {
         HeadlessOutcome::of_messages(&messages.iter().collect::<Vec<_>>())
     };
@@ -231,7 +241,14 @@ fn an_agent_cli_send_ends_as_its_last_turn_answered_or_as_its_notice_says() {
             Some("[Error] Session is busy".to_string())
         )
     );
-    assert_eq!(outcome(&silent), (HeadlessOutcome::Failed, None));
+    assert_eq!(
+        outcome(&committed_without_answer),
+        (HeadlessOutcome::Review, None)
+    );
+    assert_eq!(
+        outcome(&failed_after_a_notice),
+        (HeadlessOutcome::Failed, Some("claude exited 1".to_string()))
+    );
     assert_eq!(outcome(&[]), (HeadlessOutcome::Failed, None));
 }
 
