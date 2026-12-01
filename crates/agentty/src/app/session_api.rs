@@ -1817,6 +1817,8 @@ impl App {
 
             return Err(send_error);
         }
+        // The user's answers reach the chat like a message they wrote.
+        self.reset_automatic_turns(session_id).await;
         self.clear_review_output_for_new_turn(session_id);
         self.clear_diff_comment_progress(session_id);
         self.services.emit_app_event(AppEvent::RefreshSessions);

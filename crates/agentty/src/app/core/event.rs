@@ -907,6 +907,9 @@ impl AppEventBatch {
         if let Some(outcome) = outcome {
             self.session_turn_ends.push((turn, outcome));
         }
+        // The turn's operation is finished by now, so an automatic turn
+        // that its operation kept from starting is looked at again.
+        self.session_ids.insert(session_id.clone());
         self.platform_task_turn_ends.push(session_id);
     }
 
@@ -1502,6 +1505,11 @@ impl App {
         );
         self.start_or_defer_auto_reviews(&auto_review_session_ids)
             .await;
+        // An automatic turn starts only in a session left quiescent. An
+        // automatic review above only starts loading its diff, so a turn
+        // claimed here keeps the session busy and the review starts once
+        // the turn ends.
+        Box::pin(self.start_automatic_turns(&event_batch.session_ids)).await;
         app::review::hydrate_review_transients(&self.review_cache, self.sessions.state_mut());
 
         self.handle_merge_queue_progress(&event_batch.session_ids, &previous_session_states)

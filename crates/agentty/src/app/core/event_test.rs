@@ -2011,3 +2011,25 @@ fn agent_response_ends_the_session_turns_live_usage_in_arrival_order() {
         ]
     );
 }
+
+#[test]
+fn a_turn_end_marks_its_session_touched_so_its_automatic_turns_are_looked_at() {
+    // Arrange: a failed turn reports no outcome, and still ends.
+    let mut event_batch = AppEventBatch::default();
+    let turn = crate::analytics::TurnSelection {
+        agent: crate::domain::agent::AgentSelection::new(
+            crate::domain::agent::AgentKind::Codex,
+            crate::domain::agent::AgentKind::Codex.default_model(),
+        ),
+    };
+
+    // Act
+    event_batch.collect_event(AppEvent::SessionTurnEnded {
+        outcome: None,
+        session_id: SessionId::from("ended"),
+        turn,
+    });
+
+    // Assert
+    assert!(event_batch.session_ids.contains(&SessionId::from("ended")));
+}

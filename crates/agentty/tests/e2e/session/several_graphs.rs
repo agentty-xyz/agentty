@@ -11,6 +11,7 @@ use ag_protocol::{
 use ag_session::test_support as fixture;
 use testty::assertion;
 use testty::frame::TerminalFrame;
+use testty::journey::Journey;
 use testty::region::Region;
 use testty::scenario::Scenario;
 
@@ -88,10 +89,13 @@ async fn seed(env: &BuilderEnv) -> E2eResult {
     let answer = |answer: &str| {
         serde_json::json!({"type":"result", "subtype":"success", "structured_output":{"answer":answer}, "usage":{"input_tokens":5,"output_tokens":9}}).to_string()
     };
-    let (approve, accept, completed) = (
+    // The automatic turn after a graph settles says which one it saw.
+    let (approve, accept, completed, implementation_settled, research_settled) = (
         answer("approve"),
         answer("accept"),
         answer("Graph node finished"),
+        answer("Implementation settled."),
+        answer("Research settled."),
     );
     let script = format!(
         r#"#!/bin/sh
@@ -109,6 +113,12 @@ case "$prompt" in
       *) printf '%s\n' '{summary}' ;;
     esac ;;
   *'Output awaiting acceptance'*) printf '%s\n' '{accept}' ;;
+  *'Automatic turn '*)
+    if printf '%s' "$prompt" | grep -q 'graph-2'; then
+      printf '%s\n' '{implementation_settled}'
+    else
+      printf '%s\n' '{research_settled}'
+    fi ;;
   *'pending execution graph proposal'*) printf '%s\n' '{approve}' ;;
   *) printf '%s\n' '{completed}' ;;
 esac
@@ -139,6 +149,18 @@ fn proposal(nodes: Vec<GraphProposalNode>, target: GraphProposalTarget) -> Graph
             },
         },
     }
+}
+
+/// Waits until the automatic turn that answered `answer` has ended and the
+/// session is review-ready again, so its composer takes `/graph`: the answer
+/// is shown before the session leaves its working state.
+fn review_ready(answer: &'static [&'static str]) -> Journey {
+    Journey::new("review_ready")
+        .with_description("Wait until the automatic turn ended and the session is review-ready")
+        .step(common::wait_for_frame_text(
+            answer,
+            &["Working...", "Reviewing graph results"],
+        ))
 }
 
 /// Requests a graph for `task` from the session view and waits for the
@@ -202,7 +224,10 @@ async fn a_new_round_of_work_runs_as_a_separate_graph() -> E2eResult {
                 );
                 let scenario = reply(scenario, "Approve it")
                     .wait_for_text("Execution graph · research · v1", 10000)
-                    .wait_for_text("✓ Completed", 10000);
+                    .wait_for_text("✓ Completed", 10000)
+                    // The settled graph starts an automatic turn first.
+                    .wait_for_text("Research settled.", 10000)
+                    .compose(&review_ready(&["Research settled."]));
                 let scenario = request_graph(
                     scenario,
                     "Implement the cache",
@@ -218,6 +243,8 @@ async fn a_new_round_of_work_runs_as_a_separate_graph() -> E2eResult {
                         ],
                         &[],
                     ))
+                    .wait_for_text("Implementation settled.", 10000)
+                    .compose(&review_ready(&["Implementation settled."]))
                     .capture_labeled("graphs", "Both graphs are listed with their labels")
                     .press_key("w")
                     .wait_for_text("Graph 2/2: implementation", 5000)
@@ -275,12 +302,19 @@ async fn a_follow_up_request_extends_the_first_of_two_graphs() -> E2eResult {
                     "Research the cache",
                     "Graph proposal v1 ready: 1 node · new graph research",
                 );
-                let scenario = reply(scenario, "Approve it").wait_for_text("✓ Completed", 10000);
+                let scenario = reply(scenario, "Approve it")
+                    .wait_for_text("✓ Completed", 10000)
+                    .wait_for_text("Research settled.", 10000)
+                    .compose(&review_ready(&["Research settled."]));
                 let scenario =
                     request_graph(scenario, "Implement the cache", "new graph implementation");
-                let scenario = reply_to_first_waiting(scenario, "Approve it").step(
-                    common::wait_for_frame_text(&["✓ research", "✓ implementation"], &[]),
-                );
+                let scenario = reply_to_first_waiting(scenario, "Approve it")
+                    .step(common::wait_for_frame_text(
+                        &["✓ research", "✓ implementation"],
+                        &[],
+                    ))
+                    .wait_for_text("Implementation settled.", 10000)
+                    .compose(&review_ready(&["Implementation settled."]));
                 let scenario = request_graph(
                     scenario,
                     "Summarize the research",

@@ -249,6 +249,7 @@ impl App {
                     .await
                     .map_err(proposal_error)?;
                 self.cancel_proposal_generation(id);
+                self.look_again(&state.input.session_id);
             }
             GraphProposalAction::Approve => {
                 // A duplicate receipt is never a request to restart a stopped

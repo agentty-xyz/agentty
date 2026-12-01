@@ -602,6 +602,17 @@ impl AppServices {
             .map_or_else(Vec::new, |driver| driver.executor.unsettled_executions())
     }
 
+    /// The executions of every graph whose settlement is not stored yet,
+    /// as [`Self::settling_executions`] gives them for one graph.
+    pub(super) fn all_settling_executions(&self) -> Vec<GraphExecutionRef> {
+        self.graph_drivers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .flat_map(|driver| driver.executor.unsettled_executions())
+            .collect()
+    }
+
     /// Reports what the live driver of `graph_id` adds to its persisted
     /// progress, or nothing when no live driver runs it.
     fn live_graph_driver_report(&self, graph_id: &str) -> Option<GraphDriverReport> {
@@ -758,6 +769,15 @@ impl App {
             driver.cancellation.cancel();
         }
         self.services.wake_graphs();
+        // A graph no driver runs settles nothing, so its session looks again.
+        let cancelled = self
+            .services
+            .execution_graph_progress(&request.graph_id)
+            .await?
+            .ok_or(ag_session::SessionError::Operation(
+                "Graph no longer exists".to_string(),
+            ))?;
+        self.look_again(&cancelled.session_id);
 
         Ok(())
     }
@@ -816,6 +836,7 @@ impl App {
                 .record_orchestration_events(&progress.session_id, graph_id, &transcript)
                 .await;
         }
+        self.look_again(&progress.session_id);
 
         Ok(())
     }

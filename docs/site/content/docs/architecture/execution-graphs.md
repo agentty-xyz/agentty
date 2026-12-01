@@ -626,8 +626,59 @@ escaped. The next user chat turn's brief lists up to 16 unclaimed events, oldest
 each excerpt an equal share of 4 KiB, halved for the brief's size but never below a
 short start; the turn claims exactly the events it lists when it persists, in
 `claimed_batch_id`, and a turn that fails first leaves them for the next one. A row of a
-kind this version does not know is skipped and stays unclaimed. Nothing starts a turn on
-an event yet.
+kind this version does not know is skipped and stays unclaimed. A user turn also shows
+and claims the events of an automatic turn that ended before it finished.
+
+The app starts an automatic orchestrator turn in a session that has unclaimed events
+once the whole session is quiescent. It looks whenever the app reports the session
+updated, which includes when a turn of the session ends, when the user cancels a
+proposal or a graph or withdraws a node, and when the session's last settlement
+reconcile in flight ends having recorded events or after a look found it reconciling. A
+look whose read fails looks again 10 seconds later. Quiescent means all of these hold:
+
+- the session is in review or watching;
+- its worker neither runs nor holds work, no message is queued, and no chat turn's
+  operation is queued or running, so a message the user just sent keeps the session busy
+  before its turn shows in the status;
+- no reconcile is in flight;
+- no proposal of the user's generates or waits for approval;
+- no cancel waits for a confirmation;
+- no node is queued, running, or settling, asks a question, or has an output waiting for
+  acceptance;
+- no pending node waits only for a resource the host frees itself (the workspace, worker
+  or writer capacity, a parent's worktree, a worktree conflict, or disk space), or for a
+  resume.
+
+A failed node or graph counts as quiescent, and so does a pending node with a reason the
+brief reports and only a directive or the user lifts, whatever else it waits for: a
+spent budget, the worktree limit, an unmet dependency, or a withdrawal. One store
+transaction then queues the turn under a new batch, counts it, allots its 3 calls from
+the pool, and claims up to 16 of the oldest unclaimed events for it through
+`claimed_batch_id`, as many as a brief lists, recorded in
+`session_orchestration_automatic_turn`. The turn's brief lists exactly those events and
+offers only `start_graph`, `expand_graph`, `resume_graph`, and `extend_budget`, and the
+brief's rules say the host started it and that it can only direct graphs. Its prompt is
+host text that names nothing a model or node wrote. It runs read-only and offline, as
+[the backends page](@/docs/agents/backends.md) states for each backend, with its branch
+effects withheld and a budget of 3 provider attempts, and a message the user sends
+meanwhile waits behind it instead of being steered into it. The nodes of the graphs it
+starts or extends run with their own permissions, network included.
+
+The turn's directives carry its batch, and when it finishes it gives back the held
+events its record does not list. A turn that sent none no longer counts; its calls stay
+allotted, since the pool never takes calls back. A turn that fails, is stopped, or is
+skipped, and one a restart left queued, is released: a notice says so, its events never
+start another automatic turn, and the next user turn's brief shows them. A failed turn
+stays counted, so failing turns stop at the cap; a stopped, skipped, or restarted one
+gives its count back. A turn is never queued for a session in `Question`, and one that
+finds its session there, or cannot build its brief, is released before it runs. Three
+counted turns in a row, or a pool with fewer than 3 calls left, stop automatic turns. A
+message the user writes to the chat, queued or not, or their answers to its questions,
+start a new row; a reply to a node's waiting item does not.
+
+Unattended provider calls stay bounded: at most 3 provider attempts per automatic turn,
+at most 3 counted automatic turns per message the user writes, and every claim takes 3
+calls from the session's pool, which only the user raises.
 
 ## Focused Review Graph
 

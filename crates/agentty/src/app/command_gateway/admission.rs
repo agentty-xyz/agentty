@@ -252,7 +252,19 @@ impl App {
             }
             MessagePlan::Start => self.start_session(session_id, prompt).await?,
             MessagePlan::Queue => self.enqueue_message(session_id, prompt)?,
-            MessagePlan::Resume => return Ok(self.reply_to_user_message(session_id, prompt).await),
+            MessagePlan::Resume => {
+                let accepted = self.reply_to_user_message(session_id, prompt).await;
+                if accepted {
+                    self.reset_automatic_turns(session_id).await;
+                }
+
+                return Ok(accepted);
+            }
+        }
+        // A message the user wrote to the chat starts a new row of
+        // automatic turns, even one that waits behind an automatic turn.
+        if plan == MessagePlan::Queue {
+            self.reset_automatic_turns(session_id).await;
         }
 
         Ok(true)
