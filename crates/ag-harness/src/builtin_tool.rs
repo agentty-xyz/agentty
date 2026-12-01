@@ -205,8 +205,9 @@ const CLOSED_PIPE_STATUS: i32 = 141;
 /// denial in its captured output, or, on Linux, a seccomp kill. The failure
 /// is a non-zero exit or a failed stage of the final pipeline, since
 /// `command 2>&1 | tail` exits with the status of `tail` and carries the
-/// denial on standard output. A command that succeeds in every stage is
-/// never flagged, so printing or searching for such text is not evidence.
+/// denial on standard output. A command that exits zero with every stage
+/// succeeding is never flagged, so printing or searching for such text is
+/// not evidence.
 /// The operating system reports a denial as an ordinary error, so file
 /// permissions and SSH authentication read the same, a blocked network
 /// connection reads as a resolution failure that is not detected, and the

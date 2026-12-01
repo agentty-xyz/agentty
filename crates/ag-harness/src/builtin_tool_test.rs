@@ -1169,7 +1169,7 @@ const LINUX: bool = cfg!(target_os = "linux");
 
 /// Every signal the denial detector reads, with its known false positives
 /// and false negatives.
-const DETECTOR_CASES: [DetectorCase; 19] = [
+const DETECTOR_CASES: [DetectorCase; 20] = [
     // What the sandboxes cause: Seatbelt and seccomp `EPERM`, Landlock
     // `EACCES`, and read-only mounts' `EROFS`, in any case.
     (
@@ -1235,6 +1235,15 @@ const DETECTOR_CASES: [DetectorCase; 19] = [
         true,
     ),
     (Stream::StdoutTail, "Permission denied", Some(1), None, true),
+    // Accepted false positive: a failing test run that prints the words
+    // on stdout gets the hedged note.
+    (
+        Stream::Stdout,
+        "test opens_a_locked_file ... FAILED: Permission denied",
+        Some(101),
+        None,
+        true,
+    ),
     // Not evidence: words that never appear in a real denial, success,
     // and other signals.
     (
@@ -1333,7 +1342,7 @@ type PipelineDetectorCase = (Stream, &'static str, &'static [i32], bool);
 
 /// Denials the last stage of a pipeline hides behind its own success, with
 /// the output a successful pipeline merely prints.
-const PIPELINE_DETECTOR_CASES: [PipelineDetectorCase; 8] = [
+const PIPELINE_DETECTOR_CASES: [PipelineDetectorCase; 9] = [
     // A failed stage whose denial the pipeline carried to stdout.
     (
         Stream::Stdout,
@@ -1357,6 +1366,15 @@ const PIPELINE_DETECTOR_CASES: [PipelineDetectorCase; 8] = [
     (
         Stream::Stderr,
         "cannot create /x: Permission denied",
+        &[1, 0],
+        true,
+    ),
+    // Accepted false positive: `diff a b | head` reports a difference
+    // with a non-zero first stage, and the differing lines hold the words,
+    // so it gets the hedged note.
+    (
+        Stream::Stdout,
+        "+    return Err(\"Permission denied\");",
         &[1, 0],
         true,
     ),

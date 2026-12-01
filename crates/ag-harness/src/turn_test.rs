@@ -47,7 +47,7 @@ fn bash_activity_exposes_only_its_name_duration_and_exit() {
     );
     assert_eq!(
         blocked.to_string(),
-        "bash, exit 1, blocked by the sandbox (12 ms)"
+        "bash, exit 1, possibly blocked by the sandbox (12 ms)"
     );
 }
 
@@ -70,7 +70,7 @@ fn tool_outcomes_default_in_legacy_reports_and_stay_omitted_when_empty() {
         decoded.each_ref().map(ToString::to_string),
         [
             "bash (12 ms)",
-            "bash, blocked by the sandbox (12 ms)",
+            "bash, possibly blocked by the sandbox (12 ms)",
             "write a.rs (4 bytes; 12 ms)",
         ]
     );
