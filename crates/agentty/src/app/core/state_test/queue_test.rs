@@ -67,7 +67,7 @@ async fn queued_session_work_has_tick_driven_ui() {
 }
 
 #[tokio::test]
-async fn nerpa_greeting_animates_only_in_session_view_until_first_message() {
+async fn nerpa_greeting_animates_in_session_view_and_ticks_until_first_message() {
     // Arrange
     let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
     app.sessions.push_session(
@@ -101,7 +101,8 @@ async fn nerpa_greeting_animates_only_in_session_view_until_first_message() {
     assert!(greeting_has_tick_driven_ui);
     assert!(view_has_frame_animation);
     assert!(!started_has_tick_driven_ui);
-    assert!(!started_has_frame_animation);
+    // The view can still hold the greeting's dive after the first message.
+    assert!(started_has_frame_animation);
 }
 
 #[tokio::test]

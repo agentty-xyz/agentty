@@ -122,21 +122,16 @@ impl App {
         }
     }
 
-    /// Returns whether the visible UI holds a smooth animation, such as the
-    /// nerpa greeting, that should redraw on every frame tick rather than at
-    /// the slower spinner cadence.
+    /// Returns whether the visible UI can hold a smooth animation, such as
+    /// the nerpa greeting, that should redraw on every frame tick rather than
+    /// at the slower spinner cadence.
     ///
     /// Only the full session chat in view or prompt mode qualifies; overlays
-    /// keep the spinner cadence because they cover most of the greeting.
+    /// keep the spinner cadence because they cover most of the greeting. The
+    /// greeting also dives after the first message, so the session's state
+    /// does not matter here; the draw reports whether it painted one.
     pub(crate) fn has_visible_frame_animation(&self) -> bool {
-        match &self.mode {
-            AppMode::Prompt { session_id, .. } | AppMode::View { session_id, .. } => self
-                .sessions
-                .state()
-                .session_for_id(session_id)
-                .is_some_and(Session::awaits_first_message),
-            _ => false,
-        }
+        matches!(self.mode, AppMode::Prompt { .. } | AppMode::View { .. })
     }
 
     /// Returns whether the currently visible list background contains any

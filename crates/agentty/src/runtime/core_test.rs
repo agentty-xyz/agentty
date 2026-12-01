@@ -541,157 +541,94 @@ async fn render_frame_redraws_idle_ui_when_wall_clock_minute_changes() {
     assert_eq!(next_minute_draw_count, initial_draw_count + 1);
 }
 
-/// Wall time, in milliseconds after the Unix epoch, inside the nerpa
-/// greeting's tail wag.
-const GREETING_WAG_UNIX_MILLIS: u64 = 5_000;
+/// Frames, one [`FRAME_INTERVAL`] apart, long enough for the nerpa greeting
+/// to finish surfacing or diving.
+const GREETING_SETTLED_FRAME: u32 = 60;
 
-/// Wall time, in milliseconds after the Unix epoch, just before the nerpa
-/// greeting's tail wag ends and the next cycle's rest begins.
-const GREETING_WAG_END_UNIX_MILLIS: u64 = 5_990;
+/// Wall time, in milliseconds after the Unix epoch, at which a greeting
+/// that settled after [`GREETING_SETTLED_FRAME`] frames wags its tail.
+const GREETING_WAG_AFTER_SETTLING_UNIX_MILLIS: u64 = 3_000;
 
-/// Verifies a visible nerpa greeting redraws on every frame tick while its
-/// tail wags, while a spinner-only session keeps the slower forced redraw
-/// cadence.
+/// Verifies a visible nerpa greeting redraws on every frame tick while it
+/// surfaces and while it dives after the first message, then a spinner-only
+/// session falls back to the slower forced redraw cadence.
 #[tokio::test]
-async fn render_frame_redraws_frame_animation_on_every_frame_tick() {
+async fn render_frame_redraws_every_frame_tick_while_greeting_surfaces_and_dives() {
     // Arrange
-    let (mut app, _base_dir) = new_draft_greeting_app().await;
-    let (backend, _clear_count, draw_count) = CountingBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
-    let clock_at_frame = greeting_clock_at_frame(GREETING_WAG_UNIX_MILLIS);
-    let mut last_draw = DrawStamp::now(&clock_at_frame(0));
-    let presentation = PresentationState::default();
-    app.mark_dirty();
-    render_frame(
-        &mut app,
-        &mut terminal,
-        &clock_at_frame(0),
-        &mut last_draw,
-        &presentation,
-    )
-    .expect("initial frame should render");
-    let initial_draw_count = draw_count.load(Ordering::Relaxed);
+    let mut harness = GreetingRenderHarness::new(24, 0).await;
 
     // Act
-    render_frame(
-        &mut app,
-        &mut terminal,
-        &clock_at_frame(1),
-        &mut last_draw,
-        &presentation,
-    )
-    .expect("greeting frame should render");
-    let greeting_draw_count = draw_count.load(Ordering::Relaxed);
-    let session = app
+    let surfacing_drawn = harness.draws_frame(1);
+    let session = harness
+        .app
         .sessions
         .sessions_mut()
         .first_mut()
         .expect("session should remain available");
     session.prompt = "Ship it".to_string();
     session.status = Status::InProgress;
-    render_frame(
-        &mut app,
-        &mut terminal,
-        &clock_at_frame(2),
-        &mut last_draw,
-        &presentation,
-    )
-    .expect("spinner frame should be skipped");
-    let spinner_draw_count = draw_count.load(Ordering::Relaxed);
+    let dive_drawn = harness.draws_frame(2);
+    let dive_settled_drawn = harness.draws_frame(GREETING_SETTLED_FRAME);
+    let spinner_drawn = harness.draws_frame(GREETING_SETTLED_FRAME + 1);
 
     // Assert
-    assert!(!app.has_visible_frame_animation());
-    assert!(app.has_visible_tick_driven_ui());
-    assert_eq!(greeting_draw_count, initial_draw_count + 1);
-    assert_eq!(spinner_draw_count, greeting_draw_count);
+    assert!(harness.app.has_visible_frame_animation());
+    assert!(harness.app.has_visible_tick_driven_ui());
+    assert!(surfacing_drawn);
+    assert!(dive_drawn);
+    assert!(dive_settled_drawn);
+    assert!(!spinner_drawn);
 }
 
-/// Verifies a visible nerpa greeting draws once more after its tail wag
-/// ends, then keeps the slower forced redraw cadence while the art rests.
+/// Verifies a resting nerpa greeting redraws on every frame tick while its
+/// tail wags.
+#[tokio::test]
+async fn render_frame_redraws_every_frame_tick_while_greeting_wags() {
+    // Arrange
+    let mut harness = GreetingRenderHarness::new(24, GREETING_WAG_AFTER_SETTLING_UNIX_MILLIS).await;
+
+    // Act
+    let settled_drawn = harness.draws_frame(GREETING_SETTLED_FRAME);
+    let wag_drawn = harness.draws_frame(GREETING_SETTLED_FRAME + 1);
+
+    // Assert
+    assert!(settled_drawn);
+    assert!(wag_drawn);
+}
+
+/// Verifies a nerpa greeting draws once more after it settles from
+/// surfacing, then keeps the slower forced redraw cadence while the art
+/// rests.
 #[tokio::test]
 async fn render_frame_skips_frame_ticks_while_greeting_rests() {
     // Arrange
-    let (mut app, _base_dir) = new_draft_greeting_app().await;
-    let (backend, _clear_count, draw_count) = CountingBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
-    let clock_at_frame = greeting_clock_at_frame(GREETING_WAG_END_UNIX_MILLIS);
-    let mut last_draw = DrawStamp::now(&clock_at_frame(0));
-    let presentation = PresentationState::default();
-    app.mark_dirty();
-    render_frame(
-        &mut app,
-        &mut terminal,
-        &clock_at_frame(0),
-        &mut last_draw,
-        &presentation,
-    )
-    .expect("last wag frame should render");
-    let wag_draw_count = draw_count.load(Ordering::Relaxed);
+    let mut harness = GreetingRenderHarness::new(24, 0).await;
 
     // Act
-    render_frame(
-        &mut app,
-        &mut terminal,
-        &clock_at_frame(1),
-        &mut last_draw,
-        &presentation,
-    )
-    .expect("first rest frame should render");
-    let first_rest_draw_count = draw_count.load(Ordering::Relaxed);
-    render_frame(
-        &mut app,
-        &mut terminal,
-        &clock_at_frame(2),
-        &mut last_draw,
-        &presentation,
-    )
-    .expect("second rest frame should be skipped");
-    let second_rest_draw_count = draw_count.load(Ordering::Relaxed);
+    let settled_drawn = harness.draws_frame(GREETING_SETTLED_FRAME);
+    let rest_drawn = harness.draws_frame(GREETING_SETTLED_FRAME + 1);
 
     // Assert
-    assert!(app.has_visible_frame_animation());
-    assert_eq!(first_rest_draw_count, wag_draw_count + 1);
-    assert_eq!(second_rest_draw_count, first_rest_draw_count);
+    assert!(harness.app.has_visible_frame_animation());
+    assert!(settled_drawn);
+    assert!(!rest_drawn);
 }
 
 /// Verifies a draft session whose terminal is too small for the nerpa
-/// greeting keeps the slower forced redraw cadence during a tail wag,
+/// greeting keeps the slower forced redraw cadence while it would surface,
 /// because no painted art can animate.
 #[tokio::test]
 async fn render_frame_skips_frame_ticks_when_greeting_is_hidden() {
     // Arrange
-    let (mut app, _base_dir) = new_draft_greeting_app().await;
-    let (backend, _clear_count, draw_count) = CountingBackend::new(80, 12);
-    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
-    let clock_at_frame = greeting_clock_at_frame(GREETING_WAG_UNIX_MILLIS);
-    let mut last_draw = DrawStamp::now(&clock_at_frame(0));
-    let presentation = PresentationState::default();
-    app.mark_dirty();
-    render_frame(
-        &mut app,
-        &mut terminal,
-        &clock_at_frame(0),
-        &mut last_draw,
-        &presentation,
-    )
-    .expect("initial frame should render");
-    let initial_draw_count = draw_count.load(Ordering::Relaxed);
+    let mut harness = GreetingRenderHarness::new(12, 0).await;
 
     // Act
-    render_frame(
-        &mut app,
-        &mut terminal,
-        &clock_at_frame(1),
-        &mut last_draw,
-        &presentation,
-    )
-    .expect("hidden greeting frame should be skipped");
-    let hidden_draw_count = draw_count.load(Ordering::Relaxed);
+    let hidden_drawn = harness.draws_frame(1);
 
     // Assert
-    assert!(app.has_visible_frame_animation());
-    assert!(!presentation.greeting_animated());
-    assert_eq!(hidden_draw_count, initial_draw_count);
+    assert!(harness.app.has_visible_frame_animation());
+    assert!(!harness.presentation.greeting_moving(0, 0));
+    assert!(!hidden_drawn);
 }
 
 /// Verifies a frame highlights a mouse selection, and the frame after the
@@ -798,6 +735,61 @@ fn position_of(buffer: &ratatui::buffer::Buffer, needle: &str) -> (u16, u16) {
             Some((column, row))
         })
         .expect("needle should be rendered")
+}
+
+/// Renders a test app viewing one draft session that shows the nerpa
+/// greeting, counting the frames that reach the terminal.
+struct GreetingRenderHarness {
+    app: App,
+    _base_dir: tempfile::TempDir,
+    clock_at_frame: Box<dyn Fn(u32) -> FixedClock>,
+    draw_count: Arc<AtomicUsize>,
+    last_draw: DrawStamp,
+    presentation: PresentationState,
+    terminal: Terminal<CountingBackend>,
+}
+
+impl GreetingRenderHarness {
+    /// Draws the first frame of the greeting app in an 80-column terminal
+    /// `height` rows tall, with the wall clock starting at
+    /// `start_unix_millis`.
+    async fn new(height: u16, start_unix_millis: u64) -> Self {
+        let (mut app, base_dir) = new_draft_greeting_app().await;
+        let (backend, _clear_count, draw_count) = CountingBackend::new(80, height);
+        let clock_at_frame = Box::new(greeting_clock_at_frame(start_unix_millis));
+        let mut harness = Self {
+            last_draw: DrawStamp::now(&clock_at_frame(0)),
+            _base_dir: base_dir,
+            clock_at_frame,
+            draw_count,
+            presentation: PresentationState::default(),
+            terminal: Terminal::new(backend).expect("failed to create test terminal"),
+            app: {
+                app.mark_dirty();
+
+                app
+            },
+        };
+        assert!(harness.draws_frame(0), "initial frame should render");
+
+        harness
+    }
+
+    /// Renders at the clock reading of `frame` and returns whether the frame
+    /// reached the terminal.
+    fn draws_frame(&mut self, frame: u32) -> bool {
+        let draw_count = self.draw_count.load(Ordering::Relaxed);
+        render_frame(
+            &mut self.app,
+            &mut self.terminal,
+            &(self.clock_at_frame)(frame),
+            &mut self.last_draw,
+            &self.presentation,
+        )
+        .expect("frame should render");
+
+        self.draw_count.load(Ordering::Relaxed) > draw_count
+    }
 }
 
 /// Builds a test app viewing one draft session that shows the nerpa

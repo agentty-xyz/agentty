@@ -2,6 +2,7 @@
 //! selection, and terminal-clear tracking for frame drawing.
 
 use std::cell::{Cell, RefCell};
+use std::time::Instant;
 
 use ratatui::Frame;
 use ratatui::widgets::TableState;
@@ -52,15 +53,20 @@ impl PresentationState {
     ///
     /// `color_support` tells the UI whether the terminal renders colors, so
     /// art that relies on a second tone can adapt its glyphs.
+    /// `frame_instant` is the monotonic time of the frame, which times the
+    /// nerpa greeting's surfacing and dive.
     pub(crate) fn render(
         &self,
         snapshot: &AppViewSnapshot<'_>,
         frame: &mut Frame,
         color_support: ColorSupport,
+        frame_instant: Instant,
     ) {
         let mut project_table_state = self.project_table_state.borrow_mut();
         let mut session_table_state = self.session_table_state.borrow_mut();
-        self.render_cache_store.greeting_animated().set(false);
+        self.render_cache_store
+            .nerpa_timeline()
+            .begin_frame(frame_instant);
 
         ui::render_app(
             snapshot,
@@ -72,10 +78,16 @@ impl PresentationState {
         );
     }
 
-    /// Returns whether the last successful draw painted a nerpa greeting that
-    /// can animate, meaning it fit a blank transcript and colors are enabled.
-    pub(crate) fn greeting_animated(&self) -> bool {
-        self.render_cache_store.greeting_animated().get()
+    /// Returns whether the nerpa greeting painted by the last successful draw,
+    /// at `last_draw_unix_millis`, moves by `current_unix_millis`.
+    pub(crate) fn greeting_moving(
+        &self,
+        current_unix_millis: u128,
+        last_draw_unix_millis: u128,
+    ) -> bool {
+        self.render_cache_store
+            .nerpa_timeline()
+            .is_moving(current_unix_millis, last_draw_unix_millis)
     }
 
     /// Returns the UI cache collection shared by input metrics and rendering.

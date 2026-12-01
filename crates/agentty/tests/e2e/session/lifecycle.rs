@@ -883,7 +883,8 @@ async fn session_creation_keeps_navigation_responsive() -> E2eResult {
                     .press_key("a")
                     .wait_for_text("Regular", 5000)
                     .press_key("Enter")
-                    .wait_for_stable_frame(300, 1000)
+                    // The nerpa greeting surfaces before it settles.
+                    .wait_for_stable_frame(300, 5000)
                     .write_text("Typing while workspace prepares")
                     .capture_labeled("creating", "Composer accepts input during setup")
                     .press_key("Tab")

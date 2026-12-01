@@ -1,7 +1,5 @@
 //! UI-owned store of render caches shared by drawing and scroll-metric paths.
 
-use std::cell::Cell;
-
 use crate::ui::{component, markdown, page};
 
 /// UI-owned cache store shared by render and scroll-metric paths.
@@ -9,15 +7,15 @@ use crate::ui::{component, markdown, page};
 /// The store keeps the concrete markdown, session-output, and diff cache
 /// lifetimes together inside the UI boundary so app orchestration only needs
 /// to retain one render-cache handle instead of knowing each cache type. It
-/// also carries per-frame render feedback that the runtime reads after a
-/// draw.
+/// also carries the nerpa greeting timeline, whose painted scene the runtime
+/// reads after a draw.
 #[derive(Default)]
 pub struct RenderCacheStore {
     diff_layout: page::diff::DiffLayoutCache,
-    /// Whether the last draw painted a nerpa greeting that can animate.
-    /// Each draw resets it before painting.
-    greeting_animated: Cell<bool>,
     markdown_render: markdown::MarkdownRenderCache,
+    /// Surfacing and diving times of the shown session's nerpa greeting.
+    /// Each draw begins a frame on it before painting.
+    nerpa_timeline: component::nerpa_timeline::NerpaTimeline,
     session_document_layout: component::session_document_overlay::SessionDocumentLayoutCache,
     session_output_layout: component::session_output::SessionOutputLayoutCache,
     trajectory_inspector: page::trajectory::TrajectoryInspectorCache,
@@ -29,15 +27,14 @@ impl RenderCacheStore {
         &self.diff_layout
     }
 
-    /// Returns the flag recording whether the current draw painted a nerpa
-    /// greeting that can animate.
-    pub(crate) fn greeting_animated(&self) -> &Cell<bool> {
-        &self.greeting_animated
-    }
-
     /// Returns the cache for styled markdown lines.
     pub(crate) fn markdown_render_cache(&self) -> &markdown::MarkdownRenderCache {
         &self.markdown_render
+    }
+
+    /// Returns the timeline that picks the nerpa greeting scene of each draw.
+    pub(crate) fn nerpa_timeline(&self) -> &component::nerpa_timeline::NerpaTimeline {
+        &self.nerpa_timeline
     }
 
     /// Returns the cache for the session notes panel's wrapped entries.
