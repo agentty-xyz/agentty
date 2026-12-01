@@ -1057,6 +1057,37 @@ async fn review_diff_completion_for_session_outside_review_clears_only_uncached_
 }
 
 #[tokio::test]
+async fn an_automatic_review_whose_session_started_a_turn_waits_for_the_turn_to_end() {
+    let mut deferred = Vec::new();
+    for (status, is_manual) in [
+        (Status::InProgress, false),
+        (Status::InProgress, true),
+        (Status::Canceled, false),
+    ] {
+        // Arrange: a turn started, or the session ended, while the review's
+        // diff loaded.
+        let (mut app, _base_dir, session_id) = review_app_with_mock_backend().await;
+        crate::test_support::set_session_status_for_test(&mut app, &session_id, status);
+        let update = SessionDiffUpdate {
+            request_id: 1,
+            result: Ok("diff --git a/file b/file".to_string()),
+            session_id: session_id.clone(),
+        };
+        let target = test_review_target(&app, &session_id);
+
+        // Act
+        app.apply_review_diff_update(update, None, is_manual, target)
+            .await;
+
+        // Assert
+        deferred.push(app.deferred_auto_review_session_ids.contains(&session_id));
+    }
+
+    // Only an automatic review waits, and only for a turn.
+    assert_eq!(deferred, [true, false, false]);
+}
+
+#[tokio::test]
 async fn merging_session_diff_target_keeps_archived_fallback() {
     // Arrange
     let (app, base_dir) = crate::test_support::new_test_app().await;
