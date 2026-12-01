@@ -760,12 +760,14 @@ Coding sessions follow the sandboxes of Claude Code and Codex:
   lie outside every writable place. Each approval trusts arbitrary shell source with the
   user's full access, and the reason is the model's untrusted claim: show the exact
   command and escape the reason. It applies only to executors that enforce isolation.
-- A sandboxed command that fails with an operating-system denial on stderr, such as
+- A sandboxed command that fails with an operating-system denial in its output, such as
   `Operation not permitted`, gets a hedged `sandbox` note in its result, and its
-  `ToolCallItem` sets `likely_sandbox_denial`. The guess is advisory and the command's
-  own output can trigger it: never rerun a command outside the sandbox automatically.
-  Under `with_unsandboxed_requests` the note also tells the model it may ask to rerun
-  the command with an `outside_sandbox_reason`.
+  `ToolCallItem` sets `likely_sandbox_denial`. A failed stage of the final pipeline
+  counts as a failure even when the command exits zero, as in `command 2>&1 | tail`; the
+  result's exit code is unchanged. The guess is advisory and the command's own output
+  can trigger it: never rerun a command outside the sandbox automatically. Under
+  `with_unsandboxed_requests` the note also tells the model it may ask to rerun the
+  command with an `outside_sandbox_reason`.
 - Host executors receive hidden paths only by declaring
   `BashExecutor::supports_hidden_paths`.
 
