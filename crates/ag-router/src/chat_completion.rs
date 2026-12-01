@@ -43,6 +43,19 @@ pub(crate) const TOOL_AWARE_STRUCTURED_OUTPUT_INSTRUCTION: &str = concat!(
     "return only one JSON object that validates against this JSON Schema, with no Markdown ",
     "fences or other text.\n\nJSON Schema:\n",
 );
+/// Schema instruction of a request that offers the [`OUTPUT_TOOL_NAME`] tool
+/// under [`StructuredOutputMode::ForcedTool`].
+pub(crate) const OUTPUT_TOOL_INSTRUCTION: &str = concat!(
+    "Call the offered tools whenever you need them. When you give your final answer, call the ",
+    "`final_output` tool with it as the arguments, which must validate against this JSON ",
+    "Schema.\n\nJSON Schema:\n",
+);
+/// Name of the tool whose arguments are the answer under
+/// [`StructuredOutputMode::ForcedTool`], as Goose names its own.
+pub(crate) const OUTPUT_TOOL_NAME: &str = "final_output";
+/// Description of the [`OUTPUT_TOOL_NAME`] tool.
+const OUTPUT_TOOL_DESCRIPTION: &str =
+    "Give your final answer as this tool's arguments once you need no other tool.";
 
 /// Heading of the block carrying [`model::ModelMessage::Instructions`],
 /// which marks the application's instructions apart from the user's input
@@ -89,20 +102,39 @@ impl<'spec> ChatCompletionBackend<'spec> {
 
     /// Generates raw structured output, or plain text for a request without
     /// a response format, through the shared wire lifecycle.
+    ///
+    /// Under [`StructuredOutputMode::ForcedTool`], a request that offers
+    /// tools, and so goes to a server that takes them, also offers the
+    /// [`OUTPUT_TOOL_NAME`] tool, whose arguments are the answer; nothing
+    /// forces it, so a text answer is read too. A request without tools is
+    /// constrained by the `json_schema` response format instead.
     pub(crate) async fn generate(
         &self,
         request: &model::ModelRequest,
     ) -> Result<GeneratedResponse, model::ModelError> {
-        let tools: Vec<_> = request
+        let mut tools: Vec<_> = request
             .tools()
             .iter()
             .map(ChatCompletionTool::from)
             .collect();
+        let output_tool = self.output_tool(request)?;
         let response_format = request
             .response_format
             .as_ref()
             .filter(|_| tools.is_empty() || self.policy.response_format_with_tools)
+            .filter(|_| output_tool.is_none())
             .map(|format| self.response_format(format));
+        let messages = self.messages(request, output_tool.is_some())?;
+        if let Some(format) = output_tool {
+            tools.push(ChatCompletionTool {
+                function: ChatCompletionFunction {
+                    description: OUTPUT_TOOL_DESCRIPTION,
+                    name: OUTPUT_TOOL_NAME,
+                    parameters: format.schema().value(),
+                },
+                kind: "function",
+            });
+        }
         let max_output_tokens = request.options.max_output_tokens.map(NonZeroU32::get);
         // The router rejects a bound the provider does not accept before any
         // request, so an unsupported field sends none.
@@ -115,7 +147,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
             enable_thinking: self.enable_thinking(request),
             max_completion_tokens,
             max_tokens,
-            messages: self.messages(request)?,
+            messages,
             model: &self.model,
             prompt_cache_key: self
                 .policy
@@ -141,17 +173,79 @@ impl<'spec> ChatCompletionBackend<'spec> {
         )
         .with_retry(self.policy.retry, self.observer.clone());
         let completion = self
-            .create(&request_body)
+            .create(&request_body, output_tool.is_some())
             .await
             .map_err(|error| self.map_completion_error(error))?
             .ok_or(model::ModelError::InvalidResponse)?;
+
+        Ok(self.decode(completion, output_tool.is_some()))
+    }
+
+    /// Returns the output format the request answers through the
+    /// [`OUTPUT_TOOL_NAME`] tool: under [`StructuredOutputMode::ForcedTool`],
+    /// for a structured request that offers tools; `None` otherwise.
+    ///
+    /// # Errors
+    /// Returns [`model::ModelError::UnsupportedOutputSchema`] when the
+    /// request offers a tool of that name itself.
+    fn output_tool<'request>(
+        &self,
+        request: &'request model::ModelRequest,
+    ) -> Result<Option<&'request model::JsonSchemaFormat>, model::ModelError> {
+        let output_tool = request.response_format.as_ref().filter(|_| {
+            !request.tools().is_empty()
+                && self.policy.request_structured_output(&request.options)
+                    == StructuredOutputMode::ForcedTool
+        });
+        if output_tool.is_some()
+            && request
+                .tools()
+                .iter()
+                .any(|tool| tool.name() == OUTPUT_TOOL_NAME)
+        {
+            return Err(model::ModelError::UnsupportedOutputSchema {
+                reason: format!(
+                    "{} forced-tool output reserves the tool name `{OUTPUT_TOOL_NAME}`",
+                    self.policy.display_name
+                ),
+            });
+        }
+
+        Ok(output_tool)
+    }
+
+    /// Converts a finished `completion`: with `output_tool`, a lone call to
+    /// [`OUTPUT_TOOL_NAME`] in a response that stopped or called tools is
+    /// the answer, and one beside other calls fails; otherwise text that
+    /// stopped is the answer, calls are calls, and any other finish is
+    /// incomplete.
+    fn decode(&self, completion: ChatCompletion, output_tool: bool) -> GeneratedResponse {
         let (metadata, content, reasoning_content, tool_calls) = completion.into_parts();
+        let answered = output_tool && tool_calls.iter().any(ChatCompletionToolCall::answers);
+        if answered && matches!(metadata.finish_reason(), "stop" | "tool_calls") {
+            return match <[_; 1]>::try_from(tool_calls) {
+                Ok([answer]) => GeneratedResponse::Output {
+                    metadata,
+                    output: answer.arguments(),
+                    reasoning_content: self
+                        .policy
+                        .replay
+                        .reasoning_text
+                        .then_some(reasoning_content)
+                        .flatten(),
+                },
+                Err(_) => GeneratedResponse::failed(
+                    model::ModelError::TerminalResponseWithToolCalls,
+                    metadata,
+                ),
+            };
+        }
         match metadata.finish_reason() {
-            "stop" if !tool_calls.is_empty() => Ok(GeneratedResponse::failed(
+            "stop" if !tool_calls.is_empty() => GeneratedResponse::failed(
                 model::ModelError::TerminalResponseWithToolCalls,
                 metadata,
-            )),
-            "stop" => Ok(match content {
+            ),
+            "stop" => match content {
                 Some(output) => GeneratedResponse::Output {
                     metadata,
                     output,
@@ -163,8 +257,8 @@ impl<'spec> ChatCompletionBackend<'spec> {
                         .flatten(),
                 },
                 None => GeneratedResponse::failed(model::ModelError::InvalidResponse, metadata),
-            }),
-            "tool_calls" => Ok(Self::decode_tool_call(
+            },
+            "tool_calls" => Self::decode_tool_call(
                 content.as_deref(),
                 self.policy
                     .replay
@@ -173,7 +267,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                     .flatten(),
                 tool_calls,
                 metadata,
-            )),
+            ),
             finish_reason => {
                 let tail = (finish_reason == "length")
                     .then(|| {
@@ -186,17 +280,21 @@ impl<'spec> ChatCompletionBackend<'spec> {
                     .flatten();
                 let reason = schema_contract::bounded_diagnostic(finish_reason);
 
-                Ok(GeneratedResponse::failed(
+                GeneratedResponse::failed(
                     model::ModelError::IncompleteResponse { reason, tail },
                     metadata,
-                ))
+                )
             }
         }
     }
 
+    /// Returns the request's messages, led by the schema instruction when
+    /// the provider states the schema in the prompt, worded for the
+    /// [`OUTPUT_TOOL_NAME`] tool when the request offers it.
     fn messages(
         &self,
         request: &model::ModelRequest,
+        output_tool: bool,
     ) -> Result<Vec<ChatCompletionMessagePayload>, model::ModelError> {
         let mut messages = Vec::with_capacity(request.messages().len() + 1);
         let prompt_schema = request
@@ -208,6 +306,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
             && let Some(schema) = prompt_schema
         {
             let instruction = match self.policy.structured_output {
+                _ if output_tool => OUTPUT_TOOL_INSTRUCTION,
                 StructuredOutputMode::SchemaPrompt => TOOL_AWARE_STRUCTURED_OUTPUT_INSTRUCTION,
                 StructuredOutputMode::JsonObject
                 | StructuredOutputMode::JsonSchema
@@ -455,13 +554,15 @@ impl<'spec> ChatCompletionBackend<'spec> {
     }
 
     /// Sends `request` and reads its streamed completion, reporting deltas
-    /// as they arrive, or the one JSON completion of a server that does not
-    /// stream; `None` for a response without choices. A stream that fails
-    /// before any content, such as by dropping, is sent again as
-    /// [`HttpTransport::retry_stream`] decides.
+    /// as they arrive, with the arguments of a call to [`OUTPUT_TOOL_NAME`]
+    /// as answer text when `output_tool` holds, or the one JSON completion
+    /// of a server that does not stream; `None` for a response without
+    /// choices. A stream that fails before any content, such as by
+    /// dropping, is sent again as [`HttpTransport::retry_stream`] decides.
     async fn create(
         &self,
         request: &ProviderRequest,
+        output_tool: bool,
     ) -> Result<Option<ChatCompletion>, TransportError> {
         let mut retries = RetryCount::default();
         loop {
@@ -472,7 +573,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
 
                 return Ok(response.into_completion());
             }
-            let mut chunks = ChunkStream::new(self.deltas.is_some());
+            let mut chunks = ChunkStream::new(self.deltas.is_some()).with_output_tool(output_tool);
             let read = self.read(&mut response, &mut chunks).await;
             let before_content = chunks.content_bytes == 0;
             match read.and_then(|()| chunks.finish()) {
@@ -648,6 +749,9 @@ struct ChunkStream {
     id: Option<String>,
     model: Option<String>,
     observed: bool,
+    /// Whether a call to [`OUTPUT_TOOL_NAME`] is the answer, so its
+    /// arguments are answer text.
+    output_tool: bool,
     reasoning_content: Option<String>,
     /// Watches the answer text for a degenerate loop.
     repetition: RepetitionGuard,
@@ -662,6 +766,14 @@ impl ChunkStream {
             observed,
             ..Self::default()
         }
+    }
+
+    /// Returns this reader reading a call to [`OUTPUT_TOOL_NAME`] as the
+    /// answer when `output_tool` holds.
+    fn with_output_tool(mut self, output_tool: bool) -> Self {
+        self.output_tool = output_tool;
+
+        self
     }
 
     /// Returns the completion, failing when no choice finished.
@@ -690,7 +802,8 @@ impl ChunkStream {
     /// Accumulates one tool-call fragment into the call at its wire index,
     /// numbering calls by the order they start. A fragment naming another
     /// call than the one at its index starts a new call, as from servers
-    /// that number every call `0` or omit the index.
+    /// that number every call `0` or omit the index. The arguments of an
+    /// answering call to [`OUTPUT_TOOL_NAME`] are answer text.
     fn read_call(&mut self, fragment: ChunkToolCall) -> Result<(), TransportError> {
         let next = self.calls.len();
         let mut index = *self.call_indexes.entry(fragment.index).or_insert(next);
@@ -723,9 +836,16 @@ impl ChunkStream {
         call.id = call.id.take().or(fragment.id);
         call.kind = call.kind.take().or(fragment.kind);
         call.name = call.name.take().or(function.name);
+        let answer = self.output_tool && call.name.as_deref() == Some(OUTPUT_TOOL_NAME);
         if let Some(arguments) = function.arguments.filter(|arguments| !arguments.is_empty()) {
             call.arguments.push_str(&arguments);
-            self.report(ResponseDelta::ToolArguments { arguments, index });
+            if !answer {
+                self.report(ResponseDelta::ToolArguments { arguments, index });
+            } else if self.repetition.push(&arguments) {
+                return Err(TransportError::RepetitiveOutput);
+            } else {
+                self.report(ResponseDelta::Text(arguments));
+            }
         }
 
         Ok(())
@@ -1168,6 +1288,22 @@ struct ChatCompletionToolCall {
     id: String,
     #[serde(rename = "type")]
     kind: String,
+}
+
+impl ChatCompletionToolCall {
+    /// Returns whether this is a call to [`OUTPUT_TOOL_NAME`].
+    fn answers(&self) -> bool {
+        self.function.get("name").and_then(Value::as_str) == Some(OUTPUT_TOOL_NAME)
+    }
+
+    /// Returns the call's arguments as JSON text: the string the protocol
+    /// sends, or the serialized value of a server that sends an object.
+    fn arguments(&self) -> String {
+        match self.function.get("arguments") {
+            Some(Value::String(arguments)) => arguments.clone(),
+            arguments => arguments.unwrap_or(&Value::Null).to_string(),
+        }
+    }
 }
 
 #[derive(Deserialize)]

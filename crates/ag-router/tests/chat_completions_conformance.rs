@@ -251,6 +251,285 @@ async fn structured_output_modes_select_the_response_format() -> Result<(), Box<
     Ok(())
 }
 
+/// Returns golden options choosing the forced-tool structured output, the
+/// fallback of the prompted default.
+fn forced_tool() -> ag_router::GenerationOptions {
+    ag_router::GenerationOptions {
+        structured_output: Some(StructuredOutputMode::ForcedTool),
+        ..conformance::options(None, false, None)
+    }
+}
+
+/// Returns an unstreamed completion finished for `finish_reason` with
+/// `tool_calls`, each a `(name, function arguments)` pair.
+fn calls_completion(finish_reason: &str, tool_calls: &[(&str, Value)]) -> String {
+    let tool_calls: Vec<_> = tool_calls
+        .iter()
+        .enumerate()
+        .map(|(index, (name, arguments))| {
+            let mut function = json!({"name": name});
+            if !arguments.is_null() {
+                function["arguments"] = arguments.clone();
+            }
+            json!({"id": format!("call_{index}"), "type": "function", "function": function})
+        })
+        .collect();
+
+    json!({"choices": [{
+        "index": 0,
+        "finish_reason": finish_reason,
+        "message": {"role": "assistant", "content": null, "tool_calls": tool_calls}
+    }]})
+    .to_string()
+}
+
+#[tokio::test]
+async fn forced_tool_fallback_reads_the_streamed_final_output_arguments()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let call = |id: Option<&str>, arguments: &str| {
+        let mut call = json!({"index": 0, "function": {"arguments": arguments}});
+        if let Some(id) = id {
+            call["id"] = json!(id);
+            call["type"] = json!("function");
+            call["function"]["name"] = json!("final_output");
+        }
+        json!({"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": null}]})
+    };
+    let server = stream_server(&[
+        call(Some("call_1"), "{\"name\":"),
+        call(None, "\"Ada\"}"),
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
+    ])
+    .await;
+    let request = conformance::golden_request("custom/llama3.3", true, forced_tool())?;
+    let observer = Arc::new(RecordedDeltas::default());
+
+    // Act
+    let completion = Router::new([custom(&server)])
+        .execute_streamed(request, observer.clone(), None)
+        .await?;
+
+    // Assert
+    let Completion::Output { value, .. } = completion else {
+        return Err("expected structured output".into());
+    };
+    assert_eq!(value, json!({"name": "Ada"}));
+    let deltas = observer.0.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(
+        deltas,
+        [
+            ResponseDelta::Text("{\"name\":".to_string()),
+            ResponseDelta::Text("\"Ada\"}".to_string()),
+        ]
+    );
+    let received = conformance::only_request(&server).await?;
+    let body: Value = serde_json::from_slice(&received.body)?;
+    assert!(body.get("response_format").is_none());
+    assert!(body.get("tool_choice").is_none());
+    assert_eq!(body["tools"][0]["function"]["name"], "read");
+    assert_eq!(
+        body["tools"][1],
+        json!({
+            "function": {
+                "description": "Give your final answer as this tool's arguments once you need no \
+                                other tool.",
+                "name": "final_output",
+                "parameters": conformance::format()?.schema().value()
+            },
+            "type": "function"
+        })
+    );
+    let instruction = body["messages"][0]["content"]
+        .as_str()
+        .ok_or("instruction")?;
+    assert!(instruction.contains("call the `final_output` tool"));
+    assert!(instruction.contains("JSON Schema:"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn forced_tool_fallback_without_tools_constrains_the_response_format()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = server(200, COMPLETION).await;
+    let request = conformance::golden_request("custom/llama3.3", false, forced_tool())?;
+
+    // Act
+    let completion = Router::new([custom(&server)]).execute(request).await?;
+
+    // Assert
+    assert!(matches!(completion, Completion::Output { .. }));
+    let received = conformance::only_request(&server).await?;
+    let body: Value = serde_json::from_slice(&received.body)?;
+    assert_eq!(body["response_format"]["type"], "json_schema");
+    assert!(body.get("tools").is_none());
+    let instruction = body["messages"][0]["content"]
+        .as_str()
+        .ok_or("instruction")?;
+    assert!(!instruction.contains("final_output"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn forced_tool_fallback_checks_each_final_output_answer() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let name = || json!("{\"name\":\"Ada\"}");
+    let cases = [
+        (
+            calls_completion("stop", &[("final_output", name())]),
+            "valid",
+        ),
+        (
+            calls_completion("tool_calls", &[("final_output", json!({"name": "Ada"}))]),
+            "valid",
+        ),
+        (
+            calls_completion("tool_calls", &[("final_output", json!("{\"name\":1}"))]),
+            "violation",
+        ),
+        (
+            calls_completion("tool_calls", &[("final_output", Value::Null)]),
+            "violation",
+        ),
+        (
+            calls_completion(
+                "tool_calls",
+                &[
+                    ("read", json!("{\"path\":\"a\"}")),
+                    ("final_output", name()),
+                ],
+            ),
+            "beside calls",
+        ),
+        (
+            calls_completion("length", &[("final_output", name())]),
+            "incomplete",
+        ),
+    ];
+
+    for (body, expected) in cases {
+        let server = server(200, &body).await;
+        let request = conformance::golden_request("custom/llama3.3", true, forced_tool())?;
+
+        // Act
+        let result = Router::new([custom(&server)]).execute(request).await;
+
+        // Assert
+        let error = result.as_ref().err().map(ModelError::root_cause);
+        let matched = match expected {
+            "valid" => matches!(&result, Ok(Completion::Output { value, .. })
+                if *value == json!({"name": "Ada"})),
+            "violation" => matches!(error, Some(ModelError::SchemaViolation { .. })),
+            "beside calls" => matches!(error, Some(ModelError::TerminalResponseWithToolCalls)),
+            _ => matches!(error, Some(ModelError::IncompleteResponse { .. })),
+        };
+        assert!(matched, "{expected}: {result:?}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn final_output_is_an_ordinary_call_outside_the_forced_tool_mode()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = server(
+        200,
+        &calls_completion(
+            "tool_calls",
+            &[("final_output", json!("{\"name\":\"Ada\"}"))],
+        ),
+    )
+    .await;
+    let request = conformance::golden_request(
+        "custom/llama3.3",
+        true,
+        conformance::options(None, false, None),
+    )?;
+
+    // Act
+    let completion = Router::new([custom(&server)]).execute(request).await?;
+
+    // Assert
+    let Completion::ToolCalls { calls, .. } = completion else {
+        return Err("expected a tool call".into());
+    };
+    assert_eq!(calls[0].name(), "final_output");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn forced_tool_fallback_reserves_the_final_output_name() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = server(200, COMPLETION).await;
+    let mut request = conformance::golden_request("custom/llama3.3", true, forced_tool())?;
+    let ag_router::Task::Chat(chat) = &mut request.task else {
+        return Err("expected a chat request".into());
+    };
+    chat.tools.push(ag_router::ToolDefinition::new(
+        "final_output",
+        "Collides.",
+        json!({"type": "object"}),
+    ));
+
+    // Act
+    let result = Router::new([custom(&server)]).execute(request).await;
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(ModelError::UnsupportedOutputSchema { reason })
+            if reason.contains("reserves the tool name `final_output`")
+    ));
+    conformance::assert_no_request(&server).await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn text_answers_drop_their_leading_reasoning() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let completion = |content: &str| {
+        json!({"choices": [{
+            "index": 0,
+            "finish_reason": "stop",
+            "message": {"role": "assistant", "content": content}
+        }]})
+        .to_string()
+    };
+    let reasoned = server(200, &completion("<think>Greet them.</think>\n\nhi")).await;
+    let reasoning_only = server(200, &completion("<think>Still thinking")).await;
+    let request = || {
+        ag_router::ModelRequest::text_chat(
+            "custom/deepseek-r1",
+            vec![ag_router::ModelMessage::User("reply with hi".to_string())],
+            Vec::new(),
+        )
+    };
+
+    // Act
+    let answered = Router::new([custom(&reasoned)]).execute(request()).await?;
+    let unanswered = Router::new([custom(&reasoning_only)])
+        .execute(request())
+        .await;
+
+    // Assert
+    let Completion::Text { text, .. } = answered else {
+        return Err("expected a text answer".into());
+    };
+    assert_eq!(text, "hi");
+    assert!(matches!(
+        unanswered.as_ref().map_err(ModelError::root_cause),
+        Err(ModelError::InvalidResponse)
+    ));
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn compat_quirks_apply_only_when_opted_in() -> Result<(), Box<dyn Error>> {
     // Arrange

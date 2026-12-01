@@ -489,7 +489,11 @@ response. Diagnostics never include model content.
   repeating itself. Rejected answers get two corrections; a model with a fallback
   structured-output mode then gets one last attempt in it, or switches at once when a
   constrained answer repeated itself, and the turn report records each request's mode
-  and the switch.
+  and the switch. OpenAI-compatible models fall back, on a turn that offers tools, to a
+  `final_output` tool whose arguments are the answer.
+- Validation forgives weak models without weakening the schema: leading `<think>`
+  reasoning is dropped, and under a schema requiring only `answer` a plain-text reply
+  stands as that answer.
 
 ## Observability
 

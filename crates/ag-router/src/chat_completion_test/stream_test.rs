@@ -190,6 +190,30 @@ fn rejects_invalid_chunks() {
 }
 
 #[test]
+fn stops_final_output_arguments_that_repeat_themselves_but_not_other_calls() {
+    // Arrange
+    let filler = r"\n.\n".repeat(1_000);
+    let call = |name: &str| {
+        let fragment = json!({"index": 0, "id": name, "type": "function",
+            "function": {"name": name, "arguments": filler}});
+        calls(&[fragment])
+    };
+    let mut other = ChunkStream::new(false).with_output_tool(true);
+    let mut answer = ChunkStream::new(false).with_output_tool(true);
+    let mut unforced = ChunkStream::new(false);
+
+    // Act
+    let called = other.push(call("read").as_bytes());
+    let answered = answer.push(call("final_output").as_bytes());
+    let unforced_call = unforced.push(call("final_output").as_bytes());
+
+    // Assert
+    assert!(matches!(called, Ok(false)));
+    assert!(matches!(answered, Err(TransportError::RepetitiveOutput)));
+    assert!(matches!(unforced_call, Ok(false)));
+}
+
+#[test]
 fn stops_answer_text_that_repeats_itself_but_not_reasoning() {
     // Arrange
     let filler = r"\n.\n".repeat(1_000);

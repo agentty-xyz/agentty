@@ -434,6 +434,39 @@ async fn the_fallback_mode_gets_one_attempt_only() {
 }
 
 #[tokio::test]
+async fn a_schema_prompt_request_without_tools_skips_the_forced_tool_fallback() {
+    // Arrange
+    let responses = (0..=MAX_OUTPUT_CORRECTIONS)
+        .map(|_| Err(invalid_json()))
+        .collect();
+
+    // Act
+    let (outcome, requests) = run_scripted_in_modes(
+        unbounded_context_budget(),
+        responses,
+        TurnBash::default(),
+        (
+            Some(StructuredOutputMode::SchemaPrompt),
+            Some(StructuredOutputMode::ForcedTool),
+        ),
+    )
+    .await;
+
+    // Assert
+    assert!(matches!(
+        outcome.map_err(|failure| failure.error),
+        Err(TurnError::Model(ModelError::InvalidJson { .. }))
+    ));
+    assert!(requests.iter().all(|request| request.tools().is_empty()));
+    assert_eq!(requests.len(), MAX_OUTPUT_CORRECTIONS + 1);
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.structured_output().is_none())
+    );
+}
+
+#[tokio::test]
 async fn a_repeating_native_answer_switches_to_the_prompt_at_once() {
     // Arrange
     let responses = vec![

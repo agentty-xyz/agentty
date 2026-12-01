@@ -94,14 +94,19 @@ pub enum StructuredOutputMode {
     /// Anthropic Messages `output_config.format`. The only mode the Responses
     /// API supports.
     JsonSchema,
-    /// Advertise a `structured_output` tool whose input schema is the output
-    /// schema, and read its input as the answer (Anthropic Messages only).
-    /// Under [`ReasoningMapping::None`], for a model that does not think by
-    /// default, a request without tools forces that tool and one with tools
-    /// requires some tool call. A model with a reasoning mapping may think,
-    /// which forbids forcing a tool, so it chooses freely and a text answer
-    /// is read too. For models without native structured output or with
-    /// schemas native output rejects.
+    /// Advertise a tool whose input schema is the output schema, and read
+    /// its input as the answer. Under Anthropic Messages, the tool is
+    /// `structured_output`: under [`ReasoningMapping::None`], for a model
+    /// that does not think by default, a request without tools forces that
+    /// tool and one with tools requires some tool call. A model with a
+    /// reasoning mapping may think, which forbids forcing a tool, so it
+    /// chooses freely and a text answer is read too. For models without
+    /// native structured output or with schemas native output rejects.
+    /// Under Chat Completions, only as the fallback of
+    /// [`Self::SchemaPrompt`], a request with tools also offers a
+    /// `final_output` tool that the schema instruction asks for, unforced so
+    /// a text answer is read too, and a request without tools is
+    /// constrained as under [`Self::SchemaPrompt`].
     ForcedTool,
     /// State the schema in a leading system message and request the
     /// `json_object` response format.
@@ -725,8 +730,11 @@ impl ProviderSpec {
     /// Returns the structured-output mode a request may use in place of
     /// [`Self::structured_output`] when answers in that mode keep failing:
     /// for Anthropic Messages, native `output_config.format` for the
-    /// prompted mode and the prompted mode for native output. Other modes
-    /// and protocols have none.
+    /// prompted mode and the prompted mode for native output; for Chat
+    /// Completions, the `final_output` tool of
+    /// [`StructuredOutputMode::ForcedTool`] for the prompted
+    /// [`StructuredOutputMode::SchemaPrompt`]. Other modes and protocols
+    /// have none.
     pub fn structured_output_fallback(&self) -> Option<StructuredOutputMode> {
         match (self.protocol, self.structured_output) {
             (WireProtocol::AnthropicMessages, StructuredOutputMode::Prompt) => {
@@ -734,6 +742,9 @@ impl ProviderSpec {
             }
             (WireProtocol::AnthropicMessages, StructuredOutputMode::JsonSchema) => {
                 Some(StructuredOutputMode::Prompt)
+            }
+            (WireProtocol::ChatCompletions, StructuredOutputMode::SchemaPrompt) => {
+                Some(StructuredOutputMode::ForcedTool)
             }
             _ => None,
         }

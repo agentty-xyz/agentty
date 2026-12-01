@@ -13,6 +13,7 @@ use crate::model::{
 use crate::provider_spec::{Auth, ProviderSpec, StructuredOutputMode, WireProtocol};
 use crate::responses::ResponsesBackend;
 use crate::retry::RetryObserver;
+use crate::schema::strip_reasoning;
 use crate::stream::{self, DeltaObserver};
 use crate::{OutputSchema, TurnInput, ensure_content_size};
 
@@ -163,8 +164,10 @@ impl Router {
         Ok(self.route(model)?.0.protocol == WireProtocol::AnthropicMessages)
     }
 
-    /// Executes one request and validates terminal JSON against its schema;
-    /// a request without a schema returns bounded, nonblank terminal text.
+    /// Executes one request and validates terminal JSON against its schema
+    /// (see [`OutputSchema::parse_and_validate`]); a request without a schema
+    /// returns bounded, nonblank terminal text without the `<think>`
+    /// reasoning that leads it.
     ///
     /// # Errors
     /// Returns a routing, transport, decoding, or output validation error;
@@ -295,15 +298,16 @@ impl Router {
             } => {
                 let invalid = |error| ModelError::from(error).with_metadata(metadata.clone());
                 let Some(schema) = request.schema() else {
+                    ensure_content_size(&output).map_err(invalid)?;
+                    let text = strip_reasoning(&output);
                     // An empty answer, such as a thinking model spending its
                     // whole output on reasoning, is no answer.
-                    if output.trim().is_empty() {
+                    if text.trim().is_empty() {
                         return Err(ModelError::InvalidResponse.with_metadata(metadata.clone()));
                     }
-                    ensure_content_size(&output).map_err(invalid)?;
 
                     return Ok(Completion::Text {
-                        text: output,
+                        text: text.to_string(),
                         metadata,
                         reasoning_content,
                     });

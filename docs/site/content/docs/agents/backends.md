@@ -684,3 +684,5 @@ agentty
   the window the server actually uses. Agentty budgets input for these models with a 50%
   margin.
 - The reasoning level is not sent; the model uses its server default.
+- Reasoning models that write `<think>` blocks into their reply, such as DeepSeek-R1,
+  work as-is: Agentty drops the reasoning and accepts a plain-text reply as the answer.

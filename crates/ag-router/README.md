@@ -21,19 +21,24 @@ default is the current `OpenAI` field `max_completion_tokens`, which some compat
 servers ignore, leaving output unbounded), turn instructions joined to the preceding
 user message (`with_instruction_placement(InstructionPlacement::JoinPreviousUser)`),
 reasoning-text replay, and tool-result names. Each Chat Completions preset states its
-output-bound field and enables the quirks its provider needs. The built-in providers are
-`preset`s routed as `anthropic`, `chatgpt`, `kimi`, `muse`, `openai`,
-`openai-compatible`, and `qwen`; every preset except `openai_compatible` is tailored to
-one model and serves only that model (`ProviderSpec::for_model`). A router routes
-`provider/model` to the specification for that model, else to the provider's
-model-independent one, so it can hold one preset per model; a model no specification
-serves fails with `ModelError::NoProviderSpec`. Of duplicate specifications the router
-keeps the first in every build; `Router::with_override` replaces one.
-`ProviderSpec::validate` rejects a specification no request can be sent with, and every
-request runs it before any network access, failing with
-`ModelError::InvalidProviderConfig` naming the field. Header and query values, and
-credentials or a query in the base URL, are never printed by debug output or errors, and
-requests follow no redirect, so keys never reach another host.
+output-bound field and enables the quirks its provider needs. Chat Completions states
+the schema in the prompt by default (`StructuredOutputMode::SchemaPrompt`). Its
+fallback, `StructuredOutputMode::ForcedTool`, offers a request with tools an unforced
+`final_output` tool too, and reads that tool's arguments as the answer. Every answer is
+validated locally with `OutputSchema::parse_and_validate`, which first drops leading
+`<think>` reasoning and accepts a plain-text reply as `answer` under a schema requiring
+only that property. The built-in providers are `preset`s routed as `anthropic`,
+`chatgpt`, `kimi`, `muse`, `openai`, `openai-compatible`, and `qwen`; every preset
+except `openai_compatible` is tailored to one model and serves only that model
+(`ProviderSpec::for_model`). A router routes `provider/model` to the specification for
+that model, else to the provider's model-independent one, so it can hold one preset per
+model; a model no specification serves fails with `ModelError::NoProviderSpec`. Of
+duplicate specifications the router keeps the first in every build;
+`Router::with_override` replaces one. `ProviderSpec::validate` rejects a specification
+no request can be sent with, and every request runs it before any network access,
+failing with `ModelError::InvalidProviderConfig` naming the field. Header and query
+values, and credentials or a query in the base URL, are never printed by debug output or
+errors, and requests follow no redirect, so keys never reach another host.
 
 ```rust
 use ag_router::{
