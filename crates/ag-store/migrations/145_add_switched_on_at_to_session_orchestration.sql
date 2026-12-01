@@ -5,4 +5,4 @@
 -- when it is switched on is recorded as it settles. `enabled_at` stays when
 -- the session first orchestrated.
 ALTER TABLE session_orchestration ADD COLUMN switched_on_at INTEGER NOT NULL DEFAULT 0;
-UPDATE session_orchestration SET switched_on_at = enabled_at;
+UPDATE session_orchestration SET switched_on_at = enabled_at WHERE switched_on_at = 0;
