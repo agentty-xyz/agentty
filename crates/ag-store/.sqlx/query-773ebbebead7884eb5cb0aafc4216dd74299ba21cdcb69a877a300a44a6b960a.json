@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT\n    id AS \"id!: i64\",\n    kind AS \"kind!: String\",\n    graph_id AS \"graph_id!: String\",\n    node_id AS \"node_id!: String\",\n    excerpt AS \"excerpt!: String\"\nFROM session_orchestration_event\nWHERE session_id = ? AND claimed_batch_id IS NULL\nORDER BY id\nLIMIT ?\n",
+  "query": "\nSELECT\n    id AS \"id!: i64\",\n    kind AS \"kind!: String\",\n    graph_id AS \"graph_id!: String\",\n    node_id AS \"node_id!: String\",\n    excerpt AS \"excerpt!: String\"\nFROM (\n    SELECT id, kind, graph_id, node_id, excerpt\n    FROM session_orchestration_event\n    WHERE session_id = ? AND claimed_batch_id IS NULL\n    ORDER BY id DESC\n    LIMIT ?\n)\nORDER BY id\n",
   "describe": {
     "columns": [
       {
@@ -70,5 +70,5 @@
       false
     ]
   },
-  "hash": "9413cf025b09dfe1c4a5892cd4d67a6481d4bc08ca3d853c4428ef68c690b7f2"
+  "hash": "773ebbebead7884eb5cb0aafc4216dd74299ba21cdcb69a877a300a44a6b960a"
 }

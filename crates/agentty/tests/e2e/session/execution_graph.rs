@@ -2456,6 +2456,12 @@ case "$prompt" in
     esac ;;
   *'orchestrator-status'*)
     case "$prompt" in
+      *'Automatic turn '*)
+        if printf '%s' "$prompt" | grep -q 'node_failed'; then
+          reply "{\\\"answer\\\":\\\"Asked the host to fix api.\\\",\\\"graph_directives\\\":[$(nodes null start_graph '\"fix\"' planner fix 'Fix api.' false)]}"
+        else
+          reply '{\"answer\":\"Everything settled; nothing remains.\"}'
+        fi ;;
       *'Drop api'*|*'Skip api'*)
         reply "{\\\"answer\\\":\\\"Asked the host to withdraw api.\\\",\\\"graph_directives\\\":[$(directive null withdraw_node '\"api\"' null)]}" ;;
       *'Stop api'*)
@@ -2556,6 +2562,18 @@ async fn seed_orchestrated_session(
     seed_orchestrated_graph(env, fills_worktrees).await?;
 
     install_claude_stub(env, &ORCHESTRATOR_STUB.replace("$NODE_TURN", node_turn))
+}
+
+/// Seeds the orchestrated session of [`seed_orchestrated_session`] with
+/// automatic turns on.
+async fn seed_automatic_session(env: &BuilderEnv, node_turn: &str) -> E2eResult {
+    seed_orchestrated_session(env, false, node_turn).await?;
+    let database = common::open_database(env).await?;
+    sqlx::query("UPDATE session_orchestration SET is_automatic_turn_enabled = 1")
+        .execute(database.pool())
+        .await?;
+
+    Ok(())
 }
 
 /// Opens the orchestrated session and sends `message` to its chat.
@@ -2980,6 +2998,43 @@ async fn orchestrated_chat_answers_a_nodes_question() -> E2eResult {
                     // Assert
                     assert_capture_shows(&report.captures[0], &["Chat (1 waiting)"]);
                     assert_capture_shows(&report.captures[1], &["[Graph] Answered", "1/1 done"]);
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// A node that fails in an orchestrated session starts an automatic turn,
+/// which starts a graph to fix it; once that graph settles, a second
+/// automatic turn finds nothing left and the chain stops.
+#[tokio::test]
+async fn an_automatic_turn_acts_on_a_failure_and_stops_once_nothing_remains() -> E2eResult {
+    // Arrange
+    FeatureTest::new("an_automatic_turn_acts_on_a_failure_and_stops_once_nothing_remains")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_automatic_session(env, "fails")))
+        .run(
+            |scenario| {
+                // Act
+                resume_api(scenario)
+                    .wait_for_text("Asked the host to fix api.", 60000)
+                    .capture_labeled("fixing", "The first automatic turn starts a fix")
+                    .wait_for_text("Everything settled; nothing remains.", 60000)
+                    .wait_for_stable_frame(500, 5000)
+                    .capture_labeled("settled", "The second automatic turn stops the chain")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let fixing = common::frame_from_capture(&report.captures[0]).all_text();
+                    assert!(fixing.contains("1 of 3, started by 1 settled event"));
+                    let settled = common::frame_from_capture(&report.captures[1]).all_text();
+                    assert!(settled.contains("2 of 3, started by 2 settled events"));
+                    assert!(!settled.contains("3 of 3"));
+                    assert!(!settled.contains("Send a message to continue"));
                 })
             },
         )

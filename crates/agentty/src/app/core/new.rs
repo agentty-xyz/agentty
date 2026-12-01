@@ -263,6 +263,7 @@ impl App {
         // so it starts after them to report the resumed watches right away.
         sync_task.spawn();
         self.suggest_project_discovery().await;
+        self.look_at_every_session();
 
         self
     }

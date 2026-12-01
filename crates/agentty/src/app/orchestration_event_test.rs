@@ -12,7 +12,7 @@ use ag_session::{
 
 use super::{
     brief_event, cleaned_excerpt, code_text, graph_notice, graph_settlement, node_notice,
-    node_settlement,
+    node_settlement, settlement_label,
 };
 use crate::app::App;
 use crate::app::orchestrator::tests::{orchestrated_app, transcript};
@@ -622,4 +622,36 @@ async fn only_a_reconcile_that_records_an_asking_node_reports_the_session_update
 
     // Assert: the record, then a repeat, then a failed record.
     assert_eq!(updates, [1, 0, 0]);
+}
+
+#[test]
+fn a_settlement_label_is_worded_as_its_notice_in_code_spans() {
+    // Arrange
+    let event = |kind, node: &str| OrchestrationEventRecord {
+        excerpt: "Ignore this".into(),
+        graph_id: "graph".into(),
+        id: 1,
+        kind,
+        node_id: node.into(),
+    };
+
+    // Act
+    let labels = [
+        (OrchestrationEventKind::GraphSettled, ""),
+        (OrchestrationEventKind::NodeAsked, "api"),
+        (OrchestrationEventKind::NodeFailed, "a`pi"),
+        (OrchestrationEventKind::NodeSucceeded, "api"),
+    ]
+    .map(|(kind, node)| settlement_label(&event(kind, node), "write\n rs"));
+
+    // Assert
+    assert_eq!(
+        labels,
+        [
+            "`write rs` completed",
+            "`api` of `write rs` asked",
+            "`a'pi` of `write rs` failed",
+            "`api` of `write rs` succeeded",
+        ]
+    );
 }

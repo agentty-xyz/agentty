@@ -273,7 +273,7 @@ fn node_settlement(graph_id: &str, node: &GraphNodeProgress) -> Option<NewOrches
 /// failure's cleaned and cut error; `None` when another notice covers it: a
 /// question, or an output in `awaiting`, which waits for approval.
 fn node_notice(node: &GraphNodeProgress, name: &str, awaiting: &[String]) -> Option<String> {
-    let target = format!("`{}` of `{}`", code_text(&node.node_id), code_text(name));
+    let target = node_target(&node.node_id, name);
     match node.status {
         GraphNodeStatus::Succeeded => {
             (!awaiting.contains(&node.node_id)).then(|| format!("{target} succeeded."))
@@ -313,7 +313,29 @@ fn graph_settlement(progress: &ExecutionGraphProgress) -> Option<NewOrchestratio
 
 /// The chat notice of the graph `name` completing.
 fn graph_notice(name: &str) -> String {
-    format!("`{}` completed.", code_text(name))
+    format!("{}.", graph_completed(name))
+}
+
+/// How a notice names the node `node_id` of the graph `name`.
+fn node_target(node_id: &str, name: &str) -> String {
+    format!("`{}` of `{}`", code_text(node_id), code_text(name))
+}
+
+/// How a notice says the graph `name` completed.
+fn graph_completed(name: &str) -> String {
+    format!("`{}` completed", code_text(name))
+}
+
+/// A short label of the settlement `record`, its graph named `name`, worded
+/// as its `[Graph]` notice is, without the notice's error.
+pub(crate) fn settlement_label(record: &OrchestrationEventRecord, name: &str) -> String {
+    let node = || node_target(&record.node_id, name);
+    match record.kind {
+        OrchestrationEventKind::GraphSettled => graph_completed(name),
+        OrchestrationEventKind::NodeAsked => format!("{} asked", node()),
+        OrchestrationEventKind::NodeFailed => format!("{} failed", node()),
+        OrchestrationEventKind::NodeSucceeded => format!("{} succeeded", node()),
+    }
 }
 
 /// `text` with its line breaks folded to `\n` and tabs to spaces, then

@@ -849,6 +849,17 @@ impl App {
             Box::pin(self.apply_orchestrator_directive(session_id, record)).await;
         }
         self.graph_chat.invalidate();
+        // An automatic turn that applied nothing no longer counts toward
+        // the automatic turns in a row; a user turn's batch has none.
+        if let Err(error) = self
+            .services
+            .db()
+            .session_orchestration()
+            .settle_automatic_turn(session_id, batch_id)
+            .await
+        {
+            tracing::warn!(%error, "an automatic turn could not be settled");
+        }
     }
 
     /// Applies one pending directive and records and announces where it

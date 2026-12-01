@@ -43,6 +43,11 @@ impl SessionOrchestration {
     /// Settlement events one automatic turn holds at most: as many as a
     /// brief lists, so it shows every one it holds.
     pub const AUTOMATIC_TURN_EVENTS: u32 = 16;
+    /// Longest, in seconds, a session's newest unclaimed event can start an
+    /// automatic turn. Older events wait for the user's next brief, so a
+    /// session left alone, such as one the first start after an upgrade
+    /// finds, starts no turn nobody asked for.
+    pub const AUTOMATIC_TURN_EVENT_MAX_AGE_SECONDS: i64 = 60 * 60;
     /// Provider calls a session's pool starts with.
     pub const DEFAULT_PROVIDER_CALL_POOL: u64 = 200;
 }
@@ -446,7 +451,8 @@ pub trait SessionOrchestrationRepository: Send + Sync {
 
     /// Whether `session_id` has something an automatic turn could act on,
     /// in one read: it orchestrates with automatic turns on, has none
-    /// queued, and has an event no turn claimed.
+    /// queued, and has an event no turn claimed, the newest of them younger
+    /// than [`SessionOrchestration::AUTOMATIC_TURN_EVENT_MAX_AGE_SECONDS`].
     async fn awaits_automatic_turn(&self, session_id: &str) -> Result<bool, DbError>;
 
     /// Queues an automatic turn of `session_id` as `batch_id`, in one
@@ -455,9 +461,10 @@ pub trait SessionOrchestrationRepository: Send + Sync {
     /// [`SessionOrchestration::AUTOMATIC_TURN_CAP`] counted turns in a row,
     /// and has [`SessionOrchestration::AUTOMATIC_TURN_CALLS`] calls left in
     /// its pool, it counts the turn, allots its calls, clears the stop
-    /// announcement, and claims at most
-    /// [`SessionOrchestration::AUTOMATIC_TURN_EVENTS`] of the oldest
-    /// unclaimed events for it.
+    /// announcement, and claims the newest
+    /// [`SessionOrchestration::AUTOMATIC_TURN_EVENTS`] unclaimed events for
+    /// it, oldest first, so the event that started the turn is among them;
+    /// older ones stay for the next turn or the user's next brief.
     ///
     /// The caller claims only while no user turn of the session is in
     /// flight: that turn's brief may already list an event the claim
@@ -1403,6 +1410,10 @@ WHERE state IN ('pending', 'awaiting_confirmation')
     }
 
     async fn awaits_automatic_turn(&self, session_id: &str) -> Result<bool, DbError> {
+        let fresh_since = self
+            .timestamp_source
+            .now_timestamp_seconds()
+            .saturating_sub(SessionOrchestration::AUTOMATIC_TURN_EVENT_MAX_AGE_SECONDS);
         let awaits = sqlx::query_scalar!(
             r#"
 SELECT EXISTS (
@@ -1420,10 +1431,12 @@ SELECT EXISTS (
             SELECT 1
             FROM session_orchestration_event e
             WHERE e.session_id = o.session_id AND e.claimed_batch_id IS NULL
+                AND e.created_at > ?
         )
 ) AS "awaits!: bool"
 "#,
-            session_id
+            session_id,
+            fresh_since
         )
         .fetch_one(&self.pool)
         .await?;
@@ -1468,10 +1481,14 @@ SELECT
     graph_id AS "graph_id!: String",
     node_id AS "node_id!: String",
     excerpt AS "excerpt!: String"
-FROM session_orchestration_event
-WHERE session_id = ? AND claimed_batch_id IS NULL
+FROM (
+    SELECT id, kind, graph_id, node_id, excerpt
+    FROM session_orchestration_event
+    WHERE session_id = ? AND claimed_batch_id IS NULL
+    ORDER BY id DESC
+    LIMIT ?
+)
 ORDER BY id
-LIMIT ?
 "#,
             session_id,
             limit

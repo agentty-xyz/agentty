@@ -16,7 +16,9 @@ use crate::app::orchestrator::tests::orchestrated_app;
 use crate::app::service::SessionUpdateVersionMap;
 use crate::domain::session::{SessionId, Status};
 use crate::domain::session_message::SessionTranscript;
-use crate::infra::db::{AppRepositories, AutomaticTurnRelease};
+use crate::infra::db::{
+    AppRepositories, AutomaticTurnRelease, OrchestrationEventKind, OrchestrationEventRecord,
+};
 
 /// What the chat of `sess1` shows after releasing the automatic turn
 /// `auto` through `db`.
@@ -554,12 +556,27 @@ async fn an_automatic_turn_the_session_cannot_take_gives_its_events_to_the_user(
     app.sessions.sync_session_from_handle("sess");
 
     // Act: and one for a session that is gone.
-    app.run_automatic_turn(&SessionId::from("sess"), "auto".into(), 1)
+    let held = (1..=4)
+        .map(|id| OrchestrationEventRecord {
+            excerpt: String::new(),
+            graph_id: "graph".into(),
+            id,
+            kind: OrchestrationEventKind::NodeFailed,
+            node_id: format!("node-{id}"),
+        })
+        .collect::<Vec<_>>();
+    app.run_automatic_turn(&SessionId::from("sess"), "auto".into(), &held, 1)
         .await;
-    app.run_automatic_turn(&SessionId::from("gone"), "lost".into(), 1)
+    app.run_automatic_turn(&SessionId::from("gone"), "lost".into(), &[], 1)
         .await;
 
-    // Assert: nothing was queued, and nothing was left held.
+    // Assert: the notice names three settlements and counts the rest,
+    // nothing was queued, and nothing was left held.
+    assert!(
+        crate::app::orchestrator::tests::transcript(&app)
+            .contains("started by 4 settled events: `node-1` of `graph` failed; ")
+    );
+    assert!(crate::app::orchestrator::tests::transcript(&app).contains("failed; 1 more"));
     let session = app.sessions.session_for_id("sess").expect("session");
     assert!(!session.has_pending_worker_work());
     assert_eq!(
@@ -630,7 +647,7 @@ async fn an_automatic_turn_that_cannot_be_queued_is_abandoned_and_gives_its_coun
         .set_session_orchestration_repository(Arc::new(repository));
 
     // Act
-    app.run_automatic_turn(&SessionId::from("sess"), "auto".into(), 1)
+    app.run_automatic_turn(&SessionId::from("sess"), "auto".into(), &[], 1)
         .await;
 
     // Assert: the mock checks the one release on drop.
@@ -760,6 +777,25 @@ async fn a_look_whose_read_fails_looks_again_later() {
     assert!(at_once.is_err());
     assert!(matches!(
         later,
+        Some(crate::app::AppEvent::SessionUpdated { session_id, .. }) if session_id.as_str() == "sess"
+    ));
+}
+
+#[tokio::test]
+async fn the_app_looks_at_every_loaded_session_once_it_runs() {
+    // Arrange
+    let (mut app, _directory) = orchestrated_app(None).await;
+    while let Ok(Some(_)) =
+        tokio::time::timeout(std::time::Duration::from_millis(20), app.next_app_event()).await
+    {}
+
+    // Act
+    app.look_at_every_session();
+    let looked = app.next_app_event().await;
+
+    // Assert
+    assert!(matches!(
+        looked,
         Some(crate::app::AppEvent::SessionUpdated { session_id, .. }) if session_id.as_str() == "sess"
     ));
 }
