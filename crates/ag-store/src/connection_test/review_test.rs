@@ -191,6 +191,16 @@ async fn review_diff_baseline_survives_output_clear_and_database_reopen() {
         .expect("baseline should survive restart");
     database
         .sessions()
+        .defer_session_focused_review("session-a")
+        .await
+        .expect("deferred review should persist");
+    let deferred = database
+        .sessions()
+        .load_session_review_diff_hash("session-a")
+        .await
+        .expect("deferred turn should retain its baseline");
+    database
+        .sessions()
         .update_session_review_diff_hash("session-a", "43", true)
         .await
         .expect("baseline and review claim should persist");
@@ -217,20 +227,21 @@ async fn review_diff_baseline_survives_output_clear_and_database_reopen() {
         .sessions()
         .defer_session_focused_review("session-a")
         .await
-        .expect("deferred review should persist");
-    let deferred = database
+        .expect("deferral of the unfinished review should persist");
+    let deferred_unfinished = database
         .sessions()
         .load_session_review_diff_hash("session-a")
         .await
-        .expect("deferred turn should retain its baseline");
+        .expect("deferral should keep the unfinished review unfinished");
 
     // Assert
     assert_eq!(first, None);
     assert_eq!(recovered.as_deref(), Some("42"));
+    assert_eq!(deferred.as_deref(), Some("42"));
     assert_eq!(pending, vec!["session-a".to_string()]);
     assert_eq!(missing, None);
     assert_eq!(unfinished, None);
-    assert_eq!(deferred.as_deref(), Some("43"));
+    assert_eq!(deferred_unfinished, None);
 }
 
 #[tokio::test]
@@ -399,6 +410,11 @@ async fn test_defer_session_focused_review_requires_eligible_existing_session() 
         .expect("failed to insert session");
     database
         .sessions()
+        .update_session_review_diff_hash("session-a", "42", true)
+        .await
+        .expect("failed to claim focused review");
+    database
+        .sessions()
         .update_session_focused_review(
             "session-a",
             Some(ag_session::FocusedReviewStatus::Ready),
@@ -450,13 +466,19 @@ async fn test_defer_session_focused_review_requires_eligible_existing_session() 
         .load_session_focused_reviews_for_project(project_id)
         .await
         .expect("failed to load focused reviews");
+    let baseline = database
+        .sessions()
+        .load_session_review_diff_hash("session-a")
+        .await
+        .expect("failed to load review baseline");
 
-    // Assert
+    // Assert: the deferral keeps the finished review's diff as the baseline.
     assert!(deferred);
     assert!(!missing_deferred);
     assert!(!draft_deferred);
     assert_eq!(pending_session_ids, ["session-a"]);
     assert_eq!(focused_reviews, [] as [crate::SessionFocusedReviewRow; 0]);
+    assert_eq!(baseline.as_deref(), Some("42"));
 }
 
 #[tokio::test]

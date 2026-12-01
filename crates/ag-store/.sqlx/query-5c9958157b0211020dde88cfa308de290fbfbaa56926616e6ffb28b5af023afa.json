@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session\nSET focused_review_diff_hash = CASE\n        WHEN focused_review_status = 'Pending' THEN focused_review_diff_hash\n    END,\n    focused_review_status = 'Pending',\n    focused_review_text = NULL,\n    updated_at = ?\nWHERE id = ?\n  AND status IN ('InProgress', 'Review', 'AgentReview', 'Watching')\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "5c9958157b0211020dde88cfa308de290fbfbaa56926616e6ffb28b5af023afa"
+}
