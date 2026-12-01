@@ -329,6 +329,12 @@ fn rereads_requires_the_same_target_and_a_covering_result() {
         arguments(&json!({"action": "search", "query": "fn fit", "path": "src", "limit": limit}))
     };
     let other_query = arguments(&json!({"action": "search", "query": "fn other", "path": "src"}));
+    let any_case = arguments(&json!({
+        "action": "search",
+        "query": "fn fit",
+        "path": "src",
+        "ignore_case": true
+    }));
     let list = arguments(&json!({"action": "list", "path": "src"}));
     let other_list = arguments(&json!({"action": "list", "path": "docs"}));
     let cases = [
@@ -377,6 +383,8 @@ fn rereads_requires_the_same_target_and_a_covering_result() {
         (&search(Some(20)), None, &search(Some(10)), None, false),
         (&search(None), None, &search(Some(10)), None, false),
         (&search(None), None, &other_query, None, false),
+        (&search(None), None, &any_case, None, false),
+        (&any_case, None, &any_case, None, true),
         (&list, None, &list, None, true),
         (&list, None, &other_list, None, false),
     ];

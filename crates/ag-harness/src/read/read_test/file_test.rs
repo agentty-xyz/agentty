@@ -2,7 +2,7 @@
 //! path resolution, and I/O failures.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mockall::Sequence;
@@ -528,6 +528,49 @@ async fn rejects_invalid_utf8() {
         error,
         ReadError::InvalidUtf8 { line: 1, path } if path == "input.txt"
     ));
+}
+
+#[tokio::test]
+async fn relativizes_absolute_paths_against_the_configured_or_canonical_root() {
+    // Arrange
+    let mut file_system = MockFileSystem::new();
+    file_system
+        .expect_canonicalize()
+        .withf(|path| path == Path::new("/link/repo"))
+        .times(6)
+        .returning(|_| Ok(PathBuf::from("/real/repo")));
+    let tool = ReadTool::new(Arc::new(file_system), "/link/repo".into());
+    let cases = [
+        ("/", Some(None)),
+        ("///", Some(None)),
+        ("/link/repo", Some(None)),
+        ("/real/repo/", Some(None)),
+        ("/link/repo/src/lib.rs", Some(Some("src/lib.rs"))),
+        ("/real/repo//src/./lib.rs", Some(Some("src/lib.rs"))),
+        ("/real/repo/../secret", Some(Some("../secret"))),
+        ("/real/repository/lib.rs", None),
+    ];
+
+    // Act
+    let mut resolved = Vec::new();
+    for (path, _) in cases {
+        resolved.push(tool.repository_relative_path(path).await);
+    }
+
+    // Assert
+    for ((path, expected), resolved) in cases.into_iter().zip(resolved) {
+        match expected {
+            Some(expected) => assert_eq!(
+                resolved.expect("path inside the root").as_deref(),
+                expected,
+                "{path}"
+            ),
+            None => assert!(
+                matches!(&resolved, Err(ReadError::OutsideRepository { path: shown }) if shown == path),
+                "{path}: {resolved:?}"
+            ),
+        }
+    }
 }
 
 #[tokio::test]

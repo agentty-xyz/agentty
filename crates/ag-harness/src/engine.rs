@@ -38,7 +38,7 @@ use crate::model::{
     CompletionMetadata, Model, ModelError, ModelMessage, ModelRequest, ModelResponse,
     ReasoningEffort, ensure_unique_tool_call_ids,
 };
-use crate::read::ReadTool;
+use crate::read::{self, ReadTool};
 use crate::repetition::{self, RepeatedCalls, Repetition};
 use crate::repository::Repository;
 use crate::request_option::{OutputMode, StructuredOutputMode};
@@ -382,9 +382,42 @@ impl Engine<'_> {
                     (calls, true)
                 }
             };
+            let calls = self.resolve_read_paths(calls).await;
             self.run_tool_round(&calls, batched, turn_id, &mut request, state, open)
                 .await?;
         }
+    }
+
+    /// Returns `calls` with each `read` path sent as an absolute path inside
+    /// the repository replaced by the repository-relative path the tool
+    /// reads, so the journal, repeat detection, folder instructions, and
+    /// context fitting all name the read by one path. A path that does not
+    /// resolve, or resolves to arguments its action rejects, stays as sent,
+    /// and the tool answers it with feedback naming it.
+    async fn resolve_read_paths(&self, mut calls: Vec<ToolCall>) -> Vec<ToolCall> {
+        let Some(repository) = self.repository else {
+            return calls;
+        };
+        for call in &mut calls {
+            let Some(arguments) = call.read_arguments_mut() else {
+                continue;
+            };
+            let Some(path) = arguments.path_filter().filter(|path| path.starts_with('/')) else {
+                continue;
+            };
+            let Ok(path) =
+                read::repository_relative_path(self.file_system.as_ref(), repository.root(), path)
+                    .await
+            else {
+                continue;
+            };
+            let resolved = arguments.with_path(path);
+            if resolved.validation_error().is_none() {
+                *arguments = resolved;
+            }
+        }
+
+        calls
     }
 
     /// Executes one response's tool `calls` after checking them against

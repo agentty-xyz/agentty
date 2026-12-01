@@ -492,8 +492,8 @@ async fn malformed_calls_get_error_results_while_their_siblings_run() {
             .is_some_and(|error| error.starts_with("failed to parse function arguments: "))
     );
     assert!(result["hint"].as_str().is_some_and(|hint| hint.contains(
-        "Call `read` again with valid JSON arguments using only its documented fields: `action`, \
-         `limit`, `offset`, `path`, `query`, `side`."
+        "Call `read` again with valid JSON arguments using only its documented fields: `action` \
+         (required), `ignore_case`, `limit`, `offset`, `path`, `query`, `side`."
     )));
 }
 

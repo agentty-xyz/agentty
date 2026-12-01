@@ -256,8 +256,12 @@ pub enum ReadError {
         #[source]
         source: io::Error,
     },
-    /// The canonical requested path escapes the canonical repository root.
-    #[error("read path `{path}` resolves outside the repository")]
+    /// The requested path, absolute or canonical, escapes the repository
+    /// root.
+    #[error(
+        "read path `{path}` resolves outside the repository; read only paths inside it, relative \
+         to the repository root"
+    )]
     OutsideRepository {
         /// Repository-relative requested path.
         path: String,
@@ -393,6 +397,7 @@ pub(crate) fn fit_tool_result(content: &str, fits: ResultFits<'_>) -> Option<Str
     struct InspectionResult {
         action: String,
         comparison_base: Option<String>,
+        hint: Option<String>,
         result: InspectionContent,
         truncated: bool,
     }
@@ -412,9 +417,13 @@ pub(crate) fn fit_tool_result(content: &str, fits: ResultFits<'_>) -> Option<Str
     }
     let inspection = serde_json::from_str::<InspectionResult>(content).ok()?;
     let result = match inspection.result {
-        InspectionContent::Items(items) => {
-            ReadTool::bounded_items_result(&inspection.action, &items, inspection.truncated, fits)
-        }
+        InspectionContent::Items(items) => ReadTool::bounded_items_result(
+            &inspection.action,
+            &items,
+            inspection.truncated,
+            inspection.hint.as_deref(),
+            fits,
+        ),
         InspectionContent::Text(text) => ReadTool::bounded_text_result(
             &inspection.action,
             &text,

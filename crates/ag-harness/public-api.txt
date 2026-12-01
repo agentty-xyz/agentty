@@ -2828,6 +2828,7 @@ impl core::marker::StructuralPartialEq for ag_harness::tool::MalformedArguments
 pub struct ag_harness::tool::ReadArguments
 impl ag_harness::tool::ReadArguments
 pub fn ag_harness::tool::ReadArguments::action(&self) -> ag_harness::tool::ReadAction
+pub fn ag_harness::tool::ReadArguments::ignore_case(&self) -> bool
 pub fn ag_harness::tool::ReadArguments::limit(&self) -> core::option::Option<u64>
 pub fn ag_harness::tool::ReadArguments::offset(&self) -> core::option::Option<u64>
 pub fn ag_harness::tool::ReadArguments::path(&self) -> &str

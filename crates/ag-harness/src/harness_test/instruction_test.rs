@@ -182,6 +182,39 @@ async fn file_reads_and_writes_carry_each_folder_instruction_file_once() {
 }
 
 #[tokio::test]
+async fn absolute_path_read_carries_the_folder_instruction_files_of_its_resolved_path() {
+    // Arrange
+    let (_directory, root) = repository(&[
+        ("crates/AGENTS.md", "Crates rule"),
+        ("crates/app/src/lib.rs", "fn main() {}\n"),
+    ]);
+    let absolute = root.join("crates/app/src/lib.rs");
+    let absolute = absolute.to_str().expect("UTF-8 repository path");
+    let (model, requests) = scripted_model(vec![
+        ModelResponse::ToolCall(call("absolute", "read", &json!({"path": absolute}))),
+        output(),
+    ]);
+    let harness = Harness::new(model, unbounded_context_budget())
+        .repository(Repository::fixture(&root))
+        .tools(ToolSet::empty().with_read())
+        .instruction_files(InstructionFiles::default());
+
+    // Act
+    harness
+        .run_once("read the library", object_schema())
+        .await
+        .expect("turn should finish");
+
+    // Assert
+    let requests = requests.lock().expect("requests lock");
+    let last = requests.last().expect("final request");
+    assert_eq!(
+        attached_files(last, "absolute"),
+        Some(json!([{"content": "Crates rule", "path": "crates/AGENTS.md"}]))
+    );
+}
+
+#[tokio::test]
 async fn folder_instruction_file_waits_while_the_result_share_cannot_hold_it() {
     // Arrange
     let large_rule = "Keep every rule. ".repeat(1_500);

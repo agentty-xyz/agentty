@@ -267,14 +267,38 @@ pub(crate) fn read_summary(arguments: &ReadArguments) -> &str {
         .unwrap_or("read")
 }
 
+/// Runs one `read`, first resolving an absolute path against the
+/// repository root, and answers arguments its action rejects with
+/// corrective feedback naming the path as the model sent it instead of
+/// running them.
 async fn execute_read_tool(
     read_tool: &ReadTool,
-    arguments: &ReadArguments,
+    requested: &ReadArguments,
     fits: ResultFits<'_>,
     started_at: Instant,
 ) -> Result<(String, ToolActivity), TurnError> {
+    let resolved;
+    let arguments = match requested.path_filter() {
+        Some(path) if path.starts_with('/') => {
+            match read_tool.repository_relative_path(path).await {
+                Ok(path) => {
+                    resolved = requested.with_path(path);
+                    &resolved
+                }
+                Err(error) if error.is_model_correctable() => {
+                    return reject_invalid_read_arguments(
+                        requested,
+                        &error.to_string(),
+                        started_at,
+                    );
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        _ => requested,
+    };
     if let Some(error) = arguments.validation_error() {
-        return reject_invalid_read_arguments(arguments, error, started_at);
+        return reject_invalid_read_arguments(requested, error, started_at);
     }
     if arguments.action() == ReadAction::File {
         return execute_file_read(read_tool, arguments, fits, started_at).await;

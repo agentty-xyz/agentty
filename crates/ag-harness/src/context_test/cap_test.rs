@@ -455,6 +455,10 @@ fn read_targets_name_the_action_query_path_side_and_window() {
             r#"search "fit(" in src"#,
         ),
         (json!({"action": "search", "query": "x"}), r#"search "x""#),
+        (
+            json!({"action": "search", "query": "x", "ignore_case": true, "path": "src"}),
+            r#"search "x" ignore_case in src"#,
+        ),
         (json!({"action": "list"}), "list"),
         (
             json!({"action": "show", "path": "a.rs", "side": "base", "offset": 2}),
