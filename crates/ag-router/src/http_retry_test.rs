@@ -460,6 +460,37 @@ async fn fails_once_the_total_rate_limit_wait_is_spent() {
 }
 
 #[tokio::test]
+async fn charges_backoff_past_a_reset_already_over_to_the_backoff_share() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        ResponseTemplate::new(429).insert_header("Retry-After", "0"),
+        u64::MAX,
+    )
+    .await;
+    let observer = Arc::new(RecordingObserver::default());
+
+    // Act
+    let error = instant_transport()
+        .post_json::<Value>(&request(&server, RetryPolicy::default(), &observer))
+        .await
+        .expect_err("a limit that never clears should fail");
+
+    // Assert
+    assert!(
+        matches!(&error, TransportError::Http { status, .. } if status.as_u16() == 429),
+        "{error:?}"
+    );
+    // The first wait is the reset's margin; every later one is backoff,
+    // which ends with its five-minute share rather than the total.
+    let delays = observer.delays();
+    assert_eq!(delays.len(), 18);
+    assert_eq!(delays[0], Duration::from_millis(750));
+    assert_eq!(delays[1..].iter().sum::<Duration>(), Duration::from_mins(5));
+}
+
+#[tokio::test]
 async fn fails_after_five_minutes_of_backoff_when_no_reset_is_reported() {
     // Arrange
     let server = MockServer::start().await;

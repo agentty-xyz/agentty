@@ -373,7 +373,8 @@ pub(crate) struct RetryCount {
     connection: u32,
     /// Rate-limit retries, which wait on their own budget.
     rate_limit: u32,
-    /// Time waited on rate limits that reported no reset.
+    /// Time waited on rate limits whose backoff set the wait: they
+    /// reported no reset, or one closer than the backoff.
     rate_limit_backoff_wait: Duration,
     /// Time waited on rate limits so far, with or without a reported reset.
     rate_limit_wait: Duration,
@@ -408,11 +409,11 @@ impl RetryCount {
                 retry_after,
                 sample,
             )?;
-            self.rate_limit += 1;
-            self.rate_limit_wait += delay;
-            if retry_after.is_none() {
+            if policy.is_rate_limit_backoff(self.rate_limit, retry_after, sample) {
                 self.rate_limit_backoff_wait += delay;
             }
+            self.rate_limit += 1;
+            self.rate_limit_wait += delay;
 
             return Some(delay);
         }

@@ -307,16 +307,17 @@ impl RetryPolicy {
 
     /// Returns the wait before rate-limit retry `retry`, counted from zero,
     /// of a call that already waited `waited` on rate limits, `backoff_waited`
-    /// of it with no reported reset, or `None` when the call must fail
-    /// instead: it spent its retries or its total wait, the reported
-    /// `reset` lies past what is left of the total, or no reset is reported
-    /// and the backoff's share of the total is spent.
+    /// of it on backoff, or `None` when the call must fail instead: it
+    /// spent its retries or its total wait, the reported `reset` lies past
+    /// what is left of the total, or the backoff sets the wait and its
+    /// share of the total is spent.
     ///
     /// The wait runs until `reset` plus a margin spread by `sample`, and at
     /// least the backoff, doubled up to [`RATE_LIMIT_MAX_BACKOFF`] and
     /// spread by `sample`, so a provider reporting a reset already past is
     /// still asked ever more slowly. It never passes what is left of the
-    /// total or, with no reported reset, of the backoff's share.
+    /// total or, when the backoff sets it as
+    /// [`Self::is_rate_limit_backoff`] tells, of the backoff's share.
     pub(crate) fn rate_limit_delay(
         &self,
         retry: u32,
@@ -326,27 +327,39 @@ impl RetryPolicy {
         sample: f64,
     ) -> Option<Duration> {
         let total_left = self.max_rate_limit_wait.saturating_sub(waited);
-        let remaining = match reset {
-            Some(reset) if reset > total_left => return None,
-            Some(_) => total_left,
-            None => total_left.min(
+        let remaining = if self.is_rate_limit_backoff(retry, reset, sample) {
+            total_left.min(
                 self.max_rate_limit_backoff_wait
                     .saturating_sub(backoff_waited),
-            ),
+            )
+        } else {
+            total_left
         };
-        if retry >= RATE_LIMIT_MAX_RETRIES || remaining.is_zero() {
+        if retry >= RATE_LIMIT_MAX_RETRIES
+            || remaining.is_zero()
+            || reset.is_some_and(|reset| reset > total_left)
+        {
             return None;
         }
-        let backoff = self.backoff(retry, self.max_backoff.max(RATE_LIMIT_MAX_BACKOFF));
-        let after_reset = reset.map_or(Duration::ZERO, |reset| {
-            reset.saturating_add(self.jitter.apply(RATE_LIMIT_RESET_MARGIN, sample))
-        });
+        let (after_reset, backoff) = self.rate_limit_waits(retry, reset, sample);
 
-        Some(
-            after_reset
-                .max(self.jitter.apply(backoff, sample))
-                .min(remaining),
-        )
+        Some(after_reset.unwrap_or_default().max(backoff).min(remaining))
+    }
+
+    /// Returns whether the backoff, not the reported `reset`, sets the wait
+    /// before rate-limit retry `retry`: no reset is reported, or it lies
+    /// closer than the backoff, as one already past does. Such a wait
+    /// spends the backoff's share of the total, so a provider whose resets
+    /// say nothing is not retried for longer than one that reports none.
+    pub(crate) fn is_rate_limit_backoff(
+        &self,
+        retry: u32,
+        reset: Option<Duration>,
+        sample: f64,
+    ) -> bool {
+        let (after_reset, backoff) = self.rate_limit_waits(retry, reset, sample);
+
+        after_reset.is_none_or(|after_reset| backoff > after_reset)
     }
 
     /// Returns the wait before a connection retry: the base delay, spread
@@ -354,6 +367,22 @@ impl RetryPolicy {
     pub(crate) fn connection_delay(&self, sample: f64) -> Duration {
         self.jitter
             .apply(self.base_delay.min(self.max_backoff), sample)
+    }
+
+    /// Returns the two waits rate-limit retry `retry` chooses the longer
+    /// of, each spread by `sample`: until the reported `reset` plus its
+    /// margin, when one is reported, and the backoff.
+    fn rate_limit_waits(
+        &self,
+        retry: u32,
+        reset: Option<Duration>,
+        sample: f64,
+    ) -> (Option<Duration>, Duration) {
+        let after_reset = reset
+            .map(|reset| reset.saturating_add(self.jitter.apply(RATE_LIMIT_RESET_MARGIN, sample)));
+        let backoff = self.backoff(retry, self.max_backoff.max(RATE_LIMIT_MAX_BACKOFF));
+
+        (after_reset, self.jitter.apply(backoff, sample))
     }
 
     /// Returns the base delay doubled `retry` times, capped at `ceiling`.

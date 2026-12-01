@@ -89,11 +89,38 @@ fn rate_limit_delay_waits_until_the_reset_plus_a_jittered_margin() {
     for (policy, retry, reset, sample, expected) in cases {
         // Act
         let delay =
-            policy.rate_limit_delay(retry, Duration::ZERO, Duration::from_mins(5), reset, sample);
+            policy.rate_limit_delay(retry, Duration::ZERO, Duration::from_mins(4), reset, sample);
 
         // Assert
         assert_eq!(delay, Some(expected), "{retry} {reset:?} {sample}");
     }
+}
+
+#[test]
+fn rate_limit_backoff_past_a_stale_reset_spends_the_backoff_share() {
+    // Arrange
+    let policy = RetryPolicy::default().with_jitter(Jitter::None);
+    let stale = Some(Duration::ZERO);
+    let ahead = Some(Duration::from_secs(23));
+    let spent = Duration::from_mins(5);
+    let nearly_spent = Duration::from_secs(297);
+
+    // Act / Assert
+    assert!(policy.is_rate_limit_backoff(0, None, 0.0));
+    assert!(policy.is_rate_limit_backoff(3, stale, 0.0));
+    // The first backoff is no longer than the reset's margin.
+    assert!(!policy.is_rate_limit_backoff(0, stale, 0.0));
+    assert!(!policy.is_rate_limit_backoff(3, ahead, 0.0));
+    assert_eq!(policy.rate_limit_delay(3, spent, spent, stale, 0.0), None);
+    assert_eq!(
+        policy.rate_limit_delay(3, nearly_spent, nearly_spent, stale, 0.0),
+        Some(Duration::from_secs(3))
+    );
+    // A reset still ahead is waited out whatever the backoff spent.
+    assert_eq!(
+        policy.rate_limit_delay(3, spent, spent, ahead, 0.0),
+        Some(Duration::from_secs(24))
+    );
 }
 
 #[test]
