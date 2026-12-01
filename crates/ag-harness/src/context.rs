@@ -3520,8 +3520,8 @@ fn cleared_reasoning_call(call: &ToolCall) -> Option<ToolCall> {
 }
 
 /// Rebuilds a `write` call with its patch replaced by a note on the outcome
-/// its result recorded, keeping its identifier, path, reasoning, and
-/// assistant text.
+/// its result recorded, keeping its identifier, path, argument order,
+/// reasoning, and assistant text.
 fn shrunk_write_call(
     call: &ToolCall,
     write_outcomes: &HashMap<String, String>,
@@ -3544,7 +3544,7 @@ fn shrunk_write_call(
     ToolCall::from_json(
         call.id().to_string(),
         call.name(),
-        &json!({"patch": patch, "path": arguments.path()}).to_string(),
+        &call.arguments_with(&[("patch", Some(patch)), ("path", Some(arguments.path()))])?,
         call.reasoning_content().map(str::to_string),
     )
     .and_then(|shrunk| shrunk.with_assistant_text(call.assistant_text().map(str::to_string)))

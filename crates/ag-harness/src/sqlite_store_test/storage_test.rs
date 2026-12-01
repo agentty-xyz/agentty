@@ -745,6 +745,57 @@ fn persisted_bash_calls_preserve_arguments_reasoning_and_validate_input() {
 }
 
 #[test]
+fn persisted_calls_replay_the_keys_and_order_the_model_sent() {
+    // Arrange
+    let sent = [
+        (
+            "read",
+            r#"{"action":"file","path":"src/lib.rs","limit":"5"}"#,
+        ),
+        ("write", r#"{"path":"a.txt","patch":"patch"}"#),
+        ("bash", r#"{"timeout":5,"command":"true"}"#),
+    ];
+    // Payloads stored before the order was kept hold alphabetical keys.
+    let legacy = r#"{"arguments":{"limit":5,"path":"src/lib.rs"},"id":"call","name":"read","reasoning_content":null}"#;
+    let corrupt =
+        r#"{"arguments":{"bogus":true},"id":"call","name":"read","reasoning_content":null}"#;
+
+    for (name, arguments) in sent {
+        let call = ToolCall::from_json("call".into(), name, arguments, None).expect("tool call");
+        let message = ModelMessage::AssistantToolCall(call);
+
+        // Act
+        let encoded = EncodedMessage::from_message(&message).expect("encode");
+        let decoded = EncodedMessage::into_message(encoded.kind, &encoded.payload).expect("decode");
+
+        // Assert
+        assert!(
+            encoded
+                .payload
+                .contains(&format!(r#""arguments":{arguments}"#)),
+            "{}",
+            encoded.payload
+        );
+        assert_eq!(decoded, message);
+        let ModelMessage::AssistantToolCall(decoded) = decoded else {
+            std::panic::resume_unwind(Box::new("tool call expected"));
+        };
+        assert_eq!(decoded.arguments_json().expect("arguments"), arguments);
+    }
+    let decoded_legacy = EncodedMessage::into_message("assistant_tool_call", legacy);
+    assert!(matches!(
+        decoded_legacy,
+        Ok(ModelMessage::AssistantToolCall(call))
+            if call.arguments_json().ok().as_deref() == Some(r#"{"limit":5,"path":"src/lib.rs"}"#)
+    ));
+    assert!(matches!(
+        EncodedMessage::into_message("assistant_tool_call", corrupt),
+        Err(SessionError::InvalidData { reason })
+            if reason.starts_with("invalid persistent read arguments: unknown field `bogus`")
+    ));
+}
+
+#[test]
 fn persisted_calls_store_assistant_text_only_when_present() {
     // Arrange
     let legacy =

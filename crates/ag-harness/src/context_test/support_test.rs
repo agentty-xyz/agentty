@@ -57,7 +57,7 @@ pub(super) fn reasoned_read_call(id: &str, reasoning_content: Option<&str>) -> T
     ToolCall::from_json(
         id.to_string(),
         "read",
-        r#"{"action":"file","path":"name.txt"}"#,
+        r#"{"path":"name.txt"}"#,
         reasoning_content.map(str::to_string),
     )
     .expect("read call")
@@ -132,7 +132,7 @@ pub(super) fn read_call_of(id: &str, path: &str) -> ToolCall {
     ToolCall::from_json(
         id.to_string(),
         "read",
-        &json!({"action": "file", "path": path}).to_string(),
+        &json!({"path": path}).to_string(),
         None,
     )
     .expect("read call")

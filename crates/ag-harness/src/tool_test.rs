@@ -8,15 +8,47 @@ use jsonschema::Validator;
 use serde_json::{Value, json};
 
 use super::{
-    Builtin, MAX_PATCH_BYTES, MAX_PATH_BYTES, MAX_QUERY_BYTES, MAX_TOOL_CALL_ID_BYTES,
-    READ_DESCRIPTION, ReadAction, ReadArguments, ReadSide, ToolCall, ToolCallArguments,
-    ToolDefinition, ToolDefinitionError, WriteArguments,
+    Builtin, MAX_IGNORED_ARGUMENT_BYTES, MAX_PATCH_BYTES, MAX_PATH_BYTES, MAX_QUERY_BYTES,
+    MAX_TOOL_CALL_ID_BYTES, READ_DESCRIPTION, ReadAction, ReadArguments, ReadSide, ToolArguments,
+    ToolCall, ToolCallArguments, ToolDefinition, ToolDefinitionError, WriteArguments,
 };
 use crate::bash::{
     BashConfig, BashExecutor, BashProcess, CommandCleanupScope, Enforcement, ExecutionError,
     UnsandboxedExecutor,
 };
 use crate::{ComparisonBase, model};
+
+/// Fixture constructors for calls built from typed arguments, replayed in
+/// their canonical form.
+impl ToolCall {
+    pub(crate) fn read(
+        id: String,
+        arguments: ReadArguments,
+        reasoning_content: Option<String>,
+    ) -> Self {
+        Self {
+            sent: serde_json::to_string(&arguments).ok(),
+            arguments: ToolArguments::Read(arguments),
+            assistant_text: None,
+            id,
+            reasoning_content,
+        }
+    }
+
+    pub(crate) fn write(
+        id: String,
+        arguments: WriteArguments,
+        reasoning_content: Option<String>,
+    ) -> Self {
+        Self {
+            sent: serde_json::to_string(&arguments).ok(),
+            arguments: ToolArguments::Write(arguments),
+            assistant_text: None,
+            id,
+            reasoning_content,
+        }
+    }
+}
 
 #[test]
 fn every_built_in_is_named_by_its_advertised_name() {
@@ -1073,8 +1105,13 @@ fn tool_call_from_json_accepts_read_ranges_sent_as_strings() {
     assert_eq!(read.offset(), Some(500));
     assert_eq!(read.limit(), Some(200));
     assert_eq!(
-        call.arguments_json().expect("arguments should serialize"),
+        call.canonical_arguments()
+            .expect("arguments should serialize"),
         r#"{"limit":200,"offset":500,"path":"src/lib.rs"}"#
+    );
+    assert_eq!(
+        call.arguments_json().expect("arguments should replay"),
+        arguments
     );
 }
 
@@ -1480,4 +1517,312 @@ fn corrected_read_examples_keep_what_each_action_accepts() {
             None
         );
     }
+}
+
+#[test]
+fn replayed_arguments_keep_the_keys_and_order_the_model_sent() {
+    // Arrange
+    let sent = [
+        (
+            "read",
+            r#"{"action":"search","query":"fn main","ignore_case":true,"limit":40}"#,
+        ),
+        ("read", r#"{"action":"file","path":"src/lib.rs","limit":5}"#),
+        (
+            "read",
+            r#"{"limit":"5","path":"src/lib.rs","action":"read"}"#,
+        ),
+        ("write", r#"{"path":"a.txt","patch":"patch"}"#),
+        ("write", r#"{"patch":"patch","path":"a.txt"}"#),
+        (
+            "bash",
+            r#"{"outside_sandbox_reason":"why","command":"true"}"#,
+        ),
+    ];
+    let spaced = r#"{ "path": "src/lib.rs",
+        "offset": 10, "action": "file" }"#;
+    let encoded = serde_json::to_string(r#"{"path":"a.rs","action":"file"}"#).expect("encode");
+
+    // Act
+    let replayed = sent.map(|(name, arguments)| {
+        ToolCall::from_json("call-id".to_string(), name, arguments, None)
+            .expect("tool call")
+            .arguments_json()
+            .expect("arguments")
+    });
+    let spaced = ToolCall::from_json("call-id".to_string(), "read", spaced, None).expect("call");
+    let encoded = ToolCall::from_json("call-id".to_string(), "read", &encoded, None).expect("call");
+
+    // Assert
+    assert_eq!(replayed, sent.map(|(_, arguments)| arguments.to_string()));
+    assert_eq!(
+        spaced.arguments_json().expect("arguments"),
+        r#"{"path":"src/lib.rs","offset":10,"action":"file"}"#
+    );
+    assert_eq!(
+        spaced.canonical_arguments().expect("canonical arguments"),
+        r#"{"offset":10,"path":"src/lib.rs"}"#
+    );
+    assert_eq!(
+        encoded.arguments_json().expect("arguments"),
+        r#"{"path":"a.rs","action":"file"}"#
+    );
+}
+
+#[test]
+fn calls_sent_in_any_key_order_compare_as_one_canonical_call() {
+    // Arrange
+    let orders = [
+        r#"{"action":"file","path":"src/lib.rs","limit":5}"#,
+        r#"{"limit":5,"path":"src/lib.rs"}"#,
+        r#"{"path":"src/lib.rs","limit":"5","action":"read"}"#,
+    ];
+
+    // Act
+    let canonical = orders.map(|arguments| {
+        ToolCall::from_json("call-id".to_string(), "read", arguments, None)
+            .expect("tool call")
+            .canonical_arguments()
+            .expect("canonical arguments")
+    });
+
+    // Assert
+    assert_eq!(
+        canonical,
+        [r#"{"limit":5,"path":"src/lib.rs"}"#; 3].map(str::to_string)
+    );
+}
+
+/// Returns one schema-valid value for the built-in tool property `name`;
+/// `None` for a property that needs a sample added here.
+fn sample_argument(name: &str) -> Option<Value> {
+    Some(match name {
+        "action" => json!("search"),
+        "command" => json!("true"),
+        "ignore_case" => json!(true),
+        "limit" => json!(2),
+        "offset" => json!(1),
+        "outside_sandbox_reason" => json!("why"),
+        "patch" => json!("patch"),
+        "path" => json!("src/lib.rs"),
+        "query" => json!("needle"),
+        "side" => json!("head"),
+        _ => return None,
+    })
+}
+
+#[test]
+fn every_built_in_replays_its_arguments_in_the_declared_property_order() {
+    // Arrange
+    let requests = BashConfig::for_executor(
+        Arc::new(IsolatingExecutor),
+        "/bin/bash".into(),
+        "revision".into(),
+        Duration::from_secs(1),
+        1024,
+    )
+    .expect("configuration")
+    .with_unsandboxed_requests();
+    let definitions = [
+        ToolDefinition::read(),
+        ToolDefinition::read_with_comparison_base(None),
+        ToolDefinition::write(),
+        ToolDefinition::bash(Enforcement::None),
+        ToolDefinition::bash_for(&requests),
+    ];
+
+    for definition in definitions {
+        let declared: Vec<String> = definition.parameters()["properties"]
+            .as_object()
+            .expect("properties")
+            .keys()
+            .cloned()
+            .collect();
+        let sent = Value::Object(
+            declared
+                .iter()
+                .map(|name| {
+                    let sample = sample_argument(name)
+                        .expect("every built-in tool property should have a sample");
+
+                    (name.clone(), sample)
+                })
+                .collect(),
+        )
+        .to_string();
+
+        // Act
+        let call = ToolCall::from_json("call-id".to_string(), definition.name(), &sent, None)
+            .expect("tool call");
+        let replayed = call.arguments_json().expect("arguments");
+
+        // Assert
+        // A model writes its arguments in the declared order, and one that
+        // sees them replayed in another order starts to imitate that order.
+        assert!(call.malformed_arguments().is_none(), "{call:?}");
+        assert_eq!(replayed, sent, "{}", definition.name());
+        let replayed_keys: Vec<String> = serde_json::from_str::<Value>(&replayed)
+            .expect("replayed JSON")
+            .as_object()
+            .expect("replayed object")
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(replayed_keys, declared, "{}", definition.name());
+        // A rejected `read` echoes the call and an example in that order too.
+        if let Some(read) = call.read_arguments() {
+            let echoed_keys: Vec<String> = read
+                .call_value()
+                .as_object()
+                .expect("echoed object")
+                .keys()
+                .cloned()
+                .collect();
+            assert_eq!(echoed_keys, declared);
+            // Every field the arguments serialize is echoed, so a new
+            // field cannot be left out of the echo unnoticed.
+            let mut serialized_keys: Vec<String> = json!(read)
+                .as_object()
+                .expect("serialized object")
+                .keys()
+                .cloned()
+                .collect();
+            let mut sorted_echo = echoed_keys;
+            serialized_keys.sort();
+            sorted_echo.sort();
+            assert_eq!(sorted_echo, serialized_keys);
+        }
+    }
+}
+
+#[test]
+fn a_resolved_read_path_takes_the_place_of_the_path_the_model_sent() {
+    // Arrange
+    let call = |arguments: &str| {
+        ToolCall::from_json("call-id".to_string(), "read", arguments, None).expect("tool call")
+    };
+    let mut file = call(r#"{"action":"file","path":"/repo/src/lib.rs","limit":5}"#);
+    let mut list = call(r#"{"action":"list","path":"/","limit":5}"#);
+    let resolved_file = file
+        .read_arguments()
+        .expect("read arguments")
+        .with_path(Some("src/lib.rs".to_string()));
+    let resolved_list = list
+        .read_arguments()
+        .expect("read arguments")
+        .with_path(None);
+
+    // Act
+    file.resolve_read(resolved_file);
+    list.resolve_read(resolved_list);
+
+    // Assert
+    assert_eq!(
+        file.arguments_json().expect("arguments"),
+        r#"{"action":"file","path":"src/lib.rs","limit":5}"#
+    );
+    assert_eq!(
+        file.read_arguments().expect("read arguments").path(),
+        "src/lib.rs"
+    );
+    assert_eq!(
+        list.arguments_json().expect("arguments"),
+        r#"{"action":"list","limit":5}"#
+    );
+    assert_eq!(
+        list.read_arguments().expect("read arguments").path_filter(),
+        None
+    );
+}
+
+#[test]
+fn arguments_sent_as_an_array_replay_as_the_canonical_object() {
+    // Arrange
+    // Derived decoding also accepts the fields as an array, in order.
+    let sent = [
+        ("bash", r#"["ls"]"#, r#"{"command":"ls"}"#),
+        (
+            "write",
+            r#"["long patch","a.txt"]"#,
+            r#"{"patch":"long patch","path":"a.txt"}"#,
+        ),
+    ];
+
+    for (name, arguments, canonical) in sent {
+        // Act
+        let call =
+            ToolCall::from_json("call-id".to_string(), name, arguments, None).expect("tool call");
+
+        // Assert
+        assert!(call.malformed_arguments().is_none(), "{call:?}");
+        assert_eq!(call.arguments_json().expect("arguments"), canonical);
+        assert!(call.arguments_with(&[("path", Some("b.txt"))]).is_some());
+    }
+}
+
+#[test]
+fn ignored_arguments_replay_only_as_short_scalars() {
+    // Arrange
+    let long = "x".repeat(MAX_IGNORED_ARGUMENT_BYTES);
+    let digits = "9".repeat(MAX_IGNORED_ARGUMENT_BYTES + 1);
+    let fits = format!(
+        r#"{{"timeout":"{}","command":"true"}}"#,
+        &long[..MAX_IGNORED_ARGUMENT_BYTES - 2]
+    );
+    let cases = [
+        (
+            r#"{"timeout":120000,"command":"true","timeout_ms":null}"#.to_string(),
+            r#"{"timeout":120000,"command":"true","timeout_ms":null}"#.to_string(),
+        ),
+        (fits.clone(), fits),
+        (
+            format!(r#"{{"timeout":"{long}","command":"true"}}"#),
+            r#"{"command":"true"}"#.to_string(),
+        ),
+        (
+            format!(r#"{{"command":"true","timeout":{digits}}}"#),
+            r#"{"command":"true"}"#.to_string(),
+        ),
+        (
+            r#"{"timeout":[1,2],"command":"true","timeout_ms":{"a":1}}"#.to_string(),
+            r#"{"command":"true"}"#.to_string(),
+        ),
+    ];
+
+    for (sent, replayed) in cases {
+        // Act
+        let call =
+            ToolCall::from_json("call-id".to_string(), "bash", &sent, None).expect("tool call");
+
+        // Assert
+        assert_eq!(call.arguments_json().expect("arguments"), replayed);
+    }
+}
+
+#[test]
+fn arguments_with_sets_and_removes_keys_in_place() {
+    // Arrange
+    let write = ToolCall::from_json(
+        "call-id".to_string(),
+        "write",
+        r#"{"path":"a.txt","patch":"long patch"}"#,
+        None,
+    )
+    .expect("write call");
+    let unknown =
+        ToolCall::from_json("call-id".to_string(), "lookup", "not json", None).expect("call");
+    let listed = ToolCall::from_json("call-id".to_string(), "lookup", "[1]", None).expect("call");
+
+    // Act
+    let replaced = write.arguments_with(&[("patch", Some("note")), ("added", Some("x"))]);
+    let removed = write.arguments_with(&[("path", None)]);
+
+    // Assert
+    assert_eq!(
+        replaced.as_deref(),
+        Some(r#"{"path":"a.txt","patch":"note","added":"x"}"#)
+    );
+    assert_eq!(removed.as_deref(), Some(r#"{"patch":"long patch"}"#));
+    assert_eq!(unknown.arguments_with(&[("path", None)]), None);
+    assert_eq!(listed.arguments_with(&[("path", None)]), None);
 }

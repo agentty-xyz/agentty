@@ -188,7 +188,8 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
 ## Sessions
 
 - The selected store is canonical. Every request replays projected history; providers
-  never hold conversation state.
+  never hold conversation state. Tool calls are stored and replayed with the argument
+  keys, key order, and values the model sent.
 - One active turn per session. Renewable leases fence concurrent processes; expired
   leases mark turns `interrupted`.
 - Failed and interrupted turns re-enter model context with what they recorded and a

@@ -636,7 +636,7 @@ impl Engine<'_> {
             return calls;
         };
         for call in &mut calls {
-            let Some(arguments) = call.read_arguments_mut() else {
+            let Some(arguments) = call.read_arguments() else {
                 continue;
             };
             let Some(path) = arguments.path_filter().filter(|path| path.starts_with('/')) else {
@@ -650,7 +650,7 @@ impl Engine<'_> {
             };
             let resolved = arguments.with_path(path);
             if resolved.validation_error().is_none() {
-                *arguments = resolved;
+                call.resolve_read(resolved);
             }
         }
 
@@ -2429,7 +2429,7 @@ impl RepeatedReads {
     fn key(call: &ToolCall) -> Option<String> {
         call.read_arguments()?;
 
-        call.arguments_json().ok()
+        call.canonical_arguments().ok()
     }
 }
 

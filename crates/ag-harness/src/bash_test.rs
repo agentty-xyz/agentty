@@ -319,7 +319,7 @@ fn accepts_and_ignores_the_timeouts_models_send() {
     });
 
     // Assert
-    for call in calls {
+    for (call, sent) in calls.iter().zip(inputs) {
         assert!(
             matches!(
                 call.arguments(),
@@ -328,9 +328,10 @@ fn accepts_and_ignores_the_timeouts_models_send() {
             "{call:?}"
         );
         assert_eq!(
-            call.arguments_json().expect("arguments"),
+            call.canonical_arguments().expect("canonical arguments"),
             json!({"command": "true"}).to_string()
         );
+        assert_eq!(call.arguments_json().expect("arguments"), sent);
     }
 }
 
