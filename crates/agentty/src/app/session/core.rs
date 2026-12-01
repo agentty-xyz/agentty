@@ -623,12 +623,12 @@ impl SessionManager {
     pub(crate) fn update_generated_turn(&mut self, session_id: &str, update: GeneratedTurnUpdate) {
         if matches!(
             update,
-            GeneratedTurnUpdate::Started(_) | GeneratedTurnUpdate::Skipped
+            GeneratedTurnUpdate::Started { .. } | GeneratedTurnUpdate::Skipped
         ) {
             self.state
                 .resolve_queued_action(session_id, TransientMessageSlot::GeneratedTurnQueue);
         }
-        if let GeneratedTurnUpdate::Started(label) = update {
+        if let GeneratedTurnUpdate::Started { label, .. } = update {
             self.show_generated_turn_progress(session_id, label);
         } else if let Some(session) = self.state.session_mut_for_id(session_id) {
             session
