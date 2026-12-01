@@ -36,6 +36,7 @@ run)
   printf '%s\0' "$@" > check-arguments
   printf '%s\n' "${RUSTFLAGS-unset}" "${CARGO_LLVM_COV_TARGET_DIR-unset}" \
     "${CARGO_PROFILE_DEV_TRIM_PATHS-unset}" > check-environment
+  printf 'stub gap list\n' >&2
   exit "${AGENTTY_TEST_CHECK_EXIT:-0}";;
 esac
 exit 99
@@ -90,6 +91,7 @@ impl Fixture {
             .envs(environment.iter().copied());
         for name in [
             "AGENTTY_COVERAGE_PATHS",
+            "AGENTTY_SANDBOX",
             "AGENTTY_TEST_FILTER",
             "AGENTTY_TEST_PACKAGES",
             "CARGO_LLVM_COV_TARGET_DIR",
@@ -438,6 +440,78 @@ fn focused_hook_defaults_to_all_tests_and_every_reported_file() -> Result<(), Bo
         fixture.arguments("check-arguments")?[6..],
         ["check-coverage", FOCUSED_REPORT]
     );
+
+    Ok(())
+}
+
+#[test]
+fn focused_hook_skips_sandbox_incompatible_tests_only_in_the_sandbox() -> Result<(), Box<dyn Error>>
+{
+    for (marker, profile, is_announced) in [("1", "local-sandbox", true), ("", "local", false)] {
+        // Arrange
+        let fixture = Fixture::new("coverage-focused")?;
+
+        // Act
+        let output = fixture.run(&[
+            ("AGENTTY_TEST_WRITE_REPORT", "1"),
+            ("AGENTTY_TEST_PACKAGES", "ag-agent"),
+            ("AGENTTY_SANDBOX", marker),
+        ])?;
+
+        // Assert
+        let notice = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{notice}");
+        let coverage = fixture.arguments("coverage-arguments")?;
+        assert_eq!(values_after(&coverage, "--profile"), [profile]);
+        assert_eq!(
+            notice.contains("AGENTTY_SANDBOX is set: skipping the tests"),
+            is_announced,
+            "{notice}"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
+fn focused_hook_explains_coverage_gaps_after_listing_them_only_in_the_sandbox()
+-> Result<(), Box<dyn Error>> {
+    const EXPLANATION: &str = "This coverage result is incomplete inside the command sandbox";
+    for (marker, check_exit, is_explained) in
+        [("1", "7", true), ("1", "0", false), ("", "7", false)]
+    {
+        // Arrange
+        let fixture = Fixture::new("coverage-focused")?;
+
+        // Act
+        let output = fixture.run(&[
+            ("AGENTTY_TEST_WRITE_REPORT", "1"),
+            ("AGENTTY_TEST_PACKAGES", "ag-agent"),
+            ("AGENTTY_TEST_CHECK_EXIT", check_exit),
+            ("AGENTTY_SANDBOX", marker),
+        ])?;
+
+        // Assert
+        let notice = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            check_exit.parse().ok(),
+            "the gate keeps its result: {notice}"
+        );
+        let gaps = notice.find("stub gap list").ok_or("gap list")?;
+        assert_eq!(
+            notice
+                .find(EXPLANATION)
+                .map(|explanation| explanation > gaps),
+            is_explained.then_some(true),
+            "{notice}"
+        );
+        assert_eq!(
+            notice.contains("Rerun outside the sandbox, or rely on the CI coverage gate"),
+            is_explained,
+            "{notice}"
+        );
+    }
 
     Ok(())
 }

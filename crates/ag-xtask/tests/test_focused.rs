@@ -33,11 +33,24 @@ impl Fixture {
         Ok(Self { directory, entry })
     }
 
+    /// Runs the hook outside Agentty's command sandbox, whatever this test
+    /// process itself runs in.
     fn run(
         &self,
         filter: Option<&str>,
         packages: Option<&str>,
         exit_code: i32,
+    ) -> io::Result<Output> {
+        self.run_marked(filter, packages, exit_code, None)
+    }
+
+    /// Runs the hook with `AGENTTY_SANDBOX` set to `marker`, or unset.
+    fn run_marked(
+        &self,
+        filter: Option<&str>,
+        packages: Option<&str>,
+        exit_code: i32,
+        marker: Option<&str>,
     ) -> io::Result<Output> {
         let mut command = Command::new("sh");
         command
@@ -49,8 +62,12 @@ impl Fixture {
             )
             .env("AGENTTY_TEST_ARGUMENTS", self.arguments_path())
             .env("AGENTTY_TEST_EXIT_CODE", exit_code.to_string())
+            .env_remove("AGENTTY_SANDBOX")
             .env_remove("AGENTTY_TEST_FILTER")
             .env_remove("AGENTTY_TEST_PACKAGES");
+        if let Some(marker) = marker {
+            command.env("AGENTTY_SANDBOX", marker);
+        }
         if let Some(filter) = filter {
             command.env("AGENTTY_TEST_FILTER", filter);
         }
@@ -104,6 +121,48 @@ fn default_build_scope_preserves_public_tests() -> Result<(), Box<dyn Error>> {
         arguments.last().map(String::as_str),
         Some("package(=ag-git)")
     );
+
+    Ok(())
+}
+
+#[test]
+fn sandboxed_runs_skip_incompatible_tests_and_say_so() -> Result<(), Box<dyn Error>> {
+    for (marker, profile, is_announced) in [
+        (Some("1"), "local-sandbox", true),
+        (Some(""), "local", false),
+        (None, "local", false),
+    ] {
+        // Arrange
+        let fixture = Fixture::new()?;
+
+        // Act
+        let output = fixture.run_marked(Some("package(=ag-agent)"), None, 0, marker)?;
+        let arguments = fixture.arguments()?;
+
+        // Assert
+        assert!(output.status.success());
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair == ["--profile", profile])
+        );
+        assert_eq!(
+            arguments.last().map(String::as_str),
+            Some("package(=ag-agent)"),
+            "the requested filter stays as given"
+        );
+        let notice = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            notice.contains("AGENTTY_SANDBOX is set: skipping the tests"),
+            is_announced,
+            "{notice}"
+        );
+        assert_eq!(
+            notice.contains("profile.local-sandbox.default-filter"),
+            is_announced,
+            "{notice}"
+        );
+    }
 
     Ok(())
 }

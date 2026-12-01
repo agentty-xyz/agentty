@@ -70,9 +70,12 @@ const RESUME_ONLY_API_KEY: &str = "resume-only";
 const SESSION_DATABASE_FILE: &str = "harness.db";
 /// Trusted Bash executable used by edit-mode `bash` calls.
 const BASH_EXECUTABLE: &str = "/bin/bash";
-/// Nonsecret identity of the native sandbox Bash policy. Change it when the
-/// grants, the Bash executable, or the `ag-harness` sandbox enforcement
-/// change.
+/// Nonsecret identity of the native sandbox Bash policy, for what the
+/// recorded policy does not name itself. Change it when a granted variable
+/// keeps its name but changes its value, when the Bash executable's
+/// contents change, or when the `ag-harness` sandbox enforcement changes. A
+/// new grant or variable name needs no new revision: the recorded policy
+/// already lists it.
 const BASH_POLICY_REVISION: &str = "agentty-native-sandbox-1";
 /// Policy revision of sessions sharing the host's dependency caches, whose
 /// cache variables name the host's caches instead of the temporary

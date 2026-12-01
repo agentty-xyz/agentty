@@ -62,6 +62,10 @@ const CARGO_SHARED_LOCKS: [&str; 2] = [".package-cache", ".package-cache-mutate"
 /// Cargo's `cache.auto-clean-frequency` setting and the value that keeps a
 /// session's Cargo from cleaning a shared cache.
 const CARGO_AUTO_CLEAN: (&str, &str) = ("CARGO_CACHE_AUTO_CLEAN_FREQUENCY", "never");
+/// Variable and value that tell a command it runs inside the sandbox, so a
+/// project's checks can skip what cannot pass there. Commands that run
+/// without the sandbox never get it.
+const SANDBOX_MARKER: (&str, &str) = ("AGENTTY_SANDBOX", "1");
 /// Tool caches redirected into the temporary directory, by variable and
 /// subdirectory: commands cannot write the shared caches in the home
 /// directory, which host tools would later trust.
@@ -262,15 +266,19 @@ impl CommandSandbox {
     /// shares; and network access. No Unix-domain socket is granted, not
     /// even the SSH agent's, whose keys would sign for any host the network
     /// reaches; Agentty commits and pushes outside the sandbox itself.
+    /// Commands inside the sandbox, and only they, also get
+    /// [`SANDBOX_MARKER`].
     ///
     /// # Errors
     /// Returns the grant the harness rejects.
     pub(crate) fn grant(&self, config: BashConfig) -> Result<BashConfig, BashError> {
+        let (name, value) = SANDBOX_MARKER;
         let mut config = config
             .with_full_disk_read()?
             .with_write(PathBuf::from("."))?
             .with_network()
-            .with_temporary_directory(self.temporary_directory.clone())?;
+            .with_temporary_directory(self.temporary_directory.clone())?
+            .with_sandbox_environment(name.to_string(), value.to_string())?;
         for path in &self.hidden {
             config = config.with_hidden_path(path.clone())?;
         }

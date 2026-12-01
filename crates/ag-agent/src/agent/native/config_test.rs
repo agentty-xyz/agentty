@@ -1280,7 +1280,8 @@ async fn run_session_command_runs_in_the_session_sandbox_and_reports_failures() 
     // Act
     let output = config
         .run_session_command(request(
-            "printf out; printf err >&2; printf %s \"$TMPDIR\" > tmpdir; exit 4",
+            "printf out; printf err >&2; printf %s \"$TMPDIR\" > tmpdir; printf %s \
+             \"${AGENTTY_SANDBOX-unmarked}\" > marker; exit 4",
             "session-1",
         ))
         .await
@@ -1304,6 +1305,9 @@ async fn run_session_command_runs_in_the_session_sandbox_and_reports_failures() 
     ));
     let temporary = std::fs::read_to_string(workspace.path().join("tmpdir")).expect("TMPDIR");
     assert!(temporary.ends_with("session-1/tmp"), "{temporary}");
+    // Only commands inside the sandbox are told they run there.
+    let marker = std::fs::read_to_string(workspace.path().join("marker")).expect("marker");
+    assert_eq!(marker, "unmarked");
     assert!(
         invalid_command
             .expect_err("blank command")
