@@ -277,6 +277,42 @@ async fn read_branches_share_env_but_writers_and_other_host_work_exclude_them() 
 }
 
 #[tokio::test]
+async fn a_reader_claims_while_an_orchestrator_turn_runs_and_a_writer_waits() {
+    // Arrange: an orchestrator turn runs in the session worktree.
+    let database = crate::test_support::task_database_fixture().await;
+    let mut graph = graph();
+    graph.nodes = vec![reader("reader"), reader("writer")];
+    graph.nodes[1].execution.workspace_access = GraphWorkspaceAccess::ExclusiveWrite;
+    database
+        .graphs()
+        .save_graph(&graph, None)
+        .await
+        .expect("graph");
+    database
+        .operations()
+        .insert_session_operation(
+            "orchestrating",
+            "session",
+            crate::ORCHESTRATOR_TURN_OPERATION_KIND,
+        )
+        .await
+        .expect("orchestrator turn");
+
+    // Act
+    let reader_claim = claim(&database, "reader", "reader-run").await;
+    database
+        .graph_dispatch()
+        .fail(&dispatched(reader_claim.clone()).record, "done reading")
+        .await
+        .expect("reader settled");
+    let writer_claim = claim(&database, "writer", "writer-run").await;
+
+    // Assert
+    assert!(matches!(reader_claim, GraphAdmission::Claimed(_)));
+    assert_eq!(writer_claim, GraphAdmission::Blocked);
+}
+
+#[tokio::test]
 async fn background_readers_overlap_host_work_but_writers_exclude_them() {
     // Arrange
     let database = crate::test_support::task_database_fixture().await;

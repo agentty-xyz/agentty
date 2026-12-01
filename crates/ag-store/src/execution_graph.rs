@@ -19,8 +19,8 @@ mod worktree;
 
 pub use model::{
     GRAPH_NODE_ACTIVITY_OPERATION_KIND, GraphEvidence, GraphExecutionRecord, GraphNodeHistory,
-    GraphOutputReplyRecord, GraphProposalReplyRecord, GraphQuestionMessage, StoredGraphEvidence,
-    StoredGraphResult, WithdrawnGraphNodes,
+    GraphOutputReplyRecord, GraphProposalReplyRecord, GraphQuestionMessage,
+    ORCHESTRATOR_TURN_OPERATION_KIND, StoredGraphEvidence, StoredGraphResult, WithdrawnGraphNodes,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use proposal::MockGraphProposalRepository;

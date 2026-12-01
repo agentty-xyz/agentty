@@ -528,16 +528,17 @@ impl SqliteGraphRepository {
     /// Lists the queued and running work of `session_id`: session work that
     /// is not a graph node, and graph node executions with their node's Env
     /// and access. Graph node activity markers stand for executions listed
-    /// already.
+    /// already. An orchestrator turn reads the session worktree as a shared
+    /// reader; every other kind of session work holds it.
     pub(crate) async fn active_work(
         connection: &mut SqliteConnection,
         session_id: &str,
     ) -> Result<Vec<ActiveWork>, DbError> {
-        let references: Vec<Option<String>> = sqlx::query_scalar(
-            "SELECT e.reference FROM session_operation o LEFT JOIN task_attempt a ON \
+        let references: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT e.reference, o.kind FROM session_operation o LEFT JOIN task_attempt a ON \
              a.session_operation_id = o.id LEFT JOIN execution_graph_execution e ON \
              e.task_attempt_id = a.id WHERE o.session_id = ? AND o.kind != ? AND o.status IN \
-             ('queued', 'running') UNION ALL SELECT e.reference FROM agent_run r LEFT JOIN \
+             ('queued', 'running') UNION ALL SELECT e.reference, NULL FROM agent_run r LEFT JOIN \
              execution_graph_execution e ON e.agent_run_id = r.id WHERE r.session_id = ? AND \
              r.status IN ('queued', 'running')",
         )
@@ -547,9 +548,18 @@ impl SqliteGraphRepository {
         .fetch_all(&mut *connection)
         .await?;
         let mut active = Vec::with_capacity(references.len());
-        for reference in references {
+        for (reference, kind) in references {
             let Some(reference) = reference else {
-                active.push(ActiveWork::Session);
+                active.push(
+                    if kind.as_deref() == Some(super::ORCHESTRATOR_TURN_OPERATION_KIND) {
+                        ActiveWork::Node(
+                            EnvId::SessionWorktree(session_id.into()),
+                            GraphWorkspaceAccess::SharedRead,
+                        )
+                    } else {
+                        ActiveWork::Session
+                    },
+                );
 
                 continue;
             };
