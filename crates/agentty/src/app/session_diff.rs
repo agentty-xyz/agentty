@@ -351,6 +351,10 @@ impl App {
             .sessions()
             .defer_session_focused_review(retry.session_id.as_str())
             .await;
+        crate::diag!(
+            "defer_auto_review session={} persisted={result:?}",
+            retry.session_id
+        );
         Self::handle_deferred_auto_review_persistence_result(
             &mut self.deferred_auto_review_session_ids,
             self.services.event_sender(),
@@ -483,6 +487,11 @@ impl App {
                 continue;
             };
             let current_status = session.status;
+            crate::diag!(
+                "start_auto_review_diff_loads session={session_id} status={current_status:?} \
+                 cache={}",
+                review::diag_cache_kind(self.review_cache.get(session_id))
+            );
 
             if matches!(
                 self.review_cache.get(session_id),
@@ -506,7 +515,8 @@ impl App {
                 continue;
             }
 
-            self.start_review_diff_load(session_id, false);
+            let started = self.start_review_diff_load(session_id, false);
+            crate::diag!("start_review_diff_load session={session_id} started={started}");
         }
     }
 
@@ -580,6 +590,7 @@ impl App {
             if self.role_review_suppression.contains_key(session_id) {
                 continue;
             }
+            crate::diag!("supersede_review_diff_loads session={session_id}");
             self.discard_pending_review_action_diff_loads(session_id);
             self.clear_review_output(session_id);
             review::restore_session_review_status(self.sessions.state_mut(), session_id);
@@ -599,8 +610,21 @@ impl App {
     pub(crate) async fn apply_session_diff_update(&mut self, update: SessionDiffUpdate) {
         let request = match self.pending_session_diff_requests.entry(update.request_id) {
             Entry::Occupied(entry) if entry.get().session_id == update.session_id => entry.remove(),
-            Entry::Occupied(_) | Entry::Vacant(_) => return,
+            Entry::Occupied(_) | Entry::Vacant(_) => {
+                crate::diag!(
+                    "diff_update STALE session={} req={:?}",
+                    update.session_id,
+                    update.request_id
+                );
+                return;
+            }
         };
+        crate::diag!(
+            "diff_update session={} req={:?} review={}",
+            update.session_id,
+            update.request_id,
+            matches!(request.purpose, SessionDiffPurpose::Review { .. })
+        );
 
         match request.purpose {
             SessionDiffPurpose::ApplyFocusedReview {
@@ -751,10 +775,20 @@ impl App {
 
     /// Discards detached diff tasks whose continuations belong to an obsolete
     /// focused-review turn. Their eventual events are ignored as stale.
+    #[track_caller]
     fn discard_pending_review_action_diff_loads(&mut self, session_id: &SessionId) {
+        let before = self.pending_session_diff_requests.len();
         self.pending_session_diff_requests.retain(|_, request| {
             request.session_id != *session_id || !request.purpose.is_review_action()
         });
+        let removed = before - self.pending_session_diff_requests.len();
+        if removed > 0 {
+            crate::diag!(
+                "discard_pending_review_action_diff_loads session={session_id} removed={removed} \
+                 at {}",
+                std::panic::Location::caller()
+            );
+        }
     }
 
     /// Answers one programmatic diff query: captures the session's diff
@@ -897,6 +931,10 @@ impl App {
             .review_cache
             .get(session_id)
             .and_then(ReviewCacheEntry::diff_hash);
+        crate::diag!(
+            "review_diff_load spawn session={session_id} manual={is_manual} \
+             cached={cached_diff_hash:?}"
+        );
         let review_agent = target.review_agent;
         self.spawn_session_diff_request_for_target(
             session_id,
@@ -1052,6 +1090,7 @@ impl App {
                 .flatten()
                 .and_then(|row| row.status.parse::<Status>().ok())
         };
+        diag_review_diff_update(&session_id, status, &update.result);
         if !status.is_some_and(Status::allows_review_actions) {
             if cached_diff_hash.is_none() {
                 self.clear_review_output(&session_id);
@@ -1163,8 +1202,13 @@ impl App {
             .review_diff_hashes
             .get(session_id)
             .copied()
-            .or_else(|| persisted.and_then(|hash| hash.parse().ok()));
+            .or_else(|| persisted.as_ref().and_then(|hash| hash.parse().ok()));
         let should_start = review_allowed && (is_manual || previous != Some(diff_hash));
+        crate::diag!(
+            "prepare_review_diff session={session_id} hash={diff_hash} allowed={review_allowed} \
+             memory={:?} persisted={persisted:?} should_start={should_start}",
+            self.review_diff_hashes.get(session_id)
+        );
         self.services
             .db()
             .sessions()
@@ -1175,6 +1219,19 @@ impl App {
 
         Ok(should_start)
     }
+}
+
+/// Temporary diagnostics: one line per review diff result.
+fn diag_review_diff_update(
+    session_id: &SessionId,
+    status: Option<Status>,
+    result: &Result<String, String>,
+) {
+    crate::diag!(
+        "apply_review_diff_update session={session_id} status={status:?} diff_len={:?} hash={:?}",
+        result.as_ref().map(String::len),
+        result.as_ref().map(|diff| review::diff_content_hash(diff))
+    );
 }
 
 /// Splits a unified diff into its changed files, with each file's status,

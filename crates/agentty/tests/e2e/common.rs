@@ -1291,7 +1291,34 @@ impl FeatureTest {
             demo.run(&scenario, builder, &vhs_binary_path, &env_pairs)
                 .map_err(|error| std::io::Error::other(format!("feature demo failed: {error}")))
         })
-        .await??;
+        .await?;
+        // Temporary diagnostics: keep the app's diagnostic log and the
+        // provider stub's call log of every run of the flaky scenario.
+        if self.name == "graph_holds_automatic_review" {
+            let outcome = if result.is_ok() { "pass" } else { "fail" };
+            let diag =
+                std::fs::read_to_string(env.agentty_root.join("diag.log")).unwrap_or_default();
+            let stub =
+                std::fs::read_to_string(env.stub_bin.join("stub-calls.log")).unwrap_or_default();
+            if let Some(out_dir) = std::env::var_os("AGENTTY_DIAG_OUT") {
+                let out_dir = PathBuf::from(out_dir);
+                let _ = std::fs::create_dir_all(&out_dir);
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_millis());
+                let _ = std::fs::write(
+                    out_dir.join(format!("{}-{stamp}-{outcome}.log", self.name)),
+                    format!("== diag ==\n{diag}\n== stub ==\n{stub}\n"),
+                );
+            }
+            if result.is_err() {
+                let _ = std::io::Write::write_all(
+                    &mut std::io::stderr(),
+                    format!("== diag ==\n{diag}\n== stub ==\n{stub}\n").as_bytes(),
+                );
+            }
+        }
+        let result = result?;
 
         self.validate_gif_status(&result.gif_status).map_err(
             |error| -> Box<dyn std::error::Error> {

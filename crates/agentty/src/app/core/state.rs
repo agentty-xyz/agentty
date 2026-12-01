@@ -1233,8 +1233,15 @@ impl App {
     /// A finished review keeps its diff as the baseline for automatic review
     /// of the next turn. An interrupted generation discards the baseline it
     /// claimed, so a following turn without changes still reviews that diff.
+    #[track_caller]
     pub(crate) fn clear_review_output(&mut self, session_id: &str) {
         let session_id = SessionId::from(session_id);
+        let caller = std::panic::Location::caller();
+        crate::diag!(
+            "clear_review_output session={session_id} cache={} baseline={:?} at {caller}",
+            crate::app::review::diag_cache_kind(self.review_cache.get(&session_id)),
+            self.review_diff_hashes.get(&session_id)
+        );
         self.discard_pending_apply_review_diff_loads(&session_id);
         match self.review_cache.remove(&session_id) {
             Some(ReviewCacheEntry::Loading { .. }) => {
@@ -2158,6 +2165,7 @@ impl App {
             session_chat_history.as_deref(),
         )
         .await;
+        crate::diag!("start_review_assist session={session_id} req={request_id} hash={diff_hash}");
         self.review_cache.insert(
             SessionId::from(session_id),
             ReviewCacheEntry::Loading {

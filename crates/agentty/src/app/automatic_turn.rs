@@ -381,6 +381,10 @@ impl App {
         let claim = repository.claim_automatic_turn(session_id, &batch_id).await;
         match claim {
             Ok(AutomaticTurnClaim::Claimed { events, ordinal }) => {
+                crate::diag!(
+                    "automatic_turn CLAIMED session={session_id} ordinal={ordinal} events={}",
+                    events.len()
+                );
                 self.run_automatic_turn(session_id, batch_id, &events, ordinal)
                     .await;
             }

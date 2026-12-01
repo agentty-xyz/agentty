@@ -634,14 +634,33 @@ impl AppServices {
     /// them is still reviewed.
     pub(super) async fn graph_holds_automatic_review(&self, session_id: &str) -> bool {
         for graph_id in self.live_session_work_graphs(session_id) {
-            let can_finish = self
-                .execution_graph_progress(&graph_id)
-                .await
-                .is_ok_and(|progress| progress.as_ref().is_some_and(can_still_finish));
+            let progress = self.execution_graph_progress(&graph_id).await;
+            crate::diag!(
+                "graph_holds session={session_id} graph={graph_id} status={:?} nodes={:?}",
+                progress
+                    .as_ref()
+                    .ok()
+                    .and_then(|progress| progress.as_ref().map(|progress| progress.status)),
+                progress
+                    .as_ref()
+                    .ok()
+                    .and_then(|progress| progress.as_ref().map(|progress| progress
+                        .nodes
+                        .iter()
+                        .map(|node| format!(
+                            "{}:{:?}:{:?}",
+                            node.node_id, node.status, node.blocked
+                        ))
+                        .collect::<Vec<_>>()))
+            );
+            let can_finish =
+                progress.is_ok_and(|progress| progress.as_ref().is_some_and(can_still_finish));
+            crate::diag!("graph_holds session={session_id} graph={graph_id} holds={can_finish}");
             if can_finish {
                 return true;
             }
         }
+        crate::diag!("graph_holds session={session_id} holds=false");
 
         false
     }

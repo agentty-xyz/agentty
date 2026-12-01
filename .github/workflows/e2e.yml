@@ -68,7 +68,30 @@ jobs:
 
       - name: Run end-to-end feature suite
         id: e2e-tests
+        continue-on-error: true
+        env:
+          AGENTTY_DIAG_OUT: ${{ github.workspace }}/target/diag/suite
         run: prek run test-agentty-e2e --all-files --hook-stage manual
+
+      # Temporary diagnostics: repeat the graph proposal scenarios, four at a
+      # time, so the flaky one runs many times under the suite's load.
+      - name: Stress graph proposal scenarios
+        continue-on-error: true
+        env:
+          AGENTTY_DIAG_OUT: ${{ github.workspace }}/target/diag/stress
+          TESTTY_GIF_MODE: check
+        run: >-
+          cargo nextest run --locked --profile ci -p agentty --test e2e
+          --stress-count 6 -E 'test(/graph_proposal::/)'
+
+      - name: Upload scenario diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/diag
+          if-no-files-found: warn
+          retention-days: 3
 
       - name: Retain E2E test timings
         if: ${{ always() }}

@@ -1530,6 +1530,29 @@ impl App {
         }
     }
 
+    /// Temporary diagnostics: one line per touched session of a batch.
+    fn diag_batch(
+        &self,
+        session_ids: &HashSet<SessionId>,
+        previous_session_states: &HashMap<SessionId, Status>,
+        entering_session_ids: &HashSet<SessionId>,
+    ) {
+        for session_id in session_ids {
+            let session = self.sessions.session_for_id(session_id);
+            crate::diag!(
+                "batch session={session_id} prev={:?} now={:?} entering={} deferred={} cache={} \
+                 baseline={:?} worker_work={:?}",
+                previous_session_states.get(session_id),
+                session.map(|session| session.status),
+                entering_session_ids.contains(session_id),
+                self.deferred_auto_review_session_ids.contains(session_id),
+                app::review::diag_cache_kind(self.review_cache.get(session_id)),
+                self.review_diff_hashes.get(session_id),
+                session.map(crate::domain::session::Session::has_pending_worker_work),
+            );
+        }
+    }
+
     /// Applies transient updates after completed-turn snapshots are
     /// synchronized.
     fn apply_session_transient_updates(&mut self, event_batch: &mut AppEventBatch) {
@@ -1538,6 +1561,7 @@ impl App {
         }
         for (session_id, update) in std::mem::take(&mut event_batch.session_generated_turn_updates)
         {
+            crate::diag!("generated_turn_update session={session_id} {update:?}");
             // A turn that changes files ends the review of the diff it
             // changes; a read-only automatic turn leaves it to show again.
             if matches!(
@@ -1588,6 +1612,10 @@ impl App {
         let mut completed_review_session_ids =
             Self::completed_review_session_ids(&event_batch.applied_turns);
         completed_review_session_ids.extend(implementer_session_ids);
+        crate::diag!(
+            "completed_turns turns={completed_turn_session_ids:?} \
+             review={completed_review_session_ids:?}"
+        );
 
         (completed_turn_session_ids, completed_review_session_ids)
     }
@@ -2136,7 +2164,7 @@ impl App {
         session_ids: &HashSet<SessionId>,
         previous_session_states: &HashMap<SessionId, Status>,
     ) -> HashSet<SessionId> {
-        session_ids
+        let entering = session_ids
             .iter()
             .filter(|session_id| {
                 previous_session_states
@@ -2155,7 +2183,10 @@ impl App {
                         .is_some_and(|session| session.status == Status::Review)
             })
             .cloned()
-            .collect()
+            .collect();
+        self.diag_batch(session_ids, previous_session_states, &entering);
+
+        entering
     }
 
     /// Updates non-modal sync progress for the matching live operation.
@@ -2697,9 +2728,11 @@ impl App {
 
         for session_id in session_ids {
             if self.role_review_suppression.contains_key(session_id) {
+                crate::diag!("start_or_defer session={session_id} SKIP role suppression");
                 continue;
             }
             if self.services.graph_holds_automatic_review(session_id).await {
+                crate::diag!("start_or_defer session={session_id} DEFER graph holds");
                 self.defer_auto_review_session(session_id).await;
 
                 continue;
@@ -2709,10 +2742,14 @@ impl App {
                 .active_page_session(session_id)
                 .map(|session| session.status);
             if loaded_status == Some(Status::InProgress) {
+                crate::diag!("start_or_defer session={session_id} DEFER in progress");
                 self.defer_auto_review_session(session_id).await;
 
                 continue;
             }
+            crate::diag!(
+                "start_or_defer session={session_id} loaded_status={loaded_status:?} -> start"
+            );
             if loaded_status.is_some() {
                 self.deferred_auto_review_session_ids.remove(session_id);
                 loaded_session_ids.insert(session_id.clone());
@@ -2748,6 +2785,7 @@ impl App {
         }
 
         for session_id in &loaded_session_ids {
+            crate::diag!("resume_deferred session={session_id} -> start");
             self.deferred_auto_review_session_ids.remove(session_id);
         }
 

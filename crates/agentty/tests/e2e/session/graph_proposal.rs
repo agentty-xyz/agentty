@@ -147,6 +147,18 @@ async fn seed_proposal(env: &BuilderEnv, proposal: GraphProposal) -> E2eResult {
 if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
 if [ "$1" = "update" ]; then exit 0; fi
 IFS= read -r prompt
+kind=other
+case "$prompt" in
+  *'Review the Git diff for display in a terminal UI'*) kind=review ;;
+  *'Propose an initial execution graph'*) kind=generate ;;
+  *'Output awaiting acceptance'*) kind=output-reply ;;
+  *'pending execution graph proposal'*) kind=proposal-reply ;;
+  *'Graph objective and exact bound results'*) kind=node ;;
+  *'Automatic turn '*) kind=automatic-turn ;;
+esac
+stub_log="$(dirname "$0")/stub-calls.log"
+printf '%s start %s pid=%s cwd=%s\n' "$(date +%s.%N)" "$kind" "$$" "$PWD" >> "$stub_log"
+trap 'printf "%s end %s pid=%s\n" "$(date +%s.%N)" "$kind" "$$" >> "$stub_log"' EXIT
 printf '%s\n' '{{"type":"system","subtype":"init"}}'
 case "$prompt" in
   *'Review the Git diff for display in a terminal UI'*) printf '%s\n' '{review}' ;;
