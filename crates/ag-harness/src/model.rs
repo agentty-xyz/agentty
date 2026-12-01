@@ -1460,14 +1460,14 @@ impl ModelRequest {
         &mut self,
         content: String,
         reasoning_content: Option<String>,
-    ) {
-        self.messages.push(match reasoning_content {
+    ) -> &ModelMessage {
+        self.record(match reasoning_content {
             Some(reasoning_content) => ModelMessage::AssistantReasoning {
                 content,
                 reasoning_content,
             },
             None => ModelMessage::Assistant(content),
-        });
+        })
     }
 
     pub(crate) fn into_messages(self) -> Vec<ModelMessage> {

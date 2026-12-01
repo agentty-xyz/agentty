@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ag_router::{
-    Completion, DeltaObserver, ErrorClass, ImageContent, ImageMediaType, InputBlock,
-    JsonSchemaFormat, ModelError, ModelMessage, ModelRequest, OutputSchema, ReasoningEffort,
-    ResponseDelta, RetryKind, RetryNotice, RetryObserver, RetryPolicy, Router, ToolCall,
-    ToolDefinition, TurnInput, preset,
+    Completion, CompletionMetadata, DeltaObserver, ErrorClass, ImageContent, ImageMediaType,
+    InputBlock, JsonSchemaFormat, ModelError, ModelMessage, ModelRequest, OutputSchema,
+    ReasoningEffort, ResponseDelta, RetryKind, RetryNotice, RetryObserver, RetryPolicy, Router,
+    ToolCall, ToolDefinition, TurnInput, preset,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{bearer_token, method, path};
@@ -779,6 +779,22 @@ async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn 
             }
         }),
     ];
+    let mut missing_call_id = function_call_item("call_y", "Cargo.toml");
+    missing_call_id
+        .as_object_mut()
+        .ok_or("object expected")?
+        .remove("call_id");
+    let malformed_call = [
+        item_done(missing_call_id),
+        json!({
+            "type": "response.incomplete",
+            "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "usage": {"input_tokens": 5, "output_tokens": 64}
+            }
+        }),
+    ];
     let filtered = [json!({
         "type": "response.incomplete",
         "response": {"status": "incomplete", "incomplete_details": {"reason": "content_filter"}}
@@ -796,6 +812,8 @@ async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn 
 
     // Act
     let incomplete = streamed_failure(&incomplete, user_request("openai/gpt-6.1-sol")?).await?;
+    let malformed_call =
+        streamed_failure(&malformed_call, user_request("openai/gpt-6.1-sol")?).await?;
     let filtered = streamed_failure(&filtered, user_request("openai/gpt-6.1-sol")?).await?;
     let unknown_status =
         streamed_failure(&unknown_status, user_request("openai/gpt-6.1-sol")?).await?;
@@ -817,6 +835,16 @@ async fn reports_incomplete_refused_and_empty_responses() -> Result<(), Box<dyn 
             .and_then(|metadata| metadata.usage())
             .and_then(|usage| usage.output_tokens()),
         Some(128_000)
+    );
+    assert!(matches!(
+        malformed_call.root_cause(),
+        ModelError::InvalidToolArguments { .. }
+    ));
+    assert_eq!(
+        malformed_call
+            .metadata()
+            .map(CompletionMetadata::finish_reason),
+        Some("max_output_tokens")
     );
     assert!(matches!(
         unknown_status.root_cause(),

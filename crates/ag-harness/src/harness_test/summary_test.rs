@@ -673,6 +673,39 @@ async fn summaries_cut_off_at_their_output_limit_fail_and_still_count_their_usag
 }
 
 #[tokio::test]
+async fn summaries_the_provider_refuses_still_count_their_usage() {
+    // Arrange
+    let usage = CompletionUsage::default()
+        .with_input_tokens(Some(900))
+        .with_output_tokens(Some(12));
+    let refused = || {
+        Err(ModelError::IncompleteResponse {
+            reason: "refusal".to_string(),
+            tail: None,
+        }
+        .with_metadata(CompletionMetadata::new("refusal").with_usage(Some(usage))))
+    };
+    let (model, requests) = SummarizingModel::new((0..4).map(|_| refused()).collect());
+    let harness = harness(model, ContextSummaryPolicy::Enabled);
+
+    // Act
+    let outcome = read_files(&harness).await;
+
+    // Assert
+    assert_eq!(summary_requests(&requests).len(), 2);
+    let report = outcome.report();
+    assert_eq!(report.context_summary_failures(), 2);
+    let summaries = report
+        .model_requests()
+        .iter()
+        .filter(|request| request.purpose() == ModelRequestPurpose::ContextSummary)
+        .map(|request| request.completion().and_then(CompletionMetadata::usage))
+        .collect::<Vec<_>>();
+    assert_eq!(summaries, [Some(&usage), Some(&usage)]);
+    assert_eq!(Usage::from_report(report).output, 24);
+}
+
+#[tokio::test]
 async fn summaries_that_do_not_fit_or_answer_with_a_tool_call_are_rejected() {
     // Arrange
     let oversized = json!({

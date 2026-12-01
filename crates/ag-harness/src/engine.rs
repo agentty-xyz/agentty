@@ -487,10 +487,11 @@ impl Engine<'_> {
             (Some(text.as_str()), open.message),
         )
         .await;
-        request.record_output_with_reasoning(text, reasoning_content);
-        if let Some(message) = request.messages().last() {
-            Self::persist(state.rounds.recorder.as_ref(), message).await?;
-        }
+        Self::persist(
+            state.rounds.recorder.as_ref(),
+            request.record_output_with_reasoning(text, reasoning_content),
+        )
+        .await?;
         request.record_feedback(
             if request.schema().is_some() {
                 STRUCTURED_OUTPUT_CONTINUATION_FEEDBACK
@@ -520,19 +521,7 @@ impl Engine<'_> {
         self.publish_calls_message(calls, reasoning, message).await;
         Self::record_calls(calls, calls.len() > 1, request, rounds).await?;
         for (index, call) in calls.iter().enumerate() {
-            let item = match call_items.remove(&index) {
-                Some(id) => Some(id),
-                None => self.start_item(ItemKind::ToolCall).await,
-            };
-            if let Some(id) = item {
-                self.publish(RunEventKind::ToolCallRequested {
-                    arguments: call.arguments_json().unwrap_or_default(),
-                    call_id: call.id().to_string(),
-                    id,
-                    name: call.name().to_string(),
-                })
-                .await;
-            }
+            let item = self.request_call_item(index, call, &mut call_items).await;
             let (result, activity) = rejected_call(
                 call.name(),
                 HostToolOutcome::Rejected,
@@ -545,16 +534,48 @@ impl Engine<'_> {
                 request.record_tool_result(call, result),
             )
             .await?;
-            if let Some((id, item)) = item {
-                self.publish(RunEventKind::ItemCompleted {
-                    id,
-                    item: Item::ToolCall(item),
-                })
-                .await;
-            }
+            self.complete_call_item(item).await;
         }
 
         Ok(())
+    }
+
+    /// Returns the item of the response's `index`th `call`, the one its
+    /// streamed arguments opened in `call_items` or else a new one, after
+    /// publishing the call as requested; `None` when the turn streams no
+    /// events.
+    async fn request_call_item(
+        &self,
+        index: usize,
+        call: &ToolCall,
+        call_items: &mut HashMap<usize, ItemId>,
+    ) -> Option<ItemId> {
+        let item = match call_items.remove(&index) {
+            Some(id) => Some(id),
+            None => self.start_item(ItemKind::ToolCall).await,
+        };
+        if let Some(id) = item {
+            self.publish(RunEventKind::ToolCallRequested {
+                arguments: call.arguments_json().unwrap_or_default(),
+                call_id: call.id().to_string(),
+                id,
+                name: call.name().to_string(),
+            })
+            .await;
+        }
+
+        item
+    }
+
+    /// Publishes a call's finished `item`, if the turn streams events.
+    async fn complete_call_item(&self, item: Option<(ItemId, ToolCallItem)>) {
+        if let Some((id, item)) = item {
+            self.publish(RunEventKind::ItemCompleted {
+                id,
+                item: Item::ToolCall(item),
+            })
+            .await;
+        }
     }
 
     /// Ends the turn with `truncated`, a response still cut short after
@@ -944,20 +965,7 @@ impl Engine<'_> {
             let is_read = call.read_arguments().is_some();
             let ran_read = is_read && shortcut.is_none();
             let mut deferred = is_read && matches!(shortcut, Some(ReadShortcut::Defer));
-            // A call whose arguments streamed already has its item.
-            let item = match call_items.remove(&index) {
-                Some(id) => Some(id),
-                None => self.start_item(ItemKind::ToolCall).await,
-            };
-            if let Some(id) = item {
-                self.publish(RunEventKind::ToolCallRequested {
-                    arguments: call.arguments_json().unwrap_or_default(),
-                    call_id: call.id().to_string(),
-                    id,
-                    name: call.name().to_string(),
-                })
-                .await;
-            }
+            let item = self.request_call_item(index, call, call_items).await;
             let (mut result, mut activity) = self
                 .execute_tool_call(
                     call,
@@ -1002,13 +1010,7 @@ impl Engine<'_> {
                 request.record_tool_result(call, result),
             )
             .await?;
-            if let Some((id, item)) = item {
-                self.publish(RunEventKind::ItemCompleted {
-                    id,
-                    item: Item::ToolCall(item),
-                })
-                .await;
-            }
+            self.complete_call_item(item).await;
             let result_index = request.messages().len() - 1;
             rounds.reads.record(
                 call,
