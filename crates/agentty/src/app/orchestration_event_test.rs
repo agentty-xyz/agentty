@@ -406,6 +406,27 @@ fn unavailable() -> ag_store::DbError {
 }
 
 #[tokio::test]
+async fn settlements_report_why_the_orchestration_state_could_not_be_read() {
+    // Arrange
+    let (mut app, _directory) = orchestrated_app(None).await;
+    let mut repository = ag_store::MockSessionOrchestrationRepository::new();
+    repository
+        .expect_load_session_orchestration()
+        .returning(|_| Err(unavailable()));
+    app.services
+        .set_session_orchestration_repository(Arc::new(repository));
+
+    // Act
+    let outcome = app
+        .services
+        .settlements(&SessionId::from("sess"), "graph", Vec::new)
+        .await;
+
+    // Assert
+    assert_eq!(outcome, Err(unavailable().to_string()));
+}
+
+#[tokio::test]
 async fn a_failed_read_or_write_of_settlements_announces_nothing_it_cannot_record() {
     // Arrange
     let mut unreadable = ag_store::MockGraphRepository::new();
