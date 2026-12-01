@@ -1805,3 +1805,51 @@ fn blocked_review_call_client(
 
     forge
 }
+
+#[tokio::test]
+async fn only_a_read_only_automatic_turn_keeps_the_focused_review_as_it_starts() {
+    // Arrange: a turn that resolves review comments, and an automatic
+    // orchestrator turn.
+    let (context, _database, _queue, _directory) =
+        queue_test_context(MockAgentChannel::new(), VecDeque::new(), Status::Review).await;
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let context = SessionWorkerContext {
+        app_event_tx: event_tx,
+        ..context
+    };
+    let mut resolving = resume_command("resolving");
+    let mut automatic = resume_command("automatic");
+    for (command, is_automatic) in [(&mut resolving, false), (&mut automatic, true)] {
+        if let SessionCommand::Run { turn_metadata, .. } = command {
+            turn_metadata.generated_turn = Some(GeneratedTurnLabels::review_comments(1));
+            turn_metadata.orchestrator = is_automatic.then(|| {
+                Box::new(crate::app::orchestrator_brief::OrchestratorScope {
+                    automatic_batch: Some("auto".into()),
+                    ..crate::app::orchestrator_brief::OrchestratorScope::default()
+                })
+            });
+        }
+    }
+    let mut keeps_review = Vec::new();
+
+    // Act
+    for command in [&resolving, &automatic] {
+        assert!(SessionWorkerService::begin_generated_turn(&context, command).await);
+        while let Ok(event) = event_rx.try_recv() {
+            if let AppEvent::SessionGeneratedTurnUpdated {
+                update:
+                    GeneratedTurnUpdate::Started {
+                        keeps_review: keeps,
+                        ..
+                    },
+                ..
+            } = event
+            {
+                keeps_review.push(keeps);
+            }
+        }
+    }
+
+    // Assert
+    assert_eq!(keeps_review, [false, true]);
+}
