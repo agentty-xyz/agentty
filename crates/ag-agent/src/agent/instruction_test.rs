@@ -129,6 +129,25 @@ fn test_plan_instruction_delivery_bootstraps_full_for_utility_prompt() {
 }
 
 #[test]
+/// Text generation is isolated like other utilities, so a matching
+/// persisted bootstrap never reduces it to a refresh reminder.
+fn text_generation_bootstraps_full_despite_a_matching_bootstrap() {
+    // Arrange
+    let persisted_instruction_conversation_id = instruction_bootstrap_key(Some("thread-123"));
+
+    // Act
+    let mode = plan_instruction_delivery(
+        &AgentRequestKind::TextGeneration,
+        Some("thread-123"),
+        persisted_instruction_conversation_id.as_deref(),
+        false,
+    );
+
+    // Assert
+    assert_eq!(mode, InstructionDeliveryMode::BootstrapFull);
+}
+
+#[test]
 fn legacy_or_changed_policy_keys_force_bootstrap() {
     // Arrange
     let current = instruction_bootstrap_key(Some("thread-123")).expect("key");

@@ -1745,6 +1745,7 @@ fn test_session_command_kind_values() {
         (AgentRequestKind::FocusedReview, "focused_review"),
         (AgentRequestKind::ReviewMetadata, "review_metadata"),
         (AgentRequestKind::UtilityPrompt, "utility_prompt"),
+        (AgentRequestKind::TextGeneration, "text_generation"),
         (AgentRequestKind::GraphProposal, "graph_proposal"),
     ] {
         // Arrange

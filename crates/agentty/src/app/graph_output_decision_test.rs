@@ -51,7 +51,7 @@ async fn decision_accepts_only_an_explicit_accept_answer() {
             assert_eq!(request.harness, "codex");
             assert_eq!(request.model, AgentModel::Gpt61Sol.as_str());
             assert_eq!(request.permission_mode, PermissionMode::ReadOnly);
-            assert_eq!(request.request_kind, AgentRequestKind::UtilityPrompt);
+            assert_eq!(request.request_kind, AgentRequestKind::TextGeneration);
             assert_eq!(
                 request
                     .provider_call_budget

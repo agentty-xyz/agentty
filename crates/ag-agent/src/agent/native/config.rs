@@ -1084,19 +1084,21 @@ impl ModelSelection {
         } else {
             ContextPolicy::Evict
         };
-        let instruction_files = match agentty_home(context.environment) {
-            Some(home) => InstructionFiles::default().with_global(home.join(INSTRUCTION_FILE)),
-            None => InstructionFiles::default(),
-        };
-
         let harness = Harness::from_registry(registry, &self.key())
             .map_err(failure("Invalid harness model registration"))?
             .context_policy(context_policy)
             .repository(context.repository.clone())
-            .instruction_files(instruction_files)
             .sandbox(context.sandbox)
             .model_reasoning_effort(reasoning_effort(context.reasoning_level))
             .with_lifecycle_observer(traced(observer));
+        let harness = if context.instruction_files {
+            harness.instruction_files(match agentty_home(context.environment) {
+                Some(home) => InstructionFiles::default().with_global(home.join(INSTRUCTION_FILE)),
+                None => InstructionFiles::default(),
+            })
+        } else {
+            harness
+        };
 
         Ok(match &context.approval {
             Some(approval) => harness.approval(Arc::clone(approval)),
@@ -1145,6 +1147,10 @@ pub(crate) struct HarnessContext<'a> {
     pub(crate) compacts: bool,
     /// Environment snapshot used for credentials.
     pub(crate) environment: &'a BTreeMap<String, String>,
+    /// Whether the model is handed Agentty's global instruction file and
+    /// the repository's own; a run answered from its prompt alone takes
+    /// none.
+    pub(crate) instruction_files: bool,
     /// Requested reasoning depth.
     pub(crate) reasoning_level: ReasoningLevel,
     /// Validated worktree available to tools.
@@ -1249,6 +1255,19 @@ impl RunOptions {
             }),
             output,
             tools: ToolSet::builtins(),
+        })
+    }
+
+    /// Builds the options for a run answered from its prompt alone, which
+    /// offers no tools.
+    ///
+    /// # Errors
+    /// Returns an error when the schema is rejected.
+    pub(crate) fn without_tools(profile: ProtocolRequestProfile) -> Result<Self, String> {
+        Ok(Self {
+            bash: None,
+            output: output_schema(profile)?,
+            tools: ToolSet::empty(),
         })
     }
 

@@ -261,6 +261,10 @@ impl SessionCommand {
                 ..
             } => "utility_prompt",
             Self::Run {
+                request_kind: AgentRequestKind::TextGeneration,
+                ..
+            } => "text_generation",
+            Self::Run {
                 request_kind: AgentRequestKind::AccountRead,
                 ..
             } => "account_read",

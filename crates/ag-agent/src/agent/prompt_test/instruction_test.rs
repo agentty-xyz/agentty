@@ -37,7 +37,7 @@ fn repair_bootstrap_applies_schema_once_for_each_provider_and_profile() {
                 protocol_profile: profile,
                 replay_transcript: None,
                 schema_instruction_mode: schema_mode,
-                workspace_root: test_workspace_root(),
+                workspace_root: Some(test_workspace_root()),
             })
             .expect("prepared repair");
 
@@ -195,7 +195,7 @@ fn test_prepare_prompt_text_applies_replay_and_protocol_instructions() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: Some("previous transcript"),
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
-        workspace_root: test_workspace_root(),
+        workspace_root: Some(test_workspace_root()),
     };
 
     // Act
@@ -210,6 +210,65 @@ fn test_prepare_prompt_text_applies_replay_and_protocol_instructions() {
 }
 
 #[test]
+fn prompt_without_a_workspace_carries_only_the_response_contract() {
+    // Arrange
+    let cleared = AgentDefinitionPromptUpdate::Clear;
+    let request = |instruction_delivery_mode, schema_instruction_mode| PromptPreparationRequest {
+        instruction_delivery_mode,
+        agent_profile_prompt: Some("Review every change for correctness."),
+        agent_profile_update: &cleared,
+        prompt: "Generate a concise title.",
+        protocol_profile: ProtocolRequestProfile::UtilityPrompt,
+        replay_transcript: Some("previous transcript"),
+        schema_instruction_mode,
+        workspace_root: None,
+    };
+
+    // Act
+    let prepared = [
+        InstructionDeliveryMode::BootstrapFull,
+        InstructionDeliveryMode::DeltaOnly,
+        InstructionDeliveryMode::BootstrapWithReplay,
+    ]
+    .map(|mode| {
+        prepare_prompt_text(request(
+            mode,
+            ProtocolSchemaInstructionMode::TransportSchema,
+        ))
+        .expect("prompt should render")
+    });
+    let with_schema = prepare_prompt_text(request(
+        InstructionDeliveryMode::BootstrapFull,
+        ProtocolSchemaInstructionMode::PromptSchema,
+    ))
+    .expect("prompt should render");
+
+    // Assert
+    for prompt in prepared.iter().chain([&with_schema]) {
+        assert!(prompt.starts_with("Structured response protocol:"));
+        assert!(prompt.contains(r#"return only `{"answer":"..."}`"#));
+        assert!(prompt.ends_with("Generate a concise title."));
+        for absent in [
+            "File path output requirements:",
+            "Workspace isolation requirements:",
+            "Workspace root (JSON string data):",
+            "Quality check requirements:",
+            "Instruction boundaries:",
+            "Protocol refresh reminder:",
+            "# Agent",
+            "Review every change for correctness.",
+            "previous transcript",
+        ] {
+            assert!(!prompt.contains(absent), "{absent}");
+        }
+    }
+    assert_eq!(prepared[0], prepared[1]);
+    assert_eq!(prepared[0], prepared[2]);
+    assert!(!prepared[0].contains("Authoritative JSON Schema:"));
+    assert!(with_schema.contains("Authoritative JSON Schema:"));
+}
+
+#[test]
 fn test_prepare_prompt_text_bootstraps_agent_profile_before_user_prompt() {
     // Arrange
     let request = PromptPreparationRequest {
@@ -220,7 +279,7 @@ fn test_prepare_prompt_text_bootstraps_agent_profile_before_user_prompt() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: None,
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
-        workspace_root: test_workspace_root(),
+        workspace_root: Some(test_workspace_root()),
     };
 
     // Act
@@ -251,7 +310,7 @@ fn test_prepare_prompt_text_replays_with_current_agent_profile() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: Some("assistant: prior work"),
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
-        workspace_root: test_workspace_root(),
+        workspace_root: Some(test_workspace_root()),
     };
 
     // Act
@@ -311,7 +370,7 @@ fn test_prepare_prompt_text_uses_delta_only_refresh_mode() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: Some("previous transcript"),
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
-        workspace_root: test_workspace_root(),
+        workspace_root: Some(test_workspace_root()),
     };
 
     // Act
@@ -335,7 +394,7 @@ fn test_prepare_prompt_text_delta_mode_sends_agent_profile_update_and_clear() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: None,
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
-        workspace_root: test_workspace_root(),
+        workspace_root: Some(test_workspace_root()),
     };
     let cleared = PromptPreparationRequest {
         agent_profile_update: &AgentDefinitionPromptUpdate::Clear,
@@ -371,7 +430,7 @@ fn clearing_legacy_instructions_survives_bootstrap_and_replay() {
             protocol_profile: ProtocolRequestProfile::SessionTurn,
             replay_transcript: Some("Earlier ordinary user messages"),
             schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
-            workspace_root: test_workspace_root(),
+            workspace_root: Some(test_workspace_root()),
         };
 
         // Act

@@ -90,6 +90,7 @@ pub(crate) fn plan_instruction_delivery(
         AgentRequestKind::FocusedReview
             | AgentRequestKind::ReviewMetadata
             | AgentRequestKind::UtilityPrompt
+            | AgentRequestKind::TextGeneration
             | AgentRequestKind::AccountRead
     ) {
         return InstructionDeliveryMode::BootstrapFull;

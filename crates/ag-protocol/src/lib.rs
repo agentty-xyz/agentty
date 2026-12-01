@@ -20,7 +20,7 @@ mod text;
 
 pub use envelope::{
     ProtocolSchemaInstructionMode, build_protocol_repair_prompt, prepend_protocol_instructions,
-    prepend_protocol_refresh_reminder, workspace_instructions,
+    prepend_protocol_refresh_reminder, prepend_response_contract, workspace_instructions,
 };
 pub use fence::diff_fence;
 pub use graph_proposal::{

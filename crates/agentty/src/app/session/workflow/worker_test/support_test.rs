@@ -213,7 +213,7 @@ pub(super) fn read_only_title_run_client() -> Arc<dyn RunClient> {
         .once()
         .withf(|request| {
             request.permission_mode == PermissionMode::ReadOnly
-                && request.request_kind == AgentRequestKind::UtilityPrompt
+                && request.request_kind == AgentRequestKind::TextGeneration
         })
         .returning(|_| {
             Ok(OneShotSubmission {

@@ -1125,7 +1125,7 @@ async fn decided_app(
     let driver = live_driver(&app);
     let mut client = MockRunClient::new();
     client.expect_submit().returning(move |request| {
-        assert_eq!(request.request_kind, AgentRequestKind::UtilityPrompt);
+        assert_eq!(request.request_kind, AgentRequestKind::TextGeneration);
         assert!(request.prompt.contains(
             r#""Node `first` (Inspect first) produced output `response`:\n\nPlan body""#
         ));

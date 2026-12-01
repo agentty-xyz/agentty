@@ -50,13 +50,47 @@ pub fn prepend_protocol_instructions(
     schema_instruction_mode: ProtocolSchemaInstructionMode,
     workspace_root: &Path,
 ) -> String {
+    render_protocol_instructions(
+        prompt,
+        profile,
+        schema_instruction_mode,
+        &workspace_instructions(workspace_root),
+    )
+}
+
+/// Prepends only the structured response protocol to a prompt, without
+/// workspace policy.
+///
+/// For requests answered from the prompt alone, such as a session title:
+/// they reference no files, run no commands, and change nothing, so the
+/// path, isolation, and quality-check rules of
+/// [`prepend_protocol_instructions`] would only add input. Schema guidance
+/// follows `schema_instruction_mode` as it does there.
+#[must_use]
+pub fn prepend_response_contract(
+    prompt: &str,
+    profile: ProtocolRequestProfile,
+    schema_instruction_mode: ProtocolSchemaInstructionMode,
+) -> String {
+    render_protocol_instructions(prompt, profile, schema_instruction_mode, "")
+        .trim_start()
+        .to_string()
+}
+
+/// Renders `workspace_policy`, the response protocol for `profile`, and
+/// `prompt` in the envelope `schema_instruction_mode` selects.
+fn render_protocol_instructions(
+    prompt: &str,
+    profile: ProtocolRequestProfile,
+    schema_instruction_mode: ProtocolSchemaInstructionMode,
+    workspace_policy: &str,
+) -> String {
     let protocol_usage_instructions = render_protocol_usage_instructions(profile);
-    let workspace_policy = workspace_instructions(workspace_root);
     if !schema_instruction_mode.includes_response_json_schema() {
         let template = ProtocolInstructionPolicyPromptTemplate {
             prompt,
             protocol_usage_instructions: &protocol_usage_instructions,
-            workspace_policy: &workspace_policy,
+            workspace_policy,
         };
 
         return render_template("protocol_instruction_policy_prompt.md", &template);
@@ -67,7 +101,7 @@ pub fn prepend_protocol_instructions(
         prompt,
         protocol_usage_instructions: &protocol_usage_instructions,
         response_json_schema: &response_json_schema,
-        workspace_policy: &workspace_policy,
+        workspace_policy,
     };
 
     render_template("protocol_instruction_prompt.md", &template)

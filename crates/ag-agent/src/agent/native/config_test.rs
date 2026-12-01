@@ -239,6 +239,7 @@ fn harness_summarizes_on_a_usable_summary_model() {
         approval: None,
         compacts: true,
         environment,
+        instruction_files: true,
         reasoning_level: ReasoningLevel::Medium,
         repository: &repository,
         running_context_window: None,
@@ -853,6 +854,7 @@ fn chatgpt_resume_only_harness_needs_no_sign_in() {
         sandbox: SESSION_SANDBOX,
         summary_model: None,
         environment: &environment,
+        instruction_files: true,
         reasoning_level: ReasoningLevel::Medium,
         repository: &repository,
         running_context_window: None,
@@ -1679,6 +1681,11 @@ fn run_options_tolerate_oversized_environments() {
         assert!(read_only.bash.is_none());
         assert_eq!(read_only.tools.names().collect::<Vec<_>>(), ["read"]);
     }
+    // A run answered from its prompt alone gets no tool at all.
+    let without_tools = RunOptions::without_tools(ProtocolRequestProfile::UtilityPrompt)
+        .expect("tool-free options should build");
+    assert!(!without_tools.offers_bash());
+    assert!(without_tools.tools.is_empty());
     assert!(output_schema(ProtocolRequestProfile::UtilityPrompt).is_ok());
 }
 
@@ -1749,6 +1756,7 @@ fn claude_models_register_on_the_anthropic_provider() {
         sandbox: SESSION_SANDBOX,
         summary_model: None,
         environment: &unkeyed,
+        instruction_files: true,
         reasoning_level: ReasoningLevel::Medium,
         repository: &repository,
         running_context_window: None,

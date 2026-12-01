@@ -131,6 +131,31 @@ fn read_latest_replay_transcript_returns_none_when_no_replay_text() {
 }
 
 #[test]
+fn turn_prompt_for_runtime_omits_workspace_policy_for_text_generation() {
+    // Arrange
+    let prompt = TurnPrompt::from("Generate a concise title.");
+    let request_kind = AgentRequestKind::TextGeneration;
+
+    // Act
+    let result = turn_prompt_for_runtime(
+        prompt,
+        &request_kind,
+        None,
+        InstructionDeliveryMode::BootstrapFull,
+        &ag_contracts::AgentDefinitionPrompt::default(),
+        ProtocolSchemaInstructionMode::TransportSchema,
+        Path::new(TEST_WORKSPACE_ROOT),
+    );
+
+    // Assert
+    let text = result.expect("prompt rendering should succeed").text;
+    assert!(text.starts_with("Structured response protocol:"));
+    assert!(text.ends_with("Generate a concise title."));
+    assert!(!text.contains("Workspace isolation requirements:"));
+    assert!(!text.contains(TEST_WORKSPACE_ROOT));
+}
+
+#[test]
 fn turn_prompt_for_runtime_includes_protocol_preamble() {
     // Arrange
     let prompt = TurnPrompt::from("fix the bug");

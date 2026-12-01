@@ -319,6 +319,59 @@ fn test_claude_prompt_stdin_payload_includes_repo_root_path_instructions() {
 }
 
 #[test]
+/// Text generation answers from its prompt alone, so its prompt carries the
+/// response contract without the workspace policy other utilities keep.
+fn text_generation_prompt_omits_workspace_policy() {
+    // Arrange
+    let temp_directory = tempdir().expect("failed to create temp dir");
+    let prompt_for = |request_kind: &AgentRequestKind| {
+        shared_prompt::build_cli_prompt_text(
+            BuildCommandRequest {
+                execution_policy: &ag_contracts::ExecutionPolicy::default(),
+                attachments: &[],
+                folder: temp_directory.path(),
+                main_checkout_root: None,
+                replay_transcript: None,
+                model: "claude-sonnet-5-5",
+                permission_mode: ag_contracts::PermissionMode::ReadOnly,
+                agent_profile_prompt: None,
+                agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+                prompt: "Generate a concise title.",
+                reasoning_level: ReasoningLevel::default(),
+                request_kind,
+                speed_mode: ag_contracts::SpeedMode::default(),
+                tool_environment: &ag_contracts::ToolEnvironment::default(),
+            },
+            ProtocolSchemaInstructionMode::TransportSchema,
+            "Claude",
+        )
+        .expect("prompt payload should build")
+    };
+
+    // Act
+    let text_generation = prompt_for(&AgentRequestKind::TextGeneration);
+    let utility = prompt_for(&utility_request_kind());
+
+    // Assert
+    assert!(text_generation.starts_with("Structured response protocol:"));
+    assert!(text_generation.contains(r#"return only `{"answer":"..."}`"#));
+    assert!(text_generation.ends_with("Generate a concise title."));
+    for policy_heading in [
+        "File path output requirements:",
+        "Workspace isolation requirements:",
+        "Quality check requirements:",
+        "Instruction boundaries:",
+    ] {
+        assert!(
+            !text_generation.contains(policy_heading),
+            "{policy_heading}"
+        );
+        assert!(utility.contains(policy_heading), "{policy_heading}");
+    }
+    assert!(utility.ends_with(&text_generation));
+}
+
+#[test]
 /// Verifies one-shot Claude prompts keep protocol JSON guidance while
 /// native schema enforcement carries the full response schema.
 fn test_claude_one_shot_command_enforces_json_schema() {
