@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session\nSET repository_common_dir = ?\nWHERE id = ? AND repository_common_dir IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d43e4062372b6cbfea60a7c9bd280419e1f346ed967647d6bd52fe46a22d9779"
+}

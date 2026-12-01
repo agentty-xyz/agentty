@@ -16,7 +16,7 @@ use ag_session::{
 };
 use ag_store::{NODE_PUBLISH_PROBLEM_MAX_CHARS, NodePublishIntent, NodePublishTransition};
 
-use super::node_publish::{NODE_PUBLISH_REMOTE, node_refusal};
+use super::node_publish::NODE_PUBLISH_REMOTE;
 use crate::app::branch_publish::has_authentication_error_keywords;
 use crate::app::node_pull_request::NodePublishStatus;
 use crate::app::session::remote_branch_name_from_upstream_ref;
@@ -37,6 +37,13 @@ pub(super) struct ReadyWorktree<'run> {
     pub(super) owner: &'run TaskWorktreeOwner,
     /// Its record.
     pub(super) row: &'run TaskWorktreeRow,
+    /// The address its remote reaches, the session's, which every network
+    /// command names literally, with the repository's configuration
+    /// ignored.
+    pub(super) url: String,
+    /// The common Git directory the host recorded for its repository, whose
+    /// objects the push and its reads use.
+    pub(super) common_dir: PathBuf,
 }
 
 /// How pushing one worktree ends before its record holds the head.
@@ -196,17 +203,15 @@ impl SessionManager {
         record: Option<&NodePullRequest>,
     ) -> Result<(), Halt> {
         let git_client = services.git_client();
-        let remote = NODE_PUBLISH_REMOTE.to_string();
         let fetched = git_client
-            .fetch_remote_branch_commits(
-                ready.folder.clone(),
-                remote.clone(),
-                base_branch.to_string(),
+            .fetch_branch_tip(
+                ready.common_dir.clone(),
+                ready.url.clone(),
                 base_branch.to_string(),
             )
             .await;
         let problem = match fetched {
-            Ok((tip, _)) => match git_client
+            Ok(Some(tip)) => match git_client
                 .commit_reaches(ready.folder.clone(), ready.base_commit.to_string(), tip)
                 .await?
             {
@@ -216,14 +221,8 @@ impl SessionManager {
                     return Err(waiting(NodePublishWait::BaseTooFar));
                 }
             },
-            Err(fetch_error) => match git_client
-                .remote_branch_head(ready.folder.clone(), remote, base_branch.to_string())
-                .await
-            {
-                Ok(None) => return Err(waiting(NodePublishWait::BaseBranchAbsent)),
-                Ok(Some(_)) => read_problem(&fetch_error),
-                Err(read_error) => read_problem(&read_error),
-            },
+            Ok(None) => return Err(waiting(NodePublishWait::BaseBranchAbsent)),
+            Err(error) => read_problem(&error),
         };
 
         Err(stop(services, record, problem, None).await)
@@ -301,8 +300,8 @@ impl SessionManager {
         let remote_head = services
             .git_client()
             .remote_branch_head(
-                ready.folder.clone(),
-                NODE_PUBLISH_REMOTE.to_string(),
+                ready.common_dir.clone(),
+                ready.url.clone(),
                 record.head_branch.clone(),
             )
             .await;
@@ -351,8 +350,8 @@ impl SessionManager {
         services
             .git_client()
             .push_commit_with_lease(
-                ready.folder.clone(),
-                NODE_PUBLISH_REMOTE.to_string(),
+                ready.common_dir.clone(),
+                ready.url.clone(),
                 ready.head.clone(),
                 record.head_branch.clone(),
                 expected,
@@ -461,9 +460,6 @@ fn push_outcome(
         Ok(ag_git::CommitPushOutcome::Pushed) => (NodePushOutcome::Pushed, None),
         Ok(ag_git::CommitPushOutcome::AlreadyThere) => (NodePushOutcome::AlreadyThere, None),
         Ok(ag_git::CommitPushOutcome::LeaseRefused) => (NodePushOutcome::LeaseRefused, None),
-        Ok(ag_git::CommitPushOutcome::RemoteRefused(refusal)) => {
-            (NodePushOutcome::RemoteRefused(node_refusal(refusal)), None)
-        }
         Ok(ag_git::CommitPushOutcome::Rejected { remote_lines }) => {
             tracing::warn!(%remote_lines, "The remote rejected a node branch's push");
 

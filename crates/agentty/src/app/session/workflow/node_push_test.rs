@@ -10,20 +10,26 @@ use std::sync::{Arc, Mutex};
 use ag_git::{GitClient, GitError, RealGitClient};
 use ag_session::{
     EnvId, GraphNodeStatus, NodePublishProblem, NodePublishWait, NodePullRequestState,
-    NodePushOutcome, NodeRemoteRefusal, TaskWorktreeId,
+    NodePushOutcome, TaskWorktreeId,
 };
 use ag_store::{NodePublishIntent, NodePullRequestFound};
+use tracing::field::{Field, Visit};
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::layer::{Context, SubscriberExt};
 
 use super::super::node_publish::tests::{
     MOVE_RECORDS, REPOSITORY, commit, committed_worktree, find, graph_of, move_tables, publishing,
     ready_at, standalone, use_graph, waits,
 };
-use super::super::task_worktree::tests::{Fixture, git_in, worktree};
+use super::super::task_worktree::tests::{Fixture, SESSION, git_in, worktree};
 use super::push_outcome;
 use crate::app::node_pull_request::{NodePublishStatus, SessionNodePublishStatus};
 
 /// What a remote's `pre-receive` hook says when it declines a push.
 const DECLINED: &str = "GH013 push declined";
+
+/// An address carrying a user name and token, where nothing listens.
+const TOKEN_URL: &str = "https://agent-user:SECRET-TOKEN@127.0.0.1:9/owner/repo.git";
 
 /// Git that reads a credential it cannot get.
 const NO_USERNAME: &str =
@@ -32,7 +38,7 @@ const NO_USERNAME: &str =
 /// The Git methods a push reaches over the network or reads for it.
 const OFFLINE: [&str; 5] = [
     "tracks_lfs_files",
-    "fetch_remote_branch_commits",
+    "fetch_branch_tip",
     "commit_reaches",
     "remote_branch_head",
     "push_commit_with_lease",
@@ -346,10 +352,8 @@ async fn a_push_git_cannot_sign_in_for_asks_the_user_to_sign_in() {
 async fn a_base_read_git_cannot_sign_in_for_asks_the_user_to_sign_in() {
     // Arrange
     let (mut fixture, _api) = one_worktree().await;
-    let mut git = real_git_except(&["fetch_remote_branch_commits", "remote_branch_head"]);
-    git.expect_fetch_remote_branch_commits()
-        .returning(|_, _, _, _| Box::pin(async { Err(push_error(NO_USERNAME)) }));
-    git.expect_remote_branch_head()
+    let mut git = real_git_except(&["fetch_branch_tip"]);
+    git.expect_fetch_branch_tip()
         .returning(|_, _, _| Box::pin(async { Err(push_error(NO_USERNAME)) }));
     fixture.services.set_git_client(Arc::new(git));
 
@@ -438,12 +442,12 @@ async fn an_unreadable_remote_is_a_read_problem() {
 }
 
 #[tokio::test]
-async fn a_base_fetch_that_fails_on_a_branch_that_exists_is_a_read_problem() {
+async fn a_base_fetch_that_fails_is_a_read_problem() {
     // Arrange
     let (mut fixture, _api) = one_worktree().await;
-    let mut git = real_git_except(&["fetch_remote_branch_commits"]);
-    git.expect_fetch_remote_branch_commits()
-        .returning(|_, _, _, _| Box::pin(async { Err(GitError::OutputParse("cut".into())) }));
+    let mut git = real_git_except(&["fetch_branch_tip"]);
+    git.expect_fetch_branch_tip()
+        .returning(|_, _, _| Box::pin(async { Err(GitError::OutputParse("cut".into())) }));
     fixture.services.set_git_client(Arc::new(git));
 
     // Act
@@ -567,12 +571,12 @@ async fn the_gate_stays_held_for_reading_while_the_push_runs() {
 
 #[tokio::test]
 async fn a_remote_repointed_before_the_push_pushes_nothing() {
-    // Arrange: the third read of the address, beside the push, finds a
-    // repository the user did not allow.
+    // Arrange: the second read of the session's address, beside the push,
+    // finds a repository the user did not allow.
     let (mut fixture, api) = one_worktree().await;
     fixture
         .services
-        .set_git_client(Arc::new(repointed_at_third_read(
+        .set_git_client(Arc::new(repointed_at_second_read(
             "https://github.com/other/repo.git",
         )));
 
@@ -586,12 +590,13 @@ async fn a_remote_repointed_before_the_push_pushes_nothing() {
 
 #[tokio::test]
 async fn a_remote_respelled_before_the_push_pushes_nothing() {
-    // Arrange: the third read finds the allowed repository at an address
-    // other than the one the worktree was compared with.
+    // Arrange: the second read of the session's address finds the allowed
+    // repository at an address other than the one the worktree was
+    // compared with.
     let (mut fixture, api) = one_worktree().await;
     fixture
         .services
-        .set_git_client(Arc::new(repointed_at_third_read(&format!(
+        .set_git_client(Arc::new(repointed_at_second_read(&format!(
             "{REPOSITORY}.git"
         ))));
 
@@ -706,6 +711,223 @@ async fn a_finished_generation_keeps_no_problem_of_the_next() {
     assert_eq!(stored_problem(&fixture, &api).await, None);
 }
 
+#[tokio::test]
+async fn a_worktree_whose_address_is_rewritten_elsewhere_is_not_pushed() {
+    // Arrange: only the worktree's configuration rewrites `origin`, for
+    // reads and pushes alike.
+    let (fixture, api) = one_worktree().await;
+    let folder = fixture.folder(&api);
+    let origin = origin_path(&fixture);
+    let elsewhere = origin.with_file_name("elsewhere.git");
+    git_in(&folder, &["config", "extensions.worktreeConfig", "true"]);
+    git_in(
+        &folder,
+        &[
+            "config",
+            "--worktree",
+            &format!("url.{}.insteadOf", elsewhere.display()),
+            origin.to_str().expect("UTF-8"),
+        ],
+    );
+
+    // Act
+    let found = api_status(&fixture).await;
+
+    // Assert
+    assert_eq!(found, waits(NodePublishWait::NotConsented));
+    assert_eq!(remote_head(&fixture, &api), None);
+}
+
+#[tokio::test]
+async fn a_head_naming_an_object_of_another_repository_is_not_pushed() {
+    // Arrange: the repository reads objects of a scratch repository, and
+    // the head's tree names a blob only that repository holds.
+    let (fixture, api) = one_worktree().await;
+    let borrowed = fixture.base.with_file_name("borrowed.git");
+    git_in(
+        fixture.base.parent().expect("fixture directory"),
+        &["init", "-q", "--bare", borrowed.to_str().expect("UTF-8")],
+    );
+    let blob = blob_in(&borrowed, "only elsewhere\n");
+    std::fs::write(
+        fixture.repository.join(".git/objects/info/alternates"),
+        format!("{}\n", borrowed.join("objects").display()),
+    )
+    .expect("alternates");
+    let folder = fixture.folder(&api);
+    git_in(
+        &folder,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},borrowed.txt"),
+        ],
+    );
+    commit(&fixture, &api, "Name a borrowed file");
+    git_in(&folder, &["checkout", "--", "borrowed.txt"]);
+
+    // Act
+    let found = api_status(&fixture).await;
+
+    // Assert
+    assert_eq!(found, waits(NodePublishWait::ObjectAlternates));
+    assert_eq!(remote_head(&fixture, &api), None);
+}
+
+#[tokio::test]
+async fn a_repository_fetching_objects_from_elsewhere_is_not_pushed() {
+    // Arrange
+    let (fixture, api) = one_worktree().await;
+    std::fs::write(
+        fixture.repository.join(".git/objects/info/http-alternates"),
+        "https://example.com/objects\n",
+    )
+    .expect("http alternates");
+
+    // Act
+    let found = api_status(&fixture).await;
+
+    // Assert
+    assert_eq!(found, waits(NodePublishWait::HttpObjectAlternates));
+    assert_eq!(remote_head(&fixture, &api), None);
+}
+
+#[tokio::test]
+async fn a_worktree_of_another_repository_than_the_recorded_one_is_not_pushed() {
+    // Arrange: the session's record names another repository than the one
+    // its worktree reads.
+    let (fixture, api) = one_worktree().await;
+    sqlx::query("UPDATE session SET repository_common_dir = '/elsewhere/.git'")
+        .execute(&fixture.pool)
+        .await
+        .expect("recorded elsewhere");
+
+    // Act
+    let found = api_status(&fixture).await;
+
+    // Assert
+    assert_eq!(
+        found,
+        waits(NodePublishWait::OtherRepository {
+            found: common_dir_of(&fixture).display().to_string(),
+            expected: "/elsewhere/.git".into(),
+        })
+    );
+    assert_eq!(remote_head(&fixture, &api), None);
+}
+
+#[tokio::test]
+async fn an_older_session_records_its_repository_from_its_project_the_first_time() {
+    // Arrange: the session's node worktree was made before the host
+    // recorded the repository.
+    let (fixture, api) = one_worktree().await;
+    sqlx::query("UPDATE session SET repository_common_dir = NULL")
+        .execute(&fixture.pool)
+        .await
+        .expect("not recorded");
+
+    // Act
+    let found = api_status(&fixture).await;
+
+    // Assert
+    assert_eq!(found, ready_at(&fixture, &api).await);
+    assert_eq!(
+        fixture
+            .services
+            .db()
+            .sessions()
+            .load_session_repository_common_dir(SESSION)
+            .await
+            .expect("read"),
+        Some(common_dir_of(&fixture).display().to_string())
+    );
+}
+
+#[tokio::test]
+async fn an_older_session_without_a_project_is_a_failed_read() {
+    // Arrange
+    let (fixture, api) = one_worktree().await;
+    sqlx::query("UPDATE session SET repository_common_dir = NULL, project_id = NULL")
+        .execute(&fixture.pool)
+        .await
+        .expect("no project");
+
+    // Act
+    let found = api_status(&fixture).await;
+
+    // Assert
+    assert_eq!(found, waits(NodePublishWait::ReadFailed));
+    assert_eq!(remote_head(&fixture, &api), None);
+}
+
+#[tokio::test]
+async fn a_repository_whose_objects_are_a_link_is_not_pushed() {
+    // Arrange: the repository's `objects` is a link to a scratch directory
+    // holding them.
+    let (fixture, api) = one_worktree().await;
+    let objects = fixture.repository.join(".git/objects");
+    let moved = fixture.base.with_file_name("moved-objects");
+    std::fs::rename(&objects, &moved).expect("moved");
+    std::os::unix::fs::symlink(&moved, &objects).expect("linked");
+
+    // Act
+    let found = api_status(&fixture).await;
+
+    // Assert
+    assert_eq!(found, waits(NodePublishWait::LinkedObjects));
+    assert_eq!(remote_head(&fixture, &api), None);
+}
+
+#[tokio::test]
+async fn a_remote_at_an_address_the_host_does_not_speak_is_a_problem() {
+    // Arrange
+    let (fixture, api) = one_worktree().await;
+    fixture.git(&[
+        "remote",
+        "set-url",
+        "origin",
+        "http://github.com/owner/repo.git",
+    ]);
+
+    // Act
+    let found = api_status(&fixture).await;
+
+    // Assert
+    assert_eq!(found, problem_of(NodePublishProblem::UnsafeAddress));
+    assert_eq!(remote_head(&fixture, &api), None);
+}
+
+#[tokio::test]
+async fn a_token_in_the_remote_address_reaches_no_problem_or_log_line() {
+    // Arrange: `origin` carries credentials where nothing listens; a stored
+    // intent makes the run keep its problem.
+    let (mut fixture, api) = one_worktree().await;
+    fixture.git(&["remote", "set-url", "origin", TOKEN_URL]);
+    let mut forge = ag_forge::MockReviewRequestClient::new();
+    forge
+        .expect_detect_remote()
+        .returning(|_| ag_forge::detect_remote(&format!("{REPOSITORY}.git")));
+    fixture.services.set_review_request_client(Arc::new(forge));
+    let head = head_of(&fixture, &api);
+    begin(&fixture, &intent(&api, &head, 1), None).await;
+    let logged = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::Registry::default().with(LogCapture(Arc::clone(&logged)));
+
+    // Act
+    let found = api_status(&fixture).with_subscriber(subscriber).await;
+
+    // Assert
+    let logged = logged.lock().expect("logged").join("\n");
+    let stored = stored_problem(&fixture, &api).await.unwrap_or_default();
+    assert_eq!(found, problem_of(NodePublishProblem::RemoteReadFailed));
+    assert!(logged.contains("127.0.0.1"), "{logged}");
+    for secret in ["SECRET-TOKEN", "agent-user"] {
+        assert!(!logged.contains(secret), "{logged}");
+        assert!(!stored.contains(secret), "{stored}");
+    }
+}
+
 #[test]
 fn each_push_answer_maps_to_its_outcome_and_a_rejection_keeps_its_lines() {
     // Arrange
@@ -721,15 +943,6 @@ fn each_push_answer_maps_to_its_outcome_and_a_rejection_keeps_its_lines() {
         (
             Ok(ag_git::CommitPushOutcome::LeaseRefused),
             (NodePushOutcome::LeaseRefused, None),
-        ),
-        (
-            Ok(ag_git::CommitPushOutcome::RemoteRefused(
-                ag_git::RemoteRefusal::Mirror,
-            )),
-            (
-                NodePushOutcome::RemoteRefused(NodeRemoteRefusal::Mirror),
-                None,
-            ),
         ),
         (
             Ok(ag_git::CommitPushOutcome::Rejected {
@@ -763,6 +976,25 @@ fn each_push_answer_maps_to_its_outcome_and_a_rejection_keeps_its_lines() {
 
         // Assert
         assert_eq!(outcome, expected);
+    }
+}
+
+/// Keeps every field of every event logged, as text.
+#[derive(Clone)]
+struct LogCapture(Arc<Mutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCapture {
+    fn on_event(&self, event: &tracing::Event<'_>, _context: Context<'_, S>) {
+        event.record(&mut self.clone());
+    }
+}
+
+impl Visit for LogCapture {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.0
+            .lock()
+            .expect("logged")
+            .push(format!("{}={value:?}", field.name()));
     }
 }
 
@@ -814,6 +1046,15 @@ fn amend(fixture: &Fixture, id: &TaskWorktreeId) {
     );
 }
 
+/// Writes a blob holding `content` into the bare repository at `bare`
+/// and returns its ID.
+fn blob_in(bare: &std::path::Path, content: &str) -> String {
+    let file = bare.join("blob-content");
+    std::fs::write(&file, content).expect("content");
+
+    git_in(bare, &["hash-object", "-w", file.to_str().expect("UTF-8")])
+}
+
 /// Commits a file the worktree `id` stores through LFS.
 ///
 /// The file holds an LFS pointer, which `git-lfs`'s clean filter passes
@@ -833,6 +1074,11 @@ fn commit_lfs_file(fixture: &Fixture, id: &TaskWorktreeId) {
     std::fs::write(folder.join("model.bin"), pointer).expect("model");
     git_in(&folder, &["add", "."]);
     commit(fixture, id, "Add a model");
+}
+
+/// The fixture repository's common Git directory, as the host records it.
+fn common_dir_of(fixture: &Fixture) -> std::path::PathBuf {
+    std::fs::canonicalize(fixture.repository.join(".git")).expect("Git directory")
 }
 
 fn origin_path(fixture: &Fixture) -> std::path::PathBuf {
@@ -1019,7 +1265,7 @@ fn push_error(stderr: &str) -> GitError {
 /// `git` expecting none of the [`OFFLINE`] methods.
 fn offline_git(mut git: ag_git::MockGitClient) -> ag_git::MockGitClient {
     git.expect_tracks_lfs_files().never();
-    git.expect_fetch_remote_branch_commits().never();
+    git.expect_fetch_branch_tip().never();
     git.expect_commit_reaches().never();
     git.expect_remote_branch_head().never();
     git.expect_push_commit_with_lease().never();
@@ -1028,15 +1274,15 @@ fn offline_git(mut git: ag_git::MockGitClient) -> ag_git::MockGitClient {
 }
 
 /// Real Git that reaches no remote, whose address reads answer `repo_url`
-/// from the third on.
-fn repointed_at_third_read(repo_url: &str) -> ag_git::MockGitClient {
+/// from the second on.
+fn repointed_at_second_read(repo_url: &str) -> ag_git::MockGitClient {
     let repo_url = repo_url.to_string();
     let reads = AtomicUsize::new(0);
     let mut instead = OFFLINE.to_vec();
     instead.push("repo_url");
     let mut git = offline_git(real_git_except(&instead));
     git.expect_repo_url().returning(move |folder| {
-        if reads.fetch_add(1, Ordering::SeqCst) < 2 {
+        if reads.fetch_add(1, Ordering::SeqCst) < 1 {
             return RealGitClient.repo_url(folder);
         }
         let repo_url = repo_url.clone();
@@ -1058,6 +1304,10 @@ fn real_git_except(instead: &[&str]) -> ag_git::MockGitClient {
     }
     git.expect_remote_refusal()
         .returning(|folder, remote| RealGitClient.remote_refusal(folder, remote));
+    if real("remote_url") {
+        git.expect_remote_url()
+            .returning(|folder, remote| RealGitClient.remote_url(folder, remote));
+    }
     git.expect_is_worktree_clean()
         .returning(|folder| RealGitClient.is_worktree_clean(folder));
     git.expect_head_hash()
@@ -1066,6 +1316,10 @@ fn real_git_except(instead: &[&str]) -> ag_git::MockGitClient {
         .returning(|folder, reference| RealGitClient.ref_hash(folder, reference));
     git.expect_is_shallow_repository()
         .returning(|folder| RealGitClient.is_shallow_repository(folder));
+    git.expect_object_store_refusal()
+        .returning(|folder, common_dir| RealGitClient.object_store_refusal(folder, common_dir));
+    git.expect_repository_common_dir()
+        .returning(|folder| RealGitClient.repository_common_dir(folder));
     git.expect_read_commit_range()
         .returning(|folder, base, head| RealGitClient.read_commit_range(folder, base, head));
     if real("commit_reaches") {
@@ -1076,11 +1330,9 @@ fn real_git_except(instead: &[&str]) -> ag_git::MockGitClient {
         git.expect_tracks_lfs_files()
             .returning(|folder, commit| RealGitClient.tracks_lfs_files(folder, commit));
     }
-    if real("fetch_remote_branch_commits") {
-        git.expect_fetch_remote_branch_commits()
-            .returning(|folder, remote, base, source| {
-                RealGitClient.fetch_remote_branch_commits(folder, remote, base, source)
-            });
+    if real("fetch_branch_tip") {
+        git.expect_fetch_branch_tip()
+            .returning(|folder, url, branch| RealGitClient.fetch_branch_tip(folder, url, branch));
     }
     if real("remote_branch_head") {
         git.expect_remote_branch_head()

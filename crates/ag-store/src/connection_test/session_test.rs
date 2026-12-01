@@ -320,3 +320,43 @@ async fn persist_joined_session_state(database: &Database) {
         .await
         .expect("failed to update session updated_at");
 }
+
+/// Verifies the first recorded repository common directory stands.
+#[tokio::test]
+async fn test_record_session_repository_common_dir_keeps_the_first_record() {
+    // Arrange
+    let database = Database::in_memory()
+        .await
+        .expect("failed to open in-memory db");
+    let project_id = database
+        .projects()
+        .upsert_project("/tmp/project", None)
+        .await
+        .expect("failed to upsert project");
+    insert_session_fixture(&database, "session-a", "main", "Review", project_id).await;
+    let sessions = database.sessions();
+    let before = sessions
+        .load_session_repository_common_dir("session-a")
+        .await
+        .expect("failed to load");
+
+    // Act
+    let first = sessions
+        .record_session_repository_common_dir("session-a", "/repo/.git")
+        .await
+        .expect("failed to record");
+    let second = sessions
+        .record_session_repository_common_dir("session-a", "/elsewhere/.git")
+        .await
+        .expect("failed to record");
+    let missing = sessions
+        .record_session_repository_common_dir("session-b", "/repo/.git")
+        .await
+        .expect("failed to record");
+
+    // Assert
+    assert_eq!(before, None);
+    assert_eq!(first.as_deref(), Some("/repo/.git"));
+    assert_eq!(second.as_deref(), Some("/repo/.git"));
+    assert_eq!(missing, None);
+}

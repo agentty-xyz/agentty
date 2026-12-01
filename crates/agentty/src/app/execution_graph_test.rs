@@ -1360,6 +1360,9 @@ fn creating_task_worktree(worktree: &ag_session::TaskWorktreeId) -> (MockFsClien
         .expect_main_repo_root()
         .returning(|_| Box::pin(async { Ok(PathBuf::from("/repo")) }));
     git_client
+        .expect_repository_common_dir()
+        .returning(|_| Box::pin(async { Ok(PathBuf::from("/repo/.git")) }));
+    git_client
         .expect_worktree_lock()
         .returning(|_, _| Box::pin(async { Ok(ag_git::WorktreeLock::Unlocked) }));
     git_client

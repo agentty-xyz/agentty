@@ -54,6 +54,40 @@ async fn creation_starts_from_the_recorded_base_branch_and_reports_the_use() {
 }
 
 #[tokio::test]
+async fn a_session_folder_leading_to_another_repository_makes_no_node_worktree() {
+    // Arrange: the session folder's `.git` pointer leads to a scratch
+    // repository instead of the project's.
+    let fixture = Fixture::new(None).await;
+    let api = fixture.reserve("api", "main").await;
+    let elsewhere = fixture.base.with_file_name("elsewhere");
+    crate::test_support::setup_test_git_repo(&elsewhere);
+    std::fs::write(
+        fixture.session_folder.join(".git"),
+        format!("gitdir: {}\n", elsewhere.join(".git").display()),
+    )
+    .expect("pointer");
+    let project = std::fs::canonicalize(fixture.repository.join(".git")).expect("project");
+
+    // Act
+    let prepared = fixture.prepare(&api, "api").await;
+
+    // Assert
+    let recorded = fixture
+        .services
+        .db()
+        .sessions()
+        .load_session_repository_common_dir(SESSION)
+        .await
+        .expect("read");
+    assert!(
+        matches!(&prepared, Err(error) if error.to_string().contains(&project.display().to_string())),
+        "{prepared:?}"
+    );
+    assert_eq!(recorded, Some(project.display().to_string()));
+    assert!(!fixture.folder(&api).exists());
+}
+
+#[tokio::test]
 async fn a_stacked_worktree_starts_from_the_branch_it_depends_on() {
     // Arrange
     let fixture = Fixture::new(None).await;

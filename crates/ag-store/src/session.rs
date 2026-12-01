@@ -605,6 +605,20 @@ pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
     /// it recorded one.
     async fn load_session_published_commit(&self, id: &str) -> Result<Option<String>, DbError>;
 
+    /// Loads the common Git directory the host recorded for the session's
+    /// repository, if it recorded one.
+    async fn load_session_repository_common_dir(&self, id: &str)
+    -> Result<Option<String>, DbError>;
+
+    /// Records `common_dir` as the session's repository common Git
+    /// directory unless one is recorded already, and returns the one the
+    /// session holds afterwards: the first record stands.
+    async fn record_session_repository_common_dir(
+        &self,
+        id: &str,
+        common_dir: &str,
+    ) -> Result<Option<String>, DbError>;
+
     /// Updates the status for a session row and opens or closes the persisted
     /// cumulative active-work interval when crossing the `InProgress`
     /// boundary.
@@ -2236,6 +2250,40 @@ WHERE id = ?
         .await?;
 
         Ok(())
+    }
+
+    async fn load_session_repository_common_dir(
+        &self,
+        id: &str,
+    ) -> Result<Option<String>, DbError> {
+        let value = sqlx::query_scalar!(
+            r"SELECT repository_common_dir FROM session WHERE id = ?",
+            id
+        )
+        .fetch_optional(&self.0)
+        .await?;
+
+        Ok(value.flatten())
+    }
+
+    async fn record_session_repository_common_dir(
+        &self,
+        id: &str,
+        common_dir: &str,
+    ) -> Result<Option<String>, DbError> {
+        sqlx::query!(
+            r"
+UPDATE session
+SET repository_common_dir = ?
+WHERE id = ? AND repository_common_dir IS NULL
+",
+            common_dir,
+            id
+        )
+        .execute(&self.0)
+        .await?;
+
+        self.load_session_repository_common_dir(id).await
     }
 
     async fn load_session_published_commit(&self, id: &str) -> Result<Option<String>, DbError> {

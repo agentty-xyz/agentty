@@ -157,7 +157,7 @@ fn a_worktree_whose_owner_did_not_succeed_or_that_no_node_uses_is_not_settled() 
 }
 
 /// What a host reads for one worktree whose remote Git pushes to.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct NodePublishFacts {
     consent: NodePublishConsent,
     forge: Option<ForgeKind>,
@@ -191,11 +191,9 @@ fn decide(facts: NodePublishFacts) -> NodePublishReadiness {
     }
 }
 
-#[test]
-fn readiness_checks_consent_before_the_worktree() {
-    // Arrange: each worktree condition with consent, and consent missing
-    // or declined, which comes first.
-    let cases = [
+/// Each worktree stage with the wait it holds a consented worktree in.
+fn worktree_stages() -> Vec<(NodePublishWorktree, Option<NodePublishWait>)> {
+    vec![
         (NodePublishWorktree::Publishable, None),
         (
             NodePublishWorktree::NotReady,
@@ -216,6 +214,32 @@ fn readiness_checks_consent_before_the_worktree() {
         (
             NodePublishWorktree::Shallow,
             Some(NodePublishWait::ShallowHistory),
+        ),
+        (
+            NodePublishWorktree::OtherRepository {
+                found: "/elsewhere/.git".into(),
+                expected: "/repo/.git".into(),
+            },
+            Some(NodePublishWait::OtherRepository {
+                found: "/elsewhere/.git".into(),
+                expected: "/repo/.git".into(),
+            }),
+        ),
+        (
+            NodePublishWorktree::LinkedObjects,
+            Some(NodePublishWait::LinkedObjects),
+        ),
+        (
+            NodePublishWorktree::LinkedObjectsInfo,
+            Some(NodePublishWait::LinkedObjectsInfo),
+        ),
+        (
+            NodePublishWorktree::ObjectAlternates,
+            Some(NodePublishWait::ObjectAlternates),
+        ),
+        (
+            NodePublishWorktree::HttpObjectAlternates,
+            Some(NodePublishWait::HttpObjectAlternates),
         ),
         (
             NodePublishWorktree::TooManyCommits,
@@ -245,19 +269,26 @@ fn readiness_checks_consent_before_the_worktree() {
             NodePublishWorktree::UncleanCommitMessage,
             Some(NodePublishWait::UncleanCommitMessage),
         ),
-    ];
+    ]
+}
+
+#[test]
+fn readiness_checks_consent_before_the_worktree() {
+    // Arrange: each worktree condition with consent, and consent missing
+    // or declined, which comes first.
+    let cases = worktree_stages();
 
     for (worktree, wait) in cases {
         let facts = NodePublishFacts {
-            worktree,
+            worktree: worktree.clone(),
             ..ready()
         };
 
         // Act
-        let allowed = decide(facts);
+        let allowed = decide(facts.clone());
         let undecided = decide(NodePublishFacts {
             consent: NodePublishConsent::Undecided,
-            ..facts
+            ..facts.clone()
         });
         let declined = decide(NodePublishFacts {
             consent: NodePublishConsent::Declined,
@@ -343,7 +374,7 @@ fn readiness_checks_the_base_after_the_worktree() {
         let facts = NodePublishFacts { base, ..ready() };
 
         // Act
-        let readiness = decide(facts);
+        let readiness = decide(facts.clone());
         let still_working = decide(NodePublishFacts {
             worktree: NodePublishWorktree::StillWorking,
             ..facts
@@ -384,6 +415,14 @@ fn every_wait_has_distinct_host_wording() {
         NodePublishWait::ReadFailed,
         NodePublishWait::WorktreeBusy,
         NodePublishWait::ShallowHistory,
+        NodePublishWait::OtherRepository {
+            found: "/elsewhere/.git".into(),
+            expected: "/repo/.git".into(),
+        },
+        NodePublishWait::LinkedObjects,
+        NodePublishWait::LinkedObjectsInfo,
+        NodePublishWait::ObjectAlternates,
+        NodePublishWait::HttpObjectAlternates,
         NodePublishWait::TooManyCommits,
         NodePublishWait::CommitTooLarge,
         NodePublishWait::ReachesBelowBase,
@@ -392,7 +431,10 @@ fn every_wait_has_distinct_host_wording() {
     ];
 
     // Act
-    let mut wordings = waits.map(NodePublishWait::wording).to_vec();
+    let mut wordings = waits
+        .iter()
+        .map(NodePublishWait::wording)
+        .collect::<Vec<_>>();
     wordings.sort_unstable();
     wordings.dedup();
 
@@ -534,6 +576,10 @@ fn a_remote_git_refuses_to_push_to_holds_back_before_any_decision() {
         (
             NodeRemoteRefusal::RemoteHelper,
             NodePublishProblem::RemoteHelper,
+        ),
+        (
+            NodeRemoteRefusal::UnsafeAddress,
+            NodePublishProblem::UnsafeAddress,
         ),
     ];
 

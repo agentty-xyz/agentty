@@ -11,7 +11,7 @@ use ag_session::{
     EnvId, ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphCompletionGate,
     GraphContext, GraphDependency, GraphNode, GraphNodeProgress, GraphNodeStatus,
     GraphPostProcessing, GraphWorkspaceAccess, NodePublishProblem, NodePublishWait,
-    NodePullRequestState, SessionNodePublish, TaskWorktreeId,
+    NodePublishWorktree, NodePullRequestState, SessionNodePublish, TaskWorktreeId,
 };
 use ag_store::{NodePublishIntent, NodePullRequestFound};
 
@@ -1117,6 +1117,8 @@ fn real_git_with_range(range: Option<ag_git::CommitRange>) -> ag_git::MockGitCli
         .returning(|folder| RealGitClient.repo_url(folder));
     git.expect_remote_refusal()
         .returning(|folder, remote| RealGitClient.remote_refusal(folder, remote));
+    git.expect_remote_url()
+        .returning(|folder, remote| RealGitClient.remote_url(folder, remote));
     git.expect_is_worktree_clean()
         .returning(|folder| RealGitClient.is_worktree_clean(folder));
     git.expect_head_hash()
@@ -1125,6 +1127,10 @@ fn real_git_with_range(range: Option<ag_git::CommitRange>) -> ag_git::MockGitCli
         .returning(|folder, reference| RealGitClient.ref_hash(folder, reference));
     git.expect_is_shallow_repository()
         .returning(|folder| RealGitClient.is_shallow_repository(folder));
+    git.expect_object_store_refusal()
+        .returning(|folder, common_dir| RealGitClient.object_store_refusal(folder, common_dir));
+    git.expect_repository_common_dir()
+        .returning(|folder| RealGitClient.repository_common_dir(folder));
     match range {
         Some(range) => {
             git.expect_read_commit_range().returning(move |_, _, _| {
@@ -1139,4 +1145,45 @@ fn real_git_with_range(range: Option<ag_git::CommitRange>) -> ag_git::MockGitCli
     }
 
     git
+}
+
+#[test]
+fn each_object_store_refusal_holds_the_worktree_at_its_own_stage() {
+    // Arrange
+    let recorded = std::path::Path::new("/repo/.git");
+    let cases = [
+        (
+            ag_git::ObjectStoreRefusal::OtherRepository {
+                found: "/elsewhere/.git".into(),
+            },
+            NodePublishWorktree::OtherRepository {
+                found: "/elsewhere/.git".into(),
+                expected: "/repo/.git".into(),
+            },
+        ),
+        (
+            ag_git::ObjectStoreRefusal::LinkedObjects,
+            NodePublishWorktree::LinkedObjects,
+        ),
+        (
+            ag_git::ObjectStoreRefusal::LinkedObjectsInfo,
+            NodePublishWorktree::LinkedObjectsInfo,
+        ),
+        (
+            ag_git::ObjectStoreRefusal::Alternates,
+            NodePublishWorktree::ObjectAlternates,
+        ),
+        (
+            ag_git::ObjectStoreRefusal::HttpAlternates,
+            NodePublishWorktree::HttpObjectAlternates,
+        ),
+    ];
+
+    for (refusal, expected) in cases {
+        // Act
+        let stage = super::store_wait(refusal, recorded);
+
+        // Assert
+        assert_eq!(stage, expected);
+    }
 }

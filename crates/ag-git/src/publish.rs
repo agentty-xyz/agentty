@@ -4,12 +4,14 @@
 //! Every push names the value it expects the remote branch to hold, never a
 //! bare `--force-with-lease`, whose expectation is the remote-tracking ref
 //! that any background `git fetch` moves. A push sends only its one refspec:
-//! it pushes no submodule and no tag, signs nothing, sends no push option the
-//! user configured, and refuses a remote configured as a mirror, one with
-//! several URLs, and one whose push URL differs from the fetch URL its reads
-//! use. Its status reading and its object ID and name checks also serve the
-//! session push in `sync`, which pushes the session's own remote as the user
-//! configured it and refuses none of these.
+//! it pushes no submodule and no tag, signs nothing, and sends no push
+//! option. The push and the remote reads reach one address the caller
+//! passes, through a [`NetworkRepository`] that ignores the repository's
+//! configuration; [`remote_refusal`] tells beforehand whether the remote
+//! the repository configures is one to read that address from. Its status
+//! reading and its object ID and name checks also serve the session push in
+//! `sync`, which pushes the session's own remote as the user configured it
+//! and refuses none of these.
 //!
 //! Verified with Git 2.54 against a local bare remote, and to verify against
 //! a real forge before first use: that Git prints the porcelain summaries
@@ -20,6 +22,7 @@
 use std::path::PathBuf;
 
 use crate::GitError;
+use crate::network::{NETWORK_REMOTE, NetworkRepository};
 use crate::repo::{
     AsyncGitCommand, AsyncGitCommandRunner, ProcessAsyncGitCommandRunner,
     run_git_command_with_runner, run_history_git_command,
@@ -39,8 +42,6 @@ pub enum CommitPushOutcome {
     /// changed: it exists where none was expected, it is missing where one
     /// was, or someone else moved it.
     LeaseRefused,
-    /// The remote cannot be pushed to safely, so nothing was sent.
-    RemoteRefused(RemoteRefusal),
     /// The remote refused the update, for a reason of its own such as a
     /// hook or a protection rule, so the branch did not change.
     Rejected {
@@ -86,93 +87,92 @@ pub enum RemoteRefusal {
     /// The remote names a remote helper through `remote.<name>.vcs`, a
     /// program Git would hand the push to.
     RemoteHelper,
+    /// The remote's address is neither HTTPS, SSH, nor a local path, such
+    /// as `http://`, `git://`, or a `<transport>::` address naming a program
+    /// to run, which the host never speaks.
+    UnsafeAddress,
 }
 
-/// Environment under which Git prints untranslated status words and
-/// fetches no object on demand.
-fn untranslated() -> Vec<(String, String)> {
-    let mut environment = history_environment();
-    environment.push(("LC_ALL".to_string(), "C".to_string()));
-
-    environment
-}
-
-/// Pushes `commit` to `refs/heads/<remote_branch>` on `remote` only while
+/// Pushes `commit` to `refs/heads/<remote_branch>` at `url` only while
 /// that branch holds `expected`: absent when `expected` is `None`, the
-/// named commit otherwise. The commit is pushed by its object ID, whatever
-/// the worktree checks out.
+/// named commit otherwise. The commit is pushed by its object ID from the
+/// objects of the common Git directory `common_dir`, as the host recorded
+/// it, through a [`NetworkRepository`], so nothing the repository
+/// configures takes part.
 ///
 /// # Errors
 /// Returns an error for a commit or expectation that is no full, non-zero
-/// object ID, a remote or branch name that could be read as an option or a
-/// refspec, and a push that fails for any reason other than the lease.
+/// object ID, a branch name that could be read as an option or a refspec,
+/// an address [`NetworkRepository::open`] refuses, and a push that fails for
+/// any reason other than the lease or the remote's rejection.
 pub(crate) async fn push_commit_with_lease(
-    repo_path: PathBuf,
-    remote: String,
+    common_dir: PathBuf,
+    url: String,
     commit: String,
     remote_branch: String,
     expected: Option<String>,
 ) -> Result<CommitPushOutcome, GitError> {
-    push_commit_with_lease_with_runner(
-        repo_path,
-        (remote, commit, remote_branch, expected),
-        &ProcessAsyncGitCommandRunner,
-    )
-    .await
-}
-
-/// See [`push_commit_with_lease`].
-pub(crate) async fn push_commit_with_lease_with_runner(
-    repo_path: PathBuf,
-    (remote, commit, remote_branch, expected): (String, String, String, Option<String>),
-    command_runner: &dyn AsyncGitCommandRunner,
-) -> Result<CommitPushOutcome, GitError> {
-    check_name("remote", &remote)?;
     check_name("remote branch", &remote_branch)?;
     check_object_id(&commit)?;
     if let Some(expected) = &expected {
         check_object_id(expected)?;
     }
-    if let Some(refusal) = remote_refusal_with_runner(&repo_path, &remote, command_runner).await? {
-        return Ok(CommitPushOutcome::RemoteRefused(refusal));
-    }
+    let network = NetworkRepository::open(common_dir, &url).await?;
     let destination = format!("refs/heads/{remote_branch}");
-    let arguments = vec![
-        "-c".to_string(),
-        "core.commitGraph=false".to_string(),
-        "-c".to_string(),
-        "push.pushOption=".to_string(),
-        "push".to_string(),
-        "--porcelain".to_string(),
-        "--no-recurse-submodules".to_string(),
-        "--no-follow-tags".to_string(),
-        "--no-signed".to_string(),
-        format!(
-            "--force-with-lease={destination}:{}",
-            expected.unwrap_or_default()
-        ),
-        remote,
-        format!("{commit}:{destination}"),
-    ];
-    let output = command_runner
-        .run(AsyncGitCommand::new(repo_path, arguments).with_environment(untranslated()))
+    let lease = format!(
+        "--force-with-lease={destination}:{}",
+        expected.unwrap_or_default()
+    );
+    let refspec = format!("{commit}:{destination}");
+    let output = ProcessAsyncGitCommandRunner
+        .run(network.command(&[
+            "-c",
+            "push.pushOption=",
+            "push",
+            "--porcelain",
+            "--no-recurse-submodules",
+            "--no-follow-tags",
+            "--no-signed",
+            &lease,
+            "--",
+            NETWORK_REMOTE,
+            &refspec,
+        ]))
         .await?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    match push_status(&stdout, &destination) {
+
+    push_answer(
+        &String::from_utf8_lossy(&output.stdout),
+        &network.redact(&String::from_utf8_lossy(&output.stderr)),
+        output.success(),
+        &destination,
+    )
+}
+
+/// What a push of one commit to `destination` did, from Git's porcelain
+/// `stdout`, its `stderr` with the address's secrets removed, and whether
+/// it exited successfully. Only the exact status of the destination is an
+/// outcome; anything else is an error.
+///
+/// # Errors
+/// Returns an error for any status but those of an outcome.
+pub(crate) fn push_answer(
+    stdout: &str,
+    stderr: &str,
+    success: bool,
+    destination: &str,
+) -> Result<CommitPushOutcome, GitError> {
+    match push_status(stdout, destination) {
         Some(('=', "[up to date]")) => Ok(CommitPushOutcome::AlreadyThere),
-        Some((' ' | '+' | '*', _)) if output.success() => Ok(CommitPushOutcome::Pushed),
+        Some((' ' | '+' | '*', _)) if success => Ok(CommitPushOutcome::Pushed),
         Some(('!', "[rejected] (stale info)")) => Ok(CommitPushOutcome::LeaseRefused),
         Some(('!', summary)) if summary.starts_with("[remote rejected]") => {
             Ok(CommitPushOutcome::Rejected {
-                remote_lines: remote_lines(&String::from_utf8_lossy(&output.stderr)),
+                remote_lines: remote_lines(stderr),
             })
         }
         _ => Err(GitError::CommandFailed {
             command: "git push --porcelain".to_string(),
-            stderr: format!(
-                "Git push of a commit failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
+            stderr: format!("Git push of a commit failed: {}", stderr.trim()),
         }),
     }
 }
@@ -272,73 +272,105 @@ async fn remote_refusal_with_runner(
     if fetch_urls.trim() != push_urls.trim() {
         return Ok(Some(RemoteRefusal::PushUrlDiffers));
     }
+    if !is_spoken_address(fetch_urls.trim()) {
+        return Ok(Some(RemoteRefusal::UnsafeAddress));
+    }
 
     Ok(None)
 }
 
-/// Returns the commit `refs/heads/<remote_branch>` holds on `remote`, as the
-/// remote answers now, or `None` when the branch does not exist there.
+/// Returns the commit `refs/heads/<remote_branch>` holds at `url`, as the
+/// remote answers now through a [`NetworkRepository`], or `None` when the
+/// branch does not exist there.
 ///
 /// # Errors
-/// Returns an error for a remote or branch name that could be read as an
-/// option, a remote that [`remote_refusal`] refuses, a failed
-/// `git ls-remote`, and an answer that names no full object ID.
+/// Returns an error for a branch name that could be read as an option, an
+/// address [`NetworkRepository::open`] refuses, a failed `git ls-remote`,
+/// and an answer that names no full object ID.
 pub(crate) async fn remote_branch_head(
-    repo_path: PathBuf,
-    remote: String,
+    common_dir: PathBuf,
+    url: String,
     remote_branch: String,
 ) -> Result<Option<String>, GitError> {
-    remote_branch_head_with_runner(
-        repo_path,
-        remote,
-        remote_branch,
-        &ProcessAsyncGitCommandRunner,
-    )
-    .await
+    check_name("remote branch", &remote_branch)?;
+    let network = NetworkRepository::open(common_dir, &url).await?;
+
+    advertised_head(&network, &remote_branch).await
 }
 
-/// See [`remote_branch_head`].
-pub(crate) async fn remote_branch_head_with_runner(
-    repo_path: PathBuf,
-    remote: String,
+/// Returns the commit `refs/heads/<remote_branch>` holds at `url`, fetched
+/// by its ID into the repository's objects through a [`NetworkRepository`],
+/// or `None` when the branch does not exist there. No ref and no
+/// `FETCH_HEAD` is written in the repository.
+///
+/// # Errors
+/// Returns what [`remote_branch_head`] returns, and an error when the
+/// fetch fails.
+pub(crate) async fn fetch_branch_tip(
+    common_dir: PathBuf,
+    url: String,
     remote_branch: String,
-    command_runner: &dyn AsyncGitCommandRunner,
 ) -> Result<Option<String>, GitError> {
-    check_name("remote", &remote)?;
     check_name("remote branch", &remote_branch)?;
-    if remote_refusal_with_runner(&repo_path, &remote, command_runner)
-        .await?
-        .is_some()
-    {
-        return Err(GitError::OutputParse(
-            "The remote is not one Agentty reads a pushed branch from".to_string(),
-        ));
+    let network = NetworkRepository::open(common_dir, &url).await?;
+    let Some(tip) = advertised_head(&network, &remote_branch).await? else {
+        return Ok(None);
+    };
+    let output = ProcessAsyncGitCommandRunner
+        .run(network.command(&[
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            "--refmap=",
+            "--",
+            NETWORK_REMOTE,
+            &tip,
+        ]))
+        .await?;
+    if !output.success() {
+        return Err(network_failure("git fetch", &network, &output.stderr));
     }
+
+    Ok(Some(tip))
+}
+
+/// What `network`'s remote advertises for `refs/heads/<remote_branch>`.
+async fn advertised_head(
+    network: &NetworkRepository,
+    remote_branch: &str,
+) -> Result<Option<String>, GitError> {
     let destination = format!("refs/heads/{remote_branch}");
-    let stdout = run_git_command_with_runner(
-        AsyncGitCommand::new(
-            repo_path,
-            vec![
-                "ls-remote".to_string(),
-                "--heads".to_string(),
-                remote,
-                destination.clone(),
-            ],
-        ),
-        "Git ls-remote failed",
-        command_runner,
-    )
-    .await?;
-    let head = stdout.lines().find_map(|line| {
-        line.split_once('\t')
-            .filter(|(_, reference)| *reference == destination)
-            .map(|(commit, _)| commit.to_string())
-    });
+    let output = ProcessAsyncGitCommandRunner
+        .run(network.command(&["ls-remote", "--heads", "--", NETWORK_REMOTE, &destination]))
+        .await?;
+    if !output.success() {
+        return Err(network_failure("git ls-remote", network, &output.stderr));
+    }
+    let head = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| {
+            line.split_once('\t')
+                .filter(|(_, reference)| *reference == destination)
+                .map(|(commit, _)| commit.to_string())
+        });
     if let Some(head) = &head {
         check_object_id(head)?;
     }
 
     Ok(head)
+}
+
+/// The error of a network `command` that failed with `stderr`, without the
+/// secrets `network`'s address carries.
+fn network_failure(command: &str, network: &NetworkRepository, stderr: &[u8]) -> GitError {
+    GitError::CommandFailed {
+        command: command.to_string(),
+        stderr: format!(
+            "Git could not reach the remote: {}",
+            network.redact(String::from_utf8_lossy(stderr).trim())
+        ),
+    }
 }
 
 /// Returns whether `ancestor` is `descendant` or one of its ancestors in the
@@ -473,6 +505,16 @@ fn parse_shallow_answer(answer: &str) -> Result<bool, GitError> {
         other => Err(GitError::OutputParse(format!(
             "Git answered `{other}` to whether the repository is shallow"
         ))),
+    }
+}
+
+/// Whether `url` is an address the host speaks: HTTPS, SSH, either as a
+/// URL or in the `user@host:path` form, or a local path, which a remote
+/// the user consented to on a forge never is.
+fn is_spoken_address(url: &str) -> bool {
+    match url.split_once("://") {
+        Some((scheme, _)) => matches!(scheme, "https" | "ssh"),
+        None => !url.contains("::") && !url.starts_with('-'),
     }
 }
 

@@ -6,7 +6,7 @@ use ag_forge::{ReviewRequestHead, ReviewRequestState, ReviewRequestState as Foun
 
 use super::{
     NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice, NodePushNext,
-    NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason, NodeRemoteRefusal,
+    NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason,
 };
 use crate::{
     NodePullRequest, NodePullRequestState, NodePullRequestState as Record, TaskWorktreeId,
@@ -196,22 +196,6 @@ fn each_push_outcome_gives_its_next_step() {
             NodePushNext::ReadRemote(NodeRemoteReadReason::PushFailed {
                 needs_sign_in: true,
             }),
-        ),
-        (
-            NodePushOutcome::RemoteRefused(NodeRemoteRefusal::NotConfigured),
-            NodePushNext::Stop(NodePublishProblem::RemoteNotConfigured),
-        ),
-        (
-            NodePushOutcome::RemoteRefused(NodeRemoteRefusal::PushUrlDiffers),
-            NodePushNext::Stop(NodePublishProblem::PushUrlDiffers),
-        ),
-        (
-            NodePushOutcome::RemoteRefused(NodeRemoteRefusal::SeveralUrls),
-            NodePushNext::Stop(NodePublishProblem::SeveralUrls),
-        ),
-        (
-            NodePushOutcome::RemoteRefused(NodeRemoteRefusal::Mirror),
-            NodePushNext::Stop(NodePublishProblem::Mirror),
         ),
         (
             NodePushOutcome::Rejected,
@@ -419,6 +403,7 @@ fn every_problem_is_worded_briefly_by_the_host_and_names_no_forge() {
         NodePublishProblem::SeveralUrls,
         NodePublishProblem::Mirror,
         NodePublishProblem::RemoteHelper,
+        NodePublishProblem::UnsafeAddress,
         NodePublishProblem::RemoteRejected,
         NodePublishProblem::BaseCommitNotOnRemote,
         NodePublishProblem::ForeignRemoteBranch,

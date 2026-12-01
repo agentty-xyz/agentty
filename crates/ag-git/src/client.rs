@@ -18,15 +18,15 @@ use super::{
     check_pre_commit_hook_ready, clean_ignored, commit_all, commit_all_preserving_single_commit,
     commit_messages_since, commit_reaches, create_worktree, current_upstream_reference,
     delete_branch, delete_branch_at, detect_git_info, diff, diff_changed_files, diff_stats,
-    fetch_remote, find_git_repo_root, get_ahead_behind, get_ref_ahead_behind, has_commits_since,
-    has_merge_conflicts, has_unmerged_paths, head_commit_message, head_hash, head_short_hash,
-    in_progress_operation, is_ancestor, is_rebase_in_progress, is_shallow_repository,
-    is_worktree_clean, list_conflicted_files, list_local_commit_titles,
+    fetch_branch_tip, fetch_remote, find_git_repo_root, get_ahead_behind, get_ref_ahead_behind,
+    has_commits_since, has_merge_conflicts, has_unmerged_paths, head_commit_message, head_hash,
+    head_short_hash, in_progress_operation, is_ancestor, is_rebase_in_progress,
+    is_shallow_repository, is_worktree_clean, list_conflicted_files, list_local_commit_titles,
     list_staged_conflict_marker_files, list_upstream_commit_titles, main_checkout_working_tree,
     main_repo_root, prune_worktrees, pull_rebase, push_commit_with_lease, push_current_branch,
     push_session_branch, read_commit_range, rebase, rebase_continue, rebase_start, ref_hash,
-    remote_branch_exists, remote_branch_head, remote_refusal, remove_worktree, repo_url,
-    run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync,
+    remote_branch_exists, remote_branch_head, remote_refusal, remote_url, remove_worktree,
+    repo_url, run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync,
     tracked_rule_ignored_directories, tracked_worktree_status, tracks_lfs_files, unlock_worktree,
     worktree_lock, worktree_status,
 };
@@ -511,35 +511,92 @@ pub trait GitClient: Send + Sync {
     ) -> GitFuture<Result<bool, GitError>>;
 
     /// Pushes `commit`, by its object ID, to `refs/heads/<remote_branch>`
-    /// on `remote` only while that branch holds `expected`: absent when
+    /// at `url` only while that branch holds `expected`: absent when
     /// `expected` is `None`, the named commit otherwise. A background fetch
-    /// never weakens the lease, since it names its expectation.
+    /// never weakens the lease, since it names its expectation. The push
+    /// runs with the repository's configuration ignored, from the objects
+    /// of the common Git directory `common_dir` as the host recorded it, so
+    /// only the user's global and system configuration take part, and
+    /// speaks only HTTPS, SSH, or a local path. A store
+    /// [`Self::object_store_refusal`] refuses is never pushed from.
     ///
     /// # Errors
     /// Returns an error for a commit or expectation that is no full object
-    /// ID, a name Git could read as an option or a refspec, and a push that
-    /// fails for any reason other than the lease.
+    /// ID, a name Git could read as an option or a refspec, an address with
+    /// a control character or a leading `-`, and a push that fails for any
+    /// reason other than the lease or the remote's rejection. No error holds
+    /// a user name or token the address carries.
     fn push_commit_with_lease(
         &self,
-        repo_path: PathBuf,
-        remote: String,
+        common_dir: PathBuf,
+        url: String,
         commit: String,
         remote_branch: String,
         expected: Option<String>,
     ) -> GitFuture<Result<crate::CommitPushOutcome, GitError>>;
 
-    /// Returns the commit `refs/heads/<remote_branch>` holds on `remote` as
-    /// the remote answers now, or `None` when it does not exist there.
+    /// Returns the commit `refs/heads/<remote_branch>` holds at `url` as
+    /// the remote answers now, or `None` when it does not exist there, read
+    /// as [`Self::push_commit_with_lease`] pushes.
+    ///
+    /// # Errors
+    /// Returns an error for a name Git could read as an option, an address
+    /// the push refuses, and when the remote cannot be read. No error holds
+    /// a user name or token the address carries.
+    fn remote_branch_head(
+        &self,
+        common_dir: PathBuf,
+        url: String,
+        remote_branch: String,
+    ) -> GitFuture<Result<Option<String>, GitError>>;
+
+    /// Returns the commit `refs/heads/<remote_branch>` holds at `url`,
+    /// fetched by its ID into the repository's objects, or `None` when the
+    /// branch does not exist there, read as
+    /// [`Self::push_commit_with_lease`] pushes. No ref and no `FETCH_HEAD`
+    /// is written.
+    ///
+    /// # Errors
+    /// Returns what [`Self::remote_branch_head`] returns, and an error when
+    /// the fetch fails.
+    fn fetch_branch_tip(
+        &self,
+        common_dir: PathBuf,
+        url: String,
+        remote_branch: String,
+    ) -> GitFuture<Result<Option<String>, GitError>>;
+
+    /// Returns why the host does not read or push the objects of the
+    /// repository or worktree at `repo_path`, or `None` when it does: its
+    /// common Git directory must be `common_dir`, as the host recorded it,
+    /// with a real `objects` directory, no link at `objects/info`, and no
+    /// alternates file, since a push could carry objects of another
+    /// repository through any of them.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot name the worktree's common
+    /// directory.
+    fn object_store_refusal(
+        &self,
+        repo_path: PathBuf,
+        common_dir: PathBuf,
+    ) -> GitFuture<Result<Option<crate::ObjectStoreRefusal>, GitError>>;
+
+    /// Returns the common Git directory of the repository or worktree at
+    /// `repo_path`, with every link resolved, for the host to record.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot name it or it cannot be resolved.
+    fn repository_common_dir(&self, repo_path: PathBuf) -> GitFuture<Result<PathBuf, GitError>>;
+
+    /// Returns the address of `remote` as Git reaches it from `repo_path`,
+    /// after its address rewriting, unchanged otherwise.
     ///
     /// # Errors
     /// Returns an error for a name Git could read as an option and when the
-    /// remote cannot be read.
-    fn remote_branch_head(
-        &self,
-        repo_path: PathBuf,
-        remote: String,
-        remote_branch: String,
-    ) -> GitFuture<Result<Option<String>, GitError>>;
+    /// remote has no address.
+    fn remote_url(&self, repo_path: PathBuf, remote: String)
+    -> GitFuture<Result<String, GitError>>;
 
     /// Returns why `remote` is not one the host pushes to, or `None` when it
     /// is: a configured remote, not a mirror, whose push URL is its fetch
@@ -1059,24 +1116,53 @@ impl GitClient for RealGitClient {
 
     fn push_commit_with_lease(
         &self,
-        repo_path: PathBuf,
-        remote: String,
+        common_dir: PathBuf,
+        url: String,
         commit: String,
         remote_branch: String,
         expected: Option<String>,
     ) -> GitFuture<Result<crate::CommitPushOutcome, GitError>> {
         Box::pin(async move {
-            push_commit_with_lease(repo_path, remote, commit, remote_branch, expected).await
+            push_commit_with_lease(common_dir, url, commit, remote_branch, expected).await
         })
     }
 
     fn remote_branch_head(
         &self,
-        repo_path: PathBuf,
-        remote: String,
+        common_dir: PathBuf,
+        url: String,
         remote_branch: String,
     ) -> GitFuture<Result<Option<String>, GitError>> {
-        Box::pin(async move { remote_branch_head(repo_path, remote, remote_branch).await })
+        Box::pin(async move { remote_branch_head(common_dir, url, remote_branch).await })
+    }
+
+    fn fetch_branch_tip(
+        &self,
+        common_dir: PathBuf,
+        url: String,
+        remote_branch: String,
+    ) -> GitFuture<Result<Option<String>, GitError>> {
+        Box::pin(async move { fetch_branch_tip(common_dir, url, remote_branch).await })
+    }
+
+    fn object_store_refusal(
+        &self,
+        repo_path: PathBuf,
+        common_dir: PathBuf,
+    ) -> GitFuture<Result<Option<crate::ObjectStoreRefusal>, GitError>> {
+        Box::pin(async move { crate::network::object_store_refusal(repo_path, common_dir).await })
+    }
+
+    fn repository_common_dir(&self, repo_path: PathBuf) -> GitFuture<Result<PathBuf, GitError>> {
+        Box::pin(async move { crate::network::repository_common_dir(repo_path).await })
+    }
+
+    fn remote_url(
+        &self,
+        repo_path: PathBuf,
+        remote: String,
+    ) -> GitFuture<Result<String, GitError>> {
+        Box::pin(async move { remote_url(repo_path, remote).await })
     }
 
     fn is_ancestor(
