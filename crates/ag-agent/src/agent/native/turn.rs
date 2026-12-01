@@ -47,8 +47,9 @@ pub(crate) struct NativePrompt<'a> {
     pub(crate) protocol_profile: ProtocolRequestProfile,
     /// Prior transcript for sessions restarted without harness history.
     pub(crate) replay_transcript: Option<&'a str>,
-    /// Session worktree.
-    pub(crate) workspace_root: &'a std::path::Path,
+    /// Session worktree, or `None` for a request that does not use its
+    /// workspace and so carries no workspace policy.
+    pub(crate) workspace_root: Option<&'a std::path::Path>,
 }
 
 impl NativePrompt<'_> {
@@ -113,6 +114,10 @@ pub(crate) fn parse_output(
 /// Runs one stateless utility prompt with the request's permissions and
 /// provider-call budget.
 ///
+/// A request that does not use its workspace, such as text generation, is
+/// sent with the response contract and its prompt alone: no tools, no
+/// instruction files, and no workspace policy.
+///
 /// # Errors
 /// Returns [`NativeTurnError::Stopped`] when cancelled, or a diagnostic for
 /// unsupported controls, configuration, provider, settlement, or protocol
@@ -130,21 +135,28 @@ pub(crate) async fn run_one_shot(
     let environment = with_stored_api_keys(environment).await;
     let profile = request.request_kind.protocol_profile();
     let repository = config::repository(&request.folder, &environment)?;
-    // Kept until the run settles; dropping it removes the run's temporary
-    // directory.
-    let (sandbox, _temporary_directory) = config
-        .utility_sandbox(&request.folder, &environment)
-        .await?;
-    // One-shot requests carry no tool environment, and utility runs have
-    // no question to ask the user through.
-    let options = RunOptions::new(
-        profile,
-        request.permission_mode,
-        &environment,
-        &ag_contracts::ToolEnvironment::default(),
-        &sandbox,
-        false,
-    )?;
+    let uses_workspace = request.request_kind.uses_workspace();
+    // The temporary directory is kept until the run settles; dropping it
+    // removes it.
+    let (options, _temporary_directory) = if uses_workspace {
+        let (sandbox, temporary_directory) = config
+            .utility_sandbox(&request.folder, &environment)
+            .await?;
+        // One-shot requests carry no tool environment, and utility runs
+        // have no question to ask the user through.
+        let options = RunOptions::new(
+            profile,
+            request.permission_mode,
+            &environment,
+            &ag_contracts::ToolEnvironment::default(),
+            &sandbox,
+            false,
+        )?;
+
+        (options, Some(temporary_directory))
+    } else {
+        (RunOptions::without_tools(profile)?, None)
+    };
     let running_context_window = config::running_context_window(&selection, &environment).await?;
     let activity_tx = request.activity_tx.clone();
     let harness = selection.harness(
@@ -152,6 +164,7 @@ pub(crate) async fn run_one_shot(
             approval: None,
             compacts: false,
             environment: &environment,
+            instruction_files: uses_workspace,
             reasoning_level: request.reasoning_level,
             repository: &repository,
             running_context_window,
@@ -171,7 +184,7 @@ pub(crate) async fn run_one_shot(
         prompt: &request.prompt,
         protocol_profile: profile,
         replay_transcript: None,
-        workspace_root: &request.folder,
+        workspace_root: uses_workspace.then_some(&request.folder),
     }
     .render()?;
     let meter = UsageMeter::new(&selection, &environment, running_context_window);

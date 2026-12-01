@@ -74,7 +74,7 @@ impl GraphProposalReplyDecision {
                     graph_reply_decision::DECISION_PROVIDER_CALLS,
                 )),
                 reasoning_level: ReasoningLevel::default(),
-                request_kind: ag_contracts::AgentRequestKind::UtilityPrompt,
+                request_kind: ag_contracts::AgentRequestKind::TextGeneration,
                 speed_mode: SpeedMode::Normal,
             })
             .await;

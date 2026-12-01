@@ -3211,7 +3211,7 @@ impl SessionManager {
                     model: (session_agent.model()).as_str().to_string(),
                     permission_mode: ag_contracts::PermissionMode::ReadOnly,
                     prompt: prompt.to_string(),
-                    request_kind: AgentRequestKind::UtilityPrompt,
+                    request_kind: AgentRequestKind::TextGeneration,
                     reasoning_level,
                     speed_mode,
                 })

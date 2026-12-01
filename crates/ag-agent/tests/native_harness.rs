@@ -2659,6 +2659,91 @@ async fn utility_run_charges_the_budget_and_parses_the_answer() {
     assert_eq!(request_bodies(&server).await.len(), 1);
 }
 
+/// A text generation run, such as a session title, sends the response
+/// contract and its prompt alone, while a utility run in the same worktree
+/// keeps its instruction files, `read` tool, and workspace policy.
+#[tokio::test]
+async fn text_generation_run_sends_no_instruction_files_tools_or_workspace_policy() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "Name this session",
+        utility_answer("Harness title"),
+        1,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    std::fs::write(
+        data_root.path().join("AGENTS.md"),
+        "Global rule from Agentty",
+    )
+    .expect("global instruction file");
+    let worktree = tempfile::tempdir().expect("worktree");
+    std::fs::write(
+        worktree.path().join("AGENTS.md"),
+        "Root rule of the repository",
+    )
+    .expect("repository instruction file");
+    let client = RealOneShotClient::pooled(None)
+        .with_native_harness(config(data_root.path(), environment(&server)));
+    let mut text_generation = utility_request(worktree.path(), None);
+    text_generation.request_kind = AgentRequestKind::TextGeneration;
+
+    // Act
+    let submission = client.submit(text_generation).await;
+    let utility = client.submit(utility_request(worktree.path(), None)).await;
+
+    // Assert
+    assert_eq!(
+        submission
+            .expect("text generation should succeed")
+            .response
+            .answer,
+        "Harness title"
+    );
+    assert!(utility.is_ok());
+    let bodies = request_bodies(&server).await;
+    assert_eq!(bodies.len(), 2, "one request per run");
+    let (text_generation, utility) = (&bodies[0], &bodies[1]);
+    let policy = [
+        "Global rule from Agentty",
+        "Root rule of the repository",
+        "Instruction files",
+        "File path output requirements:",
+        "Workspace isolation requirements:",
+        "Quality check requirements:",
+        "Instruction boundaries:",
+    ];
+    for text in policy {
+        assert!(!text_generation.contains(text), "{text}");
+        assert!(utility.contains(text), "{text}");
+    }
+    let request: Value = serde_json::from_str(text_generation).expect("request JSON");
+    assert_eq!(request.get("tools"), None);
+    let messages = request["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 1, "no system message: {messages:?}");
+    assert_eq!(messages[0]["role"], "user");
+    let prompt = messages[0]["content"].as_str().expect("prompt text");
+    assert!(prompt.starts_with(FULL_CONTRACT), "{prompt}");
+    assert!(prompt.contains(r#"return only `{"answer":"..."}`"#));
+    assert!(prompt.ends_with("Name this session"), "{prompt}");
+    assert_eq!(
+        request["response_format"]["json_schema"]["schema"]["required"],
+        json!(["answer"])
+    );
+    let utility: Value = serde_json::from_str(utility).expect("request JSON");
+    assert_eq!(utility["tools"][0]["function"]["name"], "read");
+    assert_eq!(utility["response_format"], request["response_format"]);
+    assert_eq!(
+        std::fs::read_dir(data_root.path().join(".utility"))
+            .expect("utility temporary parent")
+            .count(),
+        0,
+        "text generation creates no temporary directory"
+    );
+}
+
 /// Utility prompts report no notices, so an edit-mode one refuses to run
 /// commands without the sandbox, which this process never dispatches, and
 /// says why before any provider call.

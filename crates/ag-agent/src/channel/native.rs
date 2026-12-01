@@ -183,7 +183,7 @@ async fn run_session_turn(
         prompt: &prompt_text,
         protocol_profile: profile,
         replay_transcript: replay_transcript.as_deref(),
-        workspace_root: &req.folder,
+        workspace_root: Some(&req.folder),
     }
     .render()?;
     let input_digest = input_digest(&input);
@@ -617,6 +617,7 @@ impl SessionOpener<'_> {
                 .map(|approvals| approvals as Arc<dyn ApprovalHandler>),
             compacts: self.compacts,
             environment: self.environment,
+            instruction_files: true,
             reasoning_level: self.reasoning_level,
             repository: self.repository,
             running_context_window: self.running_context_window,

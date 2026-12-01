@@ -9,7 +9,7 @@ use askama::Template;
 use crate::envelope::{
     ProtocolSchemaInstructionMode, REPAIR_PARSE_ERROR_MAX_BYTES, REPAIR_PAYLOAD_MAX_BYTES,
     build_protocol_repair_prompt, prepend_protocol_instructions, prepend_protocol_refresh_reminder,
-    render_template, workspace_instructions,
+    prepend_response_contract, render_template, workspace_instructions,
 };
 use crate::model::ProtocolRequestProfile;
 
@@ -191,6 +191,55 @@ fn test_prepend_protocol_instructions_reuses_same_contract_for_one_shot() {
     assert!(!rendered_prompt.contains("\"review_comment_outcomes\""));
     assert!(!rendered_prompt.contains("\"summary\""));
     assert!(rendered_prompt.ends_with(prompt));
+}
+
+#[test]
+fn response_contract_carries_the_protocol_without_workspace_policy() {
+    // Arrange
+    let prompt = "Generate title";
+    let full_contract = prepend_protocol_instructions(
+        prompt,
+        ProtocolRequestProfile::UtilityPrompt,
+        ProtocolSchemaInstructionMode::TransportSchema,
+        test_workspace_root(),
+    );
+
+    // Act
+    let transport_contract = prepend_response_contract(
+        prompt,
+        ProtocolRequestProfile::UtilityPrompt,
+        ProtocolSchemaInstructionMode::TransportSchema,
+    );
+    let prompt_contract = prepend_response_contract(
+        prompt,
+        ProtocolRequestProfile::UtilityPrompt,
+        ProtocolSchemaInstructionMode::PromptSchema,
+    );
+
+    // Assert
+    for contract in [&transport_contract, &prompt_contract] {
+        assert!(contract.starts_with("Structured response protocol:"));
+        assert!(contract.contains("For this utility request"));
+        assert!(contract.contains(r#"{"answer":"..."}"#));
+        assert!(contract.ends_with(prompt));
+        for policy_heading in [
+            "File path output requirements:",
+            "Workspace isolation requirements:",
+            "Workspace root (JSON string data):",
+            "Quality check requirements:",
+            "Instruction boundaries:",
+        ] {
+            assert!(full_contract.contains(policy_heading), "{policy_heading}");
+            assert!(!contract.contains(policy_heading), "{policy_heading}");
+        }
+    }
+    assert!(!transport_contract.contains("Authoritative JSON Schema:"));
+    assert!(prompt_contract.contains("Authoritative JSON Schema:"));
+    assert!(
+        full_contract.ends_with(&transport_contract),
+        "the contract is the full envelope minus its workspace policy"
+    );
+    assert!(transport_contract.len() < 600, "{transport_contract}");
 }
 
 #[test]

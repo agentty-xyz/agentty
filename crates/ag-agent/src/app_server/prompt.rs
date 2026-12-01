@@ -58,7 +58,7 @@ pub(crate) fn turn_prompt_for_runtime(
         protocol_profile: request_kind.protocol_profile(),
         replay_transcript,
         schema_instruction_mode,
-        workspace_root,
+        workspace_root: request_kind.uses_workspace().then_some(workspace_root),
     })
     .map_err(AppServerError::prompt_render)?;
 
