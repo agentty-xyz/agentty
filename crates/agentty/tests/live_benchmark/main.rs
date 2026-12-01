@@ -1,6 +1,7 @@
 //! Manual, key-gated live benchmark: runs each repository task through
-//! `agentty run` on every provider whose credentials are set, in a scratch
-//! clone of this repository, and records pass/fail with the run's summary.
+//! `agentty run` on every harness provider whose credentials are set, or on
+//! the agent CLI selected by name, in a scratch clone of this repository, and
+//! records pass/fail with the run's summary.
 //!
 //! It makes live model calls, so it never runs in CI; see `README.md`.
 
@@ -13,7 +14,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use ag_session::SettingName;
+use ag_session::{AgentKind, SettingName};
 use agentty::db::{DB_DIR, DB_FILE, Database};
 use serde_json::{Map, Value, json};
 
@@ -102,8 +103,8 @@ struct Config {
 }
 
 impl Config {
-    /// Reads the selection and outputs, skipping providers whose
-    /// credentials are unset unless one was selected by name.
+    /// Reads the selection and outputs, skipping agent CLIs and providers
+    /// whose credentials are unset unless one was selected by name.
     fn from_env() -> Result<Self, DynError> {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -125,6 +126,16 @@ impl Config {
                 .as_deref()
                 .is_some_and(|filter| filter != provider.as_str())
             {
+                continue;
+            }
+            if provider_filter.is_none() && provider.agent() != AgentKind::Harness {
+                writeln!(
+                    stderr,
+                    "SKIP provider={} an agent CLI runs only when AGENTTY_BENCHMARK_PROVIDER \
+                     names it",
+                    provider.as_str()
+                )?;
+
                 continue;
             }
             match provider.credentials() {
@@ -189,8 +200,9 @@ async fn run_case(
     let project = scratch.path().canonicalize()?.join("project");
     let agentty_root = scratch.path().join("root");
     clone_repository(&config.source, &config.revision, &project)?;
+    let agent = provider.agent().to_string();
     let model = provider.model();
-    seed_settings(&agentty_root, &project, &model).await?;
+    seed_settings(&agentty_root, &project, &agent, &model).await?;
     let summary_path = scratch.path().join("summary.json");
     let log_path = config.output.join("logs").join(format!(
         "{}-{}-{repetition}.log",
@@ -204,7 +216,8 @@ async fn run_case(
         .arg("run")
         .arg("--project")
         .arg(&project)
-        .args(["--model", &model, "--prompt", case.prompt])
+        .args(["--agent", &agent, "--model", &model])
+        .args(["--prompt", case.prompt])
         .args(["--answer-questions", "fail", "--json-out"])
         .arg(&summary_path)
         .env("AGENTTY_ROOT", &agentty_root)
@@ -237,6 +250,7 @@ async fn run_case(
     }
     record.extend(
         json!({
+            "agent": agent,
             "case": case.name,
             "detail": detail,
             "exit_code": status.code(),
@@ -278,8 +292,13 @@ fn clone_repository(source: &Path, revision: &str, project: &Path) -> Result<(),
 }
 
 /// Registers `project` in a new database under `agentty_root` with every
-/// role setting on the harness model `model`.
-async fn seed_settings(agentty_root: &Path, project: &Path, model: &str) -> Result<(), DynError> {
+/// role setting on the backend `agent` and its model `model`.
+async fn seed_settings(
+    agentty_root: &Path,
+    project: &Path,
+    agent: &str,
+    model: &str,
+) -> Result<(), DynError> {
     let database = Database::open(&agentty_root.join(DB_DIR).join(DB_FILE)).await?;
     let project_id = database
         .projects()
@@ -287,9 +306,9 @@ async fn seed_settings(agentty_root: &Path, project: &Path, model: &str) -> Resu
         .await?;
     let settings = ROLE_SETTINGS
         .into_iter()
-        .flat_map(|(agent, model_setting)| {
+        .flat_map(|(agent_setting, model_setting)| {
             [
-                (agent, "harness".to_string()),
+                (agent_setting, agent.to_string()),
                 (model_setting, model.to_string()),
             ]
         })

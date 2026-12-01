@@ -11,6 +11,7 @@ use std::{env, fs};
 use ag_contracts::ReasoningLevel;
 use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, Tab};
+use agentty::domain::agent::AgentKind;
 use agentty::infra::db::{DB_DIR, DB_FILE, acquire_instance_lock};
 use agentty::infra::platform::DEFAULT_PLATFORM_URL;
 use agentty::runtime::headless::QuestionPolicy;
@@ -160,6 +161,10 @@ fn cli_parses_a_headless_run_with_the_trace_flags_after_it() {
     let no_prompt = Cli::try_parse_from(&run[..6]).expect_err("a prompt is required");
     let bad_effort = Cli::try_parse_from(run.into_iter().chain(["--effort", "extreme"]))
         .expect_err("unknown effort");
+    let on_claude = Cli::try_parse_from(run.into_iter().chain(["--agent", "claude"]))
+        .expect("an agent CLI run should parse");
+    let bad_agent = Cli::try_parse_from(run.into_iter().chain(["--agent", "cursor"]))
+        .expect_err("unknown agent");
 
     // Assert
     assert_eq!(cli.headless_project(), Some(Path::new("/tmp/project")));
@@ -174,6 +179,21 @@ fn cli_parses_a_headless_run_with_the_trace_flags_after_it() {
     assert_eq!(request.follow_ups, ["Next", "Last"]);
     assert_eq!(request.effort, Some(ReasoningLevel::Low));
     assert_eq!(request.answer_questions, QuestionPolicy::Fail);
+    assert_eq!(request.agent, AgentKind::Harness);
+    assert_eq!(
+        on_claude
+            .command
+            .as_ref()
+            .map(|Command::Run(args)| args.agent),
+        Some(AgentKind::Claude)
+    );
+    assert_eq!(bad_agent.kind(), ErrorKind::InvalidValue);
+    assert!(
+        bad_agent
+            .to_string()
+            .contains("[possible values: harness, claude, codex, antigravity]"),
+        "{bad_agent}"
+    );
     assert_eq!(both_prompts.kind(), ErrorKind::ArgumentConflict);
     assert_eq!(no_prompt.kind(), ErrorKind::MissingRequiredArgument);
     assert_eq!(bad_effort.kind(), ErrorKind::ValueValidation);

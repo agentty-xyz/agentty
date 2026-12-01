@@ -14,6 +14,7 @@ use ag_telemetry::otlp::{OtlpError, OtlpExport, Service};
 use ag_telemetry::{CaptureToolContent, Context, FutureExt as _, KeyValue, Outcome, Span};
 use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, platform_instance_name};
+use agentty::domain::agent::AgentKind;
 use agentty::domain::remote_url::parse_platform_url;
 use agentty::infra::db::{
     AppRepositories, DB_DIR, DB_FILE, Database, acquire_instance_lock,
@@ -22,6 +23,7 @@ use agentty::infra::db::{
 use agentty::infra::home::agentty_home;
 use agentty::infra::platform::{DEFAULT_PLATFORM_URL, HttpPlatformClient};
 use agentty::runtime::headless::{self, HeadlessRequest, QuestionPolicy};
+use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand};
 
 /// Command-line options for launching Agentty.
@@ -70,8 +72,9 @@ impl Cli {
 /// Commands that run instead of the terminal UI.
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Runs one native harness session without the terminal UI and leaves it
-    /// in review, for the terminal UI to open later.
+    /// Runs one session, on the native harness or an agent CLI, without the
+    /// terminal UI and leaves it in review, for the terminal UI to open
+    /// later.
     ///
     /// Exits 0 when the session reached review, 3 when a turn failed, 4 when
     /// a turn was cut off before it finished, and 5 when the session asked a
@@ -82,6 +85,16 @@ enum Command {
 /// Options of `agentty run`.
 #[derive(Debug, Args)]
 struct RunArgs {
+    /// Backend the session runs on: the native harness, or an agent CLI on
+    /// `PATH`.
+    #[arg(
+        long,
+        value_name = "KIND",
+        default_value = "harness",
+        value_parser = PossibleValuesParser::new(["harness", "claude", "codex", "antigravity"])
+            .try_map(|kind| kind.parse::<AgentKind>())
+    )]
+    agent: AgentKind,
     /// How to answer clarification questions: `first` picks each
     /// question's first option, `fail` stops at the first question.
     #[arg(long, value_enum, value_name = "POLICY", default_value = "fail")]
@@ -95,7 +108,7 @@ struct RunArgs {
     /// Writes a JSON summary of the run to this file.
     #[arg(long, value_name = "FILE")]
     json_out: Option<PathBuf>,
-    /// Native harness model id, such as `muse-spark-1.3`.
+    /// Id of a model the agent offers, such as `muse-spark-1.3`.
     #[arg(long, value_name = "ID")]
     model: String,
     /// Git checkout the session works in.
@@ -132,6 +145,7 @@ impl RunArgs {
         };
 
         Ok(HeadlessRequest {
+            agent: self.agent,
             answer_questions: self.answer_questions,
             effort: self.effort,
             follow_ups: self.follow_ups.clone(),
