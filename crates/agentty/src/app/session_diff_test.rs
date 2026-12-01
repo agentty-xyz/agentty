@@ -657,6 +657,37 @@ async fn review_diff_after_new_turn_compares_content_and_allows_manual_review() 
 }
 
 #[tokio::test]
+async fn review_interrupted_by_a_turn_that_defers_its_trigger_restarts_once_the_turn_ends() {
+    // Arrange: an automatic review starts just before an automatic
+    // orchestrator turn moves the session to `InProgress`.
+    let (mut app, _base_dir, session_id) = review_app_with_mock_backend().await;
+    let diff = "+graph change";
+    let review_update = |request_id| SessionDiffUpdate {
+        request_id,
+        result: Ok(diff.to_string()),
+        session_id: session_id.clone(),
+    };
+    let target = test_review_target(&app, &session_id);
+    app.apply_review_diff_update(review_update(1), None, false, target)
+        .await;
+    assert!(app.review_is_loading(&session_id));
+
+    // Act: the turn's completion supersedes the unfinished review while the
+    // session is still `InProgress`, which defers its trigger; the turn
+    // leaves the diff unchanged.
+    crate::test_support::set_session_status_for_test(&mut app, &session_id, Status::InProgress);
+    app.supersede_review_diff_loads(&HashSet::from([session_id.clone()]));
+    app.defer_auto_review_session(&session_id).await;
+    crate::test_support::set_session_status_for_test(&mut app, &session_id, Status::Review);
+    let target = test_review_target(&app, &session_id);
+    app.apply_review_diff_update(review_update(2), None, false, target)
+        .await;
+
+    // Assert: the diff the interrupted review never finished is reviewed.
+    assert!(app.review_is_loading(&session_id));
+}
+
+#[tokio::test]
 async fn interrupted_review_restarts_after_unchanged_follow_up_turn() {
     // Arrange
     let (mut app, _base_dir, session_id) = review_app_with_mock_backend().await;
