@@ -54,5 +54,8 @@ pub use review::{
     FocusedReview, FocusedReviewDecision, FocusedReviewEvidence, FocusedReviewSeverity,
     FocusedReviewSide, FocusedReviewSuggestion,
 };
-pub use schema::{SchemaRequiredPolicy, agent_response_output_schema, protocol_output_schema};
+pub use schema::{
+    SchemaRequiredPolicy, agent_response_output_schema, bounded_protocol_output_schema,
+    protocol_output_schema,
+};
 pub use text::{escaped_json, escaped_json_string, is_hidden_character};

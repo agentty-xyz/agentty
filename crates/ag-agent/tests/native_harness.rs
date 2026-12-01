@@ -321,6 +321,130 @@ async fn session_turn_answers_and_resumes_with_stored_history() {
 
 /// Returns a Chat Completions response cut off at its output limit after
 /// `content`, with 30 input and 4,096 output tokens.
+/// Returns a terminal structured answer asking one clarification question.
+fn question(text: &str, options: &[&str]) -> ResponseTemplate {
+    let content = json!({
+        "answer": "Two approaches fit.",
+        "questions": [{"text": text, "options": options}]
+    });
+
+    ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{"finish_reason": "stop", "message": {"content": content.to_string()}}],
+        "usage": {"prompt_tokens": 30, "completion_tokens": 7, "total_tokens": 37}
+    }))
+}
+
+#[tokio::test]
+async fn session_turn_with_an_over_long_question_is_corrected_before_it_is_delivered() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "final response was rejected",
+        question("Which approach should I pursue?", &["Budget", "Meter"]),
+        1,
+    )
+    .await;
+    respond(
+        &server,
+        "Design question",
+        question(&"Which approach? ".repeat(800), &[]),
+        2,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, _events) = run_turn(
+        &channel,
+        "session-long-question",
+        turn_request(worktree.path(), MUSE_MODEL, "Design question"),
+    )
+    .await;
+
+    // Assert
+    let result = result.expect("a corrected turn finishes");
+    let questions = result.assistant_message.questions;
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].text, "Which approach should I pursue?");
+    assert_eq!(questions[0].options, ["Budget", "Meter"]);
+    let report: Value =
+        serde_json::from_str(result.harness_report.as_deref().expect("harness report"))
+            .expect("report JSON");
+    assert_eq!(report["output_corrections"], 1);
+    let bodies = request_bodies(&server).await;
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies[1].contains("/questions/0/text: value is longer than 2000 characters"));
+}
+
+#[tokio::test]
+async fn session_turn_whose_question_options_stay_unusable_fails_after_its_corrections() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "Design question",
+        question("Which approach should I pursue?", &["Budget", ""]),
+        1,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, _events) = run_turn(
+        &channel,
+        "session-unusable-options",
+        turn_request(worktree.path(), MUSE_MODEL, "Design question"),
+    )
+    .await;
+
+    // Assert
+    let error = result.expect_err("an uncorrected question fails the turn");
+    assert!(error.contains("/questions/0/options/1"), "{error}");
+    let bodies = request_bodies(&server).await;
+    assert_eq!(bodies.len(), 3);
+    assert!(bodies[2].contains("/questions/0/options/1"));
+}
+
+#[tokio::test]
+async fn session_turn_delivers_a_usable_question_without_a_correction() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "Design question",
+        question("Which approach should I pursue?", &["Budget", "Meter"]),
+        1,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, _events) = run_turn(
+        &channel,
+        "session-usable-question",
+        turn_request(worktree.path(), MUSE_MODEL, "Design question"),
+    )
+    .await;
+
+    // Assert
+    let result = result.expect("a usable question finishes the turn");
+    assert_eq!(
+        result.assistant_message.questions[0].options,
+        ["Budget", "Meter"]
+    );
+    assert_eq!(request_bodies(&server).await.len(), 1);
+}
+
 fn cut_off_completion(content: &str) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({
         "choices": [{"finish_reason": "length", "message": {"content": content}}],
