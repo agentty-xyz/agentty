@@ -623,6 +623,31 @@
           ]
         },
         {
+          "description": "How the harness checked the answer of a `delegate` call\n([`crate::Delegation`]) that a child answered, as\n[`ToolActivity::Delegate`] reports it.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "delegate"
+            },
+            "corrections": {
+              "description": "Corrections the child was asked for: at most one.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "verified": {
+              "description": "Whether every location the answer cites matched the worktree,\nor it cites none and says nothing was found.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "corrections",
+            "verified"
+          ]
+        },
+        {
           "description": "The lines a `write` added and removed, as [`ToolActivity::Write`]\ncounts them.",
           "type": "object",
           "properties": {
@@ -790,7 +815,7 @@
           "type": "string"
         },
         "outcome": {
-          "description": "What the tool reported beyond its result text: how a `bash` command\nexited, or a `write`'s line counts; `None` for other tools and in a\n[`crate::TurnRecord`], since sessions do not store it.",
+          "description": "What the tool reported beyond its result text: how a `bash` command\nexited, a `write`'s line counts, or how a `delegate` answer was\nchecked; `None` for other tools and in a [`crate::TurnRecord`], since\nsessions do not store it.",
           "anyOf": [
             {
               "$ref": "#/$defs/ToolCallOutcome"

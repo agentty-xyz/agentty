@@ -1230,6 +1230,11 @@ pub enum ToolActivity {
     /// [`ModelRequestPurpose::Delegated`].
     #[non_exhaustive]
     Delegate {
+        /// Corrections the child was asked for after the locations of its
+        /// answer did not all match the worktree: at most one. Zero in
+        /// reports recorded before this field existed.
+        #[serde(default)]
+        corrections: u32,
         /// Elapsed time, including the child's model requests and tool
         /// calls.
         duration: Duration,
@@ -1239,6 +1244,13 @@ pub enum ToolActivity {
         outcome: DelegateOutcome,
         /// Tool calls the child's model requested.
         tool_calls: usize,
+        /// Whether the harness verified the answer the model received:
+        /// every location it cites matched the worktree, or it cites none
+        /// and says nothing was found. `false` for an unverified answer,
+        /// for a call without an answer, and in reports recorded before
+        /// this field existed.
+        #[serde(default)]
+        verified: bool,
     },
 }
 
@@ -1248,7 +1260,7 @@ pub enum ToolActivity {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DelegateOutcome {
-    /// The child answered, and its answer, cut to
+    /// The child answered, and its answer, verified or not and cut to
     /// [`crate::Delegation::max_answer_bytes`], was sent to the model.
     Answered,
     /// The arguments held no `question`, so no child ran.
@@ -1523,7 +1535,7 @@ impl ToolActivity {
 
     /// Writes an unavailable, host, or `delegate` tool call to `tool` with
     /// how it was answered, such as
-    /// `delegate (answered, 3 requests, 5 tool calls; 31 ms)`.
+    /// `delegate (answered, verified, 3 requests, 5 tool calls; 31 ms)`.
     fn write_call(
         &self,
         formatter: &mut fmt::Formatter<'_>,
@@ -1536,11 +1548,20 @@ impl ToolActivity {
                 model_requests,
                 outcome,
                 tool_calls,
+                verified,
                 ..
-            } => format!(
-                "{}, {model_requests} requests, {tool_calls} tool calls",
-                outcome.as_str()
-            ),
+            } => {
+                let check = match (outcome, verified) {
+                    (DelegateOutcome::Answered, true) => ", verified",
+                    (DelegateOutcome::Answered, false) => ", unverified",
+                    _ => "",
+                };
+
+                format!(
+                    "{}{check}, {model_requests} requests, {tool_calls} tool calls",
+                    outcome.as_str()
+                )
+            }
             _ => "unavailable".to_string(),
         };
 

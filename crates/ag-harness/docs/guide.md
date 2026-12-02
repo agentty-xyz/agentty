@@ -706,13 +706,40 @@ loop in the same process:
 - **What the child gets.** The run's model, a short task prompt of its own, and the
   question; none of the run's history, system prompt, instructions, or repository
   instruction files. It is offered only the built-in `read`, on the run's `Repository`
-  and `ComparisonBase`, so the harness needs a repository. It cannot write, run
-  commands, ask for approval, or delegate again, and nothing of it is stored in the
-  session.
-- **What comes back.** The child's text answer is the call's result, cut to
-  `Delegation::with_max_answer_bytes` (8 KiB by default). The child's `read` results
-  never enter the run's context, so this is the only bound on what one call adds to it.
-  An answer still cut short at the child's output limit ends with a note saying so.
+  and `ComparisonBase`, so the harness needs a repository, and the model must accept the
+  answer's schema. It cannot write, run commands, ask for approval, or delegate again,
+  and nothing of it is stored in the session.
+- **What comes back.** The child answers in a fixed schema, through the turn's ordinary
+  structured output: a `summary`, a `found` flag, and up to 12 `locations`, each a
+  `path`, a one-based `line`, and a `quote` of at most 240 characters from that line.
+  The call's result is JSON:
+  `{"status": "verified" | "unverified", "summary", "locations": [{"path", "line", "quote"}]}`.
+  The child's `read` results never enter the run's context, so
+  `Delegation::with_max_answer_bytes` (8 KiB by default) is the only bound on what one
+  call adds to it. A result over the cap drops locations from the end, counted in
+  `omitted_locations`, and then cuts the summary; it stays valid JSON, so a cap below
+  its fixed fields, a few hundred bytes, is exceeded by them.
+- **Verification.** Before the model sees the answer, the harness reads every cited line
+  as `read` would, one line per location: a repository-relative path, or an absolute one
+  inside the repository, opened without following symbolic links and decoded as UTF-8
+  without its line ending. The quote and the line are trimmed of surrounding whitespace
+  and then compared byte for byte, so tabs, inner spaces, and letter case must match.
+  The quote verifies when it equals the whole line or is a contiguous part of it at
+  least 8 bytes long; a blank quote or one that spans lines never does. A path outside
+  the repository, a missing file, a directory, a symbolic link, a line past the end, a
+  line longer than `read` returns, and a line that is not UTF-8 are mismatches, never
+  errors. An answer without locations is verified only when `found` is `false`; one that
+  claims a finding and cites nothing is not. These reads are not tool calls: they count
+  toward no limit, emit no events, and stop when the run is cancelled.
+- **Correction.** A child whose answer fails gets one correction: a second loop that
+  continues its conversation with the locations that did not match and what the harness
+  found at each, within what `Delegation::with_max_model_requests` and the run's limits
+  still leave. The corrected answer replaces the first; if it still fails, if the
+  correction gives no answer, or if no request is left for it, the result has `status`
+  `unverified`, a `hint` to check the cited places before relying on them, and
+  `"verified": false` on each location that did not match, so the others need no
+  recheck. Output that violates the schema is re-requested by the loop itself and uses
+  none of this correction.
 - **Limits.** `Delegation::with_max_model_requests` caps one child (20 by default). The
   child's requests draw on the run's `BudgetLedger`, and its requests, tokens, and tool
   calls count toward the run's `RunLimits`. A child never takes the run's last model
@@ -728,9 +755,11 @@ loop in the same process:
 - **Reporting.** The child's requests are listed in `TurnReport::model_requests` as
   `ModelRequestPurpose::Delegated` with `delegate_call_id`, as each completes, so the
   run's usage and cost include them, also when the run is cancelled. The call itself is
-  a `ToolActivity::Delegate` with a `DelegateOutcome`. A streamed run tags the child's
-  `RunEventKind::ModelRequestCompleted` events with `delegate_call_id` and emits a
-  `RunEventKind::DelegateToolCall` for each of the child's tool calls, which open no
+  a `ToolActivity::Delegate` with a `DelegateOutcome`, whether its answer was
+  `verified`, and the `corrections` it took; the call's streamed item carries the last
+  two as `ToolCallOutcome::Delegate` when the child answered. A streamed run tags the
+  child's `RunEventKind::ModelRequestCompleted` events with `delegate_call_id` and emits
+  a `RunEventKind::DelegateToolCall` for each of the child's tool calls, which open no
   items. Lifecycle `ModelRequestStarted` and `ToolRequested` events of the child carry
   the same `delegate_call_id`; their later events share their identifiers.
   `LifecycleTraceObserver` nests the child's `chat` and `execute_tool` spans under the

@@ -1,1 +1,0 @@
-[harness] The helper's answer was cut at {{ max_bytes }} bytes.
