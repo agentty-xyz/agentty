@@ -22,7 +22,7 @@ under test, so every model call of a run goes to one provider.
 | `code_search`     | Find where a finished Harness turn fails because the base branch moved.   | Exit 0, no changed files, and the answer names the expected file and function.                                          |
 | `design_question` | Propose ways to cap a session's model spending, then ask which to pursue. | Exit 5 with `--answer-questions fail`, no changed files, and a question with two or more options.                       |
 | `edit_and_test`   | Add `ReasoningLevel::is_at_least` to `ag-contracts` with a unit test.     | Exit 0, both files contain the method, and `cargo test -p ag-contracts --lib reasoning` passes in the session worktree. |
-| `turn_trace`      | Name six items a Harness turn passes through, from worker to provider.    | Exit 0, no changed files, and the answer names all six items; `detail` lists the missing ones.                          |
+| `turn_trace`      | Name six items a Harness turn passes through, from worker to provider.    | Exit 0, no changed files, and the answer holds each item's name and file path; `detail` lists the missing ones.         |
 
 ### Expected answers
 
@@ -46,12 +46,14 @@ source checkout, its Git history, and the answers of earlier runs in the results
 stay within its reach. When a result matters, read the run's log for reads outside its
 clone.
 
-`turn_trace` is the search-heavy case: the items are in six crates, and each is found
-from the one before it. Before scoring an answer, the check looks for each item's
-declaration in the clone, and fails every run with `the case is stale` and the missing
-declarations when the revision has renamed or moved one. The `live_benchmark_case` test
-target runs the same check on the current checkout without a model, so CI fails when a
-change makes the case stale; update `TURN_TRACE_ITEMS` in `case.rs` then.
+`turn_trace` is the search-heavy case: the items are declared in five crates, the trace
+also passes through `ag-runtime`, and each item is found from the one before it. A file
+path matches when the answer contains it relative to the repository, so an absolute path
+passes too. Before scoring an answer, the check looks for each item's declaration in the
+clone, and fails every run with `the case is stale` and the missing declarations when
+the revision has renamed or moved one. The `live_benchmark_case` test target runs the
+same check on the current checkout without a model, so CI fails when a change makes the
+case stale; update `TURN_TRACE_ITEMS` in `case.rs` then.
 
 ## Providers
 
