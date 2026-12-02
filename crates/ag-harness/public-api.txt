@@ -1801,6 +1801,7 @@ pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<a
 pub fn ag_harness::model::ModelClient::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::model::ModelClient::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::model::ModelClient::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::model::ModelClient::reports_cost(&self) -> bool
 pub fn ag_harness::model::ModelClient::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelClient::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelClient::supports_text_output(&self) -> bool
@@ -1933,6 +1934,7 @@ pub fn ag_harness::model::Model::metadata(&self) -> core::option::Option<ag_harn
 pub fn ag_harness::model::Model::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::model::Model::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::model::Model::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::model::Model::reports_cost(&self) -> bool
 pub fn ag_harness::model::Model::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::Model::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::Model::supports_text_output(&self) -> bool
@@ -1948,6 +1950,7 @@ pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<a
 pub fn ag_harness::model::ModelClient::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::model::ModelClient::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::model::ModelClient::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::model::ModelClient::reports_cost(&self) -> bool
 pub fn ag_harness::model::ModelClient::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelClient::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelClient::supports_text_output(&self) -> bool
@@ -5016,6 +5019,7 @@ pub fn ag_harness::Model::metadata(&self) -> core::option::Option<ag_harness::mo
 pub fn ag_harness::Model::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::Model::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::Model::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::Model::reports_cost(&self) -> bool
 pub fn ag_harness::Model::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::Model::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::Model::supports_text_output(&self) -> bool
@@ -5031,6 +5035,7 @@ pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<a
 pub fn ag_harness::model::ModelClient::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
 pub fn ag_harness::model::ModelClient::replays_reasoning_text(&self) -> bool
 pub fn ag_harness::model::ModelClient::replays_turn_instructions(&self) -> bool
+pub fn ag_harness::model::ModelClient::reports_cost(&self) -> bool
 pub fn ag_harness::model::ModelClient::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelClient::structured_output_fallback(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::model::ModelClient::supports_text_output(&self) -> bool

@@ -84,6 +84,8 @@ struct ScriptedModel {
     /// Whether the model rejects a schema that asks for `locations`, as a
     /// delegated child's does.
     rejects_locations: bool,
+    /// Whether the model declares that its endpoint reports its cost.
+    reports_cost: bool,
     requests: Arc<Mutex<Vec<ModelRequest>>>,
     /// Provider and model name reported as metadata, if any.
     served: Option<(&'static str, &'static str)>,
@@ -99,6 +101,7 @@ impl ScriptedModel {
             hanging: Arc::new(Notify::new()),
             permits: None,
             rejects_locations: false,
+            reports_cost: false,
             requests: Arc::new(Mutex::new(Vec::new())),
             served: None,
             silent: false,
@@ -133,6 +136,10 @@ impl Model for ScriptedModel {
     fn endpoint(&self) -> Option<String> {
         self.served
             .map(|(provider, _)| format!("https://{provider}.test"))
+    }
+
+    fn reports_cost(&self) -> bool {
+        self.reports_cost
     }
 
     async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
@@ -1528,15 +1535,24 @@ fn spec(id: &str, pricing: Pricing) -> ModelSpec {
 /// [`SMART`] in the smart role, and `cheap` as [`CHEAP`] with a maximum
 /// output of [`CHEAP_MAX_OUTPUT`].
 fn models(smart: ScriptedModel, cheap: ScriptedModel) -> Arc<ModelCatalog> {
+    let cheap_spec = spec(CHEAP, CHEAP_PRICING).with_max_output(CHEAP_MAX_OUTPUT);
+
+    models_with(smart, cheap, cheap_spec)
+}
+
+/// Returns the catalog of [`models`] with [`CHEAP`] described by
+/// `cheap_spec`.
+fn models_with(
+    smart: ScriptedModel,
+    cheap: ScriptedModel,
+    cheap_spec: ModelSpec,
+) -> Arc<ModelCatalog> {
     let catalog = ModelCatalog::builder()
         .model(
             spec(SMART, SMART_PRICING),
             Arc::new(smart.served("host", "smart")),
         )
-        .model(
-            spec(CHEAP, CHEAP_PRICING).with_max_output(CHEAP_MAX_OUTPUT),
-            Arc::new(cheap.served("host", "cheap")),
-        )
+        .model(cheap_spec, Arc::new(cheap.served("host", "cheap")))
         .assign(Role::SMART, [SMART])
         .build()
         .expect("catalog should build");
@@ -1759,6 +1775,113 @@ async fn without_a_named_model_a_child_runs_on_the_turns_model_with_its_settings
     let turn = (Some(ReasoningEffort::High), Some(TURN_MAX_OUTPUT), true);
     let child = (Some(ReasoningEffort::High), Some(TURN_MAX_OUTPUT), false);
     assert_eq!(smart_settings, [turn, child, child, turn]);
+}
+
+/// Returns the specification of [`CHEAP`] without prices.
+fn unpriced_cheap_spec() -> ModelSpec {
+    ModelSpec::new(CHEAP)
+        .with_profile(ModelProfile::new(1_000_000))
+        .with_capabilities(Capabilities::NONE.with_tool_calls(true))
+}
+
+#[tokio::test]
+async fn a_child_on_an_unpriced_model_costs_only_what_its_endpoint_reports() {
+    // Arrange
+    let cases = [
+        (
+            "an endpoint that reports each request's cost",
+            Some(7),
+            [Some(55), Some(7), Some(7), Some(55)],
+            Some(124),
+        ),
+        (
+            "an endpoint that reported no cost",
+            None,
+            [Some(55), None, None, Some(55)],
+            None,
+        ),
+    ];
+
+    for (name, reported, costs, total) in cases {
+        let smart = ScriptedModel::new(vec![ask(), done()]);
+        let mut cheap = ScriptedModel::new(vec![read_file("read-1"), answers(ANSWER)]);
+        cheap.reports_cost = true;
+        cheap.cost_micro_usd = reported;
+        let ledger = Arc::new(RecordingLedger::default());
+        let harness = cataloged(&models_with(smart, cheap, unpriced_cheap_spec()))
+            .delegate_model_selector(ModelId::new(CHEAP))
+            .build()
+            .expect("harness should build");
+        let request =
+            delegating(Delegation::new()).budget(Arc::clone(&ledger) as Arc<dyn BudgetLedger>);
+
+        // Act
+        let (events, outcome) = run(&harness, request).await;
+
+        // Assert
+        assert!(outcome.result.is_ok(), "{name}: {:?}", outcome.result);
+        let requested = answered_by(&outcome)
+            .into_iter()
+            .map(|(_, cost, _)| cost)
+            .collect::<Vec<_>>();
+        assert_eq!(requested, costs, "{name}");
+        let streamed = events
+            .iter()
+            .filter_map(|kind| match kind {
+                RunEventKind::ModelRequestCompleted { cost, .. } => {
+                    Some(cost.map(|cost| cost.micro_usd))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(streamed, costs, "{name}");
+        // A total needs a cost for every request of the turn.
+        assert_eq!(outcome.cost.map(|cost| cost.micro_usd), total, "{name}");
+        // The ledger is charged what each request cost, and nothing for a
+        // request without a cost.
+        assert_eq!(
+            *ledger.charged.lock().expect("charged lock"),
+            costs,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_unpriced_delegate_model_needs_a_reported_cost_under_a_priced_session_model() {
+    // Arrange
+    let catalog = models_with(
+        ScriptedModel::new(Vec::new()),
+        ScriptedModel::new(Vec::new()),
+        unpriced_cheap_spec(),
+    );
+    let mut harness = cataloged(&catalog).build().expect("harness should build");
+
+    // Act
+    let built = cataloged(&catalog)
+        .delegate_model_selector(ModelId::new(CHEAP))
+        .build()
+        .err()
+        .expect("an unpriced model that reports no cost");
+    let set = harness
+        .set_delegate_model(&entry(&catalog, CHEAP))
+        .expect_err("an unpriced model that reports no cost");
+
+    // Assert
+    for error in [&built, &set] {
+        assert!(matches!(
+            error.get_ref().downcast_ref::<HarnessBuildError>(),
+            Some(HarnessBuildError::DelegateModelUnsupported { id }) if id.as_str() == CHEAP
+        ));
+        assert!(
+            error
+                .get_ref()
+                .to_string()
+                .ends_with("it needs prices or an endpoint that reports its cost"),
+            "{error}"
+        );
+    }
+    assert_eq!(harness.delegate_model(), None);
 }
 
 #[tokio::test]
@@ -2046,8 +2169,9 @@ async fn a_dropped_delegate_model_is_reported_once_by_the_next_turn() {
     assert_eq!(warning.model.as_str(), CHEAP);
     assert_eq!(
         warning.message,
-        "delegate model `host/cheap` was dropped: the session's new model is not served by its \
-         provider and endpoint, so delegated children now run on the session's model"
+        "delegate model `host/cheap` was dropped: it does not qualify for the session's new \
+         model, by its provider, endpoint, or prices, so delegated children now run on the \
+         session's model"
     );
     assert_eq!(dropped_warnings(&first_events), [warning]);
     assert!(second.result.is_ok(), "{:?}", second.result);

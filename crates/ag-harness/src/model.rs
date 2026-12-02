@@ -102,6 +102,17 @@ pub trait Model: Send + Sync {
         None
     }
 
+    /// Returns whether the model's endpoint is known to report what it
+    /// charged for each request with its usage
+    /// ([`CompletionUsage::cost_micro_usd`]), which gives a model without
+    /// [`crate::catalog::Pricing`] its cost; `false` by default. The harness
+    /// accepts a model without prices for the delegated children of a
+    /// priced session model only when this holds, since otherwise a child's
+    /// requests would spend nothing against a cost cap.
+    fn reports_cost(&self) -> bool {
+        false
+    }
+
     /// Returns the context profile the implementation declares for its
     /// model, or `None`, as by default, when the host declares it.
     ///
@@ -838,6 +849,10 @@ impl Model for ModelClient {
 
     fn endpoint(&self) -> Option<String> {
         Some(self.spec.base_url().to_string())
+    }
+
+    fn reports_cost(&self) -> bool {
+        self.spec.reads_reported_cost()
     }
 
     fn profile(&self) -> Option<ModelProfile> {

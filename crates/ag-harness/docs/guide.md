@@ -762,11 +762,16 @@ loop in the same process:
 - **Limits.** `Delegation::with_max_model_requests` caps one child (20 by default). The
   child's requests draw on the run's `BudgetLedger`, at the prices of the model that
   answers them, and its requests, tokens, and tool calls count toward the run's
-  `RunLimits`. A named model without prices leaves the run's cost unknown. A child never
-  takes the run's last model request or tool call: one of each is kept back so the run
-  can use the answer, and a call that would leave the child nothing is refused in its
-  result. A child has no time limit of its own; cancelling the run, or the run's
-  wall-clock limit, drops it, and a request dropped in flight is charged like any other.
+  `RunLimits`. A child's request to a named model without prices has no cost unless its
+  endpoint reports one, and a turn's total needs a cost for every request. A named model
+  without prices is therefore refused when the session's model has prices, unless its
+  `Model::reports_cost` is `true` (a built-in client whose provider specification reads
+  the reported cost), since its requests would otherwise spend nothing against a cost
+  cap. A child never takes the run's last model request or tool call: one of each is
+  kept back so the run can use the answer, and a call that would leave the child nothing
+  is refused in its result. A child has no time limit of its own; cancelling the run, or
+  the run's wall-clock limit, drops it, and a request dropped in flight is charged like
+  any other.
 - **Failures.** A child that stops at a limit, fails, or answers nothing ends only its
   call: the result is a JSON error with `status` `limit_reached`, `failed`, `no_answer`,
   or `invalid_arguments`, and the run continues. Its `hint` says what the run can still

@@ -205,8 +205,9 @@ impl DelegateModelWarning {
     pub(crate) fn dropped(model: ModelId) -> Self {
         Self {
             message: format!(
-                "delegate model `{model}` was dropped: the session's new model is not served by \
-                 its provider and endpoint, so delegated children now run on the session's model"
+                "delegate model `{model}` was dropped: it does not qualify for the session's new \
+                 model, by its provider, endpoint, or prices, so delegated children now run on \
+                 the session's model"
             ),
             model,
         }

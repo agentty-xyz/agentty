@@ -167,6 +167,17 @@ fn client_exposes_provider_and_model() {
         Model::endpoint(&client).as_deref(),
         Some("https://example.com")
     );
+    let reporting = ModelClient::openai_compatible_reporting(
+        OpenAiCompatibleConfig {
+            api_key: None,
+            base_url: "https://gateway.example.com/v1".to_string(),
+            model: "served".to_string(),
+        },
+        true,
+    )
+    .expect("fixture configuration should be valid");
+    assert!(!Model::reports_cost(&client));
+    assert!(Model::reports_cost(&reporting));
 }
 
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
