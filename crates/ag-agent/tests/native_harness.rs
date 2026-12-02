@@ -14,9 +14,9 @@ use ag_contracts::{
     ActivityFailure, ActivityKind, ActivityStatus, AgentChannel, AgentDefinitionPrompt, AgentError,
     AgentRequestKind, ContextCompaction, CostBasis, CostEstimate, ExecutionPolicy,
     HostCacheSharing, LiveTranscript, McpPolicy, OneShotClient, OneShotRequest, OutputEvent,
-    OutputKind, PermissionMode, ProviderCallBudget, ReasoningLevel, ResponseStyle, SandboxEscapes,
-    SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent, TurnNotice,
-    TurnRequest,
+    OutputKind, PermissionMode, PricedCost, ProviderCallBudget, ReasoningLevel, ResponseStyle,
+    SandboxEscapes, SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent,
+    TurnNotice, TurnRequest,
 };
 use ag_harness::bash::Enforcement;
 use ag_harness::provider::ModelProvider;
@@ -815,6 +815,65 @@ fn assert_muse_requests_are_list_priced(spans: &[SpanData], turn: &ag_contracts:
             .sum::<Option<u64>>()
             .map(|total| CostEstimate::new(CostBasis::ListPrice, total))]
     );
+}
+
+#[tokio::test]
+async fn cached_turn_costs_its_list_price_and_marks_an_unpriced_cache_read_an_upper_bound() {
+    // Arrange
+    // The provider reports 400 of the request's 1,000 prompt tokens as read
+    // from its cache.
+    let cached = ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json!({"answer": "Cached", "questions": []}).to_string()}
+        }],
+        "usage": {"prompt_tokens": 1_000, "completion_tokens": 100, "total_tokens": 1_100,
+                  "prompt_tokens_details": {"cached_tokens": 400}}
+    }));
+    let server = MockServer::start().await;
+    respond(&server, "Cached question", cached, 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    // Per million tokens, Qwen-Plus lists $0.40 input, $0.08 cached input,
+    // and $1.20 output: 600 uncached, 400 cached, and 100 output tokens cost
+    // 240 + 32 + 120 micro-USD. Qwen3.8-Max lists $2 input and $6 output
+    // with no cache price, so its cached input bills at the input price,
+    // 1,200 + 800 + 600 micro-USD, as an upper bound.
+    let cases = [
+        ("session-cache-priced", "qwen-plus", 392, false),
+        ("session-cache-unpriced", "qwen3.8-max", 2_600, true),
+    ];
+
+    for (session, model, micro_usd, upper_bound) in cases {
+        // Act
+        let (turn, _) = run_turn(
+            &channel,
+            session,
+            turn_request(worktree.path(), model, "Cached question"),
+        )
+        .await;
+
+        // Assert
+        let usage = turn.expect("turn should succeed").usage;
+        assert_eq!(
+            usage
+                .models
+                .iter()
+                .map(|model| (model.cache_read_tokens, model.cost))
+                .collect::<Vec<_>>(),
+            [(
+                Some(400),
+                Some(CostEstimate::charged(PricedCost {
+                    basis: CostBasis::ListPrice,
+                    micro_usd,
+                    upper_bound,
+                }))
+            )],
+            "{model}"
+        );
+    }
 }
 
 #[tokio::test]
