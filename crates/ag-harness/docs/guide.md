@@ -697,14 +697,15 @@ loop in the same process:
   model must be answered by the session model's server, so a child never sends what it
   reads where the session does not: both models report the same provider name in their
   metadata, and a session model selected from the catalog has the same built-in
-  provider. A built-in provider is one service, except the OpenAI-compatible one, whose
-  name unrelated servers share; for it, and for host-implemented models, both models
-  must also return the same `Model::endpoint` (built-in clients return their base URL;
-  trailing slashes are ignored). Unknown metadata or an unknown endpoint is refused.
-  This is stricter than the default summary model's test, which compares providers only.
-  The named model must also declare `tool_calls` and accept the answer's schema. Native
-  structured output is not required: the child answers in its model's own
-  structured-output mode. Anything else fails the build or the call with
+  provider. For every provider, both models must also return the same `Model::endpoint`,
+  so the rule is the same provider and endpoint: one provider can be configured on
+  several base URLs, such as a gateway beside the direct API (built-in clients return
+  their base URL; trailing slashes are ignored). Unknown metadata is refused, and so is
+  an unknown endpoint of a host-implemented or OpenAI-compatible model. This is stricter
+  than the default summary model's test, which compares providers only. The named model
+  must also declare `tool_calls` and accept the answer's schema. Native structured
+  output is not required: the child answers in its model's own structured-output mode.
+  Anything else fails the build or the call with
   `HarnessBuildError::DelegateModelUnsupported`, never a turn. A selector that resolves
   to the session's own model names nothing. A child on a named model sends requests with
   that model's identifier, priced at its prices, sized by its own profile and estimator

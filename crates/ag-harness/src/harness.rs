@@ -2780,11 +2780,13 @@ impl HarnessBuilder {
     /// The same server answers both models when they report the same
     /// provider name in their [`crate::model::ModelMetadata`] and, for a
     /// session model selected from the catalog, their entries name the same
-    /// built-in provider. A built-in provider is one service, except the
-    /// OpenAI-compatible one, whose name unrelated servers share: for it,
-    /// and for host-implemented models, both models must also report the
-    /// same [`Model::endpoint`]. A model that reports no metadata, or no
-    /// endpoint where one is needed, is refused. This is stricter than the
+    /// built-in provider. For every provider, both models must also report
+    /// the same [`Model::endpoint`]: the same provider and endpoint, since
+    /// one provider can be configured on several base URLs, such as a
+    /// gateway beside the direct API. A model that reports no metadata is
+    /// refused, and so is one that reports no endpoint when it is
+    /// host-implemented or OpenAI-compatible, a name unrelated servers
+    /// share; built-in clients always report theirs. This is stricter than the
     /// default summary model's test, which compares providers only.
     ///
     /// The named model sizes its requests like the summary model (see
@@ -3399,12 +3401,13 @@ impl HarnessConfig {
     /// answers `other`, so a child on `other` sends what it reads nowhere
     /// the session does not. Both models must report the same provider
     /// name in their metadata, and a cataloged [`Self::model`] the same
-    /// built-in provider as `other`. A built-in provider other than
-    /// `ModelProvider::OpenAiCompatible` is one service; for that one,
-    /// whose name unrelated servers share, and for host-implemented models,
-    /// both must also report the same [`Model::endpoint`], compared without
-    /// trailing slashes. Unknown metadata or an unknown endpoint never
-    /// matches.
+    /// built-in provider as `other`. For every provider, both must also
+    /// report the same [`Model::endpoint`], compared without trailing
+    /// slashes, since one provider can be configured on several base URLs.
+    /// Unknown metadata never matches. An unknown endpoint never matches
+    /// for `ModelProvider::OpenAiCompatible`, whose name unrelated servers
+    /// share, and for host-implemented models; any other built-in provider
+    /// is then taken to be its one service.
     fn shares_server(&self, other: &ModelHandle) -> bool {
         let session = self.model.as_ref();
         let other_model = other.model();
@@ -3416,6 +3419,11 @@ impl HarnessConfig {
                 .metadata()
                 .map(|metadata| metadata.provider().to_string())
         });
+        let endpoint = |model: &dyn Model| {
+            model
+                .endpoint()
+                .map(|endpoint| endpoint.trim_end_matches('/').to_string())
+        };
         #[cfg(any(
             feature = "providers-anthropic",
             feature = "providers-compat",
@@ -3427,16 +3435,15 @@ impl HarnessConfig {
                 return false;
             }
             if declared.is_some_and(|provider| provider != ModelProvider::OpenAiCompatible) {
-                return same_provider;
+                let differs = endpoint(other_model.as_ref())
+                    .zip(endpoint(session))
+                    .is_some_and(|(other, session)| other != session);
+
+                return same_provider && !differs;
             }
         }
 
-        same_provider
-            && same(|model| {
-                model
-                    .endpoint()
-                    .map(|endpoint| endpoint.trim_end_matches('/').to_string())
-            })
+        same_provider && same(endpoint)
     }
 
     /// Returns the host's `system_prompt` followed by the startup
