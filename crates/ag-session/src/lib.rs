@@ -18,6 +18,7 @@ mod model;
 mod node_publish;
 mod node_pull_request;
 mod node_pull_request_text;
+mod node_stack;
 mod orchestration;
 mod project;
 mod question;
@@ -100,6 +101,7 @@ pub use node_pull_request::{
     SessionNodePublish,
 };
 pub use node_pull_request_text::{NodePullRequestBaseLine, NodePullRequestText, NodeTextCleaners};
+pub use node_stack::{NodeStack, StackMember, node_stacks};
 pub use orchestration::{
     DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,
     DirectiveTarget, MAX_UNSETTLED_SESSION_NODES, ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE,
