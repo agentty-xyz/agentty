@@ -1,5 +1,8 @@
 //! `GitHub` stacked pull requests linked through the `gh stack` extension.
 
+use std::iter::Peekable;
+use std::str::Chars;
+
 use super::GitHubReviewRequestAdapter;
 use crate::{
     ForgeCommand, ForgeCommandOutput, ForgeFuture, ForgeKind, ForgeRemote, LinkStackInput,
@@ -185,38 +188,35 @@ fn strip_control(line: &str) -> String {
     let mut characters = line.chars().peekable();
     while let Some(character) = characters.next() {
         if character == '\u{1b}' {
-            match characters.peek() {
-                // CSI: parameters and intermediates, then one final byte.
-                Some('[') => {
-                    characters.next();
-                    for next in characters.by_ref() {
-                        if ('@'..='~').contains(&next) {
-                            break;
-                        }
-                    }
-                }
-                // OSC, such as a hyperlink: up to BEL or the string terminator.
-                Some(']') => {
-                    characters.next();
-                    while let Some(next) = characters.next() {
-                        if next == '\u{7}' {
-                            break;
-                        }
-                        if next == '\u{1b}' && characters.peek() == Some(&'\\') {
-                            characters.next();
-                            break;
-                        }
-                    }
-                }
-                // A two-character escape, such as saving the cursor.
-                _ => {
-                    characters.next();
-                }
-            }
+            skip_escape(&mut characters);
         } else if !character.is_control() {
             text.push(character);
         }
     }
 
     text
+}
+
+/// Skips the rest of one escape sequence whose `ESC` was just read.
+fn skip_escape(characters: &mut Peekable<Chars<'_>>) {
+    match characters.next() {
+        // CSI: parameters and intermediates, then one final byte.
+        Some('[') => {
+            let _ = characters.find(|next| ('@'..='~').contains(next));
+        }
+        // OSC, such as a hyperlink.
+        Some(']') => skip_operating_system_command(characters),
+        // A two-character escape, such as saving the cursor, or the end.
+        _ => {}
+    }
+}
+
+/// Skips an operating system command up to `BEL` or the string terminator
+/// `ESC \`.
+fn skip_operating_system_command(characters: &mut Peekable<Chars<'_>>) {
+    while let Some(next) = characters.next() {
+        if next == '\u{7}' || (next == '\u{1b}' && characters.next_if_eq(&'\\').is_some()) {
+            return;
+        }
+    }
 }
