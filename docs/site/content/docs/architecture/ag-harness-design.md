@@ -619,6 +619,11 @@ sessions start on a harness model only once its provider is configured.
 - Harnesses read
   [instruction files](@/docs/architecture/ag-harness-design.md#instruction-files), with
   the global `AGENTS.md` in the Agentty data root.
+- Agentty registers each metered model with the provider catalog's list prices, so the
+  harness prices its requests: request events, `chat` spans, and stored turn usage carry
+  the cost Agentty's usage shows. ChatGPT plan models and locally served models are
+  registered without prices; Agentty shows a plan model's API equivalent from its API
+  twin's list prices. Agentty sets no budget ledger, so prices limit nothing.
 - Each session's database lives under the Agentty data root, outside the session
   worktree; session deletion removes it.
 - A turn returns to Agentty only after `TurnControl::settled`, so Agentty commits a

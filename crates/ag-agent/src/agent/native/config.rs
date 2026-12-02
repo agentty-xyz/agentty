@@ -1155,11 +1155,15 @@ impl ModelSelection {
     /// a cataloged model or one an OpenAI-compatible server serves, both of
     /// which the catalog describes.
     ///
-    /// The entry carries no prices, so runs stay unpriced as before, and
-    /// the harness derives the same key, revision, and capabilities
-    /// recorded sessions hold. It carries the catalog's output limit, which
+    /// The harness derives the same key, revision, and capabilities
+    /// recorded sessions hold; prices are no part of that identity. The
+    /// entry carries the catalog's list prices for a metered model, so the
+    /// harness prices its requests, on events, `chat` spans, and stored turn
+    /// usage, as [`super::usage::UsageMeter`] presents them. A `ChatGPT`
+    /// plan model and a locally served one have no prices and stay
+    /// unpriced. The entry also carries the catalog's output limit, which
     /// sizes each request's output bound; Agentty sets no budget ledger, so
-    /// the limit meters nothing.
+    /// neither the prices nor the limit meter anything.
     fn register(
         &self,
         model: Arc<dyn Model>,
@@ -1174,8 +1178,13 @@ impl ModelSelection {
             .with_provider(self.provider)
             .with_capabilities(declared)
             .with_profile(profile);
-        let spec = match self.catalog_spec().and_then(|catalog| catalog.max_output()) {
+        let catalog = self.catalog_spec();
+        let spec = match catalog.as_ref().and_then(ModelSpec::max_output) {
             Some(max_output) => spec.with_max_output(max_output),
+            None => spec,
+        };
+        let spec = match catalog.and_then(|catalog| catalog.pricing()) {
+            Some(pricing) => spec.with_pricing(pricing),
             None => spec,
         };
         let handle = ModelCatalog::builder()

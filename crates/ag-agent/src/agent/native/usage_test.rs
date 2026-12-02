@@ -7,8 +7,8 @@ use ag_contracts::{
     ApiEquivalentCost, ContextFill, CostBasis, CostEstimate, ModelUsage, PlanLogin, PricedCost,
     TurnUsage,
 };
-use ag_harness::RunEventKind;
 use ag_harness::provider::ModelProvider;
+use ag_harness::{Cost, RunEventKind, Usage};
 use serde_json::{Value, json};
 
 use crate::agent::native::ModelSelection;
@@ -80,6 +80,73 @@ fn run_model_requests_are_list_priced_and_fill_the_run_window() {
             ..ModelUsage::new("claude-opus-5-5")
         }]
     );
+}
+
+#[test]
+/// The harness prices a metered model's request at the list prices Agentty
+/// registers, and the meter presents that cost exactly as it prices a
+/// request that carries none.
+fn harness_priced_requests_cost_what_the_meter_prices_them_at() {
+    // Arrange
+    // Uncached, cached at a declared cache price, cached without one (an
+    // upper bound), and a prompt billed at the long-context tier.
+    let cases = [
+        ("anthropic", "claude-opus-5-5", 1_000, 0, None, false),
+        ("anthropic", "claude-opus-5-5", 1_000, 400, Some(200), false),
+        ("qwen", "qwen3.8-max", 1_000, 400, None, true),
+        (
+            "anthropic",
+            "claude-haiku-5-5",
+            150_000,
+            50_000,
+            None,
+            false,
+        ),
+    ];
+
+    for (provider, model, input, cache_read, cache_write, upper_bound) in cases {
+        let key = format!("{provider}/{model}");
+        let pricing = ModelSelection::from_key(&key)
+            .and_then(|selection| selection.catalog_spec())
+            .and_then(|spec| spec.pricing())
+            .expect("list prices");
+        let mut usage = Usage::default();
+        usage.input = input;
+        usage.output = 100;
+        usage.cache_read = cache_read;
+        usage.cache_write = cache_write;
+        usage.reasoning = 10;
+        let harness_cost = Cost::of(&usage, pricing);
+        let folded = |cost: Value| {
+            let event = serde_json::from_value(json!({
+                "type": "model_request_completed",
+                "cost": cost,
+                "model": null,
+                "usage": usage,
+            }))
+            .expect("run event");
+            let mut meter = meter(&key);
+            meter.observe(&event);
+
+            meter.finish()
+        };
+
+        // Act
+        let harness_priced = folded(json!(harness_cost));
+        let meter_priced = folded(Value::Null);
+
+        // Assert
+        assert_eq!(harness_priced, meter_priced, "{key}");
+        assert_eq!(
+            harness_priced.models[0].cost,
+            Some(CostEstimate::charged(PricedCost {
+                basis: CostBasis::ListPrice,
+                micro_usd: harness_cost.micro_usd,
+                upper_bound,
+            })),
+            "{key}"
+        );
+    }
 }
 
 #[test]

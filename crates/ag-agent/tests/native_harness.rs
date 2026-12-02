@@ -27,7 +27,7 @@ use ag_protocol::{TurnPrompt, TurnPromptAttachment};
 use ag_session::AgentKind;
 use ag_telemetry::{KeyValue, Span};
 use opentelemetry::global;
-use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -740,7 +740,7 @@ async fn traced_session_turn_exports_harness_spans_beneath_the_run() {
 
     // Assert
     untraced.expect("untraced turn should succeed");
-    traced.expect("traced turn should succeed");
+    let traced = traced.expect("traced turn should succeed");
     assert_eq!(untraced_spans, 0);
     let spans = exporter.get_finished_spans().expect("spans");
     let run = spans
@@ -770,6 +770,51 @@ async fn traced_session_turn_exports_harness_spans_beneath_the_run() {
     ] {
         assert!(tool.attributes.contains(&attribute), "{attribute:?}");
     }
+    assert_muse_requests_are_list_priced(&spans, &traced);
+}
+
+/// Checks that the harness priced each Muse request of `turn`, a tool call
+/// and its answer, at the list prices Agentty registers: every `chat` span
+/// in `spans` carries its cost, and the turn's usage totals the same figures.
+fn assert_muse_requests_are_list_priced(spans: &[SpanData], turn: &ag_contracts::TurnResult) {
+    let request_costs = [(10, 2), (30, 7)].map(|(input, output)| {
+        ModelProvider::Muse.pricing(MUSE_MODEL).map(|pricing| {
+            let mut usage = Usage::default();
+            usage.input = input;
+            usage.output = output;
+
+            Cost::of(&usage, pricing).micro_usd
+        })
+    });
+    let chat_spans = spans
+        .iter()
+        .filter(|span| span.name == format!("chat {MUSE_MODEL}"))
+        .collect::<Vec<_>>();
+    assert_eq!(chat_spans.len(), request_costs.len());
+    for (chat, cost) in chat_spans.iter().zip(request_costs) {
+        let micro_usd = cost.and_then(|cost| i64::try_from(cost).ok());
+        assert!(micro_usd.is_some(), "Muse has list prices");
+        for attribute in [
+            KeyValue::new(
+                "agentty.usage.cost.micro_usd",
+                micro_usd.unwrap_or_default(),
+            ),
+            KeyValue::new("agentty.usage.cost.basis", "list"),
+        ] {
+            assert!(chat.attributes.contains(&attribute), "{attribute:?}");
+        }
+    }
+    assert_eq!(
+        turn.usage
+            .models
+            .iter()
+            .map(|model| model.cost)
+            .collect::<Vec<_>>(),
+        [request_costs
+            .into_iter()
+            .sum::<Option<u64>>()
+            .map(|total| CostEstimate::new(CostBasis::ListPrice, total))]
+    );
 }
 
 #[tokio::test]

@@ -12,7 +12,7 @@ use ag_contracts::{
     ToolEnvironment, TurnNotice,
 };
 use ag_harness::bash::BashConfig;
-use ag_harness::catalog::ModelId;
+use ag_harness::catalog::{ModelId, ModelSpec};
 use ag_harness::lifecycle::LifecycleEvent;
 use ag_harness::model::{
     ModelCapabilities, ModelClient, ModelMetadata, ModelProfile, ModelRegistry, ModelRequest,
@@ -1247,7 +1247,8 @@ fn chatgpt_resume_only_harness_needs_no_sign_in() {
 /// context profile: the provider catalog's where it declares one, Agentty's
 /// for the others, and the conservative fallback for uncataloged models.
 /// Every model declares tool calls, and all but the text-only Qwen3.7-Flash
-/// declare image input.
+/// declare image input. Metered models carry their list prices and `ChatGPT`
+/// plan models none.
 fn registrations_declare_revision_profiles_and_capabilities() {
     // Arrange
     let (_directory, auth_file) = signed_in_auth_file();
@@ -1292,11 +1293,15 @@ fn registrations_declare_revision_profiles_and_capabilities() {
         assert_eq!(registration.identity().revision(), "agentty-native-2");
         let spec = registration.catalog_spec().expect("catalog entry");
         assert_eq!(spec.id().as_str(), selection.key());
+        // A metered model carries the catalog's list prices, so the harness
+        // prices its requests; a plan-billed model has none.
+        assert_eq!(spec.pricing(), provider.pricing(model), "{model}");
         assert_eq!(
-            (spec.pricing(), spec.max_concurrency()),
-            (None, None),
-            "runs stay unpriced and uncapped"
+            spec.pricing().is_some(),
+            provider != ModelProvider::ChatGpt,
+            "{model}"
         );
+        assert_eq!(spec.max_concurrency(), None, "runs stay uncapped");
         // The catalog's output limit sizes each request's output bound.
         assert_eq!(
             spec.max_output(),
@@ -2191,7 +2196,8 @@ fn muse_registration_declares_its_identity_and_capabilities() {
 #[tokio::test]
 /// Resumes a session recorded on the hand-built registration of earlier
 /// releases, which declared the same `provider/model` key, revision, and
-/// capabilities the catalog registration now derives.
+/// capabilities the catalog registration now derives. That registration
+/// had no prices, which the current one carries without a new revision.
 async fn sessions_recorded_on_manual_registrations_resume_on_catalog_registrations() {
     // Arrange
     let environment = environment(&[("KIMI_API_KEY", "key"), ("KIMI_BASE_URL", "http://kimi")]);
@@ -2244,6 +2250,11 @@ async fn sessions_recorded_on_manual_registrations_resume_on_catalog_registratio
             .identity()
     );
     assert_eq!(current.capabilities(), capabilities);
+    assert_eq!(
+        current.catalog_spec().and_then(ModelSpec::pricing),
+        ModelProvider::Kimi.pricing("kimi-k3")
+    );
+    assert!(ModelProvider::Kimi.pricing("kimi-k3").is_some());
     resumed.expect("the catalog registration resumes the recorded session");
 }
 
