@@ -140,9 +140,9 @@ pub trait ReviewRequestClient: Send + Sync {
     ///
     /// # Errors
     /// Returns [`ReviewRequestError::OperationFailed`] before any command
-    /// runs when `display_id` is malformed or the forge does not offer this
-    /// yet (GitLab), and a provider-specific error when authentication or
-    /// the change fails.
+    /// runs when `display_id` is malformed, and a provider-specific error
+    /// when authentication or the change fails, or when a GitLab merge
+    /// request is still a draft afterwards.
     fn mark_ready_for_review(
         &self,
         remote: ForgeRemote,
@@ -154,9 +154,8 @@ pub trait ReviewRequestClient: Send + Sync {
     /// # Errors
     /// Returns [`ReviewRequestError::OperationFailed`] before any command
     /// runs when `display_id` is malformed, `target_branch` is not a valid
-    /// branch name (blank, or starting with `-`, for example), or the forge
-    /// does not offer this yet (GitLab), and a provider-specific error when
-    /// authentication or the change fails.
+    /// branch name (blank, or starting with `-`, for example), and a
+    /// provider-specific error when authentication or the change fails.
     fn retarget_review_request(
         &self,
         remote: ForgeRemote,
@@ -495,9 +494,19 @@ impl ReviewRequestClient for RealReviewRequestClient {
         display_id: String,
     ) -> ForgeFuture<Result<(), ReviewRequestError>> {
         if remote.forge_kind == ForgeKind::GitLab {
-            return unavailable_review_change(
-                remote.forge_kind,
-                "marking a draft ready for review",
+            let merge_request_iid = match GitLabReviewRequestAdapter::parse_display_id(&display_id)
+            {
+                Ok(merge_request_iid) => merge_request_iid,
+                Err(error) => return Box::pin(async { Err(error) }),
+            };
+            let gitlab = GitLabReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+            return self.call_with_authenticated_adapter(
+                remote,
+                "mark_ready_for_review",
+                move |_, remote| {
+                    gitlab.mark_authenticated_ready_for_review(remote, merge_request_iid)
+                },
             );
         }
 
@@ -519,7 +528,21 @@ impl ReviewRequestClient for RealReviewRequestClient {
         target_branch: String,
     ) -> ForgeFuture<Result<(), ReviewRequestError>> {
         if remote.forge_kind == ForgeKind::GitLab {
-            return unavailable_review_change(remote.forge_kind, "changing the target branch");
+            let command = match GitLabReviewRequestAdapter::retarget_command(
+                &remote,
+                &display_id,
+                &target_branch,
+            ) {
+                Ok(command) => command,
+                Err(error) => return Box::pin(async { Err(error) }),
+            };
+            let gitlab = GitLabReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+            return self.call_with_authenticated_adapter(
+                remote,
+                "retarget_review_request",
+                move |_, remote| gitlab.retarget_authenticated_review_request(remote, command),
+            );
         }
 
         let command = match GitHubReviewRequestAdapter::retarget_command(
@@ -665,20 +688,6 @@ impl ReviewRequestClient for RealReviewRequestClient {
             github.link_authenticated_stack(remote, command)
         })
     }
-}
-
-/// Refuses one review-request change that `forge_kind` does not offer yet,
-/// before authentication and without naming another forge.
-fn unavailable_review_change(
-    forge_kind: ForgeKind,
-    change: &str,
-) -> ForgeFuture<Result<(), ReviewRequestError>> {
-    let error = ReviewRequestError::OperationFailed {
-        forge_kind,
-        message: format!("{change} is not available for this forge yet"),
-    };
-
-    Box::pin(async { Err(error) })
 }
 
 /// Provider-specific operation boundary used after client-level authentication.
