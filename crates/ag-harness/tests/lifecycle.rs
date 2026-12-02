@@ -424,15 +424,11 @@ async fn cancelling_harness_turn_closes_model_and_turn_lifecycles_once() {
     ));
 }
 
-/// Calls `delegate` as the turn's model and answers in text as its child.
+/// Calls `delegate` as the turn's model and answers as its child.
 struct DelegatingModel;
 
 #[async_trait]
 impl ag_harness::Model for DelegatingModel {
-    fn supports_text_output(&self) -> bool {
-        true
-    }
-
     async fn complete(
         &self,
         request: ag_harness::model::ModelRequest,
@@ -452,7 +448,11 @@ impl ag_harness::Model for DelegatingModel {
                     None,
                 )?)
             }
-            (false, _) => ag_harness::model::ModelResponse::Text("SECRET_ANSWER".to_string()),
+            (false, _) => ag_harness::model::ModelResponse::Output(json!({
+                "found": false,
+                "locations": [],
+                "summary": "SECRET_ANSWER",
+            })),
         };
 
         Ok(ag_harness::model::ModelCompletion::from_response(response))
