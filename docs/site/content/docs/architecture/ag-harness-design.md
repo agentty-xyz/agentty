@@ -713,11 +713,12 @@ limit, or the user answers a question later.
   cache-write tokens. The experiment records them per request with the request's start
   time, model, and purpose, and derives the gap since the previous request of the same
   session. No behavior changes.
-- **Classify each miss.** A request that reads less than its predecessor wrote is a
-  miss. A gap longer than the cache lifetime makes it an expiry. A shorter gap means the
-  prefix changed, which is a defect to find: a prompt part that differs between turns, a
-  changed tool set, a model switch, or more appended blocks than the provider looks back
-  over.
+- **Classify each miss.** A request is a miss when it reads less than the previous
+  request with the same model and purpose read and wrote together. A gap longer than the
+  cache lifetime makes it an expiry. A shorter gap means the prefix changed. Some causes
+  are intended (a context reduction, compaction, a model switch); the rest are defects
+  to find: a prompt part that differs between turns, a changed tool set, or more
+  appended blocks than the provider looks back over.
 - **Relate gap to hit rate.** Cache-read share against gap, per provider and model,
   shows where the lifetime really ends and what share of a session's input cost follows
   a pause. Sessions already stored give a first reading per turn; the per-request record
