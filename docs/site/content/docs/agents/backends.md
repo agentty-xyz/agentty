@@ -85,7 +85,11 @@ account, plan, and usage pattern.
 <a id="backends-codex-authentication"></a> Codex supports signing in with ChatGPT
 through `codex login` for subscription-backed usage, and Agentty uses the supported
 `codex app-server` surface. Usage remains subject to the
-[OpenAI Terms of Use](https://openai.com/policies/terms-of-use/).
+[OpenAI Terms of Use](https://openai.com/policies/terms-of-use/). Other tools take the
+same route: OpenClaw documents ChatGPT sign-in for its
+[Codex harness](https://docs.openclaw.ai/plugins/codex-harness), and opencode documents
+using a ChatGPT Plus or Pro plan with its
+[OpenAI provider](https://opencode.ai/docs/providers/#chatgpt).
 
 ### Claude
 
@@ -95,7 +99,9 @@ Claude Free, Pro, or Max subscription sign-in. Anthropic's
 [Claude Code legal and compliance documentation](https://code.claude.com/docs/en/legal-and-compliance)
 describes subscription OAuth as intended for Claude Code and native Anthropic
 applications, while developer integrations should use API keys or supported cloud
-providers.
+providers. Theo's [explanation video](https://www.youtube.com/watch?v=RIkSlHgQYog)
+discusses the same uncertainty, but commentary does not guarantee that
+subscription-backed usage is safe for third-party tool invocation.
 
 If Claude turns or utility prompts fail with `authentication_error`,
 `Failed to authenticate`, or `OAuth token has expired`, refresh the CLI session and
