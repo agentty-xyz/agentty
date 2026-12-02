@@ -418,7 +418,15 @@ async fn review(
   Each request's exact cost rounds to the nearest micro-USD, halves up, and sums
   saturate at `u64::MAX`. Models without prices, such as models set with
   `HarnessBuilder::model` or `switch_model`, OpenAI-compatible servers, and plan-billed
-  ChatGPT models, report no cost.
+  ChatGPT models, report no cost, with one exception: a request to such a model costs
+  what its Chat Completions endpoint reports it charged, as OpenRouter does in
+  `usage.cost`, with `PricingSource::Endpoint`. Only a provider specification that opts
+  in reads it: `ProviderSpec::openai_compatible`, for the endpoint the user configures,
+  or a host's own specification with `ProviderSpec::with_reported_cost(true)`; every
+  other provider surfaces no cost. The value is taken to be US dollars, the harness
+  sends no field to ask for it, and a model with prices ignores it, because a gateway's
+  figure need not be the whole charge. A run's cost needs every one of its requests to
+  have one.
 - **Runs stream typed events.** `run.into_parts()` returns an `EventStream` (a
   `futures::Stream` of `RunEvent`) and a `RunHandle`. `EventStream::run_id` returns the
   run ID before the run starts. Each event has the run ID, a gap-free `seq`, and a

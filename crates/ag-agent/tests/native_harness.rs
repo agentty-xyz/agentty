@@ -12,10 +12,11 @@ use ag_agent::{
 };
 use ag_contracts::{
     ActivityFailure, ActivityKind, ActivityStatus, AgentChannel, AgentDefinitionPrompt, AgentError,
-    AgentRequestKind, ContextCompaction, ExecutionPolicy, HostCacheSharing, LiveTranscript,
-    McpPolicy, OneShotClient, OneShotRequest, OutputEvent, OutputKind, PermissionMode,
-    ProviderCallBudget, ReasoningLevel, ResponseStyle, SandboxEscapes, SpeedMode, TaskMilestone,
-    ToolEnvironment, TurnContinuation, TurnEvent, TurnNotice, TurnRequest,
+    AgentRequestKind, ContextCompaction, CostBasis, CostEstimate, ExecutionPolicy,
+    HostCacheSharing, LiveTranscript, McpPolicy, OneShotClient, OneShotRequest, OutputEvent,
+    OutputKind, PermissionMode, ProviderCallBudget, ReasoningLevel, ResponseStyle, SandboxEscapes,
+    SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent, TurnNotice,
+    TurnRequest,
 };
 use ag_harness::bash::Enforcement;
 use ag_harness::provider::ModelProvider;
@@ -1688,6 +1689,57 @@ async fn openai_compatible_turn_reads_without_a_key_and_follows_the_served_model
             .and_then(|body| body["max_tokens"].as_u64())
             .is_some_and(|tokens| (1_024..=32_000).contains(&tokens))
     }));
+}
+
+#[tokio::test]
+async fn openai_compatible_turn_costs_what_its_endpoint_reports() {
+    // Arrange
+    // A gateway reports what it charged for each response with its usage; a
+    // local server reports none.
+    let charged = ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json!({"answer": "Charged", "questions": []}).to_string()}
+        }],
+        "usage": {"prompt_tokens": 30, "completion_tokens": 7, "total_tokens": 37,
+                  "cost": 0.000_859_836}
+    }));
+    let server = MockServer::start().await;
+    respond(&server, "Ask the gateway", charged, 1).await;
+    respond(&server, "Ask the local server", answer("Free"), 2).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), local_environment(&server, "qwen3:latest"));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let costs = |turn: Result<ag_contracts::TurnResult, String>| {
+        turn.expect("turn should succeed")
+            .usage
+            .models
+            .iter()
+            .map(|model| model.cost)
+            .collect::<Vec<_>>()
+    };
+
+    // Act
+    let (gateway, _) = run_turn(
+        &channel,
+        "session-gateway",
+        turn_request(worktree.path(), "openai-compatible", "Ask the gateway"),
+    )
+    .await;
+    let (local, _) = run_turn(
+        &channel,
+        "session-local",
+        turn_request(worktree.path(), "openai-compatible", "Ask the local server"),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        costs(gateway),
+        [Some(CostEstimate::new(CostBasis::EndpointReported, 860))]
+    );
+    assert_eq!(costs(local), [None]);
 }
 
 /// Returns one streamed Responses API response completing with `items`.

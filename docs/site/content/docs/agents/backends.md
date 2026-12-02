@@ -707,6 +707,13 @@ agentty
   one a listing says the model supports, and is capped by a window the server enforces:
   the one Ollama has loaded, vLLM's `max_model_len`, or a listed
   `loaded_context_length`. Agentty budgets input for these models with a 50% margin.
+- These models have no list price, so their usage shows tokens without a cost unless the
+  endpoint reports what it charged: a gateway such as OpenRouter sends each response's
+  cost as `usage.cost`, and Agentty shows that amount, taking it to be US dollars.
+  Agentty reads it only from the endpoint you configure in `OPENAI_COMPATIBLE_BASE_URL`,
+  never from another provider. A response the gateway billed to your own provider key
+  (`is_byok`) shows no cost, because the gateway's figure leaves out what the provider
+  charges you directly.
 - The reasoning level is not sent; the model uses its server default.
 - Reasoning models that write `<think>` blocks into their reply, such as DeepSeek-R1,
   work as-is: Agentty drops the reasoning and accepts a plain-text reply as the answer.

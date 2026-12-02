@@ -561,6 +561,7 @@ pub fn ag_harness::ModelSelector::fmt(&self, &mut core::fmt::Formatter<'_>) -> c
 impl core::marker::StructuralPartialEq for ag_harness::ModelSelector
 #[non_exhaustive] pub enum ag_harness::catalog::PricingSource
 pub ag_harness::catalog::PricingSource::BuiltIn
+pub ag_harness::catalog::PricingSource::Endpoint
 pub ag_harness::catalog::PricingSource::Host
 pub ag_harness::catalog::PricingSource::Mixed
 impl core::clone::Clone for ag_harness::catalog::PricingSource
@@ -2278,6 +2279,7 @@ pub fn ag_harness::provider::ProviderSpec::with_query(self, impl core::convert::
 pub fn ag_harness::provider::ProviderSpec::with_reasoning(self, ag_harness::provider::ReasoningMapping) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_reasoning_family(self, ag_harness::model::ReasoningFamily) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_reasoning_text_replay(self, bool) -> Self
+pub fn ag_harness::provider::ProviderSpec::with_reported_cost(self, bool) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_response_format_with_tools(self, bool) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_retry(self, ag_harness::provider::RetryPolicy) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_structured_output(self, ag_harness::StructuredOutputMode) -> Self

@@ -471,11 +471,21 @@ switch.
 - The provider catalog declares each hosted model's list prices (micro-USD per million
   tokens) and capabilities, and derives its price class (`ModelProvider::cost_tier`)
   from those prices. Runs price each request in integer micro-USD; a model without
-  prices reports no cost rather than a guess. The optional `ModelCatalog` maps open
-  roles, such as smart or cheap, to ordered candidate models with replaceable defaults
-  and resolves a selector to a model and its request budget. Candidates must have the
-  role's required capabilities, and defaults assign only models with a declared context
-  profile; choosing a model for a task stays the host's decision.
+  prices reports no cost rather than a guess. The one exception is a request to such a
+  model whose Chat Completions endpoint reports what it charged, as `OpenRouter` does
+  unasked in `usage.cost`: that amount, taken to be US dollars, is the request's cost.
+  Reading it is a per-specification opt-in (`ProviderSpec::with_reported_cost`), on only
+  for `openai-compatible`, the endpoint the user configures, so no other built-in
+  provider surfaces a cost. A model with prices ignores it, since a gateway's figure
+  need not be the whole charge. For the same reason a bring-your-own-key response
+  (`is_byok: true`) reports no cost: its `cost` leaves out what the provider bills
+  directly. No request field asks for it, so other servers see no unknown field, and the
+  amount is converted to micro-USD from its decimal text, rounded half up. The optional
+  `ModelCatalog` maps open roles, such as smart or cheap, to ordered candidate models
+  with replaceable defaults and resolves a selector to a model and its request budget.
+  Candidates must have the role's required capabilities, and defaults assign only models
+  with a declared context profile; choosing a model for a task stays the host's
+  decision.
 
 Durable sessions send a stable prompt-cache key where the provider policy enables it.
 Requests have bounded timeouts and retry under each provider specification's

@@ -1005,6 +1005,58 @@ async fn a_turn_that_changes_files_reports_their_focused_review() -> TestResult 
 }
 
 #[tokio::test]
+async fn a_run_on_a_gateway_model_without_a_list_price_reports_the_cost_its_endpoint_charged()
+-> TestResult {
+    // Arrange
+    // A gateway behind the OpenAI-compatible provider reports what it
+    // charged for the turn's response with its usage.
+    let fixture = Fixture::new()?;
+    let server = provider().await;
+    respond(
+        &server,
+        "Ask the gateway",
+        2,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": json!({"answer": "Charged.", "questions": []}).to_string()}
+            }],
+            "usage": {"prompt_tokens": 30, "completion_tokens": 7, "total_tokens": 37,
+                      "cost": 0.000_859_836}
+        })),
+    )
+    .await;
+    let json_out = fixture.file("summary.json");
+    let mut command = fixture.command(&server);
+    command
+        .env("OPENAI_COMPATIBLE_BASE_URL", server.uri())
+        .env("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "40960")
+        .env("OPENAI_COMPATIBLE_MODEL", "gateway-model")
+        .arg("--project")
+        .arg(&fixture.project)
+        .args(["--model", "openai-compatible/gateway-model"])
+        .args(["--prompt", "Ask the gateway", "--json-out"])
+        .arg(&json_out);
+
+    // Act
+    let output = command.output().await?;
+
+    // Assert
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let summary = summary(&json_out)?;
+    assert_eq!(summary["answer"], "Charged.");
+    assert_eq!(summary["cost"]["charge_micro_usd"], 860, "{summary}");
+    assert_eq!(summary["cost"]["upper_bound"], false);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_without_a_summary_file_only_streams_its_session() -> TestResult {
     // Arrange
     let fixture = Fixture::new()?;

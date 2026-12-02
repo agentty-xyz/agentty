@@ -233,7 +233,6 @@ impl Engine<'_> {
             state: TurnState::new(
                 ToolRounds::new(tools, journal),
                 context::ContextFit::new(shared_prefix_summaries),
-                self.pricing,
             ),
         };
         if let Some(prior) = self.prior_requests {
@@ -948,8 +947,7 @@ impl Engine<'_> {
             estimated_weight,
             activity.completion(),
         );
-        let usage = Usage::from_completion(activity.completion());
-        let cost = answerer.pricing.map(|pricing| Cost::of(&usage, pricing));
+        let cost = Cost::of_completion(activity.completion(), answerer.pricing);
 
         activity
             .with_estimate(
@@ -1360,10 +1358,8 @@ impl Engine<'_> {
         }
         for activity in &state.model_requests[state.published_requests..] {
             let usage = Usage::from_completion(activity.completion());
-            let cost = activity.cost();
-            state.cost = Cost::sum(state.cost, cost);
             self.publish(RunEventKind::ModelRequestCompleted {
-                cost,
+                cost: activity.cost(),
                 model: activity.model().cloned(),
                 usage,
             })
@@ -1374,7 +1370,7 @@ impl Engine<'_> {
             return Ok(());
         };
         let usage = TurnUsage {
-            cost: state.cost,
+            cost: Cost::of_requests(&state.model_requests, self.pricing),
             usage: Usage::from_requests(&state.model_requests),
         };
 
@@ -1627,7 +1623,7 @@ impl Engine<'_> {
         };
         if let Some(completion) = activity.completion() {
             let usage = Usage::from_completion(Some(completion));
-            let cost = answerer.pricing.map(|pricing| Cost::of(&usage, pricing));
+            let cost = Cost::of_completion(Some(completion), answerer.pricing);
             charge.commit(&usage, cost);
         }
 
@@ -2133,9 +2129,6 @@ struct TurnState {
     model_requests: Vec<ModelRequestActivity>,
     /// Leading [`Self::model_requests`] already published as run events.
     published_requests: usize,
-    /// Summed cost of the published requests, or `None` for an unpriced
-    /// model.
-    cost: Option<Cost>,
     output_corrections: usize,
     /// Empty responses the turn re-requested with corrective feedback.
     empty_response_corrections: usize,
@@ -2207,15 +2200,14 @@ impl Continuations {
 }
 
 impl TurnState {
-    /// Starts the state of a turn whose model `pricing` prices its requests.
-    fn new(rounds: ToolRounds, context_fit: context::ContextFit, pricing: Option<Pricing>) -> Self {
+    /// Starts the state of a turn.
+    fn new(rounds: ToolRounds, context_fit: context::ContextFit) -> Self {
         Self {
             rounds,
             context_fit,
             model_request_index: 0,
             model_requests: Vec::new(),
             published_requests: 0,
-            cost: pricing.map(Cost::zero),
             output_corrections: 0,
             empty_response_corrections: 0,
             asked_after_empty_response: false,
@@ -2269,11 +2261,6 @@ impl TurnState {
     fn prepend(&mut self, prior: &PriorRequests) {
         self.model_requests.extend_from_slice(&prior.activities);
         self.published_requests = self.model_requests.len();
-        self.cost = prior
-            .activities
-            .iter()
-            .map(ModelRequestActivity::cost)
-            .fold(self.cost, Cost::sum);
         self.model_request_index = prior.lifecycle_requests;
     }
 }

@@ -11,18 +11,20 @@ use ag_harness::{Cost, EventStream, RunEventKind, Usage};
 use futures_core::Stream as _;
 
 use super::config::ModelSelection;
-use crate::agent::usage::{cost_estimate, price};
+use crate::agent::usage::{cost_estimate, endpoint_reported, price};
 
 /// Folds each completed model request of one run into per-model usage.
 ///
 /// The harness prices requests only for models registered with prices, and
 /// Agentty registers its models without them, so an unpriced request is
 /// priced at the harness provider catalog's list price of the model that
-/// answered it. A `ChatGPT` plan model has no price, as its plan bills a flat
-/// fee, so its requests carry the API equivalent: the list price of the
-/// same-named `OpenAI` API model, or no cost without one. A request's context
-/// fill is its reported input against that model's window. The requests' usage
-/// sums to the run outcome's usage.
+/// answered it. The harness reads an endpoint-reported cost only from the
+/// OpenAI-compatible provider, whose models have no list price, and such a
+/// request keeps that cost, even without token counts. A `ChatGPT` plan model
+/// has no price, as its plan bills a flat fee, so its requests carry the API
+/// equivalent: the list price of the same-named `OpenAI` API model, or no cost
+/// without one. A request's context fill is its reported input against that
+/// model's window. The requests' usage sums to the run outcome's usage.
 pub(crate) struct UsageMeter {
     /// Registration key of the run's model, which answers requests whose
     /// event names no catalog model.
@@ -97,11 +99,12 @@ impl UsageMeter {
         };
         let model = ModelSelection::model_id_of(key);
         // A request whose provider omitted its counts leaves every detail
-        // and its charge unknown; one that omitted only its output still
-        // reports what the model saw.
+        // unknown, and its charge too unless its endpoint reported one; one
+        // that omitted only its output still reports what the model saw.
         if usage.unreported_requests > 0 {
             return ModelUsage {
                 context: (usage.input > 0).then(|| ContextFill::of_request(usage.input, window)),
+                cost: cost.and_then(endpoint_reported),
                 input_tokens: usage.input,
                 output_tokens: usage.output,
                 ..ModelUsage::unreported(model, 1)

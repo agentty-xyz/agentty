@@ -400,7 +400,9 @@ pub struct RunOutcome {
     /// [`Cost`] at the prices of the model that answered it, or `None`
     /// when the run's model, or any other model that answered one of its
     /// requests such as a summary model, has no
-    /// [`crate::catalog::Pricing`].
+    /// [`crate::catalog::Pricing`]. Once an endpoint reported what it
+    /// charged for any request, it is `None` only when a request has no
+    /// cost.
     pub cost: Option<Cost>,
     /// Files the run's `write` tool calls targeted, in order, with each
     /// write's status: applied, failed, or never acknowledged.

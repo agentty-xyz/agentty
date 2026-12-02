@@ -178,6 +178,87 @@ fn report_cost_sums_each_requests_own_cost_and_needs_every_price() {
     assert_eq!(nothing.map(|cost| cost.micro_usd), Some(0));
 }
 
+/// Returns the metadata of a response that reported `input` tokens and,
+/// when its endpoint reported one, the `cost_micro_usd` it charged.
+fn charged(input: u64, cost_micro_usd: Option<u64>) -> CompletionUsage {
+    CompletionUsage::default()
+        .with_cost_micro_usd(cost_micro_usd)
+        .with_input_tokens(Some(input))
+        .with_output_tokens(Some(0))
+}
+
+#[test]
+fn an_endpoint_reported_cost_prices_only_a_model_without_prices() {
+    // Arrange
+    let pricing = Pricing::new(1_000_000, 0);
+    let answer = |usage: CompletionUsage| CompletionMetadata::new("stop").with_usage(Some(usage));
+    let reported = answer(charged(1_000, Some(860)));
+    let unreported = answer(charged(1_000, None));
+    // Two responses were discarded before the answer; one of them and the
+    // answer reported a charge.
+    let retried = answer(charged(1_000, Some(860)))
+        .with_discarded_usage(vec![charged(500, Some(40)), charged(500, None)]);
+    let endpoint = |micro_usd: u64| {
+        Some(Cost {
+            micro_usd,
+            pricing: PricingSource::Endpoint,
+        })
+    };
+
+    // Act
+    let priced_model = Cost::of_completion(Some(&reported), Some(pricing));
+    let priced_retry = Cost::of_completion(Some(&retried), Some(pricing));
+    let unpriced_model = Cost::of_completion(Some(&reported), None);
+    let summed = Cost::of_completion(Some(&retried), None);
+    let list_priced = Cost::of_completion(Some(&unreported), Some(pricing));
+    let unknown = Cost::of_completion(Some(&unreported), None);
+    let unanswered = Cost::of_completion(None, None);
+
+    // Assert
+    // A model with prices bills its tokens, discarded responses included,
+    // whatever its endpoint reported.
+    let host = |micro_usd: u64| Some((micro_usd, PricingSource::Host));
+    let source = |cost: Option<Cost>| cost.map(|cost| (cost.micro_usd, cost.pricing));
+    assert_eq!(source(priced_model), host(1_000));
+    assert_eq!(source(priced_retry), host(2_000));
+    assert_eq!(source(list_priced), host(1_000));
+    assert_eq!(unpriced_model, endpoint(860));
+    assert_eq!(summed, endpoint(900));
+    assert_eq!(unknown, None);
+    assert_eq!(unanswered, None);
+}
+
+#[test]
+fn requests_with_an_endpoint_reported_cost_sum_without_the_run_models_prices() {
+    // Arrange
+    let pricing = Pricing::new(1_000_000, 0);
+    let request = |cost_micro_usd: Option<u64>, pricing: Option<Pricing>| {
+        let completion =
+            CompletionMetadata::new("stop").with_usage(Some(charged(1_000, cost_micro_usd)));
+        let cost = Cost::of_completion(Some(&completion), pricing);
+
+        ModelRequestActivity::new(Some(completion), Duration::ZERO, ModelResponseType::Output)
+            .with_answerer(None, cost)
+    };
+    let reported = [request(Some(860), None), request(Some(40), None)];
+    // A summary model with prices answered the second request.
+    let mixed = [request(Some(860), None), request(None, Some(pricing))];
+    let partly_unknown = [request(Some(860), None), request(None, None)];
+    let source = |cost: Option<Cost>| cost.map(|cost| (cost.micro_usd, cost.pricing));
+
+    // Act
+    let unpriced_run = Cost::of_requests(&reported, None);
+    let priced_run = Cost::of_requests(&reported, Some(pricing));
+    let mixed = Cost::of_requests(&mixed, None);
+    let partly_unknown = Cost::of_requests(&partly_unknown, Some(pricing));
+
+    // Assert
+    assert_eq!(source(unpriced_run), Some((900, PricingSource::Endpoint)));
+    assert_eq!(source(priced_run), Some((900, PricingSource::Endpoint)));
+    assert_eq!(source(mixed), Some((1_860, PricingSource::Mixed)));
+    assert_eq!(partly_unknown, None);
+}
+
 #[test]
 fn cost_serializes_as_micro_usd_and_a_snake_case_source() -> Result<(), serde_json::Error> {
     // Arrange
@@ -340,6 +421,7 @@ fn stored_usage_decodes_its_golden_record_and_round_trips_every_source()
     };
     let sources = [
         PricingSource::BuiltIn,
+        PricingSource::Endpoint,
         PricingSource::Host,
         PricingSource::Mixed,
     ];

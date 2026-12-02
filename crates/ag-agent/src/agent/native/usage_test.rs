@@ -117,6 +117,33 @@ fn summary_requests_keep_their_model_price_and_window() {
 }
 
 #[test]
+fn endpoint_reported_costs_price_openai_compatible_requests() {
+    // Arrange
+    let reported = json!({"micro_usd": 860, "pricing": "endpoint"});
+    let host_priced = json!({"micro_usd": 42, "pricing": "host"});
+    let cost_of = |cost: &Value, unreported_requests: u32| {
+        let mut meter = meter("openai-compatible/qwen3:latest");
+        meter.observe(&request(&Value::Null, cost, 1_000, unreported_requests));
+
+        meter.finish().models[0].cost
+    };
+
+    // Act
+    let costs = [
+        cost_of(&reported, 0),
+        // The endpoint reported its charge without both token counts.
+        cost_of(&reported, 1),
+        // A price of unknown token counts is no charge.
+        cost_of(&host_priced, 1),
+        cost_of(&Value::Null, 0),
+    ];
+
+    // Assert
+    let endpoint_reported = Some(CostEstimate::new(CostBasis::EndpointReported, 860));
+    assert_eq!(costs, [endpoint_reported, endpoint_reported, None, None]);
+}
+
+#[test]
 fn unreported_requests_keep_only_reported_counts_and_stay_unpriced() {
     // Arrange
     let cases = [

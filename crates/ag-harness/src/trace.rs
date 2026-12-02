@@ -31,7 +31,8 @@ const ATTRIBUTE_CONTEXT_INPUT_TOKENS: &str = "agentty.context.input_tokens";
 /// Cataloged context window of the answering model.
 const ATTRIBUTE_CONTEXT_WINDOW_TOKENS: &str = "agentty.context.window_tokens";
 
-/// Where a request's estimated price came from: `list`, `host`, or `mixed`.
+/// Where a request's estimated price came from: `list`, `host`, `mixed`, or
+/// `endpoint_reported` for the amount its endpoint reported.
 const ATTRIBUTE_COST_BASIS: &str = "agentty.usage.cost.basis";
 
 /// Estimated price of a request in micro-USD.
@@ -644,6 +645,7 @@ fn estimate_attributes(cost: Option<(Cost, bool)>, context_window: Option<u64>) 
                 PricingSource::BuiltIn => "list",
                 PricingSource::Host => "host",
                 PricingSource::Mixed => "mixed",
+                PricingSource::Endpoint => "endpoint_reported",
             },
         ));
     }

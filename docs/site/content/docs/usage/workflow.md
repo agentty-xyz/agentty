@@ -634,11 +634,12 @@ cause:
 | `—`       | Not recorded: the backend does not report it, or the run predates detailed usage.                  |
 
 A lower-bound cost below half a cent reads `≥$0.00`. Costs are estimates from built-in
-list prices, configured prices, or the agent's own report; the provider's bill is
-authoritative. On a subscription login, the panel title names the login, and costs are
-API equivalents: what the same tokens would cost at the provider's API list prices. They
-are never added to charged estimates; a total with both shows them side by side, such as
-`$1.20 + ≈$5.03`. A plan model without an API twin reads `unknown`. See
+list prices, configured prices, the agent's own report, or the cost a model endpoint
+reports with each response; the provider's bill is authoritative. On a subscription
+login, the panel title names the login, and costs are API equivalents: what the same
+tokens would cost at the provider's API list prices. They are never added to charged
+estimates; a total with both shows them side by side, such as `$1.20 + ≈$5.03`. A plan
+model without an API twin reads `unknown`. See
 [subscription logins](@/docs/agents/backends.md#backends-subscription-logins) for how
 each backend is detected.
 
@@ -1206,11 +1207,11 @@ exported as zero:
   `agentty.context.window_tokens` for each request or attempt.
 - Each of these spans carries the estimated cost only when every model involved has a
   known price. Metered usage reports its charge as `agentty.usage.cost.micro_usd`, with
-  `agentty.usage.cost.basis` (`list`, `host`, `agent_reported`, or `mixed`) and
-  `agentty.usage.cost.upper_bound`, which is `true` when cache reads were priced at the
-  input price. Subscription usage reports what it would cost at API prices under
-  `agentty.usage.api_equivalent.*` instead, with the plan `login` when known; the two
-  are never summed.
+  `agentty.usage.cost.basis` (`list`, `host`, `agent_reported`, `endpoint_reported`, or
+  `mixed`) and `agentty.usage.cost.upper_bound`, which is `true` when cache reads were
+  priced at the input price. Subscription usage reports what it would cost at API prices
+  under `agentty.usage.api_equivalent.*` instead, with the plan `login` when known; the
+  two are never summed.
 
 Metrics add the `agentty.usage.cost` counter (`{micro_usd}`, by `gen_ai.request.model`,
 `agentty.usage.cost.basis`, and `agentty.usage.cost.upper_bound`), whose API equivalents

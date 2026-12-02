@@ -442,13 +442,25 @@ fn test_mixed_and_single_bases_name_their_sources() {
     agent.cost_basis = Some(CostBasis::AgentReported);
     let mut host = priced_record("beta", UsagePurpose::Turn);
     host.cost_basis = Some(CostBasis::HostPrice);
+    let mut endpoint = priced_record("gamma", UsagePurpose::Turn);
+    endpoint.cost_basis = Some(CostBasis::EndpointReported);
 
     // Act
+    let endpoint_only = usage_panel_content(&session_usage(vec![endpoint]));
     let agent_only = usage_panel_content(&session_usage(vec![agent.clone()]));
     let host_only = usage_panel_content(&session_usage(vec![host.clone()]));
     let mixed = usage_panel_content(&session_usage(vec![agent, host]));
 
     // Assert
+    assert_eq!(
+        endpoint_only.summary.cost_explanation,
+        "as the endpoint reported"
+    );
+    assert!(
+        endpoint_only.notes[0]
+            .text
+            .contains("by the model endpoint")
+    );
     assert_eq!(agent_only.summary.cost_explanation, "as the agent reported");
     assert!(agent_only.notes[0].text.contains("by the agent itself"));
     assert_eq!(host_only.summary.cost_explanation, "from configured prices");
