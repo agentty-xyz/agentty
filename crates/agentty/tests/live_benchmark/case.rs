@@ -10,6 +10,9 @@ use serde_json::Value;
 pub(crate) struct RunOutcome {
     /// Exit code of `agentty run`.
     pub(crate) exit_code: Option<i32>,
+    /// The scratch clone's own checkout, which stays at the benchmarked
+    /// revision.
+    pub(crate) project: PathBuf,
     /// The run's JSON summary.
     pub(crate) summary: Value,
     /// The session's worktree, where its changes are.
@@ -26,8 +29,78 @@ pub(crate) struct Case {
     pub(crate) score: fn(&RunOutcome) -> Result<(), String>,
 }
 
+/// One item the `turn_trace` answer must name with its file.
+pub(crate) struct TraceItem {
+    /// File of the benchmarked revision that holds the declaration, relative
+    /// to the repository.
+    pub(crate) file: &'static str,
+    /// Declaration of the item without its visibility, ending in its name.
+    declaration: &'static str,
+}
+
+impl TraceItem {
+    /// Returns the item's name, the last word of its declaration.
+    pub(crate) fn name(&self) -> &'static str {
+        self.declaration
+            .rsplit(' ')
+            .next()
+            .unwrap_or(self.declaration)
+    }
+
+    /// Returns whether `project` still declares the item in its file.
+    fn is_declared(&self, project: &Path) -> bool {
+        std::fs::read_to_string(project.join(self.file))
+            .is_ok_and(|contents| contents.contains(self.declaration))
+    }
+}
+
+/// The items of the `turn_trace` prompt, in its order. Each was verified by
+/// reading the code that hands a session turn to the next crate:
+///
+/// 1. `SessionRunClient::submit` in `ag-worker` awaits a permit and then calls
+///    `SessionRuntime::run_turn`.
+/// 2. That permit comes from `SessionAdmission::acquire` in `ag-scheduler`, the
+///    type of the client's `session_admission` field.
+/// 3. `RuntimeFactory::session` in `ag-runtime` builds the `SessionRuntime`
+///    from `ag_agent::create_agent_channel`.
+/// 4. `create_agent_channel` returns a `NativeAgentChannel` for the native
+///    transport; its `AgentChannel::run_turn` starts the run on an
+///    `ag_harness::Session`.
+/// 5. `ModelClient::complete` in `ag-harness` builds the router request with
+///    `to_router_request` and passes it to `Router::execute_streamed` or
+///    `Router::execute`.
+/// 6. `Router::execute_routed` in `ag-router` hands a
+///    `WireProtocol::AnthropicMessages` request to
+///    `AnthropicBackend::generate`.
+pub(crate) const TURN_TRACE_ITEMS: [TraceItem; 6] = [
+    TraceItem {
+        declaration: "struct SessionRunClient",
+        file: "crates/ag-worker/src/turn.rs",
+    },
+    TraceItem {
+        declaration: "struct SessionAdmission",
+        file: "crates/ag-scheduler/src/admission.rs",
+    },
+    TraceItem {
+        declaration: "fn create_agent_channel",
+        file: "crates/ag-agent/src/channel/factory.rs",
+    },
+    TraceItem {
+        declaration: "struct NativeAgentChannel",
+        file: "crates/ag-agent/src/channel/native.rs",
+    },
+    TraceItem {
+        declaration: "struct ModelClient",
+        file: "crates/ag-harness/src/model.rs",
+    },
+    TraceItem {
+        declaration: "struct AnthropicBackend",
+        file: "crates/ag-router/src/anthropic.rs",
+    },
+];
+
 /// Every case, in the order runs go through them.
-pub(crate) const CASES: [Case; 3] = [
+pub(crate) const CASES: [Case; 4] = [
     Case {
         name: "code_search",
         prompt: "Find where Agentty fails a finished Harness turn because the session's base \
@@ -52,6 +125,21 @@ pub(crate) const CASES: [Case; 3] = [
                  test for it to `crates/ag-contracts/src/reasoning_test.rs`. Change no other \
                  files.",
         score: score_edit_and_test,
+    },
+    Case {
+        name: "turn_trace",
+        prompt: "Trace one session turn that runs on Agentty's native Harness backend with an \
+                 Anthropic model, from the run worker down to the request sent to the provider. \
+                 Do not change any files. Answer with the exact Rust name of each of these six \
+                 items and the path of the file that declares it, relative to the repository \
+                 root: (1) the run worker's type whose `submit` method runs a session turn; (2) \
+                 the scheduler type that method waits on for a turn slot before the turn starts; \
+                 (3) the function the agent runtime calls to choose the adapter for the session's \
+                 agent kind; (4) the adapter type that function returns for the native Harness \
+                 backend; (5) the harness struct that converts a model request into the router's \
+                 request and sends it through the router; (6) the router's backend struct for the \
+                 Anthropic Messages wire protocol.",
+        score: score_turn_trace,
     },
 ];
 
@@ -111,6 +199,38 @@ fn score_edit_and_test(run: &RunOutcome) -> Result<(), String> {
     }
 
     cargo_test(worktree)
+}
+
+/// Passes a run that reached review without changes and whose answer holds
+/// the name and the repository-relative file path of every item of
+/// [`TURN_TRACE_ITEMS`], and fails every run as stale when the benchmarked
+/// revision no longer declares one of them.
+fn score_turn_trace(run: &RunOutcome) -> Result<(), String> {
+    let stale = TURN_TRACE_ITEMS
+        .iter()
+        .filter(|item| !item.is_declared(&run.project))
+        .map(|item| format!("`{}` in {}", item.declaration, item.file))
+        .collect::<Vec<_>>();
+    if !stale.is_empty() {
+        return Err(format!(
+            "the case is stale: the benchmarked revision does not declare {}",
+            stale.join(", ")
+        ));
+    }
+    expect_outcome(run, 0, "review")?;
+    expect_unchanged(run)?;
+    let answer = run.summary["answer"].as_str().unwrap_or_default();
+    let missing = TURN_TRACE_ITEMS
+        .iter()
+        .flat_map(|item| [item.name(), item.file])
+        .filter(|expected| !answer.contains(expected))
+        .map(|expected| format!("`{expected}`"))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        return Err(format!("the answer does not name {}", missing.join(", ")));
+    }
+
+    Ok(())
 }
 
 /// Fails a run whose exit code or outcome differs from the expected ones.
