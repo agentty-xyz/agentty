@@ -1797,6 +1797,10 @@ async fn openai_compatible_turn_shows_tokens_only_with_the_reported_cost_switche
         ),
         "{error}"
     );
+    assert!(
+        error.ends_with("Fix OPENAI_COMPATIBLE_REPORTED_COST before starting Agentty."),
+        "{error}"
+    );
 }
 
 /// Returns one streamed Responses API response completing with `items`.
