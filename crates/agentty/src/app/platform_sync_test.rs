@@ -747,6 +747,20 @@ async fn sync_never_keeps_a_session_from_starting() {
             "the platform no longer offers Sync to this account",
             false,
         ),
+        (
+            Err(SyncError::MilestoneRequired {
+                message: Some("No open milestone of project agentty fits this work.".to_string()),
+            }),
+            "This session started without a task. No open milestone of project agentty fits this \
+             work.",
+            true,
+        ),
+        (
+            Err(SyncError::MilestoneRequired { message: None }),
+            "This session started without a task. No open milestone of the platform's Sync fits \
+             this work. Create one",
+            true,
+        ),
     ];
 
     for (answer, expected, sync_after) in cases {

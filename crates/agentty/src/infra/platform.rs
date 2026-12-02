@@ -31,6 +31,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 /// Longest login, instance name, or error message kept, in characters.
 const MAX_TEXT_CHARS: usize = 128;
+/// Longest Sync message shown in a session notice, in characters.
+const MAX_SYNC_MESSAGE_CHARS: usize = 300;
 /// Longest user code accepted, in characters.
 const MAX_USER_CODE_CHARS: usize = 32;
 /// Polling interval used when the platform names none, as RFC 8628 says.
@@ -123,7 +125,8 @@ pub trait PlatformClient: Send + Sync {
     ///
     /// # Errors
     /// Returns [`SyncError::TaskInProgress`] when another session holds the
-    /// work, [`SyncError::SyncDisabled`] when the platform does not offer
+    /// work, [`SyncError::MilestoneRequired`] when no open milestone fits
+    /// it, [`SyncError::SyncDisabled`] when the platform does not offer
     /// Sync to the account, and [`SyncError::Failed`] otherwise, including
     /// for `work` the contract does not allow, which is never sent.
     async fn start_sync_work(
@@ -413,6 +416,13 @@ pub enum SyncError {
     /// The platform does not have Sync enabled for the account.
     #[error("The platform does not offer Sync to this account.")]
     SyncDisabled,
+    /// No open milestone fits the work, so the session gets no task.
+    #[error("{}", milestone_required_text(message.as_deref()))]
+    MilestoneRequired {
+        /// The platform's suggestion, fit for the terminal, when it sent
+        /// one.
+        message: Option<String>,
+    },
     /// Any other failure, a timeout included.
     #[error("{0}")]
     Failed(PlatformError),
@@ -489,6 +499,15 @@ pub enum PlatformError {
     /// The account is on the platform's waitlist and has no access yet.
     #[error("This account is on the platform's waitlist and has no access yet.")]
     Waitlisted,
+}
+
+/// Returns the text of [`SyncError::MilestoneRequired`]: the platform's
+/// `message`, or a plain statement when it sent none.
+fn milestone_required_text(message: Option<&str>) -> &str {
+    message.unwrap_or(
+        "No open milestone of the platform's Sync fits this work. Create one for the new \
+         initiative, then start again.",
+    )
 }
 
 /// Formats a platform message after the status in
@@ -791,9 +810,42 @@ fn sync_error_for(
         }
         (StatusCode::CONFLICT, "claim_lost") => SyncError::ClaimLost,
         (StatusCode::CONFLICT, "task_closed") => SyncError::TaskClosed,
+        (StatusCode::CONFLICT, "milestone_required") => SyncError::MilestoneRequired {
+            message: answer.message.as_deref().and_then(sync_message_text),
+        },
         (StatusCode::FORBIDDEN, "sync_disabled") => SyncError::SyncDisabled,
         _ => SyncError::Failed(error_for(status, body, retry_after)),
     }
+}
+
+/// Returns a Sync message from an answer fit for the terminal: one line,
+/// with no control characters, cut to [`MAX_SYNC_MESSAGE_CHARS`], or
+/// `None` when nothing printable is left.
+fn sync_message_text(message: &str) -> Option<String> {
+    let visible: String = message
+        .chars()
+        .filter(|character| !is_invisible_format(*character))
+        .collect();
+    let one_line = visible.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    display_text(&one_line, MAX_SYNC_MESSAGE_CHARS)
+}
+
+/// Returns whether `character` draws nothing but can reorder or hide the
+/// text around it: bidirectional marks, overrides and isolates, zero-width
+/// and joiner characters, and tag characters.
+fn is_invisible_format(character: char) -> bool {
+    matches!(
+        character,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
 }
 
 /// Returns a session label from an answer fit for the terminal, or `None`
@@ -1169,6 +1221,8 @@ struct SyncErrorBody {
     error: String,
     #[serde(default)]
     holder: Option<SyncHolderField>,
+    #[serde(default)]
+    message: Option<String>,
     #[serde(default)]
     task: Option<SyncTaskField>,
 }

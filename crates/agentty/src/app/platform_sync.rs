@@ -608,6 +608,9 @@ impl App {
 
                         SYNC_DISABLED.to_string()
                     }
+                    StartFailure::Sync(error @ SyncError::MilestoneRequired { .. }) => {
+                        format!("This session started without a task. {error}")
+                    }
                     StartFailure::Sync(error) => format!(
                         "This session started without a task on the platform's Sync: {error}"
                     ),

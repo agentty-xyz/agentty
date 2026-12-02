@@ -555,6 +555,80 @@ async fn sync_failures_map_to_what_the_session_does_next() {
 }
 
 #[tokio::test]
+async fn a_milestone_required_answer_keeps_only_a_plain_bounded_message() {
+    // Arrange: the status, the body, then the error.
+    let cases = [
+        (
+            409,
+            json!({
+                "error": "milestone_required",
+                "message": "No open milestone of project agentty fits this work.\n\tCreate one,\u{7} then start again.  ",
+            }),
+            SyncError::MilestoneRequired {
+                message: Some(
+                    "No open milestone of project agentty fits this work. Create one, then start \
+                     again."
+                        .to_string(),
+                ),
+            },
+        ),
+        (
+            409,
+            json!({
+                "error": "milestone_required",
+                "message": "Create\u{202E} a\u{2066} mile\u{200B}stone\u{E0041}.",
+            }),
+            SyncError::MilestoneRequired {
+                message: Some("Create a milestone.".to_string()),
+            },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required", "message": "\u{202E}\u{200B}\u{E0041}" }),
+            SyncError::MilestoneRequired { message: None },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required", "message": "é".repeat(400) }),
+            SyncError::MilestoneRequired {
+                message: Some("é".repeat(300)),
+            },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required", "message": "x".repeat(400) }),
+            SyncError::MilestoneRequired {
+                message: Some("x".repeat(300)),
+            },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required", "message": " \u{7}\n " }),
+            SyncError::MilestoneRequired { message: None },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required" }),
+            SyncError::MilestoneRequired { message: None },
+        ),
+    ];
+
+    for (status, body, expected) in cases {
+        let (_server, client) = fake_sync(
+            "/api/v1/sync/work",
+            ResponseTemplate::new(status).set_body_json(body),
+        )
+        .await;
+
+        // Act
+        let start = client.start_sync_work(&token(), &work()).await;
+
+        // Assert
+        assert_eq!(start, Err(expected));
+    }
+}
+
+#[tokio::test]
 async fn activity_finish_and_release_send_the_claim_to_the_task_route() {
     // Arrange
     let server = MockServer::start().await;
@@ -729,6 +803,11 @@ fn sync_errors_and_claims_read_plainly_without_the_claim() {
         SyncError::ClaimLost.to_string(),
         SyncError::TaskClosed.to_string(),
         SyncError::SyncDisabled.to_string(),
+        SyncError::MilestoneRequired {
+            message: Some("Create a milestone.".to_string()),
+        }
+        .to_string(),
+        SyncError::MilestoneRequired { message: None }.to_string(),
         SyncError::Failed(PlatformError::Unreachable).to_string(),
         PlatformError::InvalidRequest.to_string(),
     ];
@@ -743,6 +822,9 @@ fn sync_errors_and_claims_read_plainly_without_the_claim() {
             "Another session took the task over.",
             "The task was finished or canceled elsewhere.",
             "The platform does not offer Sync to this account.",
+            "Create a milestone.",
+            "No open milestone of the platform's Sync fits this work. Create one for the new \
+             initiative, then start again.",
             "Could not reach the platform.",
             "The request does not fit what the platform accepts, so it was not sent.",
         ]

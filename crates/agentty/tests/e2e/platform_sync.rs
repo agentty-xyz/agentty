@@ -430,6 +430,50 @@ async fn platform_sync_task_milestone() -> E2eResult {
     Ok(())
 }
 
+/// Verify the platform's suggestion to create a milestone starts the session
+/// without a task and is shown in the session.
+#[tokio::test]
+async fn platform_sync_milestone_required_shows_the_platform_message()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let server = fake_platform(true).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/work"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "error": "milestone_required",
+            "message": "No open milestone of project agentty fits this work. Create one for the new initiative, then start again.",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // Act, Assert
+    sync_test(
+        "platform_sync_milestone_required_shows_the_platform_message",
+        &server,
+    )
+    .run(
+        |scenario| {
+            submit_first_message(scenario)
+                .wait_for_text("started without a task", 10000)
+                .capture_labeled("without_task", "The session starts without a task")
+        },
+        |_frame, report| {
+            Box::pin(async move {
+                let frame = common::frame_from_capture(&report.captures[0]);
+                let full = Region::full(frame.cols(), frame.rows());
+                assertion::assert_text_in_region(&frame, "No open milestone of project", &full);
+                assertion::assert_not_visible(&frame, "on the platform's Sync:");
+                assertion::assert_not_visible(&frame, "Asking the platform's Sync");
+            })
+        },
+    )
+    .await?;
+    server.verify().await;
+
+    Ok(())
+}
+
 /// Verify a platform that cannot reach Sync starts the session without a
 /// task and says so in the session.
 #[tokio::test]
