@@ -27,12 +27,16 @@ use crate::file_system::MockFileSystem;
 use crate::harness::{DEFAULT_MAX_HISTORY_BYTES, Harness, HarnessBuildError, HistoryBudget};
 use crate::lifecycle::LifecycleEvent;
 use crate::memory_store::MemoryStore;
+#[cfg(feature = "providers-compat")]
+use crate::model::ModelClient;
 use crate::model::{
     MockModel, Model, ModelError, ModelMetadata, ModelProfile, ModelResponse, ReasoningEffort,
 };
 use crate::model_registry::{ModelCapabilities, ModelRegistry};
 #[cfg(any(feature = "providers-compat", feature = "providers-openai"))]
 use crate::provider::ModelProvider;
+#[cfg(feature = "providers-compat")]
+use crate::provider::{KimiConfig, OpenAiCompatibleConfig};
 use crate::recovery::ExecutionIdentity;
 use crate::repository::Repository;
 use crate::store::{SessionStore, StoreBackend as _};
@@ -790,13 +794,29 @@ fn session_spec() -> ModelSpec {
     ModelSpec::new("host/smart").with_profile(ModelProfile::new(SESSION_WINDOW))
 }
 
+/// Endpoint every [`hosted_model`] with a provider reports.
+const HOST_ENDPOINT: &str = "https://host.test/v1";
+
 /// Returns a host model reporting `provider` in its metadata, when set,
-/// that accepts every output schema unless `rejects_schemas` is set.
+/// with [`HOST_ENDPOINT`], that accepts every output schema unless
+/// `rejects_schemas` is set.
 fn hosted_model(provider: Option<&'static str>, rejects_schemas: bool) -> Arc<dyn Model> {
+    located_model(provider, provider.map(|_| HOST_ENDPOINT), rejects_schemas)
+}
+
+/// Returns a [`hosted_model`] that reports `endpoint`, when set.
+fn located_model(
+    provider: Option<&'static str>,
+    endpoint: Option<&'static str>,
+    rejects_schemas: bool,
+) -> Arc<dyn Model> {
     let mut model = MockModel::new();
     model.expect_metadata().return_const(
         provider.map(|provider| ModelMetadata::new(provider, "model").expect("metadata")),
     );
+    model
+        .expect_endpoint()
+        .return_const(endpoint.map(str::to_string));
     model.expect_profile().return_const(None);
     model.expect_validate_input().returning(|_| Ok(()));
     model.expect_validate_schema().returning(move |_| {
@@ -1365,14 +1385,26 @@ fn delegate_models_that_cannot_run_a_child_are_refused_when_built_and_when_set()
     let hosted = |cheap_spec: ModelSpec, provider: Option<&'static str>| {
         candidate_catalog(Some("host"), session_spec(), vec![(cheap_spec, provider)])
     };
-    let rejecting = ModelCatalog::builder()
-        .model(session_spec(), hosted_model(Some("host"), false))
-        .model(tool_calling_cheap_spec(), hosted_model(Some("host"), true))
-        .assign(Role::SMART, ["host/smart"])
-        .assign(Role::CHEAP, ["host/cheap"])
-        .build()
-        .expect("catalog should build");
+    let located = |endpoint: Option<&'static str>, rejects_schemas: bool| {
+        let catalog = ModelCatalog::builder()
+            .model(session_spec(), hosted_model(Some("host"), false))
+            .model(
+                tool_calling_cheap_spec(),
+                located_model(Some("host"), endpoint, rejects_schemas),
+            )
+            .assign(Role::SMART, ["host/smart"])
+            .assign(Role::CHEAP, ["host/cheap"])
+            .build()
+            .expect("catalog should build");
+
+        Arc::new(catalog)
+    };
     let cases = [
+        (
+            "the same provider on another endpoint",
+            located(Some("https://elsewhere.test/v1"), false),
+        ),
+        ("an endpoint it does not report", located(None, false)),
         (
             "another host provider",
             hosted(tool_calling_cheap_spec(), Some("other")),
@@ -1385,7 +1417,10 @@ fn delegate_models_that_cannot_run_a_child_are_refused_when_built_and_when_set()
             "no tool calls",
             hosted(structured_cheap_spec(), Some("host")),
         ),
-        ("an answer schema it rejects", Arc::new(rejecting)),
+        (
+            "an answer schema it rejects",
+            located(Some(HOST_ENDPOINT), true),
+        ),
     ];
 
     for (name, catalog) in cases {
@@ -1421,9 +1456,120 @@ fn delegate_models_that_cannot_run_a_child_are_refused_when_built_and_when_set()
         assert_eq!(
             built.get_ref().to_string(),
             "delegate model `host/cheap` cannot answer delegated questions: the session model's \
-             provider must serve it, and it must make tool calls and accept the answer schema"
+             provider and endpoint must serve it, and it must make tool calls and accept the \
+             answer schema"
         );
     }
+}
+
+/// Returns the specification of the OpenAI-compatible or Kimi model `id`
+/// that makes tool calls under the declared profile.
+#[cfg(feature = "providers-compat")]
+fn served_spec(id: &str, provider: ModelProvider) -> ModelSpec {
+    ModelSpec::new(id)
+        .with_provider(provider)
+        .with_profile(declared_profile())
+        .with_capabilities(Capabilities::NONE.with_tool_calls(true))
+}
+
+/// Returns a client of the OpenAI-compatible server at `base_url`.
+#[cfg(feature = "providers-compat")]
+fn compatible_client(base_url: &str) -> ModelClient {
+    ModelClient::openai_compatible(OpenAiCompatibleConfig {
+        api_key: None,
+        base_url: base_url.to_string(),
+        model: "served".to_string(),
+    })
+    .expect("valid configuration")
+}
+
+/// Returns a client of the Kimi API at `base_url`.
+#[cfg(feature = "providers-compat")]
+fn kimi_client(base_url: &str) -> ModelClient {
+    ModelClient::kimi(KimiConfig {
+        api_key: "test-key".to_string(),
+        base_url: base_url.to_string(),
+        model: "kimi-served".to_string(),
+    })
+    .expect("valid configuration")
+}
+
+#[cfg(feature = "providers-compat")]
+#[test]
+fn delegate_models_stay_on_the_session_models_server() {
+    // Arrange
+    let local = "http://127.0.0.1:11434/v1";
+    let compatible = ModelProvider::OpenAiCompatible;
+    let catalog = ModelCatalog::builder()
+        .model(
+            served_spec("local/smart", compatible),
+            Arc::new(compatible_client(local)),
+        )
+        .model(
+            served_spec("local/small", compatible),
+            Arc::new(compatible_client("http://127.0.0.1:11434/v1/")),
+        )
+        .model(
+            served_spec("gateway/small", compatible),
+            Arc::new(compatible_client("https://gateway.test/v1")),
+        )
+        .model(
+            served_spec("kimi/smart", ModelProvider::Kimi),
+            Arc::new(kimi_client("https://kimi.test/v1")),
+        )
+        .model(
+            served_spec("kimi/small", ModelProvider::Kimi),
+            Arc::new(kimi_client("https://kimi-mirror.test/v1")),
+        )
+        .assign(Role::SMART, ["local/smart"])
+        .build()
+        .expect("catalog should build");
+    let catalog = Arc::new(catalog);
+    let entry = |id: &str| {
+        catalog
+            .resolve(&ModelId::new(id).into())
+            .expect("cataloged model")
+    };
+    let named = |session: &str, delegate: &str| {
+        Harness::builder()
+            .catalog(Arc::clone(&catalog))
+            .model_selector(ModelId::new(session))
+            .delegate_model_selector(ModelId::new(delegate))
+            .build()
+            .map(|harness| harness.delegate_model().cloned())
+            .map_err(|error| error.get_ref().to_string())
+    };
+    // A session model registered without a catalog entry is known only by
+    // its metadata and endpoint.
+    let mut registry = ModelRegistry::new();
+    registry
+        .register(
+            ExecutionIdentity::new("local", "1").expect("identity"),
+            compatible_client(local),
+            ModelCapabilities::new(declared_profile()).with_tool_calls(true),
+        )
+        .expect("model registers");
+    let mut registered = Harness::from_registry(&registry, "local").expect("registration");
+
+    // Act
+    let same_endpoint = named("local/smart", "local/small");
+    let other_endpoint = named("local/smart", "gateway/small");
+    let one_service = named("kimi/smart", "kimi/small");
+    let other_provider = named("kimi/smart", "local/small");
+    let registered_same = registered.set_delegate_model(&entry("local/small"));
+    let registered_other = registered.set_delegate_model(&entry("gateway/small"));
+
+    // Assert
+    assert_eq!(same_endpoint, Ok(Some(ModelId::new("local/small"))));
+    assert!(other_endpoint.is_err_and(|error| error.starts_with("delegate model `gateway/small`")));
+    assert_eq!(one_service, Ok(Some(ModelId::new("kimi/small"))));
+    assert!(other_provider.is_err());
+    assert!(registered_same.is_ok());
+    assert!(registered_other.is_err());
+    assert_eq!(
+        registered.delegate_model().map(ModelId::as_str),
+        Some("local/small")
+    );
 }
 
 #[cfg(any(feature = "providers-compat", feature = "providers-openai"))]
