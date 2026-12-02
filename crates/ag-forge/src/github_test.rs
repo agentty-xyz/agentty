@@ -14,5 +14,7 @@ mod metadata_test;
 mod parse_test;
 #[path = "github_test/request_test.rs"]
 mod request_test;
+#[path = "github_test/stack_test.rs"]
+mod stack_test;
 #[path = "github_test/support_test.rs"]
 mod support_test;

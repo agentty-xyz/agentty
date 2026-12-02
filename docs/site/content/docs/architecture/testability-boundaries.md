@@ -29,7 +29,7 @@ integration tests exercise supported APIs without exposing private implementatio
 | Provider setup                 | `AgentBackend`                  |
 | Provider runtime lifecycle     | `AppServerClient`               |
 | Provider availability, keys    | `AgentAvailabilityProbe`        |
-| Forge requests and comments    | `ReviewRequestClient`           |
+| Forge reviews, threads, stacks | `ReviewRequestClient`           |
 | Programmatic session lifecycle | `SessionBackend`                |
 | Terminal events                | `EventSource`                   |
 | Wall and monotonic time        | `Clock`                         |

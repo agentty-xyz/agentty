@@ -16,6 +16,9 @@ use super::{
     status_summary_parts, strip_port,
 };
 
+#[path = "github_stack.rs"]
+mod stack;
+
 /// Length of the abbreviated commit hashes shown in merge refusals.
 const SHORT_COMMIT_LENGTH: usize = 7;
 
