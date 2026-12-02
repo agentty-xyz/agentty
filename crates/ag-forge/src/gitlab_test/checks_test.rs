@@ -9,7 +9,10 @@ use super::support_test::{HEAD_COMMIT, expect_command, gitlab_current_user_json,
 use crate::client::ReviewRequestAdapter;
 use crate::command::MockForgeCommandRunner;
 use crate::gitlab::GitLabReviewRequestAdapter;
-use crate::model::{ForgeKind, ReviewCheckFailure, ReviewRequestAttention, ReviewRequestError};
+use crate::model::{
+    ForgeKind, ForgeRemote, ReviewCheckFailure, ReviewCheckHold, ReviewCheckHoldReason,
+    ReviewRequestAttention, ReviewRequestError,
+};
 
 /// Commit of an earlier push, which the merge request no longer points at.
 const EARLIER_COMMIT: &str = "fedcba9876543210fedcba9876543210fedcba98";
@@ -188,6 +191,166 @@ async fn fetch_authenticated_review_request_checks_counts_a_canceling_pipeline_a
 }
 
 #[tokio::test]
+async fn fetch_authenticated_review_request_checks_reports_a_succeeded_or_skipped_pipeline() {
+    // Arrange
+    let remote = gitlab_remote();
+    let cases = [
+        (
+            "success",
+            ReviewRequestAttention {
+                succeeded_check_count: 1,
+                ..head_commit_only()
+            },
+        ),
+        (
+            "skipped",
+            ReviewRequestAttention {
+                has_only_skipped_checks: true,
+                ..head_commit_only()
+            },
+        ),
+    ];
+
+    for (status, expected) in cases {
+        let adapter = adapter_reading_pipeline(&remote, &pipeline_json(status, None, None));
+
+        // Act
+        let checks = adapter
+            .fetch_authenticated_review_request_checks(remote.clone(), "42".to_string())
+            .await;
+
+        // Assert
+        assert_eq!(checks, Ok(expected), "{status}");
+    }
+}
+
+#[tokio::test]
+async fn fetch_authenticated_review_request_checks_holds_a_canceled_manual_or_unknown_pipeline() {
+    // Arrange
+    let remote = gitlab_remote();
+    let cases = [
+        ("canceled", ReviewCheckHoldReason::Cancelled),
+        ("manual", ReviewCheckHoldReason::WaitsForPerson),
+        (
+            "a_status_gitlab_added_later",
+            ReviewCheckHoldReason::WaitsForPerson,
+        ),
+    ];
+
+    for (status, reason) in cases {
+        let mut pipeline = pipeline_json(status, Some(HEAD_COMMIT), None);
+        pipeline["web_url"] = "https://gitlab.com/agentty-xyz/agentty/-/pipelines/7".into();
+        let adapter = adapter_reading_pipeline(&remote, &pipeline);
+
+        // Act
+        let checks = adapter
+            .fetch_authenticated_review_request_checks(remote.clone(), "42".to_string())
+            .await;
+
+        // Assert
+        assert_eq!(
+            checks,
+            Ok(ReviewRequestAttention {
+                held_checks: vec![ReviewCheckHold {
+                    name: "pipeline #7".to_string(),
+                    reason,
+                    web_url: Some(
+                        "https://gitlab.com/agentty-xyz/agentty/-/pipelines/7".to_string()
+                    ),
+                }],
+                ..head_commit_only()
+            }),
+            "{status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn fetch_authenticated_review_request_checks_holds_a_pipeline_without_a_details_url() {
+    // Arrange
+    let remote = gitlab_remote();
+    let mut pipeline = pipeline_json("canceled", Some(HEAD_COMMIT), None);
+    pipeline["web_url"] = "".into();
+    let adapter = adapter_reading_pipeline(&remote, &pipeline);
+
+    // Act
+    let checks = adapter
+        .fetch_authenticated_review_request_checks(remote, "42".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(
+        checks,
+        Ok(ReviewRequestAttention {
+            held_checks: vec![ReviewCheckHold {
+                name: "pipeline #7".to_string(),
+                reason: ReviewCheckHoldReason::Cancelled,
+                web_url: None,
+            }],
+            ..head_commit_only()
+        })
+    );
+}
+
+#[tokio::test]
+async fn fetch_authenticated_review_request_checks_reports_no_fact_for_a_pending_pipeline() {
+    // Arrange
+    let remote = gitlab_remote();
+    let pending_statuses = [
+        "created",
+        "waiting_for_resource",
+        "preparing",
+        "waiting_for_callback",
+        "pending",
+        "running",
+        "scheduled",
+        "canceling",
+    ];
+
+    for status in pending_statuses {
+        let adapter = adapter_reading_pipeline(&remote, &pipeline_json(status, None, None));
+
+        // Act
+        let checks = adapter
+            .fetch_authenticated_review_request_checks(remote.clone(), "42".to_string())
+            .await;
+
+        // Assert
+        assert_eq!(
+            checks,
+            Ok(ReviewRequestAttention {
+                has_pending_checks: true,
+                ..head_commit_only()
+            }),
+            "{status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn fetch_authenticated_review_request_checks_reports_no_fact_without_a_pipeline() {
+    // Arrange
+    let remote = gitlab_remote();
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    expect_command(
+        &mut command_runner,
+        &mut sequence,
+        GitLabReviewRequestAdapter::view_command(&remote, "42"),
+        checks_json(false, None),
+    );
+    let adapter = GitLabReviewRequestAdapter::new(Arc::new(command_runner));
+
+    // Act
+    let checks = adapter
+        .fetch_authenticated_review_request_checks(remote, "42".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(checks, Ok(head_commit_only()));
+}
+
+#[tokio::test]
 async fn fetch_authenticated_review_request_attention_ignores_a_pipeline_of_an_earlier_commit() {
     // Arrange
     let remote = gitlab_remote();
@@ -248,6 +411,24 @@ async fn fetch_authenticated_review_request_checks_rejects_invalid_display_id() 
             message: "invalid GitLab merge-request display id: `!abc`".to_string(),
         })
     );
+}
+
+/// Builds an adapter whose merge-request read returns `pipeline` as the head
+/// pipeline and runs no other command.
+fn adapter_reading_pipeline(
+    remote: &ForgeRemote,
+    pipeline: &serde_json::Value,
+) -> GitLabReviewRequestAdapter {
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    expect_command(
+        &mut command_runner,
+        &mut sequence,
+        GitLabReviewRequestAdapter::view_command(remote, "42"),
+        checks_json(false, Some(pipeline)),
+    );
+
+    GitLabReviewRequestAdapter::new(Arc::new(command_runner))
 }
 
 /// Returns the checks of a merge request whose head pipeline reports nothing.

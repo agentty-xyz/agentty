@@ -1012,34 +1012,128 @@ async fn mark_ready_and_retarget_refuse_a_malformed_display_id_before_any_comman
 }
 
 #[tokio::test]
-async fn mark_ready_and_retarget_refuse_gitlab_before_authentication() {
+async fn mark_ready_for_review_runs_glab_mr_update_after_authentication() {
+    // Arrange
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "glab",
+                &[
+                    "mr",
+                    "update",
+                    "42",
+                    "--repo",
+                    "https://gitlab.com/agentty-xyz/agentty",
+                    "--ready",
+                    "--yes",
+                ],
+            )
+        })
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command.arguments[..2] == ["mr", "view"])
+        .returning(|_| {
+            Box::pin(async { Ok(success_output(r#"{"draft":false,"iid":42,"source_branch":"a","state":"opened","target_branch":"main","title":"t","web_url":"u"}"#.to_string())) })
+        });
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let result = client
+        .mark_ready_for_review(gitlab_remote(), "!42".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn retarget_review_request_runs_glab_mr_update_target_branch_after_authentication() {
+    // Arrange
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "glab",
+                &[
+                    "mr",
+                    "update",
+                    "42",
+                    "--repo",
+                    "https://gitlab.com/agentty-xyz/agentty",
+                    "--target-branch",
+                    "feature/base",
+                    "--yes",
+                ],
+            )
+        })
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let result = client
+        .retarget_review_request(
+            gitlab_remote(),
+            "!42".to_string(),
+            "feature/base".to_string(),
+        )
+        .await;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn mark_ready_and_retarget_refuse_invalid_gitlab_input_before_any_command() {
     // Arrange
     let client = RealReviewRequestClient::new(Arc::new(MockForgeCommandRunner::new()));
 
     // Act
     let mark_ready = client
-        .mark_ready_for_review(gitlab_remote(), "!42".to_string())
+        .mark_ready_for_review(gitlab_remote(), "--web".to_string())
         .await;
-    let retarget = client
-        .retarget_review_request(gitlab_remote(), "!42".to_string(), "main".to_string())
+    let bad_id = client
+        .retarget_review_request(gitlab_remote(), "--web".to_string(), "main".to_string())
+        .await;
+    let bad_branch = client
+        .retarget_review_request(gitlab_remote(), "!42".to_string(), "--draft".to_string())
         .await;
 
     // Assert
-    assert_eq!(
-        mark_ready,
-        Err(ReviewRequestError::OperationFailed {
-            forge_kind: ForgeKind::GitLab,
-            message: "marking a draft ready for review is not available for this forge yet"
-                .to_string(),
-        })
-    );
-    assert_eq!(
-        retarget,
-        Err(ReviewRequestError::OperationFailed {
-            forge_kind: ForgeKind::GitLab,
-            message: "changing the target branch is not available for this forge yet".to_string(),
-        })
-    );
+    for result in [mark_ready, bad_id, bad_branch] {
+        assert!(matches!(
+            result,
+            Err(ReviewRequestError::OperationFailed {
+                forge_kind: ForgeKind::GitLab,
+                ..
+            })
+        ));
+    }
 }
 
 /// Returns a merge input for a ready review request `#42`.

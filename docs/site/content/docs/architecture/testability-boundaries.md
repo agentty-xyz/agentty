@@ -70,9 +70,10 @@ identifies the owning crates and layers.
   enforcement need separate qualification; mocks cannot prove them, and missing native
   infrastructure is a failed qualification, not a skipped check.
 - **Forge adapters** run against mocked command runners. They prove the exact `gh` and
-  `glab` arguments, that an invalid display id or option-like branch and a change the
-  forge does not offer are refused before any command, and how forge check states map to
-  the check facts a review request reports.
+  `glab` arguments, that an invalid display id or option-like branch is refused before
+  any command, that a GitLab merge request still a draft after being marked ready is an
+  error, and how forge check states, including GitLab pipeline statuses, map to the
+  check facts a review request reports.
 - **PTY scenarios** cover user journeys end to end with pinned time and scripted
   providers.
 
