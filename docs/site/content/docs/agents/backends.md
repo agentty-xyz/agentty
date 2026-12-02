@@ -711,7 +711,9 @@ agentty
   endpoint reports what it charged: a gateway such as OpenRouter sends each response's
   cost as `usage.cost`, and Agentty shows that amount, taking it to be US dollars.
   Agentty reads it only from the endpoint you configure in `OPENAI_COMPATIBLE_BASE_URL`,
-  never from another provider.
+  never from another provider. A response the gateway billed to your own provider key
+  (`is_byok`) shows no cost, because the gateway's figure leaves out what the provider
+  charges you directly.
 - The reasoning level is not sent; the model uses its server default.
 - Reasoning models that write `<think>` blocks into their reply, such as DeepSeek-R1,
   work as-is: Agentty drops the reasoning and accepts a plain-text reply as the answer.

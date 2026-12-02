@@ -1415,6 +1415,10 @@ struct ChatCompletionUsage {
     /// using the field otherwise still parses.
     #[serde(default)]
     cost: Value,
+    /// Whether the request was billed to the user's own provider key, as a
+    /// gateway reports beside `cost`; kept as sent, like `cost`.
+    #[serde(default)]
+    is_byok: Value,
     #[serde(default, deserialize_with = "deserialize_optional")]
     prompt_cache_hit_tokens: Option<u64>,
     #[serde(default, deserialize_with = "deserialize_optional")]
@@ -1440,8 +1444,14 @@ impl ChatCompletionUsage {
 
     /// Returns the reported `cost` in micro-USD, as [`Self::micro_usd`]
     /// converts its decimal text. `None` for a cost that is absent,
-    /// negative, or not a number.
+    /// negative, or not a number, and for a request billed to the user's
+    /// own provider key (`is_byok`): its `cost` is only the gateway's
+    /// charge, without what the provider bills directly, so it would
+    /// understate the request.
     fn cost_micro_usd(&self) -> Option<u64> {
+        if self.is_byok == Value::Bool(true) {
+            return None;
+        }
         let Value::Number(cost) = &self.cost else {
             return None;
         };

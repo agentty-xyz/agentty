@@ -60,6 +60,30 @@ fn converts_a_reported_cost_into_rounded_micro_usd() {
 }
 
 #[test]
+fn reports_no_cost_for_a_request_billed_to_the_users_own_key() {
+    // Arrange
+    // The gateway's `cost` leaves out what the provider bills directly.
+    let usages = [
+        (json!({"cost": 0.000_043, "is_byok": true}), None),
+        (json!({"cost": 0.000_860, "is_byok": false}), Some(860)),
+        (json!({"cost": 0.000_860}), Some(860)),
+        (json!({"cost": 0.000_860, "is_byok": null}), Some(860)),
+        (json!({"cost": 0.000_860, "is_byok": "true"}), Some(860)),
+    ];
+
+    // Act
+    let costs = usages.clone().map(|(usage, _)| {
+        serde_json::from_value::<ChatCompletionUsage>(usage)
+            .expect("usage should parse")
+            .into_usage(true)
+            .cost_micro_usd()
+    });
+
+    // Assert
+    assert_eq!(costs, usages.map(|(_, micro_usd)| micro_usd));
+}
+
+#[test]
 fn converts_the_raw_text_of_a_cost_however_long_it_is() {
     // Arrange
     // Texts as a server may write them, which no `f64` literal keeps.

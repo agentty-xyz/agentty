@@ -352,3 +352,43 @@ fn reports_nothing_read_after_the_provider_reported_a_failure() {
         })
     ));
 }
+
+#[test]
+fn reads_the_cost_and_own_key_billing_from_the_last_usage_a_stream_reports() {
+    // Arrange
+    // A later usage replaces an earlier one whole, so its cost is judged by
+    // its own `is_byok`.
+    let finished = json!({"choices": [{"index": 0, "delta": {"content": "a"},
+                                       "finish_reason": "stop"}]});
+    let charged = json!({"prompt_tokens": 9, "completion_tokens": 4, "cost": 0.000_86});
+    let own_key = json!({"prompt_tokens": 9, "completion_tokens": 4, "cost": 0.000_043,
+                         "is_byok": true});
+    let on_the_choice = json!({"choices": [{"index": 0, "delta": {"content": "a"},
+                                            "finish_reason": "stop", "usage": own_key}]});
+    let event = |event: &serde_json::Value| format!("data: {event}\n\n");
+    let usage = |usage: &serde_json::Value| event(&json!({"choices": [], "usage": usage}));
+    let streams = [
+        (
+            [usage(&charged), event(&finished), usage(&own_key)].concat(),
+            None,
+        ),
+        (
+            [usage(&own_key), event(&finished), usage(&charged)].concat(),
+            Some(860),
+        ),
+        (event(&on_the_choice), None),
+    ];
+
+    for (stream, cost_micro_usd) in streams {
+        let mut chunks = ChunkStream::new(false).with_reported_cost(true);
+
+        // Act
+        chunks.push(stream.as_bytes()).expect("chunks should read");
+        let completion = chunks.finish().expect("the stream should finish");
+
+        // Assert
+        let usage = completion.metadata.usage().expect("usage");
+        assert_eq!(usage.input_tokens(), Some(9));
+        assert_eq!(usage.cost_micro_usd(), cost_micro_usd, "{stream}");
+    }
+}
