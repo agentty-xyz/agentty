@@ -172,6 +172,18 @@ that can create any commit and file in its worktree. An agent that can write Git
 files or configuration can already run code as the user, so there they are defence in
 depth, not a guarantee.
 
+### Pull Request Stacks
+
+`node_stacks` reads which node pull requests form a stack from the graph's shape alone.
+It takes a session's members in graph order, each with its base worktree, its pull
+request's display identifier, and whether that pull request is open; a worktree listed
+again counts only once. A chain starts at a member that is open and has an identifier
+whose base is not such a member, and follows the first such dependent in graph order.
+Another dependent of the same base keeps the base its pull request opened with. A member
+that merged, closed, or has no identifier yet ends the chain below it, and the member
+above it starts a new chain. A chain of one is no stack. The same members always give
+the same chains, so linking one again repeats the same call.
+
 ## Controlled Expansion
 
 Because no node changes, work addressed to an earlier revision that only expansions
