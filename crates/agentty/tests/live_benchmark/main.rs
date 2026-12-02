@@ -7,6 +7,7 @@
 
 mod case;
 mod delegation;
+mod model;
 mod provider;
 
 use std::env;
@@ -63,10 +64,10 @@ async fn main() -> Result<(), DynError> {
             for case in &config.cases {
                 writeln!(
                     stdout,
-                    "RUN provider={} case={} delegation={}",
+                    "RUN provider={} case={}{}",
                     run.provider.as_str(),
                     case.name,
-                    run.mode.as_str()
+                    run.mode.run_label(config.compares_delegation)
                 )?;
                 stdout.flush()?;
                 let record = run_case(&config, run, case, repetition).await?;
@@ -326,8 +327,6 @@ async fn run_case(
         json!({
             "agent": agent,
             "case": case.name,
-            "delegate_model": run.child_model,
-            "delegation_mode": run.mode.as_str(),
             "detail": detail,
             "exit_code": status.code(),
             "log": log_path,
@@ -341,6 +340,10 @@ async fn run_case(
         .cloned()
         .unwrap_or_default(),
     );
+    if config.compares_delegation {
+        record.insert("delegate_model".to_string(), json!(run.child_model));
+        record.insert("delegation_mode".to_string(), json!(run.mode.as_str()));
+    }
     if config.keep {
         let kept = scratch.keep();
         record.insert("scratch".to_string(), json!(kept));

@@ -483,10 +483,12 @@ pub async fn run(
         AgentKind::Harness => CreateSessionMode::Harness,
         AgentKind::Antigravity | AgentKind::Claude | AgentKind::Codex => CreateSessionMode::Regular,
     };
-    // Set before the session exists, so its first turn already follows it.
-    app.services
-        .harness_models()
-        .set_delegation(request.delegation.clone());
+    // Checked before anything is created; the turn still decides whether
+    // the model's provider, endpoint, and prices fit the session's model.
+    if let Some(delegate_model) = request.delegation.model() {
+        agent_selection(&context.models, AgentKind::Harness, delegate_model)
+            .map_err(|error| AppError::Workflow(format!("`--delegate-model`: {error}")))?;
+    }
     let session_id = app
         .drive_session_request(service.create_session(CreateSessionRequest {
             inherit_from_session_id: None,
@@ -495,6 +497,10 @@ pub async fn run(
         }))
         .await
         .map_err(workflow_error)?;
+    // Set before the first message starts the session's worker, which
+    // reads it once.
+    app.services
+        .set_session_delegation(&session_id, request.delegation.clone());
     app.drive_session_request(service.update_session_settings(
         &session_id,
         SessionSettingsChange {

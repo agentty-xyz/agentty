@@ -96,22 +96,27 @@ mode and repetition, so one case on one commit compares:
 | `anthropic` | `claude-haiku-5-5`   |
 | `openai`    | `gpt-6-luna`         |
 | `chatgpt`   | `chatgpt/gpt-6-luna` |
-| `kimi`      | `kimi-k2.6`          |
 | `qwen`      | `qwen3.8-flash`      |
 
-`muse` and `openai-compatible` have no smaller catalog model, a run whose model already
-is the smaller one has none either, and an agent CLI never delegates; each prints `SKIP`
-for the modes it cannot run and still runs the others.
+A smaller model must be a current entry of the provider's harness catalog that makes
+tool calls and costs less by list price than the provider's default model; a test in
+`ag-agent` checks the table in `model.rs` against the catalog. `muse`, `kimi`, and
+`openai-compatible` have no such model (Kimi's `kimi-k2.6` is retired by the end of
+2026), a run whose model already is the smaller one has none either, and an agent CLI
+never delegates; each prints `SKIP` for the modes it cannot run and still runs the
+others.
 
-Each record holds the mode as `delegation_mode` and the model named for delegated
-questions as `delegate_model`. From the run's summary it holds `turn_usage`, with the
-tokens and cost of the session's own requests as `lead` and with the helpers' added as
-`total`, `delegate_calls` with each call's `status`, `corrections`, `model_requests`,
-and `tool_calls`, and `requests`, whose entries are marked `delegated` and name the
-`model` that answered. A log is named `<provider>-<case>-<mode>-<repetition>.log` except
-in `off`, which keeps `<provider>-<case>-<repetition>.log`. When the variable is set,
-the process prints one `SUMMARY delegation=<mode>` line with the mode's `passed` and
-`total` runs before the overall `SUMMARY` line.
+With the variable unset, the output and the records are as without delegation. With it
+set, each `RUN` line ends with `delegation=<mode>`, and each record holds the mode as
+`delegation_mode` and the model named for delegated questions as `delegate_model`. From
+the run's summary a record always holds `delegation`, `turn_usage`, with the tokens and
+cost of the session's own requests as `lead` and with the helpers' added as `total`,
+`delegate_calls` with each call's `status`, `corrections`, `model_requests`, and
+`tool_calls`, and `requests`, whose entries are marked `delegated` and name the `model`
+that answered. A log is named `<provider>-<case>-<mode>-<repetition>.log` except in
+`off`, which keeps `<provider>-<case>-<repetition>.log`. When the variable is set, the
+process prints one `SUMMARY delegation=<mode>` line with the mode's `passed` and `total`
+runs before the overall `SUMMARY` line.
 
 ## Results
 

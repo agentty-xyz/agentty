@@ -132,6 +132,19 @@ fn a_mode_selects_itself_through_the_run_flags() {
 }
 
 #[test]
+fn a_run_line_names_its_mode_only_when_the_modes_were_selected() {
+    // Arrange, Act
+    let labels = [
+        DelegationMode::Off.run_label(false),
+        DelegationMode::Off.run_label(true),
+        DelegationMode::Smaller.run_label(true),
+    ];
+
+    // Assert
+    assert_eq!(labels, ["", " delegation=off", " delegation=smaller"]);
+}
+
+#[test]
 fn pass_counts_are_kept_for_each_mode() {
     // Arrange
     let mut tally = ModeTally::default();

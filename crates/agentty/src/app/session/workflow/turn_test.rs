@@ -172,7 +172,10 @@ async fn prepared_turn_preserves_default_settings() {
     let named = ag_contracts::Delegation::On {
         model: Some("claude-haiku-5-5".to_string()),
     };
-    context.harness_models.set_delegation(named.clone());
+    let context = SessionWorkerContext {
+        delegation: named.clone(),
+        ..context
+    };
     let delegating = prepare_turn_request(
         &context,
         &metadata,
@@ -804,6 +807,7 @@ fn turn_test_context(db: AppRepositories) -> SessionWorkerContext {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),

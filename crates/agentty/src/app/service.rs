@@ -86,6 +86,10 @@ pub struct AppServices {
     review_request_client: Arc<dyn ReviewRequestClient>,
     run_client: Arc<dyn RunClient>,
     run_worker: Arc<RunWorker>,
+    /// Sessions whose chat turns offer the experimental `delegate` tool, as
+    /// a headless run asked for its own session. It is never stored, so a
+    /// later launch that opens such a session runs it without the tool.
+    session_delegations: Arc<Mutex<HashMap<SessionId, Delegation>>>,
     session_run_factory: Arc<dyn SessionRunFactory>,
     session_update_versions: SessionUpdateVersionMap,
     session_worker_tasks: Arc<Mutex<Vec<(String, SessionWorkerTask)>>>,
@@ -184,6 +188,7 @@ impl AppServices {
             agent_profile_catalog_client,
             repositories,
             review_request_client,
+            session_delegations: Arc::default(),
             session_update_versions: Arc::default(),
             session_worker_tasks: Arc::default(),
             telemetry_task_handles: Arc::default(),
@@ -292,6 +297,28 @@ impl AppServices {
                 analytics.record_turn_end(turn, outcome).await;
             }));
         }
+    }
+
+    /// Makes the chat turns of session `session_id` follow `delegation`.
+    /// Call it before the session's first message: its worker reads the
+    /// choice once, when it starts.
+    pub(crate) fn set_session_delegation(&self, session_id: &SessionId, delegation: Delegation) {
+        self.session_delegations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(session_id.clone(), delegation);
+    }
+
+    /// Returns whether the chat turns of session `session_id` delegate:
+    /// what [`Self::set_session_delegation`] chose for it, and off for every
+    /// other session.
+    pub(crate) fn session_delegation(&self, session_id: &SessionId) -> Delegation {
+        self.session_delegations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Returns the session base path.
@@ -787,37 +814,11 @@ impl AppServices {
 pub(crate) type SessionUpdateVersionMap = Arc<Mutex<HashMap<SessionId, u64>>>;
 
 /// Shared handle to the harness models this launch lists, refreshed in place,
-/// so background workflows check a model's readiness when they use it, and
-/// to the model its Harness chat turns hand delegated questions to.
+/// so background workflows check a model's readiness when they use it.
 #[derive(Clone, Default)]
-pub(crate) struct HarnessModels {
-    catalog: Arc<Mutex<HarnessModelCatalog>>,
-    /// Whether the chat turns of this launch's Harness sessions offer the
-    /// experimental `delegate` tool, and the model that answers it. A launch
-    /// starts with it off and only a headless run turns it on; it is never
-    /// stored, so a later launch that opens the same sessions runs them
-    /// without it.
-    delegation: Arc<Mutex<Delegation>>,
-}
+pub(crate) struct HarnessModels(Arc<Mutex<HarnessModelCatalog>>);
 
 impl HarnessModels {
-    /// Returns whether the next chat turn of a Harness session delegates.
-    pub(crate) fn delegation(&self) -> Delegation {
-        self.delegation
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Makes every later chat turn of this launch's Harness sessions
-    /// follow `delegation`.
-    pub(crate) fn set_delegation(&self, delegation: Delegation) {
-        *self
-            .delegation
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = delegation;
-    }
-
     /// Returns the listed harness models that can run a turn now.
     pub(crate) fn ready_models(&self) -> Vec<AgentModel> {
         self.with_catalog(|catalog| {
@@ -845,7 +846,7 @@ impl HarnessModels {
 
     /// Runs `action` on the shared catalog, which stays usable after a panic.
     fn with_catalog<T>(&self, action: impl FnOnce(&mut HarnessModelCatalog) -> T) -> T {
-        action(&mut self.catalog.lock().unwrap_or_else(PoisonError::into_inner))
+        action(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 

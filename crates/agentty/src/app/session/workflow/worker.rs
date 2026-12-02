@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use ag_contracts::{
-    AgentError, AgentRequestKind, SessionCommandClient, TurnContinuation, TurnEvent, TurnRequest,
-    TurnResult,
+    AgentError, AgentRequestKind, Delegation, SessionCommandClient, TurnContinuation, TurnEvent,
+    TurnRequest, TurnResult,
 };
 use ag_forge as forge;
 use ag_git::{CommitHookRunner, GitClient};
@@ -679,14 +679,17 @@ pub(super) struct SessionWorkerContext {
     pub(super) child_pid: Arc<Mutex<Option<u32>>>,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) db: AppRepositories,
+    /// Whether this session's chat turns offer the experimental `delegate`
+    /// tool, as a headless run asked for it; off for every other session.
+    /// Task, graph, assist, and utility turns never delegate.
+    pub(super) delegation: Delegation,
     pub(super) folder: PathBuf,
     pub(super) fs_client: Arc<dyn FsClient>,
     pub(super) git_client: Arc<dyn GitClient>,
     /// Graph leases that hold the session `InProgress` across turn ends.
     pub(super) graph_activity: GraphActivityRegistry,
     /// Harness models a Fast default naming one needs ready before title
-    /// and auto-commit utility prompts use it, and whether chat turns hand
-    /// questions to a delegate model.
+    /// and auto-commit utility prompts use it.
     pub(super) harness_models: HarnessModels,
     /// What a user chat turn or an automatic turn needs when the session
     /// orchestrates its graphs.
@@ -728,6 +731,7 @@ impl SessionWorkerContext {
             child_pid: Arc::clone(&runtime.child_pid),
             clock: services.clock(),
             db: services.db().clone(),
+            delegation: services.session_delegation(&runtime.session_id),
             folder: runtime.folder.clone(),
             fs_client: services.fs_client(),
             git_client: services.git_client(),
@@ -924,7 +928,7 @@ impl SessionWorkerRebaseAssistClient {
         let req = TurnRequest {
             // Assist turns resolve conflicts in a few short turns.
             context_compaction: ag_contracts::ContextCompaction::Off,
-            delegation: ag_contracts::Delegation::Off,
+            delegation: Delegation::Off,
             provider_call_budget: None,
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             continuation: TurnContinuation::provider(

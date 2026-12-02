@@ -347,6 +347,7 @@ async fn test_run_channel_turn_warns_when_main_checkout_status_changes() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -796,6 +797,9 @@ async fn test_run_channel_turn_saves_turn_notices_before_the_answer() {
                         reason: "invalid output".to_string(),
                     }),
                     TurnEvent::Notice(TurnNotice::ContextCompacted { model: None }),
+                    TurnEvent::Notice(TurnNotice::DelegateModelDropped {
+                        model: "claude-haiku-5-5".to_string(),
+                    }),
                     TurnEvent::Notice(TurnNotice::OutputIncomplete),
                 ] {
                     events.send(event).expect("turn event");
@@ -837,6 +841,8 @@ async fn test_run_channel_turn_saves_turn_notices_before_the_answer() {
             "[Context Warning] Could not summarize earlier turns (invalid output); the oldest no \
              longer fit and were dropped from the context.",
             "[Context] Summarized earlier turns to fit the context window.",
+            "[Context Warning] Delegate model `claude-haiku-5-5` does not qualify for the \
+             session's new model, so the session's model answers delegated questions.",
             "[Incomplete Answer] The model kept hitting its output limit, so the answer below is \
              cut off. Ask it to continue, or to answer in smaller pieces.",
         ]
@@ -992,6 +998,7 @@ async fn run_turn_with_cargo_cache(
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
