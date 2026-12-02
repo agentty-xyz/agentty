@@ -308,9 +308,11 @@ Agentty's Git commands also ignore some programs configuration names: fetches an
 run Git's own `git-upload-pack` and `git-receive-pack` whatever
 `remote.<name>.uploadpack` or `remote.<name>.receivepack` say, a fetch without a remote
 fetches only the default one even with `fetch.all`, the squash merge's diffs use no
-external diff or text conversion, logs check no signatures, and, from Git 2.44, no
-command fetches a missing object, so a partial clone (`git clone --filter`) cannot start
-sessions until it has every object they need.
+external diff or text conversion, and logs check no signatures. With Git 2.45.0 or
+later, or a patch release of 2.39 to 2.44 from 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4,
+or 2.44.1 on, no command fetches a missing object, including the native harness's `read`
+tool, so a partial clone (`git clone --filter`) cannot start sessions until it has every
+object they need. Older Git still fetches it.
 
 For an unlinked session, `m` queues a local squash merge using the session commit
 message, followed by the titles of any commits added after publishing. The target
