@@ -693,6 +693,59 @@ Open questions:
 - What the experiment means for the delegation decision above: host-provided delegation
   still fits work that needs another worker, another worktree, or writes.
 
+### Proposed experiment: prompt cache across pauses
+
+Not decided or shipped. An experiment to learn how much a long session pays because
+provider prompt caches expire or stop matching between its requests, and which policy
+costs least.
+
+A request that repeats an earlier request's prefix reads that prefix from the provider's
+cache at a fraction of the input price. A cache entry lives for a limited time after the
+last request that used it; the first request after that pays to write the whole prefix
+again, at more than the plain input price. On the Anthropic Messages API the default
+lifetime is five minutes from the start of that last request, every read renews it, and
+a one-hour lifetime costs more to write. The harness marks breakpoints with the default
+lifetime and never renews an idle session's entry. A long session has many pauses longer
+than that: the user reads an answer, a command runs for minutes, a turn waits out a rate
+limit, or the user answers a question later.
+
+- **Observe first.** Each model request already reports its input, cache-read, and
+  cache-write tokens. The experiment records them per request with the request's start
+  time, model, and purpose, and derives the gap since the previous request of the same
+  session. No behavior changes.
+- **Classify each miss.** A request that reads less than its predecessor wrote is a
+  miss. A gap longer than the cache lifetime makes it an expiry. A shorter gap means the
+  prefix changed, which is a defect to find: a prompt part that differs between turns, a
+  changed tool set, a model switch, or more appended blocks than the provider looks back
+  over.
+- **Relate gap to hit rate.** Cache-read share against gap, per provider and model,
+  shows where the lifetime really ends and what share of a session's input cost follows
+  a pause. Sessions already stored give a first reading per turn; the per-request record
+  gives the exact one.
+- **Compare policies.** The default lifetime; a longer lifetime for the stable prefix or
+  for the whole conversation; and a keep-alive request that renews an idle session's
+  entry without generating output. A keep-alive is model work, so it follows the same
+  execution path as every other request, is bounded in count, and stops when the session
+  closes. Which policy is cheapest depends on the measured gaps: a longer lifetime pays
+  only for pauses between the two lifetimes, and a keep-alive only while its reads cost
+  less than the write they avoid.
+- **Benchmark.** Agentty's live benchmark gains a follow-up turn after a controlled
+  pause, shorter and longer than each lifetime, per policy, and reports the follow-up's
+  cache-read share and cost.
+
+The experiment succeeds if a policy lowers the cost of sessions with pauses without
+raising the cost of sessions without them; it is dropped if expiry turns out to be a
+small share of session cost.
+
+Open questions:
+
+- How other providers' caches behave: lifetime, renewal, and whether a write costs more
+  than plain input. The observation step measures this instead of assuming it.
+- Whether a keep-alive is acceptable when the user is away: it spends money with no
+  visible progress, so it may need a setting and a cap.
+- Whether compaction should run before a long pause's first request, since a smaller
+  prefix makes the unavoidable write cheaper.
+
 ### Proposed: testing without paid model calls
 
 Not decided or shipped. Options, cheapest first:
