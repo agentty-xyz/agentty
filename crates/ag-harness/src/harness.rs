@@ -21,6 +21,7 @@ use tokio::sync::OnceCell;
 use tokio::sync::Semaphore;
 
 use crate::approval::{Approval, ApprovalHandler, DEFAULT_APPROVAL_TIMEOUT};
+use crate::auxiliary_model::{AuxiliaryModel, SizingOverrides};
 use crate::budget::{BudgetLedger, Unlimited};
 use crate::calibration::ContextCalibration;
 use crate::cancellation::{ControlledTurn, TurnControl};
@@ -51,6 +52,12 @@ use crate::memory_store::MemoryStore;
 use crate::model::{Model, ModelError, ModelMessage, ModelRequest, ReasoningEffort};
 use crate::model_profile::ModelProfile;
 use crate::model_registry::{ModelRegistration, ModelRegistry, ModelRegistryError};
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+use crate::provider::ModelProvider;
 use crate::recovery::{ExecutionIdentity, HostRequest, HostTurnAcquisition, HostTurnRecord};
 use crate::repository::Repository;
 use crate::request_option::OutputMode;
@@ -58,13 +65,12 @@ use crate::reservation::TurnGuard;
 use crate::run::{Run, RunJournal, RunRequest, Usage};
 #[cfg(feature = "native-sandbox")]
 use crate::sandbox::{Sandbox, SandboxGate};
-use crate::schema_contract::OutputSchema;
+use crate::schema_contract::{self, OutputSchema};
 use crate::session::{LoadedSession, ModelSelectionError, NewSession, SessionError};
 use crate::session_model::ReplayTarget;
 #[cfg(feature = "sqlite")]
 use crate::sqlite_store::Database;
 use crate::store::{AcquiredTurn, SessionStore};
-use crate::summary_model::{SizingOverrides, SummaryModel};
 #[cfg(feature = "native-sandbox")]
 use crate::tool::Builtin;
 use crate::tool::ToolSet;
@@ -131,6 +137,12 @@ impl Session {
     /// compaction and round summaries run on the registered model, and
     /// clears the automatic-compaction backoff, so the next due turn
     /// compacts again.
+    /// A model named for delegated children (see
+    /// [`Harness::set_delegate_model`]) is checked against the registered
+    /// model like a new choice: it stays, sized and calibrated afresh,
+    /// while that model's provider serves it, and is dropped otherwise, so
+    /// children run on the registered model and [`Self::delegate_model`]
+    /// returns `None`. The switch never fails for it.
     /// Ordinary completed messages and tool groups remain intact. Recovery
     /// lookup remains usable on stale handles; new execution requires a fresh
     /// handle. The session keeps its stored history byte budget (see
@@ -168,7 +180,13 @@ impl Session {
         // compaction follow it instead of the catalog.
         config.catalog = None;
         config.summary_model = None;
-        config.summary_overrides = SizingOverrides::default();
+        config.sizing_overrides = SizingOverrides::default();
+        // A model named for delegated children stays only while it still
+        // qualifies for the new model, whose provider must serve it too.
+        config.delegate_model = config
+            .delegate_model
+            .take()
+            .and_then(|delegate| config.delegate_model_for(&delegate.handle).ok().flatten());
         if config.execution_identity.is_none()
             || config.model_registration.as_ref().is_some_and(|previous| {
                 config.execution_identity.as_ref() == Some(previous.identity())
@@ -308,11 +326,31 @@ impl Session {
         self.harness.summary_model()
     }
 
+    /// Names the cataloged model `delegate` to answer the children of this
+    /// handle's `delegate` calls, like [`Harness::set_delegate_model`],
+    /// such as after [`Self::switch_model`] dropped the previous choice. It
+    /// applies to turns this handle starts afterwards and is never
+    /// recorded.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Harness::set_delegate_model`], keeping the
+    /// previous choice.
+    pub fn set_delegate_model(&mut self, delegate: &ModelHandle) -> Result<(), HarnessError> {
+        self.harness.set_delegate_model(delegate)
+    }
+
+    /// Returns the catalog identifier of the model that answers the
+    /// children of this handle's `delegate` calls, like
+    /// [`Harness::delegate_model`].
+    pub fn delegate_model(&self) -> Option<&ModelId> {
+        self.harness.delegate_model()
+    }
+
     /// Generates and publishes a compaction checkpoint with
     /// `summary_model`, or the session's model when `None`.
     async fn compact_using(
         &mut self,
-        summary_model: Option<SummaryModel>,
+        summary_model: Option<AuxiliaryModel>,
     ) -> Result<Option<SessionCheckpoint>, SessionError> {
         let mut requests = CompactionRequests::default();
 
@@ -473,7 +511,7 @@ impl Session {
     /// and another turn is uncovered.
     async fn compact_reporting(
         &mut self,
-        summary_model: Option<&SummaryModel>,
+        summary_model: Option<&AuxiliaryModel>,
         enclosing: Option<EnclosingTurn<'_>>,
         requests: &mut CompactionRequests,
     ) -> Result<Option<SessionCheckpoint>, SessionError> {
@@ -546,7 +584,7 @@ impl Session {
     /// and the source's rendered bytes.
     fn compaction_input(
         &self,
-        summary_model: Option<&SummaryModel>,
+        summary_model: Option<&AuxiliaryModel>,
         source: &CompactionSource,
         options: &TurnOptions,
     ) -> Result<(TurnInput, i64, usize), SessionError> {
@@ -1577,6 +1615,7 @@ impl Harness {
             context_estimator: None,
             context_policy: ContextPolicy::Evict,
             context_summaries: ContextSummaryPolicy::Disabled,
+            delegate_selector: None,
             execution_identity: None,
             file_system: None,
             instruction_files: None,
@@ -1754,6 +1793,47 @@ impl Harness {
         self.inner.summary_model.as_ref().map(|summary| &summary.id)
     }
 
+    /// Names the cataloged model `delegate` to answer the children of
+    /// `delegate` calls ([`crate::Delegation`]), like
+    /// [`HarnessBuilder::delegate_model_selector`], for a harness built
+    /// another way, such as [`Self::from_registry`]. A `delegate` that is
+    /// the harness's own cataloged model runs children on it, as without
+    /// this call.
+    ///
+    /// The named model is sized, priced, and limited as
+    /// [`HarnessBuilder::delegate_model_selector`] describes, with this
+    /// harness's explicit sizing; a later [`Self::context_estimator`] also
+    /// sizes it. The choice applies to sessions created or resumed
+    /// afterwards and is never recorded, so durable sessions resume with or
+    /// without it. [`Session::switch_model`] keeps it only while the new
+    /// model's provider serves it.
+    ///
+    /// # Errors
+    /// Returns a [`HarnessError`] of kind [`crate::ErrorKind::Config`]
+    /// wrapping [`HarnessBuildError::DelegateModelUnsupported`] when
+    /// another provider than the harness's model's serves `delegate`, or it
+    /// declares no tool calls or rejects the schema of a child's answer;
+    /// the harness then keeps its previous choice.
+    pub fn set_delegate_model(&mut self, delegate: &ModelHandle) -> Result<(), HarnessError> {
+        let delegate = self
+            .inner
+            .delegate_model_for(delegate)
+            .map_err(|id| HarnessBuildError::DelegateModelUnsupported { id })?;
+        self.config_mut().delegate_model = delegate;
+
+        Ok(())
+    }
+
+    /// Returns the catalog identifier of the model that answers the
+    /// children of `delegate` calls in place of the harness's model, or
+    /// `None` when the harness's model answers them.
+    pub fn delegate_model(&self) -> Option<&ModelId> {
+        self.inner
+            .delegate_model
+            .as_ref()
+            .map(|delegate| &delegate.model.id)
+    }
+
     /// Configures the validated repository root and Git executable used by
     /// tools.
     #[must_use]
@@ -1848,18 +1928,26 @@ impl Harness {
     /// deterministic approximations, never exact provider token counts;
     /// provider-reported input tokens calibrate them in memory, and replacing
     /// the estimator discards that calibration. The estimator also sizes
-    /// summary model requests, like [`HarnessBuilder::context_estimator`].
+    /// the requests of the summary model and of a model named for delegated
+    /// children, like [`HarnessBuilder::context_estimator`].
     #[must_use]
     pub fn context_estimator(mut self, estimator: impl ContextEstimator + 'static) -> Self {
         let config = self.config_mut();
         let estimator: Arc<dyn ContextEstimator> = Arc::new(estimator);
         config.context_estimator = Arc::clone(&estimator);
         config.context_calibration = ContextCalibration::default();
-        if let Some(summary) = &mut config.summary_model {
-            summary.context_estimator = Arc::clone(&estimator);
-            summary.context_calibration = ContextCalibration::default();
+        let delegate = config
+            .delegate_model
+            .as_mut()
+            .map(|delegate| &mut delegate.model);
+        for auxiliary in [config.summary_model.as_mut(), delegate]
+            .into_iter()
+            .flatten()
+        {
+            auxiliary.context_estimator = Arc::clone(&estimator);
+            auxiliary.context_calibration = ContextCalibration::default();
         }
-        config.summary_overrides.context_estimator = Some(estimator);
+        config.sizing_overrides.context_estimator = Some(estimator);
 
         self
     }
@@ -2185,7 +2273,7 @@ impl Harness {
     /// estimator instead of the session model's.
     fn admit_mandatory_content(
         &self,
-        summary_model: Option<&SummaryModel>,
+        summary_model: Option<&AuxiliaryModel>,
         system_prompt: Option<&str>,
         input: &TurnInput,
         options: &TurnOptions,
@@ -2229,7 +2317,7 @@ impl Harness {
     /// `requests`, whether or not it succeeded.
     async fn run_compaction(
         &self,
-        summary_model: Option<&SummaryModel>,
+        summary_model: Option<&AuxiliaryModel>,
         input: TurnInput,
         options: &TurnOptions,
         enclosing: Option<EnclosingTurn<'_>>,
@@ -2257,19 +2345,7 @@ impl Harness {
             ..self.engine(options)
         };
         let engine = match summary_model {
-            Some(summary) => Engine {
-                concurrency: summary.concurrency.as_deref(),
-                context_budget: summary.context_budget,
-                context_calibration: &summary.context_calibration,
-                context_estimator: &summary.context_estimator,
-                context_window: summary.context_window,
-                max_output: summary.max_output,
-                model: &summary.model,
-                model_id: Some(&summary.id),
-                model_reasoning_effort: summary.reasoning_effort,
-                pricing: summary.pricing,
-                ..generation
-            },
+            Some(summary) => summary.answering(generation),
             None => generation,
         };
         let result = engine.run(request, turn_id, None).await;
@@ -2461,6 +2537,10 @@ impl Harness {
             context_window: config.context_window,
             control: None,
             delegate: None,
+            delegate_model: config
+                .delegate_model
+                .as_ref()
+                .map(|delegate| &delegate.model),
             effects: Effects::default(),
             events: None,
             file_system: &config.file_system,
@@ -2500,6 +2580,7 @@ pub struct HarnessBuilder {
     context_estimator: Option<Arc<dyn ContextEstimator>>,
     context_policy: ContextPolicy,
     context_summaries: ContextSummaryPolicy,
+    delegate_selector: Option<ModelSelector>,
     execution_identity: Option<ExecutionIdentity>,
     file_system: Option<Arc<dyn FileSystem>>,
     instruction_files: Option<InstructionFiles>,
@@ -2675,6 +2756,48 @@ impl HarnessBuilder {
         self
     }
 
+    /// Names the [`Self::catalog`] model that answers the children of
+    /// `delegate` calls ([`crate::Delegation`]) in place of the session's
+    /// model, such as a smaller model for read-heavy questions. Without
+    /// this selector children run on the session's model; the harness
+    /// never picks another by itself.
+    ///
+    /// Children go to the resolved model unless it is the session's own
+    /// model. Building fails when the catalog cannot resolve `selector`,
+    /// without a catalog, together with an explicit [`Self::model`], or
+    /// with [`HarnessBuildError::DelegateModelUnsupported`] when the
+    /// resolved model cannot run a child: another provider than the
+    /// session model's serves it, by the test that picks the default
+    /// summary model (see [`Self::summary_model_selector`]), so a child
+    /// never reads the repository for a provider the session does not use;
+    /// it does not declare
+    /// [`crate::catalog::Capabilities::tool_calls`], which `read` needs; or
+    /// it rejects the schema of a child's answer. Native structured output
+    /// is not required: a child answers in its model's own
+    /// structured-output mode and the harness validates the answer, as for
+    /// any turn.
+    ///
+    /// The named model sizes its requests like the summary model (see
+    /// [`Self::summary_model_selector`]) and calibrates estimates of its
+    /// own, shared by its children and never by the session's model. Its
+    /// children take none of the session's settings for its own model: no
+    /// [`Self::model_reasoning_effort`], so the provider's default depth
+    /// applies, and no generation parameters of the delegating turn, so
+    /// the model's cataloged maximum output bounds each response.
+    ///
+    /// Each request of such a child is priced at the named model's
+    /// [`crate::catalog::Pricing`], reserves that model's estimate from the
+    /// run's budget ledger, waits for a permit of its own
+    /// [`crate::catalog::ModelSpec::max_concurrency`], and is reported with
+    /// the delegating turn under the named model's identifier, counting
+    /// toward that turn's run limits as before. A named model without
+    /// prices leaves every run that delegates to it unpriced.
+    pub fn delegate_model_selector(mut self, selector: impl Into<ModelSelector>) -> Self {
+        self.delegate_selector = Some(selector.into());
+
+        self
+    }
+
     /// Bounds every provider request with `context_budget`, overriding the
     /// budget the model's profile declares.
     pub fn context_budget(mut self, context_budget: ContextBudget) -> Self {
@@ -2825,7 +2948,9 @@ impl HarnessBuilder {
             (Some(_), _, Some(_)) => {
                 return Err(HarnessBuildError::ConflictingModelSelection.into());
             }
-            (Some(_), _, None) if self.summary_selector.is_some() => {
+            (Some(_), _, None)
+                if self.summary_selector.is_some() || self.delegate_selector.is_some() =>
+            {
                 return Err(HarnessBuildError::ConflictingModelSelection.into());
             }
             (Some(model), _, None) => {
@@ -2851,7 +2976,7 @@ impl HarnessBuilder {
             return Err(HarnessBuildError::RepositoryRequired.into());
         }
         let mut config = Self::direct_config(model, profile, self.context_budget)?;
-        config.summary_overrides = SizingOverrides {
+        config.sizing_overrides = SizingOverrides {
             context_budget: self.context_budget,
             context_estimator: self.context_estimator.clone(),
         };
@@ -2896,9 +3021,12 @@ impl HarnessBuilder {
                         .supported_summary_model(&summary)
                         .map_err(|id| HarnessBuildError::SummaryModelUnsupported { id })?
                 }
-                None => Self::default_summary_model(&catalog, &handle)
+                None => Self::default_summary_model(&catalog, &config)
                     .and_then(|summary| config.summary_model_for(&summary)),
             };
+            if let Some(selector) = &self.delegate_selector {
+                config.delegate_model = Self::named_delegate_model(&catalog, &config, selector)?;
+            }
             config.catalog = Some(catalog);
         }
         config.approval = self
@@ -2920,44 +3048,45 @@ impl HarnessBuilder {
         Ok(Harness::from_config(config))
     }
 
-    /// Returns the default summary model for the session model `session`:
-    /// the first [`Role::CHEAP`] candidate that serves summaries, has
-    /// prices when `session` has them, and is served by the session model's
-    /// provider, so summarized session content never reaches another
-    /// provider and a priced run never turns unpriced.
-    fn default_summary_model(catalog: &ModelCatalog, session: &ModelHandle) -> Option<ModelHandle> {
+    /// Returns the default summary model for the cataloged session model of
+    /// `session`: the first [`Role::CHEAP`] candidate that serves
+    /// summaries, has prices when the session model has them, and is served
+    /// by the session model's provider, so summarized session content never
+    /// reaches another provider and a priced run never turns unpriced.
+    fn default_summary_model(
+        catalog: &ModelCatalog,
+        session: &HarnessConfig,
+    ) -> Option<ModelHandle> {
         catalog
             .candidates(&Role::CHEAP)
             .iter()
             .filter_map(|id| catalog.resolve(&ModelSelector::Id(id.clone())).ok())
             .find(|summary| {
-                (session.spec().pricing().is_none() || summary.spec().pricing().is_some())
-                    && Self::same_provider(summary, session)
+                (session.pricing.is_none() || summary.spec().pricing().is_some())
+                    && session.shares_provider(summary)
                     && serves_summaries(summary)
             })
     }
 
-    /// Returns whether one provider serves `summary` and `session`: the
-    /// same built-in provider, or host models reporting the same provider
-    /// name in their metadata. A host model without metadata is never
-    /// known to share a provider.
-    fn same_provider(summary: &ModelHandle, session: &ModelHandle) -> bool {
-        #[cfg(any(
-            feature = "providers-anthropic",
-            feature = "providers-compat",
-            feature = "providers-openai"
-        ))]
-        if summary.spec().provider().is_some() || session.spec().provider().is_some() {
-            return summary.spec().provider() == session.spec().provider();
-        }
-        let host_provider = |handle: &ModelHandle| {
-            handle
-                .model()
-                .metadata()
-                .map(|metadata| metadata.provider().to_string())
-        };
+    /// Returns the model `selector` names in `catalog` for the delegated
+    /// children of `session`'s model, or `None` when it is that model.
+    ///
+    /// # Errors
+    /// Returns [`HarnessBuildError::Catalog`] when `catalog` cannot resolve
+    /// `selector`, and [`HarnessBuildError::DelegateModelUnsupported`] for a
+    /// model that cannot run a child.
+    fn named_delegate_model(
+        catalog: &ModelCatalog,
+        session: &HarnessConfig,
+        selector: &ModelSelector,
+    ) -> Result<Option<DelegateModel>, HarnessBuildError> {
+        let delegate = catalog
+            .resolve(selector)
+            .map_err(HarnessBuildError::Catalog)?;
 
-        host_provider(summary).is_some_and(|provider| host_provider(session) == Some(provider))
+        session
+            .delegate_model_for(&delegate)
+            .map_err(|id| HarnessBuildError::DelegateModelUnsupported { id })
     }
 
     /// Returns the configuration of a directly supplied model, bounded by
@@ -3002,13 +3131,25 @@ pub enum HarnessBuildError {
     /// A model selector was set without a catalog to resolve it.
     #[error("model selector requires a catalog; call `catalog`")]
     CatalogRequired,
-    /// The catalog could not resolve the model or summary model selector.
+    /// The catalog could not resolve the model, summary model, or delegate
+    /// model selector.
     #[error("cannot select the model from the catalog")]
     Catalog(#[source] CatalogError),
-    /// An explicit model was set together with a model or summary model
-    /// selector.
+    /// An explicit model was set together with a model, summary model, or
+    /// delegate model selector.
     #[error("set either `model` or a model selector, not both")]
     ConflictingModelSelection,
+    /// The model named for delegated children cannot run them: another
+    /// provider than the session model's serves it, it declares no tool
+    /// calls, or it rejects the schema of a child's answer.
+    #[error(
+        "delegate model `{id}` cannot answer delegated questions: the session model's provider \
+         must serve it, and it must make tool calls and accept the answer schema"
+    )]
+    DelegateModelUnsupported {
+        /// Catalog identifier of the named model.
+        id: ModelId,
+    },
     /// The summary model selector resolved a model that lacks structured
     /// output or rejects the summary schema.
     #[error("summary model `{id}` cannot write summaries")]
@@ -3079,6 +3220,9 @@ struct HarnessConfig {
     database: Arc<OnceCell<Database>>,
     #[cfg(feature = "sqlite")]
     database_path: Option<PathBuf>,
+    /// Cataloged model the host named to answer the children of `delegate`
+    /// calls in place of [`Self::model`]; `None` runs them on it.
+    delegate_model: Option<DelegateModel>,
     /// Whether this harness runs one [`Harness::run`] in a throwaway
     /// session, whose identifier tool handlers never see.
     ephemeral: bool,
@@ -3100,6 +3244,14 @@ struct HarnessConfig {
     /// Prices of [`Self::model`], from the catalog entry it comes from;
     /// `None` for any other model.
     pricing: Option<Pricing>,
+    /// Built-in provider of [`Self::model`], from the catalog entry it
+    /// comes from; `None` for a host-implemented or any other model.
+    #[cfg(any(
+        feature = "providers-anthropic",
+        feature = "providers-compat",
+        feature = "providers-openai"
+    ))]
+    provider: Option<ModelProvider>,
     repository: Option<Repository>,
     /// Sandbox choice for native `bash` configurations and the
     /// availability it checked.
@@ -3108,9 +3260,10 @@ struct HarnessConfig {
     store: Option<Arc<dyn SessionStore>>,
     /// Cataloged model that writes compaction checkpoints and round
     /// summaries in place of [`Self::model`]; `None` summarizes with it.
-    summary_model: Option<SummaryModel>,
-    /// Explicit budget and estimator that also size summary models.
-    summary_overrides: SizingOverrides,
+    summary_model: Option<AuxiliaryModel>,
+    /// Explicit budget and estimator that also size the summary model and
+    /// a model named for delegated children.
+    sizing_overrides: SizingOverrides,
     tools: ToolSelection,
 }
 
@@ -3134,6 +3287,7 @@ impl HarnessConfig {
             database: Arc::new(OnceCell::new()),
             #[cfg(feature = "sqlite")]
             database_path: None,
+            delegate_model: None,
             ephemeral: false,
             execution_identity: None,
             file_system: Arc::new(LocalFileSystem),
@@ -3146,12 +3300,18 @@ impl HarnessConfig {
             model_reasoning_effort: None,
             model_registration: None,
             pricing: None,
+            #[cfg(any(
+                feature = "providers-anthropic",
+                feature = "providers-compat",
+                feature = "providers-openai"
+            ))]
+            provider: None,
             repository: None,
             #[cfg(feature = "native-sandbox")]
             sandbox: SandboxGate::default(),
             store: None,
             summary_model: None,
-            summary_overrides: SizingOverrides::default(),
+            sizing_overrides: SizingOverrides::default(),
             tools: ToolSelection::default(),
         }
     }
@@ -3170,14 +3330,45 @@ impl HarnessConfig {
     }
 
     /// Adopts the prices, concurrency cap, context window, maximum output,
-    /// and identifier of the catalog entry `handle` that [`Self::model`]
-    /// comes from, or clears them for a model without one.
+    /// built-in provider, and identifier of the catalog entry `handle` that
+    /// [`Self::model`] comes from, or clears them for a model without one.
     fn adopt_catalog_entry(&mut self, handle: Option<&ModelHandle>) {
         self.concurrency = handle.and_then(ModelHandle::concurrency);
         self.context_window = handle.and_then(|handle| handle.spec().context_window());
         self.max_output = handle.and_then(|handle| handle.spec().max_output());
         self.model_id = handle.map(|handle| handle.id().clone());
         self.pricing = handle.and_then(|handle| handle.spec().pricing());
+        #[cfg(any(
+            feature = "providers-anthropic",
+            feature = "providers-compat",
+            feature = "providers-openai"
+        ))]
+        {
+            self.provider = handle.and_then(|handle| handle.spec().provider());
+        }
+    }
+
+    /// Returns whether one provider serves `other` and [`Self::model`]:
+    /// the same built-in provider, or host models reporting the same
+    /// provider name in their metadata. A host model without metadata is
+    /// never known to share a provider.
+    fn shares_provider(&self, other: &ModelHandle) -> bool {
+        #[cfg(any(
+            feature = "providers-anthropic",
+            feature = "providers-compat",
+            feature = "providers-openai"
+        ))]
+        if other.spec().provider().is_some() || self.provider.is_some() {
+            return other.spec().provider() == self.provider;
+        }
+        let host_provider = |model: &dyn Model| {
+            model
+                .metadata()
+                .map(|metadata| metadata.provider().to_string())
+        };
+
+        host_provider(other.model().as_ref())
+            .is_some_and(|provider| host_provider(self.model.as_ref()) == Some(provider))
     }
 
     /// Returns the host's `system_prompt` followed by the startup
@@ -3221,15 +3412,59 @@ impl HarnessConfig {
 
     /// Returns the model `handle` resolved to summarize in place of
     /// [`Self::model`], or `None` when it is that cataloged model itself.
-    fn summary_model_for(&self, handle: &ModelHandle) -> Option<SummaryModel> {
+    fn summary_model_for(&self, handle: &ModelHandle) -> Option<AuxiliaryModel> {
+        // Summaries ask for low reasoning effort when the model's
+        // specification declares reasoning, and none otherwise.
+        let reasoning_effort = handle
+            .spec()
+            .capabilities()
+            .reasoning()
+            .then_some(ReasoningEffort::Low);
+
         (self.model_id.as_ref() != Some(handle.id())).then(|| {
-            SummaryModel::new(
+            AuxiliaryModel::new(
                 handle,
-                &self.summary_overrides,
+                &self.sizing_overrides,
                 self.context_budget,
                 &self.context_estimator,
+                reasoning_effort,
             )
         })
+    }
+
+    /// Returns the model `handle` resolved to answer the children of
+    /// `delegate` calls in place of [`Self::model`], at the provider's
+    /// default reasoning depth, or `None` when it is that cataloged model
+    /// itself.
+    ///
+    /// # Errors
+    /// Returns the identifier of a model that cannot run a child: another
+    /// provider than [`Self::model`]'s serves it, it declares no tool
+    /// calls, or it rejects the schema of a child's answer.
+    fn delegate_model_for(&self, handle: &ModelHandle) -> Result<Option<DelegateModel>, ModelId> {
+        if self.model_id.as_ref() == Some(handle.id()) {
+            return Ok(None);
+        }
+        let accepts_answers = schema_contract::delegate_answer_schema()
+            .is_ok_and(|schema| handle.model().validate_schema(&schema).is_ok());
+        if !(self.shares_provider(handle)
+            && handle.spec().capabilities().tool_calls()
+            && accepts_answers)
+        {
+            return Err(handle.id().clone());
+        }
+        let model = AuxiliaryModel::new(
+            handle,
+            &self.sizing_overrides,
+            self.context_budget,
+            &self.context_estimator,
+            None,
+        );
+
+        Ok(Some(DelegateModel {
+            handle: handle.clone(),
+            model,
+        }))
     }
 
     /// Returns [`Self::summary_model_for`] `handle`, or the identifier of
@@ -3237,7 +3472,7 @@ impl HarnessConfig {
     fn supported_summary_model(
         &self,
         handle: &ModelHandle,
-    ) -> Result<Option<SummaryModel>, ModelId> {
+    ) -> Result<Option<AuxiliaryModel>, ModelId> {
         let summary = self.summary_model_for(handle);
         if summary.is_some() && !serves_summaries(handle) {
             return Err(handle.id().clone());
@@ -3252,7 +3487,7 @@ impl HarnessConfig {
     fn resolve_summary_model(
         &self,
         selector: &ModelSelector,
-    ) -> Result<Option<SummaryModel>, ModelSelectionError> {
+    ) -> Result<Option<AuxiliaryModel>, ModelSelectionError> {
         let catalog = self
             .catalog
             .as_ref()
@@ -3268,6 +3503,15 @@ impl HarnessConfig {
                 .map_err(|id| ModelSelectionError::Unsupported { id }),
         }
     }
+}
+
+/// The model a host named for the children of `delegate` calls.
+#[derive(Clone)]
+struct DelegateModel {
+    /// Catalog entry of the model, checked again when the session's model
+    /// changes.
+    handle: ModelHandle,
+    model: AuxiliaryModel,
 }
 
 /// Returns whether the model `handle` can write summaries: it declares
