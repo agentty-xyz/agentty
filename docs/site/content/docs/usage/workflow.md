@@ -1211,7 +1211,8 @@ exported as zero:
   `mixed`) and `agentty.usage.cost.upper_bound`, which is `true` when cache reads were
   priced at the input price. Subscription usage reports what it would cost at API prices
   under `agentty.usage.api_equivalent.*` instead, with the plan `login` when known; the
-  two are never summed.
+  two are never summed. A harness `chat <model>` span carries the cost of a metered
+  model's request or the cost its endpoint reported, and none for a plan-billed model.
 
 Metrics add the `agentty.usage.cost` counter (`{micro_usd}`, by `gen_ai.request.model`,
 `agentty.usage.cost.basis`, and `agentty.usage.cost.upper_bound`), whose API equivalents

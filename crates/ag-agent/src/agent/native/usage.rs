@@ -15,16 +15,18 @@ use crate::agent::usage::{cost_estimate, endpoint_reported, price};
 
 /// Folds each completed model request of one run into per-model usage.
 ///
-/// The harness prices requests only for models registered with prices, and
-/// Agentty registers its models without them, so an unpriced request is
-/// priced at the harness provider catalog's list price of the model that
-/// answered it. The harness reads an endpoint-reported cost only from the
-/// OpenAI-compatible provider, whose models have no list price, and such a
-/// request keeps that cost, even without token counts. A `ChatGPT` plan model
-/// has no price, as its plan bills a flat fee, so its requests carry the API
-/// equivalent: the list price of the same-named `OpenAI` API model, or no cost
-/// without one. A request's context fill is its reported input against that
-/// model's window. The requests' usage sums to the run outcome's usage.
+/// The harness prices the requests of metered models, which Agentty
+/// registers with the harness provider catalog's list prices; the meter only
+/// labels that cost with its basis and whether it is an upper bound. The
+/// harness reads an endpoint-reported cost only from the OpenAI-compatible
+/// provider, whose models have no list price, and such a request keeps that
+/// cost, even without token counts. A `ChatGPT` plan model is registered
+/// without a price, as its plan bills a flat fee, so the meter adds its
+/// requests' API equivalent: the list price of the same-named `OpenAI` API
+/// model, or no cost without one. A request the harness left without a cost
+/// otherwise stays without one. A request's context fill is its reported input
+/// against that model's window. The requests' usage sums to the run outcome's
+/// usage.
 pub(crate) struct UsageMeter {
     /// Registration key of the run's model, which answers requests whose
     /// event names no catalog model.
@@ -123,7 +125,6 @@ impl UsageMeter {
         let pricing = spec.and_then(|spec| spec.pricing());
         request.cost = cost
             .map(|cost| cost_estimate(cost, &request, pricing))
-            .or_else(|| pricing.map(|pricing| price(&request, pricing)))
             .or_else(|| {
                 api_twin
                     .and_then(|twin| twin.pricing())

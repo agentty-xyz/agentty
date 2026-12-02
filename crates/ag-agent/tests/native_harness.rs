@@ -14,9 +14,9 @@ use ag_contracts::{
     ActivityFailure, ActivityKind, ActivityStatus, AgentChannel, AgentDefinitionPrompt, AgentError,
     AgentRequestKind, ContextCompaction, CostBasis, CostEstimate, ExecutionPolicy,
     HostCacheSharing, LiveTranscript, McpPolicy, OneShotClient, OneShotRequest, OutputEvent,
-    OutputKind, PermissionMode, ProviderCallBudget, ReasoningLevel, ResponseStyle, SandboxEscapes,
-    SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent, TurnNotice,
-    TurnRequest,
+    OutputKind, PermissionMode, PricedCost, ProviderCallBudget, ReasoningLevel, ResponseStyle,
+    SandboxEscapes, SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent,
+    TurnNotice, TurnRequest,
 };
 use ag_harness::bash::Enforcement;
 use ag_harness::provider::ModelProvider;
@@ -27,7 +27,7 @@ use ag_protocol::{TurnPrompt, TurnPromptAttachment};
 use ag_session::AgentKind;
 use ag_telemetry::{KeyValue, Span};
 use opentelemetry::global;
-use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -740,7 +740,7 @@ async fn traced_session_turn_exports_harness_spans_beneath_the_run() {
 
     // Assert
     untraced.expect("untraced turn should succeed");
-    traced.expect("traced turn should succeed");
+    let traced = traced.expect("traced turn should succeed");
     assert_eq!(untraced_spans, 0);
     let spans = exporter.get_finished_spans().expect("spans");
     let run = spans
@@ -769,6 +769,110 @@ async fn traced_session_turn_exports_harness_spans_beneath_the_run() {
         KeyValue::new("gen_ai.tool.name", "read"),
     ] {
         assert!(tool.attributes.contains(&attribute), "{attribute:?}");
+    }
+    assert_muse_requests_are_list_priced(&spans, &traced);
+}
+
+/// Checks that the harness priced each Muse request of `turn`, a tool call
+/// and its answer, at the list prices Agentty registers: every `chat` span
+/// in `spans` carries its cost, and the turn's usage totals the same figures.
+fn assert_muse_requests_are_list_priced(spans: &[SpanData], turn: &ag_contracts::TurnResult) {
+    let request_costs = [(10, 2), (30, 7)].map(|(input, output)| {
+        ModelProvider::Muse.pricing(MUSE_MODEL).map(|pricing| {
+            let mut usage = Usage::default();
+            usage.input = input;
+            usage.output = output;
+
+            Cost::of(&usage, pricing).micro_usd
+        })
+    });
+    let chat_spans = spans
+        .iter()
+        .filter(|span| span.name == format!("chat {MUSE_MODEL}"))
+        .collect::<Vec<_>>();
+    assert_eq!(chat_spans.len(), request_costs.len());
+    for (chat, cost) in chat_spans.iter().zip(request_costs) {
+        let micro_usd = cost.and_then(|cost| i64::try_from(cost).ok());
+        assert!(micro_usd.is_some(), "Muse has list prices");
+        for attribute in [
+            KeyValue::new(
+                "agentty.usage.cost.micro_usd",
+                micro_usd.unwrap_or_default(),
+            ),
+            KeyValue::new("agentty.usage.cost.basis", "list"),
+        ] {
+            assert!(chat.attributes.contains(&attribute), "{attribute:?}");
+        }
+    }
+    assert_eq!(
+        turn.usage
+            .models
+            .iter()
+            .map(|model| model.cost)
+            .collect::<Vec<_>>(),
+        [request_costs
+            .into_iter()
+            .sum::<Option<u64>>()
+            .map(|total| CostEstimate::new(CostBasis::ListPrice, total))]
+    );
+}
+
+#[tokio::test]
+async fn cached_turn_costs_its_list_price_and_marks_an_unpriced_cache_read_an_upper_bound() {
+    // Arrange
+    // The provider reports 400 of the request's 1,000 prompt tokens as read
+    // from its cache.
+    let cached = ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json!({"answer": "Cached", "questions": []}).to_string()}
+        }],
+        "usage": {"prompt_tokens": 1_000, "completion_tokens": 100, "total_tokens": 1_100,
+                  "prompt_tokens_details": {"cached_tokens": 400}}
+    }));
+    let server = MockServer::start().await;
+    respond(&server, "Cached question", cached, 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    // Per million tokens, Qwen-Plus lists $0.40 input, $0.08 cached input,
+    // and $1.20 output: 600 uncached, 400 cached, and 100 output tokens cost
+    // 240 + 32 + 120 micro-USD. Qwen3.8-Max lists $2 input and $6 output
+    // with no cache price, so its cached input bills at the input price,
+    // 1,200 + 800 + 600 micro-USD, as an upper bound.
+    let cases = [
+        ("session-cache-priced", "qwen-plus", 392, false),
+        ("session-cache-unpriced", "qwen3.8-max", 2_600, true),
+    ];
+
+    for (session, model, micro_usd, upper_bound) in cases {
+        // Act
+        let (turn, _) = run_turn(
+            &channel,
+            session,
+            turn_request(worktree.path(), model, "Cached question"),
+        )
+        .await;
+
+        // Assert
+        let usage = turn.expect("turn should succeed").usage;
+        assert_eq!(
+            usage
+                .models
+                .iter()
+                .map(|model| (model.cache_read_tokens, model.cost))
+                .collect::<Vec<_>>(),
+            [(
+                Some(400),
+                Some(CostEstimate::charged(PricedCost {
+                    basis: CostBasis::ListPrice,
+                    micro_usd,
+                    upper_bound,
+                }))
+            )],
+            "{model}"
+        );
     }
 }
 
