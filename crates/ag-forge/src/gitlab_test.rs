@@ -2,6 +2,8 @@
 
 #[path = "gitlab_test/attention_test.rs"]
 mod attention_test;
+#[path = "gitlab_test/checks_test.rs"]
+mod checks_test;
 #[path = "gitlab_test/comment_test.rs"]
 mod comment_test;
 #[path = "gitlab_test/head_test.rs"]

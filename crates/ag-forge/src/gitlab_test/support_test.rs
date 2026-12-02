@@ -1,8 +1,13 @@
 //! Remote, JSON payload, and command-output fixtures shared by the `GitLab`
 //! adapter tests.
 
-use crate::command::ForgeCommandOutput;
+use mockall::Sequence;
+
+use crate::command::{ForgeCommand, ForgeCommandOutput, MockForgeCommandRunner};
 use crate::model::{ForgeKind, ForgeRemote, ReviewRequestMetadataFieldUpdate};
+
+/// Head commit reported by the merge-request attention and checks fixtures.
+pub(super) const HEAD_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// Builds one normalized GitLab remote for command-construction tests.
 pub(super) fn gitlab_remote() -> ForgeRemote {
@@ -104,4 +109,23 @@ pub(super) fn gitlab_discussions_json() -> String {
 
 pub(super) fn gitlab_current_user_json() -> String {
     serde_json::json!({"id": 2, "username": "bob"}).to_string()
+}
+
+/// Expects `expected_command` next in `sequence` and answers with `stdout`.
+pub(super) fn expect_command(
+    command_runner: &mut MockForgeCommandRunner,
+    sequence: &mut Sequence,
+    expected_command: ForgeCommand,
+    stdout: String,
+) {
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(sequence)
+        .withf(move |command| command == &expected_command)
+        .returning(move |_| {
+            let stdout = stdout.clone();
+
+            Box::pin(async move { Ok(success_output(stdout)) })
+        });
 }

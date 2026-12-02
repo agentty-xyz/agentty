@@ -5,14 +5,12 @@ use std::sync::Arc;
 
 use mockall::Sequence;
 
-use super::support_test::{gitlab_current_user_json, gitlab_remote, success_output};
+use super::support_test::{HEAD_COMMIT, expect_command, gitlab_current_user_json, gitlab_remote};
 use crate::client::ReviewRequestAdapter;
-use crate::command::{ForgeCommand, ForgeCommandOutput, MockForgeCommandRunner};
+use crate::command::{ForgeCommandOutput, MockForgeCommandRunner};
 use crate::gitlab::{GitLabPipeline, GitLabReviewRequestAdapter};
 use crate::model::{ForgeKind, ReviewCheckFailure, ReviewRequestAttention, ReviewRequestError};
 
-/// Head commit reported by the attention fixtures.
-const HEAD_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 /// Agentty reply marker body used to mark a discussion addressed.
 const AGENTTY_REPLY: &str =
     "No change needed.\n\n<!-- agentty review resolution:123e4567-e89b-12d3-a456-426614174000 -->";
@@ -367,6 +365,7 @@ fn attention_parsers_reject_invalid_responses() {
 fn pipeline_is_pending_until_it_reaches_a_final_status() {
     // Arrange
     let statuses = [
+        "canceling",
         "created",
         "waiting_for_resource",
         "preparing",
@@ -376,7 +375,6 @@ fn pipeline_is_pending_until_it_reaches_a_final_status() {
         "scheduled",
         "success",
         "failed",
-        "canceling",
         "canceled",
         "skipped",
         "manual",
@@ -388,6 +386,8 @@ fn pipeline_is_pending_until_it_reaches_a_final_status() {
         .filter(|status| {
             GitLabPipeline {
                 id: 7,
+                git_ref: None,
+                sha: None,
                 status: (*status).to_string(),
                 web_url: None,
             }
@@ -396,7 +396,7 @@ fn pipeline_is_pending_until_it_reaches_a_final_status() {
         .collect::<Vec<_>>();
 
     // Assert
-    assert_eq!(pending_statuses, statuses[..7]);
+    assert_eq!(pending_statuses, statuses[..8]);
 }
 
 #[test]
@@ -487,25 +487,6 @@ async fn rerun_authenticated_failed_checks_rejects_an_empty_pipeline_id() {
             message: "retry failed pipeline jobs: invalid rerun id ``".to_string(),
         })
     );
-}
-
-/// Expects `expected_command` next in `sequence` and answers with `stdout`.
-fn expect_command(
-    command_runner: &mut MockForgeCommandRunner,
-    sequence: &mut Sequence,
-    expected_command: ForgeCommand,
-    stdout: String,
-) {
-    command_runner
-        .expect_run()
-        .once()
-        .in_sequence(sequence)
-        .withf(move |command| command == &expected_command)
-        .returning(move |_| {
-            let stdout = stdout.clone();
-
-            Box::pin(async move { Ok(success_output(stdout)) })
-        });
 }
 
 /// Builds one merge-request response with conflict and head-pipeline facts.

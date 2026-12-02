@@ -597,6 +597,61 @@ async fn fetch_review_request_attention_authenticates_and_routes_to_github_adapt
 }
 
 #[tokio::test]
+async fn fetch_review_request_checks_authenticates_and_reads_no_review_threads() {
+    // Arrange
+    let remote = github_remote();
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "gh",
+                &["auth", "status", "--hostname", "github.com"],
+            )
+        })
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command.executable == "gh"
+                && command
+                    .arguments
+                    .iter()
+                    .any(|argument| argument.contains("headRefOid mergeable"))
+        })
+        .returning(|_| {
+            Box::pin(async {
+                Ok(success_output(
+                    r#"[{"data":{"repository":{"pullRequest":{"headRefOid":"abc123","mergeable":"CONFLICTING","statusCheckRollup":null}}}}]"#
+                        .to_string(),
+                ))
+            })
+        });
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let checks = client
+        .fetch_review_request_checks(remote, "#42".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(
+        checks,
+        Ok(ReviewRequestAttention {
+            has_merge_conflict: true,
+            head_commit: "abc123".to_string(),
+            ..ReviewRequestAttention::default()
+        })
+    );
+}
+
+#[tokio::test]
 async fn rerun_failed_checks_authenticates_and_reruns_each_distinct_workflow_run_once() {
     // Arrange
     let remote = github_remote();
