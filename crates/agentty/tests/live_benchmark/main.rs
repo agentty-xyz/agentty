@@ -7,6 +7,7 @@
 
 mod case;
 mod provider;
+mod summary;
 
 use std::env;
 use std::fs::{self, File};
@@ -20,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 use crate::case::{CASES, Case, RunOutcome};
 use crate::provider::Provider;
+use crate::summary::Tally;
 
 type DynError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -52,8 +54,7 @@ async fn main() -> Result<(), DynError> {
         .create(true)
         .append(true)
         .open(&config.results)?;
-    let mut passed = 0;
-    let mut total = 0;
+    let mut tally = Tally::default();
 
     for repetition in 1..=config.repetitions {
         for &provider in &config.providers {
@@ -66,14 +67,18 @@ async fn main() -> Result<(), DynError> {
                 )?;
                 stdout.flush()?;
                 let record = run_case(&config, provider, case, repetition).await?;
-                passed += usize::from(record["passed"] == true);
-                total += 1;
+                tally.record(provider.as_str(), case.name, record["passed"] == true);
                 writeln!(results, "{record}")?;
                 writeln!(stdout, "RESULT {record}")?;
                 stdout.flush()?;
             }
         }
     }
+    for line in tally.lines() {
+        writeln!(stdout, "{line}")?;
+    }
+    let passed = tally.passed();
+    let total = tally.total();
     writeln!(
         stdout,
         "SUMMARY passed={passed} total={total} results={}",
@@ -238,6 +243,7 @@ async fn run_case(
     let detail = match &summary {
         Some(summary) => (case.score)(&RunOutcome {
             exit_code: status.code(),
+            project: project.clone(),
             summary: summary.clone(),
             worktree: session_worktree(&project),
         })
