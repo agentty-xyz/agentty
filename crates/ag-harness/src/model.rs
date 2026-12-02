@@ -356,9 +356,7 @@ impl ModelClient {
     /// empty or contains only whitespace.
     #[cfg(feature = "providers-compat")]
     pub fn openai_compatible(config: OpenAiCompatibleConfig) -> Result<Self, ModelMetadataError> {
-        let model = config.model.clone();
-
-        Self::routed(ProviderSpec::openai_compatible(config), &model, None)
+        Self::openai_compatible_reporting(config, true)
     }
 
     /// Creates a client backed by Alibaba Cloud Model Studio's Qwen API.
@@ -510,6 +508,24 @@ impl ModelClient {
         }
 
         result
+    }
+
+    /// Creates the client of [`Self::openai_compatible`], reading the cost
+    /// the endpoint reports with its usage only when `reported_cost` holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelMetadataError`] when the configured model identifier is
+    /// empty or contains only whitespace.
+    #[cfg(feature = "providers-compat")]
+    pub(crate) fn openai_compatible_reporting(
+        config: OpenAiCompatibleConfig,
+        reported_cost: bool,
+    ) -> Result<Self, ModelMetadataError> {
+        let model = config.model.clone();
+        let spec = ProviderSpec::openai_compatible(config).with_reported_cost(reported_cost);
+
+        Self::routed(spec, &model, None)
     }
 
     fn routed(

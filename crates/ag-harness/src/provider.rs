@@ -202,6 +202,7 @@ pub use openai_compatible::OpenAiCompatibleConfig;
 pub use openai_compatible::{
     DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, MAX_REPORTED_CONTEXT_WINDOW_TOKENS,
     OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV,
+    OPENAI_COMPATIBLE_REPORTED_COST_ENV,
 };
 #[cfg(feature = "providers-compat")]
 pub use qwen::QwenConfig;

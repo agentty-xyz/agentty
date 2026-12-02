@@ -1137,9 +1137,16 @@ impl ModelSelection {
             })
             .map_err(failure("Invalid resume-only harness model"))?
         } else {
+            // Only the key gets a placeholder; any other setting the
+            // provider reads keeps its default.
+            let key_variable = self.provider.api_key_environment();
             ModelConfiguration::new(self.provider, &self.model)
                 .base_url(RESUME_ONLY_BASE_URL)
-                .client_from_environment(|_| Ok(RESUME_ONLY_API_KEY.to_string()))
+                .client_from_environment(|name| {
+                    (name == key_variable)
+                        .then(|| RESUME_ONLY_API_KEY.to_string())
+                        .ok_or(env::VarError::NotPresent)
+                })
                 .map_err(failure("Invalid resume-only harness model"))?
         };
         let metadata = client.metadata().clone();

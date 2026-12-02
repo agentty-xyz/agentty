@@ -1243,6 +1243,41 @@ fn chatgpt_resume_only_harness_needs_no_sign_in() {
 }
 
 #[test]
+/// Resumes a session recorded on a served model with a placeholder for its
+/// key alone, leaving the provider's other settings at their defaults.
+fn served_model_resume_only_harness_keeps_provider_settings_at_their_defaults() {
+    // Arrange
+    let worktree = tempfile::tempdir().expect("worktree");
+    let real_path = std::env::var("PATH").expect("test PATH should be set");
+    let environment = environment(&[("PATH", &real_path)]);
+    let repository = repository(worktree.path(), &environment).expect("repository");
+    let selection = ModelSelection::resolve("openai-compatible/qwen3:latest", &environment)
+        .expect("served model");
+    let context = HarnessContext {
+        approval: None,
+        compacts: false,
+        sandbox: SESSION_SANDBOX,
+        summary_model: None,
+        environment: &environment,
+        instruction_files: true,
+        reasoning_level: ReasoningLevel::Medium,
+        repository: &repository,
+        running_model: None,
+    };
+
+    // Act
+    let harness = selection.resume_only_harness(&context, |_: LifecycleEvent| {});
+
+    // Assert
+    let harness = harness.expect("resume-only harness");
+    let registration = harness.model_registration().expect("registration");
+    assert_eq!(
+        registration.identity().key(),
+        "openai-compatible/qwen3:latest"
+    );
+}
+
+#[test]
 /// Registers each served model under the current revision with its declared
 /// context profile: the provider catalog's where it declares one, Agentty's
 /// for the others, and the conservative fallback for uncataloged models.

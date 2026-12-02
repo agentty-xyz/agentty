@@ -685,6 +685,7 @@ agentty
 | `OPENAI_COMPATIBLE_MODEL`             | None                        | Model to list when the server lists none   |
 | `OPENAI_COMPATIBLE_CONTEXT_WINDOW`    | Reported, else `32768`      | Tokens the server runs the model with      |
 | `OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS` | A quarter of the window     | Tokens reserved for each response, ≤ 8192  |
+| `OPENAI_COMPATIBLE_REPORTED_COST`     | `1`                         | `0` ignores the cost the endpoint reports  |
 
 - The model must support tool calls. Typical base URLs are `http://127.0.0.1:8080/v1`
   for `llama-server`, `http://127.0.0.1:1234/v1` for LM Studio, and
@@ -713,7 +714,9 @@ agentty
   Agentty reads it only from the endpoint you configure in `OPENAI_COMPATIBLE_BASE_URL`,
   never from another provider. A response the gateway billed to your own provider key
   (`is_byok`) shows no cost, because the gateway's figure leaves out what the provider
-  charges you directly.
+  charges you directly. For a gateway that reports credits or another currency, set
+  `OPENAI_COMPATIBLE_REPORTED_COST` to `0` or `false`, and usage shows tokens only; `1`
+  or `true` is the default, and any other value fails the turn.
 - The reasoning level is not sent; the model uses its server default.
 - Reasoning models that write `<think>` blocks into their reply, such as DeepSeek-R1,
   work as-is: Agentty drops the reasoning and accepts a plain-text reply as the answer.
