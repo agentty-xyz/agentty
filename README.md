@@ -76,11 +76,11 @@ commands, troubleshooting, and release verification.
 
 Install and sign in to at least one agent CLI before starting a session:
 
-| Agent               | Command  | Setup                                                                                                                         |
-| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Codex (recommended) | `codex`  | Install the [Codex CLI](https://github.com/openai/codex) and run `codex login`.                                               |
-| Claude              | `claude` | Install [Claude Code](https://github.com/anthropics/claude-code) and run `claude auth login`.                                 |
-| Antigravity         | `agy`    | Install version 1.5.8 or newer of the [Antigravity CLI](https://github.com/google-antigravity/antigravity-cli) and run `agy`. |
+| Agent               | Command  | Setup                                                                                                                                    |
+| ------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex (recommended) | `codex`  | Install the [Codex CLI](https://github.com/openai/codex) and run `codex login`.                                                          |
+| Claude              | `claude` | Install [Claude Code](https://github.com/anthropics/claude-code) and run `claude auth login`.                                            |
+| Antigravity         | `agy`    | Install version 1.5.8 or newer of the [Antigravity CLI](https://github.com/google-antigravity/antigravity-cli) and run `agy` to sign in. |
 
 Agentty uses each provider's official non-interactive CLI or app-server surface
 (`codex app-server`, `claude -p --input-format stream-json`, or

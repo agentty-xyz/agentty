@@ -2,10 +2,8 @@
 
 ## Install
 
-```toml
-[dev-dependencies]
-testty = "0.24"
-tempfile = "3"
+```sh
+cargo add --dev testty tempfile
 ```
 
 ## First test
