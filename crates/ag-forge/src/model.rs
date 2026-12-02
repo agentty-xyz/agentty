@@ -637,7 +637,10 @@ pub enum StackUnavailable {
     ForgeNotSupported,
     /// The forge CLI refused the link for another reason.
     Refused {
-        /// The forge CLI's own explanation.
+        /// One line of the forge CLI's explanation, without escape
+        /// sequences or control characters and at most 200 characters. It
+        /// can carry text the forge chose, so show it only as untrusted
+        /// display text.
         reason: String,
     },
 }

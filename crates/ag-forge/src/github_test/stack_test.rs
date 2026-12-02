@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::support_test::{failure_output, github_remote, success_output};
 use crate::client::{RealReviewRequestClient, ReviewRequestClient};
@@ -155,6 +156,65 @@ async fn link_stack_answers_linked_without_a_number_the_output_does_not_name() {
 }
 
 #[tokio::test]
+async fn link_stack_answers_linked_without_a_number_for_an_up_to_date_stack_of_prs() {
+    // Arrange
+    let client = client_linking(Ok(exited(0, "✓ Stack with 3 PRs is already up to date\n")));
+
+    // Act
+    let outcome = client
+        .link_stack(worktree_remote(), three_pull_requests())
+        .await;
+
+    // Assert
+    assert_eq!(outcome, Ok(StackLinkOutcome::Linked { stack_number: None }));
+}
+
+#[tokio::test]
+async fn link_stack_reads_the_number_of_an_up_to_date_stack_with_its_link() {
+    // Arrange
+    let client = client_linking(Ok(exited(
+        0,
+        "✓ Stack #12 (https://github.com/agentty-xyz/agentty/stacks/12) is already up to date\n",
+    )));
+
+    // Act
+    let outcome = client
+        .link_stack(worktree_remote(), three_pull_requests())
+        .await;
+
+    // Assert
+    assert_eq!(
+        outcome,
+        Ok(StackLinkOutcome::Linked {
+            stack_number: Some(12)
+        })
+    );
+}
+
+#[tokio::test]
+async fn link_stack_reads_the_number_of_a_created_stack_with_its_link() {
+    // Arrange
+    let client = client_linking(Ok(exited(
+        0,
+        "✓ Created stack with 2 PRs (stack #12 \
+         (https://github.com/agentty-xyz/agentty/stacks/12))\n",
+    )));
+
+    // Act
+    let outcome = client
+        .link_stack(worktree_remote(), three_pull_requests())
+        .await;
+
+    // Assert
+    assert_eq!(
+        outcome,
+        Ok(StackLinkOutcome::Linked {
+            stack_number: Some(12)
+        })
+    );
+}
+
+#[tokio::test]
 async fn link_stack_answers_linked_without_a_number_after_an_empty_stack_mark() {
     // Arrange
     let client = client_linking(Ok(exited(0, "✓ Created stack with 3 PRs (stack #)\n")));
@@ -247,6 +307,99 @@ async fn link_stack_answers_refused_with_the_reason_of_another_failure() {
             reason: "✗ Failed to create stack (HTTP 422): pull request 42 is already in another \
                      stack"
                 .to_string(),
+        }))
+    );
+}
+
+#[tokio::test]
+async fn link_stack_keeps_only_the_error_line_without_escapes_or_controls() {
+    // Arrange
+    let client = client_linking(Ok(exited(
+        4,
+        "Checking existing stacks...\nLooking up PRs for 3 branches...\n\u{1b}7\u{1b}[31m✗\u{1b}[0m \
+         Failed to add to stack (HTTP 422): \u{1b}]8;;https://example.com\u{7}denied\u{1b}]8;;\
+         \u{1b}\\\u{7}\u{0}\nTrailing progress line\n",
+    )));
+
+    // Act
+    let outcome = client
+        .link_stack(worktree_remote(), three_pull_requests())
+        .await;
+
+    // Assert
+    assert_eq!(
+        outcome,
+        Ok(StackLinkOutcome::Unavailable(StackUnavailable::Refused {
+            reason: "✗ Failed to add to stack (HTTP 422): denied".to_string(),
+        }))
+    );
+}
+
+#[tokio::test]
+async fn link_stack_keeps_the_last_line_cut_to_two_hundred_characters() {
+    // Arrange
+    let long_line = "x".repeat(300);
+    let client = client_linking(Ok(exited(
+        1,
+        &format!("Checking existing stacks...\n\u{1b}[1m{long_line}\u{1b}[0m\n\n"),
+    )));
+
+    // Act
+    let outcome = client
+        .link_stack(worktree_remote(), three_pull_requests())
+        .await;
+
+    // Assert
+    assert_eq!(
+        outcome,
+        Ok(StackLinkOutcome::Unavailable(StackUnavailable::Refused {
+            reason: format!("{}…", "x".repeat(199)),
+        }))
+    );
+}
+
+#[tokio::test]
+async fn link_stack_names_the_failure_when_the_output_is_only_escapes() {
+    // Arrange
+    let client = client_linking(Ok(exited(1, "\u{1b}[0m\n\u{1b}[2K\n")));
+
+    // Act
+    let outcome = client
+        .link_stack(worktree_remote(), three_pull_requests())
+        .await;
+
+    // Assert
+    assert_eq!(
+        outcome,
+        Ok(StackLinkOutcome::Unavailable(StackUnavailable::Refused {
+            reason: "gh stack link failed".to_string(),
+        }))
+    );
+}
+
+#[tokio::test]
+async fn link_stack_answers_refused_when_the_command_times_out() {
+    // Arrange
+    let client = client_linking(Err(ForgeCommandError::TimedOut {
+        executable: "gh".to_string(),
+        timeout: Duration::from_secs(120),
+    }));
+
+    // Act
+    let outcome = client
+        .link_stack(worktree_remote(), three_pull_requests())
+        .await;
+
+    // Assert
+    let reason = ReviewRequestError::OperationFailed {
+        forge_kind: ForgeKind::GitHub,
+        message: "`gh` timed out after 120 seconds while contacting github.com".to_string(),
+    }
+    .detail_message();
+    assert_eq!(
+        outcome,
+        Ok(StackLinkOutcome::Unavailable(StackUnavailable::Refused {
+            reason
         }))
     );
 }
@@ -353,6 +506,50 @@ async fn link_stack_refuses_a_display_id_that_is_not_a_number_before_any_command
         Err(ReviewRequestError::OperationFailed {
             forge_kind: ForgeKind::GitHub,
             message: "invalid GitHub pull-request display id: `wt/a1b2c3d4`".to_string(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn link_stack_refuses_a_blank_base_branch_before_any_command() {
+    // Arrange
+    let client = client_running_nothing();
+    let input = LinkStackInput {
+        base_branch: "  ".to_string(),
+        ..three_pull_requests()
+    };
+
+    // Act
+    let outcome = client.link_stack(worktree_remote(), input).await;
+
+    // Assert
+    assert_eq!(
+        outcome,
+        Err(ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            message: "invalid stack base branch: `  `".to_string(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn link_stack_refuses_a_base_branch_read_as_a_flag_before_any_command() {
+    // Arrange
+    let client = client_running_nothing();
+    let input = LinkStackInput {
+        base_branch: "--open".to_string(),
+        ..three_pull_requests()
+    };
+
+    // Act
+    let outcome = client.link_stack(worktree_remote(), input).await;
+
+    // Assert
+    assert_eq!(
+        outcome,
+        Err(ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            message: "invalid stack base branch: `--open`".to_string(),
         })
     );
 }

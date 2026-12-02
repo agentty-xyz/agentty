@@ -225,17 +225,19 @@ pub trait ReviewRequestClient: Send + Sync {
     /// Links review requests into one forge stack, bottom to top, so the
     /// forge shows them as one chain.
     ///
-    /// On `GitHub` this runs the `gh stack` extension with pull-request URLs
-    /// only. A forge without stacks answers
-    /// [`StackUnavailable::ForgeNotSupported`] before authentication and runs
-    /// no command. Every failure of the link itself is a
-    /// [`StackLinkOutcome::Unavailable`], so linking never fails a publish.
+    /// On `GitHub` this runs `gh stack link` from the optional `gh stack`
+    /// extension (`github/gh-stack`) with pull-request URLs only; without the
+    /// extension it answers [`StackUnavailable::ExtensionMissing`]. A forge
+    /// without stacks answers [`StackUnavailable::ForgeNotSupported`] before
+    /// authentication and runs no command. Every failure of the link itself
+    /// is a [`StackLinkOutcome::Unavailable`], so linking never fails a
+    /// publish.
     ///
     /// # Errors
     /// Returns [`ReviewRequestError::OperationFailed`] before any command
-    /// runs when `input` names fewer than two review requests, a display id
-    /// is malformed, or `remote` has no worktree, and a provider-specific
-    /// error when authentication fails.
+    /// runs when `input` names fewer than two review requests, its base is
+    /// not a valid branch name, a display id is malformed, or `remote` has
+    /// no worktree, and a provider-specific error when authentication fails.
     fn link_stack(
         &self,
         remote: ForgeRemote,

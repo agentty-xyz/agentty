@@ -33,12 +33,6 @@ it, review watch still sees failing checks and reports that it could not rerun t
 runs `gh pr merge`, so the account needs permission to merge into the base branch; a
 bypass merge also needs the right to bypass its branch protections.
 
-Linking pull requests into a stack runs `gh stack link` from the optional
-[`gh stack` extension](https://github.com/github/gh-stack); install it with
-`gh extension install github/gh-stack`. Without the extension, or when the repository
-does not have stacked pull requests enabled, each pull request is still published, only
-without a stack. GitLab has no stacks, so merge requests there are never linked.
-
 ## GitLab
 
 <a id="usage-forge-authentication-gitlab"></a> Use this setup when the repository remote
