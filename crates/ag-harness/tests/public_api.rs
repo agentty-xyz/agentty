@@ -834,9 +834,14 @@ impl Model for DelegatingModel {
                     "nobody"
                 };
 
+                // The child miscounts the line by one.
                 ModelResponse::Output(json!({
                     "found": true,
-                    "locations": [{"path": "name.txt", "line": 1, "quote": found}],
+                    "locations": [{
+                        "path": "name.txt",
+                        "line": 2,
+                        "quote": format!("The name is {found}."),
+                    }],
                     "summary": format!("It is {found}."),
                 }))
             }
@@ -862,13 +867,13 @@ async fn external_consumer_delegates_a_question_to_a_read_only_child() -> Result
     let schema = OutputSchema::new(json!({"type": "object"}))?;
     let options = TurnOptions::from_output(schema.clone()).with_delegation(delegation);
     let directory = tempfile::tempdir()?;
+    std::fs::write(directory.path().join("name.txt"), "The name is Ada.\n")?;
     let harness = Harness::builder()
         .model(Arc::new(DelegatingModel))
         .context_budget(unbounded_context_budget())
         .repository(repository_fixture::repository_with_host_git(
             directory.path(),
         ))
-        .file_system(NameFileSystem)
         .build()?;
 
     // Act
@@ -888,7 +893,7 @@ async fn external_consumer_delegates_a_question_to_a_read_only_child() -> Result
     assert_eq!(
         outcome.result?,
         RunOutput::Json(json!({"answer": {
-            "locations": [{"line": 1, "path": "name.txt", "quote": "Ada"}],
+            "locations": [{"line": 1, "path": "name.txt", "quote": "The name is Ada."}],
             "status": "verified",
             "summary": "It is Ada.",
         }}))
