@@ -858,6 +858,7 @@ pub ag_harness::event::RunEventKind::ApprovalRequested::request: ag_harness::app
 pub ag_harness::event::RunEventKind::Compacted(ag_harness::event::CompactionReport)
 pub ag_harness::event::RunEventKind::Completed(ag_harness::event::RunSummary)
 pub ag_harness::event::RunEventKind::ContextReduced(ag_harness::turn::ContextActivity)
+pub ag_harness::event::RunEventKind::DelegateModelDropped(ag_harness::DelegateModelWarning)
 #[non_exhaustive] pub ag_harness::event::RunEventKind::DelegateToolCall
 pub ag_harness::event::RunEventKind::DelegateToolCall::activity: ag_harness::event::DelegateToolActivity
 pub ag_harness::event::RunEventKind::DelegateToolCall::call_id: alloc::string::String
@@ -1794,6 +1795,7 @@ pub fn ag_harness::model::ModelClient::with_structured_output(self, ag_harness::
 impl ag_harness::model::Model for ag_harness::model::ModelClient
 pub fn ag_harness::model::ModelClient::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::model::ModelClient::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn ag_harness::model::ModelClient::endpoint(&self) -> core::option::Option<alloc::string::String>
 pub fn ag_harness::model::ModelClient::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>
 pub fn ag_harness::model::ModelClient::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
@@ -1925,6 +1927,7 @@ pub fn ag_harness::model::HeuristicContextEstimator::tool_definition_weight(&sel
 pub trait ag_harness::model::Model: core::marker::Send + core::marker::Sync
 pub fn ag_harness::model::Model::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::model::Model::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn ag_harness::model::Model::endpoint(&self) -> core::option::Option<alloc::string::String>
 pub fn ag_harness::model::Model::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::model::Model::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>
 pub fn ag_harness::model::Model::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
@@ -1939,6 +1942,7 @@ pub fn ag_harness::model::Model::validate_schema(&self, &ag_router::schema::Outp
 impl ag_harness::model::Model for ag_harness::model::ModelClient
 pub fn ag_harness::model::ModelClient::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::model::ModelClient::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn ag_harness::model::ModelClient::endpoint(&self) -> core::option::Option<alloc::string::String>
 pub fn ag_harness::model::ModelClient::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>
 pub fn ag_harness::model::ModelClient::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
@@ -3685,6 +3689,7 @@ pub struct ag_harness::turn::TurnReport
 impl ag_harness::turn::TurnReport
 pub fn ag_harness::turn::TurnReport::context_overflow_recoveries(&self) -> usize
 pub fn ag_harness::turn::TurnReport::context_summary_failures(&self) -> usize
+pub fn ag_harness::turn::TurnReport::delegate_model_warning(&self) -> core::option::Option<&ag_harness::DelegateModelWarning>
 pub fn ag_harness::turn::TurnReport::duration(&self) -> core::time::Duration
 pub fn ag_harness::turn::TurnReport::history(&self) -> ag_harness::turn::HistoryActivity
 pub fn ag_harness::turn::TurnReport::malformed_tool_calls(&self) -> usize
@@ -4005,6 +4010,7 @@ pub ag_harness::RunEventKind::ApprovalRequested::request: ag_harness::approval::
 pub ag_harness::RunEventKind::Compacted(ag_harness::event::CompactionReport)
 pub ag_harness::RunEventKind::Completed(ag_harness::event::RunSummary)
 pub ag_harness::RunEventKind::ContextReduced(ag_harness::turn::ContextActivity)
+pub ag_harness::RunEventKind::DelegateModelDropped(ag_harness::DelegateModelWarning)
 #[non_exhaustive] pub ag_harness::RunEventKind::DelegateToolCall
 pub ag_harness::RunEventKind::DelegateToolCall::activity: ag_harness::event::DelegateToolActivity
 pub ag_harness::RunEventKind::DelegateToolCall::call_id: alloc::string::String
@@ -4378,6 +4384,26 @@ impl serde_core::ser::Serialize for ag_harness::Cost
 pub fn ag_harness::Cost::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for ag_harness::Cost
 pub fn ag_harness::Cost::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+#[non_exhaustive] pub struct ag_harness::DelegateModelWarning
+pub ag_harness::DelegateModelWarning::message: alloc::string::String
+pub ag_harness::DelegateModelWarning::model: ag_harness::catalog::ModelId
+impl core::clone::Clone for ag_harness::DelegateModelWarning
+pub fn ag_harness::DelegateModelWarning::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::DelegateModelWarning
+impl core::cmp::PartialEq for ag_harness::DelegateModelWarning
+pub fn ag_harness::DelegateModelWarning::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::DelegateModelWarning
+pub fn ag_harness::DelegateModelWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_harness::DelegateModelWarning
+impl schemars::JsonSchema for ag_harness::DelegateModelWarning
+pub fn ag_harness::DelegateModelWarning::inline_schema() -> bool
+pub fn ag_harness::DelegateModelWarning::json_schema(&mut schemars::generate::SchemaGenerator) -> schemars::schema::Schema
+pub fn ag_harness::DelegateModelWarning::schema_id() -> alloc::borrow::Cow<'static, str>
+pub fn ag_harness::DelegateModelWarning::schema_name() -> alloc::borrow::Cow<'static, str>
+impl serde_core::ser::Serialize for ag_harness::DelegateModelWarning
+pub fn ag_harness::DelegateModelWarning::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for ag_harness::DelegateModelWarning
+pub fn ag_harness::DelegateModelWarning::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub struct ag_harness::Delegation
 impl ag_harness::Delegation
 pub fn ag_harness::Delegation::max_answer_bytes(&self) -> core::num::nonzero::NonZeroUsize
@@ -4882,6 +4908,7 @@ pub struct ag_harness::TurnReport
 impl ag_harness::turn::TurnReport
 pub fn ag_harness::turn::TurnReport::context_overflow_recoveries(&self) -> usize
 pub fn ag_harness::turn::TurnReport::context_summary_failures(&self) -> usize
+pub fn ag_harness::turn::TurnReport::delegate_model_warning(&self) -> core::option::Option<&ag_harness::DelegateModelWarning>
 pub fn ag_harness::turn::TurnReport::duration(&self) -> core::time::Duration
 pub fn ag_harness::turn::TurnReport::history(&self) -> ag_harness::turn::HistoryActivity
 pub fn ag_harness::turn::TurnReport::malformed_tool_calls(&self) -> usize
@@ -4983,6 +5010,7 @@ pub fn ag_harness::budget::Unlimited::reserve<'life0, 'async_trait>(&'life0 self
 pub trait ag_harness::Model: core::marker::Send + core::marker::Sync
 pub fn ag_harness::Model::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::Model::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn ag_harness::Model::endpoint(&self) -> core::option::Option<alloc::string::String>
 pub fn ag_harness::Model::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::Model::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>
 pub fn ag_harness::Model::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>
@@ -4997,6 +5025,7 @@ pub fn ag_harness::Model::validate_schema(&self, &ag_router::schema::OutputSchem
 impl ag_harness::model::Model for ag_harness::model::ModelClient
 pub fn ag_harness::model::ModelClient::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::model::ModelClient::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn ag_harness::model::ModelClient::endpoint(&self) -> core::option::Option<alloc::string::String>
 pub fn ag_harness::model::ModelClient::keeps_prefix_across_schemas(&self) -> bool
 pub fn ag_harness::model::ModelClient::metadata(&self) -> core::option::Option<ag_harness::model::ModelMetadata>
 pub fn ag_harness::model::ModelClient::profile(&self) -> core::option::Option<ag_harness::model::ModelProfile>

@@ -18,7 +18,7 @@ use crate::bash::{BashConfig, BashError, CommandExit};
 pub use crate::cancellation::{ControlledTurn, SettlementError, SettlementPhase, TurnControl};
 use crate::catalog::ModelId;
 use crate::comparison::ComparisonBase;
-use crate::delegation::Delegation;
+use crate::delegation::{DelegateModelWarning, Delegation};
 use crate::error::ErrorKind;
 pub use crate::harness::{OneShotTurn, SessionTurn};
 use crate::lifecycle::{ModelResponseType, ToolUnavailableReason, TurnErrorType};
@@ -257,6 +257,11 @@ pub struct TurnReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sandbox_warning: Option<Box<SandboxWarning>>,
     /// Absent from reports recorded before this field existed and from
+    /// turns that dropped no delegate model, so their records stay
+    /// unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delegate_model_warning: Option<Box<DelegateModelWarning>>,
+    /// Absent from reports recorded before this field existed and from
     /// turns that kept their model's structured-output mode.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     structured_output_fallbacks: Vec<StructuredOutputFallback>,
@@ -363,6 +368,15 @@ impl TurnReport {
         self.sandbox_warning.as_deref()
     }
 
+    /// Returns the warning that the model named for delegated children was
+    /// dropped by a [`crate::Session::switch_model`] before this turn, the
+    /// first after that switch, so children run on the session's model; the
+    /// same warning a streamed run emits as
+    /// [`crate::RunEventKind::DelegateModelDropped`].
+    pub fn delegate_model_warning(&self) -> Option<&DelegateModelWarning> {
+        self.delegate_model_warning.as_deref()
+    }
+
     /// Returns each switch of the turn's requests to their model's fallback
     /// structured-output mode ([`crate::Model::structured_output_fallback`]),
     /// at most one per turn; every later request, including the one that
@@ -411,6 +425,7 @@ impl TurnReport {
             context_overflow_recoveries: 0,
             context_summary_failures: 0,
             sandbox_warning: None,
+            delegate_model_warning: None,
             structured_output_fallbacks: Vec::new(),
             output_continuations: 0,
             output_incomplete: false,
@@ -450,6 +465,15 @@ impl TurnReport {
 
     pub(crate) fn with_sandbox_warning(mut self, sandbox_warning: Option<SandboxWarning>) -> Self {
         self.sandbox_warning = sandbox_warning.map(Box::new);
+
+        self
+    }
+
+    pub(crate) fn with_delegate_model_warning(
+        mut self,
+        warning: Option<DelegateModelWarning>,
+    ) -> Self {
+        self.delegate_model_warning = warning.map(Box::new);
 
         self
     }

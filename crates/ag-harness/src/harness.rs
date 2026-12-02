@@ -35,6 +35,7 @@ use crate::context::{
     self, ContextBudget, ContextBudgetError, ContextEstimator, ContextPolicy, ContextSummaryPolicy,
     HeuristicContextEstimator, HistoryLimit, HistoryProjection, HistoryTurn, ReplayedHistory,
 };
+use crate::delegation::DelegateModelWarning;
 use crate::effect::Effects;
 use crate::engine::{Engine, EngineFailure, FinishedTurn, PriorRequests, TurnBash};
 use crate::error::{HarnessError, RunError};
@@ -140,9 +141,14 @@ impl Session {
     /// A model named for delegated children (see
     /// [`Harness::set_delegate_model`]) is checked against the registered
     /// model like a new choice: it stays, sized and calibrated afresh,
-    /// while that model's provider serves it, and is dropped otherwise, so
-    /// children run on the registered model and [`Self::delegate_model`]
-    /// returns `None`. The switch never fails for it.
+    /// while that model's server answers it, also when the registered
+    /// model has no catalog entry, and is dropped otherwise, so children
+    /// run on the registered model and [`Self::delegate_model`] returns
+    /// `None`. The switch never fails for it; the next turn of this handle
+    /// reports the drop once, as its
+    /// [`TurnReport::delegate_model_warning`] and a streamed run's
+    /// [`crate::RunEventKind::DelegateModelDropped`], unless
+    /// [`Self::set_delegate_model`] names a model first.
     /// Ordinary completed messages and tool groups remain intact. Recovery
     /// lookup remains usable on stale handles; new execution requires a fresh
     /// handle. The session keeps its stored history byte budget (see
@@ -181,12 +187,7 @@ impl Session {
         config.catalog = None;
         config.summary_model = None;
         config.sizing_overrides = SizingOverrides::default();
-        // A model named for delegated children stays only while it still
-        // qualifies for the new model, whose provider must serve it too.
-        config.delegate_model = config
-            .delegate_model
-            .take()
-            .and_then(|delegate| config.delegate_model_for(&delegate.handle).ok().flatten());
+        config.recheck_delegate_model();
         if config.execution_identity.is_none()
             || config.model_registration.as_ref().is_some_and(|previous| {
                 config.execution_identity.as_ref() == Some(previous.identity())
@@ -1800,12 +1801,12 @@ impl Harness {
     /// sizes it. The choice applies to sessions created or resumed
     /// afterwards and is never recorded, so durable sessions resume with or
     /// without it. [`Session::switch_model`] keeps it only while the new
-    /// model's provider serves it.
+    /// model's server answers it.
     ///
     /// # Errors
     /// Returns a [`HarnessError`] of kind [`crate::ErrorKind::Config`]
     /// wrapping [`HarnessBuildError::DelegateModelUnsupported`] when
-    /// another provider than the harness's model's serves `delegate`, or it
+    /// another server than the harness's model's answers `delegate`, or it
     /// declares no tool calls or rejects the schema of a child's answer;
     /// the harness then keeps its previous choice.
     pub fn set_delegate_model(&mut self, delegate: &ModelHandle) -> Result<(), HarnessError> {
@@ -1813,7 +1814,10 @@ impl Harness {
             .inner
             .delegate_model_for(delegate)
             .map_err(|id| HarnessBuildError::DelegateModelUnsupported { id })?;
-        self.config_mut().delegate_model = delegate;
+        let config = self.config_mut();
+        config.delegate_model = delegate;
+        // The host chose again, so an unreported drop no longer holds.
+        config.delegate_dropped = Arc::default();
 
         Ok(())
     }
@@ -2334,6 +2338,7 @@ impl Harness {
         };
         let generation = Engine {
             control,
+            delegate_warning: None,
             events: control.and_then(TurnControl::events),
             summary_model: None,
             ..self.engine(options)
@@ -2535,6 +2540,7 @@ impl Harness {
                 .delegate_model
                 .as_ref()
                 .map(|delegate| &delegate.model),
+            delegate_warning: Some(&config.delegate_dropped),
             effects: Effects::default(),
             events: None,
             file_system: &config.file_system,
@@ -2760,16 +2766,24 @@ impl HarnessBuilder {
     /// model. Building fails when the catalog cannot resolve `selector`,
     /// without a catalog, together with an explicit [`Self::model`], or
     /// with [`HarnessBuildError::DelegateModelUnsupported`] when the
-    /// resolved model cannot run a child: another provider than the
-    /// session model's serves it, by the test that picks the default
-    /// summary model (see [`Self::summary_model_selector`]), so a child
-    /// never reads the repository for a provider the session does not use;
-    /// it does not declare
+    /// resolved model cannot run a child: another server than the session
+    /// model's answers it, so a child never sends what it reads where the
+    /// session does not; it does not declare
     /// [`crate::catalog::Capabilities::tool_calls`], which `read` needs; or
     /// it rejects the schema of a child's answer. Native structured output
     /// is not required: a child answers in its model's own
     /// structured-output mode and the harness validates the answer, as for
     /// any turn.
+    ///
+    /// The same server answers both models when they report the same
+    /// provider name in their [`crate::model::ModelMetadata`] and, for a
+    /// session model selected from the catalog, their entries name the same
+    /// built-in provider. A built-in provider is one service, except the
+    /// OpenAI-compatible one, whose name unrelated servers share: for it,
+    /// and for host-implemented models, both models must also report the
+    /// same [`Model::endpoint`]. A model that reports no metadata, or no
+    /// endpoint where one is needed, is refused. This is stricter than the
+    /// default summary model's test, which compares providers only.
     ///
     /// The named model sizes its requests like the summary model (see
     /// [`Self::summary_model_selector`]) and calibrates estimates of its
@@ -3134,11 +3148,11 @@ pub enum HarnessBuildError {
     #[error("set either `model` or a model selector, not both")]
     ConflictingModelSelection,
     /// The model named for delegated children cannot run them: another
-    /// provider than the session model's serves it, it declares no tool
-    /// calls, or it rejects the schema of a child's answer.
+    /// provider or endpoint than the session model's serves it, it declares
+    /// no tool calls, or it rejects the schema of a child's answer.
     #[error(
         "delegate model `{id}` cannot answer delegated questions: the session model's provider \
-         must serve it, and it must make tool calls and accept the answer schema"
+         and endpoint must serve it, and it must make tool calls and accept the answer schema"
     )]
     DelegateModelUnsupported {
         /// Catalog identifier of the named model.
@@ -3214,6 +3228,11 @@ struct HarnessConfig {
     database: Arc<OnceCell<Database>>,
     #[cfg(feature = "sqlite")]
     database_path: Option<PathBuf>,
+    /// Warning that [`Session::switch_model`] dropped
+    /// [`Self::delegate_model`], until the next turn takes and reports it.
+    /// A switch replaces the cell, so handles of the harness the session
+    /// came from never report it.
+    delegate_dropped: Arc<Mutex<Option<DelegateModelWarning>>>,
     /// Cataloged model the host named to answer the children of `delegate`
     /// calls in place of [`Self::model`]; `None` runs them on it.
     delegate_model: Option<DelegateModel>,
@@ -3281,6 +3300,7 @@ impl HarnessConfig {
             database: Arc::new(OnceCell::new()),
             #[cfg(feature = "sqlite")]
             database_path: None,
+            delegate_dropped: Arc::default(),
             delegate_model: None,
             ephemeral: false,
             execution_identity: None,
@@ -3365,6 +3385,50 @@ impl HarnessConfig {
             .is_some_and(|provider| host_provider(self.model.as_ref()) == Some(provider))
     }
 
+    /// Returns whether the server that answers [`Self::model`] also
+    /// answers `other`, so a child on `other` sends what it reads nowhere
+    /// the session does not. Both models must report the same provider
+    /// name in their metadata, and a cataloged [`Self::model`] the same
+    /// built-in provider as `other`. A built-in provider other than
+    /// `ModelProvider::OpenAiCompatible` is one service; for that one,
+    /// whose name unrelated servers share, and for host-implemented models,
+    /// both must also report the same [`Model::endpoint`], compared without
+    /// trailing slashes. Unknown metadata or an unknown endpoint never
+    /// matches.
+    fn shares_server(&self, other: &ModelHandle) -> bool {
+        let session = self.model.as_ref();
+        let other_model = other.model();
+        let same = |identity: fn(&dyn Model) -> Option<String>| {
+            identity(other_model.as_ref()).is_some_and(|known| identity(session) == Some(known))
+        };
+        let same_provider = same(|model| {
+            model
+                .metadata()
+                .map(|metadata| metadata.provider().to_string())
+        });
+        #[cfg(any(
+            feature = "providers-anthropic",
+            feature = "providers-compat",
+            feature = "providers-openai"
+        ))]
+        {
+            let declared = other.spec().provider();
+            if self.model_id.is_some() && self.provider != declared {
+                return false;
+            }
+            if declared.is_some_and(|provider| provider != ModelProvider::OpenAiCompatible) {
+                return same_provider;
+            }
+        }
+
+        same_provider
+            && same(|model| {
+                model
+                    .endpoint()
+                    .map(|endpoint| endpoint.trim_end_matches('/').to_string())
+            })
+    }
+
     /// Returns the host's `system_prompt` followed by the startup
     /// instruction section, when this harness reads instruction files and
     /// has a repository or a readable global file; otherwise
@@ -3433,15 +3497,16 @@ impl HarnessConfig {
     ///
     /// # Errors
     /// Returns the identifier of a model that cannot run a child: another
-    /// provider than [`Self::model`]'s serves it, it declares no tool
-    /// calls, or it rejects the schema of a child's answer.
+    /// server than [`Self::model`]'s answers it
+    /// ([`Self::shares_server`]), it declares no tool calls, or it rejects
+    /// the schema of a child's answer.
     fn delegate_model_for(&self, handle: &ModelHandle) -> Result<Option<DelegateModel>, ModelId> {
         if self.model_id.as_ref() == Some(handle.id()) {
             return Ok(None);
         }
         let accepts_answers = schema_contract::delegate_answer_schema()
             .is_ok_and(|schema| handle.model().validate_schema(&schema).is_ok());
-        if !(self.shares_provider(handle)
+        if !(self.shares_server(handle)
             && handle.spec().capabilities().tool_calls()
             && accepts_answers)
         {
@@ -3459,6 +3524,23 @@ impl HarnessConfig {
             handle: handle.clone(),
             model,
         }))
+    }
+
+    /// Checks the model named for delegated children against a new
+    /// [`Self::model`] like a new choice: it stays, sized and calibrated
+    /// afresh, while that model's server answers it, and is otherwise
+    /// dropped with a warning for the next turn to report.
+    fn recheck_delegate_model(&mut self) {
+        let Some(delegate) = self.delegate_model.take() else {
+            return;
+        };
+        match self.delegate_model_for(&delegate.handle) {
+            Ok(delegate) => self.delegate_model = delegate,
+            Err(model) => {
+                let warning = DelegateModelWarning::dropped(model);
+                self.delegate_dropped = Arc::new(Mutex::new(Some(warning)));
+            }
+        }
     }
 
     /// Returns [`Self::summary_model_for`] `handle`, or the identifier of

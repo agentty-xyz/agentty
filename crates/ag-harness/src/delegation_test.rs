@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore};
 
 use super::{
-    CHILD_PROMPT, Delegation, MODEL_REQUESTS_HINT, TOOL_CALLS_HINT, TURN_LIMIT_HINT,
-    UNANSWERED_HINT,
+    CHILD_PROMPT, DelegateModelWarning, Delegation, MODEL_REQUESTS_HINT, TOOL_CALLS_HINT,
+    TURN_LIMIT_HINT, UNANSWERED_HINT,
 };
 use crate::budget::{BudgetLedger, Estimate, Reservation, SharedBudget, Unlimited};
 use crate::catalog::{
@@ -42,7 +42,7 @@ use crate::model_registry::{ModelCapabilities, ModelRegistry};
 use crate::recovery::ExecutionIdentity;
 use crate::repository::Repository;
 use crate::request_option::GenerationParams;
-use crate::run::{RunOutcome, RunOutput, RunRequest, Usage};
+use crate::run::{Run, RunOutcome, RunOutput, RunRequest, Usage};
 use crate::schema_contract::{self, OutputSchema};
 use crate::tool::{
     ArgumentRepair, ToolCall, ToolContext, ToolDefinition, ToolEffects, ToolError, ToolHandler,
@@ -128,6 +128,11 @@ impl Model for ScriptedModel {
     fn metadata(&self) -> Option<ModelMetadata> {
         self.served
             .map(|(provider, name)| ModelMetadata::new(provider, name).expect("metadata"))
+    }
+
+    fn endpoint(&self) -> Option<String> {
+        self.served
+            .map(|(provider, _)| format!("https://{provider}.test"))
     }
 
     async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
@@ -318,7 +323,12 @@ fn done() -> Step {
 
 /// Runs `request` on `harness` and returns its events and outcome.
 async fn run(harness: &Harness, request: RunRequest) -> (Vec<RunEventKind>, RunOutcome) {
-    let (mut stream, handle) = harness.run(request).into_parts();
+    drain(harness.run(request)).await
+}
+
+/// Returns the events and outcome of `run`.
+async fn drain(run: Run) -> (Vec<RunEventKind>, RunOutcome) {
+    let (mut stream, handle) = run.into_parts();
     let drain = async {
         let mut events = Vec::new();
         while let Some(event) = poll_fn(|context| Pin::new(&mut stream).poll_next(context)).await {
@@ -1834,34 +1844,58 @@ async fn a_named_model_and_the_turns_model_calibrate_only_their_own_estimates() 
     }
 }
 
-#[tokio::test]
-async fn switching_the_sessions_model_keeps_a_named_model_only_within_its_provider() {
-    // Arrange
-    let smart = ScriptedModel::new(Vec::new());
-    let cheap = ScriptedModel::new(vec![answers(ANSWER)]);
+/// A session on [`SMART`] that names [`CHEAP`] for children, with the
+/// models it can switch to.
+struct Switching {
+    catalog: Arc<ModelCatalog>,
+    cheap_requests: Arc<Mutex<Vec<ModelRequest>>>,
+    other_requests: Arc<Mutex<Vec<ModelRequest>>>,
+    /// Registers `host/next`, a catalog entry of the session's provider
+    /// and endpoint; `plain`, a model of that provider and endpoint
+    /// without a catalog entry; and `other`, a model of another provider.
+    registry: ModelRegistry,
+    session: crate::Session,
+}
+
+/// Returns a [`Switching`] session whose models answer with the scripted
+/// steps `cheap`, `next`, `plain`, and `other`.
+async fn switching(
+    cheap: Vec<Step>,
+    next: Vec<Step>,
+    plain: Vec<Step>,
+    other: Vec<Step>,
+) -> Switching {
+    let cheap = ScriptedModel::new(cheap);
     let cheap_requests = Arc::clone(&cheap.requests);
-    let next = ScriptedModel::new(vec![ask(), done()]).served("host", "next");
-    let other =
-        ScriptedModel::new(vec![ask(), answers(ANSWER), done()]).served("elsewhere", "other");
+    let other = ScriptedModel::new(other).served("elsewhere", "other");
     let other_requests = Arc::clone(&other.requests);
-    let catalog = models(smart, cheap);
+    let catalog = models(ScriptedModel::new(Vec::new()), cheap);
+    let next = ScriptedModel::new(next).served("host", "next");
     let next_catalog = ModelCatalog::builder()
         .model(spec("host/next", SMART_PRICING), Arc::new(next))
         .build()
         .expect("catalog should build");
+    let capabilities = ModelCapabilities {
+        image_input: false,
+        profile: ModelProfile::new(1_000_000),
+        tool_calls: true,
+    };
     let mut registry = ModelRegistry::new();
     registry
         .register_catalog_entry(&entry(&next_catalog, "host/next"), "1")
         .expect("entry registers");
     registry
         .register(
+            ExecutionIdentity::new("plain", "1").expect("identity"),
+            ScriptedModel::new(plain).served("host", "plain"),
+            capabilities,
+        )
+        .expect("model registers");
+    registry
+        .register(
             ExecutionIdentity::new("other", "1").expect("identity"),
             other,
-            ModelCapabilities {
-                image_input: false,
-                profile: ModelProfile::new(1_000_000),
-                tool_calls: true,
-            },
+            capabilities,
         )
         .expect("model registers");
     let harness = cataloged(&catalog)
@@ -1869,17 +1903,49 @@ async fn switching_the_sessions_model_keeps_a_named_model_only_within_its_provid
         .store(Arc::new(MemoryStore::new()))
         .build()
         .expect("harness should build");
-    let mut session = harness
+    let session = harness
         .session("switching", schema())
         .create()
         .await
         .expect("session");
-    let delegate = |session: &crate::Session| {
-        session
-            .run(delegating(Delegation::new()))
-            .into_handle()
-            .outcome()
-    };
+
+    Switching {
+        catalog,
+        cheap_requests,
+        other_requests,
+        registry,
+        session,
+    }
+}
+
+/// Returns the warnings `events` carry that a delegate model was dropped.
+fn dropped_warnings(events: &[RunEventKind]) -> Vec<&DelegateModelWarning> {
+    events
+        .iter()
+        .filter_map(|kind| match kind {
+            RunEventKind::DelegateModelDropped(warning) => Some(warning),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn switching_the_sessions_model_keeps_a_named_model_only_on_its_server() {
+    // Arrange
+    let Switching {
+        catalog,
+        cheap_requests,
+        other_requests,
+        registry,
+        mut session,
+    } = switching(
+        vec![answers(ANSWER), answers(ANSWER)],
+        vec![ask(), done()],
+        vec![ask(), done()],
+        vec![ask(), answers(ANSWER), done()],
+    )
+    .await;
+    let delegate = |session: &crate::Session| drain(session.run(delegating(Delegation::new())));
 
     // Act
     session
@@ -1887,13 +1953,19 @@ async fn switching_the_sessions_model_keeps_a_named_model_only_within_its_provid
         .await
         .expect("switch within the provider");
     let kept = session.delegate_model().cloned();
-    let within = delegate(&session).await;
+    let (_, within) = delegate(&session).await;
+    session
+        .switch_model(&registry, "plain")
+        .await
+        .expect("switch to a model without a catalog entry");
+    let kept_uncataloged = session.delegate_model().cloned();
+    let (uncataloged_events, uncataloged) = delegate(&session).await;
     session
         .switch_model(&registry, "other")
         .await
         .expect("switch to another provider");
     let dropped = session.delegate_model().cloned();
-    let across = delegate(&session).await;
+    let (_, across) = delegate(&session).await;
     let renamed = session.set_delegate_model(&entry(&catalog, CHEAP));
 
     // Assert
@@ -1906,17 +1978,81 @@ async fn switching_the_sessions_model_keeps_a_named_model_only_within_its_provid
             (Some("host/next"), Some(55), None),
         ]
     );
+    // A model registered without a catalog entry is still known by its
+    // provider and endpoint, so the choice stays and nothing is reported.
+    assert_eq!(kept_uncataloged, Some(ModelId::new(CHEAP)));
+    assert_eq!(
+        answered_by(&uncataloged),
+        [
+            (None, None, None),
+            (Some(CHEAP), Some(15), Some(DELEGATE_CALL)),
+            (None, None, None),
+        ]
+    );
+    assert_eq!(dropped_warnings(&uncataloged_events).len(), 0);
+    assert_eq!(uncataloged.report.delegate_model_warning(), None);
     // After the switch to another provider, children run on the session's
     // model, and the earlier choice is refused for it.
     assert_eq!(dropped, None);
     assert!(across.result.is_ok(), "{:?}", across.result);
     assert_eq!(delegate_outcomes(&across), [DelegateOutcome::Answered]);
     assert_eq!(other_requests.lock().expect("requests lock").len(), 3);
-    assert_eq!(cheap_requests.lock().expect("requests lock").len(), 1);
+    assert_eq!(cheap_requests.lock().expect("requests lock").len(), 2);
     let renamed = renamed.expect_err("a model of another provider");
     assert!(matches!(
         renamed.get_ref().downcast_ref::<HarnessBuildError>(),
         Some(HarnessBuildError::DelegateModelUnsupported { id }) if id.as_str() == CHEAP
     ));
     assert_eq!(session.delegate_model(), None);
+}
+
+#[tokio::test]
+async fn a_dropped_delegate_model_is_reported_once_by_the_next_turn() {
+    // Arrange
+    let turn = || RunRequest::new("continue").output(schema());
+    let mut dropped = switching(Vec::new(), Vec::new(), Vec::new(), vec![done(), done()]).await;
+    let mut renamed = switching(Vec::new(), vec![done()], Vec::new(), Vec::new()).await;
+
+    // Act
+    dropped
+        .session
+        .switch_model(&dropped.registry, "other")
+        .await
+        .expect("switch to another provider");
+    let (first_events, first) = drain(dropped.session.run(turn())).await;
+    let (second_events, second) = drain(dropped.session.run(turn())).await;
+    // A host that names a model again before the next turn is not warned.
+    renamed
+        .session
+        .switch_model(&renamed.registry, "other")
+        .await
+        .expect("switch to another provider");
+    renamed
+        .session
+        .switch_model(&renamed.registry, "host/next")
+        .await
+        .expect("switch back to the provider");
+    renamed
+        .session
+        .set_delegate_model(&entry(&renamed.catalog, CHEAP))
+        .expect("a model of the session's provider");
+    let (renamed_events, after_renaming) = drain(renamed.session.run(turn())).await;
+
+    // Assert
+    let warning = first
+        .report
+        .delegate_model_warning()
+        .expect("the first turn after the switch reports the drop");
+    assert_eq!(warning.model.as_str(), CHEAP);
+    assert_eq!(
+        warning.message,
+        "delegate model `host/cheap` was dropped: the session's new model is not served by its \
+         provider and endpoint, so delegated children now run on the session's model"
+    );
+    assert_eq!(dropped_warnings(&first_events), [warning]);
+    assert!(second.result.is_ok(), "{:?}", second.result);
+    assert_eq!(second.report.delegate_model_warning(), None);
+    assert_eq!(dropped_warnings(&second_events).len(), 0);
+    assert_eq!(after_renaming.report.delegate_model_warning(), None);
+    assert_eq!(dropped_warnings(&renamed_events).len(), 0);
 }

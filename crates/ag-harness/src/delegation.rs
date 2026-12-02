@@ -8,12 +8,14 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time;
 
 use crate::argument_repair;
 use crate::calibration::ContextCalibration;
-use crate::catalog::Pricing;
+use crate::catalog::{ModelId, Pricing};
 use crate::context::ContextSummaryPolicy;
 use crate::delegate_answer::{AnswerStatus, DelegateAnswer};
 use crate::effect::Effects;
@@ -182,6 +184,32 @@ impl Delegation {
 impl Default for Delegation {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Warning that the model a host named for delegated children
+/// ([`crate::HarnessBuilder::delegate_model_selector`]) was dropped when
+/// [`crate::Session::switch_model`] selected a model whose server does not
+/// answer it, so children run on the session's model, at its prices.
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct DelegateModelWarning {
+    /// What was dropped and where children run now.
+    pub message: String,
+    /// Catalog identifier of the dropped model.
+    pub model: ModelId,
+}
+
+impl DelegateModelWarning {
+    /// Returns the warning that the named `model` was dropped.
+    pub(crate) fn dropped(model: ModelId) -> Self {
+        Self {
+            message: format!(
+                "delegate model `{model}` was dropped: the session's new model is not served by \
+                 its provider and endpoint, so delegated children now run on the session's model"
+            ),
+            model,
+        }
     }
 }
 
@@ -659,6 +687,7 @@ impl<'a> DelegateCall<'a> {
             control: None,
             delegate: Some(&link),
             delegate_model: None,
+            delegate_warning: None,
             effects: Effects::default(),
             events: None,
             file_system: parent.file_system,

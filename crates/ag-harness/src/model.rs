@@ -91,6 +91,17 @@ pub trait Model: Send + Sync {
         None
     }
 
+    /// Returns what identifies the server that answers this model's
+    /// requests, such as its base URL, or `None`, as by default, when the
+    /// implementation does not tell. Two models reach the same server only
+    /// when both return the same value, compared without trailing slashes.
+    /// The harness compares it to keep a model named for delegated children
+    /// ([`crate::HarnessBuilder::delegate_model_selector`]) on the session
+    /// model's server, and never sends or logs it.
+    fn endpoint(&self) -> Option<String> {
+        None
+    }
+
     /// Returns the context profile the implementation declares for its
     /// model, or `None`, as by default, when the host declares it.
     ///
@@ -823,6 +834,10 @@ impl ModelClient {
 impl Model for ModelClient {
     fn metadata(&self) -> Option<ModelMetadata> {
         Some(self.metadata.clone())
+    }
+
+    fn endpoint(&self) -> Option<String> {
+        Some(self.spec.base_url().to_string())
     }
 
     fn profile(&self) -> Option<ModelProfile> {

@@ -694,10 +694,16 @@ loop in the same process:
   `Session::set_delegate_model` name a catalog entry later, and `delegate_model` returns
   the choice. Without one, children run on the run's model with its reasoning effort and
   generation parameters; the harness never picks another model by itself. The named
-  model must be served by the session model's provider, by the rule that picks the
-  default summary model, so a child never reads the repository for a provider the
-  session does not use; it must declare `tool_calls` and accept the answer's schema.
-  Native structured output is not required: the child answers in its model's own
+  model must be answered by the session model's server, so a child never sends what it
+  reads where the session does not: both models report the same provider name in their
+  metadata, and a session model selected from the catalog has the same built-in
+  provider. A built-in provider is one service, except the OpenAI-compatible one, whose
+  name unrelated servers share; for it, and for host-implemented models, both models
+  must also return the same `Model::endpoint` (built-in clients return their base URL;
+  trailing slashes are ignored). Unknown metadata or an unknown endpoint is refused.
+  This is stricter than the default summary model's test, which compares providers only.
+  The named model must also declare `tool_calls` and accept the answer's schema. Native
+  structured output is not required: the child answers in its model's own
   structured-output mode. Anything else fails the build or the call with
   `HarnessBuildError::DelegateModelUnsupported`, never a turn. A selector that resolves
   to the session's own model names nothing. A child on a named model sends requests with
@@ -708,8 +714,12 @@ loop in the same process:
   calibrates estimates of its own, shared by its children and never with the run's
   model. The choice is not stored: a resumed session uses that of the harness that
   resumes it. `switch_model` checks it against the new model, keeps it while the new
-  model's provider serves it, and drops it otherwise, so children run on the new model
-  and `Session::delegate_model` returns `None`; the switch does not fail for it.
+  model's server answers it, also for a model registered without a catalog entry, and
+  drops it otherwise, so children run on the new model and `Session::delegate_model`
+  returns `None`; the switch does not fail for it. The session's next turn reports the
+  drop once, as `TurnReport::delegate_model_warning` and, in a streamed run,
+  `RunEventKind::DelegateModelDropped`: a `DelegateModelWarning` with the dropped
+  `model` and a `message`. Naming a model again before that turn cancels the warning.
 - **What comes back.** The child answers in a fixed schema, through the turn's ordinary
   structured output: a `summary`, a `found` flag, and up to 12 `locations`, each a
   `path`, a one-based `line`, and a `quote` of at most 240 characters from that line.
