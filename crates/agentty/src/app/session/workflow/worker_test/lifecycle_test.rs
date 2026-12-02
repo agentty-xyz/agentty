@@ -86,6 +86,7 @@ async fn test_cancel_after_preparation_marker_skips_start_and_fork_reply() {
             prompt: prompt.clone(),
             turn_metadata: TurnMetadata {
                 published_upstream_ref: None,
+                reads_only: false,
                 generated_turn: None,
                 is_user_message: false,
                 forwards_prompt: false,

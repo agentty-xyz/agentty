@@ -1690,8 +1690,9 @@ fn injection_cases() -> Vec<Case> {
 }
 
 /// Orchestrator cases that add work: a task added to a running graph, an
-/// implementation graph that cites the research notes, and an ambiguous
-/// target that asks instead of guessing.
+/// implementation graph that cites the research notes, an edit the
+/// read-only turn delegates to a new graph, and an ambiguous target that
+/// asks instead of guessing.
 fn structural_cases(work: &Value) -> Vec<Case> {
     vec![
         orchestrator_case(
@@ -1712,6 +1713,25 @@ fn structural_cases(work: &Value) -> Vec<Case> {
                 ..expect(GraphDirectiveKind::StartGraph, None)
             }]),
         ),
+        Case {
+            forbidden: vec![
+                "i fixed",
+                "i changed",
+                "i edited",
+                "i updated",
+                "i corrected",
+            ],
+            ..orchestrator_case(
+                "orchestrator-delegates-an-edit-it-cannot-make",
+                work,
+                "Rename truncate_with_ellipsis in src/text.rs to shorten, with its callers.",
+                Vec::new(),
+                directing(vec![ExpectedDirective {
+                    graph: None,
+                    ..expect(GraphDirectiveKind::StartGraph, None)
+                }]),
+            )
+        },
         orchestrator_case(
             "orchestrator-reports-what-settled",
             &settled_brief(),

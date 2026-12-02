@@ -2432,8 +2432,9 @@ async fn seed_orchestrated_graph(
 
 /// The Claude provider of the orchestrated sessions: the node `api` runs a
 /// long turn, asks a question, or finishes, as the scenario's `NODE_TURN`
-/// says, and finishes once answered; a chat turn answers from its brief, or
-/// sends the directive its message names.
+/// says, and finishes once answered; a chat turn answers from its brief,
+/// sends the directive its message names, or says whether it runs under
+/// the read-only sandbox.
 const ORCHESTRATOR_STUB: &str = r#"#!/bin/sh
 if [ "$1" = "update" ]; then exit 0; fi
 if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
@@ -2449,6 +2450,12 @@ nodes() {
   printf '{\\"calls\\":null,\\"graph\\":%s,\\"kind\\":\\"%s\\",\\"label\\":%s,\\"node\\":null,\\"nodes\\":[{\\"agent_id\\":\\"%s\\",\\"depends_on\\":[],\\"id\\":\\"%s\\",\\"parent_id\\":null,\\"shares_session_worktree\\":false,\\"task\\":\\"%s\\",\\"writes\\":%s}],\\"text\\":null}' "$1" "$2" "$3" "$4" "$5" "$6" "$7"
 }
 case "$prompt" in
+  *'Can you write'*|*'Still writing'*)
+    case "$prompt" in *'Still writing'*) turn='The next turn' ;; *) turn='This turn' ;; esac
+    case "$*" in
+      *denyWrite*) reply "{\\\"answer\\\":\\\"$turn only reads.\\\"}" ;;
+      *) reply "{\\\"answer\\\":\\\"$turn may write.\\\"}" ;;
+    esac ;;
   *'Build api'*|*"session's orchestrator, not the user"*)
     case "$prompt" in
       *'session cache'*) reply '{\"answer\":\"Built with the cache.\"}' ;;
@@ -3042,6 +3049,56 @@ async fn an_automatic_turn_acts_on_a_failure_and_stops_once_nothing_remains() ->
                     assert!(settled.contains("2 of 3, started by 2 settled events"));
                     assert!(!settled.contains("3 of 3"));
                     assert!(!settled.contains("Send a message to continue"));
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// An orchestrated session's chat turns run read-only, which the chat says
+/// once, and switching the orchestrator off with `O` gives back a chat that
+/// may write.
+#[tokio::test]
+async fn orchestrated_chat_reads_only_until_the_orchestrator_is_off() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_reads_only_until_the_orchestrator_is_off")
+        .with_git()
+        .with_terminal_size(140, 48)
+        .setup(|env| Box::pin(seed_orchestrated_worktree_session(env)))
+        .run(
+            |scenario| {
+                // Act
+                send_to_orchestrator(scenario, "Can you write files?")
+                    .wait_for_text("This turn only reads.", 30000)
+                    .press_key("Enter")
+                    .write_text("Still writing nothing?")
+                    .press_key("Enter")
+                    .wait_for_text("The next turn only reads.", 30000)
+                    .capture_labeled("read-only", "Both orchestrated turns only read")
+                    .press_key("w")
+                    .wait_for_text("O switch orchestrator off", 5000)
+                    .write_text("O")
+                    .wait_for_text("O switch orchestrator on", 5000)
+                    .press_key("q")
+                    .wait_for_text("The orchestrator is off", 5000)
+                    .press_key("Enter")
+                    .write_text("Can you write now?")
+                    .press_key("Enter")
+                    .wait_for_text("This turn may write.", 30000)
+                    .capture_labeled("ordinary", "The ordinary chat may write")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let read_only = common::frame_from_capture(&report.captures[0]).all_text();
+                    assert!(read_only.contains("This turn only reads."));
+                    assert_eq!(read_only.matches("now plans and delegates").count(), 1);
+                    assert_capture_shows(
+                        &report.captures[1],
+                        &["This turn may write.", "The orchestrator is off"],
+                    );
                 })
             },
         )

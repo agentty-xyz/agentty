@@ -31,26 +31,33 @@ use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::AppRepositories;
 use crate::test_support::enable_tracing_log_fallback;
 
+/// A database holding the in-progress session `session-id`.
+async fn in_progress_session_database() -> AppRepositories {
+    let db = AppRepositories::in_memory().await.expect("database");
+    let project = db
+        .projects()
+        .upsert_project("/project", None)
+        .await
+        .expect("project");
+    db.sessions()
+        .insert_session(
+            "session-id",
+            "gemini-3.8-flash",
+            "main",
+            "InProgress",
+            project,
+        )
+        .await
+        .expect("session");
+
+    db
+}
+
 #[tokio::test]
 async fn task_publication_awaits_success_and_propagates_blocked_failed_and_panicked_effects() {
     for scenario in ["success", "push-failure", "join-failure", "blocked"] {
         // Arrange
-        let db = AppRepositories::in_memory().await.expect("database");
-        let project = db
-            .projects()
-            .upsert_project("/project", None)
-            .await
-            .expect("project");
-        db.sessions()
-            .insert_session(
-                "session-id",
-                "gemini-3.8-flash",
-                "main",
-                "InProgress",
-                project,
-            )
-            .await
-            .expect("session");
+        let db = in_progress_session_database().await;
         db.operations()
             .insert_session_operation("queued-reply", "session-id", "reply")
             .await
@@ -107,6 +114,7 @@ async fn task_publication_awaits_success_and_propagates_blocked_failed_and_panic
             ));
         let metadata = TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
+            reads_only: false,
             generated_turn: None,
             is_user_message: false,
             forwards_prompt: false,
@@ -539,6 +547,7 @@ async fn test_auto_push_rechecks_queued_work_after_waiting_for_branch_lock() {
             &context,
             TurnMetadata {
                 published_upstream_ref: Some("origin/wt/session-id".to_string()),
+                reads_only: false,
                 generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
                 is_user_message: false,
                 forwards_prompt: false,
@@ -682,6 +691,7 @@ async fn stopped_review_does_not_wait_for_publish_lock() {
         .await;
     let metadata = TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
+        reads_only: false,
         generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
         is_user_message: false,
         forwards_prompt: false,
