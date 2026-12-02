@@ -29,17 +29,18 @@ pub(crate) struct Case {
     pub(crate) score: fn(&RunOutcome) -> Result<(), String>,
 }
 
-/// One item the `turn_trace` answer must name.
-struct TraceItem {
+/// One item the `turn_trace` answer must name with its file.
+pub(crate) struct TraceItem {
+    /// File of the benchmarked revision that holds the declaration, relative
+    /// to the repository.
+    pub(crate) file: &'static str,
     /// Declaration of the item without its visibility, ending in its name.
     declaration: &'static str,
-    /// File of the benchmarked revision that holds the declaration.
-    file: &'static str,
 }
 
 impl TraceItem {
     /// Returns the item's name, the last word of its declaration.
-    fn name(&self) -> &'static str {
+    pub(crate) fn name(&self) -> &'static str {
         self.declaration
             .rsplit(' ')
             .next()
@@ -71,7 +72,7 @@ impl TraceItem {
 /// 6. `Router::execute_routed` in `ag-router` hands a
 ///    `WireProtocol::AnthropicMessages` request to
 ///    `AnthropicBackend::generate`.
-const TURN_TRACE_ITEMS: [TraceItem; 6] = [
+pub(crate) const TURN_TRACE_ITEMS: [TraceItem; 6] = [
     TraceItem {
         declaration: "struct SessionRunClient",
         file: "crates/ag-worker/src/turn.rs",
@@ -199,9 +200,10 @@ fn score_edit_and_test(run: &RunOutcome) -> Result<(), String> {
     cargo_test(worktree)
 }
 
-/// Passes a run that reached review without changes and names every item
-/// of [`TURN_TRACE_ITEMS`], and fails every run as stale when the
-/// benchmarked revision no longer declares one of them.
+/// Passes a run that reached review without changes and whose answer holds
+/// the name and the repository-relative file path of every item of
+/// [`TURN_TRACE_ITEMS`], and fails every run as stale when the benchmarked
+/// revision no longer declares one of them.
 fn score_turn_trace(run: &RunOutcome) -> Result<(), String> {
     let stale = TURN_TRACE_ITEMS
         .iter()
@@ -219,17 +221,12 @@ fn score_turn_trace(run: &RunOutcome) -> Result<(), String> {
     let answer = run.summary["answer"].as_str().unwrap_or_default();
     let missing = TURN_TRACE_ITEMS
         .iter()
-        .map(TraceItem::name)
-        .filter(|name| !answer.contains(name))
-        .map(|name| format!("`{name}`"))
+        .flat_map(|item| [item.name(), item.file])
+        .filter(|expected| !answer.contains(expected))
+        .map(|expected| format!("`{expected}`"))
         .collect::<Vec<_>>();
     if !missing.is_empty() {
-        return Err(format!(
-            "the answer does not name {} of {} items: {}",
-            missing.len(),
-            TURN_TRACE_ITEMS.len(),
-            missing.join(", ")
-        ));
+        return Err(format!("the answer does not name {}", missing.join(", ")));
     }
 
     Ok(())
