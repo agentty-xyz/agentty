@@ -660,6 +660,11 @@ search-heavy turn carries every result in its context and pays for it again, at 
 cached price, with each request. A subagent searches in a context of its own and hands
 back only its conclusion.
 
+The second case is reading one large file or document in the worktree for a few facts.
+The parent would pay to write the whole text into its context and to carry it from then
+on; a child reads it once, on a smaller model at that model's price, and the parent
+carries only the answer.
+
 - **Tool.** The model calls one delegation tool with a question. The harness runs a
   child agent loop in the same process, on the same worktree, and returns the child's
   answer as the tool result.
