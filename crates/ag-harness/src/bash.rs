@@ -753,7 +753,8 @@ impl BashConfig {
 
     /// Grants one environment value. The policy revision identifies its value
     /// for durable recovery; snapshots retain names and revision, never values.
-    /// Hosts must change the revision when a value changes.
+    /// Hosts must change the revision when a value changes. Every command also
+    /// starts with `GIT_NO_LAZY_FETCH=1`, which replaces a grant of that name.
     ///
     /// # Errors
     /// Rejects empty, duplicate, NUL-containing, or invalid variable names,
@@ -838,7 +839,8 @@ impl BashConfig {
     /// [`Self::with_unsandboxed_requests`] lets the model run there. They
     /// get none of the values [`Self::with_environment`] grants: only these,
     /// a sanitized `PATH`, and `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`,
-    /// and `TERM` from the harness process. The policy revision identifies the
+    /// and `TERM` from the harness process, and `GIT_NO_LAZY_FETCH=1`, which
+    /// replaces a grant of that name. The policy revision identifies the
     /// value; snapshots retain only its name.
     ///
     /// # Errors
