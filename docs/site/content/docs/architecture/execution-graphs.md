@@ -141,7 +141,11 @@ intent, and accept a finished predecessor's unresolved intent only until the new
 generation pushed. `clean_forge_title` and `clean_forge_markdown` break HTML, images,
 definitions, quick actions, mentions, and references in the text itself. The store keeps
 one `node_pull_request` record per generation, moved by compare-and-set, and reads the
-latest generation or any earlier one. `NodePullRequestText::compose` puts host lines
+latest generation or any earlier one. On the latest generation while it is open, it
+keeps what the host last read: draft or not, when, and a summary of its checks; an older
+read never replaces a newer one. Each open generation also keeps a follow-up ledger of
+fixes started and findings handled, replaced only from the ledger its caller read, so of
+two callers only one raises the count. `NodePullRequestText::compose` puts host lines
 before the cleaned commit message. After a dispatch pass settles nodes of a graph with a
 worktree of its own, and at startup, `AppServices::check_node_publishing` goes through
 these stages for the session in a background run and keeps what it found in memory: the

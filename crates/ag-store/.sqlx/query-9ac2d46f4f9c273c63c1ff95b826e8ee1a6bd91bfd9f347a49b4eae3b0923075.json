@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE node_pull_request\nSET fix_attempt_count = ?, handled_keys = ?, updated_at = ?\nWHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'\n    AND fix_attempt_count = ? AND handled_keys = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "9ac2d46f4f9c273c63c1ff95b826e8ee1a6bd91bfd9f347a49b4eae3b0923075"
+}
