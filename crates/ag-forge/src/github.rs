@@ -6,16 +6,18 @@ use serde::Deserialize;
 
 use super::{
     CreateReviewRequestInput, ForgeCommand, ForgeCommandRunner, ForgeFuture, ForgeKind,
-    ForgeRemote, MergeReviewRequestInput, ReviewCheckFailure, ReviewComment,
-    ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewCommentThread, ReviewRequestAdapter,
-    ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestMergeMode,
-    ReviewRequestMergeOutcome, ReviewRequestMetadata, ReviewRequestMetadataEdit,
-    ReviewRequestOperations, ReviewRequestState, ReviewRequestSummary,
+    ForgeRemote, MergeReviewRequestInput, ReviewCheckFailure, ReviewCheckHold,
+    ReviewCheckHoldReason, ReviewComment, ReviewCommentAnchorSide, ReviewCommentSnapshot,
+    ReviewCommentThread, ReviewRequestAdapter, ReviewRequestAttention, ReviewRequestError,
+    ReviewRequestHead, ReviewRequestMergeMode, ReviewRequestMergeOutcome, ReviewRequestMetadata,
+    ReviewRequestMetadataEdit, ReviewRequestOperations, ReviewRequestState, ReviewRequestSummary,
     SyncReviewRequestMetadataConfig, UpdateReviewRequestInput, is_branch_name, is_full_object_id,
     map_parse_error, normalize_provider_label, operation_failed, parse_remote_url,
     status_summary_parts, strip_port,
 };
 
+#[path = "github_review_target.rs"]
+mod review_target;
 #[path = "github_stack.rs"]
 mod stack;
 
@@ -318,7 +320,7 @@ impl GitHubReviewRequestAdapter {
 
     /// Parses one GitHub pull-request display id into the numeric argument for
     /// `gh`.
-    fn parse_display_id(display_id: &str) -> Result<String, ReviewRequestError> {
+    pub(crate) fn parse_display_id(display_id: &str) -> Result<String, ReviewRequestError> {
         let trimmed = display_id.trim().trim_start_matches('#');
         if trimmed.is_empty() || !trimmed.chars().all(|character| character.is_ascii_digit()) {
             return Err(ReviewRequestError::OperationFailed {
@@ -475,7 +477,7 @@ impl GitHubReviewRequestAdapter {
     /// belong to different commits and the lookup fails instead of reporting
     /// mixed facts. Failed check runs reported by an app in `trusted_bots`
     /// are left to that bot's review threads; they still count as pending
-    /// while they run.
+    /// while they run, and as succeeded, held, or skipped once completed.
     fn parse_attention_pages(
         stdout: &str,
         trusted_bots: &[String],
@@ -483,6 +485,8 @@ impl GitHubReviewRequestAdapter {
         let responses: Vec<GitHubAttentionEnvelope> = serde_json::from_str(stdout)
             .map_err(|error| format!("invalid GitHub pull-request attention response: {error}"))?;
         let mut combined: Option<ReviewRequestAttention> = None;
+        let mut check_count = 0_usize;
+        let mut skipped_check_count = 0_usize;
         for response in responses {
             let pull_request = response
                 .data
@@ -510,15 +514,26 @@ impl GitHubReviewRequestAdapter {
                 .flat_map(|rollup| rollup.contexts.nodes)
                 .flatten();
             for check_context in check_contexts {
+                check_count += 1;
                 attention.has_pending_checks |= check_context.is_pending();
                 if !check_context.is_reported_by(trusted_bots) {
                     attention.failed_checks.extend(check_context.failure());
                 }
+                match check_context.settled_outcome() {
+                    Some(GitHubSettledCheck::Succeeded) => attention.succeeded_check_count += 1,
+                    Some(GitHubSettledCheck::Skipped) => skipped_check_count += 1,
+                    Some(GitHubSettledCheck::Held(hold)) => attention.held_checks.push(hold),
+                    None => {}
+                }
             }
         }
 
-        combined
-            .ok_or_else(|| "GitHub pull-request attention response contains no pages".to_string())
+        let mut attention = combined.ok_or_else(|| {
+            "GitHub pull-request attention response contains no pages".to_string()
+        })?;
+        attention.has_only_skipped_checks = check_count > 0 && skipped_check_count == check_count;
+
+        Ok(attention)
     }
 
     /// Builds GitHub-specific metadata view and edit configuration.
@@ -973,13 +988,7 @@ impl GitHubReviewRequestAdapter {
         };
 
         if candidate.status.is_draft {
-            operations
-                .run_review_command(
-                    &remote,
-                    Self::ready_for_review_command(&remote, &pull_request_number),
-                    "mark pull request ready for review",
-                )
-                .await?;
+            Self::mark_pull_request_ready(&operations, &remote, &pull_request_number).await?;
         }
         let outcome = Self::run_merge_plan(&operations, &remote, &pull_request_number, &plan).await;
         if !candidate.status.is_draft {
@@ -1748,6 +1757,17 @@ struct GitHubCheckContextConnection {
     nodes: Vec<Option<GitHubCheckContextNode>>,
 }
 
+/// How one completed check that did not fail counts toward a green pull
+/// request.
+enum GitHubSettledCheck {
+    /// The check succeeded.
+    Succeeded,
+    /// The check was skipped or completed neutral.
+    Skipped,
+    /// The check was cancelled or waits for a person.
+    Held(ReviewCheckHold),
+}
+
 /// One check run or commit status. Check runs carry `name`, `status`,
 /// `conclusion`, `detailsUrl`, and their reporting app; status contexts carry
 /// `context`, `state`, and `targetUrl`.
@@ -1833,6 +1853,41 @@ impl GitHubCheckContextNode {
         })?;
 
         Some(workflow_run_id.to_string())
+    }
+
+    /// Returns how this completed check counts toward a green pull request,
+    /// or `None` when it is pending, failed, or of a kind this adapter does
+    /// not recognize.
+    ///
+    /// A check run concluded `SUCCESS`, or a `SUCCESS` status, succeeded;
+    /// `NEUTRAL` and `SKIPPED` count as skipped; `CANCELLED` and `STALE` are
+    /// held as cancelled; `ACTION_REQUIRED`, and any conclusion this adapter
+    /// does not know, are held for a person.
+    fn settled_outcome(&self) -> Option<GitHubSettledCheck> {
+        match self.typename.as_str() {
+            "CheckRun" if self.status.as_deref() == Some("COMPLETED") => {
+                let reason = match self.conclusion.as_deref() {
+                    Some("SUCCESS") => return Some(GitHubSettledCheck::Succeeded),
+                    Some("NEUTRAL" | "SKIPPED") => return Some(GitHubSettledCheck::Skipped),
+                    Some("FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE") => return None,
+                    Some("CANCELLED" | "STALE") => ReviewCheckHoldReason::Cancelled,
+                    _ => ReviewCheckHoldReason::WaitsForPerson,
+                };
+
+                Some(GitHubSettledCheck::Held(ReviewCheckHold {
+                    name: self.name.clone().unwrap_or_default(),
+                    reason,
+                    web_url: self
+                        .details_url
+                        .clone()
+                        .filter(|web_url| !web_url.is_empty()),
+                }))
+            }
+            "StatusContext" if self.state.as_deref() == Some("SUCCESS") => {
+                Some(GitHubSettledCheck::Succeeded)
+            }
+            _ => None,
+        }
     }
 
     /// Returns whether this check is still queued, running, or, for a

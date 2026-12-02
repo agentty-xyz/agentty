@@ -69,6 +69,10 @@ identifies the owning crates and layers.
   provider events. Live provider behavior, event availability, and native sandbox
   enforcement need separate qualification; mocks cannot prove them, and missing native
   infrastructure is a failed qualification, not a skipped check.
+- **Forge adapters** run against mocked command runners. They prove the exact `gh` and
+  `glab` arguments, that an invalid display id or option-like branch and a change the
+  forge does not offer are refused before any command, and how forge check states map to
+  the check facts a review request reports.
 - **PTY scenarios** cover user journeys end to end with pinned time and scripted
   providers.
 
