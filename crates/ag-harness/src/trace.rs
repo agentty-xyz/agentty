@@ -51,8 +51,13 @@ const ATTRIBUTE_PROCESS_EXIT_CODE: &str = "process.exit.code";
 /// integer array, first stage first, when it had several.
 const ATTRIBUTE_PIPELINE_EXIT_CODES: &str = "agentty.tool.exit_code.pipeline";
 
+/// Provider identifier of the `delegate` tool call whose child loop sent a
+/// request or made a tool call; absent on a turn's own spans.
+const ATTRIBUTE_DELEGATE_CALL_ID: &str = "agentty.delegate.call_id";
+
 /// Projects one ordered harness lifecycle stream to OpenTelemetry `GenAI`
-/// spans.
+/// spans. A delegated child's `chat` and `execute_tool` spans nest under
+/// the `execute_tool delegate` span of the call it answers.
 ///
 /// Install an OpenTelemetry tracer provider before operations start, then
 /// attach one observer to a [`crate::Harness`] or
@@ -157,12 +162,18 @@ impl TraceState {
                 ..
             } => self.fail_turn(*turn_id, error_type.as_str()),
             LifecycleEventKind::ModelRequestStarted {
+                delegate_call_id,
                 model,
                 model_call_id,
                 structured_output,
                 turn_id,
                 ..
-            } => self.start_model(*model_call_id, model.as_ref(), *structured_output, *turn_id),
+            } => self.start_model(
+                *model_call_id,
+                model.as_ref(),
+                *structured_output,
+                (*turn_id, delegate_call_id.as_deref()),
+            ),
             LifecycleEventKind::ModelRequestCompleted {
                 completion,
                 context_window,
@@ -431,7 +442,7 @@ impl TraceState {
         model_call_id: LifecycleId,
         model: Option<&ModelMetadata>,
         structured_output: Option<StructuredOutputMode>,
-        turn_id: Option<LifecycleId>,
+        (turn_id, delegate_call_id): (Option<LifecycleId>, Option<&str>),
     ) {
         let Some(model) = model else {
             return;
@@ -457,15 +468,18 @@ impl TraceState {
                 KeyValue::new(telemetry::ATTRIBUTE_STRUCTURED_OUTPUT_MODE, mode.as_str())
             }),
         );
+        attributes.extend(delegate_attribute(delegate_call_id));
         // A turn summarizes at most once at a time, so its open summary span
-        // parents its requests; requests outside a turn never nest.
+        // parents its requests; requests outside a turn never nest. A
+        // delegated child's requests nest under its `delegate` tool span.
         let summary = turn_id.and_then(|turn_id| {
             self.summary_spans
                 .values()
                 .find(|(summary_turn, _)| *summary_turn == Some(turn_id))
                 .map(|(_, context)| context)
         });
-        let context = match (summary, turn_id) {
+        let delegate = turn_id.and_then(|turn_id| self.delegate_span(turn_id, delegate_call_id));
+        let context = match (summary.or(delegate), turn_id) {
             (Some(parent), _) => start_span(name, SpanKind::Client, attributes, Some(parent)),
             (None, Some(turn_id)) => {
                 let Some(parent) = self.turn_spans.get(&turn_id) else {
@@ -498,9 +512,15 @@ impl TraceState {
                 tool.provider_call_id,
             ));
         }
-        let Some(parent) = self.turn_spans.get(&tool.turn_id) else {
+        let delegate_call_id = tool.delegate_call_id.as_deref();
+        attributes.extend(delegate_attribute(delegate_call_id));
+        let Some(turn) = self.turn_spans.get(&tool.turn_id) else {
             return;
         };
+        // A delegated child's tool calls nest under its `delegate` tool span.
+        let parent = self
+            .delegate_span(tool.turn_id, delegate_call_id)
+            .unwrap_or(turn);
         if let Some(tool_attributes) = self.tool_attributes {
             let derived = tool_attributes(parent)
                 .into_iter()
@@ -515,6 +535,26 @@ impl TraceState {
         let context = start_span(name, SpanKind::Internal, attributes, Some(parent));
         self.tool_spans.insert(tool_call_id, context);
     }
+
+    /// Returns the open tool span of the turn `turn_id` whose provider call
+    /// is `delegate_call_id`: the `delegate` call a child loop answers.
+    fn delegate_span(
+        &self,
+        turn_id: LifecycleId,
+        delegate_call_id: Option<&str>,
+    ) -> Option<&Context> {
+        let tool_call_id = self.correlator.started_tool(turn_id, delegate_call_id?)?;
+
+        self.tool_spans.get(&tool_call_id)
+    }
+}
+
+/// Returns the attribute naming the `delegate` call whose child loop a
+/// span belongs to, unless the identifier is absent or oversized.
+fn delegate_attribute(delegate_call_id: Option<&str>) -> Option<KeyValue> {
+    delegate_call_id
+        .filter(|call_id| call_id.len() <= TOOL_CALL_ID_ATTRIBUTE_LIMIT_BYTES)
+        .map(|call_id| KeyValue::new(ATTRIBUTE_DELEGATE_CALL_ID, call_id.to_string()))
 }
 
 fn start_span(
