@@ -309,23 +309,24 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"{Q
     let git_path = env.stub_bin.join("git");
     let git_script = format!(
         r#"#!/bin/sh
-if [ "$1" = "ls-remote" ] && [ "$2" = "--refs" ]; then
-  published_hash=$('{}' rev-parse HEAD)
-  for reference in "$@"; do
-    case "$reference" in
-      refs/heads/*) printf '%s\t%s\n' "$published_hash" "$reference" ;;
-    esac
-  done
-  exit 0
-fi
-if [ "$1" = "ls-remote" ] && [ "$2" = "--heads" ]; then
-  case "$4" in
-    main) printf 'main\trefs/heads/main\n' ;;
+# Options are matched anywhere: host Git inserts its own before them.
+if [ "$1" = "ls-remote" ]; then
+  case " $* " in
+    *" --refs "*)
+      published_hash=$('{}' rev-parse HEAD)
+      for reference in "$@"; do
+        case "$reference" in
+          refs/heads/*) printf '%s\t%s\n' "$published_hash" "$reference" ;;
+        esac
+      done
+      exit 0
+      ;;
+    *" --heads "*" main ") printf 'main\trefs/heads/main\n'; exit 0 ;;
+    *" --heads "*) exit 0 ;;
   esac
-  exit 0
 fi
-if [ "$1" = "fetch" ] && [ "$2" = "--no-tags" ]; then
-  exit 0
+if [ "$1" = "fetch" ]; then
+  case " $* " in *" --no-tags "*) exit 0 ;; esac
 fi
 if [ "$1" = "push" ]; then
   sleep 2
