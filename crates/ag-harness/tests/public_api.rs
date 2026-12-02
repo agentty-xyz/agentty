@@ -921,13 +921,32 @@ async fn external_consumer_delegates_a_question_to_a_read_only_child() -> Result
     Ok(())
 }
 
-/// A [`DelegatingModel`] that reports the provider it is served by.
+/// A [`DelegatingModel`] that reports the provider it is served by and
+/// that provider's endpoint.
 struct HostedDelegatingModel(&'static str);
 
 #[async_trait]
 impl Model for HostedDelegatingModel {
     fn metadata(&self) -> Option<ModelMetadata> {
         ModelMetadata::new(self.0, "delegating").ok()
+    }
+
+    fn endpoint(&self) -> Option<String> {
+        Some(format!("https://{}.test/v1", self.0))
+    }
+
+    async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
+        DelegatingModel.complete(request).await
+    }
+}
+
+/// A [`DelegatingModel`] of the provider `host` that reports no endpoint.
+struct UnlocatedDelegatingModel;
+
+#[async_trait]
+impl Model for UnlocatedDelegatingModel {
+    fn metadata(&self) -> Option<ModelMetadata> {
+        ModelMetadata::new("host", "delegating").ok()
     }
 
     async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
@@ -950,6 +969,7 @@ async fn external_consumer_names_the_model_of_delegated_children() -> Result<(),
             spec("other/small"),
             Arc::new(HostedDelegatingModel("other")),
         )
+        .model(spec("host/unlocated"), Arc::new(UnlocatedDelegatingModel))
         .assign(Role::SMART, ["host/smart"])
         .build()?;
     let catalog = Arc::new(catalog);
@@ -976,9 +996,12 @@ async fn external_consumer_names_the_model_of_delegated_children() -> Result<(),
                 .delegation(ag_harness::Delegation::new()),
         )
         .await;
-    let refused = builder()
-        .delegate_model_selector(ModelId::new("other/small"))
-        .build();
+    let refused = ["other/small", "host/unlocated"].map(|id| {
+        builder()
+            .delegate_model_selector(ModelId::new(id))
+            .build()
+            .err()
+    });
 
     // Assert
     assert_eq!(unnamed, None);
@@ -1003,13 +1026,16 @@ async fn external_consumer_names_the_model_of_delegated_children() -> Result<(),
             Some("host/smart"),
         ]
     );
-    assert!(matches!(
-        refused
-            .err()
-            .as_ref()
-            .and_then(|error| error.get_ref().downcast_ref::<HarnessBuildError>()),
-        Some(HarnessBuildError::DelegateModelUnsupported { id }) if id.as_str() == "other/small"
-    ));
+    // Another provider, and the session's provider at an unknown endpoint.
+    for error in &refused {
+        assert!(matches!(
+            error
+                .as_ref()
+                .and_then(|error| error.get_ref().downcast_ref::<HarnessBuildError>()),
+            Some(HarnessBuildError::DelegateModelUnsupported { .. })
+        ));
+    }
+    assert!(outcome.report.delegate_model_warning().is_none());
 
     Ok(())
 }
