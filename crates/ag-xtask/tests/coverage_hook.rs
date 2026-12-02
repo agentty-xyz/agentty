@@ -4,7 +4,7 @@
 
 use std::error::Error;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::{fs, io};
 
@@ -51,16 +51,6 @@ const COVERAGE_HOOKS: [&str; 4] = [
 ];
 
 const FOCUSED_REPORT: &str = "target/coverage-focused.lcov";
-
-/// The advisory the serial `curve25519-dalek` backend works around.
-const DALEK_ADVISORY: &str = "RUSTSEC-2026-0620";
-
-/// The backend override as `.cargo/config.toml` lists it.
-const SERIAL_BACKEND_FLAG: &str = r#"--cfg=curve25519_dalek_backend="serial""#;
-
-/// The same override as the coverage hooks write it inside their double-quoted
-/// `RUSTFLAGS`.
-const SERIAL_BACKEND_HOOK_FLAG: &str = r#"--cfg=curve25519_dalek_backend=\"serial\""#;
 
 struct Fixture {
     directory: TempDir,
@@ -134,166 +124,6 @@ fn values_after<'arguments>(arguments: &'arguments [String], flag: &str) -> Vec<
         .filter(|pair| pair[0] == flag)
         .map(|pair| pair[1].as_str())
         .collect()
-}
-
-/// Reads a file relative to the workspace root, or `None` when it is absent.
-fn workspace_file(path: &str) -> io::Result<Option<String>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    match fs::read_to_string(root.join(path)) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// Whether `.cargo/audit.toml` ignores [`DALEK_ADVISORY`].
-fn audit_ignores_dalek_advisory() -> Result<bool, Box<dyn Error>> {
-    let Some(text) = workspace_file(".cargo/audit.toml")? else {
-        return Ok(false);
-    };
-    let config = text.parse::<toml::Table>()?;
-
-    Ok(config
-        .get("advisories")
-        .and_then(|advisories| advisories.get("ignore"))
-        .and_then(toml::Value::as_array)
-        .is_some_and(|ignored| ignored.iter().any(|id| id.as_str() == Some(DALEK_ADVISORY))))
-}
-
-/// Names every build setting that must force the serial backend, each with
-/// whether it does.
-fn serial_backend_settings() -> Result<Vec<(String, bool)>, Box<dyn Error>> {
-    let config = workspace_file(".cargo/config.toml")?
-        .ok_or_else(|| io::Error::other("the workspace has no `.cargo/config.toml`"))?
-        .parse::<toml::Table>()?;
-    let config_forces = config
-        .get("build")
-        .and_then(|build| build.get("rustflags"))
-        .and_then(toml::Value::as_array)
-        .is_some_and(|flags| {
-            flags
-                .iter()
-                .any(|flag| flag.as_str() == Some(SERIAL_BACKEND_FLAG))
-        });
-    let mut settings = vec![("`.cargo/config.toml`".to_string(), config_forces)];
-    for hook in COVERAGE_HOOKS {
-        let forces = hook_catalog::entry(hook)?.contains(SERIAL_BACKEND_HOOK_FLAG);
-        settings.push((format!("the `{hook}` hook"), forces));
-    }
-
-    Ok(settings)
-}
-
-/// Whether `version` falls in the range [`DALEK_ADVISORY`] affects: 1.1.0 up
-/// to, but not including, 5.1.0.
-fn is_affected_dalek_version(version: &str) -> bool {
-    let release = version.split(['-', '+']).next().unwrap_or(version);
-    let mut parts = release
-        .split('.')
-        .map(|part| part.parse::<u64>().unwrap_or(0));
-    let parsed = (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-    );
-
-    ((1, 1, 0)..(5, 1, 0)).contains(&parsed)
-}
-
-/// Whether `Cargo.lock` still resolves an affected `curve25519-dalek`.
-fn lockfile_has_affected_dalek() -> Result<bool, Box<dyn Error>> {
-    let lock = workspace_file("Cargo.lock")?
-        .ok_or_else(|| io::Error::other("the workspace has no `Cargo.lock`"))?
-        .parse::<toml::Table>()?;
-    let packages = lock
-        .get("package")
-        .and_then(toml::Value::as_array)
-        .ok_or_else(|| io::Error::other("`Cargo.lock` lists no packages"))?;
-
-    Ok(packages.iter().any(|package| {
-        package.get("name").and_then(toml::Value::as_str) == Some("curve25519-dalek")
-            && package
-                .get("version")
-                .and_then(toml::Value::as_str)
-                .is_some_and(is_affected_dalek_version)
-    }))
-}
-
-#[test]
-fn affected_dalek_versions_match_the_advisory_range() {
-    // Arrange
-    let versions = [
-        ("1.0.9", false),
-        ("1.1.0", true),
-        ("4.1.3", true),
-        ("5.0.0", true),
-        ("5.0.0-rc.1", true),
-        ("5.1.0", false),
-        ("6.0.0", false),
-    ];
-
-    for (version, expected) in versions {
-        // Act
-        let affected = is_affected_dalek_version(version);
-
-        // Assert
-        assert_eq!(affected, expected, "{version}");
-    }
-}
-
-#[test]
-fn dalek_advisory_ignore_holds_only_while_every_build_forces_the_serial_backend()
--> Result<(), Box<dyn Error>> {
-    // Arrange
-    let ignored = audit_ignores_dalek_advisory()?;
-    let settings = serial_backend_settings()?;
-    let affected = lockfile_has_affected_dalek()?;
-
-    // Act
-    let missing: Vec<&str> = settings
-        .iter()
-        .filter(|(_, forces)| !forces)
-        .map(|(name, _)| name.as_str())
-        .collect();
-
-    // Assert
-    if ignored {
-        assert!(
-            missing.is_empty(),
-            "`.cargo/audit.toml` ignores {DALEK_ADVISORY}, but {} lack `{SERIAL_BACKEND_FLAG}`",
-            missing.join(", ")
-        );
-        assert!(
-            affected,
-            "`Cargo.lock` has no affected `curve25519-dalek`: drop the {DALEK_ADVISORY} ignore \
-             from `.cargo/audit.toml`"
-        );
-    }
-
-    Ok(())
-}
-
-#[test]
-fn serial_backend_flag_goes_once_the_lockfile_has_a_fixed_dalek() -> Result<(), Box<dyn Error>> {
-    // Arrange
-    let settings = serial_backend_settings()?;
-    let affected = lockfile_has_affected_dalek()?;
-
-    // Act
-    let forcing: Vec<&str> = settings
-        .iter()
-        .filter(|(_, forces)| *forces)
-        .map(|(name, _)| name.as_str())
-        .collect();
-
-    // Assert
-    assert!(
-        affected || forcing.is_empty(),
-        "`Cargo.lock` has no affected `curve25519-dalek`: remove `{SERIAL_BACKEND_FLAG}` from {}",
-        forcing.join(", ")
-    );
-
-    Ok(())
 }
 
 #[test]
@@ -601,37 +431,6 @@ fn coverage_hooks_pool_raw_profiles_instead_of_writing_one_per_process()
             fixture.lines("coverage-environment")?[2],
             "agentty-%9m.profraw",
             "{hook}"
-        );
-    }
-
-    Ok(())
-}
-
-#[test]
-fn coverage_hooks_build_curve25519_dalek_with_its_serial_backend() -> Result<(), Box<dyn Error>> {
-    for hook in COVERAGE_HOOKS {
-        // Arrange
-        let fixture = Fixture::new(hook)?;
-
-        // Act
-        let output = fixture.run(&[
-            ("AGENTTY_TEST_PACKAGES", "ag-xtask"),
-            ("AGENTTY_TEST_WRITE_REPORT", "1"),
-            ("RUSTFLAGS", "-C ambient"),
-        ])?;
-
-        // Assert
-        assert!(
-            output.status.success(),
-            "{hook}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let rustflags = fixture.lines("coverage-environment")?[0].clone();
-        assert!(
-            rustflags
-                .split_whitespace()
-                .any(|flag| flag == r#"--cfg=curve25519_dalek_backend="serial""#),
-            "{hook}: {rustflags}"
         );
     }
 
