@@ -73,9 +73,12 @@ next message is sent.
 branch. `tokens` holds `input`, `output`, and, when the backend reports them,
 `cache_read`, `cache_write`, and `reasoning`. `requests` lists the model requests of
 completed turns with their `finish_reason`, and `rejected_tool_calls` lists the tool
-calls the harness answered with an error instead of running. A failed turn records only
-its failure kind, not its requests.
+calls the harness answered with an error instead of running. `repaired_tool_calls` lists
+the calls whose arguments the harness repaired before the tool read them, each with its
+`tool` and the kinds of `repairs` (`decoded_string`, `converted_scalar`, or
+`dropped_placeholder`), never the arguments. A failed turn records only its failure
+kind, not its requests.
 
-Agentty reads `turns`, `requests`, and `rejected_tool_calls` from the harness, so they
-are empty on an agent CLI, where `failure` is the notice the failed turn left in the
-transcript.
+Agentty reads `turns`, `requests`, `rejected_tool_calls`, and `repaired_tool_calls` from
+the harness, so they are empty on an agent CLI, where `failure` is the notice the failed
+turn left in the transcript.

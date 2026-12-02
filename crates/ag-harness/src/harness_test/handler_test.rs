@@ -18,18 +18,18 @@ use crate::bash::{
 use crate::command_journal::CommandCleanupScope;
 use crate::context_budget_fixture::unbounded_context_budget;
 use crate::error::ErrorKind;
-use crate::event::ToolCallStatus;
+use crate::event::{Item, RunEventKind, ToolCallStatus};
 use crate::harness::Harness;
 use crate::memory_store::MemoryStore;
 use crate::model::{MockModel, ModelError, ModelMessage, ModelRequest, ModelResponse};
 use crate::recovery::ExecutionIdentity;
 use crate::session::SessionError;
 use crate::tool::{
-    Builtin, ToolCall, ToolContext, ToolDefinition, ToolEffects, ToolError, ToolHandler,
-    ToolOutput, ToolSet,
+    ArgumentRepair, Builtin, ToolCall, ToolContext, ToolDefinition, ToolEffects, ToolError,
+    ToolHandler, ToolOutput, ToolSet,
 };
 use crate::tool_handler::BuiltinPermissions;
-use crate::turn::{HostToolOutcome, ToolActivity, TurnError};
+use crate::turn::{HostToolOutcome, RepairedToolCall, ToolActivity, TurnError};
 use crate::{ComparisonBase, Repository, RunRequest, TurnOptions};
 
 /// SHA-256 of the built-in definitions advertised with every built-in
@@ -262,6 +262,72 @@ async fn a_host_handler_runs_with_repaired_arguments_and_the_call_replays_as_wri
             _ => None,
         });
     assert_eq!(replayed.as_deref(), Some(sent));
+}
+
+#[tokio::test]
+async fn a_repaired_host_call_is_marked_in_the_report_and_its_item_even_when_rejected() {
+    // Arrange
+    let recorder = Recorder::new(Answer::Reject);
+    let calls = vec![
+        fetch("fetch_0", r#"{"url":"https://example.com"}"#),
+        fetch("fetch_1", r#"{"url":null}"#),
+    ];
+    let (model, _requests) = scripted(vec![ModelResponse::ToolCalls(calls), output()]);
+    let harness = harness(model, tool_set(recorder));
+
+    // Act
+    let (mut events, handle) = harness.run(request()).into_parts();
+    let outcome = handle.outcome().await;
+    let mut items = Vec::new();
+    while let Some(event) =
+        std::future::poll_fn(|poll_context| std::pin::Pin::new(&mut events).poll_next(poll_context))
+            .await
+    {
+        if let RunEventKind::ItemCompleted {
+            item: Item::ToolCall(item),
+            ..
+        } = event.kind
+        {
+            items.push(item);
+        }
+    }
+
+    // Assert
+    outcome.result.as_ref().expect("run output");
+    assert_eq!(
+        host_outcomes(outcome.report.tool_calls()),
+        [Some(HostToolOutcome::Rejected); 2]
+    );
+    assert_eq!(
+        outcome.report.repaired_tool_calls(),
+        [RepairedToolCall::new(
+            1,
+            "fetch",
+            vec![ArgumentRepair::DroppedPlaceholder]
+        )]
+    );
+    let marked: Vec<_> = items
+        .iter()
+        .map(|item| {
+            (
+                item.call_id.as_str(),
+                item.status,
+                &item.argument_repairs[..],
+            )
+        })
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            ("fetch_0", ToolCallStatus::Rejected, &[][..]),
+            (
+                "fetch_1",
+                ToolCallStatus::Rejected,
+                &[ArgumentRepair::DroppedPlaceholder][..]
+            ),
+        ]
+    );
+    assert_eq!(items[1].arguments, r#"{"url":null}"#);
 }
 
 #[tokio::test]

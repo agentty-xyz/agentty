@@ -1818,6 +1818,7 @@ async fn explicit_options_support_both_entry_points_and_retain_history_after_rev
     );
     assert_eq!(once.report().output_corrections(), 0);
     assert_eq!(once.report().malformed_tool_calls(), 0);
+    assert_eq!(once.report().repaired_tool_calls(), []);
     assert_eq!(once.report().repetition_nudges(), 0);
     assert_eq!(once.report().context_overflow_recoveries(), 0);
     assert_eq!(once.report().context_summary_failures(), 0);

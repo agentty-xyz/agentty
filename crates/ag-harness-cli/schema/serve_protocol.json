@@ -1281,6 +1281,26 @@
       ],
       "description": "Final output of a successful run.\n\nIt serializes as `{\"type\": \"json\" | \"text\" | \"incomplete\", \"value\": ...}`."
     },
+    "ArgumentRepair": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "decoded_string",
+          "description": "A string holding a JSON object or array became that value."
+        },
+        {
+          "type": "string",
+          "const": "converted_scalar",
+          "description": "A string holding a number or boolean became that value."
+        },
+        {
+          "type": "string",
+          "const": "dropped_placeholder",
+          "description": "An optional property sent as a `null` or empty string its schema\nexcludes was left out."
+        }
+      ],
+      "description": "One kind of change the harness made to a tool call's arguments before\nthe tool read them, because the tool's parameters schema left one\nreading of what the model sent. It names the form of the model's\nmistake, never the argument or its value."
+    },
     "ToolCallOutcome": {
       "oneOf": [
         {
@@ -1432,6 +1452,13 @@
     "ToolCallItem": {
       "type": "object",
       "properties": {
+        "argument_repairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArgumentRepair"
+          },
+          "description": "The kinds of repair the harness made to the arguments before the\ntool read them, each once, as [`crate::turn::RepairedToolCall`]\nreports them; [`Self::arguments`] stays as the model sent it. Empty\nfor a call that needed none and in a [`crate::TurnRecord`], since\nsessions do not store it."
+        },
         "arguments": {
           "type": "string",
           "description": "Arguments as the model sent them, as JSON text; arguments the tool\ncould not decode are kept verbatim and may not be valid JSON."

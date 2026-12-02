@@ -753,6 +753,14 @@ class ItemReasoning(TypedDict):
 class ItemToolCall(TypedDict):
     """A tool call and its result."""
 
+    argument_repairs: NotRequired[list[ArgumentRepair]]
+    """The kinds of repair the harness made to the arguments before the
+    tool read them, each once, as [`crate::turn::RepairedToolCall`]
+    reports them; [`Self::arguments`] stays as the model sent it. Empty
+    for a call that needed none and in a [`crate::TurnRecord`], since
+    sessions do not store it.
+    """
+
     arguments: str
     """Arguments as the model sent them, as JSON text; arguments the tool
     could not decode are kept verbatim and may not be valid JSON.
@@ -868,6 +876,21 @@ type RunOutput = (
     # joined past the response content bound is also cut to it and
     # reported incomplete.
     | RunOutputIncomplete
+)
+
+
+# One kind of change the harness made to a tool call's arguments before
+# the tool read them, because the tool's parameters schema left one
+# reading of what the model sent. It names the form of the model's
+# mistake, never the argument or its value.
+type ArgumentRepair = (
+    # A string holding a JSON object or array became that value.
+    Literal["decoded_string"]
+    # A string holding a number or boolean became that value.
+    | Literal["converted_scalar"]
+    # An optional property sent as a `null` or empty string its schema
+    # excludes was left out.
+    | Literal["dropped_placeholder"]
 )
 
 
@@ -996,6 +1019,14 @@ type ToolCallStatus = (
 
 class ToolCallItem(TypedDict):
     """A tool call the model made and the result it was answered with."""
+
+    argument_repairs: NotRequired[list[ArgumentRepair]]
+    """The kinds of repair the harness made to the arguments before the
+    tool read them, each once, as [`crate::turn::RepairedToolCall`]
+    reports them; [`Self::arguments`] stays as the model sent it. Empty
+    for a call that needed none and in a [`crate::TurnRecord`], since
+    sessions do not store it.
+    """
 
     arguments: str
     """Arguments as the model sent them, as JSON text; arguments the tool
