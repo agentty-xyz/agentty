@@ -957,11 +957,12 @@ impl Model for UnlocatedDelegatingModel {
 #[tokio::test]
 async fn external_consumer_names_the_model_of_delegated_children() -> Result<(), Box<dyn Error>> {
     // Arrange
-    let spec = |id: &str| {
+    let unpriced = |id: &str| {
         ModelSpec::new(id)
             .with_profile(ModelProfile::new(1_000_000))
             .with_capabilities(Capabilities::NONE.with_tool_calls(true))
     };
+    let spec = |id: &str| unpriced(id).with_pricing(Pricing::new(1_000_000, 1_000_000));
     let catalog = ModelCatalog::builder()
         .model(spec("host/smart"), Arc::new(HostedDelegatingModel("host")))
         .model(spec("host/small"), Arc::new(HostedDelegatingModel("host")))
@@ -970,6 +971,10 @@ async fn external_consumer_names_the_model_of_delegated_children() -> Result<(),
             Arc::new(HostedDelegatingModel("other")),
         )
         .model(spec("host/unlocated"), Arc::new(UnlocatedDelegatingModel))
+        .model(
+            unpriced("host/unpriced"),
+            Arc::new(HostedDelegatingModel("host")),
+        )
         .assign(Role::SMART, ["host/smart"])
         .build()?;
     let catalog = Arc::new(catalog);
@@ -996,7 +1001,7 @@ async fn external_consumer_names_the_model_of_delegated_children() -> Result<(),
                 .delegation(ag_harness::Delegation::new()),
         )
         .await;
-    let refused = ["other/small", "host/unlocated"].map(|id| {
+    let refused = ["other/small", "host/unlocated", "host/unpriced"].map(|id| {
         builder()
             .delegate_model_selector(ModelId::new(id))
             .build()
@@ -1026,7 +1031,8 @@ async fn external_consumer_names_the_model_of_delegated_children() -> Result<(),
             Some("host/smart"),
         ]
     );
-    // Another provider, and the session's provider at an unknown endpoint.
+    // Another provider, the session's provider at an unknown endpoint, and
+    // a model without a cost under a session model with prices.
     for error in &refused {
         assert!(matches!(
             error
