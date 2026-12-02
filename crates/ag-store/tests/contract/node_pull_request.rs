@@ -1110,21 +1110,119 @@ async fn statuses_and_ledgers_are_bounded() -> Result<(), DbError> {
 }
 
 #[tokio::test]
-async fn stored_keys_that_are_not_a_json_array_are_invalid() -> Result<(), DbError> {
+async fn stored_keys_that_are_not_a_json_array_of_strings_are_invalid() -> Result<(), DbError> {
     // Arrange
     let database = open_first_generation().await?;
-    sqlx::query("UPDATE node_pull_request SET handled_keys = '{}'")
-        .execute(database.pool())
-        .await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    let mut loaded = Vec::new();
 
     // Act
-    let loaded = database
-        .node_pull_requests()
-        .load_node_follow_up(&worktree("api"), 1)
-        .await;
+    for stored in ["{}", "[1]"] {
+        sqlx::query("UPDATE node_pull_request SET handled_keys = ?")
+            .bind(stored)
+            .execute(database.pool())
+            .await?;
+        loaded.push(records.load_node_follow_up(&api, 1).await);
+    }
 
     // Assert
-    assert!(matches!(loaded, Err(DbError::InvalidData { .. })));
+    for (stored, loaded) in ["{}", "[1]"].iter().zip(loaded) {
+        assert!(
+            matches!(loaded, Err(DbError::InvalidData { .. })),
+            "stored {stored} must be invalid"
+        );
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_read_never_replaces_a_newer_status() -> Result<(), DbError> {
+    // Arrange: a poll read the pull request as a draft at 400, then a
+    // mark-ready stored it as ready at 456.
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    records
+        .record_node_pull_request_status(&api, 1, &status("passed"))
+        .await?;
+    let late = NodePullRequestStatus {
+        is_draft: true,
+        refreshed_at: 400,
+        status_summary: Some("pending".into()),
+    };
+    let same_time = NodePullRequestStatus {
+        is_draft: false,
+        refreshed_at: 456,
+        status_summary: Some("passed again".into()),
+    };
+
+    // Act
+    let late_stored = records
+        .record_node_pull_request_status(&api, 1, &late)
+        .await?;
+    let after_late = latest(&database, "api").await?;
+    let same_time_stored = records
+        .record_node_pull_request_status(&api, 1, &same_time)
+        .await?;
+
+    // Assert
+    assert!(!late_stored, "an older read is refused");
+    assert!(!after_late.is_draft);
+    assert_eq!(after_late.last_refreshed_at, Some(456));
+    assert_eq!(after_late.status_summary.as_deref(), Some("passed"));
+    assert!(same_time_stored, "a read at the same time is stored");
+    assert_eq!(
+        latest(&database, "api").await?.status_summary.as_deref(),
+        Some("passed again")
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounds_count_characters_not_bytes() -> Result<(), DbError> {
+    // Arrange: each `é` is two bytes.
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    let longest_summary = "é".repeat(NODE_PULL_REQUEST_STATUS_MAX_CHARS);
+    let long_summary = "é".repeat(NODE_PULL_REQUEST_STATUS_MAX_CHARS + 1);
+    let longest_key = "é".repeat(NODE_FOLLOW_UP_KEY_MAX_CHARS);
+    let long_key = "é".repeat(NODE_FOLLOW_UP_KEY_MAX_CHARS + 1);
+    let empty = NodeFollowUpLedger::default();
+
+    // Act
+    let longest_summary_stored = records
+        .record_node_pull_request_status(&api, 1, &status(&longest_summary))
+        .await?;
+    let long_summary_stored = records
+        .record_node_pull_request_status(&api, 1, &status(&long_summary))
+        .await;
+    let long_key_stored = records
+        .record_node_follow_up(&api, 1, &empty, &ledger(1, &[long_key.as_str()]))
+        .await;
+    let longest_key_stored = records
+        .record_node_follow_up(&api, 1, &empty, &ledger(1, &[longest_key.as_str()]))
+        .await?;
+
+    // Assert
+    assert!(longest_summary_stored);
+    assert!(matches!(
+        long_summary_stored,
+        Err(DbError::InvalidData { .. })
+    ));
+    assert!(matches!(long_key_stored, Err(DbError::InvalidData { .. })));
+    assert!(longest_key_stored);
+    assert_eq!(
+        latest(&database, "api").await?.status_summary,
+        Some(longest_summary)
+    );
+    assert_eq!(
+        records.load_node_follow_up(&api, 1).await?,
+        Some(ledger(1, &[longest_key.as_str()]))
+    );
 
     Ok(())
 }

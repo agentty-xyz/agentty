@@ -210,7 +210,9 @@ pub trait NodePullRequestRepository: Send + Sync {
     ) -> Result<bool, DbError>;
 
     /// Stores `status` on `generation` of `worktree` while it is the latest
-    /// and open. Returns whether it was stored.
+    /// and open, and no later read was stored, so a slow poll never
+    /// replaces what a newer one or a mark-ready wrote. Returns whether it
+    /// was stored.
     ///
     /// # Errors
     /// Returns [`DbError::InvalidData`] for a summary longer than
@@ -237,7 +239,12 @@ pub trait NodePullRequestRepository: Send + Sync {
     /// Replaces the follow-up ledger of `generation` of `worktree` with
     /// `next` only while that generation is open and still holds exactly
     /// `previous`, so of two callers that read the same ledger only one
-    /// moves it. Returns whether it was stored.
+    /// moves it. Returns whether it was stored: `false` means either that
+    /// another caller moved the ledger first, or that `generation` is
+    /// missing, not the latest, or no longer open. Before retrying, a
+    /// caller reloads the ledger with
+    /// [`NodePullRequestRepository::load_node_follow_up`] and the record's
+    /// state, so it never retries against a merged or closed record.
     ///
     /// # Errors
     /// Returns [`DbError::InvalidData`] when `next` holds more than
@@ -433,6 +440,11 @@ fn check_ledger(ledger: &NodeFollowUpLedger) -> Result<(), DbError> {
 }
 
 /// Writes a ledger's keys as the JSON array the table stores.
+///
+/// [`NodePullRequestRepository::record_node_follow_up`] is the only writer
+/// of `handled_keys`, and it stores this canonical `serde_json` output,
+/// which the column's default `[]` matches, so its compare-and-set can
+/// compare the stored text.
 fn handled_keys_json(ledger: &NodeFollowUpLedger) -> String {
     serde_json::Value::from(ledger.handled_keys.clone()).to_string()
 }
@@ -844,6 +856,7 @@ WHERE session_id = ? AND worktree_id = ?
 UPDATE node_pull_request
 SET is_draft = ?, last_refreshed_at = ?, status_summary = ?, updated_at = ?
 WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
+    AND (last_refreshed_at IS NULL OR last_refreshed_at <= ?)
     AND generation = (
         SELECT MAX(generation) FROM node_pull_request
         WHERE session_id = ? AND worktree_id = ?
@@ -856,6 +869,7 @@ WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
             session_id,
             worktree.worktree_id,
             generation,
+            status.refreshed_at,
             session_id,
             worktree.worktree_id
         )
