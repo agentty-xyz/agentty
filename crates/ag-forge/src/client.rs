@@ -6,10 +6,11 @@ use ag_telemetry::{Context, FutureExt as _, Outcome, Span, TraceContextExt};
 
 use super::{
     CreateReviewRequestInput, ForgeCommandRunner, ForgeFuture, ForgeKind, ForgeOperation,
-    ForgeRemote, GitHubReviewRequestAdapter, GitLabReviewRequestAdapter, MergeReviewRequestInput,
-    RealForgeCommandRunner, ReviewCommentSnapshot, ReviewRequestAttention, ReviewRequestError,
-    ReviewRequestHead, ReviewRequestMergeOutcome, ReviewRequestMetadata, ReviewRequestSummary,
-    UpdateReviewRequestInput, detect_remote,
+    ForgeRemote, GitHubReviewRequestAdapter, GitLabReviewRequestAdapter, LinkStackInput,
+    MergeReviewRequestInput, RealForgeCommandRunner, ReviewCommentSnapshot, ReviewRequestAttention,
+    ReviewRequestError, ReviewRequestHead, ReviewRequestMergeOutcome, ReviewRequestMetadata,
+    ReviewRequestSummary, StackLinkOutcome, StackUnavailable, UpdateReviewRequestInput,
+    detect_remote,
 };
 
 /// Async boundary used by app orchestration for forge review requests.
@@ -220,6 +221,26 @@ pub trait ReviewRequestClient: Send + Sync {
         display_id: String,
         thread_id: String,
     ) -> ForgeFuture<Result<(), ReviewRequestError>>;
+
+    /// Links review requests into one forge stack, bottom to top, so the
+    /// forge shows them as one chain.
+    ///
+    /// On `GitHub` this runs the `gh stack` extension with pull-request URLs
+    /// only. A forge without stacks answers
+    /// [`StackUnavailable::ForgeNotSupported`] before authentication and runs
+    /// no command. Every failure of the link itself is a
+    /// [`StackLinkOutcome::Unavailable`], so linking never fails a publish.
+    ///
+    /// # Errors
+    /// Returns [`ReviewRequestError::OperationFailed`] before any command
+    /// runs when `input` names fewer than two review requests, a display id
+    /// is malformed, or `remote` has no worktree, and a provider-specific
+    /// error when authentication fails.
+    fn link_stack(
+        &self,
+        remote: ForgeRemote,
+        input: LinkStackInput,
+    ) -> ForgeFuture<Result<StackLinkOutcome, ReviewRequestError>>;
 }
 
 /// Production [`ReviewRequestClient`] that routes to forge-specific adapters.
@@ -501,6 +522,30 @@ impl ReviewRequestClient for RealReviewRequestClient {
     ) -> ForgeFuture<Result<(), ReviewRequestError>> {
         self.call_with_authenticated_adapter(remote, "resolve_thread", move |adapter, remote| {
             adapter.resolve_authenticated_thread(remote, display_id, thread_id)
+        })
+    }
+
+    fn link_stack(
+        &self,
+        remote: ForgeRemote,
+        input: LinkStackInput,
+    ) -> ForgeFuture<Result<StackLinkOutcome, ReviewRequestError>> {
+        if remote.forge_kind == ForgeKind::GitLab {
+            return Box::pin(async {
+                Ok(StackLinkOutcome::Unavailable(
+                    StackUnavailable::ForgeNotSupported,
+                ))
+            });
+        }
+
+        let command = match GitHubReviewRequestAdapter::link_stack_command(&remote, &input) {
+            Ok(command) => command,
+            Err(error) => return Box::pin(async { Err(error) }),
+        };
+        let github = GitHubReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+        self.call_with_authenticated_adapter(remote, "link_stack", move |_, remote| {
+            github.link_authenticated_stack(remote, command)
         })
     }
 }

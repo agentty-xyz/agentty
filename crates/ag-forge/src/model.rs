@@ -617,6 +617,43 @@ pub enum ReviewRequestMergeOutcome {
     },
 }
 
+/// Review requests to link into one forge stack.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LinkStackInput {
+    /// Branch the bottom review request of the stack targets.
+    pub base_branch: String,
+    /// Display ids of the review requests, bottom to top; at least two.
+    pub display_ids: Vec<String>,
+}
+
+/// Why a stack link was not made.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StackUnavailable {
+    /// The forge CLI lacks the extension that links stacks.
+    ExtensionMissing,
+    /// The forge does not offer stacks for this repository.
+    NotEnabled,
+    /// The forge has no stacks at all.
+    ForgeNotSupported,
+    /// The forge CLI refused the link for another reason.
+    Refused {
+        /// The forge CLI's own explanation.
+        reason: String,
+    },
+}
+
+/// Result of one stack link attempt that passed authentication.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StackLinkOutcome {
+    /// The review requests form one stack on the forge.
+    Linked {
+        /// The forge's stack number, when the CLI reports one.
+        stack_number: Option<u64>,
+    },
+    /// No stack was linked; publishing goes on without one.
+    Unavailable(StackUnavailable),
+}
+
 /// Review-request failures normalized for actionable UI messaging.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReviewRequestError {

@@ -296,7 +296,7 @@ impl ReviewRequestOperations {
 
     /// Runs one forge CLI command through the injected runner inside a
     /// content-free `forge.command` span.
-    async fn run_command(
+    pub(crate) async fn run_command(
         &self,
         remote: &ForgeRemote,
         command: ForgeCommand,
@@ -310,7 +310,10 @@ impl ReviewRequestOperations {
 
     /// Maps one spawn-time failure into a normalized review-request error for
     /// the forge owning `remote`.
-    fn map_spawn_error(remote: &ForgeRemote, error: ForgeCommandError) -> ReviewRequestError {
+    pub(crate) fn map_spawn_error(
+        remote: &ForgeRemote,
+        error: ForgeCommandError,
+    ) -> ReviewRequestError {
         let forge_kind = remote.forge_kind;
 
         match error {
