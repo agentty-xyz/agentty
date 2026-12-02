@@ -122,6 +122,23 @@ impl Provider {
             Self::Qwen => "qwen-plus".to_string(),
         }
     }
+
+    /// Returns the smaller model of this provider's harness catalog that
+    /// answers delegated questions in the `smaller` delegation mode, written
+    /// as `agentty run --delegate-model` takes it, or `None` for a provider
+    /// without one: Muse's other tier is the same model on terms that train
+    /// on prompts, a local server lists no catalog models, and an agent CLI
+    /// never delegates.
+    pub(crate) fn smaller_model(self) -> Option<&'static str> {
+        match self {
+            Self::Anthropic => Some("claude-haiku-5-5"),
+            Self::ChatGpt => Some("chatgpt/gpt-6-luna"),
+            Self::Kimi => Some("kimi-k2.6"),
+            Self::OpenAi => Some("gpt-6-luna"),
+            Self::Qwen => Some("qwen3.8-flash"),
+            Self::ClaudeCli | Self::CodexCli | Self::Muse | Self::OpenAiCompatible => None,
+        }
+    }
 }
 
 /// Checks that the executable of the agent CLI `agent` is on `PATH`, where

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use ag_contracts::{
-    AgentError, ReasoningLevel, ResponseStyle, SandboxEscapeRequest, SandboxEscapeScope, SpeedMode,
-    TranscriptTurn, TranscriptTurnStatus,
+    AgentError, Delegation, ReasoningLevel, ResponseStyle, SandboxEscapeRequest,
+    SandboxEscapeScope, SpeedMode, TranscriptTurn, TranscriptTurnStatus,
 };
 use ag_protocol::QuestionItem;
 use ag_session::{
@@ -19,11 +19,11 @@ use ag_worker::{HEARTBEAT_INTERVAL, HEARTBEAT_STALL_WINDOW};
 use serde_json::json;
 
 use super::{
-    CostSummary, DiscardedResponseSummary, FocusedReviewSummary, HeadlessOutcome, HeadlessRun,
-    QuestionPolicy, RequestSummary, RequestTokens, STALL_CONFIRMATION, Stall, StallGuard,
-    TokenSummary, TurnSummary, VisibleProgress, WatchedOperation, agent_selection,
-    automatic_answers, is_settled, missing_session, report_activity, turn_failure, workflow_error,
-    write_message,
+    CostSummary, DelegationSummary, DiscardedResponseSummary, FocusedReviewSummary,
+    HeadlessOutcome, HeadlessRequest, HeadlessRun, QuestionPolicy, ReportActivity, RequestSummary,
+    RequestTokens, RequestTotals, STALL_CONFIRMATION, Stall, StallGuard, TokenSummary, TurnSummary,
+    TurnUsageSummary, VisibleProgress, WatchedOperation, agent_selection, automatic_answers,
+    is_settled, missing_session, turn_failure, workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::infra::db::{
@@ -669,7 +669,15 @@ async fn a_run_stops_waiting_for_a_stalled_operation_and_still_summarizes_its_se
             failure,
             session,
             Duration::from_secs(1),
-            "claude-sonnet-5-5".to_string(),
+            HeadlessRequest {
+                agent: AgentKind::Harness,
+                answer_questions: QuestionPolicy::Fail,
+                delegation: Delegation::Off,
+                effort: None,
+                follow_ups: Vec::new(),
+                model: "claude-sonnet-5-5".to_string(),
+                prompt: "Hello".to_string(),
+            },
         )
         .await
         .expect("summary");
@@ -893,7 +901,7 @@ fn reports_yield_stop_reasons_and_only_the_rejected_and_repaired_tool_calls() {
         json!({"model_requests": [], "tool_calls": [], "truncated_tool_call_responses": 1});
 
     // Act
-    let (requests, rejected, repaired, truncated) = report_activity(&[
+    let activity = ReportActivity::of(&[
         report.to_string(),
         "not json".to_string(),
         unrepaired.to_string(),
@@ -901,14 +909,16 @@ fn reports_yield_stop_reasons_and_only_the_rejected_and_repaired_tool_calls() {
     ]);
 
     // Assert
-    assert_eq!(truncated, 3);
+    let requests = &activity.requests;
+    assert_eq!(activity.truncated_tool_call_responses, 3);
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].finish_reason.as_deref(), Some("tool_calls"));
     assert_eq!(requests[0].response_type.as_deref(), Some("tool_call"));
     assert_eq!(requests[1].finish_reason, None);
     assert!(!requests[1].rejected_output);
+    assert!(requests.iter().all(|request| !request.delegated));
     assert_eq!(
-        rejected,
+        activity.rejected_tool_calls,
         [
             json!({"kind": "ReadRejected", "path": "missing.rs"}),
             json!({"kind": "Unavailable", "reason": "unknown", "tool": "x"}),
@@ -917,10 +927,210 @@ fn reports_yield_stop_reasons_and_only_the_rejected_and_repaired_tool_calls() {
         ]
     );
     assert_eq!(
-        repaired,
+        activity.repaired_tool_calls,
         [
             json!({"repairs": ["converted_scalar"], "tool": "read"}),
             json!({"repairs": ["decoded_string", "dropped_placeholder"], "tool": "h"}),
+        ]
+    );
+    assert_eq!(activity.delegate_calls, []);
+    // Requests without recorded usage or cost count, with nothing to sum.
+    assert_eq!(activity.turn_usage.lead, activity.turn_usage.total);
+    assert_eq!(
+        activity.turn_usage.total,
+        RequestTotals {
+            cost_micro_usd: None,
+            requests: 2,
+            tokens: TokenSummary::default(),
+        }
+    );
+    assert_eq!(
+        ReportActivity::of(&[]).turn_usage,
+        TurnUsageSummary::default()
+    );
+}
+
+/// Returns a recorded model request with `usage` priced at `cost`
+/// micro-USD, sent by the child of `delegate_call_id` when given.
+fn recorded_request(
+    usage: &serde_json::Value,
+    cost: Option<u64>,
+    delegate_call_id: Option<&str>,
+) -> serde_json::Value {
+    let mut request = json!({
+        "completion": {"finish_reason": "stop", "usage": usage},
+        "purpose": "Turn",
+        "response_type": "Output"
+    });
+    if let Some(cost) = cost {
+        request["cost"] = json!({"micro_usd": cost, "pricing": "built_in"});
+    }
+    if let Some(call_id) = delegate_call_id {
+        request["delegate_call_id"] = json!(call_id);
+        request["model"] = json!("anthropic/claude-haiku-5-5");
+        request["purpose"] = json!("Delegated");
+    }
+
+    request
+}
+
+#[test]
+fn reports_describe_each_delegate_call_by_how_it_was_answered() {
+    // Arrange
+    let delegate = |fields: serde_json::Value| {
+        let mut activity = json!({
+            "corrections": 0, "duration": {"secs": 1, "nanos": 0}, "model_requests": 2,
+            "not_found": false, "outcome": "answered", "tool_calls": 3, "verified": false
+        });
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            activity[key] = value.clone();
+        }
+
+        json!({"Delegate": activity})
+    };
+    let report = json!({
+        "tool_calls": [
+            delegate(json!({"verified": true})),
+            delegate(json!({"corrections": 1})),
+            delegate(json!({"not_found": true})),
+            delegate(json!({"outcome": "limit_reached", "model_requests": 20})),
+        ]
+    });
+
+    // Act
+    let activity = ReportActivity::of(&[report.to_string()]);
+
+    // Assert
+    let calls = activity
+        .delegate_calls
+        .iter()
+        .map(|call| {
+            (
+                call.status.as_str(),
+                call.corrections,
+                call.model_requests,
+                call.tool_calls,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        calls,
+        [
+            ("verified", 0, 2, 3),
+            ("unverified", 1, 2, 3),
+            ("not_found", 0, 2, 3),
+            ("limit_reached", 0, 20, 3),
+        ]
+    );
+    assert_eq!(
+        activity.rejected_tool_calls,
+        Vec::<serde_json::Value>::new()
+    );
+}
+
+#[test]
+fn reports_sum_delegated_requests_apart_from_the_sessions_own() {
+    // Arrange
+    let lead_usage = json!({
+        "cache_hit": 40, "cache_miss": 60, "cache_write": 5, "input": 100, "output": 10,
+        "reasoning": 2, "total": 110
+    });
+    let child_usage = json!({
+        "cache_hit": null, "cache_miss": null, "input": 30, "output": 4, "reasoning": null,
+        "total": 34
+    });
+    let mut retried = recorded_request(&child_usage, Some(7), Some("call-1"));
+    retried["completion"]["discarded_usage"] = json!([child_usage]);
+    let report = json!({
+        "model_requests": [
+            recorded_request(&lead_usage, Some(100), None),
+            recorded_request(&child_usage, Some(7), Some("call-1")),
+            retried,
+            recorded_request(&lead_usage, Some(100), None),
+        ]
+    });
+    let unpriced_lead = json!({
+        "model_requests": [
+            recorded_request(&lead_usage, None, None),
+            recorded_request(&child_usage, Some(7), Some("call-1")),
+        ]
+    });
+
+    // Act
+    let activity = ReportActivity::of(&[report.to_string()]);
+    let unpriced = ReportActivity::of(&[unpriced_lead.to_string()]);
+
+    // Assert
+    let delegated = activity
+        .requests
+        .iter()
+        .map(|request| (request.delegated, request.model.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        delegated,
+        [
+            (false, None),
+            (true, Some("anthropic/claude-haiku-5-5")),
+            (true, Some("anthropic/claude-haiku-5-5")),
+            (false, None),
+        ]
+    );
+    assert_eq!(
+        activity.turn_usage.lead,
+        RequestTotals {
+            cost_micro_usd: Some(200),
+            requests: 2,
+            tokens: TokenSummary {
+                cache_read: Some(80),
+                cache_write: Some(10),
+                input: 200,
+                output: 20,
+                reasoning: Some(4),
+            },
+        }
+    );
+    // The children add three responses, one of them discarded and sent
+    // again, whose provider reported no cache or reasoning detail.
+    assert_eq!(
+        activity.turn_usage.total,
+        RequestTotals {
+            cost_micro_usd: Some(214),
+            requests: 4,
+            tokens: TokenSummary {
+                cache_read: None,
+                cache_write: None,
+                input: 290,
+                output: 32,
+                reasoning: None,
+            },
+        }
+    );
+    // One unpriced request leaves the cost of its group unknown.
+    assert_eq!(unpriced.turn_usage.lead.cost_micro_usd, None);
+    assert_eq!(unpriced.turn_usage.total.cost_micro_usd, None);
+}
+
+#[test]
+fn the_summary_names_the_delegation_a_run_asked_for() {
+    // Arrange
+    let named = Delegation::On {
+        model: Some("claude-haiku-5-5".to_string()),
+    };
+
+    // Act
+    let summaries = [
+        DelegationSummary::from(&Delegation::Off),
+        DelegationSummary::from(&Delegation::On { model: None }),
+        DelegationSummary::from(&named),
+    ];
+
+    // Assert
+    assert_eq!(
+        summaries.map(|summary| (summary.mode, summary.model)),
+        [
+            ("off", None),
+            ("on", None),
+            ("on", Some("claude-haiku-5-5".to_string())),
         ]
     );
 }
@@ -959,7 +1169,7 @@ fn a_request_of_a_completed_turn_carries_its_recorded_figures() {
     });
 
     // Act
-    let (requests, ..) = report_activity(&[completed.to_string()]);
+    let requests = ReportActivity::of(&[completed.to_string()]).requests;
 
     // Assert
     assert_eq!(
@@ -968,6 +1178,7 @@ fn a_request_of_a_completed_turn_carries_its_recorded_figures() {
             "attempts": 3,
             "cost_micro_usd": 1250,
             "cost_pricing": "built_in",
+            "delegated": false,
             "discarded_responses": [],
             "duration_ms": 2345,
             "finish_reason": "stop",
@@ -1028,7 +1239,7 @@ fn a_request_lists_each_discarded_response_with_unknown_usage_as_unknown() {
     });
 
     // Act
-    let (requests, ..) = report_activity(&[completed.to_string()]);
+    let requests = ReportActivity::of(&[completed.to_string()]).requests;
 
     // Assert: the response without usage reports no token count, never a
     // zero, beside how much it had streamed.
@@ -1059,6 +1270,7 @@ fn a_request_lists_each_discarded_response_with_unknown_usage_as_unknown() {
             "attempts": null,
             "cost_micro_usd": 0,
             "cost_pricing": "built_in",
+            "delegated": false,
             "discarded_responses": [{
                 "cache_read": null,
                 "cache_write": null,
@@ -1117,7 +1329,7 @@ fn a_request_counts_each_response_that_left_out_a_token_count() {
     });
 
     // Act
-    let (requests, ..) = report_activity(&[report.to_string()]);
+    let requests = ReportActivity::of(&[report.to_string()]).requests;
 
     // Assert: the unanswered request counts only its discarded responses,
     // and the answer without usage counts beside its discarded one.
@@ -1165,7 +1377,7 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
     });
 
     // Act
-    let (requests, ..) = report_activity(&[failed.to_string()]);
+    let requests = ReportActivity::of(&[failed.to_string()]).requests;
 
     // Assert
     assert_eq!(
@@ -1175,6 +1387,7 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
                 "attempts": 1,
                 "cost_micro_usd": null,
                 "cost_pricing": null,
+                "delegated": false,
                 "discarded_responses": [],
                 "duration_ms": 5,
                 "finish_reason": "tool_calls",
@@ -1198,6 +1411,7 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
                 "attempts": null,
                 "cost_micro_usd": 7,
                 "cost_pricing": "endpoint",
+                "delegated": false,
                 "discarded_responses": [{
                     "cache_read": null,
                     "cache_write": null,
@@ -1237,7 +1451,7 @@ fn a_request_without_recorded_figures_reports_them_as_missing() {
     });
 
     // Act
-    let (requests, ..) = report_activity(&[report.to_string()]);
+    let requests = ReportActivity::of(&[report.to_string()]).requests;
 
     // Assert
     assert_eq!(
@@ -1246,6 +1460,7 @@ fn a_request_without_recorded_figures_reports_them_as_missing() {
             attempts: None,
             cost_micro_usd: None,
             cost_pricing: None,
+            delegated: false,
             discarded_responses: Vec::new(),
             duration_ms: None,
             finish_reason: None,
@@ -1353,7 +1568,7 @@ fn a_cost_is_incomplete_only_once_usage_went_unreported() {
             "cost": {"micro_usd": 5526, "pricing": "built_in"}
         }]
     });
-    let (requests, ..) = report_activity(&[resent.to_string()]);
+    let requests = ReportActivity::of(&[resent.to_string()]).requests;
     let priced = std::slice::from_ref(&priced);
 
     // Act

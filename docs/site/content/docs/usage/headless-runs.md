@@ -31,6 +31,8 @@ agentty run --project ~/code/app --model muse-spark-1.3 \
 | `--follow-up TEXT`                    | Message sent once the previous turn reached Review; repeatable.                             |
 | `--effort LEVEL`                      | Reasoning effort: `low`, `medium`, `high`, `xhigh`, or `max`.                               |
 | `--answer-questions first\|fail`      | Answer each question with its first option, keeping the sandbox, or stop (default).         |
+| `--delegate`                          | Experimental: offer the `delegate` tool; see [Delegation](#delegation).                     |
+| `--delegate-model ID`                 | Experimental: model that answers delegated questions; needs `--delegate`.                   |
 | `--json-out FILE`                     | Write a JSON summary of the run.                                                            |
 | `--otlp-endpoint URL`                 | Export traces as the terminal UI does; see [Telemetry](@/docs/usage/workflow.md#telemetry). |
 
@@ -54,6 +56,35 @@ A model the agent does not offer stops the run and lists the ones it does. Promp
 answers, workflow notices, and progress lines stream to standard output as the session
 runs. The run waits for each turn's commit and focused review, including turns that
 apply review suggestions automatically, before it sends the next message.
+
+## Delegation
+
+`--delegate` is experimental and off by default. It offers the session's turns one more
+tool, `delegate`: the model hands a question about the repository to a read-only helper,
+which searches and reads in a context of its own and returns a short answer whose quoted
+lines the harness checks against the worktree. The helper's requests count toward the
+turn's usage and limits.
+
+Without `--delegate-model`, the session's model answers delegated questions.
+`--delegate-model` names another model of the same provider, written as `--model` is,
+such as a smaller one; a model of another provider, or one the harness catalog does not
+list, fails the turn before its first request. Only the native harness delegates, so
+`--delegate` with an agent CLI stops the run with exit code `1`. The choice applies to
+this run alone and is not stored: the session runs without it when the terminal UI opens
+it later.
+
+The [JSON summary](#json-summary) lets runs with and without delegation be compared.
+`delegation` holds the `mode` (`off` or `on`) and the `model` the run named. Each entry
+of `requests` says whether a helper sent it (`delegated`) and names the `model` that
+answered, as the harness catalog id `provider/model`. `turn_usage` sums the entries of
+`requests`, which leave out utility work such as titles and reviews: `lead` covers the
+session's own requests and `total` adds the helpers', each with `requests`, `tokens`,
+and `cost_micro_usd`, which is `null` when the harness left a request unpriced.
+`delegate_calls` lists each `delegate` call with its `status` (`verified`, `unverified`,
+or `not_found` for an answer, and otherwise why there was none, such as
+`limit_reached`), the `corrections` asked of the helper, and its `model_requests` and
+`tool_calls`. Like `requests`, `turn_usage` and `delegate_calls` are empty on an agent
+CLI.
 
 ## Exit Codes
 

@@ -1144,6 +1144,7 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
 fn cancellation_turn_request(folder: PathBuf) -> TurnRequest {
     TurnRequest {
         context_compaction: ag_contracts::ContextCompaction::Off,
+        delegation: ag_contracts::Delegation::Off,
         provider_call_budget: None,
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         continuation: TurnContinuation::fresh(),

@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use ag_contracts::Delegation;
 use ag_forge::ReviewRequestClient;
 use ag_git::GitClient;
 use ag_session::{AgentAvailabilityProbe, StaticAgentAvailabilityProbe};
@@ -887,11 +888,37 @@ impl WorkHold {
 }
 
 /// Shared handle to the harness models this launch lists, refreshed in place,
-/// so background workflows check a model's readiness when they use it.
+/// so background workflows check a model's readiness when they use it, and
+/// to the model its Harness chat turns hand delegated questions to.
 #[derive(Clone, Default)]
-pub(crate) struct HarnessModels(Arc<Mutex<HarnessModelCatalog>>);
+pub(crate) struct HarnessModels {
+    catalog: Arc<Mutex<HarnessModelCatalog>>,
+    /// Whether the chat turns of this launch's Harness sessions offer the
+    /// experimental `delegate` tool, and the model that answers it. A launch
+    /// starts with it off and only a headless run turns it on; it is never
+    /// stored, so a later launch that opens the same sessions runs them
+    /// without it.
+    delegation: Arc<Mutex<Delegation>>,
+}
 
 impl HarnessModels {
+    /// Returns whether the next chat turn of a Harness session delegates.
+    pub(crate) fn delegation(&self) -> Delegation {
+        self.delegation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Makes every later chat turn of this launch's Harness sessions
+    /// follow `delegation`.
+    pub(crate) fn set_delegation(&self, delegation: Delegation) {
+        *self
+            .delegation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = delegation;
+    }
+
     /// Returns the listed harness models that can run a turn now.
     pub(crate) fn ready_models(&self) -> Vec<AgentModel> {
         self.with_catalog(|catalog| {
@@ -919,7 +946,7 @@ impl HarnessModels {
 
     /// Runs `action` on the shared catalog, which stays usable after a panic.
     fn with_catalog<T>(&self, action: impl FnOnce(&mut HarnessModelCatalog) -> T) -> T {
-        action(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        action(&mut self.catalog.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 

@@ -511,6 +511,7 @@ async fn prepare_turn_request(
             PreparedTurnRequest {
                 request: TurnRequest {
                     context_compaction,
+                    delegation: context.harness_models.delegation(),
                     provider_call_budget: None,
                     execution_policy: ag_contracts::ExecutionPolicy::default(),
                     continuation,

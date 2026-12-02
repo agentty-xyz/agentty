@@ -115,6 +115,7 @@ fn session_turn(
             summary_model: None,
         },
         continuation: ag_contracts::TurnContinuation::fresh(),
+        delegation: ag_contracts::Delegation::Off,
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         folder: folder.to_path_buf(),
         host_caches: ag_contracts::HostCacheSharing::PerSession,
