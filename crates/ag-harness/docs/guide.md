@@ -751,13 +751,14 @@ worktree's administration and common directories. Commands can run `git status`,
 branches fail with a permission error, as do hook runners that stash the work tree
 unless given explicit files. The `bash` description tells the model so, and points
 scratch files at `TMPDIR` when the configuration grants a temporary directory. Your
-application commits what commands change, after the turn. macOS also keeps a missing
-`.git` from being created at the top of a write grant, in any letter case. A repository
-nested deeper, such as one `git init` creates in the temporary directory, is the
-command's own and stays writable, so host tools must not trust the configuration of a
-repository nested in the workspace. A command the sandbox refuses to start, for example
-because a granted directory is missing, comes back to the model as a rejected tool call,
-and the turn continues.
+application commits what commands change, after the turn. Every command starts with
+`GIT_NO_LAZY_FETCH=1`, so Git does not fetch a missing object of a partial clone,
+whatever `with_environment` grants. macOS also keeps a missing `.git` from being created
+at the top of a write grant, in any letter case. A repository nested deeper, such as one
+`git init` creates in the temporary directory, is the command's own and stays writable,
+so host tools must not trust the configuration of a repository nested in the workspace.
+A command the sandbox refuses to start, for example because a granted directory is
+missing, comes back to the model as a rejected tool call, and the turn continues.
 
 Coding sessions follow the sandboxes of Claude Code and Codex:
 

@@ -32,6 +32,10 @@ const DEFAULT_EXCLUDED_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 /// `LC_*`: identity, locale, and terminal, which the host controls.
 const EXCLUDED_HOST_VARIABLES: [&str; 5] = ["HOME", "USER", "LOGNAME", "LANG", "TERM"];
 
+/// Variable that keeps Git from fetching a missing object from a promisor
+/// remote, so `git status`, `git diff`, and `git log` never touch the network.
+const NO_LAZY_FETCH_VARIABLE: &str = "GIT_NO_LAZY_FETCH";
+
 pub(crate) struct BashTool {
     cleanup_scope: CommandCleanupScope,
     commands: Commands,
@@ -409,7 +413,9 @@ impl BashTool {
         .map_err(|_| BashError::Execution)?
     }
 
-    /// Returns the grants this tool's configuration gives each command.
+    /// Returns the grants this tool's configuration gives each command: its
+    /// granted environment, which never lets Git fetch a missing object, and
+    /// its temporary directory.
     fn grants(&self) -> Grants {
         let configuration = &self.configuration.snapshot;
 
@@ -418,7 +424,9 @@ impl BashTool {
                 .configuration
                 .environment
                 .iter()
+                .filter(|(name, _)| name.as_str() != NO_LAZY_FETCH_VARIABLE)
                 .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+                .chain([(OsString::from(NO_LAZY_FETCH_VARIABLE), OsString::from("1"))])
                 .chain(
                     configuration
                         .temporary_directory
