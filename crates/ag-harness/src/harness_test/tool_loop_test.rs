@@ -486,6 +486,7 @@ async fn malformed_calls_get_error_results_while_their_siblings_run() {
     assert_eq!(calls[0].arguments_json().expect("raw"), MALFORMED_READ);
     let result = result_for(&requests[1], "bad_read");
     assert_eq!(result["status"], json!("rejected"));
+    assert_eq!(result["received"], json!(MALFORMED_READ));
     assert!(
         result["error"]
             .as_str()

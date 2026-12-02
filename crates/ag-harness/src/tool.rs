@@ -24,7 +24,7 @@ pub use crate::tool_handler::{
     ToolSetError,
 };
 pub use crate::write::{WriteError, WriteOutput};
-use crate::{ComparisonBase, model, schema_contract, write};
+use crate::{ComparisonBase, argument_repair, model, schema_contract, write};
 
 /// `bash` isolation clause when the executor enforces nothing.
 const BASH_UNSANDBOXED: &str = "Run Bash on the host without a sandbox: commands have the host \
@@ -162,13 +162,42 @@ impl Builtin {
         }
     }
 
-    /// Decodes this tool's JSON arguments text.
+    /// Returns the schema of every argument this tool decodes, whatever a
+    /// turn's options leave out of the definition it advertises.
+    fn parameters(self) -> Value {
+        match self {
+            Self::Bash => {
+                let mut definition = ToolDefinition::bash(Enforcement::None);
+                definition.offer_outside_sandbox_reason();
+
+                definition.parameters
+            }
+            Self::Read => ToolDefinition::read().parameters,
+            Self::Write => ToolDefinition::write().parameters,
+        }
+    }
+
+    /// Decodes this tool's JSON arguments text, an arguments object first
+    /// repaired against [`Self::parameters`].
     fn decode(self, arguments: &str) -> Result<ToolArguments, serde_json::Error> {
+        let repaired = self.repaired(arguments);
+        let arguments = repaired.as_deref().unwrap_or(arguments);
+
         match self {
             Self::Bash => serde_json::from_str(arguments).map(ToolArguments::Bash),
             Self::Read => serde_json::from_str(arguments).map(ToolArguments::Read),
             Self::Write => serde_json::from_str(arguments).map(ToolArguments::Write),
         }
+    }
+
+    /// Returns the arguments object `arguments` as
+    /// [`argument_repair::repair`] changes it for this tool; `None` for
+    /// arguments it leaves as they are, or that are no JSON object.
+    fn repaired(self, arguments: &str) -> Option<String> {
+        let mut value = serde_json::from_str::<Value>(arguments).ok()?;
+        let changed = value.is_object() && argument_repair::repair(&self.parameters(), &mut value);
+
+        changed.then(|| value.to_string())
     }
 }
 
@@ -206,7 +235,11 @@ impl ToolDefinition {
     /// `parameters`.
     ///
     /// The harness sends the definition as given and does not validate
-    /// call arguments against `parameters`; the handler decodes them.
+    /// call arguments against `parameters`; the handler decodes them. It
+    /// first repairs them where `parameters` leaves one reading: a string
+    /// holding JSON of the declared type is decoded, and an optional
+    /// property sent as a `null` or empty string the schema excludes is
+    /// left out. Undeclared properties reach the handler as sent.
     ///
     /// # Errors
     /// Returns [`ToolDefinitionError`] for a name providers cannot replay or
@@ -287,18 +320,29 @@ impl ToolDefinition {
         {
             definition.description =
                 format!("{} {BASH_UNSANDBOXED_REQUESTS}", definition.description);
-            definition.parameters["properties"]["outside_sandbox_reason"] = json!({
-                "type": "string",
-                "minLength": 1,
-                "maxLength": MAX_OUTSIDE_SANDBOX_REASON_CHARS,
-                "description": BASH_REASON_PARAMETER
-            });
+            definition.offer_outside_sandbox_reason();
         }
 
         definition
     }
 
+    /// Declares the `bash` `outside_sandbox_reason` argument.
+    fn offer_outside_sandbox_reason(&mut self) {
+        self.parameters["properties"]["outside_sandbox_reason"] = json!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_OUTSIDE_SANDBOX_REASON_CHARS,
+            "description": BASH_REASON_PARAMETER
+        });
+    }
+
     /// Defines the native `read` function tool.
+    ///
+    /// Optional arguments are declared without `null`: no transport sends
+    /// tool schemas in strict mode, which alone would need every field
+    /// required and nullable, and a nullable type invites an explicit
+    /// `null` for a field the chosen action requires. The decoder still
+    /// reads `null` as a field left out.
     pub fn read() -> Self {
         Self {
             description: READ_DESCRIPTION.to_string(),
@@ -312,7 +356,7 @@ impl ToolDefinition {
                         "description": READ_ACTION_PARAMETER
                     },
                     "path": {
-                        "type": ["string", "null"],
+                        "type": "string",
                         "minLength": 1,
                         "maxLength": MAX_PATH_BYTES,
                         "pattern": "^[^\\\\\\u0000]*$",
@@ -323,29 +367,29 @@ impl ToolDefinition {
                         "description": READ_PATH_PARAMETER
                     },
                     "query": {
-                        "type": ["string", "null"],
+                        "type": "string",
                         "minLength": 1,
                         "maxLength": MAX_QUERY_BYTES,
                         "pattern": "^[^\\u0000]*$",
                         "description": READ_QUERY_PARAMETER
                     },
                     "ignore_case": {
-                        "type": ["boolean", "null"],
+                        "type": "boolean",
                         "description": READ_IGNORE_CASE_PARAMETER
                     },
                     "side": {
-                        "type": ["string", "null"],
-                        "enum": ["base", "head", null],
+                        "type": "string",
+                        "enum": ["base", "head"],
                         "description": READ_SIDE_PARAMETER
                     },
                     "offset": {
-                        "type": ["integer", "null"],
+                        "type": "integer",
                         "minimum": 1,
                         "maximum": u64::MAX,
                         "description": READ_OFFSET_PARAMETER
                     },
                     "limit": {
-                        "type": ["integer", "null"],
+                        "type": "integer",
                         "minimum": 1,
                         "maximum": u64::MAX,
                         "description": READ_LIMIT_PARAMETER
@@ -367,7 +411,7 @@ impl ToolDefinition {
             let properties = &mut definition.parameters["properties"];
             properties["action"]["enum"] = json!(["file", "list", "search", "show"]);
             properties["action"]["description"] = json!(READ_ACTION_PARAMETER_WITHOUT_BASE);
-            properties["side"]["enum"] = json!(["head", null]);
+            properties["side"]["enum"] = json!(["head"]);
             properties["side"]["description"] = json!(READ_SIDE_PARAMETER_WITHOUT_BASE);
         }
 
@@ -444,10 +488,13 @@ impl ToolCall {
     /// 1,024 UTF-8 bytes. Accepted identifiers are preserved verbatim.
     /// Arguments and optional provider reasoning are bounded before decoding.
     /// Arguments sent as a JSON string that holds the arguments object are
-    /// decoded from that string. Decoded arguments keep the keys the model
-    /// sent, in the order it sent them, for [`Self::arguments_json`] to
-    /// replay. Arguments the tool cannot decode, such as
-    /// invalid JSON, an unknown
+    /// decoded from that string. An arguments object is repaired where the
+    /// tool's schema leaves one reading of it: a string holding a number or
+    /// boolean becomes that value, and an optional field sent as `null` or
+    /// as an empty string is read as left out. Decoded arguments keep the
+    /// keys the model sent, in the order it sent them, for
+    /// [`Self::arguments_json`] to replay, whatever the repair changed.
+    /// Arguments the tool cannot decode, such as invalid JSON, an unknown
     /// field, an oversized read path, or an unsafe write path, are kept
     /// verbatim as [`MalformedArguments`] so the harness answers the call
     /// with an error result instead of running it. Structurally valid
@@ -704,7 +751,8 @@ impl ToolCall {
 
     /// Returns the arguments as the JSON object a [`ToolHandler`] receives.
     /// Blank verbatim arguments, which some providers send for a tool
-    /// without parameters, read as an empty object.
+    /// without parameters, read as an empty object, and a JSON string that
+    /// holds the arguments object reads as that object.
     ///
     /// # Errors
     /// Returns why verbatim arguments are not a JSON object.
@@ -718,6 +766,14 @@ impl ToolCall {
             ToolArguments::Unknown(call) => serde_json::from_str(&call.raw),
         }
         .map_err(|error| format!("failed to parse function arguments: {error}"))?;
+        let value = match value {
+            Value::String(text)
+                if let Ok(inner @ Value::Object(_)) = serde_json::from_str::<Value>(&text) =>
+            {
+                inner
+            }
+            value => value,
+        };
         if !value.is_object() {
             return Err("function arguments must be a JSON object".to_string());
         }

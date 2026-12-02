@@ -445,7 +445,8 @@ pub(crate) fn fit_tool_result(content: &str, fits: ResultFits<'_>) -> Option<Str
 /// Renders the result that answers a `read` whose `arguments` its action
 /// rejects with `error`: the arguments as received and the closest call the
 /// action accepts, so the model can correct the call instead of repeating
-/// it. The hint first names the required fields the call lacks. The example
+/// it. The hint first names the required fields the call lacks, among them
+/// one sent as `null` or as an empty string, and what to send. The example
 /// is built from `resolved`, the arguments with an absolute path already
 /// resolved. `path` is the call's summary, as in every rejected `read`
 /// result.
@@ -464,9 +465,10 @@ pub(crate) fn invalid_arguments_tool_result(
         INVALID_ARGUMENTS_HINT.to_string()
     } else {
         format!(
-            "Missing required {}: add {}. {INVALID_ARGUMENTS_HINT}",
+            "Missing required {}: send {} as a non-empty string; `null` counts as missing. \
+             {INVALID_ARGUMENTS_HINT}",
             missing.join(" and "),
-            if missing.len() == 1 { "it" } else { "them" }
+            if missing.len() == 1 { "it" } else { "each" }
         )
     };
 

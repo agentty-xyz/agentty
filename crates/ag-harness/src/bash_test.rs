@@ -373,8 +373,8 @@ fn an_outside_sandbox_reason_is_bounded_and_kept_without_debug_content() {
             .outside_sandbox_reason(),
         None
     );
+    // An empty reason is a placeholder a call drops before decoding.
     for invalid in [
-        json!(""),
         json!(" \n"),
         json!("a\0b"),
         json!("界".repeat(1001)),

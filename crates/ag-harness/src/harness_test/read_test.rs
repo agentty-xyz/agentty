@@ -237,9 +237,18 @@ async fn returns_schema_valid_read_argument_rejections_to_model() {
             assert_eq!(
                 hints,
                 [
-                    format!("Missing required `path`: add it. {correction}"),
-                    format!("Missing required `query`: add it. {correction}"),
-                    format!("Missing required `path` and `side`: add them. {correction}"),
+                    format!(
+                        "Missing required `path`: send it as a non-empty string; `null` counts \
+                         as missing. {correction}"
+                    ),
+                    format!(
+                        "Missing required `query`: send it as a non-empty string; `null` counts \
+                         as missing. {correction}"
+                    ),
+                    format!(
+                        "Missing required `path` and `side`: send each as a non-empty string; \
+                         `null` counts as missing. {correction}"
+                    ),
                     correction.to_string(),
                 ]
             );
@@ -336,8 +345,9 @@ async fn a_repeated_rejected_search_gets_the_same_corrected_example_again() {
     let rejection = json!({
         "error": "search requires a query and accepts only an optional path, limit, and ignore_case",
         "example": { "action": "search", "limit": 40, "query": "text to find" },
-        "hint": "Missing required `query`: add it. This call did not run, and repeating it \
-                 unchanged fails again. Send a call like `example` instead, with your own values.",
+        "hint": "Missing required `query`: send it as a non-empty string; `null` counts as \
+                 missing. This call did not run, and repeating it unchanged fails again. Send a \
+                 call like `example` instead, with your own values.",
         "path": "read",
         "received": { "action": "search", "limit": 40 },
         "status": "rejected",

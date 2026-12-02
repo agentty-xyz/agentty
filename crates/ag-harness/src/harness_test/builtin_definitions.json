@@ -16,10 +16,7 @@
           "description": "`file` reads worktree text at `path`; `list` lists files under `path`; `search` finds lines containing `query`; `show` reads `path` at the `head` commit."
         },
         "path": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "minLength": 1,
           "maxLength": 4096,
           "pattern": "^[^\\\\\\u0000]*$",
@@ -30,47 +27,31 @@
           "description": "File or directory, such as `src/lib.rs`. Required for `file` and `show`; narrows the other actions."
         },
         "query": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "minLength": 1,
           "maxLength": 4096,
           "pattern": "^[^\\u0000]*$",
           "description": "Required for `search`: literal text, not a regular expression, such as an identifier or an exact error string."
         },
         "ignore_case": {
-          "type": [
-            "boolean",
-            "null"
-          ],
+          "type": "boolean",
           "description": "`search` only: true matches any letter case; case-sensitive otherwise."
         },
         "side": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "enum": [
-            "head",
-            null
+            "head"
           ],
           "description": "Required for `show`: `head` is the latest commit."
         },
         "offset": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "minimum": 1,
           "maximum": 18446744073709551615,
           "description": "`file` and `show` only: one-based first line."
         },
         "limit": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "minimum": 1,
           "maximum": 18446744073709551615,
           "description": "Max lines of `file` or `show`, paths of `list`, or matches of `search` to return."
@@ -147,10 +128,7 @@
           "description": "`file` reads worktree text at `path`; `list` lists files under `path`; `search` finds lines containing `query`; `diff` shows changes from the comparison base; `show` reads `path` at revision `side`."
         },
         "path": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "minLength": 1,
           "maxLength": 4096,
           "pattern": "^[^\\\\\\u0000]*$",
@@ -161,48 +139,32 @@
           "description": "File or directory, such as `src/lib.rs`. Required for `file` and `show`; narrows the other actions."
         },
         "query": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "minLength": 1,
           "maxLength": 4096,
           "pattern": "^[^\\u0000]*$",
           "description": "Required for `search`: literal text, not a regular expression, such as an identifier or an exact error string."
         },
         "ignore_case": {
-          "type": [
-            "boolean",
-            "null"
-          ],
+          "type": "boolean",
           "description": "`search` only: true matches any letter case; case-sensitive otherwise."
         },
         "side": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "enum": [
             "base",
-            "head",
-            null
+            "head"
           ],
           "description": "Required for `show`: `head` is the latest commit, `base` the comparison base."
         },
         "offset": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "minimum": 1,
           "maximum": 18446744073709551615,
           "description": "`file` and `show` only: one-based first line."
         },
         "limit": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "minimum": 1,
           "maximum": 18446744073709551615,
           "description": "Max lines of `file` or `show`, paths of `list`, or matches of `search` to return."

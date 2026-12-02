@@ -63,7 +63,7 @@ use crate::turn::{
 };
 use crate::usage::{Cost, TurnUsage};
 use crate::write::WriteTool;
-use crate::{compaction, context, instruction, output_bound, schema_contract};
+use crate::{argument_repair, compaction, context, instruction, output_bound, schema_contract};
 
 /// Final outputs a turn may have rejected for invalid JSON, a schema
 /// violation, or repeating itself and re-requested with corrective feedback
@@ -2720,17 +2720,18 @@ async fn run_handler(
 ) -> Result<(String, ToolActivity), TurnError> {
     let name = call.name();
     let handler = tool.1.as_ref();
-    let arguments = match call.arguments_value() {
+    let mut arguments = match call.arguments_value() {
         Ok(arguments) => arguments,
         Err(reason) => {
-            return Ok(rejected_call(
-                name,
-                HostToolOutcome::InvalidArguments,
-                &reason,
-                started_at,
+            return Ok((
+                invalid_arguments_result(call, &reason),
+                host_activity(name, HostToolOutcome::InvalidArguments, started_at),
             ));
         }
     };
+    // The handler runs with the repaired arguments; the call is recorded
+    // and replayed with the model's own.
+    argument_repair::repair(tool.0.parameters(), &mut arguments);
     // A host call's duration starts once it is approved, not while a
     // decision is pending.
     let effects = handler.call_effects(&arguments);
@@ -2875,6 +2876,24 @@ fn rejected_call(
     (result, host_activity(name, outcome, started_at))
 }
 
+/// Renders the error result that answers `call`, whose arguments are not a
+/// JSON object for `reason`: the failure, the arguments as received,
+/// bounded, and what to send instead.
+fn invalid_arguments_result(call: &ToolCall, reason: &str) -> String {
+    json!({
+        "error": schema_contract::bounded_diagnostic(reason),
+        "hint": format!(
+            "This call did not run. Call `{}` again with its arguments as one JSON object.",
+            call.name()
+        ),
+        "received": schema_contract::bounded_diagnostic(
+            call.arguments_json().unwrap_or_default()
+        ),
+        "status": "rejected",
+    })
+    .to_string()
+}
+
 /// Tells the model a host tool ran but its `bytes`-byte result was
 /// dropped, so it does not repeat the call's effects to see it.
 fn oversized_result(bytes: usize) -> String {
@@ -2984,7 +3003,8 @@ fn unavailable_tool_result(name: &str, options: &TurnOptions) -> String {
 }
 
 /// Renders the error result that answers a call with malformed arguments,
-/// naming the decoding failure and every argument field of the called tool.
+/// naming the decoding failure, the arguments as received, bounded, and
+/// every argument field of the called tool.
 fn malformed_arguments_result(arguments: &MalformedArguments, options: &TurnOptions) -> String {
     let name = arguments.name();
     let fields = context::advertised_tools(options)
@@ -3001,6 +3021,7 @@ fn malformed_arguments_result(arguments: &MalformedArguments, options: &TurnOpti
             "This call did not run. Call `{name}` again with valid JSON arguments using only its \
              documented fields: {fields}."
         ),
+        "received": schema_contract::bounded_diagnostic(arguments.raw()),
         "status": "rejected",
     })
     .to_string()

@@ -38,7 +38,7 @@ use crate::{ComparisonBase, Repository, RunRequest, TurnOptions};
 /// `read`, `write`, and `bash_none` entries of [`BUILTIN_DEFINITIONS`], and
 /// changes only with a deliberate change to what models are sent.
 const BUILTIN_DEFINITIONS_SHA256: &str =
-    "cbd6904478f5876e8707f6cb665acdf1108026e3d40196567c7fdc82b17ce3b1";
+    "41f67b5847a625f76697d7a0ff020825acf20cc90b99854d0a4b9b98345ffb65";
 
 /// Every distinct built-in definition, by key, as `[name, description,
 /// parameters]`.
@@ -233,6 +233,38 @@ async fn a_host_handler_answers_its_calls_without_a_repository() {
 }
 
 #[tokio::test]
+async fn a_host_handler_runs_with_repaired_arguments_and_the_call_replays_as_written() {
+    // Arrange
+    let recorder = Recorder::new(Answer::Echo);
+    let sent = r#"{"depth":"2","url":null}"#;
+    let (model, requests) = scripted(vec![
+        ModelResponse::ToolCall(fetch("fetch_0", sent)),
+        output(),
+    ]);
+    let harness = harness(model, tool_set(recorder));
+
+    // Act
+    let outcome = harness.run(request()).await;
+
+    // Assert
+    outcome.result.as_ref().expect("run output");
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(
+        result_for(&requests[1], "fetch_0"),
+        r#"{"fetched":{"depth":"2"}}"#,
+        "the undeclared `depth` is left as sent and the null optional `url` is left out"
+    );
+    let replayed = requests[1]
+        .messages()
+        .iter()
+        .find_map(|message| match message {
+            ModelMessage::AssistantToolCall(call) => call.arguments_json().ok(),
+            _ => None,
+        });
+    assert_eq!(replayed.as_deref(), Some(sent));
+}
+
+#[tokio::test]
 async fn rejections_and_arguments_that_are_not_an_object_are_answered_with_errors() {
     // Arrange
     let recorder = Recorder::new(Answer::Reject);
@@ -267,9 +299,16 @@ async fn rejections_and_arguments_that_are_not_an_object_are_answered_with_error
             .is_some_and(|error| error.starts_with("failed to parse function arguments: ")),
         "{unparsable}"
     );
+    assert_eq!(unparsable["received"], r#"{"url""#);
     assert_eq!(
-        result_for(&requests[1], "fetch_2"),
-        r#"{"error":"function arguments must be a JSON object","status":"rejected"}"#
+        serde_json::from_str::<Value>(&result_for(&requests[1], "fetch_2")).expect("JSON result"),
+        json!({
+            "error": "function arguments must be a JSON object",
+            "hint": "This call did not run. Call `fetch` again with its arguments as one JSON \
+                     object.",
+            "received": "[1]",
+            "status": "rejected",
+        })
     );
     assert_eq!(
         host_outcomes(outcome.report.tool_calls()),
