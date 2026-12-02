@@ -10,11 +10,11 @@ pub(crate) use ag_router::{OutputValidationError, bounded_diagnostic, ensure_con
 use serde_json::json;
 
 /// Locations one answer of a delegated child may cite.
-pub(crate) const DELEGATE_ANSWER_MAX_LOCATIONS: usize = 12;
+const DELEGATE_ANSWER_MAX_LOCATIONS: usize = 12;
 
 /// Characters of the text one location of a delegated child's answer may
 /// quote from its line.
-pub(crate) const DELEGATE_ANSWER_MAX_QUOTE_CHARS: usize = 240;
+const DELEGATE_ANSWER_MAX_QUOTE_CHARS: usize = 240;
 
 /// Returns the schema of the answer a delegated child gives
 /// ([`crate::Delegation`]): a bounded summary, whether anything was found,
@@ -70,7 +70,7 @@ fn compile_delegate_answer_schema() -> Result<OutputSchema, OutputSchemaError> {
                             "type": "string",
                             "minLength": 1,
                             "maxLength": DELEGATE_ANSWER_MAX_QUOTE_CHARS,
-                            "description": "Text copied from that line, one line only."
+                            "description": "At least 8 non-whitespace characters copied from that one line."
                         }
                     }
                 }
