@@ -37,25 +37,25 @@ pub struct NodeStack {
     pub members: Vec<TaskWorktreeId>,
 }
 
-/// Orders the pull requests of `members_in_graph_order`, distinct worktrees
-/// in the order their graph lists them, into stacks.
+/// Groups the node pull requests in `members_in_graph_order` into stacks.
+///
+/// The members come in the order their graph lists them. Only the first entry
+/// of a worktree is a member; a later entry of the same worktree is ignored.
 ///
 /// A chain starts at a member whose pull request can be linked (open, with a
 /// display identifier) and whose base is not such a member: no base, a base
-/// outside the members, or a member whose pull request merged, closed, or is
-/// not open yet. From there it follows, at each step, the first linkable
+/// outside the members, or a member whose pull request merged, closed, or has
+/// no identifier yet. From there it follows, at each step, the first linkable
 /// dependent in graph order. Another dependent of the same base starts no
 /// chain and keeps the base set when its pull request opened. A member that
-/// cannot be linked ends the chain, and a chain of one is dropped.
+/// cannot be linked ends the chain, the member above it starts a new one, and
+/// a chain of one is dropped.
 ///
 /// The stacks come in the graph order of their bottom members, and the same
 /// members always give the same stacks, so linking a chain again is the same
 /// call.
 pub fn node_stacks(members_in_graph_order: &[StackMember]) -> Vec<NodeStack> {
-    let mut positions = HashMap::new();
-    for (index, member) in members_in_graph_order.iter().enumerate() {
-        positions.entry(&member.worktree).or_insert(index);
-    }
+    let positions = first_positions(members_in_graph_order);
     let has_linkable_base = |member: &StackMember| {
         member
             .base
@@ -67,9 +67,13 @@ pub fn node_stacks(members_in_graph_order: &[StackMember]) -> Vec<NodeStack> {
     members_in_graph_order
         .iter()
         .enumerate()
-        .filter(|(_, member)| member.is_linkable() && !has_linkable_base(member))
+        .filter(|(index, member)| {
+            positions[&member.worktree] == *index
+                && member.is_linkable()
+                && !has_linkable_base(member)
+        })
         .filter_map(|(bottom, _)| {
-            let chain = chain_from(members_in_graph_order, bottom);
+            let chain = chain_from(members_in_graph_order, &positions, bottom);
             (chain.len() >= 2).then(|| NodeStack {
                 members: chain
                     .into_iter()
@@ -80,17 +84,34 @@ pub fn node_stacks(members_in_graph_order: &[StackMember]) -> Vec<NodeStack> {
         .collect()
 }
 
+/// The position of each worktree's first entry in `members_in_graph_order`.
+fn first_positions(members_in_graph_order: &[StackMember]) -> HashMap<&TaskWorktreeId, usize> {
+    let mut positions = HashMap::new();
+    for (index, member) in members_in_graph_order.iter().enumerate() {
+        positions.entry(&member.worktree).or_insert(index);
+    }
+
+    positions
+}
+
 /// The positions of the chain that starts at `bottom`, following the first
-/// linkable dependent in graph order and never visiting a position twice.
-fn chain_from(members_in_graph_order: &[StackMember], bottom: usize) -> Vec<usize> {
+/// linkable dependent in graph order among the first entries of each worktree.
+///
+/// No position repeats: the bottom's base is not a linkable member, and every
+/// other member's one base is the member before it.
+fn chain_from(
+    members_in_graph_order: &[StackMember],
+    positions: &HashMap<&TaskWorktreeId, usize>,
+    bottom: usize,
+) -> Vec<usize> {
     let mut chain = vec![bottom];
     let mut top = bottom;
     while let Some(next) = (0..members_in_graph_order.len()).find(|index| {
         let member = &members_in_graph_order[*index];
 
-        member.is_linkable()
+        positions[&member.worktree] == *index
+            && member.is_linkable()
             && member.base.as_ref() == Some(&members_in_graph_order[top].worktree)
-            && !chain.contains(index)
     }) {
         chain.push(next);
         top = next;

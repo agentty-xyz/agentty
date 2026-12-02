@@ -103,6 +103,16 @@ fn stacks_follow_the_graph_shape() {
             Vec::new(),
         ),
         (
+            "an unnamed middle starts a new chain above it",
+            vec![
+                member("a", None, Pr::Open),
+                member("b", Some("a"), Pr::Unnamed),
+                member("c", Some("b"), Pr::Open),
+                member("d", Some("c"), Pr::Open),
+            ],
+            vec![stack(&["c", "d"])],
+        ),
+        (
             "a single node",
             vec![member("a", None, Pr::Open)],
             Vec::new(),
@@ -116,7 +126,7 @@ fn stacks_follow_the_graph_shape() {
             vec![stack(&["b", "c"])],
         ),
         (
-            "members in another order than the graph",
+            "a dependent listed before its base",
             vec![
                 member("c", Some("b"), Pr::Open),
                 member("d", Some("a"), Pr::Open),
@@ -125,7 +135,6 @@ fn stacks_follow_the_graph_shape() {
             ],
             vec![stack(&["a", "d"])],
         ),
-        ("no members", Vec::new(), Vec::new()),
     ];
 
     for (name, members, expected) in cases {
@@ -134,21 +143,39 @@ fn stacks_follow_the_graph_shape() {
 
         // Assert
         assert_eq!(stacks, expected, "{name}");
-        assert_eq!(node_stacks(&members), stacks, "{name} rerun");
     }
 }
 
 #[test]
-fn a_repeated_worktree_is_not_visited_twice() {
+fn malformed_members_give_no_stack() {
     // Arrange
-    let members = vec![
-        member("a", None, Pr::Open),
-        member("a", Some("a"), Pr::Open),
+    let cases: Vec<(&str, Vec<StackMember>)> = vec![
+        (
+            "a two-member cycle",
+            vec![
+                member("a", Some("b"), Pr::Open),
+                member("b", Some("a"), Pr::Open),
+            ],
+        ),
+        (
+            "a member based on itself",
+            vec![member("a", Some("a"), Pr::Open)],
+        ),
+        (
+            "a repeated worktree counts once",
+            vec![
+                member("a", None, Pr::Open),
+                member("a", Some("a"), Pr::Open),
+            ],
+        ),
+        ("no members", Vec::new()),
     ];
 
-    // Act
-    let stacks = node_stacks(&members);
+    for (name, members) in cases {
+        // Act
+        let stacks = node_stacks(&members);
 
-    // Assert
-    assert_eq!(stacks, vec![stack(&["a", "a"])]);
+        // Assert
+        assert_eq!(stacks, Vec::new(), "{name}");
+    }
 }
