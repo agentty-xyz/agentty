@@ -752,7 +752,7 @@ fn render_list_background_renders_the_platform_tab_only_when_offered() {
 }
 
 #[test]
-fn render_list_background_counts_connected_devices_in_the_platform_label() {
+fn render_list_background_keeps_the_platform_label_plain_while_devices_connect() {
     // Arrange
     let platform = PlatformView::new("https://platform.example".to_string());
     let remote_control = RemoteControlView {
@@ -776,7 +776,8 @@ fn render_list_background_counts_connected_devices_in_the_platform_label() {
     let (rendered, _) = render_list_tab_with_platform(Tab::Sessions, None, Some(view));
 
     // Assert
-    assert!(rendered.contains(" Settings | Platform (1 online) "));
+    assert!(rendered.contains(" Settings | Platform "));
+    assert!(!rendered.contains("online"));
 }
 
 #[test]

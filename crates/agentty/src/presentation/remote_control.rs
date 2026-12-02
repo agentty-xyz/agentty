@@ -21,16 +21,6 @@ pub struct RemoteControlView {
     pub selected_device_index: usize,
 }
 
-impl RemoteControlView {
-    /// Returns how many paired devices are connected now.
-    pub fn connected_device_count(&self) -> usize {
-        self.devices
-            .iter()
-            .filter(|device| device.is_connected)
-            .count()
-    }
-}
-
 /// The relay that running remote control registers with.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RemoteRelayView {

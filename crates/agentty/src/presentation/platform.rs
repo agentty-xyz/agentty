@@ -145,20 +145,6 @@ pub struct PlatformTabView<'a> {
     pub remote_control: &'a RemoteControlView,
 }
 
-impl PlatformTabView<'_> {
-    /// Returns the Platform tab's header label, which counts the connected
-    /// devices while remote control runs.
-    pub fn tab_label(&self) -> String {
-        match self.remote_control.relay {
-            Some(_) => format!(
-                "Platform ({} online)",
-                self.remote_control.connected_device_count()
-            ),
-            None => "Platform".to_string(),
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "platform_test.rs"]
 mod tests;

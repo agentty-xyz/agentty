@@ -126,11 +126,8 @@ async fn remote_control_through_the_platform_relay() -> Result<(), Box<dyn std::
                 Box::pin(async move {
                     let connected = common::frame_from_capture(&report.captures[0]);
                     let full = Region::full(connected.cols(), connected.rows());
-                    assertion::assert_text_in_region(
-                        &connected,
-                        "Settings | Platform (0 online)",
-                        &full,
-                    );
+                    assertion::assert_text_in_region(&connected, "Settings | Platform", &full);
+                    assertion::assert_not_visible(&connected, "online");
                     assertion::assert_text_in_region(&connected, "Remote  On", &full);
                     assertion::assert_text_in_region(&connected, "Relay   Connected", &full);
                     assertion::assert_text_in_region(&connected, &pairing_link, &full);

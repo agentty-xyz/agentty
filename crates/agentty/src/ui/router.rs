@@ -1054,7 +1054,7 @@ fn render_list_background(
 
     component::tab::Tabs::new(shared.current_tab)
         .process_stats(shared.process_resources)
-        .platform_label(shared.platform.map(|platform| platform.tab_label()))
+        .platform_tab(shared.platform.is_some())
         .render(frame, chunks[0]);
 
     match shared.current_tab {
