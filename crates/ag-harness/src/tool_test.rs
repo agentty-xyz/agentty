@@ -1391,6 +1391,7 @@ fn built_in_definitions_stay_within_their_size_budgets() {
             ToolDefinition::bash_for(&sandboxed),
             1_300,
         ),
+        ("delegate", ToolDefinition::delegate(), 650),
     ];
 
     // Act

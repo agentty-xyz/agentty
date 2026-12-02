@@ -3,6 +3,8 @@
 
 #[path = "support/context_budget.rs"]
 mod context_budget_fixture;
+#[path = "support/repository.rs"]
+mod repository_fixture;
 
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
@@ -420,6 +422,136 @@ async fn cancelling_harness_turn_closes_model_and_turn_lifecycles_once() {
             ..
         }
     ));
+}
+
+/// Calls `delegate` as the turn's model and answers in text as its child.
+struct DelegatingModel;
+
+#[async_trait]
+impl ag_harness::Model for DelegatingModel {
+    fn supports_text_output(&self) -> bool {
+        true
+    }
+
+    async fn complete(
+        &self,
+        request: ag_harness::model::ModelRequest,
+    ) -> Result<ag_harness::model::ModelCompletion, ag_harness::ModelError> {
+        let delegates = request.tools().iter().any(|tool| tool.name() == "delegate");
+        let answered = matches!(
+            request.messages().last(),
+            Some(ag_harness::model::ModelMessage::ToolResult { .. })
+        );
+        let response = match (delegates, answered) {
+            (true, true) => ag_harness::model::ModelResponse::Output(json!({"name": "done"})),
+            (true, false) => {
+                ag_harness::model::ModelResponse::ToolCall(ag_harness::tool::ToolCall::from_json(
+                    "call_delegate".to_string(),
+                    "delegate",
+                    r#"{"question":"SECRET_QUESTION"}"#,
+                    None,
+                )?)
+            }
+            (false, _) => ag_harness::model::ModelResponse::Text("SECRET_ANSWER".to_string()),
+        };
+
+        Ok(ag_harness::model::ModelCompletion::from_response(response))
+    }
+}
+
+#[tokio::test]
+async fn a_delegated_childs_requests_name_their_call_inside_the_delegating_turn() {
+    // Arrange
+    let directory = tempfile::tempdir().expect("temporary directory should be created");
+    let events = EventRecorder::default();
+    let harness = ag_harness::Harness::new(DelegatingModel, unbounded_context_budget())
+        .repository(repository_fixture::repository_with_host_git(
+            directory.path(),
+        ))
+        .with_lifecycle_observer(events.clone());
+
+    // Act
+    let outcome = harness
+        .run(
+            ag_harness::RunRequest::new("SECRET_PROMPT")
+                .output(schema())
+                .delegation(ag_harness::Delegation::new()),
+        )
+        .await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    let events = events.events();
+    assert_sequence(&events);
+    let position = |found: &dyn Fn(&LifecycleEventKind) -> bool| {
+        events
+            .iter()
+            .position(|event| found(event.kind()))
+            .expect("lifecycle event")
+    };
+    let turn_id = match events[0].kind() {
+        LifecycleEventKind::TurnStarted { turn_id, .. } => Some(turn_id),
+        _ => None,
+    }
+    .expect("first event should start the turn");
+    let child_started = position(&|kind| {
+        matches!(
+            kind,
+            LifecycleEventKind::ModelRequestStarted {
+                delegate_call_id: Some(call),
+                request_index: 1,
+                turn_id: Some(request_turn),
+                ..
+            } if call == "call_delegate" && request_turn == turn_id
+        )
+    });
+    let child_call = match events[child_started].kind() {
+        LifecycleEventKind::ModelRequestStarted { model_call_id, .. } => Some(model_call_id),
+        _ => None,
+    }
+    .expect("child request should start");
+    let child_completed = position(&|kind| {
+        matches!(
+            kind,
+            LifecycleEventKind::ModelRequestCompleted {
+                model_call_id,
+                response_type: ModelResponseType::Output,
+                turn_id: Some(request_turn),
+                ..
+            } if model_call_id == child_call && request_turn == turn_id
+        )
+    });
+    let tool_started = position(&|kind| matches!(kind, LifecycleEventKind::ToolStarted { .. }));
+    let tool_completed = position(&|kind| matches!(kind, LifecycleEventKind::ToolCompleted { .. }));
+    // The child's request runs inside the `delegate` tool operation.
+    assert!(
+        tool_started < child_started
+            && child_started < child_completed
+            && child_completed < tool_completed,
+        "{events:?}"
+    );
+    let own_requests = events
+        .iter()
+        .filter_map(|event| match event.kind() {
+            LifecycleEventKind::ModelRequestStarted {
+                delegate_call_id: None,
+                request_index,
+                ..
+            } => Some(*request_index),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(own_requests, [0, 2]);
+    assert!(matches!(
+        events[tool_started - 1].kind(),
+        LifecycleEventKind::ToolRequested {
+            delegate_call_id: None,
+            tool_name,
+            ..
+        } if tool_name == "delegate"
+    ));
+    let rendered = format!("{events:?}");
+    assert!(!rendered.contains("SECRET_QUESTION") && !rendered.contains("SECRET_ANSWER"));
 }
 
 #[tokio::test]

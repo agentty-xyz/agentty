@@ -692,6 +692,43 @@ arguments, whatever the key order or repaired form, and a host tool's calls by t
 arguments text as the model sent it. Malformed calls are not compared; the limit on
 consecutive responses made only of malformed calls bounds them.
 
+### Delegation (experimental)
+
+`RunRequest::delegation(Delegation::new())`, or `TurnOptions::with_delegation`, offers
+one more tool for that run only: `delegate`, advertised after the tools of the run's
+`ToolSet`. It is off by default, no `ToolSet` holds it, and it is never stored with the
+session, like `RunLimits`. A host tool already named `delegate` keeps the name, and the
+run then does not delegate.
+
+The model calls `delegate` with a `question`. The harness answers the call with a child
+loop in the same process:
+
+- **What the child gets.** The run's model, a short task prompt of its own, and the
+  question; none of the run's history, system prompt, instructions, or repository
+  instruction files. It is offered only the built-in `read`, on the run's `Repository`
+  and `ComparisonBase`, so the harness needs a repository. It cannot write, run
+  commands, ask for approval, or delegate again, and nothing of it is stored in the
+  session.
+- **What comes back.** The child's text answer is the call's result, cut to
+  `Delegation::with_max_answer_bytes` (8 KiB by default). The child's `read` results
+  never enter the run's context, so this is the only bound on what one call adds to it.
+- **Limits.** `Delegation::with_max_model_requests` caps one child (20 by default). The
+  child's requests draw on the run's `BudgetLedger`, and its requests, tokens, and tool
+  calls count toward the run's `RunLimits`. A child has no time limit of its own;
+  cancelling the run, or the run's wall-clock limit, drops it, and a request dropped in
+  flight is charged like any other.
+- **Failures.** A child that stops at a limit, fails, or answers nothing ends only its
+  call: the result is a JSON error with `status` `limit_reached`, `failed`, `no_answer`,
+  or `invalid_arguments`, and the run continues.
+- **Reporting.** The child's requests are listed in `TurnReport::model_requests` as
+  `ModelRequestPurpose::Delegated` with `delegate_call_id`, as each completes, so the
+  run's usage and cost include them, also when the run is cancelled. The call itself is
+  a `ToolActivity::Delegate` with a `DelegateOutcome`. A streamed run tags the child's
+  `RunEventKind::ModelRequestCompleted` events with `delegate_call_id` and emits a
+  `RunEventKind::DelegateToolCall` for each of the child's tool calls, which open no
+  items. Lifecycle `ModelRequestStarted` and `ToolRequested` events of the child carry
+  the same `delegate_call_id`; their later events share their identifiers.
+
 ### Instruction files
 
 `instruction_files` hands the model the repository's `AGENTS.md` files, falling back to

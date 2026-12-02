@@ -419,6 +419,15 @@ without `null`, since no transport sends tool schemas in strict mode.
 Repository tools receive a validated `Repository` with a trusted Git executable outside
 the containing worktree; the library never searches `PATH`.
 
+An experimental `delegate` tool exists beside these, off by default: no `ToolSet` holds
+it, and a turn offers it only when its options carry a `Delegation`. A call hands one
+question to a child loop in the same process, which runs the turn's model with a task
+prompt of its own and only `read`, and returns a bounded text answer as the tool result.
+The child's requests are recorded and charged under the turn that started it, and it is
+cancelled with that turn. It is the first step of the
+[subagent experiment](#proposed-experiment-subagents-in-one-runtime); the rest of that
+proposal is not built.
+
 ### Instruction files
 
 A host opts in with `InstructionFiles`. Codex's startup loading and Claude Code's

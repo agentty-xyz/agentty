@@ -44,6 +44,7 @@ fn cancelled() -> Result<RunOutput, RunError> {
 fn request_completed() -> RunEventKind {
     RunEventKind::ModelRequestCompleted {
         cost: None,
+        delegate_call_id: None,
         model: None,
         usage: Usage::default(),
     }
@@ -379,6 +380,7 @@ fn priced_usage() -> (Usage, Cost) {
 fn summary_request_completed(usage: Usage, cost: Cost) -> RunEventKind {
     RunEventKind::ModelRequestCompleted {
         cost: Some(cost),
+        delegate_call_id: None,
         model: Some(ModelId::new("host/cheap")),
         usage,
     }

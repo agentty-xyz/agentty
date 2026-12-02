@@ -25,6 +25,7 @@ use crate::call_id::CallIds;
 use crate::cancellation::TurnControl;
 use crate::catalog::{ModelId, Pricing};
 use crate::context::{ContextEstimator, ContextSummaryPolicy, FitStep, SentHistory};
+use crate::delegation::{DelegateCall, DelegateLink, DelegatedWork, Delegation};
 use crate::effect::Effects;
 use crate::event::{
     self, EventSink, Item, ItemId, ItemKind, OpenItems, RunEventKind, SessionId, StreamedItems,
@@ -52,8 +53,8 @@ use crate::sandbox::SandboxWarning;
 use crate::summary_model::SummaryModel;
 use crate::template_text::without_final_newline;
 use crate::tool::{
-    ArgumentRepair, Builtin, MAX_TOOL_RESULT_BYTES, MalformedArguments, ReadArguments, ToolCall,
-    ToolCallArguments, ToolDefinition, UnknownToolCall,
+    ArgumentRepair, Builtin, DELEGATE_NAME, MAX_TOOL_RESULT_BYTES, MalformedArguments,
+    ReadArguments, ToolCall, ToolCallArguments, ToolDefinition, UnknownToolCall,
 };
 use crate::tool_handler::{
     SharedResultFits, ToolContext, ToolEffects, ToolEntry, ToolError, ToolErrorKind, ToolHandler,
@@ -158,6 +159,10 @@ pub(crate) struct Engine<'a> {
     /// Control that receives the report of a turn dropped before it
     /// finished, such as a cancelled one.
     pub(crate) control: Option<&'a TurnControl>,
+    /// The `delegate` call this run answers as its child loop, which
+    /// records the run's requests with the delegating turn; `None` for a
+    /// turn's own run.
+    pub(crate) delegate: Option<&'a DelegateLink>,
     pub(crate) effects: Effects,
     /// Sink of a run that streams its events.
     pub(crate) events: Option<Arc<EventSink>>,
@@ -729,10 +734,16 @@ impl Engine<'_> {
             reasoning,
         } = open;
         self.publish_calls_message(calls, reasoning, message).await;
+        // The tool calls of the turn's delegated children count too.
+        let requested = state
+            .rounds
+            .activity
+            .len()
+            .saturating_add(state.rounds.delegated.tool_calls());
         if let Err(limit) = self
             .options
             .limits()
-            .check_tool_calls(state.rounds.activity.len(), calls.len())
+            .check_tool_calls(requested, calls.len())
         {
             Self::record_calls(calls, batched, request, &state.rounds).await?;
 
@@ -744,6 +755,14 @@ impl Engine<'_> {
             &mut state.consecutive_malformed_responses,
         )?;
         Self::record_calls(calls, batched, request, &state.rounds).await?;
+        // Only a turn that delegates keeps its requests for its children,
+        // whose requests are priced and counted together with them.
+        if state.rounds.tools.delegation.is_some() {
+            state
+                .rounds
+                .delegated
+                .start_round(state.model_request_index, &state.model_requests);
+        }
         state.running_tools = true;
         let (repetition, refetch) = self
             .execute_tool_calls(
@@ -1052,16 +1071,18 @@ impl Engine<'_> {
             // a host call's are as its handler runs.
             let mut repairs = call.argument_repairs().to_vec();
             let (mut result, mut activity) = self
-                .execute_tool_call(
+                .answer_call(
                     call,
-                    &rounds.tools,
+                    rounds,
                     (turn_id, item),
                     shortcut,
                     share.result_fits(call),
-                    &mut repairs,
+                    (calls.len() - index, &mut repairs),
                 )
                 .await?;
             let unavailable = matches!(activity, ToolActivity::Unavailable { .. });
+            // A delegated child only reads: no repeated read misses a change.
+            let delegated = matches!(activity, ToolActivity::Delegate { .. });
             // A rejected read is never remembered, so repeating it returns
             // its corrective feedback again, not a pointer to the first one.
             let rejected = matches!(
@@ -1109,7 +1130,7 @@ impl Engine<'_> {
                 call,
                 result_index,
                 (result_bytes, digest),
-                repeated.is_some() || deferred || unavailable || rejected,
+                repeated.is_some() || deferred || unavailable || rejected || delegated,
             );
             if matches!(activity, ToolActivity::Write { .. }) {
                 rounds.refetched_results.restart();
@@ -1129,10 +1150,87 @@ impl Engine<'_> {
                 rounds.repeated_calls.record(call, digest)
             };
             repetition = repetition.max(counted);
+            self.publish_delegated_call(&activity).await;
             rounds.report(call, activity, repairs);
         }
 
         Ok((repetition, refetch))
+    }
+
+    /// Streams `activity`, a finished tool call of the child loop this run
+    /// is, under the `delegate` call it answers; nothing for a turn's own
+    /// run, whose calls are streamed as items.
+    async fn publish_delegated_call(&self, activity: &ToolActivity) {
+        if let Some(link) = self.delegate {
+            link.tool_called(activity).await;
+        }
+    }
+
+    /// Answers `call` of a tool round: a call to the `delegate` tool the
+    /// turn offers with a child loop (see [`Self::delegate`]), and any
+    /// other through [`Self::execute_tool_call`]. `remaining` counts the
+    /// response's calls from this one on, and the kinds of repair made to
+    /// the call's arguments as it runs join `repairs`.
+    async fn answer_call(
+        &self,
+        call: &ToolCall,
+        rounds: &mut ToolRounds,
+        (turn_id, item): (Option<LifecycleId>, Option<ItemId>),
+        shortcut: Option<ReadShortcut<'_>>,
+        fits: SharedResultFits,
+        (remaining, repairs): (usize, &mut Vec<ArgumentRepair>),
+    ) -> Result<(String, ToolActivity), TurnError> {
+        let Some(delegation) = rounds.tools.delegation_for(call) else {
+            let tools = &rounds.tools;
+
+            return self
+                .execute_tool_call(call, tools, (turn_id, item), shortcut, fits, repairs)
+                .await;
+        };
+        // Every call of the response was counted when its round started.
+        let requested = rounds.activity.len().saturating_add(remaining);
+        let work = (&mut rounds.delegated, repairs);
+
+        self.delegate(call, delegation, turn_id, requested, work)
+            .await
+    }
+
+    /// Answers `call` to the `delegate` tool with a read-only child loop
+    /// bounded by `delegation`, reported to the lifecycle like any tool
+    /// call. `requested_tool_calls` counts the calls the turn's model
+    /// requested so far, `work` takes what the child did, and the kinds of
+    /// repair made to the call's arguments join `repairs`. The child's
+    /// failures are part of the result, so the turn continues after them.
+    async fn delegate(
+        &self,
+        call: &ToolCall,
+        delegation: Delegation,
+        turn_id: Option<LifecycleId>,
+        requested_tool_calls: usize,
+        (work, repairs): (&mut DelegatedWork, &mut Vec<ArgumentRepair>),
+    ) -> Result<(String, ToolActivity), TurnError> {
+        let mut tool_lifecycle =
+            self.lifecycle
+                .request_tool(call.id().to_string(), call.name().to_string(), turn_id);
+        if let Some(tool_lifecycle) = tool_lifecycle.as_mut() {
+            tool_lifecycle.started();
+        }
+        let operation = DelegateCall {
+            call,
+            delegation,
+            engine: self,
+            repairs,
+            requested_tool_calls,
+            turn_id,
+            work,
+        }
+        .answer();
+        let result = match tool_lifecycle.as_ref() {
+            Some(tool_lifecycle) => tool_lifecycle.scope(operation).await,
+            None => operation.await,
+        };
+
+        Self::finish_tool_call(Ok(result), tool_lifecycle)
     }
 
     /// Returns `result` of `call` carrying the instruction files of its
@@ -1410,27 +1508,34 @@ impl Engine<'_> {
     /// Returns [`TurnError::UsageJournal`] when the store cannot record the
     /// usage.
     async fn publish_requests(&self, state: &mut TurnState) -> Result<(), TurnError> {
+        state.take_delegated();
         let completed = state.model_requests.len();
         if state.published_requests == completed {
             return Ok(());
         }
         for activity in &state.model_requests[state.published_requests..] {
             let usage = Usage::from_completion(activity.completion());
-            self.publish(RunEventKind::ModelRequestCompleted {
-                cost: activity.cost(),
-                model: activity.model().cloned(),
-                usage,
-            })
-            .await;
+            match self.delegate {
+                // A child's request is recorded with the delegating turn,
+                // which counts it without publishing it again.
+                Some(link) => link.request_completed(activity).await,
+                None if activity.delegate_call_id().is_some() => {}
+                None => {
+                    self.publish(RunEventKind::ModelRequestCompleted {
+                        cost: activity.cost(),
+                        delegate_call_id: None,
+                        model: activity.model().cloned(),
+                        usage,
+                    })
+                    .await;
+                }
+            }
         }
         state.published_requests = completed;
         let Some(recorder) = &state.rounds.recorder else {
             return Ok(());
         };
-        let usage = TurnUsage {
-            cost: Cost::of_requests(&state.model_requests, self.pricing),
-            usage: Usage::from_requests(&state.model_requests),
-        };
+        let usage = TurnUsage::of_requests(&state.model_requests, self.pricing);
 
         recorder
             .record_usage(&usage)
@@ -1582,6 +1687,10 @@ impl Engine<'_> {
             };
             tools.handlers.push((definition.clone(), handler));
             request = request.with_tool(definition);
+        }
+        if let Some(delegation) = self.options.delegate_tool() {
+            tools.delegation = Some(delegation);
+            request = request.with_tool(ToolDefinition::delegate());
         }
 
         Ok((request, tools))
@@ -2309,6 +2418,8 @@ impl TurnState {
     /// Moves the turn's recorded activity into a report over its elapsed
     /// `duration`.
     fn take_report(&mut self, duration: Duration) -> TurnReport {
+        self.take_delegated();
+
         TurnReport::new(
             duration,
             std::mem::take(&mut self.model_requests),
@@ -2326,6 +2437,17 @@ impl TurnState {
         .with_output_continuations(self.continuations.count, self.continuations.incomplete)
         .with_truncated_tool_call_responses(self.continuations.tool_call_responses)
         .with_repaired_tool_calls(std::mem::take(&mut self.rounds.repaired))
+    }
+
+    /// Moves the requests the turn's delegated children completed since the
+    /// last call into the turn's own, after which they count toward its
+    /// limits, usage, cost, and report, and continues the turn's request
+    /// indexes after theirs. A child records each request as it completes,
+    /// so this also keeps those of a child the turn dropped mid-run.
+    fn take_delegated(&mut self) {
+        let delegated = &self.rounds.delegated;
+        self.model_requests.append(&mut delegated.take_requests());
+        self.model_request_index = self.model_request_index.max(delegated.next_request_index());
     }
 
     /// Records the already published `prior` requests ahead of the turn's
@@ -2376,12 +2498,16 @@ struct ToolRounds {
     activity: Vec<ToolActivity>,
     /// The calls of `activity` whose arguments were repaired.
     repaired: Vec<RepairedToolCall>,
+    /// What the turn's delegated children did that its state has not taken
+    /// yet.
+    delegated: DelegatedWork,
 }
 
 impl ToolRounds {
     fn new(tools: Tools, recorder: Option<WriteJournal>) -> Self {
         Self {
             tools,
+            delegated: DelegatedWork::new(recorder.clone()),
             recorder,
             reads: RepeatedReads::default(),
             repeated_calls: RepeatedCalls::default(),
@@ -2552,10 +2678,19 @@ struct ExecutedRead {
 /// advertised order.
 #[derive(Default)]
 struct Tools {
+    /// How the turn delegates, when it offers the `delegate` tool, which
+    /// the engine answers itself and advertises after the handlers' tools.
+    delegation: Option<Delegation>,
     handlers: Vec<(ToolDefinition, Arc<dyn ToolHandler>)>,
 }
 
 impl Tools {
+    /// Returns how the turn delegates when `call` names the `delegate`
+    /// tool it offers.
+    fn delegation_for(&self, call: &ToolCall) -> Option<Delegation> {
+        self.delegation.filter(|_| call.name() == DELEGATE_NAME)
+    }
+
     /// Returns the tool named `name`, if the turn offers it.
     fn handler(&self, name: &str) -> Option<&(ToolDefinition, Arc<dyn ToolHandler>)> {
         self.handlers
