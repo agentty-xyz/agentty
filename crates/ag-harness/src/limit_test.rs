@@ -115,7 +115,7 @@ fn compaction_shares_leave_the_run_a_request_and_half_its_tokens() {
 }
 
 #[test]
-fn delegated_limits_are_what_the_run_leaves_within_the_request_cap() {
+fn delegated_limits_keep_a_request_and_a_tool_call_back_for_the_run() {
     // Arrange
     let nonzero = |value: u32| NonZeroU32::new(value).expect("nonzero");
     let cap = nonzero(4);
@@ -128,11 +128,13 @@ fn delegated_limits_are_what_the_run_leaves_within_the_request_cap() {
     // Act
     let unlimited = RunLimits::default().delegated(cap, 2, 300, 1);
     let capped = limits.delegated(cap, 2, 300, 1);
-    let near_the_run_limit = limits.delegated(cap, 8, 300, 1);
+    let near_the_run_limit = limits.delegated(cap, 8, 300, 4);
+    // Nothing is left for the child once one request and one tool call are
+    // kept back for the run.
     let exhausted = [
-        limits.delegated(cap, 10, 300, 1),
+        limits.delegated(cap, 9, 300, 1),
         limits.delegated(cap, 2, 1_000, 1),
-        limits.delegated(cap, 2, 300, 6),
+        limits.delegated(cap, 2, 300, 5),
     ];
 
     // Assert
@@ -144,12 +146,12 @@ fn delegated_limits_are_what_the_run_leaves_within_the_request_cap() {
         capped,
         Ok(RunLimits::default()
             .with_max_model_requests(nonzero(6))
-            .with_max_tool_calls(nonzero(5))
+            .with_max_tool_calls(nonzero(4))
             .with_max_total_tokens(NonZeroU64::new(700).expect("nonzero")))
     );
     assert_eq!(
-        near_the_run_limit.map(|limits| limits.max_model_requests),
-        Ok(Some(nonzero(10)))
+        near_the_run_limit.map(|limits| (limits.max_model_requests, limits.max_tool_calls)),
+        Ok((Some(nonzero(9)), Some(nonzero(1))))
     );
     assert_eq!(
         exhausted,

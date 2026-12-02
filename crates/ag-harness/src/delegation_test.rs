@@ -7,6 +7,7 @@ use std::io::{self, Cursor};
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,8 +16,12 @@ use futures_core::Stream;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use super::{CHILD_PROMPT, Delegation};
-use crate::budget::SharedBudget;
+use super::{
+    CHILD_PROMPT, Delegation, INCOMPLETE_ANSWER_NOTE, MODEL_REQUESTS_HINT, TOOL_CALLS_HINT,
+    TURN_LIMIT_HINT, UNANSWERED_HINT,
+};
+use crate::budget::{BudgetLedger, Estimate, Reservation, SharedBudget, Unlimited};
+use crate::catalog::PricingSource;
 use crate::comparison::ComparisonBase;
 use crate::context_budget_fixture::unbounded_context_budget;
 use crate::error::ErrorKind;
@@ -28,18 +33,20 @@ use crate::limit::{LimitKind, RunLimits};
 use crate::memory_store::MemoryStore;
 use crate::model::{
     CompletionMetadata, CompletionUsage, Model, ModelCompletion, ModelError, ModelMessage,
-    ModelRequest, ModelResponse,
+    ModelRequest, ModelResponse, TruncatedResponse,
 };
 use crate::repository::Repository;
 use crate::request_option::OutputMode;
-use crate::run::{RunOutcome, RunOutput, RunRequest};
+use crate::run::{RunOutcome, RunOutput, RunRequest, Usage};
 use crate::schema_contract::OutputSchema;
 use crate::tool::{
-    ToolCall, ToolContext, ToolDefinition, ToolEffects, ToolError, ToolHandler, ToolOutput, ToolSet,
+    ArgumentRepair, ToolCall, ToolContext, ToolDefinition, ToolEffects, ToolError, ToolHandler,
+    ToolOutput, ToolSet,
 };
 use crate::turn::{
     DelegateOutcome, ModelRequestActivity, ModelRequestPurpose, ToolActivity, TurnOptions,
 };
+use crate::usage::Cost;
 
 /// Provider identifier of the scripted `delegate` call.
 const DELEGATE_CALL: &str = "delegate-1";
@@ -59,8 +66,10 @@ enum Step {
 }
 
 /// Answers each request with the next scripted step, reporting 10 input
-/// and 5 output tokens for every reply, and records every request.
+/// and 5 output tokens for every reply, with the cost its endpoint charged
+/// when it has one, and records every request.
 struct ScriptedModel {
+    cost_micro_usd: Option<u64>,
     hanging: Arc<Notify>,
     requests: Arc<Mutex<Vec<ModelRequest>>>,
     steps: Mutex<VecDeque<Step>>,
@@ -70,6 +79,7 @@ struct ScriptedModel {
 impl ScriptedModel {
     fn new(steps: Vec<Step>) -> Self {
         Self {
+            cost_micro_usd: None,
             hanging: Arc::new(Notify::new()),
             requests: Arc::new(Mutex::new(Vec::new())),
             steps: Mutex::new(steps.into()),
@@ -99,7 +109,8 @@ impl Model for ScriptedModel {
             Step::Reply(response) => {
                 let usage = CompletionUsage::default()
                     .with_input_tokens(Some(10))
-                    .with_output_tokens(Some(5));
+                    .with_output_tokens(Some(5))
+                    .with_cost_micro_usd(self.cost_micro_usd);
 
                 Ok(ModelCompletion::new(
                     CompletionMetadata::new("stop").with_usage(Some(usage)),
@@ -111,6 +122,28 @@ impl Model for ScriptedModel {
 
     fn supports_text_output(&self) -> bool {
         self.text_output
+    }
+}
+
+/// Admits every request but its `refused`th, zero-based, which it refuses
+/// at its cost cap.
+struct RefusingLedger {
+    refused: usize,
+    reservations: AtomicUsize,
+}
+
+#[async_trait]
+impl BudgetLedger for RefusingLedger {
+    async fn reserve(&self, estimate: Estimate) -> Result<Reservation, LimitKind> {
+        if self.reservations.fetch_add(1, Ordering::SeqCst) == self.refused {
+            return Err(LimitKind::Cost);
+        }
+
+        Unlimited.reserve(estimate).await
+    }
+
+    fn commit(&self, reservation: Reservation, actual: &Usage, cost: Option<Cost>) {
+        Unlimited.commit(reservation, actual, cost);
     }
 }
 
@@ -237,6 +270,27 @@ fn delegate_result(events: &[RunEventKind]) -> (String, ToolCallStatus) {
             _ => None,
         })
         .expect("delegate call item")
+}
+
+/// Returns the hint of the error result the `delegate` call was answered
+/// with in `events`, or `None` for an answer.
+fn delegate_hint(events: &[RunEventKind]) -> Option<String> {
+    let result = serde_json::from_str::<Value>(&delegate_result(events).0).ok()?;
+
+    result["hint"].as_str().map(str::to_string)
+}
+
+/// Returns how each `delegate` call of `outcome`'s report was answered.
+fn delegate_outcomes(outcome: &RunOutcome) -> Vec<DelegateOutcome> {
+    outcome
+        .report
+        .tool_calls()
+        .iter()
+        .filter_map(|activity| match activity {
+            ToolActivity::Delegate { outcome, .. } => Some(*outcome),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Returns the purpose and `delegate` call of each reported model request.
@@ -624,70 +678,170 @@ async fn a_child_that_cannot_start_fails_only_its_call() {
 #[tokio::test]
 async fn a_childs_requests_and_tool_calls_count_toward_the_runs_limits() {
     // Arrange
-    let three = NonZeroU32::MIN.saturating_add(2);
     let ask_twice = Step::Reply(ModelResponse::ToolCalls(vec![
-        delegate("delegate-1"),
+        delegate(DELEGATE_CALL),
         delegate("delegate-2"),
     ]));
     let cases = [
         (
-            "model requests",
-            RunLimits::default().with_max_model_requests(three),
-            vec![ask(), read_file("read-1"), text("found")],
-            LimitKind::ModelRequests,
-            vec![DelegateOutcome::Answered],
-        ),
-        (
             "tokens of an earlier child of the same response",
             RunLimits::default().with_max_total_tokens(NonZeroU64::MIN.saturating_add(29)),
             vec![ask_twice, text("found")],
-            LimitKind::Tokens,
             vec![DelegateOutcome::Answered, DelegateOutcome::LimitReached],
-        ),
-        (
-            "tool calls",
-            RunLimits::default().with_max_tool_calls(NonZeroU32::MIN.saturating_add(1)),
-            vec![
-                ask(),
-                read_file("read-1"),
-                text("found"),
-                read_file("read-2"),
-            ],
-            LimitKind::ToolCalls,
-            vec![DelegateOutcome::Answered],
         ),
         (
             "tokens already spent",
             RunLimits::default().with_max_total_tokens(NonZeroU64::MIN.saturating_add(9)),
             vec![ask()],
-            LimitKind::Tokens,
             vec![DelegateOutcome::LimitReached],
         ),
     ];
 
-    for (name, limits, steps, limit, answered) in cases {
+    for (name, limits, steps, answered) in cases {
         let harness = harness(ScriptedModel::new(steps));
 
         // Act
-        let (_, outcome) = run(&harness, delegating(Delegation::new()).limits(limits)).await;
+        let (events, outcome) = run(&harness, delegating(Delegation::new()).limits(limits)).await;
 
         // Assert
         assert_eq!(
             error_kind(&outcome),
-            Some(ErrorKind::BudgetExhausted(limit)),
+            Some(ErrorKind::BudgetExhausted(LimitKind::Tokens)),
             "{name}"
         );
-        let delegated = outcome
-            .report
-            .tool_calls()
-            .iter()
-            .filter_map(|activity| match activity {
-                ToolActivity::Delegate { outcome, .. } => Some(*outcome),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(delegated, answered, "{name}");
+        assert_eq!(delegate_outcomes(&outcome), answered, "{name}");
+        if answered == [DelegateOutcome::LimitReached] {
+            assert_eq!(delegate_hint(&events).as_deref(), Some(TURN_LIMIT_HINT));
+        }
     }
+}
+
+#[tokio::test]
+async fn a_child_leaves_the_run_a_request_and_a_tool_call_to_use_its_answer() {
+    // Arrange
+    let requests = |max: u32| {
+        RunLimits::default().with_max_model_requests(NonZeroU32::MIN.saturating_add(max - 1))
+    };
+    let tool_calls = |max: u32| {
+        RunLimits::default().with_max_tool_calls(NonZeroU32::MIN.saturating_add(max - 1))
+    };
+    let cases = [
+        (
+            "a child that answers within the requests left",
+            requests(4),
+            vec![ask(), read_file("read-1"), text("found"), done()],
+            DelegateOutcome::Answered,
+            None,
+        ),
+        (
+            "a child stopped at the request kept back",
+            requests(3),
+            vec![ask(), read_file("read-1"), done()],
+            DelegateOutcome::LimitReached,
+            Some(MODEL_REQUESTS_HINT),
+        ),
+        (
+            "a call refused for the request kept back",
+            requests(2),
+            vec![ask(), done()],
+            DelegateOutcome::LimitReached,
+            Some(MODEL_REQUESTS_HINT),
+        ),
+        (
+            "a child that leaves the run a tool call",
+            tool_calls(3),
+            vec![
+                ask(),
+                read_file("read-1"),
+                text("found"),
+                read_file("read-2"),
+                done(),
+            ],
+            DelegateOutcome::Answered,
+            None,
+        ),
+        (
+            "a call refused for the tool call kept back",
+            tool_calls(2),
+            vec![ask(), done()],
+            DelegateOutcome::LimitReached,
+            Some(TOOL_CALLS_HINT),
+        ),
+    ];
+
+    for (name, limits, steps, answered, hint) in cases {
+        let harness = harness(ScriptedModel::new(steps));
+
+        // Act
+        let (events, outcome) = run(&harness, delegating(Delegation::new()).limits(limits)).await;
+
+        // Assert
+        assert!(outcome.result.is_ok(), "{name}: {:?}", outcome.result);
+        assert_eq!(delegate_outcomes(&outcome), [answered], "{name}");
+        assert_eq!(delegate_hint(&events).as_deref(), hint, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_child_the_budget_ledger_refuses_says_the_run_is_at_its_limit() {
+    // Arrange
+    let ledger = RefusingLedger {
+        refused: 1,
+        reservations: AtomicUsize::new(0),
+    };
+    let harness = harness(ScriptedModel::new(vec![ask(), done()]));
+    let request = delegating(Delegation::new()).budget(Arc::new(ledger));
+
+    // Act
+    let (events, outcome) = run(&harness, request).await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    assert_eq!(delegate_outcomes(&outcome), [DelegateOutcome::LimitReached]);
+    assert_eq!(delegate_hint(&events).as_deref(), Some(TURN_LIMIT_HINT));
+}
+
+#[tokio::test]
+async fn a_childs_answer_cut_short_at_the_output_limit_is_marked_or_counts_as_none() {
+    // Arrange
+    let cut = |answer: &str| {
+        Step::Reply(ModelResponse::Truncated(TruncatedResponse::new(
+            "length", answer,
+        )))
+    };
+    let partial = vec![ask(), cut("part "), cut("of "), cut("it"), done()];
+    let blank = vec![ask(), cut(""), cut(" "), cut(""), done()];
+
+    // Act
+    let (partial_events, partial_outcome) = run(
+        &harness(ScriptedModel::new(partial)),
+        delegating(Delegation::new()),
+    )
+    .await;
+    let (blank_events, blank_outcome) = run(
+        &harness(ScriptedModel::new(blank)),
+        delegating(Delegation::new()),
+    )
+    .await;
+
+    // Assert
+    assert!(partial_outcome.result.is_ok() && blank_outcome.result.is_ok());
+    assert_eq!(
+        delegate_outcomes(&partial_outcome),
+        [DelegateOutcome::Answered]
+    );
+    assert_eq!(
+        delegate_result(&partial_events).0,
+        format!("part of it{INCOMPLETE_ANSWER_NOTE}")
+    );
+    assert_eq!(
+        delegate_outcomes(&blank_outcome),
+        [DelegateOutcome::NoAnswer]
+    );
+    assert_eq!(
+        delegate_hint(&blank_events).as_deref(),
+        Some(UNANSWERED_HINT)
+    );
 }
 
 #[tokio::test]
@@ -707,6 +861,86 @@ async fn a_child_reads_against_the_turns_comparison_base() {
     assert_eq!(
         requests.lock().expect("requests lock")[1].tools(),
         [ToolDefinition::read_with_comparison_base(Some(&base))]
+    );
+}
+
+#[tokio::test]
+async fn a_childs_requests_are_priced_like_the_turns_own_at_the_cost_the_endpoint_reports() {
+    // Arrange
+    let mut model = ScriptedModel::new(vec![ask(), text(ANSWER), done()]);
+    model.cost_micro_usd = Some(7);
+    let harness = harness(model).store(Arc::new(MemoryStore::new()));
+    let session = harness
+        .session("priced", schema())
+        .create()
+        .await
+        .expect("session");
+    let (mut stream, handle) = session.run(delegating(Delegation::new())).into_parts();
+    let drain = async {
+        let mut costs = Vec::new();
+        while let Some(event) = poll_fn(|context| Pin::new(&mut stream).poll_next(context)).await {
+            if let RunEventKind::ModelRequestCompleted { cost, .. } = event.kind {
+                costs.push(cost.map(|cost| (cost.micro_usd, cost.pricing)));
+            }
+        }
+
+        costs
+    };
+
+    // Act
+    let (costs, outcome) = tokio::join!(drain, handle.outcome());
+    let stored = session.usage().await.expect("stored usage");
+
+    // Assert
+    let charged = |micro_usd| Some((micro_usd, PricingSource::Endpoint));
+    assert_eq!(costs, [charged(7), charged(7), charged(7)]);
+    let total = outcome.cost.map(|cost| (cost.micro_usd, cost.pricing));
+    assert_eq!(total, charged(21));
+    assert_eq!(
+        stored.cost.map(|cost| (cost.micro_usd, cost.pricing)),
+        total
+    );
+}
+
+#[tokio::test]
+async fn repaired_calls_are_reported_at_the_turns_own_activity_indexes() {
+    // Arrange
+    let repaired_read = |id: &str| {
+        let arguments = json!({"action": "file", "path": "Cargo.toml", "limit": "1"});
+        let call = ToolCall::from_json(id.to_string(), "read", &arguments.to_string(), None)
+            .expect("read call");
+
+        Step::Reply(ModelResponse::ToolCall(call))
+    };
+    let steps = vec![
+        ask(),
+        repaired_read("child-read"),
+        text(ANSWER),
+        repaired_read("own-read"),
+        done(),
+    ];
+    let harness = harness(ScriptedModel::new(steps));
+
+    // Act
+    let (_, outcome) = run(&harness, delegating(Delegation::new())).await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    assert!(matches!(
+        outcome.report.tool_calls(),
+        [ToolActivity::Delegate { .. }, ToolActivity::Read { .. }]
+    ));
+    // The child's repaired read stays out of the turn's list, which names
+    // only the turn's own read, after the `delegate` call.
+    let repaired = outcome
+        .report
+        .repaired_tool_calls()
+        .iter()
+        .map(|call| (call.call_index(), call.tool(), call.repairs()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        repaired,
+        [(1, "read", &[ArgumentRepair::ConvertedScalar][..])]
     );
 }
 

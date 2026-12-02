@@ -627,6 +627,98 @@ async fn context_summaries_group_their_model_requests_under_a_compaction_span() 
 }
 
 #[tokio::test]
+async fn a_delegated_childs_spans_nest_under_its_delegate_tool_span() {
+    // Arrange
+    let _trace_provider_guard = TRACE_PROVIDER_LOCK.lock().await;
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    global::set_tracer_provider(provider.clone());
+    let emitter = LifecycleEmitter::new(LifecycleTraceObserver::default());
+    let metadata = ModelMetadata::new("test_provider", "delegating-model")
+        .expect("fixture metadata should be valid");
+    let oversized = "c".repeat(TOOL_CALL_ID_ATTRIBUTE_LIMIT_BYTES + 1);
+
+    // Act
+    let turn = emitter.start_turn().expect("observer should enable turns");
+    let turn_id = Some(turn.id());
+    let mut delegate = emitter
+        .request_tool("call-delegate".to_string(), "delegate".to_string(), turn_id)
+        .expect("observer should enable tools");
+    delegate.started();
+    let child = emitter.delegated("call-delegate");
+    child
+        .start_model_request(Some(metadata.clone()), 1, None, turn_id)
+        .expect("observer should enable model calls")
+        .completed(None, ModelResponseType::ToolCall);
+    let mut read = child
+        .request_tool("call-read".to_string(), "read".to_string(), turn_id)
+        .expect("observer should enable tools");
+    read.started();
+    read.completed(None);
+    delegate.completed(None);
+    // A child whose `delegate` span is closed or unknown falls back to the
+    // turn span.
+    child
+        .start_model_request(Some(metadata), 2, None, turn_id)
+        .expect("observer should enable model calls")
+        .completed(None, ModelResponseType::Output);
+    let mut late = emitter
+        .delegated(&oversized)
+        .request_tool("call-late".to_string(), "read".to_string(), turn_id)
+        .expect("observer should enable tools");
+    late.started();
+    late.failed(ToolErrorType::Execution);
+    turn.completed();
+    provider
+        .force_flush()
+        .expect("finished spans should flush to memory");
+    let spans = exporter
+        .get_finished_spans()
+        .expect("finished spans should be readable");
+
+    // Assert
+    let turn_span = find_span(&spans, "invoke_agent", None)
+        .span_context
+        .span_id();
+    let delegate_span = find_span(&spans, "execute_tool delegate", None);
+    assert_eq!(delegate_span.parent_span_id, turn_span);
+    assert!(!attributes(delegate_span).contains_key("agentty.delegate.call_id"));
+    let delegate_span = delegate_span.span_context.span_id();
+    let chats: Vec<&SpanData> = spans
+        .iter()
+        .filter(|span| span.name == "chat delegating-model")
+        .collect();
+    assert_eq!(
+        chats
+            .iter()
+            .map(|span| span.parent_span_id)
+            .collect::<Vec<_>>(),
+        [delegate_span, turn_span]
+    );
+    let read_span = find_span(&spans, "execute_tool read", None);
+    assert_eq!(read_span.parent_span_id, delegate_span);
+    for span in [chats[0], chats[1], read_span] {
+        assert_eq!(
+            attributes(span)
+                .get("agentty.delegate.call_id")
+                .map(String::as_str),
+            Some("call-delegate")
+        );
+    }
+    let late_span = find_span(
+        &spans,
+        "execute_tool read",
+        Some(telemetry::ERROR_TOOL_EXECUTION),
+    );
+    assert_eq!(late_span.parent_span_id, turn_span);
+    assert!(!attributes(late_span).contains_key("agentty.delegate.call_id"));
+
+    provider.shutdown().expect("test provider should shut down");
+}
+
+#[tokio::test]
 async fn propagates_model_and_tool_contexts_to_nested_spans() {
     // Arrange
     let _trace_provider_guard = TRACE_PROVIDER_LOCK.lock().await;
@@ -1237,6 +1329,7 @@ fn missing_correlations_do_not_create_partial_spans() {
     state.pending_tools.insert(
         missing_id,
         PendingTool {
+            delegate_call_id: None,
             name: "read".to_string(),
             provider_call_id: "missing-call".to_string(),
             turn_id: missing_id,
@@ -1248,7 +1341,7 @@ fn missing_correlations_do_not_create_partial_spans() {
     // Act
     state.start_tool(missing_id, missing_id);
     state.start_tool(missing_id, missing_id);
-    state.start_model(missing_id, Some(&metadata), None, Some(missing_id));
+    state.start_model(missing_id, Some(&metadata), None, (Some(missing_id), None));
     finish_span(
         None,
         Some(telemetry::ERROR_TOOL_EXECUTION.to_string()),
