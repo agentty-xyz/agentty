@@ -17,6 +17,7 @@ use tokio::sync::Semaphore;
 use tokio::time::{self, timeout_at};
 
 use crate::approval::{Approval, ApprovalRequest, Approved};
+use crate::auxiliary_model::AuxiliaryModel;
 use crate::bash::{BashConfig, BashError};
 use crate::budget::{BudgetLedger, Estimate, Reservation};
 use crate::builtin_tool::{BashHandler, ReadHandler, WriteHandler, read_summary};
@@ -50,7 +51,6 @@ use crate::reservation::WriteJournal;
 use crate::round_summary::RoundSummaryJob;
 use crate::run::Usage;
 use crate::sandbox::SandboxWarning;
-use crate::summary_model::SummaryModel;
 use crate::template_text::without_final_newline;
 use crate::tool::{
     ArgumentRepair, Builtin, DELEGATE_NAME, MAX_TOOL_RESULT_BYTES, MalformedArguments,
@@ -163,6 +163,9 @@ pub(crate) struct Engine<'a> {
     /// records the run's requests with the delegating turn; `None` for a
     /// turn's own run.
     pub(crate) delegate: Option<&'a DelegateLink>,
+    /// Model that answers the children of the turn's `delegate` calls in
+    /// place of [`Self::model`], when the host named one.
+    pub(crate) delegate_model: Option<&'a AuxiliaryModel>,
     pub(crate) effects: Effects,
     /// Sink of a run that streams its events.
     pub(crate) events: Option<Arc<EventSink>>,
@@ -191,7 +194,7 @@ pub(crate) struct Engine<'a> {
     pub(crate) session: Option<SessionId>,
     /// Model that answers the turn's round summary requests in place of
     /// [`Self::model`], when the harness resolved one.
-    pub(crate) summary_model: Option<&'a SummaryModel>,
+    pub(crate) summary_model: Option<&'a AuxiliaryModel>,
 }
 
 /// The `bash` configuration a turn's commands run with, and the warning to
@@ -2092,7 +2095,7 @@ struct Answerer<'a> {
     /// The summary model this answerer is, which sets its own reasoning
     /// depth and is not bound by the turn's output cap; `None` for the
     /// turn's own model.
-    summary: Option<&'a SummaryModel>,
+    summary: Option<&'a AuxiliaryModel>,
 }
 
 impl Answerer<'_> {

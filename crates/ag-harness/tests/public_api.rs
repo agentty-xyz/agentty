@@ -921,6 +921,99 @@ async fn external_consumer_delegates_a_question_to_a_read_only_child() -> Result
     Ok(())
 }
 
+/// A [`DelegatingModel`] that reports the provider it is served by.
+struct HostedDelegatingModel(&'static str);
+
+#[async_trait]
+impl Model for HostedDelegatingModel {
+    fn metadata(&self) -> Option<ModelMetadata> {
+        ModelMetadata::new(self.0, "delegating").ok()
+    }
+
+    async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
+        DelegatingModel.complete(request).await
+    }
+}
+
+#[tokio::test]
+async fn external_consumer_names_the_model_of_delegated_children() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let spec = |id: &str| {
+        ModelSpec::new(id)
+            .with_profile(ModelProfile::new(1_000_000))
+            .with_capabilities(Capabilities::NONE.with_tool_calls(true))
+    };
+    let catalog = ModelCatalog::builder()
+        .model(spec("host/smart"), Arc::new(HostedDelegatingModel("host")))
+        .model(spec("host/small"), Arc::new(HostedDelegatingModel("host")))
+        .model(
+            spec("other/small"),
+            Arc::new(HostedDelegatingModel("other")),
+        )
+        .assign(Role::SMART, ["host/smart"])
+        .build()?;
+    let catalog = Arc::new(catalog);
+    let directory = tempfile::tempdir()?;
+    std::fs::write(directory.path().join("name.txt"), "The name is Ada.\n")?;
+    let builder = || {
+        Harness::builder().catalog(Arc::clone(&catalog)).repository(
+            repository_fixture::repository_with_host_git(directory.path()),
+        )
+    };
+    let small = catalog.resolve(&ModelId::new("host/small").into())?;
+    let mut harness = builder().build()?;
+
+    // Act
+    let unnamed = harness.delegate_model().cloned();
+    harness.set_delegate_model(&small)?;
+    let named = builder()
+        .delegate_model_selector(ModelId::new("host/small"))
+        .build()?;
+    let outcome = named
+        .run(
+            RunRequest::new("Whose name is it?")
+                .output(OutputSchema::new(json!({"type": "object"}))?)
+                .delegation(ag_harness::Delegation::new()),
+        )
+        .await;
+    let refused = builder()
+        .delegate_model_selector(ModelId::new("other/small"))
+        .build();
+
+    // Assert
+    assert_eq!(unnamed, None);
+    assert_eq!(harness.delegate_model(), named.delegate_model());
+    assert_eq!(
+        named.delegate_model().map(ModelId::as_str),
+        Some("host/small")
+    );
+    assert!(outcome.result.is_ok());
+    let answered = outcome
+        .report
+        .model_requests()
+        .iter()
+        .map(|request| request.model().map(ModelId::as_str))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        answered,
+        [
+            Some("host/smart"),
+            Some("host/small"),
+            Some("host/small"),
+            Some("host/smart"),
+        ]
+    );
+    assert!(matches!(
+        refused
+            .err()
+            .as_ref()
+            .and_then(|error| error.get_ref().downcast_ref::<HarnessBuildError>()),
+        Some(HarnessBuildError::DelegateModelUnsupported { id }) if id.as_str() == "other/small"
+    ));
+
+    Ok(())
+}
+
 #[test]
 fn builder_requires_a_budget_for_a_model_without_a_declared_profile() {
     // Arrange

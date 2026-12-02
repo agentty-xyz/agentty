@@ -11,9 +11,11 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::support::{model, object_schema, response_without_metadata};
+use crate::auxiliary_model::AuxiliaryModel;
 use crate::calibration::Calibration;
 use crate::catalog::{
-    Capabilities, CatalogError, ModelCatalog, ModelId, ModelSelector, ModelSpec, Pricing, Role,
+    Capabilities, CatalogError, ModelCatalog, ModelHandle, ModelId, ModelSelector, ModelSpec,
+    Pricing, Role,
 };
 use crate::context::{
     ContextBudget, ContextBudgetError, ContextEstimator, ContextSummaryPolicy,
@@ -34,7 +36,6 @@ use crate::provider::ModelProvider;
 use crate::recovery::ExecutionIdentity;
 use crate::repository::Repository;
 use crate::store::{SessionStore, StoreBackend as _};
-use crate::summary_model::SummaryModel;
 use crate::tool::{
     ToolContext, ToolDefinition, ToolEffects, ToolError, ToolHandler, ToolOutput, ToolSet,
 };
@@ -881,7 +882,7 @@ fn summary_catalog(cheap_spec: ModelSpec) -> SummaryModels {
 }
 
 /// Returns the configured summary model of `harness`.
-fn summary_model(harness: &Harness) -> &SummaryModel {
+fn summary_model(harness: &Harness) -> &AuxiliaryModel {
     harness.inner.summary_model.as_ref().expect("summary model")
 }
 
@@ -1182,7 +1183,7 @@ fn compaction_selectors_reuse_the_configured_summary_model_calibration() {
     configured.context_calibration.observe_overflow(1);
 
     // Assert
-    let learned = |summary: &SummaryModel| {
+    let learned = |summary: &AuxiliaryModel| {
         summary
             .context_calibration
             .effective_budget(summary.context_budget)
@@ -1279,5 +1280,238 @@ fn build_reports_summary_selectors_it_cannot_resolve() {
     assert_eq!(
         message(&with_model).as_deref(),
         Some("set either `model` or a model selector, not both")
+    );
+}
+
+/// Returns `host/cheap` under the declared profile, which reasons and
+/// makes tool calls but has no native structured output.
+fn tool_calling_cheap_spec() -> ModelSpec {
+    ModelSpec::new("host/cheap")
+        .with_profile(declared_profile())
+        .with_capabilities(
+            Capabilities::NONE
+                .with_reasoning(true)
+                .with_tool_calls(true),
+        )
+}
+
+/// Returns the entry `host/cheap` of `catalog`.
+fn cheap_entry(catalog: &ModelCatalog) -> ModelHandle {
+    catalog
+        .resolve(&ModelId::new("host/cheap").into())
+        .expect("cataloged model")
+}
+
+/// Returns the model `harness` names for delegated children.
+fn delegate_model(harness: &Harness) -> &AuxiliaryModel {
+    &harness
+        .inner
+        .delegate_model
+        .as_ref()
+        .expect("delegate model")
+        .model
+}
+
+#[test]
+fn build_names_the_delegate_model_under_its_profile_at_the_providers_reasoning_depth() {
+    // Arrange
+    let models = summary_catalog(tool_calling_cheap_spec());
+    let build = |selector: Option<Role>| {
+        let builder = Harness::builder()
+            .catalog(Arc::clone(&models.catalog))
+            .model_reasoning_effort(ReasoningEffort::High);
+
+        match selector {
+            Some(selector) => builder.delegate_model_selector(selector),
+            None => builder,
+        }
+        .build()
+        .expect("cataloged model should build")
+    };
+
+    // Act
+    let named = build(Some(Role::CHEAP));
+    let own = build(Some(Role::SMART));
+    let unnamed = build(None);
+
+    // Assert
+    let delegate = delegate_model(&named);
+    assert!(Arc::ptr_eq(&delegate.model, &models.cheap));
+    assert_eq!(
+        named.delegate_model().map(ModelId::as_str),
+        Some("host/cheap")
+    );
+    assert_eq!(
+        delegate.context_budget,
+        declared_profile().context_budget().expect("valid profile")
+    );
+    assert_eq!(
+        delegate
+            .context_estimator
+            .request_weight(Some(&object_schema())),
+        PROFILE_REQUEST_TOKENS
+    );
+    assert_eq!(
+        delegate.reasoning_effort, None,
+        "children take neither the session's effort nor a summary's"
+    );
+    assert_eq!(own.delegate_model(), None);
+    assert_eq!(unnamed.delegate_model(), None, "there is no default");
+}
+
+#[test]
+fn delegate_models_that_cannot_run_a_child_are_refused_when_built_and_when_set() {
+    // Arrange
+    let hosted = |cheap_spec: ModelSpec, provider: Option<&'static str>| {
+        candidate_catalog(Some("host"), session_spec(), vec![(cheap_spec, provider)])
+    };
+    let rejecting = ModelCatalog::builder()
+        .model(session_spec(), hosted_model(Some("host"), false))
+        .model(tool_calling_cheap_spec(), hosted_model(Some("host"), true))
+        .assign(Role::SMART, ["host/smart"])
+        .assign(Role::CHEAP, ["host/cheap"])
+        .build()
+        .expect("catalog should build");
+    let cases = [
+        (
+            "another host provider",
+            hosted(tool_calling_cheap_spec(), Some("other")),
+        ),
+        (
+            "a provider it does not report",
+            hosted(tool_calling_cheap_spec(), None),
+        ),
+        (
+            "no tool calls",
+            hosted(structured_cheap_spec(), Some("host")),
+        ),
+        ("an answer schema it rejects", Arc::new(rejecting)),
+    ];
+
+    for (name, catalog) in cases {
+        let mut harness = Harness::builder()
+            .catalog(Arc::clone(&catalog))
+            .build()
+            .expect("cataloged model should build");
+
+        // Act
+        let built = build_error(
+            Harness::builder()
+                .catalog(Arc::clone(&catalog))
+                .delegate_model_selector(Role::CHEAP)
+                .build(),
+        );
+        let set = harness
+            .set_delegate_model(&cheap_entry(&catalog))
+            .expect_err(name);
+
+        // Assert
+        for error in [&built, &set] {
+            assert_eq!(error.kind(), ErrorKind::Config, "{name}");
+            assert!(
+                matches!(
+                    error.get_ref().downcast_ref::<HarnessBuildError>(),
+                    Some(HarnessBuildError::DelegateModelUnsupported { id })
+                        if id.as_str() == "host/cheap"
+                ),
+                "{name}: {error}"
+            );
+        }
+        assert_eq!(harness.delegate_model(), None, "{name}");
+        assert_eq!(
+            built.get_ref().to_string(),
+            "delegate model `host/cheap` cannot answer delegated questions: the session model's \
+             provider must serve it, and it must make tool calls and accept the answer schema"
+        );
+    }
+}
+
+#[cfg(any(feature = "providers-compat", feature = "providers-openai"))]
+#[test]
+fn delegate_models_never_cross_built_in_providers() {
+    // Arrange
+    let models = summary_catalog(tool_calling_cheap_spec().with_provider(ModelProvider::Kimi));
+
+    // Act
+    let error = build_error(
+        Harness::builder()
+            .catalog(Arc::clone(&models.catalog))
+            .delegate_model_selector(Role::CHEAP)
+            .build(),
+    );
+
+    // Assert
+    assert!(matches!(
+        error.get_ref().downcast_ref::<HarnessBuildError>(),
+        Some(HarnessBuildError::DelegateModelUnsupported { .. })
+    ));
+}
+
+#[test]
+fn build_reports_delegate_selectors_it_cannot_resolve() {
+    // Arrange
+    let models = summary_catalog(tool_calling_cheap_spec());
+
+    // Act
+    let with_model = build_error(
+        Harness::builder()
+            .model(Arc::clone(&models.smart))
+            .catalog(Arc::clone(&models.catalog))
+            .context_budget(unbounded_context_budget())
+            .delegate_model_selector(Role::CHEAP)
+            .build(),
+    );
+    let unknown = build_error(
+        Harness::builder()
+            .catalog(Arc::clone(&models.catalog))
+            .delegate_model_selector(ModelId::new("host/missing"))
+            .build(),
+    );
+
+    // Assert
+    assert!(matches!(
+        with_model.get_ref().downcast_ref::<HarnessBuildError>(),
+        Some(HarnessBuildError::ConflictingModelSelection)
+    ));
+    assert!(matches!(
+        unknown.get_ref().downcast_ref::<HarnessBuildError>(),
+        Some(HarnessBuildError::Catalog(CatalogError::UnknownModel { id }))
+            if id.as_str() == "host/missing"
+    ));
+}
+
+#[test]
+fn a_delegate_model_set_on_a_harness_built_from_a_model_is_resized_with_its_estimator() {
+    // Arrange
+    let models = summary_catalog(tool_calling_cheap_spec());
+    let mut harness = Harness::builder()
+        .model(Arc::clone(&models.smart))
+        .context_budget(unbounded_context_budget())
+        .build()
+        .expect("explicit model should build");
+
+    // Act
+    harness
+        .set_delegate_model(&cheap_entry(&models.catalog))
+        .expect("a model of the same host provider");
+    delegate_model(&harness)
+        .context_calibration
+        .observe_overflow(1);
+    let harness = harness.context_estimator(HeuristicContextEstimator::DEFAULT);
+
+    // Assert
+    let delegate = delegate_model(&harness);
+    assert!(Arc::ptr_eq(&delegate.model, &models.cheap));
+    assert!(Arc::ptr_eq(
+        &delegate.context_estimator,
+        &harness.inner.context_estimator
+    ));
+    assert_eq!(
+        delegate
+            .context_calibration
+            .effective_budget(delegate.context_budget)
+            .1,
+        Calibration::default(),
+        "the previous estimator's calibration is discarded"
     );
 }

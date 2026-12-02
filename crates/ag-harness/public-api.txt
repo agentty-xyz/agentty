@@ -3849,6 +3849,8 @@ pub ag_harness::HarnessBuildError::Catalog(ag_harness::catalog::CatalogError)
 pub ag_harness::HarnessBuildError::CatalogRequired
 pub ag_harness::HarnessBuildError::ConflictingModelSelection
 pub ag_harness::HarnessBuildError::ContextBudgetRequired
+pub ag_harness::HarnessBuildError::DelegateModelUnsupported
+pub ag_harness::HarnessBuildError::DelegateModelUnsupported::id: ag_harness::catalog::ModelId
 pub ag_harness::HarnessBuildError::InvalidProfile(ag_harness::model::ContextBudgetError)
 pub ag_harness::HarnessBuildError::ModelRequired
 pub ag_harness::HarnessBuildError::Registration(ag_harness::model::ModelRegistryError)
@@ -4501,6 +4503,7 @@ pub fn ag_harness::Harness::context_estimator(self, impl ag_harness::model::Cont
 pub fn ag_harness::Harness::context_policy(self, ag_harness::model::ContextPolicy) -> Self
 pub fn ag_harness::Harness::context_summaries(self, ag_harness::model::ContextSummaryPolicy) -> Self
 pub fn ag_harness::Harness::database(self, impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn ag_harness::Harness::delegate_model(&self) -> core::option::Option<&ag_harness::catalog::ModelId>
 pub fn ag_harness::Harness::execution_identity(self, ag_harness::recovery::ExecutionIdentity) -> Self
 pub fn ag_harness::Harness::file_system(self, impl ag_harness::tool::FileSystem + 'static) -> Self
 pub async fn ag_harness::Harness::fork(&self, &ag_harness::event::SessionId, ag_harness::event::TurnIndex, ag_harness::event::SessionId) -> core::result::Result<ag_harness::Session, ag_harness::HarnessError>
@@ -4516,6 +4519,7 @@ pub fn ag_harness::Harness::run(&self, ag_harness::RunRequest) -> ag_harness::Ru
 pub async fn ag_harness::Harness::run_once(&self, impl core::convert::Into<ag_harness::TurnInput>, impl core::convert::Into<ag_harness::OutputMode>) -> core::result::Result<ag_harness::turn::TurnOutcome, ag_harness::turn::TurnError>
 pub fn ag_harness::Harness::sandbox(self, ag_harness::sandbox::Sandbox) -> Self
 pub fn ag_harness::Harness::session(&self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<ag_harness::OutputMode>) -> ag_harness::SessionBuilder
+pub fn ag_harness::Harness::set_delegate_model(&mut self, &ag_harness::catalog::ModelHandle) -> core::result::Result<(), ag_harness::HarnessError>
 pub fn ag_harness::Harness::set_summary_model(&mut self, &ag_harness::catalog::ModelHandle) -> core::result::Result<(), ag_harness::HarnessError>
 pub fn ag_harness::Harness::store(self, alloc::rcs::arc::Arc<dyn ag_harness::store::SessionStore>) -> Self
 pub fn ag_harness::Harness::summary_model(&self) -> core::option::Option<&ag_harness::catalog::ModelId>
@@ -4535,6 +4539,7 @@ pub fn ag_harness::HarnessBuilder::context_budget(self, ag_harness::model::Conte
 pub fn ag_harness::HarnessBuilder::context_estimator(self, impl ag_harness::model::ContextEstimator + 'static) -> Self
 pub fn ag_harness::HarnessBuilder::context_policy(self, ag_harness::model::ContextPolicy) -> Self
 pub fn ag_harness::HarnessBuilder::context_summaries(self, ag_harness::model::ContextSummaryPolicy) -> Self
+pub fn ag_harness::HarnessBuilder::delegate_model_selector(self, impl core::convert::Into<ag_harness::ModelSelector>) -> Self
 pub fn ag_harness::HarnessBuilder::execution_identity(self, ag_harness::recovery::ExecutionIdentity) -> Self
 pub fn ag_harness::HarnessBuilder::file_system(self, impl ag_harness::tool::FileSystem + 'static) -> Self
 pub fn ag_harness::HarnessBuilder::instruction_files(self, ag_harness::InstructionFiles) -> Self
@@ -4784,12 +4789,14 @@ pub fn ag_harness::Session::checkpoint(&self) -> core::option::Option<&ag_harnes
 pub async fn ag_harness::Session::commands(&self) -> core::result::Result<alloc::vec::Vec<ag_harness::CommandRecord>, ag_harness::SessionError>
 pub async fn ag_harness::Session::compact(&mut self) -> core::result::Result<core::option::Option<ag_harness::store::SessionCheckpoint>, ag_harness::SessionError>
 pub async fn ag_harness::Session::compact_with(&mut self, impl core::convert::Into<ag_harness::ModelSelector>) -> core::result::Result<core::option::Option<ag_harness::store::SessionCheckpoint>, ag_harness::SessionError>
+pub fn ag_harness::Session::delegate_model(&self) -> core::option::Option<&ag_harness::catalog::ModelId>
 pub fn ag_harness::Session::id(&self) -> &str
 pub async fn ag_harness::Session::reconcile_command(&self, &ag_harness::CommandRecord) -> core::result::Result<(), ag_harness::SessionError>
 pub async fn ag_harness::Session::recover(&self, &str) -> core::result::Result<core::option::Option<ag_harness::recovery::HostTurnRecord>, ag_harness::SessionError>
 pub fn ag_harness::Session::replayed_range(&self) -> ag_harness::transcript::TurnRange
 pub fn ag_harness::Session::run(&self, ag_harness::RunRequest) -> ag_harness::Run
 pub async fn ag_harness::Session::send(&mut self, impl core::convert::Into<ag_harness::TurnInput>) -> core::result::Result<ag_harness::turn::TurnOutcome, ag_harness::SessionError>
+pub fn ag_harness::Session::set_delegate_model(&mut self, &ag_harness::catalog::ModelHandle) -> core::result::Result<(), ag_harness::HarnessError>
 pub fn ag_harness::Session::set_summary_model(&mut self, &ag_harness::catalog::ModelHandle) -> core::result::Result<(), ag_harness::HarnessError>
 pub fn ag_harness::Session::summary_model(&self) -> core::option::Option<&ag_harness::catalog::ModelId>
 pub async fn ag_harness::Session::switch_model(&mut self, &ag_harness::model::ModelRegistry, &str) -> core::result::Result<(), ag_harness::SessionError>

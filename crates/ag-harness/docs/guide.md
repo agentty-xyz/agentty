@@ -703,12 +703,34 @@ run then does not delegate.
 The model calls `delegate` with a `question`. The harness answers the call with a child
 loop in the same process:
 
-- **What the child gets.** The run's model, a short task prompt of its own, and the
-  question; none of the run's history, system prompt, instructions, or repository
-  instruction files. It is offered only the built-in `read`, on the run's `Repository`
-  and `ComparisonBase`, so the harness needs a repository, and the model must accept the
-  answer's schema. It cannot write, run commands, ask for approval, or delegate again,
-  and nothing of it is stored in the session.
+- **What the child gets.** The run's model, or the one the harness names for children
+  (see below), a short task prompt of its own, and the question; none of the run's
+  history, system prompt, instructions, or repository instruction files. It is offered
+  only the built-in `read`, on the run's `Repository` and `ComparisonBase`, so the
+  harness needs a repository, and the model must accept the answer's schema. It cannot
+  write, run commands, ask for approval, or delegate again, and nothing of it is stored
+  in the session.
+- **The child's model.** `HarnessBuilder::delegate_model_selector` names the catalog
+  model that answers children, such as a smaller one; `Harness::set_delegate_model` and
+  `Session::set_delegate_model` name a catalog entry later, and `delegate_model` returns
+  the choice. Without one, children run on the run's model with its reasoning effort and
+  generation parameters; the harness never picks another model by itself. The named
+  model must be served by the session model's provider, by the rule that picks the
+  default summary model, so a child never reads the repository for a provider the
+  session does not use; it must declare `tool_calls` and accept the answer's schema.
+  Native structured output is not required: the child answers in its model's own
+  structured-output mode. Anything else fails the build or the call with
+  `HarnessBuildError::DelegateModelUnsupported`, never a turn. A selector that resolves
+  to the session's own model names nothing. A child on a named model sends requests with
+  that model's identifier, priced at its prices, sized by its own profile and estimator
+  like a summary model, metered by its own `max_concurrency`, and bounded by its
+  cataloged output limit; it takes neither `model_reasoning_effort` nor the run's
+  generation parameters, and its requests carry no session cache key. The named model
+  calibrates estimates of its own, shared by its children and never with the run's
+  model. The choice is not stored: a resumed session uses that of the harness that
+  resumes it. `switch_model` checks it against the new model, keeps it while the new
+  model's provider serves it, and drops it otherwise, so children run on the new model
+  and `Session::delegate_model` returns `None`; the switch does not fail for it.
 - **What comes back.** The child answers in a fixed schema, through the turn's ordinary
   structured output: a `summary`, a `found` flag, and up to 12 `locations`, each a
   `path`, a one-based `line`, and a `quote` of at most 240 characters from that line.
@@ -749,12 +771,13 @@ loop in the same process:
   each location that did not match, so the others need no recheck. Output that violates
   the schema is re-requested by the loop itself and uses none of this correction.
 - **Limits.** `Delegation::with_max_model_requests` caps one child (20 by default). The
-  child's requests draw on the run's `BudgetLedger`, and its requests, tokens, and tool
-  calls count toward the run's `RunLimits`. A child never takes the run's last model
-  request or tool call: one of each is kept back so the run can use the answer, and a
-  call that would leave the child nothing is refused in its result. A child has no time
-  limit of its own; cancelling the run, or the run's wall-clock limit, drops it, and a
-  request dropped in flight is charged like any other.
+  child's requests draw on the run's `BudgetLedger`, at the prices of the model that
+  answers them, and its requests, tokens, and tool calls count toward the run's
+  `RunLimits`. A named model without prices leaves the run's cost unknown. A child never
+  takes the run's last model request or tool call: one of each is kept back so the run
+  can use the answer, and a call that would leave the child nothing is refused in its
+  result. A child has no time limit of its own; cancelling the run, or the run's
+  wall-clock limit, drops it, and a request dropped in flight is charged like any other.
 - **Failures.** A child that stops at a limit, fails, or answers nothing ends only its
   call: the result is a JSON error with `status` `limit_reached`, `failed`, `no_answer`,
   or `invalid_arguments`, and the run continues. Its `hint` says what the run can still
@@ -1339,25 +1362,26 @@ fn vision_harness() -> Result<Harness, Box<dyn std::error::Error>> {
 
 The catalog is optional. `HarnessBuilder::catalog` with `model_selector` (default
 `Role::SMART`) resolves the model at build time; an explicit `model` replaces the
-catalog, and setting `model` together with `model_selector` or `summary_model_selector`
-fails the build. When the model comes from the catalog, the catalog also resolves the
-summary model, which writes compaction checkpoints and in-turn round summaries:
-`summary_model_selector`, or by default the first `Role::CHEAP` model with structured
-output that the session model's provider serves, so session content stays with that
-provider, and that has prices when the session model has them. Host models share a
-provider only when both report metadata naming the same provider. The summary model must
-have structured output and accept the summary schema, or the build fails. Summaries stay
-on the session model when nothing else resolves. An explicit `context_estimator` sizes
-the summary model too, and an explicit `context_budget` does unless the summary model's
-own profile declares a smaller one; otherwise its own profile sizes it. It asks for low
-reasoning effort only when it declares reasoning. A round summary that does not fit the
-summary model's budget goes to the session model. A request the summary model answers is
-priced at its own `Pricing` and summed into the run's cost, reserves its own estimate
-from the run's budget ledger, takes a permit of its own `max_concurrency`, and counts
-toward `RunLimits` like any other request. A run with any request answered by an
-unpriced model reports no cost, so a selected summary model without prices leaves the
-runs it summarizes in unpriced. Each `ModelRequestCompleted` event and
-`ModelRequestActivity` names the cataloged model that answered it, with its own cost.
+catalog, and setting `model` together with `model_selector`, `summary_model_selector`,
+or `delegate_model_selector` fails the build. When the model comes from the catalog, the
+catalog also resolves the summary model, which writes compaction checkpoints and in-turn
+round summaries: `summary_model_selector`, or by default the first `Role::CHEAP` model
+with structured output that the session model's provider serves, so session content
+stays with that provider, and that has prices when the session model has them. Host
+models share a provider only when both report metadata naming the same provider. The
+summary model must have structured output and accept the summary schema, or the build
+fails. Summaries stay on the session model when nothing else resolves. An explicit
+`context_estimator` sizes the summary model too, and an explicit `context_budget` does
+unless the summary model's own profile declares a smaller one; otherwise its own profile
+sizes it. It asks for low reasoning effort only when it declares reasoning. A round
+summary that does not fit the summary model's budget goes to the session model. A
+request the summary model answers is priced at its own `Pricing` and summed into the
+run's cost, reserves its own estimate from the run's budget ledger, takes a permit of
+its own `max_concurrency`, and counts toward `RunLimits` like any other request. A run
+with any request answered by an unpriced model reports no cost, so a selected summary
+model without prices leaves the runs it summarizes in unpriced. Each
+`ModelRequestCompleted` event and `ModelRequestActivity` names the cataloged model that
+answered it, with its own cost.
 
 A harness built from a catalog records no model registration, so its durable sessions
 resume only on harnesses that record none, never through `Harness::from_registry`. Give
