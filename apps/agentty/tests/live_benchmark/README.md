@@ -22,6 +22,7 @@ under test, so every model call of a run goes to one provider.
 | `code_search`     | Find where a finished Harness turn fails because the base branch moved.   | Exit 0, no changed files, and the answer names the expected file and function.                                          |
 | `design_question` | Propose ways to cap a session's model spending, then ask which to pursue. | Exit 5 with `--answer-questions fail`, no changed files, and a question with two or more options.                       |
 | `edit_and_test`   | Add `ReasoningLevel::is_at_least` to `ag-contracts` with a unit test.     | Exit 0, both files contain the method, and `cargo test -p ag-contracts --lib reasoning` passes in the session worktree. |
+| `turn_trace`      | Name six items a Harness turn passes through, from worker to provider.    | Exit 0, no changed files, and the answer names all six items; `detail` lists the missing ones.                          |
 
 ### Expected answers
 
@@ -44,6 +45,13 @@ This protects the clone only. A session may read files anywhere on the machine, 
 source checkout, its Git history, and the answers of earlier runs in the results file
 stay within its reach. When a result matters, read the run's log for reads outside its
 clone.
+
+`turn_trace` is the search-heavy case: the items are in six crates, and each is found
+from the one before it. Before scoring an answer, the check looks for each item's
+declaration in the clone, and fails every run with `the case is stale` and the missing
+declarations when the revision has renamed or moved one. The `live_benchmark_case` test
+target runs the same check on the current checkout without a model, so CI fails when a
+change makes the case stale; update `TURN_TRACE_ITEMS` in `case.rs` then.
 
 ## Providers
 
@@ -90,7 +98,8 @@ Leave both unset to run every case on every configured harness provider. Other s
 - `AGENTTY_BENCHMARK_MODEL` replaces the selected provider's default model; it requires
   `AGENTTY_BENCHMARK_PROVIDER`, because one model id belongs to one provider, such as
   `kimi-k3.1-pro` or `kimi-k2.6` for `kimi`.
-- `AGENTTY_BENCHMARK_REPETITIONS` (default `1`) repeats the whole selection.
+- `AGENTTY_BENCHMARK_REPETITIONS` (default `1`) repeats the whole selection; each record
+  holds its `repetition`, starting at `1`.
 - `AGENTTY_BENCHMARK_REVISION` (default `HEAD`) selects the commit the clones check out.
 - `AGENTTY_BENCHMARK_UNPROTECTED_REVISION=1` allows a revision from before the expected
   answers were hidden, which otherwise fails: its clone spells them out, and today's
@@ -124,4 +133,8 @@ such as `outcome`, `answer`, `questions`, `failure`, `requests` with their
 `diff`; `requests`, `rejected_tool_calls`, `repaired_tool_calls`, and `turns` are empty
 on an agent CLI, and `truncated_tool_call_responses` is `0`. A run that wrote no
 summary, such as one whose model is unavailable, records only the selection and fails.
-The process prints `SUMMARY` and exits with an error when any run failed.
+
+After the last run, the process prints one `SUMMARY` line for each provider and case
+with its `passed` and `total` runs across the repetitions, then one `SUMMARY` line with
+the overall `passed`, `total`, and `results` file. It exits with an error when any run
+failed.
