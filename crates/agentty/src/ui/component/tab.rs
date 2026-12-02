@@ -21,9 +21,8 @@ const PROCESS_STATS_GAP: usize = 2;
 /// row, and its bottom rule.
 pub struct Tabs {
     current_tab: Tab,
-    /// Label of the Platform tab, or `None` when this launch does not offer
-    /// it.
-    platform_label: Option<String>,
+    /// Whether this launch offers the Platform tab.
+    has_platform_tab: bool,
     process_resources: Option<SessionResources>,
 }
 
@@ -36,16 +35,16 @@ impl Tabs {
     pub fn new(current_tab: Tab) -> Self {
         Self {
             current_tab,
-            platform_label: None,
+            has_platform_tab: false,
             process_resources: None,
         }
     }
 
-    /// Shows the Platform tab after the others under `platform_label`,
-    /// which reports its connected devices; `None` leaves the tab out.
+    /// Shows the Platform tab after the others when `has_platform_tab` is
+    /// set; otherwise leaves it out.
     #[must_use]
-    pub fn platform_label(mut self, platform_label: Option<String>) -> Self {
-        self.platform_label = platform_label;
+    pub fn platform_tab(mut self, has_platform_tab: bool) -> Self {
+        self.has_platform_tab = has_platform_tab;
 
         self
     }
@@ -64,7 +63,7 @@ impl Component for Tabs {
     /// Renders the tabs and right-aligns the process stats in the space left
     /// beside them. Tabs keep priority on narrow terminals.
     fn render(&self, frame: &mut Frame, area: Rect) {
-        let line = Line::from(tab_spans(self.current_tab, self.platform_label.as_deref()));
+        let line = Line::from(tab_spans(self.current_tab, self.has_platform_tab));
         let block = Block::default()
             .borders(Borders::BOTTOM)
             .border_style(style::border_style())
@@ -115,30 +114,26 @@ fn process_stats_label(
 }
 
 /// Returns styled tab spans with separators between the top-level tabs. The
-/// Platform tab comes last under `platform_label`, when it is offered.
-fn tab_spans(current_tab: Tab, platform_label: Option<&str>) -> Vec<Span<'static>> {
+/// Platform tab comes last when `has_platform_tab` offers it.
+fn tab_spans(current_tab: Tab, has_platform_tab: bool) -> Vec<Span<'static>> {
     let mut spans = Vec::with_capacity(2 * Tab::ALL.len() - 1);
 
     for tab in Tab::ALL {
-        let label = match tab {
-            Tab::Platform => platform_label,
-            Tab::Projects | Tab::Sessions | Tab::Settings => Some(tab.title()),
-        };
-        let Some(label) = label else {
+        if tab == Tab::Platform && !has_platform_tab {
             continue;
-        };
+        }
         if !spans.is_empty() {
             spans.push(tab_separator_span());
         }
-        spans.push(tab_span(tab, label, current_tab));
+        spans.push(tab_span(tab, current_tab));
     }
 
     spans
 }
 
 /// Returns one styled tab span with active/inactive affordance treatment.
-fn tab_span(tab: Tab, label: &str, current_tab: Tab) -> Span<'static> {
-    let label = format!(" {label} ");
+fn tab_span(tab: Tab, current_tab: Tab) -> Span<'static> {
+    let label = format!(" {} ", tab.title());
 
     if tab == current_tab {
         return Span::styled(label, style::selection_style());

@@ -536,7 +536,13 @@ async fn a_device_connected_before_forwarding_starts_reaches_the_host() {
     apply_events_until_device_connects(&mut app).await;
 
     // Assert
-    assert_eq!(app.remote_control.view().connected_device_count(), 1);
+    assert!(
+        app.remote_control
+            .view()
+            .devices
+            .iter()
+            .any(|device| device.is_connected)
+    );
     assert!(app.remote_control.reported_state.is_some());
 }
 
@@ -583,7 +589,7 @@ async fn stop_remote_control_shuts_down_and_disconnects_devices() {
     // Assert
     let view = app.remote_control.view();
     assert_eq!(view.relay, None);
-    assert_eq!(view.connected_device_count(), 0);
+    assert!(view.devices.iter().all(|device| !device.is_connected));
     assert_eq!(view.devices.len(), 1);
     assert_eq!(*probe.calls.lock().expect("calls lock"), ["shutdown"]);
 }
@@ -606,7 +612,13 @@ async fn status_forwarding_ends_once_the_server_is_gone() {
 
     // Assert
     assert_eq!(app.remote_control.view().relay, None);
-    assert_eq!(app.remote_control.view().connected_device_count(), 0);
+    assert!(
+        app.remote_control
+            .view()
+            .devices
+            .iter()
+            .all(|device| !device.is_connected)
+    );
 }
 
 #[tokio::test]
