@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 use std::ops::ControlFlow;
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ use tokio::sync::Semaphore;
 use tokio::time::{self, timeout_at};
 
 use crate::approval::{Approval, ApprovalRequest, Approved};
+use crate::auxiliary_model::AuxiliaryModel;
 use crate::bash::{BashConfig, BashError};
 use crate::budget::{BudgetLedger, Estimate, Reservation};
 use crate::builtin_tool::{BashHandler, ReadHandler, WriteHandler, read_summary};
@@ -23,7 +24,9 @@ use crate::calibration::{Calibration, ContextCalibration};
 use crate::cancellation::TurnControl;
 use crate::catalog::{ModelId, Pricing};
 use crate::context::{ContextEstimator, ContextSummaryPolicy, FitStep, SentHistory};
-use crate::delegation::{DelegateCall, DelegateLink, DelegatedWork, Delegation};
+use crate::delegation::{
+    DelegateCall, DelegateLink, DelegateModelWarning, DelegatedWork, Delegation,
+};
 use crate::effect::Effects;
 use crate::event::{
     self, EventSink, Item, ItemId, ItemKind, OpenItems, RunEventKind, SessionId, StreamedItems,
@@ -48,7 +51,6 @@ use crate::reservation::WriteJournal;
 use crate::round_summary::RoundSummaryJob;
 use crate::run::Usage;
 use crate::sandbox::SandboxWarning;
-use crate::summary_model::SummaryModel;
 use crate::tool::{
     ArgumentRepair, Builtin, DELEGATE_NAME, MAX_TOOL_RESULT_BYTES, MalformedArguments,
     ReadArguments, ToolCall, ToolCallArguments, ToolDefinition, UnknownToolCall,
@@ -162,6 +164,13 @@ pub(crate) struct Engine<'a> {
     /// records the run's requests with the delegating turn; `None` for a
     /// turn's own run.
     pub(crate) delegate: Option<&'a DelegateLink>,
+    /// Model that answers the children of the turn's `delegate` calls in
+    /// place of [`Self::model`], when the host named one.
+    pub(crate) delegate_model: Option<&'a AuxiliaryModel>,
+    /// Warning that a model named for delegated children was dropped, which
+    /// the first turn to run takes and reports; `None` for a run that is
+    /// not a turn's own, such as a child loop or a compaction.
+    pub(crate) delegate_warning: Option<&'a Mutex<Option<DelegateModelWarning>>>,
     pub(crate) effects: Effects,
     /// Sink of a run that streams its events.
     pub(crate) events: Option<Arc<EventSink>>,
@@ -190,7 +199,7 @@ pub(crate) struct Engine<'a> {
     pub(crate) session: Option<SessionId>,
     /// Model that answers the turn's round summary requests in place of
     /// [`Self::model`], when the harness resolved one.
-    pub(crate) summary_model: Option<&'a SummaryModel>,
+    pub(crate) summary_model: Option<&'a AuxiliaryModel>,
 }
 
 /// The `bash` configuration a turn's commands run with, and the warning to
@@ -247,6 +256,16 @@ impl Engine<'_> {
             .state
             .sandbox_warning
             .clone_from(&self.bash.warning);
+        progress.state.delegate_model_warning = self.delegate_warning.and_then(|pending| {
+            pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+        });
+        if let Some(warning) = &progress.state.delegate_model_warning {
+            self.publish(RunEventKind::DelegateModelDropped(warning.clone()))
+                .await;
+        }
         // A turn's wall-clock limit also covers the compaction before it.
         let deadline = self.options.limits().deadline(
             self.prior_requests
@@ -2035,7 +2054,7 @@ struct Answerer<'a> {
     /// The summary model this answerer is, which sets its own reasoning
     /// depth and is not bound by the turn's output cap; `None` for the
     /// turn's own model.
-    summary: Option<&'a SummaryModel>,
+    summary: Option<&'a AuxiliaryModel>,
 }
 
 impl Answerer<'_> {
@@ -2259,6 +2278,9 @@ struct TurnState {
     running_tools: bool,
     /// Why the turn's `bash` runs without the native sandbox it selected.
     sandbox_warning: Option<SandboxWarning>,
+    /// The warning that a model named for delegated children was dropped,
+    /// when this turn is the first to run since.
+    delegate_model_warning: Option<DelegateModelWarning>,
     /// The turn's switch to its model's fallback structured-output mode,
     /// if it made one.
     structured_output_fallbacks: Vec<StructuredOutputFallback>,
@@ -2333,6 +2355,7 @@ impl TurnState {
             overflow: OverflowRecovery::default(),
             running_tools: false,
             sandbox_warning: None,
+            delegate_model_warning: None,
             structured_output_fallbacks: Vec::new(),
             continuations: Continuations::default(),
         }
@@ -2369,6 +2392,7 @@ impl TurnState {
         .with_context_overflow_recoveries(self.overflow.recoveries)
         .with_context_summary_failures(self.context_fit.summary_failures())
         .with_sandbox_warning(self.sandbox_warning.clone())
+        .with_delegate_model_warning(self.delegate_model_warning.clone())
         .with_structured_output_fallbacks(std::mem::take(&mut self.structured_output_fallbacks))
         .with_output_continuations(self.continuations.count, self.continuations.incomplete)
         .with_repaired_tool_calls(std::mem::take(&mut self.rounds.repaired))
