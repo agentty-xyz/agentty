@@ -1520,6 +1520,10 @@ fn delegate_models_stay_on_the_session_models_server() {
         )
         .model(
             served_spec("kimi/small", ModelProvider::Kimi),
+            Arc::new(kimi_client("https://kimi.test/v1")),
+        )
+        .model(
+            served_spec("kimi/mirror", ModelProvider::Kimi),
             Arc::new(kimi_client("https://kimi-mirror.test/v1")),
         )
         .assign(Role::SMART, ["local/smart"])
@@ -1555,7 +1559,8 @@ fn delegate_models_stay_on_the_session_models_server() {
     // Act
     let same_endpoint = named("local/smart", "local/small");
     let other_endpoint = named("local/smart", "gateway/small");
-    let one_service = named("kimi/smart", "kimi/small");
+    let built_in_same = named("kimi/smart", "kimi/small");
+    let built_in_other = named("kimi/smart", "kimi/mirror");
     let other_provider = named("kimi/smart", "local/small");
     let registered_same = registered.set_delegate_model(&entry("local/small"));
     let registered_other = registered.set_delegate_model(&entry("gateway/small"));
@@ -1563,7 +1568,9 @@ fn delegate_models_stay_on_the_session_models_server() {
     // Assert
     assert_eq!(same_endpoint, Ok(Some(ModelId::new("local/small"))));
     assert!(other_endpoint.is_err_and(|error| error.starts_with("delegate model `gateway/small`")));
-    assert_eq!(one_service, Ok(Some(ModelId::new("kimi/small"))));
+    // One built-in provider on two base URLs is two servers as well.
+    assert_eq!(built_in_same, Ok(Some(ModelId::new("kimi/small"))));
+    assert!(built_in_other.is_err_and(|error| error.starts_with("delegate model `kimi/mirror`")));
     assert!(other_provider.is_err());
     assert!(registered_same.is_ok());
     assert!(registered_other.is_err());
@@ -1571,6 +1578,72 @@ fn delegate_models_stay_on_the_session_models_server() {
         registered.delegate_model().map(ModelId::as_str),
         Some("local/small")
     );
+}
+
+#[cfg(feature = "providers-compat")]
+#[tokio::test]
+async fn a_built_in_delegate_model_on_another_base_url_is_refused_when_set_and_after_a_switch() {
+    // Arrange
+    let kimi = |id: &str, base_url: &str| {
+        (
+            served_spec(id, ModelProvider::Kimi),
+            Arc::new(kimi_client(base_url)) as Arc<dyn Model>,
+        )
+    };
+    let catalog = [
+        kimi("kimi/smart", "https://kimi.test/v1"),
+        kimi("kimi/small", "https://kimi.test/v1"),
+        kimi("kimi/mirror", "https://kimi-mirror.test/v1"),
+        kimi("kimi/moved", "https://kimi-mirror.test/v1"),
+    ]
+    .into_iter()
+    .fold(ModelCatalog::builder(), |builder, (spec, model)| {
+        builder.model(spec, model)
+    })
+    .assign(Role::SMART, ["kimi/smart"])
+    .build()
+    .expect("catalog should build");
+    let catalog = Arc::new(catalog);
+    let entry = |id: &str| {
+        catalog
+            .resolve(&ModelId::new(id).into())
+            .expect("cataloged model")
+    };
+    let mut registry = ModelRegistry::new();
+    registry
+        .register_catalog_entry(&entry("kimi/moved"), "1")
+        .expect("entry registers");
+    let mut harness = Harness::builder()
+        .catalog(Arc::clone(&catalog))
+        .delegate_model_selector(ModelId::new("kimi/small"))
+        .store(Arc::new(MemoryStore::new()))
+        .build()
+        .expect("a delegate model on the session model's base URL");
+    let mut session = harness
+        .session("moving", object_schema())
+        .create()
+        .await
+        .expect("session");
+
+    // Act
+    let set = harness.set_delegate_model(&entry("kimi/mirror"));
+    session
+        .switch_model(&registry, "kimi/moved")
+        .await
+        .expect("switch to another base URL");
+
+    // Assert
+    assert!(matches!(
+        set.expect_err("another base URL")
+            .get_ref()
+            .downcast_ref::<HarnessBuildError>(),
+        Some(HarnessBuildError::DelegateModelUnsupported { id }) if id.as_str() == "kimi/mirror"
+    ));
+    assert_eq!(
+        harness.delegate_model().map(ModelId::as_str),
+        Some("kimi/small")
+    );
+    assert_eq!(session.delegate_model(), None);
 }
 
 #[cfg(any(feature = "providers-compat", feature = "providers-openai"))]
