@@ -8,27 +8,29 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use askama::Template;
 use serde_json::{Value, json};
 use tokio::time;
 
+use crate::argument_repair;
 use crate::calibration::ContextCalibration;
 use crate::catalog::Pricing;
 use crate::context::ContextSummaryPolicy;
+use crate::delegate_answer::DelegateAnswer;
 use crate::effect::Effects;
 use crate::engine::{Engine, PriorRequests, TurnBash};
 use crate::event::{DelegateToolActivity, EventSink, RunEventKind};
 use crate::lifecycle::LifecycleId;
 use crate::limit::{LimitKind, RunLimits};
 use crate::model::{ModelError, ModelMessage, ModelRequest};
+use crate::read::ReadTool;
 use crate::request_option::OutputMode;
 use crate::reservation::WriteJournal;
 use crate::run::Usage;
+use crate::schema_contract::{self, OutputSchema};
 use crate::template_text::without_final_newline;
 use crate::tool::{ArgumentRepair, ToolCall, ToolDefinition, ToolSet};
 use crate::turn::{DelegateOutcome, ModelRequestActivity, ToolActivity, TurnError, TurnOptions};
 use crate::usage::TurnUsage;
-use crate::{argument_repair, schema_contract};
 
 /// Model requests one child may send unless
 /// [`Delegation::with_max_model_requests`] sets another cap.
@@ -70,20 +72,9 @@ const TURN_LIMIT_HINT: &str =
     without_final_newline(include_str!("template/delegate_turn_limit_hint.txt"));
 
 /// Reason of the result that answers a `delegate` call whose child was cut
-/// short at its output limit before it wrote any answer.
+/// short at its output limit before it finished its answer.
 const CUT_SHORT: &str =
     without_final_newline(include_str!("template/delegate_cut_short_reason.txt"));
-
-/// Note that ends a child's answer still cut short at its output limit.
-const INCOMPLETE_ANSWER_NOTE: &str =
-    without_final_newline(include_str!("template/delegate_incomplete_answer_note.txt"));
-
-/// Note that ends a child's answer cut at the delegation's answer size.
-#[derive(Template)]
-#[template(path = "delegate_answer_cut_note.txt", escape = "none")]
-struct AnswerCutNoteTemplate {
-    max_bytes: usize,
-}
 
 /// Turns on the experimental `delegate` tool for one run or turn, with the
 /// bounds of each child it starts.
@@ -96,8 +87,20 @@ struct AnswerCutNoteTemplate {
 /// instructions and no repository instruction files, and only the built-in
 /// `read` tool on the turn's repository and comparison base. The child
 /// cannot write, run commands, ask for approval, or delegate again, and it
-/// is not recorded in the session; its answer, cut to
-/// [`Self::max_answer_bytes`], is the call's result.
+/// is not recorded in the session.
+///
+/// The child answers with a summary and the locations that support it,
+/// each a path in the worktree, a line, and text quoted from that line.
+/// The harness reads every cited line as the `read` tool would and compares
+/// it with the quote after trimming surrounding whitespace: the quote must
+/// equal the line or be a part of it at least 8 bytes long. A child whose
+/// answer fails gets one correction that names what the harness found, and
+/// answers again within its request cap. The call's result is JSON of at
+/// most [`Self::max_answer_bytes`] with a `status` of `verified` or
+/// `unverified`, the `summary`, and the `locations`; an unverified result
+/// marks each location that did not match with `"verified": false`. An
+/// answer without locations is verified only when the child says it found
+/// nothing. The checks are not tool calls and count toward no limit.
 ///
 /// The child's model requests draw on the turn's budget ledger and count,
 /// with its tool calls, toward the turn's [`crate::RunLimits`], which keep
@@ -125,10 +128,13 @@ impl Delegation {
         }
     }
 
-    /// Bounds the UTF-8 bytes of a child's answer the delegating model
-    /// receives; a longer answer is cut at a character boundary and marked
-    /// as cut. A child's `read` results never reach the delegating turn, so
-    /// this is the only bound on what one call adds to its context.
+    /// Bounds the UTF-8 bytes of the JSON result the delegating model
+    /// receives for a child's answer. A longer result first drops locations
+    /// from the end, counted in its `omitted_locations`, and then cuts the
+    /// summary at a character boundary; it stays valid JSON, so a cap below
+    /// its fixed fields, a few hundred bytes, is exceeded by them. A child's
+    /// `read` results never reach the delegating turn, so this is the only
+    /// bound on what one call adds to its context.
     #[must_use]
     pub fn with_max_answer_bytes(mut self, bytes: NonZeroUsize) -> Self {
         self.max_answer_bytes = bytes;
@@ -137,7 +143,9 @@ impl Delegation {
     }
 
     /// Bounds the model requests one child may send, counting re-sent
-    /// requests. A child that reaches the cap stops without an answer.
+    /// requests and those of its correction. A child that reaches the cap
+    /// stops without an answer, or, during its correction, with its first
+    /// answer unverified.
     #[must_use]
     pub fn with_max_model_requests(mut self, requests: NonZeroU32) -> Self {
         self.max_model_requests = requests;
@@ -319,6 +327,55 @@ type Answer = (String, ToolActivity);
 /// and the hint its result gives the model.
 type Refusal = (DelegateOutcome, String, &'static str);
 
+/// What one loop of a child returned: its final output with the messages
+/// of its conversation, or why it stopped.
+type Finished = Result<(Value, Vec<ModelMessage>), TurnError>;
+
+/// The child of one `delegate` call, ready to run.
+struct Child {
+    /// Options of the child's loops.
+    options: TurnOptions,
+    /// Reads the lines the child's answer cites.
+    reader: ReadTool,
+    /// The child's first request.
+    request: ModelRequest,
+    /// Schema of the child's answer.
+    schema: OutputSchema,
+}
+
+/// How a `delegate` call was answered.
+struct Answered {
+    /// Corrections the child was asked for.
+    corrections: u32,
+    outcome: DelegateOutcome,
+    /// Result the delegating model receives.
+    result: String,
+    /// Tool calls the child's model requested.
+    tool_calls: usize,
+    /// Whether the harness verified the child's answer.
+    verified: bool,
+}
+
+impl Answered {
+    /// Describes a call that ended with `outcome` and no answer, for
+    /// `reason`, with `hint` on what to do next, after the child's model
+    /// requested `tool_calls` tool calls.
+    fn without_answer(
+        outcome: DelegateOutcome,
+        reason: &str,
+        hint: &str,
+        tool_calls: usize,
+    ) -> Self {
+        Self {
+            corrections: 0,
+            outcome,
+            result: failure_result(outcome, reason, hint),
+            tool_calls,
+            verified: false,
+        }
+    }
+}
+
 impl<'a> DelegateCall<'a> {
     /// Runs the child loop that answers the call and returns the call's
     /// result with its activity: the child's answer, or a result that says
@@ -329,33 +386,35 @@ impl<'a> DelegateCall<'a> {
         Box::pin(async move {
             let started_at = Instant::now();
             let first_request = self.work.next_request_index;
-            let (outcome, result, tool_calls) = match self.child_turn() {
-                Ok((request, options)) => self.run_child(request, &options).await,
-                Err((outcome, reason, hint)) => {
-                    (outcome, failure_result(outcome, &reason, hint), 0)
-                }
+            let answered = match self.child() {
+                Ok(child) => self.run_child(child).await,
+                Err((outcome, reason, hint)) => Answered::without_answer(outcome, &reason, hint, 0),
             };
             let activity = ToolActivity::Delegate {
+                corrections: answered.corrections,
                 duration: started_at.elapsed(),
                 model_requests: self.work.next_request_index - first_request,
-                outcome,
-                tool_calls,
+                outcome: answered.outcome,
+                tool_calls: answered.tool_calls,
+                verified: answered.verified,
             };
 
-            (result, activity)
+            (answered.result, activity)
         })
     }
 
-    /// Returns the child's first request and options: the task prompt and
-    /// the call's question, answered in text with only the built-in `read`
-    /// on the turn's comparison base, within what the turn's limits leave
-    /// and the delegation's request cap.
+    /// Returns the call's child: its first request, the task prompt and the
+    /// call's question, and its options, which answer in the delegated
+    /// answer's schema with only the built-in `read` on the turn's
+    /// comparison base, within what the turn's limits leave and the
+    /// delegation's request cap.
     ///
     /// # Errors
     /// Returns the outcome, reason, and hint of a call no child can answer:
     /// one without a question, in a turn whose limits leave a child
-    /// nothing, or on a model without text output.
-    fn child_turn(&mut self) -> Result<(ModelRequest, TurnOptions), Refusal> {
+    /// nothing, on a model that rejects the answer's schema, or without a
+    /// repository.
+    fn child(&mut self) -> Result<Child, Refusal> {
         let question = question(self.call, self.repairs).map_err(|reason| {
             (
                 DelegateOutcome::InvalidArguments,
@@ -364,17 +423,21 @@ impl<'a> DelegateCall<'a> {
             )
         })?;
         let parent = self.engine.options;
-        let limits = self.child_limits().map_err(|limit| {
-            (
-                DelegateOutcome::LimitReached,
-                format!("this call did not run: the run's {limit} limit leaves a helper nothing"),
-                turn_limit_hint(limit),
-            )
-        })?;
-        OutputMode::Text
-            .check_model(self.engine.model.as_ref())
-            .map_err(|error| (DelegateOutcome::Failed, error.to_string(), UNANSWERED_HINT))?;
-        let mut options = TurnOptions::from_output(OutputMode::Text)
+        let limits = self
+            .child_limits(self.delegation.max_model_requests)
+            .map_err(|limit| {
+                (
+                    DelegateOutcome::LimitReached,
+                    format!(
+                        "this call did not run: the run's {limit} limit leaves a helper nothing"
+                    ),
+                    turn_limit_hint(limit),
+                )
+            })?;
+        let (schema, reader) = self
+            .answer_contract()
+            .map_err(|reason| (DelegateOutcome::Failed, reason, UNANSWERED_HINT))?;
+        let mut options = TurnOptions::from_output(schema.clone())
             .with_tools(ToolSet::empty().with_read())
             .with_generation(parent.generation())
             .with_limits(limits);
@@ -382,21 +445,56 @@ impl<'a> DelegateCall<'a> {
             options = options.with_comparison_base(base.clone());
         }
         let history = vec![ModelMessage::System(CHILD_PROMPT.to_string())];
-        let request = ModelRequest::with_history(history, question, OutputMode::Text)
+        let request = ModelRequest::with_history(history, question, schema.clone())
             .with_generation(options.generation());
 
-        Ok((request, options))
+        Ok(Child {
+            options,
+            reader,
+            request,
+            schema,
+        })
     }
 
-    /// Returns the limits of a child started now: what the turn's limits
-    /// leave after its requests and tool calls so far, its children's among
-    /// them, less the request and tool call kept back for the turn.
+    /// Returns the schema a child answers in and the reader that checks the
+    /// lines its answer cites, which reads the turn's worktree as its
+    /// `read` tool does.
+    ///
+    /// # Errors
+    /// Returns why no child can answer: the turn's model rejects the
+    /// schema, or the turn has no repository.
+    fn answer_contract(&self) -> Result<(OutputSchema, ReadTool), String> {
+        let schema = schema_contract::delegate_answer_schema()
+            .as_ref()
+            .map_err(ToString::to_string)?
+            .clone();
+        OutputMode::Json(schema.clone())
+            .check_model(self.engine.model.as_ref())
+            .map_err(|error| error.to_string())?;
+        let repository = self
+            .engine
+            .repository
+            .ok_or_else(|| TurnError::RepositoryRequired.to_string())?;
+        let reader = ReadTool::with_git(
+            Arc::clone(self.engine.file_system),
+            repository.root().to_path_buf(),
+            repository.git_executable().to_path_buf(),
+            None,
+        );
+
+        Ok((schema, reader))
+    }
+
+    /// Returns the limits of a child started now that may send at most
+    /// `max_requests` model requests: what the turn's limits leave after
+    /// its requests and tool calls so far, its children's among them, less
+    /// the request and tool call kept back for the turn.
     ///
     /// # Errors
     /// Returns the turn's limit that leaves a child nothing.
-    fn child_limits(&self) -> Result<RunLimits, LimitKind> {
+    fn child_limits(&self, max_requests: NonZeroU32) -> Result<RunLimits, LimitKind> {
         self.engine.options.limits().delegated(
-            self.delegation.max_model_requests,
+            max_requests,
             self.work.next_request_index,
             self.work.used_tokens(),
             self.requested_tool_calls
@@ -404,14 +502,97 @@ impl<'a> DelegateCall<'a> {
         )
     }
 
-    /// Runs the child loop from `request` under `options` and returns how
-    /// it answered, the call's result, and the tool calls its model
-    /// requested. The child's request indexes continue the turn's.
-    async fn run_child(
+    /// Returns the limits of the correction of a child whose first request
+    /// took the index `first_request`: what its request cap and the turn's
+    /// limits still leave, or `None` when they leave it no request.
+    fn correction_limits(&self, first_request: u64) -> Option<RunLimits> {
+        let sent = self.work.next_request_index - first_request;
+        let left = u64::from(self.delegation.max_model_requests.get()).saturating_sub(sent);
+        let left = u32::try_from(left).ok().and_then(NonZeroU32::new)?;
+
+        self.child_limits(left).ok()
+    }
+
+    /// Runs `child` and returns how the call was answered. An answer whose
+    /// locations do not all match the worktree is sent back to the child
+    /// once, in a second loop that continues its conversation with what
+    /// the harness found, while the delegation's request cap and the
+    /// turn's limits leave that loop a request; the answer that stands is
+    /// the corrected one, or the first when the correction gives none.
+    /// Invalid output is the loop's own to correct and uses none of this.
+    async fn run_child(&mut self, child: Child) -> Answered {
+        let Child {
+            options,
+            reader,
+            request,
+            schema,
+        } = child;
+        let first_request = self.work.next_request_index;
+        let (finished, mut tool_calls) = self.run_loop(request, &options).await;
+        let (output, messages) = match finished {
+            Ok(finished) => finished,
+            Err(error) => {
+                let outcome = failure_outcome(&error);
+                // The turn's own limit, not the delegation's cap, stopped
+                // the child when it leaves another child nothing either.
+                let hint = match &error {
+                    TurnError::BudgetRefused { limit } => turn_limit_hint(*limit),
+                    TurnError::LimitReached { .. } => self
+                        .child_limits(self.delegation.max_model_requests)
+                        .err()
+                        .map_or(UNANSWERED_HINT, turn_limit_hint),
+                    _ => UNANSWERED_HINT,
+                };
+
+                return Answered::without_answer(outcome, &error.to_string(), hint, tool_calls);
+            }
+        };
+        // Output still cut short at the output limit is no answer.
+        let Some(mut answer) = DelegateAnswer::parse(output) else {
+            let outcome = DelegateOutcome::NoAnswer;
+
+            return Answered::without_answer(outcome, CUT_SHORT, UNANSWERED_HINT, tool_calls);
+        };
+        let mut verification = answer.verify(&reader).await;
+        let mut corrections = 0;
+        if !verification.verified()
+            && let Some(limits) = self.correction_limits(first_request)
+        {
+            corrections = 1;
+            let feedback = answer.correction(&verification);
+            let request = ModelRequest::with_history(messages, feedback, schema)
+                .with_generation(options.generation());
+            let (finished, corrected_tool_calls) =
+                self.run_loop(request, &options.with_limits(limits)).await;
+            tool_calls = tool_calls.saturating_add(corrected_tool_calls);
+            // A correction that fails or gives no answer leaves the first
+            // answer, unverified.
+            if let Some(corrected) = finished
+                .ok()
+                .and_then(|(output, _)| DelegateAnswer::parse(output))
+            {
+                verification = corrected.verify(&reader).await;
+                answer = corrected;
+            }
+        }
+
+        Answered {
+            corrections,
+            outcome: DelegateOutcome::Answered,
+            result: answer.to_result(&verification, self.delegation.max_answer_bytes),
+            tool_calls,
+            verified: verification.verified(),
+        }
+    }
+
+    /// Runs one loop of the child from `request` under `options` and
+    /// returns what it finished with and the tool calls its model
+    /// requested. The loop's request indexes continue the turn's.
+    async fn run_loop(
         &mut self,
         request: ModelRequest,
         options: &TurnOptions,
-    ) -> (DelegateOutcome, String, usize) {
+    ) -> (Finished, usize) {
         let parent = self.engine;
         // The child's requests carry another prompt and tool set than the
         // turn's, so they calibrate estimates of their own, not the turn's.
@@ -458,12 +639,16 @@ impl<'a> DelegateCall<'a> {
             session: None,
             summary_model: None,
         };
-        let (next_request_index, report, answer) =
+        let (next_request_index, report, finished) =
             match child.run(request, self.turn_id, None).await {
                 Ok(finished) => {
                     let (output, report) = finished.outcome.into_parts();
 
-                    (finished.next_request_index, Some(report), Ok(output))
+                    (
+                        finished.next_request_index,
+                        Some(report),
+                        Ok((output, finished.messages)),
+                    )
                 }
                 Err(failure) => (
                     failure.next_request_index,
@@ -471,47 +656,12 @@ impl<'a> DelegateCall<'a> {
                     Err(failure.error),
                 ),
             };
-        // A child that failed before its first request reports no index.
+        // A loop that failed before its first request reports no index.
         self.work.next_request_index = self.work.next_request_index.max(next_request_index);
-        let (tool_calls, incomplete) = report.map_or((0, false), |report| {
-            (report.tool_calls().len(), report.output_incomplete())
-        });
+        let tool_calls = report.map_or(0, |report| report.tool_calls().len());
         self.work.tool_calls = self.work.tool_calls.saturating_add(tool_calls);
-        let (outcome, result) = match answer {
-            Ok(output) => {
-                let answer = output.as_str().unwrap_or_default();
-                // An answer cut short at the output limit may hold nothing.
-                if answer.trim().is_empty() {
-                    let outcome = DelegateOutcome::NoAnswer;
 
-                    (outcome, failure_result(outcome, CUT_SHORT, UNANSWERED_HINT))
-                } else {
-                    let max_bytes = self.delegation.max_answer_bytes;
-
-                    (
-                        DelegateOutcome::Answered,
-                        answer_result(answer, max_bytes, incomplete),
-                    )
-                }
-            }
-            Err(error) => {
-                let outcome = failure_outcome(&error);
-                // The turn's own limit, not the delegation's cap, stopped
-                // the child when it leaves another child nothing either.
-                let hint = match &error {
-                    TurnError::BudgetRefused { limit } => turn_limit_hint(*limit),
-                    TurnError::LimitReached { .. } => self
-                        .child_limits()
-                        .err()
-                        .map_or(UNANSWERED_HINT, turn_limit_hint),
-                    _ => UNANSWERED_HINT,
-                };
-
-                (outcome, failure_result(outcome, &error.to_string(), hint))
-            }
-        };
-
-        (outcome, result, tool_calls)
+        (finished, tool_calls)
     }
 }
 
@@ -543,26 +693,6 @@ fn question(call: &ToolCall, repairs: &mut Vec<ArgumentRepair>) -> Result<String
         .filter(|question| !question.is_empty())
         .map(str::to_string)
         .ok_or_else(|| "`question` must be a non-empty string".to_string())
-}
-
-/// Returns the result of a `delegate` call the child answered with
-/// `answer`: the answer itself, cut at a character boundary to `max_bytes`
-/// and then marked as cut, and marked as unfinished when the child's
-/// output is `incomplete`, still cut short after its continuations.
-fn answer_result(answer: &str, max_bytes: NonZeroUsize, incomplete: bool) -> String {
-    let max_bytes = max_bytes.get();
-    let unfinished = if incomplete {
-        format!("\n{INCOMPLETE_ANSWER_NOTE}")
-    } else {
-        String::new()
-    };
-    if answer.len() <= max_bytes {
-        return format!("{answer}{unfinished}");
-    }
-    let kept = &answer[..answer.floor_char_boundary(max_bytes)];
-    let cut = AnswerCutNoteTemplate { max_bytes };
-
-    format!("{kept}\n{cut}{unfinished}")
 }
 
 /// Returns the hint for a `delegate` call that the turn's own `limit`
