@@ -423,10 +423,13 @@ async fn review(
   `usage.cost`, with `PricingSource::Endpoint`. Only a provider specification that opts
   in reads it: `ProviderSpec::openai_compatible`, for the endpoint the user configures,
   or a host's own specification with `ProviderSpec::with_reported_cost(true)`; every
-  other provider surfaces no cost. The value is taken to be US dollars, the harness
-  sends no field to ask for it, and a model with prices ignores it, because a gateway's
-  figure need not be the whole charge. A run's cost needs every one of its requests to
-  have one.
+  other provider surfaces no cost. `ModelConfiguration::client_from_environment` turns
+  it off for `ModelProvider::OpenAiCompatible` when `OPENAI_COMPATIBLE_REPORTED_COST` is
+  `0` or `false`, for an endpoint that reports credits or another currency, and rejects
+  a value other than those, `1`, and `true`. The value is taken to be US dollars, the
+  harness sends no field to ask for it, and a model with prices ignores it, because a
+  gateway's figure need not be the whole charge. A run's cost needs every one of its
+  requests to have one.
 - **Runs stream typed events.** `run.into_parts()` returns an `EventStream` (a
   `futures::Stream` of `RunEvent`) and a `RunHandle`. `EventStream::run_id` returns the
   run ID before the run starts. Each event has the run ID, a gap-free `seq`, and a

@@ -16,6 +16,11 @@ pub(crate) const OPENAI_COMPATIBLE_BASE_URL_ENV: &str = "OPENAI_COMPATIBLE_BASE_
 pub const OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV: &str = "OPENAI_COMPATIBLE_CONTEXT_WINDOW";
 /// Environment variable declaring the tokens reserved for one response.
 pub const OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV: &str = "OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS";
+/// Environment variable deciding whether the cost the endpoint reports with
+/// its usage is read, as US dollars: `1` or `true` (the default) reads it,
+/// and `0` or `false` ignores it, for an endpoint that reports credits or
+/// another currency.
+pub const OPENAI_COMPATIBLE_REPORTED_COST_ENV: &str = "OPENAI_COMPATIBLE_REPORTED_COST";
 
 /// Context window assumed when none is declared and the server reports
 /// none: 32,768 tokens. Such a server must run the model with at least this
@@ -137,6 +142,26 @@ fn token_count(
         .filter(|count| *count > 0)
         .map(Some)
         .ok_or(ModelConfigurationError::InvalidTokenCount { name, value })
+}
+
+/// Returns whether the cost an OpenAI-compatible endpoint reports is read,
+/// from [`OPENAI_COMPATIBLE_REPORTED_COST_ENV`]: `true` when it is unset or
+/// blank.
+pub(crate) fn reported_cost(
+    mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
+) -> Result<bool, ModelConfigurationError> {
+    let name = OPENAI_COMPATIBLE_REPORTED_COST_ENV;
+    let value = match environment(name) {
+        Ok(value) => value,
+        Err(env::VarError::NotPresent) => return Ok(true),
+        Err(source) => return Err(ModelConfigurationError::Environment { name, source }),
+    };
+
+    match value.trim() {
+        "" | "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        _ => Err(ModelConfigurationError::InvalidSwitch { name, value }),
+    }
 }
 
 /// Returns a client for the OpenAI-compatible server at

@@ -22,7 +22,7 @@ use ag_harness::model::{
 use ag_harness::provider::{
     DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, ModelConfiguration,
     ModelConfigurationError, ModelProvider, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV,
-    OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV,
+    OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV, OPENAI_COMPATIBLE_REPORTED_COST_ENV,
 };
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::SessionInfo;
@@ -337,7 +337,9 @@ fn provider_help() -> String {
         help,
         "\nOpenAI-compatible context, matching the server's own window:\n  \
          {OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV} (default {DEFAULT_CONTEXT_WINDOW_TOKENS} tokens), \
-         {OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV} (default {DEFAULT_MAX_OUTPUT_TOKENS})"
+         {OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV} (default \
+         {DEFAULT_MAX_OUTPUT_TOKENS})\nOpenAI-compatible cost the endpoint reports, read as US \
+         dollars:\n  {OPENAI_COMPATIBLE_REPORTED_COST_ENV} (default 1; 0 ignores it)"
     );
 
     help

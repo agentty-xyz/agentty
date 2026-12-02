@@ -478,8 +478,9 @@ switch.
   unasked in `usage.cost`: that amount, taken to be US dollars, is the request's cost.
   Reading it is a per-specification opt-in (`ProviderSpec::with_reported_cost`), on only
   for `openai-compatible`, the endpoint the user configures, so no other built-in
-  provider surfaces a cost. A model with prices ignores it, since a gateway's figure
-  need not be the whole charge. For the same reason a bring-your-own-key response
+  provider surfaces a cost; `OPENAI_COMPATIBLE_REPORTED_COST=0` turns it off for an
+  endpoint that reports another unit. A model with prices ignores it, since a gateway's
+  figure need not be the whole charge. For the same reason a bring-your-own-key response
   (`is_byok: true`) reports no cost: its `cost` leaves out what the provider bills
   directly. No request field asks for it, so other servers see no unknown field, and the
   amount is converted to micro-USD from its decimal text, rounded half up. The optional

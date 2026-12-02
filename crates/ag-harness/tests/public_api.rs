@@ -1066,11 +1066,14 @@ fn external_consumer_configures_every_catalog_provider() {
             ModelConfiguration::new(**provider, model(provider))
                 .base_url("https://models.example/v1")
                 .client_from_environment(|name| {
-                    Ok(if name == "CHATGPT_AUTH_FILE" {
-                        auth_file.clone()
+                    if name == "CHATGPT_AUTH_FILE" {
+                        Ok(auth_file.clone())
+                    } else if name == provider.api_key_environment() {
+                        Ok("test-key".to_string())
                     } else {
-                        "test-key".to_string()
-                    })
+                        // A provider's other settings keep their defaults.
+                        Err(std::env::VarError::NotPresent)
+                    }
                 })
                 .expect("catalog provider should construct a client")
         })

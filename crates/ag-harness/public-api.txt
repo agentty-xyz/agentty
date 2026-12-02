@@ -2031,6 +2031,9 @@ pub ag_harness::provider::ModelConfigurationError::BaseUrl::name: &'static str
 pub ag_harness::provider::ModelConfigurationError::Environment
 pub ag_harness::provider::ModelConfigurationError::Environment::name: &'static str
 pub ag_harness::provider::ModelConfigurationError::Environment::source: std::env::VarError
+pub ag_harness::provider::ModelConfigurationError::InvalidSwitch
+pub ag_harness::provider::ModelConfigurationError::InvalidSwitch::name: &'static str
+pub ag_harness::provider::ModelConfigurationError::InvalidSwitch::value: alloc::string::String
 pub ag_harness::provider::ModelConfigurationError::InvalidTokenCount
 pub ag_harness::provider::ModelConfigurationError::InvalidTokenCount::name: &'static str
 pub ag_harness::provider::ModelConfigurationError::InvalidTokenCount::value: alloc::string::String
@@ -2361,6 +2364,7 @@ pub const ag_harness::provider::MUSE_SPARK_1_3: &str
 pub const ag_harness::provider::MUSE_SPARK_1_3_CONTRIBUTOR: &str
 pub const ag_harness::provider::OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV: &str
 pub const ag_harness::provider::OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV: &str
+pub const ag_harness::provider::OPENAI_COMPATIBLE_REPORTED_COST_ENV: &str
 pub const ag_harness::provider::QWEN3_7_FLASH: &str
 pub const ag_harness::provider::QWEN3_8_FLASH: &str
 pub const ag_harness::provider::QWEN3_8_MAX: &str

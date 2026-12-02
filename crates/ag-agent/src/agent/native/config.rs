@@ -23,8 +23,8 @@ use ag_harness::model::{
     ModelRequest, ReasoningEffort,
 };
 use ag_harness::provider::{
-    ChatGptConfig, CostTier, LocalServerKind, ModelConfiguration, ModelProvider,
-    OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, RunningModel, chatgpt_auth_file_in,
+    ChatGptConfig, CostTier, LocalServerKind, ModelConfiguration, ModelConfigurationError,
+    ModelProvider, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, RunningModel, chatgpt_auth_file_in,
 };
 use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::store::SqliteStore;
@@ -1078,7 +1078,9 @@ impl ModelSelection {
         let client = configuration
             .client_from_environment(lookup(environment))
             .map_err(|error| {
-                let remedy = if self.provider.requires_sign_in() {
+                let remedy = if let ModelConfigurationError::InvalidSwitch { name, .. } = &error {
+                    format!("Fix {name} before starting Agentty.")
+                } else if self.provider.requires_sign_in() {
                     format!("Run `{CHATGPT_SIGN_IN_COMMAND}`, then retry.")
                 } else if self.provider.requires_api_key() {
                     "Pick the model with `/model` to paste its API key, then retry.".to_string()
@@ -1137,9 +1139,16 @@ impl ModelSelection {
             })
             .map_err(failure("Invalid resume-only harness model"))?
         } else {
+            // Only the key gets a placeholder; any other setting the
+            // provider reads keeps its default.
+            let key_variable = self.provider.api_key_environment();
             ModelConfiguration::new(self.provider, &self.model)
                 .base_url(RESUME_ONLY_BASE_URL)
-                .client_from_environment(|_| Ok(RESUME_ONLY_API_KEY.to_string()))
+                .client_from_environment(|name| {
+                    (name == key_variable)
+                        .then(|| RESUME_ONLY_API_KEY.to_string())
+                        .ok_or(env::VarError::NotPresent)
+                })
                 .map_err(failure("Invalid resume-only harness model"))?
         };
         let metadata = client.metadata().clone();

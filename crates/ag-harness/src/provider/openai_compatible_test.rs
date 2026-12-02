@@ -11,11 +11,11 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::{
     DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, MAX_REPORTED_CONTEXT_WINDOW_TOKENS,
     OPENAI_COMPATIBLE_BASE_URL_ENV, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV,
-    OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV, OpenAiCompatibleConfig, local_server,
-    profile_from_environment, running_profile,
+    OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV, OPENAI_COMPATIBLE_REPORTED_COST_ENV,
+    OpenAiCompatibleConfig, local_server, profile_from_environment, reported_cost, running_profile,
 };
 use crate::model::{HeuristicContextEstimator, Model, ModelClient, ModelProfile, ModelRequest};
-use crate::provider::catalog::ModelConfigurationError;
+use crate::provider::catalog::{ModelConfiguration, ModelConfigurationError, ModelProvider};
 use crate::schema_contract::OutputSchema;
 use crate::store_fixture::image_input;
 use crate::tool;
@@ -251,6 +251,120 @@ fn profile_rejects_a_non_unicode_count() {
             source: env::VarError::NotUnicode(_)
         }
     ));
+}
+
+/// Returns an environment that sets only the reported-cost switch.
+fn switched(
+    reported_cost: Option<&'static str>,
+) -> impl FnMut(&str) -> Result<String, env::VarError> {
+    move |name| {
+        reported_cost
+            .filter(|_| name == OPENAI_COMPATIBLE_REPORTED_COST_ENV)
+            .map(str::to_string)
+            .ok_or(env::VarError::NotPresent)
+    }
+}
+
+#[test]
+fn reported_cost_is_read_unless_switched_off() {
+    // Arrange
+    let cases = [
+        (None, true),
+        (Some(" "), true),
+        (Some("1"), true),
+        (Some(" true "), true),
+        (Some("0"), false),
+        (Some("false"), false),
+    ];
+
+    for (value, expected) in cases {
+        // Act
+        let read = reported_cost(switched(value)).expect("a valid switch");
+
+        // Assert
+        assert_eq!(read, expected, "{value:?}");
+    }
+}
+
+#[test]
+fn reported_cost_rejects_an_unknown_or_non_unicode_switch() {
+    // Arrange and Act
+    let unknown = reported_cost(switched(Some("off"))).expect_err("an unknown value should fail");
+    let non_unicode = reported_cost(|_| Err(env::VarError::NotUnicode("invalid".into())))
+        .expect_err("a non-Unicode value should fail");
+
+    // Assert
+    assert!(
+        matches!(&unknown, ModelConfigurationError::InvalidSwitch { name, value }
+            if *name == OPENAI_COMPATIBLE_REPORTED_COST_ENV && value == "off"),
+        "{unknown}"
+    );
+    assert_eq!(
+        unknown.to_string(),
+        "OPENAI_COMPATIBLE_REPORTED_COST must be `1`, `true`, `0`, or `false`, not `off`"
+    );
+    assert!(matches!(
+        non_unicode,
+        ModelConfigurationError::Environment {
+            name: OPENAI_COMPATIBLE_REPORTED_COST_ENV,
+            source: env::VarError::NotUnicode(_)
+        }
+    ));
+}
+
+#[tokio::test]
+async fn configured_client_reads_the_cost_its_endpoint_reports_unless_switched_off() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": r#"{"name":"Ada"}"#}
+            }],
+            "usage": {"prompt_tokens": 30, "completion_tokens": 7, "total_tokens": 37,
+                      "cost": 0.000_859_836}
+        })))
+        .mount(&server)
+        .await;
+    let configuration = || {
+        ModelConfiguration::new(ModelProvider::OpenAiCompatible, "qwen3:latest")
+            .base_url(format!("{}/v1", server.uri()))
+    };
+    let mut usages = Vec::new();
+
+    // Act
+    for value in [None, Some("0")] {
+        let schema = OutputSchema::new(person_schema_value()).expect("schema should be valid");
+        let completion = configuration()
+            .client_from_environment(switched(value))
+            .expect("a valid switch should configure a client")
+            .complete(ModelRequest::new("name someone", schema))
+            .await
+            .expect("the request should complete");
+        let usage = completion
+            .metadata()
+            .and_then(|metadata| metadata.usage())
+            .copied();
+        usages.push(usage.map(|usage| (usage.input_tokens(), usage.cost_micro_usd())));
+    }
+    let invalid = configuration()
+        .client_from_environment(switched(Some("yes")))
+        .err()
+        .expect("an unknown switch should be rejected");
+
+    // Assert
+    assert_eq!(
+        usages,
+        [Some((Some(30), Some(860))), Some((Some(30), None))],
+        "switched off, the request keeps its tokens without a cost"
+    );
+    assert!(
+        matches!(&invalid, ModelConfigurationError::InvalidSwitch { name, value }
+            if *name == OPENAI_COMPATIBLE_REPORTED_COST_ENV && value == "yes"),
+        "{invalid}"
+    );
 }
 
 #[test]

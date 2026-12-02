@@ -181,6 +181,9 @@ each method's result, and `x-server-request-results` the answer to each server r
   `OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS` (default a quarter of the window, at most
   8,192). Each request replays the most recent turns that fit, and a turn fails once its
   own tool traffic no longer fits.
+- An OpenAI-compatible endpoint's reported cost (`usage.cost`) is read as US dollars.
+  Set `OPENAI_COMPATIBLE_REPORTED_COST` to `0` or `false` to ignore it, such as for a
+  gateway that reports credits; `1` or `true` is the default.
 
 ## Tracing
 

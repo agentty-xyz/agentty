@@ -1795,21 +1795,26 @@ async fn openai_compatible_turn_reads_without_a_key_and_follows_the_served_model
     }));
 }
 
-#[tokio::test]
-async fn openai_compatible_turn_costs_what_its_endpoint_reports() {
-    // Arrange
-    // A gateway reports what it charged for each response with its usage; a
-    // local server reports none.
-    let charged = ResponseTemplate::new(200).set_body_json(json!({
+/// Returns a terminal answer whose usage reports what the gateway charged
+/// for it, as `OpenRouter` does.
+fn charged_answer() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
         "choices": [{
             "finish_reason": "stop",
             "message": {"content": json!({"answer": "Charged", "questions": []}).to_string()}
         }],
         "usage": {"prompt_tokens": 30, "completion_tokens": 7, "total_tokens": 37,
                   "cost": 0.000_859_836}
-    }));
+    }))
+}
+
+#[tokio::test]
+async fn openai_compatible_turn_costs_what_its_endpoint_reports() {
+    // Arrange
+    // A gateway reports what it charged for each response with its usage; a
+    // local server reports none.
     let server = MockServer::start().await;
-    respond(&server, "Ask the gateway", charged, 1).await;
+    respond(&server, "Ask the gateway", charged_answer(), 1).await;
     respond(&server, "Ask the local server", answer("Free"), 2).await;
     let data_root = tempfile::tempdir().expect("data root");
     let worktree = tempfile::tempdir().expect("worktree");
@@ -1844,6 +1849,62 @@ async fn openai_compatible_turn_costs_what_its_endpoint_reports() {
         [Some(CostEstimate::new(CostBasis::EndpointReported, 860))]
     );
     assert_eq!(costs(local), [None]);
+}
+
+#[tokio::test]
+async fn openai_compatible_turn_shows_tokens_only_with_the_reported_cost_switched_off() {
+    // Arrange
+    // A gateway that reports credits or another currency gives a wrong
+    // dollar figure, which `OPENAI_COMPATIBLE_REPORTED_COST` turns off.
+    let server = MockServer::start().await;
+    respond(&server, "Ask the gateway", charged_answer(), 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let switched = |value: &str| {
+        let mut environment = local_environment(&server, "qwen3:latest");
+        environment.insert(
+            "OPENAI_COMPATIBLE_REPORTED_COST".to_string(),
+            value.to_string(),
+        );
+
+        create_agent_channel(
+            AgentKind::Harness,
+            None,
+            Some(&config(data_root.path(), environment)),
+        )
+    };
+    let request = || turn_request(worktree.path(), "openai-compatible", "Ask the gateway");
+
+    // Act
+    let (off, _) = run_turn(&switched("0"), "session-off", request()).await;
+    let (invalid, _) = run_turn(&switched("credits"), "session-invalid", request()).await;
+
+    // Assert
+    let usage = off.expect("turn should succeed").usage;
+    assert_eq!(
+        (usage.input_tokens(), usage.output_tokens()),
+        (30, 7),
+        "the turn keeps its tokens"
+    );
+    assert_eq!(
+        usage
+            .models
+            .iter()
+            .map(|model| model.cost)
+            .collect::<Vec<_>>(),
+        [None]
+    );
+    let error = invalid.expect_err("an unknown switch should fail the turn");
+    assert!(
+        error.contains(
+            "OPENAI_COMPATIBLE_REPORTED_COST must be `1`, `true`, `0`, or `false`, not `credits`"
+        ),
+        "{error}"
+    );
+    assert!(
+        error.ends_with("Fix OPENAI_COMPATIBLE_REPORTED_COST before starting Agentty."),
+        "{error}"
+    );
 }
 
 /// Returns one streamed Responses API response completing with `items`.
