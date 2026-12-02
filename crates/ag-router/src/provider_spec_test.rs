@@ -59,6 +59,7 @@ fn starts_from_a_conservative_policy_per_protocol() {
 
     // Assert
     assert_eq!(chat.id(), "custom");
+    assert_eq!(chat.base_url(), BASE_URL);
     assert_eq!(chat.display_name, "custom");
     assert!(matches!(chat.auth, Auth::None));
     assert_eq!(chat.structured_output, StructuredOutputMode::SchemaPrompt);

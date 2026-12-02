@@ -860,6 +860,7 @@ pub fn ag_router::ProviderEmbeddings::fmt(&self, &mut core::fmt::Formatter<'_>) 
 impl core::marker::StructuralPartialEq for ag_router::ProviderEmbeddings
 pub struct ag_router::ProviderSpec
 impl ag_router::ProviderSpec
+pub fn ag_router::ProviderSpec::base_url(&self) -> &str
 pub fn ag_router::ProviderSpec::for_model(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ag_router::ProviderSpec::id(&self) -> &str
 pub fn ag_router::ProviderSpec::model(&self) -> core::option::Option<&str>

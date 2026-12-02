@@ -167,6 +167,10 @@ fn client_exposes_provider_and_model() {
         &ModelMetadata::new("alibaba_cloud", "qwen-plus").expect("metadata should be valid")
     );
     assert_eq!(&trait_metadata, metadata);
+    assert_eq!(
+        Model::endpoint(&client).as_deref(),
+        Some("https://example.com")
+    );
 }
 
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]

@@ -2167,6 +2167,20 @@
           "description": "The run offers native-sandboxed `bash`, the sandbox cannot run on\nthis host, and the harness runs the run's commands without isolation\ninstead, as [`crate::sandbox::IfUnavailable::Unsandboxed`], the\ndefault, allows. It is emitted once per such run, before its first\nturn request, and names what is missing and how to fix it, as the\nturn's [`crate::TurnReport::sandbox_warning`] does; the model-facing\n`bash` description states that commands run without isolation. For\n[`crate::sandbox::SandboxUnavailableReason::UnixSocketsUnsupported`]\nthe commands still run inside the sandbox, without the socket grants."
         },
         {
+          "$ref": "#/$defs/DelegateModelWarning",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "delegate_model_dropped"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The model named for delegated children was dropped when the\nsession's model was switched to one its server does not answer, so\nchildren run on the session's model. It is emitted once, by the\nfirst run after that switch, before its first turn request, as that\nturn's [`crate::TurnReport::delegate_model_warning`] reports."
+        },
+        {
           "$ref": "#/$defs/RunSummary",
           "type": "object",
           "properties": {
@@ -2644,6 +2658,24 @@
         "remedy"
       ],
       "description": "Warning that a run's Bash commands execute without the native sandbox,\nor, for [`SandboxUnavailableReason::UnixSocketsUnsupported`], inside it\nwithout a grant it cannot honor, with what is missing and how to fix it."
+    },
+    "DelegateModelWarning": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string",
+          "description": "What was dropped and where children run now."
+        },
+        "model": {
+          "$ref": "#/$defs/ModelId",
+          "description": "Catalog identifier of the dropped model."
+        }
+      },
+      "required": [
+        "message",
+        "model"
+      ],
+      "description": "Warning that the model a host named for delegated children\n([`crate::HarnessBuilder::delegate_model_selector`]) was dropped when\n[`crate::Session::switch_model`] selected a model whose server does not\nanswer it, so children run on the session's model, at its prices."
     },
     "RunSummary": {
       "type": "object",
