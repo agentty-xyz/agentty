@@ -1263,7 +1263,7 @@ async fn round_summaries_go_to_the_cataloged_summary_model_and_are_attributed_to
     assert!(outcome.report.model_requests().iter().all(|request| {
         let expected = match request.purpose() {
             ModelRequestPurpose::ContextSummary | ModelRequestPurpose::Compaction => "host/cheap",
-            ModelRequestPurpose::Turn => "host/smart",
+            ModelRequestPurpose::Turn | ModelRequestPurpose::Delegated => "host/smart",
         };
 
         request.model().map(ModelId::as_str) == Some(expected)

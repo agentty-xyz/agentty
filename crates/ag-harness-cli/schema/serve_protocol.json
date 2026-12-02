@@ -1996,6 +1996,13 @@
               ],
               "description": "Price of `usage` at the prices of `model`, the model that\nanswered this request. When that model has no\n[`crate::catalog::Pricing`], it is the amount the endpoint\nreported it charged, or `None` without one."
             },
+            "delegate_call_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Provider identifier of the `delegate` tool call whose child loop\nsent this request ([`crate::Delegation`]); absent for every\nother request, so a consumer can tell the run's own requests\nfrom its children's."
+            },
             "model": {
               "anyOf": [
                 {
@@ -2017,6 +2024,29 @@
             "usage"
           ],
           "description": "A model request completed, with the tokens its provider reported.\nThe usage and cost of these events sum to the run outcome's\n[`crate::RunOutcome::usage`] and [`crate::RunOutcome::cost`].\nLater per-request fields may be added, so match it with `..`."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "delegate_tool_call"
+            },
+            "activity": {
+              "$ref": "#/$defs/DelegateToolActivity",
+              "description": "What the child's call did."
+            },
+            "call_id": {
+              "type": "string",
+              "description": "Provider identifier of the `delegate` call the child answers."
+            }
+          },
+          "required": [
+            "type",
+            "activity",
+            "call_id"
+          ],
+          "description": "The child loop answering a `delegate` tool call\n([`crate::Delegation`]) finished one tool call of its own. It falls\nbetween the `delegate` call's [`Self::ToolCallRequested`] and\n[`Self::ItemCompleted`]; the child's calls open no items, and their\narguments and results are not reported."
         },
         {
           "$ref": "#/$defs/ContextActivity",
@@ -2297,6 +2327,36 @@
         }
       ],
       "description": "What one tool call may change.\n\nWith a [`crate::approval::ApprovalHandler`] configured, every call to a\ntool that is not [`Self::ReadOnly`] waits for its decision."
+    },
+    "DelegateToolActivity": {
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Time the call took to answer, in whole milliseconds."
+        },
+        "name": {
+          "type": "string",
+          "description": "Function name the child's model called."
+        },
+        "status": {
+          "$ref": "#/$defs/ToolCallStatus",
+          "description": "How the call was answered."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Bounded one-line description of what the call did."
+        }
+      },
+      "required": [
+        "duration_ms",
+        "name",
+        "status",
+        "summary"
+      ],
+      "description": "One tool call of a delegated child loop, carried by\n[`RunEventKind::DelegateToolCall`]: what a [`ToolCallItem`] reports\nwithout the call's arguments and result."
     },
     "ContextActivity": {
       "type": "object",

@@ -114,6 +114,53 @@ fn compaction_shares_leave_the_run_a_request_and_half_its_tokens() {
     );
 }
 
+#[test]
+fn delegated_limits_are_what_the_run_leaves_within_the_request_cap() {
+    // Arrange
+    let nonzero = |value: u32| NonZeroU32::new(value).expect("nonzero");
+    let cap = nonzero(4);
+    let limits = RunLimits::default()
+        .with_max_model_requests(nonzero(10))
+        .with_max_tool_calls(nonzero(6))
+        .with_max_total_tokens(NonZeroU64::new(1_000).expect("nonzero"))
+        .with_max_wall_time(Duration::from_secs(5));
+
+    // Act
+    let unlimited = RunLimits::default().delegated(cap, 2, 300, 1);
+    let capped = limits.delegated(cap, 2, 300, 1);
+    let near_the_run_limit = limits.delegated(cap, 8, 300, 1);
+    let exhausted = [
+        limits.delegated(cap, 10, 300, 1),
+        limits.delegated(cap, 2, 1_000, 1),
+        limits.delegated(cap, 2, 300, 6),
+    ];
+
+    // Assert
+    assert_eq!(
+        unlimited,
+        Ok(RunLimits::default().with_max_model_requests(nonzero(6)))
+    );
+    assert_eq!(
+        capped,
+        Ok(RunLimits::default()
+            .with_max_model_requests(nonzero(6))
+            .with_max_tool_calls(nonzero(5))
+            .with_max_total_tokens(NonZeroU64::new(700).expect("nonzero")))
+    );
+    assert_eq!(
+        near_the_run_limit.map(|limits| limits.max_model_requests),
+        Ok(Some(nonzero(10)))
+    );
+    assert_eq!(
+        exhausted,
+        [
+            Err(LimitKind::ModelRequests),
+            Err(LimitKind::Tokens),
+            Err(LimitKind::ToolCalls),
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn deadline_follows_the_wall_time_unless_the_clock_cannot_hold_it() {
     // Arrange

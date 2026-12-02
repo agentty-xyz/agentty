@@ -18,6 +18,7 @@ use crate::bash::{BashConfig, BashError, CommandExit};
 pub use crate::cancellation::{ControlledTurn, SettlementError, SettlementPhase, TurnControl};
 use crate::catalog::ModelId;
 use crate::comparison::ComparisonBase;
+use crate::delegation::Delegation;
 use crate::error::ErrorKind;
 pub use crate::harness::{OneShotTurn, SessionTurn};
 use crate::lifecycle::{ModelResponseType, ToolUnavailableReason, TurnErrorType};
@@ -27,7 +28,7 @@ use crate::read::ReadError;
 use crate::request_option::{GenerationParams, OutputMode, StructuredOutputMode};
 use crate::sandbox::SandboxWarning;
 use crate::schema_contract::OutputSchema;
-use crate::tool::{ArgumentRepair, ReadAction, ToolSet};
+use crate::tool::{ArgumentRepair, DELEGATE_NAME, ReadAction, ToolSet};
 use crate::usage::Cost;
 use crate::write::WriteError;
 
@@ -43,6 +44,7 @@ use crate::write::WriteError;
 pub struct TurnOptions {
     bash: Option<BashConfig>,
     comparison_base: Option<ComparisonBase>,
+    delegation: Option<Delegation>,
     generation: GenerationParams,
     instructions: Option<String>,
     limits: RunLimits,
@@ -57,6 +59,7 @@ impl TurnOptions {
         Self {
             bash: None,
             comparison_base: None,
+            delegation: None,
             generation: GenerationParams::default(),
             instructions: None,
             limits: RunLimits::default(),
@@ -164,6 +167,31 @@ impl TurnOptions {
     pub fn comparison_base(&self) -> Option<&ComparisonBase> {
         self.comparison_base.as_ref()
     }
+
+    /// Offers the experimental `delegate` tool in this turn, after the
+    /// tools of its set: the model calls it with a question, and a
+    /// read-only child loop answers it (see [`Delegation`]). Like the
+    /// turn's limits, it is never stored with the turn or the session.
+    #[must_use]
+    pub fn with_delegation(mut self, delegation: Delegation) -> Self {
+        self.delegation = Some(delegation);
+
+        self
+    }
+
+    /// Returns how this turn delegates, or `None`, as by default, when it
+    /// does not offer the `delegate` tool.
+    pub fn delegation(&self) -> Option<Delegation> {
+        self.delegation
+    }
+
+    /// Returns [`Self::delegation`] when the turn offers the `delegate`
+    /// tool: a tool of the turn's set that already has that name keeps it,
+    /// and the turn then does not delegate.
+    pub(crate) fn delegate_tool(&self) -> Option<Delegation> {
+        self.delegation
+            .filter(|_| self.tools.names().all(|name| name != DELEGATE_NAME))
+    }
 }
 
 /// Successful model turn paired with observable execution activity.
@@ -265,8 +293,9 @@ impl TurnReport {
 
     /// Returns one entry for every provider request whose response the turn
     /// accepted, including requests that summarized earlier tool rounds
-    /// ([`ModelRequestPurpose::ContextSummary`]); rejected final outputs are
-    /// counted by [`Self::output_corrections`]. A response cut off at its
+    /// ([`ModelRequestPurpose::ContextSummary`]) and those of delegated
+    /// children ([`ModelRequestPurpose::Delegated`]); rejected final outputs
+    /// are counted by [`Self::output_corrections`]. A response cut off at its
     /// output-token limit is listed like any other, and a request that
     /// failed with provider-reported usage, such as a refusal, is listed
     /// too, so its usage and cost count.
@@ -603,6 +632,10 @@ pub struct ModelRequestActivity {
     context: ContextActivity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cost: Option<Cost>,
+    /// Absent from reports recorded before this field existed and from
+    /// requests no delegated child sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delegate_call_id: Option<String>,
     duration: Duration,
     #[serde(default)]
     estimated_weight: u64,
@@ -656,6 +689,13 @@ impl ModelRequestActivity {
     /// for reports recorded before this field existed.
     pub fn cost(&self) -> Option<Cost> {
         self.cost
+    }
+
+    /// Returns the provider identifier of the `delegate` tool call whose
+    /// child loop sent this request ([`ModelRequestPurpose::Delegated`]), or
+    /// `None` for every other request.
+    pub fn delegate_call_id(&self) -> Option<&str> {
+        self.delegate_call_id.as_deref()
     }
 
     /// Returns the elapsed provider-request time.
@@ -725,6 +765,7 @@ impl ModelRequestActivity {
             completion,
             context: ContextActivity::default(),
             cost: None,
+            delegate_call_id: None,
             duration,
             estimated_weight: 0,
             model: None,
@@ -783,6 +824,15 @@ impl ModelRequestActivity {
         self
     }
 
+    /// Attributes the request to the child loop of the `delegate` tool call
+    /// `call_id`.
+    pub(crate) fn delegated(mut self, call_id: &str) -> Self {
+        self.delegate_call_id = Some(call_id.to_string());
+        self.purpose = ModelRequestPurpose::Delegated;
+
+        self
+    }
+
     /// Attributes the request to the cataloged `model` that answered it,
     /// priced at that model's `cost`.
     pub(crate) fn with_answerer(mut self, model: Option<ModelId>, cost: Option<Cost>) -> Self {
@@ -808,6 +858,11 @@ pub enum ModelRequestPurpose {
     /// [`crate::model::ContextPolicy::AutoCompact`]. These requests lead the
     /// report, before the turn's own.
     Compaction,
+    /// A request of the child loop that answered a `delegate` tool call
+    /// ([`crate::Delegation`]), named by
+    /// [`ModelRequestActivity::delegate_call_id`]. Its usage and cost count
+    /// toward the turn's like any other request's.
+    Delegated,
 }
 
 /// Content-free counts of how one provider request was reduced to fit the
@@ -1100,6 +1155,58 @@ pub enum ToolActivity {
         /// Function name of the handler's tool.
         tool: String,
     },
+    /// A call to the `delegate` tool ([`crate::Delegation`]), answered by a
+    /// read-only child loop. The question and the answer are never
+    /// reported; the child's model requests are listed in
+    /// [`TurnReport::model_requests`] as
+    /// [`ModelRequestPurpose::Delegated`].
+    #[non_exhaustive]
+    Delegate {
+        /// Elapsed time, including the child's model requests and tool
+        /// calls.
+        duration: Duration,
+        /// Model requests the child sent, counting those that failed.
+        model_requests: u64,
+        /// How the call was answered.
+        outcome: DelegateOutcome,
+        /// Tool calls the child's model requested.
+        tool_calls: usize,
+    },
+}
+
+/// How the harness answered a call to the `delegate` tool. Whatever the
+/// outcome, the model receives a result and the turn continues.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DelegateOutcome {
+    /// The child answered, and its answer, cut to
+    /// [`crate::Delegation::max_answer_bytes`], was sent to the model.
+    Answered,
+    /// The arguments held no `question`, so no child ran.
+    InvalidArguments,
+    /// The child stopped at a limit before answering: the delegation's own
+    /// request cap, one of the turn's [`RunLimits`], or a cap of its budget
+    /// ledger.
+    LimitReached,
+    /// The child's model returned neither an answer nor a tool call.
+    NoAnswer,
+    /// The child failed for any other reason, such as a provider error.
+    Failed,
+}
+
+impl DelegateOutcome {
+    /// Returns the stable `snake_case` name of the outcome, as the call's
+    /// result states it to the model.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Answered => "answered",
+            Self::InvalidArguments => "invalid_arguments",
+            Self::LimitReached => "limit_reached",
+            Self::NoAnswer => "no_answer",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 /// How the harness answered a call to a host [`crate::ToolHandler`].
@@ -1157,7 +1264,8 @@ impl ToolActivity {
             | Self::Unavailable { duration, .. }
             | Self::Write { duration, .. }
             | Self::WriteRejected { duration, .. }
-            | Self::Host { duration, .. } => *duration,
+            | Self::Host { duration, .. }
+            | Self::Delegate { duration, .. } => *duration,
         }
     }
 
@@ -1175,18 +1283,21 @@ impl ToolActivity {
             Self::MalformedArguments { tool, .. }
             | Self::Unavailable { tool, .. }
             | Self::Host { tool, .. } => tool,
+            Self::Delegate { .. } => DELEGATE_NAME,
         }
     }
 
     /// Returns the repository-relative target or bounded inspection summary;
-    /// empty for `bash`, malformed, unavailable, and host tool calls.
+    /// empty for `bash`, malformed, unavailable, host, and `delegate` tool
+    /// calls.
     pub fn path(&self) -> &str {
         match self {
             Self::Bash { .. }
             | Self::BashLikelySandboxDenial { .. }
             | Self::MalformedArguments { .. }
             | Self::Unavailable { .. }
-            | Self::Host { .. } => "",
+            | Self::Host { .. }
+            | Self::Delegate { .. } => "",
             Self::Read { path, .. }
             | Self::ReadRejected { path, .. }
             | Self::Write { path, .. }
@@ -1290,6 +1401,7 @@ impl fmt::Display for ToolActivity {
             Self::Unavailable { duration, tool, .. } | Self::Host { duration, tool, .. } => {
                 self.write_call(formatter, tool, *duration)
             }
+            Self::Delegate { duration, .. } => self.write_call(formatter, DELEGATE_NAME, *duration),
             Self::Write {
                 bytes_written,
                 duration,
@@ -1341,8 +1453,9 @@ impl ToolActivity {
         }
     }
 
-    /// Writes an unavailable or host tool call to `tool` with how it was
-    /// answered.
+    /// Writes an unavailable, host, or `delegate` tool call to `tool` with
+    /// how it was answered, such as
+    /// `delegate (answered, 3 requests, 5 tool calls; 31 ms)`.
     fn write_call(
         &self,
         formatter: &mut fmt::Formatter<'_>,
@@ -1350,8 +1463,17 @@ impl ToolActivity {
         duration: Duration,
     ) -> fmt::Result {
         let outcome = match self {
-            Self::Host { outcome, .. } => outcome.label(),
-            _ => "unavailable",
+            Self::Host { outcome, .. } => outcome.label().to_string(),
+            Self::Delegate {
+                model_requests,
+                outcome,
+                tool_calls,
+                ..
+            } => format!(
+                "{}, {model_requests} requests, {tool_calls} tool calls",
+                outcome.as_str()
+            ),
+            _ => "unavailable".to_string(),
         };
 
         write!(

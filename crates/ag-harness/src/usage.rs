@@ -204,6 +204,16 @@ impl TurnUsage {
         }
     }
 
+    /// Returns the usage of a turn that completed `requests` so far, with
+    /// their cost as [`Cost::of_requests`] sums it under the turn model's
+    /// `pricing`.
+    pub(crate) fn of_requests(requests: &[ModelRequestActivity], pricing: Option<Pricing>) -> Self {
+        Self {
+            cost: Cost::of_requests(requests, pricing),
+            usage: Usage::from_requests(requests),
+        }
+    }
+
     /// Returns the usage a settled turn `recorded`, or, for a turn without
     /// it, such as one stored before usage was recorded, the unpriced usage
     /// of its stored `outcome`. `None` means the turn's usage is unknown.

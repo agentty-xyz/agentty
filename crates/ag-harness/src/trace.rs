@@ -196,6 +196,7 @@ impl TraceState {
                 tool_call_id,
                 tool_name,
                 turn_id,
+                ..
             } => {
                 self.pending_tools.insert(
                     *tool_call_id,
