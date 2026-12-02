@@ -73,6 +73,8 @@ async fn fetch_authenticated_review_request_checks_ignores_pipelines_of_an_earli
             Some("refs/merge-requests/42/head"),
         ),
         pipeline_json("canceling", Some(EARLIER_COMMIT), None),
+        pipeline_json("failed", Some(EARLIER_COMMIT), Some("feature/train")),
+        pipeline_json("failed", Some(EARLIER_COMMIT), Some("release/merge")),
     ];
 
     for pipeline in stale_pipelines {

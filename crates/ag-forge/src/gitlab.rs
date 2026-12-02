@@ -493,8 +493,8 @@ impl GitLabReviewRequestAdapter {
     /// Reads one merge request's head commit, conflict, and head-pipeline
     /// facts, with empty review threads.
     ///
-    /// A head pipeline that does not run on the head commit counts as none,
-    /// so a failure of an earlier push is never reported as current.
+    /// A branch or detached pipeline of an earlier commit counts as none, so
+    /// its failure is not reported as current.
     async fn fetch_head_commit_checks(
         operations: &ReviewRequestOperations,
         remote: &ForgeRemote,
@@ -1419,20 +1419,25 @@ impl GitLabPipeline {
     /// Returns whether the pipeline reports on `head_commit`.
     ///
     /// A pipeline without a commit counts. Merged results and merge train
-    /// pipelines, on refs ending in `/merge` or `/train`, run on a commit
-    /// GitLab builds from the merge request, so their commit never matches
-    /// and they count too. Any other pipeline, a branch pipeline or a
+    /// pipelines, on `refs/merge-requests/<iid>/merge` or `/train`, run on a
+    /// commit GitLab builds from the merge request, so their commit never
+    /// matches and they count too. Any other pipeline, a branch pipeline or a
     /// detached one on `/head`, counts only on `head_commit`.
     fn runs_for_head_commit(&self, head_commit: &str) -> bool {
         let Some(sha) = self.sha.as_deref() else {
             return true;
         };
 
-        sha == head_commit
-            || self
-                .git_ref
-                .as_deref()
-                .is_some_and(|git_ref| git_ref.ends_with("/merge") || git_ref.ends_with("/train"))
+        sha == head_commit || self.runs_on_merged_result()
+    }
+
+    /// Returns whether the pipeline runs on a merge request's merged results
+    /// or merge train ref, never a branch whose name ends the same way.
+    fn runs_on_merged_result(&self) -> bool {
+        self.git_ref.as_deref().is_some_and(|git_ref| {
+            git_ref.starts_with("refs/merge-requests/")
+                && (git_ref.ends_with("/merge") || git_ref.ends_with("/train"))
+        })
     }
 
     /// Returns whether the pipeline has not reached a final status yet.
