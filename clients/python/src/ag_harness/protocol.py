@@ -945,9 +945,14 @@ class ToolCallOutcomeDelegate(TypedDict):
     corrections: int
     """Corrections the child was asked for: at most one."""
 
+    not_found: bool
+    """Whether the answer says the child found nothing and cites
+    nothing; such an answer is never `verified`.
+    """
+
     verified: bool
-    """Whether every location the answer cites matched the worktree,
-    or it cites none and says nothing was found.
+    """Whether the answer cites at least one location and every
+    location matched the worktree.
     """
 
 

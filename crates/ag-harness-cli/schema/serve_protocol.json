@@ -1335,14 +1335,19 @@
               "minimum": 0,
               "description": "Corrections the child was asked for: at most one."
             },
+            "not_found": {
+              "type": "boolean",
+              "description": "Whether the answer says the child found nothing and cites\nnothing; such an answer is never `verified`."
+            },
             "verified": {
               "type": "boolean",
-              "description": "Whether every location the answer cites matched the worktree,\nor it cites none and says nothing was found."
+              "description": "Whether the answer cites at least one location and every\nlocation matched the worktree."
             }
           },
           "required": [
             "type",
             "corrections",
+            "not_found",
             "verified"
           ],
           "description": "How the harness checked the answer of a `delegate` call\n([`crate::Delegation`]) that a child answered, as\n[`ToolActivity::Delegate`] reports it."
