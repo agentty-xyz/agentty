@@ -213,6 +213,35 @@ async fn commit_without_reported_usage_charges_the_estimate() {
 }
 
 #[tokio::test]
+async fn commit_without_reported_usage_charges_the_cost_its_endpoint_reported() {
+    // Arrange
+    let budget = SharedBudget::new();
+    let reservation = budget
+        .reserve(Estimate::new(100, 50))
+        .await
+        .expect("uncapped budget admits");
+    let unreported = Usage {
+        unreported_requests: 1,
+        ..Usage::default()
+    };
+    let reported = Cost {
+        micro_usd: 500_000,
+        pricing: PricingSource::Endpoint,
+    };
+
+    // Act
+    budget.commit(reservation, &unreported, Some(reported));
+
+    // Assert
+    // The tokens stay the estimate; the reported cost replaces its cost.
+    let balance = budget.balance();
+    assert_eq!(
+        (balance.spent_micro_usd, balance.spent_tokens),
+        (500_000, 150)
+    );
+}
+
+#[tokio::test]
 async fn unpriced_requests_cost_nothing_against_the_cost_cap() {
     // Arrange
     let budget = SharedBudget::new().with_max_micro_usd(0);

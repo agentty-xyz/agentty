@@ -25,8 +25,8 @@ pub(crate) fn cost_estimate(
     usage: &ModelUsage,
     pricing: Option<Pricing>,
 ) -> CostEstimate {
-    if cost.pricing == PricingSource::Endpoint {
-        return CostEstimate::new(CostBasis::EndpointReported, cost.micro_usd);
+    if let Some(reported) = endpoint_reported(cost) {
+        return reported;
     }
     let declares_cache_read =
         pricing.is_some_and(|pricing| pricing.for_prompt(usage.input_tokens).declares_cache_read());
@@ -40,6 +40,13 @@ pub(crate) fn cost_estimate(
         micro_usd: cost.micro_usd,
         upper_bound: usage.cache_read_tokens.unwrap_or(0) > 0 && !declares_cache_read,
     })
+}
+
+/// Returns the exact estimate of a harness `cost` its endpoint reported, or
+/// `None` for one priced from token prices. It needs no token counts.
+pub(crate) fn endpoint_reported(cost: Cost) -> Option<CostEstimate> {
+    (cost.pricing == PricingSource::Endpoint)
+        .then(|| CostEstimate::new(CostBasis::EndpointReported, cost.micro_usd))
 }
 
 /// How an agent's provider bills its usage, as the agent's login reveals.

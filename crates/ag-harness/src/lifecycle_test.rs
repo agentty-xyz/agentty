@@ -637,7 +637,8 @@ fn completed_requests_carry_the_answering_models_cost_and_window() {
         CompletionUsage::default().with_cost_micro_usd(Some(7)),
     ));
     let cases = [
-        (Some(pricing), Some(charged.clone()), Some((7, false))),
+        // A model with prices ignores the reported amount.
+        (Some(pricing), Some(charged.clone()), Some((20, true))),
         (None, Some(charged), Some((7, false))),
         (None, Some(charged_uncounted), Some((7, false))),
         (Some(pricing), Some(reported.clone()), Some((20, false))),

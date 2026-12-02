@@ -438,8 +438,10 @@ impl CompletionUsage {
 
     /// Returns the amount the endpoint reported it charged for the response,
     /// in micro-USD, one millionth of a US dollar. Gateways such as
-    /// `OpenRouter` report it as `usage.cost` on Chat Completions; `None`
-    /// for an endpoint that reports no charge.
+    /// `OpenRouter` report it as `usage.cost` on Chat Completions, and the
+    /// number is taken to be US dollars; it need not be the whole charge,
+    /// such as a gateway's fee on a request billed to the user's own
+    /// provider key. `None` for an endpoint that reports no charge.
     pub fn cost_micro_usd(self) -> Option<u64> {
         self.cost_micro_usd
     }

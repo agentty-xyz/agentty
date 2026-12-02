@@ -1406,40 +1406,70 @@ struct ChatCompletionUsage {
 }
 
 impl ChatCompletionUsage {
-    /// Returns the reported `cost` in micro-USD, converted from its decimal
-    /// text without floating-point arithmetic and rounded to the nearest
-    /// micro-USD, halves up, so a charge below half a micro-USD is zero and
-    /// one beyond `u64::MAX` micro-USD saturates. `None` for a cost that is
-    /// absent, negative, or not a number.
+    /// Returns the reported `cost` in micro-USD, as [`Self::micro_usd`]
+    /// converts its decimal text. `None` for a cost that is absent,
+    /// negative, or not a number.
     fn cost_micro_usd(&self) -> Option<u64> {
-        /// Decimal places of a micro-USD in a US dollar.
-        const MICRO_USD_SCALE: i64 = 6;
-
         let Value::Number(cost) = &self.cost else {
             return None;
         };
-        let text = cost.to_string();
-        let (mantissa, exponent) = match text.split_once(['e', 'E']) {
-            Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
-            None => (text.as_str(), 0),
-        };
-        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-        // A sign is no digit, so a negative cost fails to parse.
-        let digits = format!("{whole}{fraction}").parse::<u128>().ok()?;
-        let fraction_digits = i64::try_from(fraction.len()).ok()?;
-        let shift = exponent
-            .saturating_add(MICRO_USD_SCALE)
-            .saturating_sub(fraction_digits);
-        // A power of ten beyond `u128` leaves nothing of the digits it
-        // divides and saturates the digits it multiplies.
-        let power = u32::try_from(shift.unsigned_abs())
-            .ok()
-            .and_then(|power| 10_u128.checked_pow(power));
-        let micro_usd = if shift < 0 {
-            power.map_or(0, |power| digits.saturating_add(power / 2) / power)
+
+        Self::micro_usd(&cost.to_string())
+    }
+
+    /// Converts the decimal `text` of a JSON number of US dollars into
+    /// micro-USD without floating-point arithmetic, however many digits it
+    /// has: rounded to the nearest micro-USD, halves up, so a charge below
+    /// half a micro-USD is zero, and saturating at `u64::MAX` micro-USD.
+    /// `None` for a negative number.
+    fn micro_usd(text: &str) -> Option<u64> {
+        /// Decimal places of a micro-USD in a US dollar.
+        const MICRO_USD_SCALE: i128 = 6;
+        /// Decimal digits of `u64::MAX`; a longer amount saturates.
+        const MAX_DIGITS: i128 = 20;
+
+        let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+        // An exponent beyond `i64` saturates at the bound of its sign.
+        let bound = if exponent.starts_with('-') {
+            i64::MIN
         } else {
-            digits.saturating_mul(power.unwrap_or(u128::MAX))
+            i64::MAX
         };
+        let exponent = i128::from(exponent.parse::<i64>().unwrap_or(bound));
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let digits = format!("{whole}{fraction}");
+        // A sign is no digit, so a negative cost is none.
+        if !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+            return None;
+        }
+        let length = |digits: &str| i128::try_from(digits.len()).unwrap_or(i128::MAX);
+        let significant = digits.trim_start_matches('0');
+        // How many of the significant digits, padded with zeros past their
+        // end, make up the whole micro-USD; the digit after them rounds.
+        let kept = length(significant)
+            .saturating_add(exponent)
+            .saturating_add(MICRO_USD_SCALE)
+            .saturating_sub(length(fraction));
+        if significant.is_empty() || kept < 0 {
+            return Some(0);
+        }
+        if kept > MAX_DIGITS {
+            return Some(u64::MAX);
+        }
+        let kept = usize::try_from(kept).ok()?;
+        let whole_micro_usd = significant
+            .chars()
+            .chain(std::iter::repeat('0'))
+            .take(kept)
+            .collect::<String>();
+        let rounds_up = significant
+            .as_bytes()
+            .get(kept)
+            .is_some_and(|digit| *digit >= b'5');
+        let micro_usd = whole_micro_usd
+            .parse::<u128>()
+            .unwrap_or(0)
+            .saturating_add(u128::from(rounds_up));
 
         Some(u64::try_from(micro_usd).unwrap_or(u64::MAX))
     }

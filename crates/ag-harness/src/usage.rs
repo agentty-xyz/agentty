@@ -35,17 +35,15 @@ const TOKENS_PER_MTOK: u128 = 1_000_000;
 /// overflows: a cost beyond `u64::MAX` micro-USD saturates at it. A sum of
 /// costs priced from different sources is [`PricingSource::Mixed`].
 ///
-/// A request whose endpoint reported what it charged, as a gateway such as
-/// `OpenRouter` does with a Chat Completions response's usage, costs that
-/// amount instead, whether or not its model has [`Pricing`]: the sum over
-/// the request's responses that reported one, discarded ones included, as
-/// [`PricingSource::Endpoint`]. The router rounds each reported amount to
-/// the nearest micro-USD, halves up.
-///
-/// Without a reported amount, a model without [`Pricing`], such as a host
-/// model nobody priced, an OpenAI-compatible server, or a plan-billed
-/// `ChatGPT` model whose marginal requests are not metered, has no cost:
-/// `Option<Cost>` is `None` there.
+/// A model without [`Pricing`], such as a host model nobody priced, an
+/// OpenAI-compatible server, or a plan-billed `ChatGPT` model whose marginal
+/// requests are not metered, has no cost: `Option<Cost>` is `None` there.
+/// Only a request to such a model costs what its endpoint reported it
+/// charged, as a gateway such as `OpenRouter` does with a Chat Completions
+/// response's usage: the sum over the request's responses that reported an
+/// amount, discarded ones included, as [`PricingSource::Endpoint`]. The
+/// amount is taken to be US dollars, and the router rounds each to the
+/// nearest micro-USD, halves up. A model with [`Pricing`] ignores it.
 /// On the wire it is `{"micro_usd": 1250, "pricing": "built_in"}`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[non_exhaustive]
@@ -83,16 +81,20 @@ impl Cost {
         }
     }
 
-    /// Returns the cost of one request answered with `completion`: the
-    /// amount its endpoint reported ([`Self::reported`]), or else its usage
-    /// at the answering model's `pricing`; `None` without either.
+    /// Returns the cost of one request answered with `completion`: its
+    /// usage at the answering model's `pricing`, or, only for a model
+    /// without any, the amount its endpoint reported ([`Self::reported`]);
+    /// `None` without either. A reported amount need not be the whole
+    /// charge, such as a gateway's fee on a request billed to the user's own
+    /// provider key, so it never replaces prices.
     pub(crate) fn of_completion(
         completion: Option<&CompletionMetadata>,
         pricing: Option<Pricing>,
     ) -> Option<Self> {
-        Self::reported(completion).or_else(|| {
-            pricing.map(|pricing| Self::of(&Usage::from_completion(completion), pricing))
-        })
+        match pricing {
+            Some(pricing) => Some(Self::of(&Usage::from_completion(completion), pricing)),
+            None => Self::reported(completion),
+        }
     }
 
     /// Returns the amount the endpoint reported it charged for the request
@@ -123,8 +125,10 @@ impl Cost {
     /// `requests`, each priced at the prices of the model that answered it,
     /// or `None` without the run model's `pricing` or when any request's
     /// model had none. Once an endpoint reported the cost of any request,
-    /// the run model needs no `pricing`: the sum is `None` only when a
-    /// request has no cost.
+    /// the run model needs no `pricing`, but the rule stays that a total
+    /// needs every request to have a cost: one request without a cost
+    /// makes the sum `None`, although a budget ledger has already spent
+    /// what the other requests reported.
     pub(crate) fn of_requests(
         requests: &[ModelRequestActivity],
         pricing: Option<Pricing>,

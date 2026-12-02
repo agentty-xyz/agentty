@@ -269,10 +269,10 @@ pub enum RunEventKind {
     /// Later per-request fields may be added, so match it with `..`.
     #[non_exhaustive]
     ModelRequestCompleted {
-        /// The amount the endpoint reported it charged for this request,
-        /// or else the price of `usage` at the prices of `model`, the
-        /// model that answered it; `None` without a reported amount when
-        /// that model has no [`crate::catalog::Pricing`].
+        /// Price of `usage` at the prices of `model`, the model that
+        /// answered this request. When that model has no
+        /// [`crate::catalog::Pricing`], it is the amount the endpoint
+        /// reported it charged, or `None` without one.
         cost: Option<Cost>,
         /// Catalog identifier of the model that answered this request, such
         /// as the summary model answering a round summary request, when the

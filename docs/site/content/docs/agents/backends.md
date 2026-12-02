@@ -709,7 +709,8 @@ agentty
   `loaded_context_length`. Agentty budgets input for these models with a 50% margin.
 - These models have no list price, so their usage shows tokens without a cost unless the
   endpoint reports what it charged: a gateway such as OpenRouter sends each response's
-  cost in US dollars as `usage.cost`, and Agentty shows that amount.
+  cost as `usage.cost`, and Agentty shows that amount, taking it to be US dollars.
+  Models with a list price never use it.
 - The reasoning level is not sent; the model uses its server default.
 - Reasoning models that write `<think>` blocks into their reply, such as DeepSeek-R1,
   work as-is: Agentty drops the reasoning and accepts a plain-text reply as the answer.

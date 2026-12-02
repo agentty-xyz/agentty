@@ -200,9 +200,10 @@ pub enum PricingSource {
     /// [`crate::Cost`], such as a session total over turns of differently
     /// priced models; no [`Pricing`] has it.
     Mixed,
-    /// No prices: the amount the endpoint reported it charged, as a gateway
-    /// such as `OpenRouter` does with each response's usage. Only on a
-    /// [`crate::Cost`]; no [`Pricing`] has it.
+    /// No prices: the amount the endpoint reported it charged, taken to be
+    /// US dollars, as a gateway such as `OpenRouter` does with each
+    /// response's usage. Only on the [`crate::Cost`] of a model without
+    /// prices; no [`Pricing`] has it.
     Endpoint,
 }
 

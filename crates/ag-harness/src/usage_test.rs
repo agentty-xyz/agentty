@@ -188,7 +188,7 @@ fn charged(input: u64, cost_micro_usd: Option<u64>) -> CompletionUsage {
 }
 
 #[test]
-fn an_endpoint_reported_cost_outranks_prices_and_sums_over_discarded_responses() {
+fn an_endpoint_reported_cost_prices_only_a_model_without_prices() {
     // Arrange
     let pricing = Pricing::new(1_000_000, 0);
     let answer = |usage: CompletionUsage| CompletionMetadata::new("stop").with_usage(Some(usage));
@@ -207,20 +207,23 @@ fn an_endpoint_reported_cost_outranks_prices_and_sums_over_discarded_responses()
 
     // Act
     let priced_model = Cost::of_completion(Some(&reported), Some(pricing));
+    let priced_retry = Cost::of_completion(Some(&retried), Some(pricing));
     let unpriced_model = Cost::of_completion(Some(&reported), None);
-    let summed = Cost::of_completion(Some(&retried), Some(pricing));
+    let summed = Cost::of_completion(Some(&retried), None);
     let list_priced = Cost::of_completion(Some(&unreported), Some(pricing));
     let unknown = Cost::of_completion(Some(&unreported), None);
     let unanswered = Cost::of_completion(None, None);
 
     // Assert
-    assert_eq!(priced_model, endpoint(860));
+    // A model with prices bills its tokens, discarded responses included,
+    // whatever its endpoint reported.
+    let host = |micro_usd: u64| Some((micro_usd, PricingSource::Host));
+    let source = |cost: Option<Cost>| cost.map(|cost| (cost.micro_usd, cost.pricing));
+    assert_eq!(source(priced_model), host(1_000));
+    assert_eq!(source(priced_retry), host(2_000));
+    assert_eq!(source(list_priced), host(1_000));
     assert_eq!(unpriced_model, endpoint(860));
     assert_eq!(summed, endpoint(900));
-    assert_eq!(
-        list_priced.map(|cost| (cost.micro_usd, cost.pricing)),
-        Some((1_000, PricingSource::Host))
-    );
     assert_eq!(unknown, None);
     assert_eq!(unanswered, None);
 }

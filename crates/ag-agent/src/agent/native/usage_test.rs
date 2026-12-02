@@ -117,28 +117,43 @@ fn summary_requests_keep_their_model_price_and_window() {
 }
 
 #[test]
-fn endpoint_reported_costs_price_unlisted_models_and_outrank_list_prices() {
+fn endpoint_reported_costs_price_only_models_without_a_list_price() {
     // Arrange
     let reported = json!({"micro_usd": 860, "pricing": "endpoint"});
-    let keys = [
-        "openai-compatible/qwen3:latest",
-        "anthropic/claude-opus-5-5",
-    ];
-
-    // Act
-    let costs = keys.map(|key| {
+    let unlisted = "openai-compatible/qwen3:latest";
+    // A model with a list price, and a plan model priced through its API
+    // twin.
+    let listed = ["anthropic/claude-opus-5-5", "chatgpt/gpt-6.1-sol"];
+    let cost_of = |key: &str, cost: &Value, unreported_requests: u32| {
         let mut meter = meter(key);
-        meter.observe(&request(&Value::Null, &reported, 1_000, 0));
+        meter.observe(&request(&Value::Null, cost, 1_000, unreported_requests));
 
         meter.finish().models[0].cost
+    };
+
+    // Act
+    let unlisted_costs = [
+        cost_of(unlisted, &reported, 0),
+        // The endpoint reported its charge without both token counts.
+        cost_of(unlisted, &reported, 1),
+        cost_of(unlisted, &Value::Null, 0),
+    ];
+    let listed_costs = listed.map(|key| {
+        [
+            cost_of(key, &reported, 0),
+            cost_of(key, &Value::Null, 0),
+            cost_of(key, &reported, 1),
+        ]
     });
-    let mut unreported = meter(keys[0]);
-    unreported.observe(&request(&Value::Null, &Value::Null, 1_000, 0));
 
     // Assert
     let endpoint_reported = Some(CostEstimate::new(CostBasis::EndpointReported, 860));
-    assert_eq!(costs, [endpoint_reported, endpoint_reported]);
-    assert_eq!(unreported.finish().models[0].cost, None);
+    assert_eq!(unlisted_costs, [endpoint_reported, endpoint_reported, None]);
+    for [reported, list_priced, uncounted] in listed_costs {
+        assert!(list_priced.is_some());
+        assert_eq!(reported, list_priced);
+        assert_eq!(uncounted, None);
+    }
 }
 
 #[test]

@@ -552,17 +552,15 @@ class Cost(TypedDict):
     overflows: a cost beyond `u64::MAX` micro-USD saturates at it. A sum of
     costs priced from different sources is [`PricingSource::Mixed`].
 
-    A request whose endpoint reported what it charged, as a gateway such as
-    `OpenRouter` does with a Chat Completions response's usage, costs that
-    amount instead, whether or not its model has [`Pricing`]: the sum over
-    the request's responses that reported one, discarded ones included, as
-    [`PricingSource::Endpoint`]. The router rounds each reported amount to
-    the nearest micro-USD, halves up.
-
-    Without a reported amount, a model without [`Pricing`], such as a host
-    model nobody priced, an OpenAI-compatible server, or a plan-billed
-    `ChatGPT` model whose marginal requests are not metered, has no cost:
-    `Option<Cost>` is `None` there.
+    A model without [`Pricing`], such as a host model nobody priced, an
+    OpenAI-compatible server, or a plan-billed `ChatGPT` model whose marginal
+    requests are not metered, has no cost: `Option<Cost>` is `None` there.
+    Only a request to such a model costs what its endpoint reported it
+    charged, as a gateway such as `OpenRouter` does with a Chat Completions
+    response's usage: the sum over the request's responses that reported an
+    amount, discarded ones included, as [`PricingSource::Endpoint`]. The
+    amount is taken to be US dollars, and the router rounds each to the
+    nearest micro-USD, halves up. A model with [`Pricing`] ignores it.
     On the wire it is `{"micro_usd": 1250, "pricing": "built_in"}`.
     """
 
@@ -587,9 +585,10 @@ type PricingSource = (
     # [`crate::Cost`], such as a session total over turns of differently
     # priced models; no [`Pricing`] has it.
     | Literal["mixed"]
-    # No prices: the amount the endpoint reported it charged, as a gateway
-    # such as `OpenRouter` does with each response's usage. Only on a
-    # [`crate::Cost`]; no [`Pricing`] has it.
+    # No prices: the amount the endpoint reported it charged, taken to be
+    # US dollars, as a gateway such as `OpenRouter` does with each
+    # response's usage. Only on the [`crate::Cost`] of a model without
+    # prices; no [`Pricing`] has it.
     | Literal["endpoint"]
 )
 
@@ -1349,10 +1348,10 @@ class RunEventKindModelRequestCompleted(TypedDict):
 
     type: Literal["model_request_completed"]
     cost: NotRequired[Cost | None]
-    """The amount the endpoint reported it charged for this request,
-    or else the price of `usage` at the prices of `model`, the
-    model that answered it; `None` without a reported amount when
-    that model has no [`crate::catalog::Pricing`].
+    """Price of `usage` at the prices of `model`, the model that
+    answered this request. When that model has no
+    [`crate::catalog::Pricing`], it is the amount the endpoint
+    reported it charged, or `None` without one.
     """
 
     model: NotRequired[ModelId | None]

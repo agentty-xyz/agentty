@@ -420,7 +420,7 @@ impl Model for ChargingModel {
 }
 
 #[tokio::test]
-async fn an_endpoint_reported_cost_prices_an_unpriced_model_and_outranks_catalog_prices()
+async fn an_endpoint_reported_cost_prices_an_unpriced_model_and_never_replaces_catalog_prices()
 -> Result<(), Box<dyn Error>> {
     // Arrange
     let unpriced =
@@ -438,9 +438,15 @@ async fn an_endpoint_reported_cost_prices_an_unpriced_model_and_outranks_catalog
         .catalog(Arc::new(catalog))
         .build()?
         .store(Arc::new(MemoryStore::new()));
-    let reported = Some((860, PricingSource::Endpoint));
+    // The cataloged model bills 1,000 input tokens at $3 and 100 output
+    // tokens at $15 per million, whatever its endpoint reported.
+    let cases = [
+        (unpriced, (860, PricingSource::Endpoint)),
+        (cataloged, (3_000 + 1_500, PricingSource::Host)),
+    ];
 
-    for harness in [unpriced, cataloged] {
+    for (harness, (micro_usd, source)) in cases {
+        let reported = Some((micro_usd, source));
         let session = harness
             .session("charged", answer_schema()?)
             .create()
@@ -465,10 +471,7 @@ async fn an_endpoint_reported_cost_prices_an_unpriced_model_and_outranks_catalog
         assert_eq!(priced(second.cost), reported);
         assert_eq!(priced(transcript[0].cost), reported);
         assert_eq!((totals.turns, totals.unpriced_turns), (2, 0));
-        assert_eq!(
-            priced(totals.cost),
-            Some((2 * 860, PricingSource::Endpoint))
-        );
+        assert_eq!(priced(totals.cost), Some((2 * micro_usd, source)));
     }
 
     Ok(())

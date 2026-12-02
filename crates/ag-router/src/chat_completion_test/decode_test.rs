@@ -58,3 +58,35 @@ fn converts_a_reported_cost_into_rounded_micro_usd() {
     assert_eq!(converted, costs.map(|(_, micro_usd)| micro_usd));
     assert_eq!(absent, None);
 }
+
+#[test]
+fn converts_the_raw_text_of_a_cost_however_long_it_is() {
+    // Arrange
+    // Texts as a server may write them, which no `f64` literal keeps.
+    let below_half = format!("0.0000004{}", "9".repeat(35));
+    let half = format!("0.0000005{}", "0".repeat(35));
+    let forty_digits = format!("1{}", "0".repeat(39));
+    let costs = [
+        ("1E+2", Some(100_000_000)),
+        ("0.50", Some(500_000)),
+        ("0.0000004", Some(0)),
+        ("0.00000009", Some(0)),
+        (below_half.as_str(), Some(0)),
+        (half.as_str(), Some(1)),
+        ("18446744073709.551615", Some(u64::MAX)),
+        ("18446744073709.5516144", Some(u64::MAX - 1)),
+        ("18446744073709.5516145", Some(u64::MAX)),
+        ("99999999999999.999999", Some(u64::MAX)),
+        (forty_digits.as_str(), Some(u64::MAX)),
+        ("1e99999999999999999999", Some(u64::MAX)),
+        ("1e-99999999999999999999", Some(0)),
+        ("0e99999999999999999999", Some(0)),
+        ("-1", None),
+    ];
+
+    // Act
+    let converted = costs.map(|(text, _)| ChatCompletionUsage::micro_usd(text));
+
+    // Assert
+    assert_eq!(converted, costs.map(|(_, micro_usd)| micro_usd));
+}

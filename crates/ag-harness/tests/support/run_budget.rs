@@ -611,6 +611,94 @@ async fn requests_queued_for_a_concurrency_permit_hold_no_budget() -> Result<(),
     Ok(())
 }
 
+/// Unpriced model behind a gateway that reports what it charged for some
+/// responses: it calls `read` and reports 860 micro-USD, calls `read` again
+/// and reports no cost, then reports 900 micro-USD with its answer, or, for
+/// the prompt `four`, with a third call.
+struct GatewayModel;
+
+#[async_trait]
+impl Model for GatewayModel {
+    async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
+        let results = request
+            .messages()
+            .iter()
+            .filter(|message| matches!(message, ModelMessage::ToolResult { .. }))
+            .count();
+        let cost_micro_usd = [Some(860), None, Some(900)][results.min(2)];
+        let response = if results < 2 || request.prompt() == "four" {
+            ModelResponse::ToolCall(ToolCall::from_json(
+                format!("call-{results}"),
+                "read",
+                &json!({"path": format!("{results}.txt")}).to_string(),
+                None,
+            )?)
+        } else {
+            ModelResponse::Output(json!({"name": "Ada"}))
+        };
+        let usage = CompletionUsage::default()
+            .with_cost_micro_usd(cost_micro_usd)
+            .with_input_tokens(Some(50))
+            .with_output_tokens(Some(10));
+
+        Ok(ModelCompletion::new(
+            CompletionMetadata::new("stop").with_usage(Some(usage)),
+            response,
+        ))
+    }
+}
+
+/// A total needs every request to have a cost: a turn on an unpriced model
+/// whose endpoint reported a cost for two of its three requests has no
+/// cost, while the ledger has spent what those two reported, and refuses a
+/// fourth request once that passes its cost cap.
+#[tokio::test]
+async fn a_turn_with_one_unreported_cost_has_no_total_while_its_ledger_spends_the_rest()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let catalog = ModelCatalog::builder()
+        .model(
+            ModelSpec::new(MODEL).with_profile(unbounded_model_profile()),
+            Arc::new(GatewayModel),
+        )
+        .assign(Role::SMART, [MODEL])
+        .build()?;
+    let harness = Harness::builder().catalog(Arc::new(catalog)).build()?;
+    let uncapped = SharedBudget::new();
+    let capped = SharedBudget::new().with_max_micro_usd(1_000);
+
+    // Act
+    let answered = harness
+        .run(request("three")?.budget(Arc::new(uncapped.clone())))
+        .await;
+    let refused = harness
+        .run(request("four")?.budget(Arc::new(capped.clone())))
+        .await;
+
+    // Assert
+    let request_costs = |outcome: &RunOutcome| {
+        outcome
+            .report
+            .model_requests()
+            .iter()
+            .map(|request| request.cost().map(|cost| cost.micro_usd))
+            .collect::<Vec<_>>()
+    };
+    assert!(answered.result.is_ok());
+    assert_eq!(request_costs(&answered), [Some(860), None, Some(900)]);
+    assert_eq!(answered.cost, None);
+    assert_eq!(uncapped.balance().spent_micro_usd, 1_760);
+    assert_eq!(
+        refused.result.as_ref().err().map(RunError::kind),
+        Some(ErrorKind::BudgetExhausted(LimitKind::Cost))
+    );
+    assert_eq!(request_costs(&refused), [Some(860), None, Some(900)]);
+    assert_eq!(refused.cost, None);
+    assert_eq!(capped.balance().spent_micro_usd, 1_760);
+
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_catalog_concurrency_cap_bounds_requests_in_flight_across_harnesses()
 -> Result<(), Box<dyn Error>> {
