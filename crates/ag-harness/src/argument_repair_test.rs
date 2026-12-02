@@ -74,7 +74,11 @@ fn strings_the_schema_does_not_settle_are_left_as_sent() {
             "list": {"type": "array"},
             "object": {"type": "object"},
             "quoted": {"type": "integer"},
-            "nothing": {"type": ["integer", "null"]}
+            "nothing": {"type": ["integer", "null"]},
+            "dialect": {"type": "INTEGER"},
+            "mixed": {"type": ["boolean", 1]},
+            "listed": {"type": "integer", "enum": [1, "2"]},
+            "fixed": {"type": "boolean", "const": "true"}
         }
     });
     let arguments = json!({
@@ -89,7 +93,11 @@ fn strings_the_schema_does_not_settle_are_left_as_sent() {
         "list": "{}",
         "object": "[]",
         "quoted": "\"5\"",
-        "nothing": "null"
+        "nothing": "null",
+        "dialect": "5",
+        "mixed": "true",
+        "listed": "2",
+        "fixed": "true"
     });
 
     // Act
@@ -135,7 +143,15 @@ fn placeholders_the_schema_accepts_or_requires_are_left_as_sent() {
             "mode": {"type": "string", "enum": ["", "fast"]},
             "cursor": {"type": ["string", "null"]},
             "untyped": {"description": "anything"},
-            "count": {"type": "integer"}
+            "count": {"type": "integer"},
+            "assignee": {"type": "string", "nullable": true},
+            "label": {"type": "string", "enum": ["a", null]},
+            "cleared": {"type": "string", "const": null},
+            "blank": {"type": "integer", "const": ""},
+            "dialect": {"type": "STRING"},
+            "dialect_null": {"type": "INTEGER"},
+            "mixed": {"type": ["integer", 1]},
+            "odd_type": {"type": 1, "minLength": 1}
         },
         "required": ["command", "path"]
     });
@@ -146,7 +162,15 @@ fn placeholders_the_schema_accepts_or_requires_are_left_as_sent() {
         "mode": "",
         "cursor": null,
         "untyped": null,
-        "count": 0
+        "count": 0,
+        "assignee": null,
+        "label": null,
+        "cleared": null,
+        "blank": "",
+        "dialect": "",
+        "dialect_null": null,
+        "mixed": null,
+        "odd_type": ""
     });
 
     // Act

@@ -7,6 +7,11 @@
 
 use serde_json::{Map, Value};
 
+/// The type names of JSON Schema, the only ones a repair reasons about.
+const JSON_TYPES: [&str; 7] = [
+    "array", "boolean", "integer", "null", "number", "object", "string",
+];
+
 /// Repairs `arguments` against `schema`, the JSON Schema they are meant to
 /// follow, and returns whether it changed them:
 ///
@@ -18,10 +23,12 @@ use serde_json::{Map, Value};
 ///   removed, as if left out.
 ///
 /// Declared properties and array items are repaired the same way. A schema
-/// that declares no `type` for a value, such as one built from `anyOf`,
-/// leaves that value untouched. A property the schema does not declare is
-/// never removed, even from a closed schema: running without it would
-/// silently change what the model asked for, so the tool rejects it.
+/// that declares no `type` for a value, such as one built from `anyOf`, or
+/// a `type` that is not made of JSON Schema type names, such as `STRING`,
+/// leaves that value untouched, as does one that accepts the value as sent
+/// through `"nullable": true`, `enum`, or `const`. A property the schema does
+/// not declare is never removed, even from a closed schema: running without it
+/// would silently change what the model asked for, so the tool rejects it.
 pub(crate) fn repair(schema: &Value, arguments: &mut Value) -> bool {
     let mut changed = false;
     if let Value::String(text) = arguments
@@ -46,10 +53,14 @@ pub(crate) fn repair(schema: &Value, arguments: &mut Value) -> bool {
 }
 
 /// Returns the value `text` holds as JSON when `schema` accepts that
-/// value's type and no string.
+/// value's type and no string, and does not list the string itself in
+/// `enum` or as `const`.
 fn decoded_string(schema: &Value, text: &str) -> Option<Value> {
-    let types = declared_types(schema);
-    if types.is_empty() || types.contains(&"string") {
+    let types = declared_types(schema)?;
+    if types.is_empty()
+        || types.contains(&"string")
+        || is_listed(schema, &Value::String(text.to_string()))
+    {
         return None;
     }
     let text = text.trim();
@@ -103,33 +114,61 @@ fn repair_object(schema: &Value, fields: &mut Map<String, Value>) -> bool {
 /// Returns whether `value` stands for "no value" under `property`, the
 /// schema of an optional property: a `null` the schema's declared types
 /// exclude, or an empty string the schema cannot accept.
+///
+/// A value the schema lists in `enum` or as `const`, a `null` under
+/// `"nullable": true`, and any value under a `type` this module does not
+/// understand are never placeholders.
 fn is_placeholder(property: &Value, value: &Value) -> bool {
-    let types = declared_types(property);
+    let Some(types) = declared_types(property) else {
+        return false;
+    };
+    if is_listed(property, value) {
+        return false;
+    }
     match value {
-        Value::Null => !types.is_empty() && !types.contains(&"null"),
+        Value::Null => {
+            !types.is_empty()
+                && !types.contains(&"null")
+                && property.get("nullable") != Some(&Value::Bool(true))
+        }
         Value::String(text) if text.is_empty() => {
             (!types.is_empty() && !types.contains(&"string"))
                 || property
                     .get("minLength")
                     .and_then(Value::as_u64)
                     .is_some_and(|shortest| shortest > 0)
-                || property
-                    .get("enum")
-                    .and_then(Value::as_array)
-                    .is_some_and(|allowed| !allowed.contains(value))
+                || property.get("enum").is_some_and(Value::is_array)
         }
         _ => false,
     }
 }
 
-/// Returns the JSON types `schema` declares with `type`, or none when it
-/// declares no type.
-fn declared_types(schema: &Value) -> Vec<&str> {
-    match schema.get("type") {
+/// Returns whether `schema` names `value` itself as accepted, in `enum` or
+/// as `const`.
+fn is_listed(schema: &Value, value: &Value) -> bool {
+    schema.get("const") == Some(value)
+        || schema
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|allowed| allowed.contains(value))
+}
+
+/// Returns the JSON types `schema` declares with `type`: none when it
+/// declares no type, and `None` when `type` is anything but JSON Schema
+/// type names, such as the upper-case names of another schema dialect,
+/// whose meaning this module does not judge.
+fn declared_types(schema: &Value) -> Option<Vec<&str>> {
+    let types = match schema.get("type") {
+        None => Vec::new(),
         Some(Value::String(name)) => vec![name.as_str()],
-        Some(Value::Array(names)) => names.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
-    }
+        Some(Value::Array(names)) => names.iter().map(Value::as_str).collect::<Option<_>>()?,
+        Some(_) => return None,
+    };
+
+    types
+        .iter()
+        .all(|name| JSON_TYPES.contains(name))
+        .then_some(types)
 }
 
 #[cfg(test)]
