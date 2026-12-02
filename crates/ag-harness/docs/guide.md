@@ -656,8 +656,9 @@ place of what was sent, where it was sent; a key the tool ignores, such as a `ba
 fields replay as the decoded object. A model imitates the calls in its history, so
 replaying them reordered or without keys it sent explicitly would teach it a form it
 never wrote. Repeat detection compares a built-in tool's calls by their decoded
-arguments, whatever the key order or repaired form, and a host tool's calls and
-malformed calls by their arguments text as the model sent it.
+arguments, whatever the key order or repaired form, and a host tool's calls by their
+arguments text as the model sent it. Malformed calls are not compared; the limit on
+consecutive responses made only of malformed calls bounds them.
 
 ### Instruction files
 
