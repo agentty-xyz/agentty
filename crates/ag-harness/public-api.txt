@@ -910,6 +910,7 @@ pub fn ag_harness::event::RunEventKind::deserialize<__D>(__D) -> core::result::R
 pub ag_harness::event::ToolCallOutcome::Command(ag_harness::bash::CommandExit)
 #[non_exhaustive] pub ag_harness::event::ToolCallOutcome::Delegate
 pub ag_harness::event::ToolCallOutcome::Delegate::corrections: u32
+pub ag_harness::event::ToolCallOutcome::Delegate::not_found: bool
 pub ag_harness::event::ToolCallOutcome::Delegate::verified: bool
 #[non_exhaustive] pub ag_harness::event::ToolCallOutcome::Write
 pub ag_harness::event::ToolCallOutcome::Write::lines_added: u64
@@ -3402,6 +3403,7 @@ pub ag_harness::turn::ToolActivity::BashLikelySandboxDenial::exit: ag_harness::b
 pub ag_harness::turn::ToolActivity::Delegate::corrections: u32
 pub ag_harness::turn::ToolActivity::Delegate::duration: core::time::Duration
 pub ag_harness::turn::ToolActivity::Delegate::model_requests: u64
+pub ag_harness::turn::ToolActivity::Delegate::not_found: bool
 pub ag_harness::turn::ToolActivity::Delegate::outcome: ag_harness::turn::DelegateOutcome
 pub ag_harness::turn::ToolActivity::Delegate::tool_calls: usize
 pub ag_harness::turn::ToolActivity::Delegate::verified: bool

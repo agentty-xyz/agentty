@@ -144,8 +144,8 @@ const DELEGATE_DESCRIPTION: &str =
      answer, so the files it reads stay out of yours. The helper is read-only and sees nothing of \
      this conversation. Use it for a question that would take several reads to answer; read a \
      file you already know directly. It answers in JSON: a `summary` and `locations` (`path`, \
-     `line`, `quote`). Each quote is checked against its file; `status` is `unverified` when a \
-     check fails.";
+     `line`, `quote`). Each quote is checked against its file: `status` is `verified` when all \
+     match, `not_found` when the helper found nothing, and `unverified` otherwise.";
 /// Schema description of the `delegate` `question` argument.
 const DELEGATE_QUESTION_PARAMETER: &str =
     "What to find out, self-contained: name the paths, identifiers, or text you already know.";
@@ -1165,14 +1165,14 @@ impl ReadArguments {
         }
     }
 
-    /// Returns the arguments that read the one-based `line` of the file at
-    /// `path`, validated like a model's.
-    pub(crate) fn for_line(path: String, line: NonZeroU64) -> Self {
+    /// Returns the arguments that read up to `lines` lines of the file at
+    /// `path` from its one-based line `first` on, validated like a model's.
+    pub(crate) fn for_lines(path: String, first: NonZeroU64, lines: NonZeroU64) -> Self {
         Self {
             action: ReadAction::File,
             ignore_case: false,
-            limit: Some(NonZeroU64::MIN),
-            offset: Some(line),
+            limit: Some(lines),
+            offset: Some(first),
             path: Some(path),
             query: None,
             side: None,

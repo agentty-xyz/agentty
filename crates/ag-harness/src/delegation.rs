@@ -15,7 +15,7 @@ use crate::argument_repair;
 use crate::calibration::ContextCalibration;
 use crate::catalog::Pricing;
 use crate::context::ContextSummaryPolicy;
-use crate::delegate_answer::DelegateAnswer;
+use crate::delegate_answer::{AnswerStatus, DelegateAnswer};
 use crate::effect::Effects;
 use crate::engine::{Engine, PriorRequests, TurnBash};
 use crate::event::{DelegateToolActivity, EventSink, RunEventKind};
@@ -93,14 +93,19 @@ const CUT_SHORT: &str =
 /// each a path in the worktree, a line, and text quoted from that line.
 /// The harness reads every cited line as the `read` tool would and compares
 /// it with the quote after trimming surrounding whitespace: the quote must
-/// equal the line or be a part of it at least 8 bytes long. A child whose
-/// answer fails gets one correction that names what the harness found, and
-/// answers again within its request cap. The call's result is JSON of at
-/// most [`Self::max_answer_bytes`] with a `status` of `verified` or
-/// `unverified`, the `summary`, and the `locations`; an unverified result
-/// marks each location that did not match with `"verified": false`. An
-/// answer without locations is verified only when the child says it found
-/// nothing. The checks are not tool calls and count toward no limit.
+/// have at least 8 non-whitespace bytes and be the line or a part of it. A
+/// quote found within five lines of the cited one verifies too, and the
+/// result then names the line that holds it. A child whose answer fails
+/// gets one correction that says why each location failed, never what its
+/// file holds, and answers again within its request cap. The call's result
+/// is JSON of at most [`Self::max_answer_bytes`] with a `status`, the
+/// `summary`, and the `locations`: `verified` when the answer cites at
+/// least one location and all match, `not_found` when the child says it
+/// found nothing and cites nothing, and `unverified` otherwise, with each
+/// location that did not match marked `"verified": false`. A child that
+/// answers its correction by withdrawing what it cited keeps its first
+/// answer, unverified. The checks are not tool calls and count toward no
+/// limit.
 ///
 /// The child's model requests draw on the turn's budget ledger and count,
 /// with its tool calls, toward the turn's [`crate::RunLimits`], which keep
@@ -347,6 +352,8 @@ struct Child {
 struct Answered {
     /// Corrections the child was asked for.
     corrections: u32,
+    /// Whether the child answered that it found nothing.
+    not_found: bool,
     outcome: DelegateOutcome,
     /// Result the delegating model receives.
     result: String,
@@ -368,6 +375,7 @@ impl Answered {
     ) -> Self {
         Self {
             corrections: 0,
+            not_found: false,
             outcome,
             result: failure_result(outcome, reason, hint),
             tool_calls,
@@ -394,6 +402,7 @@ impl<'a> DelegateCall<'a> {
                 corrections: answered.corrections,
                 duration: started_at.elapsed(),
                 model_requests: self.work.next_request_index - first_request,
+                not_found: answered.not_found,
                 outcome: answered.outcome,
                 tool_calls: answered.tool_calls,
                 verified: answered.verified,
@@ -555,7 +564,7 @@ impl<'a> DelegateCall<'a> {
         };
         let mut verification = answer.verify(&reader).await;
         let mut corrections = 0;
-        if !verification.verified()
+        if verification.status() == AnswerStatus::Unverified
             && let Some(limits) = self.correction_limits(first_request)
         {
             corrections = 1;
@@ -571,17 +580,24 @@ impl<'a> DelegateCall<'a> {
                 .ok()
                 .and_then(|(output, _)| DelegateAnswer::parse(output))
             {
-                verification = corrected.verify(&reader).await;
-                answer = corrected;
+                let corrected_verification = corrected.verify(&reader).await;
+                // A child that withdraws what it cited instead of
+                // supporting it keeps its first answer, unverified.
+                if !answer.withdrawn_by(&corrected_verification) {
+                    verification = corrected_verification;
+                    answer = corrected;
+                }
             }
         }
+        let status = verification.status();
 
         Answered {
             corrections,
+            not_found: status == AnswerStatus::NotFound,
             outcome: DelegateOutcome::Answered,
             result: answer.to_result(&verification, self.delegation.max_answer_bytes),
             tool_calls,
-            verified: verification.verified(),
+            verified: status == AnswerStatus::Verified,
         }
     }
 

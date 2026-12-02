@@ -1,6 +1,6 @@
 [
   "delegate",
-  "Ask a helper to search and read the repository in its own context and return only a short answer, so the files it reads stay out of yours. The helper is read-only and sees nothing of this conversation. Use it for a question that would take several reads to answer; read a file you already know directly. It answers in JSON: a `summary` and `locations` (`path`, `line`, `quote`). Each quote is checked against its file; `status` is `unverified` when a check fails.",
+  "Ask a helper to search and read the repository in its own context and return only a short answer, so the files it reads stay out of yours. The helper is read-only and sees nothing of this conversation. Use it for a question that would take several reads to answer; read a file you already know directly. It answers in JSON: a `summary` and `locations` (`path`, `line`, `quote`). Each quote is checked against its file: `status` is `verified` when all match, `not_found` when the helper found nothing, and `unverified` otherwise.",
   {
     "type": "object",
     "properties": {

@@ -1240,15 +1240,20 @@ pub enum ToolActivity {
         duration: Duration,
         /// Model requests the child sent, counting those that failed.
         model_requests: u64,
+        /// Whether the answer the model received says the child found
+        /// nothing and cites nothing; such an answer is never `verified`.
+        /// `false` in reports recorded before this field existed.
+        #[serde(default)]
+        not_found: bool,
         /// How the call was answered.
         outcome: DelegateOutcome,
         /// Tool calls the child's model requested.
         tool_calls: usize,
-        /// Whether the harness verified the answer the model received:
-        /// every location it cites matched the worktree, or it cites none
-        /// and says nothing was found. `false` for an unverified answer,
-        /// for a call without an answer, and in reports recorded before
-        /// this field existed.
+        /// Whether the harness verified the answer the model received: it
+        /// cites at least one location, and every location matched the
+        /// worktree. `false` for an unverified answer, for one that found
+        /// nothing, for a call without an answer, and in reports recorded
+        /// before this field existed.
         #[serde(default)]
         verified: bool,
     },
@@ -1546,14 +1551,16 @@ impl ToolActivity {
             Self::Host { outcome, .. } => outcome.label().to_string(),
             Self::Delegate {
                 model_requests,
+                not_found,
                 outcome,
                 tool_calls,
                 verified,
                 ..
             } => {
-                let check = match (outcome, verified) {
-                    (DelegateOutcome::Answered, true) => ", verified",
-                    (DelegateOutcome::Answered, false) => ", unverified",
+                let check = match (outcome, verified, not_found) {
+                    (DelegateOutcome::Answered, true, _) => ", verified",
+                    (DelegateOutcome::Answered, false, true) => ", not found",
+                    (DelegateOutcome::Answered, false, false) => ", unverified",
                     _ => "",
                 };
 

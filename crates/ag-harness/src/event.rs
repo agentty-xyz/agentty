@@ -586,11 +586,13 @@ impl ToolCallItem {
             }),
             ToolActivity::Delegate {
                 corrections,
+                not_found,
                 outcome: DelegateOutcome::Answered,
                 verified,
                 ..
             } => Some(ToolCallOutcome::Delegate {
                 corrections: *corrections,
+                not_found: *not_found,
                 verified: *verified,
             }),
             _ => None,
@@ -695,8 +697,11 @@ pub enum ToolCallOutcome {
     Delegate {
         /// Corrections the child was asked for: at most one.
         corrections: u32,
-        /// Whether every location the answer cites matched the worktree,
-        /// or it cites none and says nothing was found.
+        /// Whether the answer says the child found nothing and cites
+        /// nothing; such an answer is never `verified`.
+        not_found: bool,
+        /// Whether the answer cites at least one location and every
+        /// location matched the worktree.
         verified: bool,
     },
     /// The lines a `write` added and removed, as [`ToolActivity::Write`]

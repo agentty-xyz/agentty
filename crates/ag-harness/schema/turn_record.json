@@ -521,14 +521,19 @@
               "format": "uint32",
               "minimum": 0
             },
+            "not_found": {
+              "description": "Whether the answer says the child found nothing and cites\nnothing; such an answer is never `verified`.",
+              "type": "boolean"
+            },
             "verified": {
-              "description": "Whether every location the answer cites matched the worktree,\nor it cites none and says nothing was found.",
+              "description": "Whether the answer cites at least one location and every\nlocation matched the worktree.",
               "type": "boolean"
             }
           },
           "required": [
             "type",
             "corrections",
+            "not_found",
             "verified"
           ]
         },

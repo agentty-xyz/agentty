@@ -324,11 +324,40 @@ fn delegate_check(events: &[RunEventKind]) -> Option<(u32, bool)> {
             Some(ToolCallOutcome::Delegate {
                 corrections,
                 verified,
+                ..
             }) => Some((corrections, verified)),
             _ => None,
         },
         _ => None,
     })
+}
+
+/// Returns whether the `delegate` call's item in `events` and its activity
+/// in `outcome` each report an answer that found nothing.
+fn delegate_not_found(events: &[RunEventKind], outcome: &RunOutcome) -> [bool; 2] {
+    let item = events.iter().any(|kind| {
+        matches!(
+            kind,
+            RunEventKind::ItemCompleted {
+                item: Item::ToolCall(item),
+                ..
+            } if matches!(
+                item.outcome,
+                Some(ToolCallOutcome::Delegate { not_found: true, .. })
+            )
+        )
+    });
+    let activity = outcome.report.tool_calls().iter().any(|activity| {
+        matches!(
+            activity,
+            ToolActivity::Delegate {
+                not_found: true,
+                ..
+            }
+        )
+    });
+
+    [item, activity]
 }
 
 /// Returns the model requests, corrections, and verification of each
@@ -538,8 +567,12 @@ async fn a_wrong_quote_gets_one_correction_and_the_corrected_answer_is_verified(
         ] if prompt == CHILD_PROMPT
             && question == QUESTION
             && serde_json::from_str::<Value>(first).ok().as_ref() == Some(&wrong)
-            && feedback.contains("\n- `Cargo.toml` line 1: the line reads `[workspace]`")
+            && feedback.contains(
+                "\n- `Cargo.toml` line 1: the quoted text is not at or near that line\n"
+            )
+            && !feedback.contains(MANIFEST_LINE)
     ));
+    assert_eq!(delegate_not_found(&events, &outcome), [false, false]);
     assert_eq!(tool_names(&requests[2]), ["read"]);
     assert_eq!(requests[2].schema(), requests[1].schema());
     assert_eq!(delegate_json(&events)["status"], "verified");
@@ -549,6 +582,89 @@ async fn a_wrong_quote_gets_one_correction_and_the_corrected_answer_is_verified(
     assert_eq!(outcome.report.tool_calls().len(), 1);
     let activity = outcome.report.tool_calls()[0].to_string();
     assert!(activity.starts_with("delegate (answered, verified, 3 requests, 1 tool calls; "));
+}
+
+#[tokio::test]
+async fn a_quote_near_its_cited_line_is_verified_at_the_line_that_holds_it() {
+    // Arrange
+    let miscounted = Step::Reply(ModelResponse::Output(json!({
+        "found": true,
+        "locations": [{"path": "Cargo.toml", "line": 4, "quote": MANIFEST_LINE}],
+        "summary": ANSWER,
+    })));
+    let harness = harness(ScriptedModel::new(vec![ask(), miscounted, done()]));
+
+    // Act
+    let (events, outcome) = run(&harness, delegating(Delegation::new())).await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    assert_eq!(
+        delegate_json(&events),
+        json!({
+            "locations": [{"line": 1, "path": "Cargo.toml", "quote": MANIFEST_LINE}],
+            "status": "verified",
+            "summary": ANSWER,
+        })
+    );
+    assert_eq!(delegate_activity(&outcome), [(1, 0, true)]);
+}
+
+#[tokio::test]
+async fn an_answer_that_found_nothing_is_not_found_unless_it_withdraws_what_it_cited() {
+    // Arrange
+    let nothing = || {
+        Step::Reply(ModelResponse::Output(json!({
+            "found": false,
+            "locations": [],
+            "summary": "It is declared in src/missing.rs.",
+        })))
+    };
+    let honest = vec![ask(), nothing(), done()];
+    let withdrawn = vec![ask(), cites(ANSWER, &["[package]"]), nothing(), done()];
+
+    // Act
+    let (honest_events, honest_outcome) = run(
+        &harness(ScriptedModel::new(honest)),
+        delegating(Delegation::new()),
+    )
+    .await;
+    let (withdrawn_events, withdrawn_outcome) = run(
+        &harness(ScriptedModel::new(withdrawn)),
+        delegating(Delegation::new()),
+    )
+    .await;
+
+    // Assert
+    assert!(honest_outcome.result.is_ok() && withdrawn_outcome.result.is_ok());
+    // Nothing found is neither verified nor corrected.
+    let result = delegate_json(&honest_events);
+    assert_eq!(result["status"], "not_found");
+    assert_eq!(result["locations"], json!([]));
+    assert!(delegate_hint(&honest_events).is_some_and(|hint| hint.contains("nothing")));
+    assert_eq!(delegate_activity(&honest_outcome), [(1, 0, false)]);
+    assert_eq!(delegate_check(&honest_events), Some((0, false)));
+    assert_eq!(
+        delegate_not_found(&honest_events, &honest_outcome),
+        [true, true]
+    );
+    assert_eq!(delegate_result(&honest_events).1, ToolCallStatus::Completed);
+    let activity = honest_outcome.report.tool_calls()[0].to_string();
+    assert!(activity.starts_with("delegate (answered, not found, 1 requests, 0 tool calls; "));
+    // A correction answered by dropping the citation keeps the first
+    // answer with its failing location.
+    let result = delegate_json(&withdrawn_events);
+    assert_eq!(result["status"], "unverified");
+    assert_eq!(result["summary"], ANSWER);
+    assert_eq!(
+        result["locations"],
+        json!([{"line": 1, "path": "Cargo.toml", "quote": "[package]", "verified": false}])
+    );
+    assert_eq!(delegate_activity(&withdrawn_outcome), [(2, 1, false)]);
+    assert_eq!(
+        delegate_not_found(&withdrawn_events, &withdrawn_outcome),
+        [false, false]
+    );
 }
 
 #[tokio::test]
@@ -1136,7 +1252,13 @@ async fn a_child_reads_against_the_turns_comparison_base() {
 #[tokio::test]
 async fn a_childs_requests_are_priced_like_the_turns_own_at_the_cost_the_endpoint_reports() {
     // Arrange
-    let mut model = ScriptedModel::new(vec![ask(), text(ANSWER), done()]);
+    // The child answers, and then once more for its correction.
+    let mut model = ScriptedModel::new(vec![
+        ask(),
+        cites(ANSWER, &["[package]"]),
+        answers(ANSWER),
+        done(),
+    ]);
     model.cost_micro_usd = Some(7);
     let harness = harness(model).store(Arc::new(MemoryStore::new()));
     let session = harness
@@ -1162,9 +1284,10 @@ async fn a_childs_requests_are_priced_like_the_turns_own_at_the_cost_the_endpoin
 
     // Assert
     let charged = |micro_usd| Some((micro_usd, PricingSource::Endpoint));
-    assert_eq!(costs, [charged(7), charged(7), charged(7)]);
+    assert_eq!(costs, [charged(7); 4]);
+    assert_eq!(delegate_activity(&outcome), [(2, 1, true)]);
     let total = outcome.cost.map(|cost| (cost.micro_usd, cost.pricing));
-    assert_eq!(total, charged(21));
+    assert_eq!(total, charged(28));
     assert_eq!(
         stored.cost.map(|cost| (cost.micro_usd, cost.pricing)),
         total
@@ -1184,7 +1307,7 @@ async fn repaired_calls_are_reported_at_the_turns_own_activity_indexes() {
     let steps = vec![
         ask(),
         repaired_read("child-read"),
-        text(ANSWER),
+        answers(ANSWER),
         repaired_read("own-read"),
         done(),
     ];
