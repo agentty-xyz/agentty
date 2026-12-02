@@ -9,6 +9,7 @@ mod answer;
 mod case;
 mod clone;
 mod delegation;
+mod model;
 mod provider;
 mod summary;
 
@@ -60,10 +61,10 @@ async fn main() -> Result<(), DynError> {
             for case in &config.cases {
                 writeln!(
                     stdout,
-                    "RUN provider={} case={} delegation={}",
+                    "RUN provider={} case={}{}",
                     run.provider.as_str(),
                     case.name,
-                    run.mode.as_str()
+                    run.mode.run_label(config.delegation_selection.is_some())
                 )?;
                 stdout.flush()?;
                 let record = run_case(&config, run, case, repetition).await?;
@@ -368,8 +369,6 @@ async fn run_case(
             "case": case.name,
             "clone_protected": clone.protected,
             "clone_revision": clone.revision,
-            "delegate_model": run.child_model,
-            "delegation_mode": run.mode.as_str(),
             "detail": detail,
             "exit_code": status.code(),
             "log": log_path,
@@ -383,6 +382,10 @@ async fn run_case(
         .cloned()
         .unwrap_or_default(),
     );
+    if config.delegation_selection.is_some() {
+        record.insert("delegate_model".to_string(), json!(run.child_model));
+        record.insert("delegation_mode".to_string(), json!(run.mode.as_str()));
+    }
     if config.keep {
         let kept = scratch.keep();
         record.insert("scratch".to_string(), json!(kept));

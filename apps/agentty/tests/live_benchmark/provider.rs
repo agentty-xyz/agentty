@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use ag_session::AgentKind;
 
+use crate::model::{PROVIDER_MODELS, ProviderModels};
+
 /// Variable that replaces a provider's default model for every run.
 const MODEL_ENV: &str = "AGENTTY_BENCHMARK_MODEL";
 /// Variable naming the `ChatGPT` sign-in file the harness reads.
@@ -109,35 +111,40 @@ impl Provider {
             return model;
         }
 
-        match self {
-            Self::Anthropic | Self::ClaudeCli => "claude-sonnet-5-5".to_string(),
-            Self::ChatGpt => "chatgpt/gpt-6.1-sol".to_string(),
-            Self::Kimi => "kimi-k3".to_string(),
-            Self::Muse => "muse-spark-1.3".to_string(),
-            Self::OpenAi | Self::CodexCli => "gpt-6.1-sol".to_string(),
-            Self::OpenAiCompatible => format!(
+        match self.catalog_models() {
+            Some(models) => models.default.to_string(),
+            // A local server names the one model it serves.
+            None => format!(
                 "openai-compatible/{}",
                 nonblank("OPENAI_COMPATIBLE_MODEL").unwrap_or_default()
             ),
-            Self::Qwen => "qwen-plus".to_string(),
         }
     }
 
     /// Returns the smaller model of this provider's harness catalog that
     /// answers delegated questions in the `smaller` delegation mode, written
     /// as `agentty run --delegate-model` takes it, or `None` for a provider
-    /// without one: Muse's other tier is the same model on terms that train
-    /// on prompts, a local server lists no catalog models, and an agent CLI
-    /// never delegates.
+    /// without one, a local server, which lists no catalog models, and an
+    /// agent CLI, which never delegates.
     pub(crate) fn smaller_model(self) -> Option<&'static str> {
-        match self {
-            Self::Anthropic => Some("claude-haiku-5-5"),
-            Self::ChatGpt => Some("chatgpt/gpt-6-luna"),
-            Self::Kimi => Some("kimi-k2.6"),
-            Self::OpenAi => Some("gpt-6-luna"),
-            Self::Qwen => Some("qwen3.8-flash"),
-            Self::ClaudeCli | Self::CodexCli | Self::Muse | Self::OpenAiCompatible => None,
-        }
+        self.catalog_models()
+            .filter(|_| self.agent() == AgentKind::Harness)
+            .and_then(|models| models.smaller)
+    }
+
+    /// Returns the catalog models of this harness provider, or of the
+    /// harness provider serving the models of this agent CLI; `None` for a
+    /// local server.
+    fn catalog_models(self) -> Option<&'static ProviderModels> {
+        let provider = match self {
+            Self::ClaudeCli => Self::Anthropic,
+            Self::CodexCli => Self::OpenAi,
+            provider => provider,
+        };
+
+        PROVIDER_MODELS
+            .iter()
+            .find(|models| models.provider == provider.as_str())
     }
 }
 

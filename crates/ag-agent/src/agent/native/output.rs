@@ -218,11 +218,18 @@ impl OutputProjector {
 
 /// Returns the notice a run event warrants: a compaction that published a
 /// checkpoint, or one that failed so the turn continued without its oldest
-/// turns. Any other event warrants none, including a compaction that found
+/// turns, or a model named for delegated questions that a model switch
+/// dropped. Any other event warrants none, including a compaction that found
 /// nothing to cover.
 pub(crate) fn turn_notice(event: &RunEventKind) -> Option<TurnNotice> {
-    let RunEventKind::Compacted(report) = event else {
-        return None;
+    let report = match event {
+        RunEventKind::Compacted(report) => report,
+        RunEventKind::DelegateModelDropped(warning) => {
+            return Some(TurnNotice::DelegateModelDropped {
+                model: ModelSelection::model_id_of(warning.model.as_str()),
+            });
+        }
+        _ => return None,
     };
 
     match &report.outcome {

@@ -58,6 +58,17 @@ impl DelegationMode {
         }
     }
 
+    /// Returns what a `RUN` line adds for this mode: ` delegation=<mode>`
+    /// when [`MODES_ENV`] selects the modes (`compares`), and nothing
+    /// otherwise, so the output without the variable stays as it was.
+    pub(crate) fn run_label(self, compares: bool) -> String {
+        if compares {
+            format!(" delegation={}", self.as_str())
+        } else {
+            String::new()
+        }
+    }
+
     /// Returns the model a run in this mode names for delegated questions:
     /// `smaller_model`, the smaller model of the provider of `model`, in
     /// [`Self::Smaller`], and none otherwise.

@@ -624,3 +624,24 @@ fn compactions_that_changed_the_context_are_noted_once() {
         ]
     );
 }
+
+#[test]
+fn a_dropped_delegate_model_is_noted_by_the_id_users_pick_it_by() {
+    // Arrange
+    let dropped = event(json!({
+        "type": "delegate_model_dropped",
+        "message": "delegate model `anthropic/claude-haiku-5-5` was dropped",
+        "model": "anthropic/claude-haiku-5-5"
+    }));
+
+    // Act
+    let notice = turn_notice(&dropped);
+
+    // Assert
+    assert_eq!(
+        notice,
+        Some(TurnNotice::DelegateModelDropped {
+            model: "claude-haiku-5-5".to_string()
+        })
+    );
+}

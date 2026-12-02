@@ -1200,25 +1200,40 @@ async fn delegating_provider() -> MockServer {
 }
 
 /// Runs `Find the history` in a fresh project holding `notes.txt` with the
-/// delegation `arguments` and returns the run's exit code and summary.
+/// delegation `arguments` and the extra `environment`, and returns the
+/// run's exit code and summary.
 async fn delegating_run(
     server: &MockServer,
+    environment: &[(&str, &str)],
     arguments: &[&str],
 ) -> TestResult<(Option<i32>, Value)> {
     let fixture = Fixture::new()?;
     fixture.commit_file("notes.txt", &format!("{DELEGATED_FACT}\n"))?;
     let json_out = fixture.file("summary.json");
-    let json_out_argument = json_out.to_string_lossy();
-    let mut run_arguments = vec![
-        "--prompt",
-        "Find the history",
-        "--json-out",
-        &json_out_argument,
-    ];
-    run_arguments.extend(arguments);
-    let output = fixture.run(server, &run_arguments).await?;
+    let output = fixture
+        .command(server)
+        .envs(environment.iter().copied())
+        .arg("--project")
+        .arg(&fixture.project)
+        .args(["--model", MODEL, "--prompt", "Find the history"])
+        .arg("--json-out")
+        .arg(&json_out)
+        .args(arguments)
+        .output()
+        .await?;
 
     Ok((output.status.code(), summary(&json_out)?))
+}
+
+/// Returns how many of the requests `server` received hold `marker`.
+async fn requests_holding(server: &MockServer, marker: &str) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| String::from_utf8_lossy(&request.body).contains(marker))
+        .count()
 }
 
 #[tokio::test]
@@ -1228,9 +1243,13 @@ async fn a_delegating_run_reports_its_children_apart_from_its_own_requests() -> 
 
     // Act: the three runs share nothing but the scripted provider.
     let (off, same, smaller) = tokio::join!(
-        delegating_run(&server, &[]),
-        delegating_run(&server, &["--delegate"]),
-        delegating_run(&server, &["--delegate", "--delegate-model", DELEGATE_MODEL]),
+        delegating_run(&server, &[], &[]),
+        delegating_run(&server, &[], &["--delegate"]),
+        delegating_run(
+            &server,
+            &[],
+            &["--delegate", "--delegate-model", DELEGATE_MODEL]
+        ),
     );
     let ((off_code, off), (same_code, same), (smaller_code, smaller)) = (off?, same?, smaller?);
 
@@ -1271,7 +1290,25 @@ async fn a_delegating_run_reports_its_children_apart_from_its_own_requests() -> 
         assert_eq!(usage["total"]["requests"], 3);
         assert_eq!(usage["total"]["tokens"]["input"], 10 + 20 + 30);
         assert_eq!(usage["total"]["tokens"]["output"], 2 + 5 + 7);
+        // The harness prices every request of a metered model, so the
+        // child's cost comes on top of the lead's.
+        let lead_cost = usage["lead"]["cost_micro_usd"].as_u64();
+        let total_cost = usage["total"]["cost_micro_usd"].as_u64();
+        assert!(lead_cost.is_some_and(|cost| cost > 0), "{summary}");
+        assert!(total_cost > lead_cost, "{summary}");
     }
+    // Title generation is utility work, which never offers the tool.
+    let titles = "Generate a concise, commit-style title";
+    assert!(requests_holding(&server, titles).await >= 3);
+    let delegating_titles = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .filter(|body| body.contains(titles) && body.contains(r#""name":"delegate""#))
+        .count();
+    assert_eq!(delegating_titles, 0);
     assert_eq!(
         smaller["requests"][1]["model"],
         format!("muse/{DELEGATE_MODEL}")
@@ -1296,11 +1333,20 @@ async fn a_run_cannot_delegate_on_an_agent_cli_or_to_another_providers_model() -
     // Arrange
     let fixture = Fixture::new()?.with_claude()?;
     let server = delegating_provider().await;
+    let endpoint = server.uri();
+    let qwen = [
+        ("DASHSCOPE_API_KEY", "test-key"),
+        ("DASHSCOPE_BASE_URL", endpoint.as_str()),
+    ];
 
     // Act
     let (on_claude, other_provider) = tokio::join!(
         fixture.run_on_claude(&server, &["--prompt", "Find the history", "--delegate"]),
-        delegating_run(&server, &["--delegate", "--delegate-model", "qwen-plus"]),
+        delegating_run(
+            &server,
+            &qwen,
+            &["--delegate", "--delegate-model", "qwen-plus"]
+        ),
     );
     let (on_claude, (other_provider_code, other_provider)) = (on_claude?, other_provider?);
 
@@ -1311,6 +1357,8 @@ async fn a_run_cannot_delegate_on_an_agent_cli_or_to_another_providers_model() -
             .contains("`--delegate` needs the native harness"),
         "{on_claude:?}"
     );
+    // An available model of another provider passes the run's own check,
+    // and the turn refuses it before its first request.
     assert_eq!(other_provider_code, Some(3), "{other_provider}");
     assert!(
         other_provider["failure"]
@@ -1320,6 +1368,51 @@ async fn a_run_cannot_delegate_on_an_agent_cli_or_to_another_providers_model() -
         "{other_provider}"
     );
     assert_eq!(other_provider["turn_usage"]["total"]["requests"], 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unavailable_delegate_model_stops_the_run_before_it_creates_a_session() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let server = delegating_provider().await;
+
+    // Act
+    let output = fixture
+        .run(
+            &server,
+            &[
+                "--prompt",
+                "Find the history",
+                "--delegate",
+                "--delegate-model",
+                "claude-haiku-5-5",
+            ],
+        )
+        .await?;
+
+    // Assert
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(
+            "`--delegate-model`: Model `claude-haiku-5-5` is not an available harness model. \
+             Available: "
+        ) && stderr.contains(MODEL),
+        "{stderr}"
+    );
+    // No session: no worktree beside the project, and no model request.
+    let worktrees = std::process::Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(&fixture.project)
+        .output()?;
+    let worktrees = String::from_utf8_lossy(&worktrees.stdout);
+    assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        0
+    );
 
     Ok(())
 }

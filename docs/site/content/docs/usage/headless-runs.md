@@ -67,11 +67,16 @@ turn's usage and limits.
 
 Without `--delegate-model`, the session's model answers delegated questions.
 `--delegate-model` names another model of the same provider, written as `--model` is,
-such as a smaller one; a model of another provider, or one the harness catalog does not
-list, fails the turn before its first request. Only the native harness delegates, so
-`--delegate` with an agent CLI stops the run with exit code `1`. The choice applies to
-this run alone and is not stored: the session runs without it when the terminal UI opens
-it later.
+such as a smaller one. It is checked twice. Before the run creates its session, the id
+must be a harness model that is available now, as `--model` must; otherwise the run
+stops with exit code `1` and lists the available ones, and no session exists. When the
+first turn starts, the harness adapter requires that the session model's provider serves
+the model at the same endpoint, that the harness catalog lists it, and that it has
+prices when the session's model has; otherwise the turn fails before its first request
+and the run exits with `3`. Only the native harness delegates, so `--delegate` with an
+agent CLI stops the run with exit code `1`. The choice applies to this run's session
+alone and is not stored: the session runs without it when the terminal UI opens it
+later.
 
 The [JSON summary](#json-summary) lets runs with and without delegation be compared.
 `delegation` holds the `mode` (`off` or `on`) and the `model` the run named. Each entry
