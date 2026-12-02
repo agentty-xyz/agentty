@@ -801,8 +801,9 @@ class ItemToolCall(TypedDict):
 
     outcome: NotRequired[ToolCallOutcome | None]
     """What the tool reported beyond its result text: how a `bash` command
-    exited, or a `write`'s line counts; `None` for other tools and in a
-    [`crate::TurnRecord`], since sessions do not store it.
+    exited, a `write`'s line counts, or how a `delegate` answer was
+    checked; `None` for other tools and in a [`crate::TurnRecord`], since
+    sessions do not store it.
     """
 
     output: str
@@ -934,6 +935,22 @@ class ToolCallOutcomeCommand(TypedDict):
     type: Literal["command"]
 
 
+class ToolCallOutcomeDelegate(TypedDict):
+    """How the harness checked the answer of a `delegate` call
+    ([`crate::Delegation`]) that a child answered, as
+    [`ToolActivity::Delegate`] reports it.
+    """
+
+    type: Literal["delegate"]
+    corrections: int
+    """Corrections the child was asked for: at most one."""
+
+    verified: bool
+    """Whether every location the answer cites matched the worktree,
+    or it cites none and says nothing was found.
+    """
+
+
 class ToolCallOutcomeWrite(TypedDict):
     """The lines a `write` added and removed, as [`ToolActivity::Write`]
     counts them.
@@ -952,6 +969,10 @@ class ToolCallOutcomeWrite(TypedDict):
 type ToolCallOutcome = (
     # How a `bash` command exited.
     ToolCallOutcomeCommand
+    # How the harness checked the answer of a `delegate` call
+    # ([`crate::Delegation`]) that a child answered, as
+    # [`ToolActivity::Delegate`] reports it.
+    | ToolCallOutcomeDelegate
     # The lines a `write` added and removed, as [`ToolActivity::Write`]
     # counts them.
     | ToolCallOutcomeWrite
@@ -1068,8 +1089,9 @@ class ToolCallItem(TypedDict):
 
     outcome: NotRequired[ToolCallOutcome | None]
     """What the tool reported beyond its result text: how a `bash` command
-    exited, or a `write`'s line counts; `None` for other tools and in a
-    [`crate::TurnRecord`], since sessions do not store it.
+    exited, a `write`'s line counts, or how a `delegate` answer was
+    checked; `None` for other tools and in a [`crate::TurnRecord`], since
+    sessions do not store it.
     """
 
     output: str

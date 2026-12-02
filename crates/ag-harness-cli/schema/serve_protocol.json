@@ -1327,6 +1327,31 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "delegate"
+            },
+            "corrections": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "description": "Corrections the child was asked for: at most one."
+            },
+            "verified": {
+              "type": "boolean",
+              "description": "Whether every location the answer cites matched the worktree,\nor it cites none and says nothing was found."
+            }
+          },
+          "required": [
+            "type",
+            "corrections",
+            "verified"
+          ],
+          "description": "How the harness checked the answer of a `delegate` call\n([`crate::Delegation`]) that a child answered, as\n[`ToolActivity::Delegate`] reports it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "write"
             },
             "lines_added": {
@@ -1498,7 +1523,7 @@
               "type": "null"
             }
           ],
-          "description": "What the tool reported beyond its result text: how a `bash` command\nexited, or a `write`'s line counts; `None` for other tools and in a\n[`crate::TurnRecord`], since sessions do not store it."
+          "description": "What the tool reported beyond its result text: how a `bash` command\nexited, a `write`'s line counts, or how a `delegate` answer was\nchecked; `None` for other tools and in a [`crate::TurnRecord`], since\nsessions do not store it."
         },
         "output": {
           "type": "string",
