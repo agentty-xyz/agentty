@@ -15,7 +15,8 @@ use crate::agent::ParsedResponse;
 use crate::agent::claude_usage::{self, ClaudeRun};
 
 /// Returns the shared estimate of the harness `cost` of `usage`, priced
-/// with `pricing` when known. It is an upper bound when `usage` read from
+/// with `pricing` when known. An amount the endpoint reported is exact and
+/// keeps that basis. Otherwise it is an upper bound when `usage` read from
 /// the cache and those reads were priced at the input price: the tier of
 /// `pricing` its prompt bills at declares no cache price, or the pricing is
 /// unknown, which [`Cost::of`] treats the same way.
@@ -24,6 +25,9 @@ pub(crate) fn cost_estimate(
     usage: &ModelUsage,
     pricing: Option<Pricing>,
 ) -> CostEstimate {
+    if cost.pricing == PricingSource::Endpoint {
+        return CostEstimate::new(CostBasis::EndpointReported, cost.micro_usd);
+    }
     let declares_cache_read =
         pricing.is_some_and(|pricing| pricing.for_prompt(usage.input_tokens).declares_cache_read());
 

@@ -176,10 +176,16 @@ impl<'spec> ChatCompletionBackend<'spec> {
         let created = self
             .create(&request_body, output_tool.is_some(), &mut discarded)
             .await
-            .map_err(|error| self.map_completion_error(error))
-            .and_then(|completion| completion.ok_or(model::ModelError::InvalidResponse));
+            .map_err(|error| self.map_completion_error(error));
         let mut completion = match created {
-            Ok(completion) => completion,
+            Ok(Ok(completion)) => completion,
+            // A response without choices is still charged what it reported.
+            Ok(Err(metadata)) => {
+                return Ok(GeneratedResponse::failed(
+                    model::ModelError::InvalidResponse,
+                    metadata.with_discarded_usage(discarded),
+                ));
+            }
             Err(error) => return Err(error.with_discarded_usage(discarded)),
         };
         completion.metadata = completion.metadata.with_discarded_usage(discarded);
@@ -566,8 +572,9 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// as they arrive, with the arguments of a lone call to
     /// [`OUTPUT_TOOL_NAME`] as answer text once the stream ends when
     /// `output_tool` holds, or the one JSON completion
-    /// of a server that does not stream; `None` for a response without
-    /// choices. A stream that fails before any content, such as by
+    /// of a server that does not stream; the metadata alone, with its
+    /// usage, for such a response without choices. A stream that fails
+    /// before any content, such as by
     /// dropping, or that its provider fails with an error inside it, even
     /// after content, is sent again as [`HttpTransport::retry_stream`]
     /// decides; the failed response is discarded, and the usage it reported
@@ -577,7 +584,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
         request: &ProviderRequest,
         output_tool: bool,
         discarded: &mut Vec<model::CompletionUsage>,
-    ) -> Result<Option<ChatCompletion>, TransportError> {
+    ) -> Result<Result<ChatCompletion, Box<model::CompletionMetadata>>, TransportError> {
         let mut retries = RetryCount::default();
         loop {
             let mut response = self.http.send(request, &mut retries).await?;
@@ -605,7 +612,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 {
                     discarded.extend(failure.discarded_usage());
                 }
-                finished => return finished.map(Some),
+                finished => return finished.map(Ok),
             }
         }
     }
@@ -1220,7 +1227,10 @@ struct ChatCompletionResponse {
 }
 
 impl ChatCompletionResponse {
-    fn into_completion(self) -> Option<ChatCompletion> {
+    /// Returns the first choice as a completion, or, for a response without
+    /// choices, the metadata it still reports, finished for
+    /// [`model::STREAM_FAILURE_REASON`].
+    fn into_completion(self) -> Result<ChatCompletion, Box<model::CompletionMetadata>> {
         let Self {
             choices,
             id,
@@ -1228,16 +1238,20 @@ impl ChatCompletionResponse {
             system_fingerprint,
             usage,
         } = self;
-        let choice = choices.into_iter().next()?;
-        let metadata = model::CompletionMetadata::new(choice.finish_reason)
-            .with_response_id(id)
-            .with_response_model(response_model)
-            .with_system_fingerprint(system_fingerprint)
-            .with_usage(usage.map(model::CompletionUsage::from));
+        let metadata = |finish_reason: String| {
+            model::CompletionMetadata::new(finish_reason)
+                .with_response_id(id)
+                .with_response_model(response_model)
+                .with_system_fingerprint(system_fingerprint)
+                .with_usage(usage.map(model::CompletionUsage::from))
+        };
+        let Some(choice) = choices.into_iter().next() else {
+            return Err(Box::new(metadata(model::STREAM_FAILURE_REASON.to_string())));
+        };
 
-        Some(ChatCompletion {
+        Ok(ChatCompletion {
             content: choice.message.content,
-            metadata,
+            metadata: metadata(choice.finish_reason),
             reasoning_content: choice.message.reasoning_content,
             tool_calls: choice.message.tool_calls.unwrap_or_default(),
         })
@@ -1374,6 +1388,11 @@ struct ChatCompletionUsage {
     completion_tokens: Option<u64>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     completion_tokens_details: Option<CompletionTokenDetails>,
+    /// Amount the endpoint charged for the response in US dollars, as
+    /// gateways such as `OpenRouter` report it; kept as sent, so a server
+    /// using the field otherwise still parses.
+    #[serde(default)]
+    cost: Value,
     #[serde(default, deserialize_with = "deserialize_optional")]
     prompt_cache_hit_tokens: Option<u64>,
     #[serde(default, deserialize_with = "deserialize_optional")]
@@ -1386,9 +1405,50 @@ struct ChatCompletionUsage {
     total_tokens: Option<u64>,
 }
 
+impl ChatCompletionUsage {
+    /// Returns the reported `cost` in micro-USD, converted from its decimal
+    /// text without floating-point arithmetic and rounded to the nearest
+    /// micro-USD, halves up, so a charge below half a micro-USD is zero and
+    /// one beyond `u64::MAX` micro-USD saturates. `None` for a cost that is
+    /// absent, negative, or not a number.
+    fn cost_micro_usd(&self) -> Option<u64> {
+        /// Decimal places of a micro-USD in a US dollar.
+        const MICRO_USD_SCALE: i64 = 6;
+
+        let Value::Number(cost) = &self.cost else {
+            return None;
+        };
+        let text = cost.to_string();
+        let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+            Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
+            None => (text.as_str(), 0),
+        };
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        // A sign is no digit, so a negative cost fails to parse.
+        let digits = format!("{whole}{fraction}").parse::<u128>().ok()?;
+        let fraction_digits = i64::try_from(fraction.len()).ok()?;
+        let shift = exponent
+            .saturating_add(MICRO_USD_SCALE)
+            .saturating_sub(fraction_digits);
+        // A power of ten beyond `u128` leaves nothing of the digits it
+        // divides and saturates the digits it multiplies.
+        let power = u32::try_from(shift.unsigned_abs())
+            .ok()
+            .and_then(|power| 10_u128.checked_pow(power));
+        let micro_usd = if shift < 0 {
+            power.map_or(0, |power| digits.saturating_add(power / 2) / power)
+        } else {
+            digits.saturating_mul(power.unwrap_or(u128::MAX))
+        };
+
+        Some(u64::try_from(micro_usd).unwrap_or(u64::MAX))
+    }
+}
+
 impl From<ChatCompletionUsage> for model::CompletionUsage {
     fn from(usage: ChatCompletionUsage) -> Self {
         Self::default()
+            .with_cost_micro_usd(usage.cost_micro_usd())
             .with_cache_hit_tokens(usage.prompt_cache_hit_tokens.or_else(|| {
                 usage
                     .prompt_tokens_details

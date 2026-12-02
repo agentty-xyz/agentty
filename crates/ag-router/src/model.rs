@@ -252,7 +252,8 @@ pub struct CompletionMetadata {
     response_id: Option<String>,
     response_model: Option<String>,
     system_fingerprint: Option<String>,
-    usage: Option<CompletionUsage>,
+    /// Boxed so that metadata, and every event carrying it, stays small.
+    usage: Option<Box<CompletionUsage>>,
 }
 
 impl CompletionMetadata {
@@ -296,7 +297,7 @@ impl CompletionMetadata {
     /// Returns this metadata with token usage.
     #[must_use]
     pub fn with_usage(mut self, usage: Option<CompletionUsage>) -> Self {
-        self.usage = usage;
+        self.usage = usage.map(Box::new);
 
         self
     }
@@ -341,11 +342,12 @@ impl CompletionMetadata {
 
     /// Returns token usage, if reported.
     pub fn usage(&self) -> Option<&CompletionUsage> {
-        self.usage.as_ref()
+        self.usage.as_deref()
     }
 }
 
-/// Provider-reported token counts.
+/// Provider-reported token counts, with the amount the endpoint charged
+/// when it reports one.
 ///
 /// [`Self::default`] reports no counts; the `with_` setters add each one.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -355,6 +357,10 @@ pub struct CompletionUsage {
     /// Absent from usage recorded before providers reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cache_write: Option<u64>,
+    /// Absent from usage recorded before endpoints' charges were read, and
+    /// for an endpoint that reports none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cost_micro_usd: Option<u64>,
     input: Option<u64>,
     output: Option<u64>,
     reasoning: Option<u64>,
@@ -419,6 +425,23 @@ impl CompletionUsage {
         self.cache_write = cache_write;
 
         self
+    }
+
+    /// Returns these counts with the `cost_micro_usd` the endpoint reported
+    /// it charged for the response, in micro-USD.
+    #[must_use]
+    pub fn with_cost_micro_usd(mut self, cost_micro_usd: Option<u64>) -> Self {
+        self.cost_micro_usd = cost_micro_usd;
+
+        self
+    }
+
+    /// Returns the amount the endpoint reported it charged for the response,
+    /// in micro-USD, one millionth of a US dollar. Gateways such as
+    /// `OpenRouter` report it as `usage.cost` on Chat Completions; `None`
+    /// for an endpoint that reports no charge.
+    pub fn cost_micro_usd(self) -> Option<u64> {
+        self.cost_micro_usd
     }
 
     /// Returns cached input tokens.

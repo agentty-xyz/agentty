@@ -1054,8 +1054,12 @@ impl ModelRequestLifecycle {
         self.active = false;
         // A request without both counts has an unknown charge, not zero.
         let usage = Usage::from_completion(completion.as_ref());
-        let pricing = self.pricing.filter(|_| usage.unreported_requests == 0);
-        let cost = pricing.map(|pricing| Cost::of(&usage, pricing));
+        // The amount the endpoint reported outranks the model's prices.
+        let reported = Cost::reported(completion.as_ref());
+        let pricing = self
+            .pricing
+            .filter(|_| reported.is_none() && usage.unreported_requests == 0);
+        let cost = reported.or_else(|| pricing.map(|pricing| Cost::of(&usage, pricing)));
         let cost_upper_bound = pricing.is_some_and(|pricing| {
             usage.cache_read > 0 && !pricing.for_prompt(usage.input).declares_cache_read()
         });

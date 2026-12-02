@@ -561,6 +561,7 @@ pub fn ag_harness::ModelSelector::fmt(&self, &mut core::fmt::Formatter<'_>) -> c
 impl core::marker::StructuralPartialEq for ag_harness::ModelSelector
 #[non_exhaustive] pub enum ag_harness::catalog::PricingSource
 pub ag_harness::catalog::PricingSource::BuiltIn
+pub ag_harness::catalog::PricingSource::Endpoint
 pub ag_harness::catalog::PricingSource::Host
 pub ag_harness::catalog::PricingSource::Mixed
 impl core::clone::Clone for ag_harness::catalog::PricingSource

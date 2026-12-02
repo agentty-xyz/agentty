@@ -15,7 +15,9 @@ use crate::agent::usage::{cost_estimate, price};
 
 /// Folds each completed model request of one run into per-model usage.
 ///
-/// The harness prices requests only for models registered with prices, and
+/// A request keeps the cost its endpoint reported, as a gateway behind the
+/// OpenAI-compatible provider may. Otherwise the harness prices requests
+/// only for models registered with prices, and
 /// Agentty registers its models without them, so an unpriced request is
 /// priced at the harness provider catalog's list price of the model that
 /// answered it. A `ChatGPT` plan model has no price, as its plan bills a flat

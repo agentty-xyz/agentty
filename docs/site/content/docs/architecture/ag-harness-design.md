@@ -461,11 +461,15 @@ switch.
 - The provider catalog declares each hosted model's list prices (micro-USD per million
   tokens) and capabilities, and derives its price class (`ModelProvider::cost_tier`)
   from those prices. Runs price each request in integer micro-USD; a model without
-  prices reports no cost rather than a guess. The optional `ModelCatalog` maps open
-  roles, such as smart or cheap, to ordered candidate models with replaceable defaults
-  and resolves a selector to a model and its request budget. Candidates must have the
-  role's required capabilities, and defaults assign only models with a declared context
-  profile; choosing a model for a task stays the host's decision.
+  prices reports no cost rather than a guess. A Chat Completions endpoint that reports
+  what it charged, as `OpenRouter` does unasked in `usage.cost`, sets that request's
+  cost instead, ahead of any catalog price. No request field asks for it, so other
+  servers see no unknown field, and the dollar amount is converted to micro-USD from its
+  decimal text, rounded half up. The optional `ModelCatalog` maps open roles, such as
+  smart or cheap, to ordered candidate models with replaceable defaults and resolves a
+  selector to a model and its request budget. Candidates must have the role's required
+  capabilities, and defaults assign only models with a declared context profile;
+  choosing a model for a task stays the host's decision.
 
 Durable sessions send a stable prompt-cache key where the provider policy enables it.
 Requests have bounded timeouts and retry under each provider specification's

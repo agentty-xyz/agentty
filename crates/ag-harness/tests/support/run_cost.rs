@@ -400,6 +400,80 @@ async fn unpriced_model_records_usage_without_cost() -> Result<(), Box<dyn Error
     Ok(())
 }
 
+/// Answers `{"answer": <prompt>}` and reports, with its usage, that its
+/// endpoint charged 860 micro-USD for the response.
+struct ChargingModel;
+
+#[async_trait]
+impl Model for ChargingModel {
+    async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
+        let usage = CompletionUsage::default()
+            .with_cost_micro_usd(Some(860))
+            .with_input_tokens(Some(1_000))
+            .with_output_tokens(Some(100));
+
+        Ok(ModelCompletion::new(
+            CompletionMetadata::new("stop").with_usage(Some(usage)),
+            ModelResponse::Output(json!({"answer": request.prompt()})),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn an_endpoint_reported_cost_prices_an_unpriced_model_and_outranks_catalog_prices()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let unpriced =
+        Harness::new(ChargingModel, unbounded_context_budget()).store(Arc::new(MemoryStore::new()));
+    let catalog = ModelCatalog::builder()
+        .model(
+            ModelSpec::new(PRICED)
+                .with_profile(unbounded_model_profile())
+                .with_pricing(host_pricing()),
+            Arc::new(ChargingModel),
+        )
+        .assign(Role::SMART, [PRICED])
+        .build()?;
+    let cataloged = Harness::builder()
+        .catalog(Arc::new(catalog))
+        .build()?
+        .store(Arc::new(MemoryStore::new()));
+    let reported = Some((860, PricingSource::Endpoint));
+
+    for harness in [unpriced, cataloged] {
+        let session = harness
+            .session("charged", answer_schema()?)
+            .create()
+            .await?;
+
+        // Act
+        let (events, outcome) = streamed(session.run(RunRequest::new("one"))).await;
+        let second = session.run(RunRequest::new("two")).await;
+        let transcript = session.transcript(TurnRange::All).await?;
+        let totals = session.usage().await?;
+
+        // Assert
+        let request_costs: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.kind {
+                RunEventKind::ModelRequestCompleted { cost, .. } => Some(priced(*cost)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(request_costs, [reported]);
+        assert_eq!(priced(outcome.cost), reported);
+        assert_eq!(priced(second.cost), reported);
+        assert_eq!(priced(transcript[0].cost), reported);
+        assert_eq!((totals.turns, totals.unpriced_turns), (2, 0));
+        assert_eq!(
+            priced(totals.cost),
+            Some((2 * 860, PricingSource::Endpoint))
+        );
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn switching_to_a_registered_model_stops_pricing_later_runs() -> Result<(), Box<dyn Error>> {
     // Arrange

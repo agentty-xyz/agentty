@@ -260,7 +260,10 @@ async fn rejects_successful_response_without_choices() {
         .expect_err("missing response choice should fail");
 
     // Assert
-    assert!(matches!(error, model::ModelError::InvalidResponse));
+    assert!(matches!(
+        error.root_cause(),
+        model::ModelError::InvalidResponse
+    ));
 }
 
 #[tokio::test]

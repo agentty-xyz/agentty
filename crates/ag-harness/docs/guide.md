@@ -416,9 +416,13 @@ async fn review(
   price when no cache price is declared; built-in prices declare each provider's
   published cache-hit price, and a cache-write price where the provider charges one.
   Each request's exact cost rounds to the nearest micro-USD, halves up, and sums
-  saturate at `u64::MAX`. Models without prices, such as models set with
+  saturate at `u64::MAX`. A request whose Chat Completions endpoint reports what it
+  charged, as OpenRouter does in `usage.cost`, costs that amount instead, with
+  `PricingSource::Endpoint`, whether or not its model has prices; the harness sends no
+  field to ask for it. Otherwise models without prices, such as models set with
   `HarnessBuilder::model` or `switch_model`, OpenAI-compatible servers, and plan-billed
-  ChatGPT models, report no cost.
+  ChatGPT models, report no cost. A run's cost needs every one of its requests to have
+  one.
 - **Runs stream typed events.** `run.into_parts()` returns an `EventStream` (a
   `futures::Stream` of `RunEvent`) and a `RunHandle`. `EventStream::run_id` returns the
   run ID before the run starts. Each event has the run ID, a gap-free `seq`, and a

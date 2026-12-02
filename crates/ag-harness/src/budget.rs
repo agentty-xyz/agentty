@@ -52,7 +52,8 @@ pub trait BudgetLedger: Send + Sync {
     async fn reserve(&self, estimate: Estimate) -> Result<Reservation, LimitKind>;
 
     /// Settles `reservation` with the request's `actual` usage and its
-    /// `cost`, or `None` for a model without prices.
+    /// `cost`, or `None` for a model without prices whose endpoint reported
+    /// no charge.
     ///
     /// `actual.unreported_requests` is `1` when the provider reported no
     /// input or output count, or never answered; the counts it lacks are

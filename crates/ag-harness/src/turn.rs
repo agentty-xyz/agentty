@@ -590,10 +590,12 @@ impl ModelRequestActivity {
         self.context
     }
 
-    /// Returns the price of this request's reported usage at the prices of
-    /// the model that answered it, such as a summary model's, or `None`
-    /// when that model has no [`crate::catalog::Pricing`] and for reports
-    /// recorded before this field existed.
+    /// Returns the amount the endpoint reported it charged for this
+    /// request, or else the price of its reported usage at the prices of
+    /// the model that answered it, such as a summary model's; `None`
+    /// without a reported amount when that model has no
+    /// [`crate::catalog::Pricing`], and for reports recorded before this
+    /// field existed.
     pub fn cost(&self) -> Option<Cost> {
         self.cost
     }

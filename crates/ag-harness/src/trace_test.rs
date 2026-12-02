@@ -1187,6 +1187,12 @@ fn estimate_attributes_name_the_price_source_and_omit_unknown_costs() {
         ),
         (cost(PricingSource::Host, false), None, Some("host"), None),
         (cost(PricingSource::Mixed, false), None, Some("mixed"), None),
+        (
+            cost(PricingSource::Endpoint, false),
+            None,
+            Some("endpoint_reported"),
+            None,
+        ),
         (None, Some(9), None, Some("9")),
     ];
 

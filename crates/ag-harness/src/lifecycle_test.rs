@@ -624,7 +624,22 @@ fn completed_requests_carry_the_answering_models_cost_and_window() {
             .with_output_tokens(Some(5)),
     ));
     let cache_priced = Pricing::built_in_cached(1_000_000, 2_000_000, 100_000, Some(1_000_000));
+    // The endpoint reported what it charged, with cache reads and, in the
+    // second, without its token counts.
+    let charged = CompletionMetadata::new("stop").with_usage(Some(
+        CompletionUsage::default()
+            .with_cache_hit_tokens(Some(4))
+            .with_cost_micro_usd(Some(7))
+            .with_input_tokens(Some(10))
+            .with_output_tokens(Some(5)),
+    ));
+    let charged_uncounted = CompletionMetadata::new("stop").with_usage(Some(
+        CompletionUsage::default().with_cost_micro_usd(Some(7)),
+    ));
     let cases = [
+        (Some(pricing), Some(charged.clone()), Some((7, false))),
+        (None, Some(charged), Some((7, false))),
+        (None, Some(charged_uncounted), Some((7, false))),
         (Some(pricing), Some(reported.clone()), Some((20, false))),
         // Cache reads priced at the undeclared cache-read price, the input
         // price, make the cost an upper bound.

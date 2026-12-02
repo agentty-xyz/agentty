@@ -117,6 +117,31 @@ fn summary_requests_keep_their_model_price_and_window() {
 }
 
 #[test]
+fn endpoint_reported_costs_price_unlisted_models_and_outrank_list_prices() {
+    // Arrange
+    let reported = json!({"micro_usd": 860, "pricing": "endpoint"});
+    let keys = [
+        "openai-compatible/qwen3:latest",
+        "anthropic/claude-opus-5-5",
+    ];
+
+    // Act
+    let costs = keys.map(|key| {
+        let mut meter = meter(key);
+        meter.observe(&request(&Value::Null, &reported, 1_000, 0));
+
+        meter.finish().models[0].cost
+    });
+    let mut unreported = meter(keys[0]);
+    unreported.observe(&request(&Value::Null, &Value::Null, 1_000, 0));
+
+    // Assert
+    let endpoint_reported = Some(CostEstimate::new(CostBasis::EndpointReported, 860));
+    assert_eq!(costs, [endpoint_reported, endpoint_reported]);
+    assert_eq!(unreported.finish().models[0].cost, None);
+}
+
+#[test]
 fn unreported_requests_keep_only_reported_counts_and_stay_unpriced() {
     // Arrange
     let cases = [

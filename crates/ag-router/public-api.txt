@@ -506,6 +506,7 @@ impl ag_router::CompletionUsage
 pub fn ag_router::CompletionUsage::cache_hit_tokens(self) -> core::option::Option<u64>
 pub fn ag_router::CompletionUsage::cache_miss_tokens(self) -> core::option::Option<u64>
 pub fn ag_router::CompletionUsage::cache_write_tokens(self) -> core::option::Option<u64>
+pub fn ag_router::CompletionUsage::cost_micro_usd(self) -> core::option::Option<u64>
 pub fn ag_router::CompletionUsage::input_tokens(self) -> core::option::Option<u64>
 pub fn ag_router::CompletionUsage::output_tokens(self) -> core::option::Option<u64>
 pub fn ag_router::CompletionUsage::reasoning_tokens(self) -> core::option::Option<u64>
@@ -513,6 +514,7 @@ pub fn ag_router::CompletionUsage::total_tokens(self) -> core::option::Option<u6
 pub fn ag_router::CompletionUsage::with_cache_hit_tokens(self, core::option::Option<u64>) -> Self
 pub fn ag_router::CompletionUsage::with_cache_miss_tokens(self, core::option::Option<u64>) -> Self
 pub fn ag_router::CompletionUsage::with_cache_write_tokens(self, core::option::Option<u64>) -> Self
+pub fn ag_router::CompletionUsage::with_cost_micro_usd(self, core::option::Option<u64>) -> Self
 pub fn ag_router::CompletionUsage::with_input_tokens(self, core::option::Option<u64>) -> Self
 pub fn ag_router::CompletionUsage::with_output_tokens(self, core::option::Option<u64>) -> Self
 pub fn ag_router::CompletionUsage::with_reasoning_tokens(self, core::option::Option<u64>) -> Self
