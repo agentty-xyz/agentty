@@ -710,7 +710,8 @@ agentty
 - These models have no list price, so their usage shows tokens without a cost unless the
   endpoint reports what it charged: a gateway such as OpenRouter sends each response's
   cost as `usage.cost`, and Agentty shows that amount, taking it to be US dollars.
-  Models with a list price never use it.
+  Agentty reads it only from the endpoint you configure in `OPENAI_COMPATIBLE_BASE_URL`,
+  never from another provider.
 - The reasoning level is not sent; the model uses its server default.
 - Reasoning models that write `<think>` blocks into their reply, such as DeepSeek-R1,
   work as-is: Agentty drops the reasoning and accepts a plain-text reply as the answer.

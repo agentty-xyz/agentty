@@ -719,6 +719,20 @@ impl ProviderSpec {
         self
     }
 
+    /// Sets whether a Chat Completions response's `usage.cost` is read as
+    /// the amount the endpoint charged for it, in US dollars; off by
+    /// default, and on only in [`Self::openai_compatible`]. A request to a
+    /// model without [`crate::catalog::Pricing`] then costs that amount
+    /// ([`crate::catalog::PricingSource::Endpoint`]); a model with prices
+    /// keeps them. Turn it on only for an endpoint known to report its
+    /// charge that way, as gateways such as `OpenRouter` do.
+    #[must_use]
+    pub fn with_reported_cost(mut self, reported_cost: bool) -> Self {
+        self.spec = self.spec.with_reported_cost(reported_cost);
+
+        self
+    }
+
     /// Adds a query parameter sent with every request, such as Azure
     /// `OpenAI`'s `api-version`; a base URL carrying its own query fails
     /// validation. Its value never appears in errors.

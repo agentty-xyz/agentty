@@ -2279,6 +2279,7 @@ pub fn ag_harness::provider::ProviderSpec::with_query(self, impl core::convert::
 pub fn ag_harness::provider::ProviderSpec::with_reasoning(self, ag_harness::provider::ReasoningMapping) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_reasoning_family(self, ag_harness::model::ReasoningFamily) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_reasoning_text_replay(self, bool) -> Self
+pub fn ag_harness::provider::ProviderSpec::with_reported_cost(self, bool) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_response_format_with_tools(self, bool) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_retry(self, ag_harness::provider::RetryPolicy) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_structured_output(self, ag_harness::StructuredOutputMode) -> Self

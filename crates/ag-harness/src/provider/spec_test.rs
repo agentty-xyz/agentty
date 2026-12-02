@@ -67,6 +67,7 @@ fn maps_every_option_onto_the_routed_specification() {
         .with_image_input(true)
         .with_max_tokens_field(Some(MaxTokensField::MaxCompletionTokens))
         .with_prompt_cache_key(true)
+        .with_reported_cost(true)
         .with_reasoning(ReasoningMapping::Thinking(
             ThinkingOptions::default()
                 .with_disable_supported(true)
@@ -140,6 +141,7 @@ fn maps_every_option_onto_the_routed_specification() {
         .with_image_input(true)
         .with_max_tokens_field(Some(ag_router::MaxTokensField::MaxCompletionTokens))
         .with_prompt_cache_key(true)
+        .with_reported_cost(true)
         .with_reasoning(ag_router::ReasoningMapping::Thinking(
             ag_router::ThinkingOptions::default()
                 .with_disable_supported(true)

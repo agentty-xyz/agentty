@@ -20,8 +20,8 @@ use crate::http::{
 };
 use crate::model::GeneratedResponse;
 use crate::provider_spec::{
-    InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, StreamUsage,
-    StructuredOutputMode, ThinkingOptions,
+    InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, ReportedCost,
+    StreamUsage, StructuredOutputMode, ThinkingOptions,
 };
 use crate::repetition::RepetitionGuard;
 use crate::retry::RetryObserver;
@@ -586,15 +586,18 @@ impl<'spec> ChatCompletionBackend<'spec> {
         discarded: &mut Vec<model::CompletionUsage>,
     ) -> Result<Result<ChatCompletion, Box<model::CompletionMetadata>>, TransportError> {
         let mut retries = RetryCount::default();
+        let reported_cost = self.policy.reported_cost == ReportedCost::Read;
         loop {
             let mut response = self.http.send(request, &mut retries).await?;
             if !stream::is_event_stream(&response) {
                 let response =
                     http::decode_success_body::<ChatCompletionResponse>(&mut response).await?;
 
-                return Ok(response.into_completion());
+                return Ok(response.into_completion(reported_cost));
             }
-            let mut chunks = ChunkStream::new(self.deltas.is_some()).with_output_tool(output_tool);
+            let mut chunks = ChunkStream::new(self.deltas.is_some())
+                .with_output_tool(output_tool)
+                .with_reported_cost(reported_cost);
             let read = self.read(&mut response, &mut chunks).await;
             let before_content = chunks.content_bytes == 0;
             // A failure the provider reported outranks whatever ended the
@@ -825,6 +828,9 @@ struct ChunkStream {
     reasoning_content: Option<String>,
     /// Watches the answer text for a degenerate loop.
     repetition: RepetitionGuard,
+    /// Whether the usage's cost is read, as the provider specification
+    /// decides.
+    reported_cost: bool,
     system_fingerprint: Option<String>,
     usage: Option<ChatCompletionUsage>,
 }
@@ -846,12 +852,24 @@ impl ChunkStream {
         self
     }
 
+    /// Returns this reader reading the cost its usage reports when
+    /// `reported_cost` holds.
+    fn with_reported_cost(mut self, reported_cost: bool) -> Self {
+        self.reported_cost = reported_cost;
+
+        self
+    }
+
     /// Takes the failure the provider reported inside the stream, if any,
     /// classified against the provider's `overflow_markers` and with the
     /// usage reported for the failed response.
     fn take_failure(&mut self, overflow_markers: &[String]) -> Option<TransportError> {
         let failure = self.failure.take()?;
-        let usage = self.usage.take().map(model::CompletionUsage::from);
+        let reported_cost = self.reported_cost;
+        let usage = self
+            .usage
+            .take()
+            .map(|usage| usage.into_usage(reported_cost));
 
         Some(failure.into_transport_error(overflow_markers, usage))
     }
@@ -865,7 +883,7 @@ impl ChunkStream {
             .with_response_id(self.id)
             .with_response_model(self.model)
             .with_system_fingerprint(self.system_fingerprint)
-            .with_usage(self.usage.map(model::CompletionUsage::from));
+            .with_usage(self.usage.map(|usage| usage.into_usage(self.reported_cost)));
 
         Ok(ChatCompletion {
             content: self.content,
@@ -1229,8 +1247,12 @@ struct ChatCompletionResponse {
 impl ChatCompletionResponse {
     /// Returns the first choice as a completion, or, for a response without
     /// choices, the metadata it still reports, finished for
-    /// [`model::STREAM_FAILURE_REASON`].
-    fn into_completion(self) -> Result<ChatCompletion, Box<model::CompletionMetadata>> {
+    /// [`model::STREAM_FAILURE_REASON`]; its usage carries a cost only with
+    /// `reported_cost`.
+    fn into_completion(
+        self,
+        reported_cost: bool,
+    ) -> Result<ChatCompletion, Box<model::CompletionMetadata>> {
         let Self {
             choices,
             id,
@@ -1243,7 +1265,7 @@ impl ChatCompletionResponse {
                 .with_response_id(id)
                 .with_response_model(response_model)
                 .with_system_fingerprint(system_fingerprint)
-                .with_usage(usage.map(model::CompletionUsage::from))
+                .with_usage(usage.map(|usage| usage.into_usage(reported_cost)))
         };
         let Some(choice) = choices.into_iter().next() else {
             return Err(Box::new(metadata(model::STREAM_FAILURE_REASON.to_string())));
@@ -1406,6 +1428,16 @@ struct ChatCompletionUsage {
 }
 
 impl ChatCompletionUsage {
+    /// Converts this usage, with its cost only when the provider
+    /// specification reads a `reported_cost`
+    /// ([`ProviderSpec::with_reported_cost`]); otherwise the usage carries
+    /// none, whatever the endpoint sent.
+    fn into_usage(self, reported_cost: bool) -> model::CompletionUsage {
+        let cost_micro_usd = reported_cost.then(|| self.cost_micro_usd()).flatten();
+
+        model::CompletionUsage::from(self).with_cost_micro_usd(cost_micro_usd)
+    }
+
     /// Returns the reported `cost` in micro-USD, as [`Self::micro_usd`]
     /// converts its decimal text. `None` for a cost that is absent,
     /// negative, or not a number.
@@ -1476,9 +1508,10 @@ impl ChatCompletionUsage {
 }
 
 impl From<ChatCompletionUsage> for model::CompletionUsage {
+    /// Converts the token counts; [`ChatCompletionUsage::into_usage`] adds
+    /// a reported cost.
     fn from(usage: ChatCompletionUsage) -> Self {
         Self::default()
-            .with_cost_micro_usd(usage.cost_micro_usd())
             .with_cache_hit_tokens(usage.prompt_cache_hit_tokens.or_else(|| {
                 usage
                     .prompt_tokens_details

@@ -18,10 +18,10 @@ use crate::agent::usage::{cost_estimate, endpoint_reported, price};
 /// The harness prices requests only for models registered with prices, and
 /// Agentty registers its models without them, so an unpriced request is
 /// priced at the harness provider catalog's list price of the model that
-/// answered it. Only a request to a model without a list price, such as one
-/// behind the OpenAI-compatible provider, keeps the cost its endpoint
-/// reported, even when it reported no token counts. A `ChatGPT` plan model has
-/// no price, as its plan bills a flat fee, so its requests carry the API
+/// answered it. The harness reads an endpoint-reported cost only from the
+/// OpenAI-compatible provider, whose models have no list price, and such a
+/// request keeps that cost, even without token counts. A `ChatGPT` plan model
+/// has no price, as its plan bills a flat fee, so its requests carry the API
 /// equivalent: the list price of the same-named `OpenAI` API model, or no cost
 /// without one. A request's context fill is its reported input against that
 /// model's window. The requests' usage sums to the run outcome's usage.
@@ -98,13 +98,6 @@ impl UsageMeter {
             spec.as_ref().and_then(ModelSpec::context_window)
         };
         let model = ModelSelection::model_id_of(key);
-        let pricing = spec.and_then(|spec| spec.pricing());
-        let twin_pricing = api_twin.and_then(|twin| twin.pricing());
-        // An amount the endpoint reported need not be the whole charge, so
-        // it prices only a model without a list price of its own or of its
-        // API twin.
-        let listed = pricing.is_some() || twin_pricing.is_some();
-        let cost = cost.filter(|cost| !listed || endpoint_reported(*cost).is_none());
         // A request whose provider omitted its counts leaves every detail
         // unknown, and its charge too unless its endpoint reported one; one
         // that omitted only its output still reports what the model saw.
@@ -127,11 +120,14 @@ impl UsageMeter {
             requests: 1,
             ..ModelUsage::new(model)
         };
+        let pricing = spec.and_then(|spec| spec.pricing());
         request.cost = cost
             .map(|cost| cost_estimate(cost, &request, pricing))
             .or_else(|| pricing.map(|pricing| price(&request, pricing)))
             .or_else(|| {
-                twin_pricing.map(|pricing| price(&request, pricing).billed_to(PlanLogin::ChatGpt))
+                api_twin
+                    .and_then(|twin| twin.pricing())
+                    .map(|pricing| price(&request, pricing).billed_to(PlanLogin::ChatGpt))
             });
 
         request

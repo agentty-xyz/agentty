@@ -991,11 +991,17 @@ async fn reads_the_cost_a_gateway_reports_with_its_usage() -> Result<(), Box<dyn
     };
 
     // Act
-    let streamed = Router::new([custom(&streamed)]).execute(request()?).await?;
-    let unstreamed = Router::new([custom(&unstreamed)])
-        .execute(request()?)
-        .await?;
-    let unpriced = Router::new([custom(&plain)]).execute(request()?).await?;
+    let reading = |server: &MockServer| Router::new([custom(server).with_reported_cost(true)]);
+    // A specification reads no cost unless it says so, or once it turns
+    // the reading off again.
+    let unread_streamed = Router::new([custom(&streamed)]).execute(request()?).await?;
+    let turned_off = custom(&unstreamed)
+        .with_reported_cost(true)
+        .with_reported_cost(false);
+    let unread_unstreamed = Router::new([turned_off]).execute(request()?).await?;
+    let streamed = reading(&streamed).execute(request()?).await?;
+    let unstreamed = reading(&unstreamed).execute(request()?).await?;
+    let unpriced = reading(&plain).execute(request()?).await?;
 
     // Assert
     let usage = |completion: &Completion| {
@@ -1011,6 +1017,9 @@ async fn reads_the_cost_a_gateway_reports_with_its_usage() -> Result<(), Box<dyn
     assert_eq!(streamed.cache_hit_tokens(), Some(7412));
     assert_eq!(usage(&unstreamed), Some(streamed));
     assert_eq!(usage(&unpriced).ok_or("usage")?.cost_micro_usd(), None);
+    let unread = Some(streamed.with_cost_micro_usd(None));
+    assert_eq!(usage(&unread_streamed), unread);
+    assert_eq!(usage(&unread_unstreamed), unread);
     // The cost arrives unasked: the request carries no field for it.
     let body: Value = serde_json::from_slice(&conformance::only_request(&plain).await?.body)?;
     assert!(body.get("usage").is_none());
@@ -1038,7 +1047,7 @@ async fn keeps_the_usage_of_a_response_without_choices() -> Result<(), Box<dyn E
     )?;
 
     // Act
-    let error = Router::new([custom(&server)])
+    let error = Router::new([custom(&server).with_reported_cost(true)])
         .execute(request)
         .await
         .err()

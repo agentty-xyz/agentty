@@ -230,7 +230,10 @@ pub fn openai(
 /// opts in with the `with_*` methods,
 /// such as [`ProviderSpec::with_image_input`] for a vision model or
 /// [`ProviderSpec::with_structured_output`] for native JSON Schema; `None`
-/// sends no `Authorization` header.
+/// sends no `Authorization` header. It alone among the presets reads the
+/// cost a hosted gateway reports with its usage
+/// ([`ProviderSpec::with_reported_cost`]), since its models have no list
+/// prices.
 pub fn openai_compatible(base_url: impl Into<String>, api_key: Option<String>) -> ProviderSpec {
     ProviderSpec::new("openai-compatible", WireProtocol::ChatCompletions, base_url)
         .with_auth(api_key.map_or(Auth::None, Auth::Bearer))
@@ -238,6 +241,7 @@ pub fn openai_compatible(base_url: impl Into<String>, api_key: Option<String>) -
         .with_instruction_placement(InstructionPlacement::JoinPreviousUser)
         .with_max_tokens_field(Some(MaxTokensField::MaxTokens))
         .with_overflow_marker(LLAMA_CPP_CONTEXT_OVERFLOW)
+        .with_reported_cost(true)
 }
 
 /// Alibaba Cloud Model Studio Qwen through its Chat Completions API: JSON
