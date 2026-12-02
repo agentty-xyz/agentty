@@ -2801,6 +2801,7 @@ pub(crate) fn advertised_tools(options: &TurnOptions) -> Vec<ToolDefinition> {
             ToolEntry::Builtin(builtin) => builtin_definition(*builtin, options),
             ToolEntry::Handler { definition, .. } => definition.clone(),
         })
+        .chain(options.delegate_tool().map(|_| ToolDefinition::delegate()))
         .collect()
 }
 

@@ -1385,6 +1385,13 @@ class RunEventKindModelRequestCompleted(TypedDict):
     reported it charged, or `None` without one.
     """
 
+    delegate_call_id: NotRequired[str | None]
+    """Provider identifier of the `delegate` tool call whose child loop
+    sent this request ([`crate::Delegation`]); absent for every
+    other request, so a consumer can tell the run's own requests
+    from its children's.
+    """
+
     model: NotRequired[ModelId | None]
     """Catalog identifier of the model that answered this request, such
     as the summary model answering a round summary request, when the
@@ -1394,6 +1401,22 @@ class RunEventKindModelRequestCompleted(TypedDict):
 
     usage: Usage
     """Tokens of this request."""
+
+
+class RunEventKindDelegateToolCall(TypedDict):
+    """The child loop answering a `delegate` tool call
+    ([`crate::Delegation`]) finished one tool call of its own. It falls
+    between the `delegate` call's [`Self::ToolCallRequested`] and
+    [`Self::ItemCompleted`]; the child's calls open no items, and their
+    arguments and results are not reported.
+    """
+
+    type: Literal["delegate_tool_call"]
+    activity: DelegateToolActivity
+    """What the child's call did."""
+
+    call_id: str
+    """Provider identifier of the `delegate` call the child answers."""
 
 
 class RunEventKindContextReduced(TypedDict):
@@ -1555,6 +1578,12 @@ type RunEventKind = (
     # [`crate::RunOutcome::usage`] and [`crate::RunOutcome::cost`].
     # Later per-request fields may be added, so match it with `..`.
     | RunEventKindModelRequestCompleted
+    # The child loop answering a `delegate` tool call
+    # ([`crate::Delegation`]) finished one tool call of its own. It falls
+    # between the `delegate` call's [`Self::ToolCallRequested`] and
+    # [`Self::ItemCompleted`]; the child's calls open no items, and their
+    # arguments and results are not reported.
+    | RunEventKindDelegateToolCall
     # The next model request is sent reduced to fit the context budget.
     # Counts describe that whole request, so a reduction carried over from
     # an earlier request is reported again.
@@ -1741,6 +1770,25 @@ type ToolEffects = (
     # the program can run any code its arguments name.
     | Literal["executes_unsandboxed"]
 )
+
+
+class DelegateToolActivity(TypedDict):
+    """One tool call of a delegated child loop, carried by
+    [`RunEventKind::DelegateToolCall`]: what a [`ToolCallItem`] reports
+    without the call's arguments and result.
+    """
+
+    duration_ms: int
+    """Time the call took to answer, in whole milliseconds."""
+
+    name: str
+    """Function name the child's model called."""
+
+    status: ToolCallStatus
+    """How the call was answered."""
+
+    summary: str
+    """Bounded one-line description of what the call did."""
 
 
 class ContextActivity(TypedDict):

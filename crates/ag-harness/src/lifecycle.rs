@@ -99,6 +99,10 @@ pub enum LifecycleEventKind {
     /// One provider-neutral model request started.
     #[non_exhaustive]
     ModelRequestStarted {
+        /// Provider identifier of the `delegate` tool call whose child loop
+        /// sent the request, or `None` for every other request. The
+        /// request's later events share its `model_call_id`.
+        delegate_call_id: Option<String>,
         /// Identifier shared by this request's lifecycle events.
         model_call_id: LifecycleId,
         /// Validated provider and requested-model identity, when available.
@@ -195,6 +199,11 @@ pub enum LifecycleEventKind {
     /// The model requested one tool operation.
     #[non_exhaustive]
     ToolRequested {
+        /// Provider identifier of the `delegate` tool call whose child loop
+        /// the requesting model runs in, or `None` for a call the turn's
+        /// own model made. The operation's later events share its
+        /// `tool_call_id`.
+        delegate_call_id: Option<String>,
         /// Provider-assigned identifier for this tool call.
         provider_call_id: String,
         /// Identifier shared by this tool operation's lifecycle events.
@@ -674,12 +683,16 @@ struct ObserverSetState {
 
 #[derive(Clone, Default)]
 pub(crate) struct LifecycleEmitter {
+    /// The `delegate` tool call whose child loop this emitter reports, which
+    /// its model request and tool events name.
+    delegate_call_id: Option<Arc<str>>,
     state: Option<Arc<LifecycleState>>,
 }
 
 impl LifecycleEmitter {
     pub(crate) fn new(observer: impl LifecycleObserver + 'static) -> Self {
         Self {
+            delegate_call_id: None,
             state: Some(Arc::new(LifecycleState {
                 delivery: DeliveryCoordinator::default(),
                 next_id: AtomicU64::new(0),
@@ -690,6 +703,16 @@ impl LifecycleEmitter {
 
     pub(crate) fn is_enabled(&self) -> bool {
         self.state.is_some()
+    }
+
+    /// Returns an emitter of the same event stream for the child loop that
+    /// answers the `delegate` tool call `call_id`: the model requests and
+    /// tool operations it starts name that call.
+    pub(crate) fn delegated(&self, call_id: &str) -> Self {
+        Self {
+            delegate_call_id: Some(Arc::from(call_id)),
+            state: self.state.clone(),
+        }
     }
 
     pub(crate) fn start_turn(&self) -> Option<TurnLifecycle> {
@@ -746,6 +769,7 @@ impl LifecycleEmitter {
     ) -> Option<ModelRequestLifecycle> {
         let model_call_id = self.next_id()?;
         self.emit(LifecycleEventKind::ModelRequestStarted {
+            delegate_call_id: self.delegate_call_id(),
             model_call_id,
             model,
             request_index,
@@ -773,6 +797,7 @@ impl LifecycleEmitter {
         let turn_id = turn_id?;
         let tool_call_id = self.next_id()?;
         self.emit(LifecycleEventKind::ToolRequested {
+            delegate_call_id: self.delegate_call_id(),
             provider_call_id,
             tool_call_id,
             tool_name,
@@ -807,6 +832,10 @@ impl LifecycleEmitter {
             summary_id,
             turn_id,
         })
+    }
+
+    fn delegate_call_id(&self) -> Option<String> {
+        self.delegate_call_id.as_deref().map(str::to_string)
     }
 
     fn next_id(&self) -> Option<LifecycleId> {
