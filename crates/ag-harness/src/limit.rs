@@ -149,14 +149,17 @@ impl RunLimits {
     /// that sent `requests` model requests using `tokens` and whose model
     /// requested `tool_calls` tool calls, the child's own among them: what
     /// these limits leave, with at most `max_requests` further model
-    /// requests. The request limit stays a count from the run's start, since
-    /// the child's request indexes continue the run's; the token and
-    /// tool-call limits count the child's own. The wall-clock limit is
-    /// left out: the run's deadline drops the child with it.
+    /// requests, less one model request and one tool call kept back for the
+    /// run, so it can still use the child's answer, as
+    /// [`Self::compaction_share`] leaves it a request. The request limit
+    /// stays a count from the run's start, since the child's request indexes
+    /// continue the run's; the token and tool-call limits count the child's
+    /// own. The wall-clock limit is left out: the run's deadline drops the
+    /// child with it.
     ///
     /// # Errors
-    /// Returns the limit the run already reached, which leaves the child
-    /// no request or no tool call.
+    /// Returns the limit that leaves no request or tool call for the child
+    /// beyond the one kept back, or the token limit the run already reached.
     pub(crate) fn delegated(
         self,
         max_requests: NonZeroU32,
@@ -164,18 +167,20 @@ impl RunLimits {
         tokens: u64,
         tool_calls: usize,
     ) -> Result<Self, LimitKind> {
-        self.check_request(requests, tokens)?;
-        self.check_tool_calls(tool_calls, 1)?;
+        self.check_request(requests.saturating_add(1), tokens)?;
+        self.check_tool_calls(tool_calls, 2)?;
         let capped_requests = requests.saturating_add(u64::from(max_requests.get()));
         let run_requests = self
             .max_model_requests
-            .map_or(u64::MAX, |max_requests| u64::from(max_requests.get()));
+            .map_or(u64::MAX, |max_requests| u64::from(max_requests.get() - 1));
         let max_model_requests =
             NonZeroU32::new(u32::try_from(capped_requests.min(run_requests)).unwrap_or(u32::MAX));
         let max_total_tokens = self
             .max_total_tokens
             .and_then(|max_tokens| NonZeroU64::new(max_tokens.get().saturating_sub(tokens)));
-        let requested = u32::try_from(tool_calls).unwrap_or(u32::MAX);
+        let requested = u32::try_from(tool_calls)
+            .unwrap_or(u32::MAX)
+            .saturating_add(1);
         let max_tool_calls = self
             .max_tool_calls
             .and_then(|max_calls| NonZeroU32::new(max_calls.get().saturating_sub(requested)));

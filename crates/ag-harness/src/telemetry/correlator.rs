@@ -42,17 +42,18 @@ impl LifecycleCorrelator {
                 None
             }
             LifecycleEventKind::ToolRequested {
+                delegate_call_id,
                 provider_call_id,
                 tool_call_id,
                 tool_name,
                 turn_id,
-                ..
             } => {
                 if let Some(turn) = self.turns.get_mut(turn_id) {
                     turn.tool_calls += 1;
                     self.tools.insert(
                         *tool_call_id,
                         CorrelatedTool {
+                            delegate_call_id: delegate_call_id.clone(),
                             name: tool_name.clone(),
                             provider_call_id: provider_call_id.clone(),
                             started: false,
@@ -90,6 +91,19 @@ impl LifecycleCorrelator {
         }
     }
 
+    /// Returns the started, still open tool call of the turn `turn_id`
+    /// whose provider identifier is `provider_call_id`.
+    pub(crate) fn started_tool(
+        &self,
+        turn_id: LifecycleId,
+        provider_call_id: &str,
+    ) -> Option<LifecycleId> {
+        self.tools.iter().find_map(|(tool_call_id, tool)| {
+            (tool.started && tool.turn_id == turn_id && tool.provider_call_id == provider_call_id)
+                .then_some(*tool_call_id)
+        })
+    }
+
     /// Forgets a turn with the tool calls it still holds.
     fn end_turn(&mut self, turn_id: LifecycleId) -> Option<Correlation> {
         let calls = self.turns.remove(&turn_id)?;
@@ -112,6 +126,9 @@ pub(crate) enum Correlation {
 /// One tool call requested inside a tracked turn.
 #[derive(Clone)]
 pub(crate) struct CorrelatedTool {
+    /// Provider identifier of the `delegate` call whose child loop made
+    /// this call, or `None` for a call the turn's own model made.
+    pub(crate) delegate_call_id: Option<String>,
     /// Function name the model requested.
     pub(crate) name: String,
     /// Provider-assigned identifier of the call.
