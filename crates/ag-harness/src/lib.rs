@@ -163,6 +163,7 @@ mod store_conformance_test;
 
 mod admission;
 pub mod approval;
+mod argument_repair;
 pub mod bash;
 pub mod budget;
 mod builtin_tool;

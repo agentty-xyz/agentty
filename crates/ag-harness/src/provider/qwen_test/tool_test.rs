@@ -120,7 +120,7 @@ async fn keeps_malformed_read_arguments_and_replays_them_as_json_objects() {
     let cases = [
         "{",
         r#"{"path":"Cargo.toml","offset":0}"#,
-        r#"{"path":"Cargo.toml","extra":true}"#,
+        r#"{"path":"Cargo.toml","limit":[1]}"#,
     ];
 
     // Act
@@ -199,7 +199,7 @@ async fn keeps_malformed_read_arguments_and_replays_them_as_json_objects() {
         .collect();
     assert_eq!(replayed[0], json!({"malformed_arguments": "{"}));
     assert_eq!(replayed[1], json!({"path":"Cargo.toml","offset":0}));
-    assert_eq!(replayed[2], json!({"path":"Cargo.toml","extra":true}));
+    assert_eq!(replayed[2], json!({"path":"Cargo.toml","limit":[1]}));
 }
 
 #[tokio::test]

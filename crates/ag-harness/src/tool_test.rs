@@ -155,10 +155,7 @@ fn tool_call_from_json_rejects_empty_names_and_keeps_malformed_arguments() {
         ("read", r#"{"path":"name.txt","limit":0}"#),
         ("write", r#"{"path":"../secret","patch":"patch"}"#),
         ("write", r#"{"path":"name.txt","patch":""}"#),
-        (
-            "write",
-            r#"{"path":"name.txt","patch":"patch","extra":true}"#,
-        ),
+        ("write", r#"{"path":"name.txt","patch":7,"extra":true}"#),
     ];
 
     // Act
@@ -395,14 +392,11 @@ fn read_definition_exposes_native_function_contract() {
         "offset": 1.0,
         "limit": 1e0
     })));
-    assert!(validator.is_valid(&json!({
-        "action": "diff",
-        "path": null,
-        "query": null,
-        "side": null,
-        "offset": null,
-        "limit": null
-    })));
+    // Optional fields are declared without `null`, which the decoder still
+    // reads as a field left out.
+    for field in ["path", "query", "ignore_case", "side", "offset", "limit"] {
+        assert!(!validator.is_valid(&json!({ "action": "diff", field: null })));
+    }
 }
 
 #[test]
@@ -776,7 +770,7 @@ fn write_arguments_take_a_missing_path_from_the_patch_headers() {
 fn tool_call_from_json_decodes_arguments_sent_as_a_json_string() {
     // Arrange
     let encoded = serde_json::to_string(r#"{"path":"a.rs"}"#).expect("encode");
-    let encoded_invalid = serde_json::to_string(r#"{"path":"a.rs","extra":1}"#).expect("encode");
+    let encoded_invalid = serde_json::to_string(r#"{"path":"a.rs","limit":[1]}"#).expect("encode");
     let plain_string = serde_json::to_string("a.rs").expect("encode");
 
     // Act
@@ -797,7 +791,7 @@ fn tool_call_from_json_decodes_arguments_sent_as_a_json_string() {
     );
     let malformed = invalid.malformed_arguments().expect("malformed arguments");
     assert_eq!(malformed.raw(), encoded_invalid);
-    assert!(malformed.reason().contains("unknown field `extra`"));
+    assert!(malformed.reason().contains("did not match any variant"));
     let malformed = plain.malformed_arguments().expect("malformed arguments");
     assert!(malformed.reason().contains("invalid type: string"));
 }
@@ -1147,7 +1141,7 @@ fn read_capabilities_and_description_follow_the_selected_base() {
 #[test]
 fn malformed_arguments_keep_the_decoding_failure() {
     // Arrange
-    let arguments = r#"{"path src/":"lib.rs"}"#;
+    let arguments = r#"{"path":["lib.rs"]}"#;
 
     // Act
     let call = ToolCall::from_json("call-id".to_string(), "read", arguments, None)
@@ -1156,7 +1150,8 @@ fn malformed_arguments_keep_the_decoding_failure() {
     // Assert
     let malformed = call.malformed_arguments().expect("malformed");
     assert_eq!(malformed.name(), "read");
-    assert!(malformed.reason().starts_with("unknown field `path src/`"));
+    assert_eq!(malformed.raw(), arguments);
+    assert!(malformed.reason().starts_with("invalid type: sequence"));
     assert!(matches!(call.arguments(), ToolCallArguments::Malformed(found) if found == malformed));
 }
 
@@ -1268,7 +1263,8 @@ fn arguments_value_is_what_a_handler_receives() {
     let write = call("write", r#"{"path":"a.txt","patch":"+x"}"#);
     let bash = call("bash", r#"{"command":"true"}"#);
     let host = call("fetch", r#"{"url":"https://example.com"}"#);
-    let malformed = call("read", r#"{"path":"a.txt","extra":1}"#);
+    let malformed = call("read", r#"{"path":"a.txt","limit":[1]}"#);
+    let encoded = call("fetch", r#""{\"url\":\"https://example.com\"}""#);
     let unparsable = call("fetch", r#"{"url""#);
     let blank = call("fetch", " ");
     let not_object = call("fetch", "[1]");
@@ -1292,7 +1288,11 @@ fn arguments_value_is_what_a_handler_receives() {
     );
     assert_eq!(
         malformed.arguments_value().expect("malformed but JSON"),
-        json!({"path": "a.txt", "extra": 1})
+        json!({"path": "a.txt", "limit": [1]})
+    );
+    assert_eq!(
+        encoded.arguments_value().expect("object in a JSON string"),
+        json!({"url": "https://example.com"})
     );
     assert!(
         unparsable
@@ -1567,6 +1567,79 @@ fn replayed_arguments_keep_the_keys_and_order_the_model_sent() {
         encoded.arguments_json().expect("arguments"),
         r#"{"path":"a.rs","action":"file"}"#
     );
+}
+
+#[test]
+fn repaired_arguments_run_while_the_call_replays_as_the_model_wrote_it() {
+    // Arrange
+    let sent = [
+        (
+            "read",
+            r#"{"action":"search","query":"fn main","ignore_case":"True","path":null,"limit":"40"}"#,
+            r#"{"ignore_case":true,"action":"search","limit":40,"query":"fn main"}"#,
+        ),
+        (
+            "read",
+            r#"{"action":"list","path":"","side":"","regex":false}"#,
+            r#"{"action":"list"}"#,
+        ),
+        (
+            "write",
+            r#"{"file":"a.txt","path":"a.txt","patch":"patch"}"#,
+            r#"{"patch":"patch","path":"a.txt"}"#,
+        ),
+        (
+            "bash",
+            r#"{"command":"true","cwd":"/","outside_sandbox_reason":""}"#,
+            r#"{"command":"true"}"#,
+        ),
+    ];
+
+    // Act
+    let calls = sent.map(|(name, arguments, _)| {
+        ToolCall::from_json("call-id".to_string(), name, arguments, None).expect("tool call")
+    });
+
+    // Assert
+    for (call, (_, arguments, canonical)) in calls.iter().zip(sent) {
+        assert!(call.malformed_arguments().is_none(), "{arguments}");
+        assert_eq!(call.arguments_json().expect("arguments"), arguments);
+        assert_eq!(
+            serde_json::from_str::<Value>(&call.canonical_arguments().expect("canonical"))
+                .expect("JSON"),
+            serde_json::from_str::<Value>(canonical).expect("JSON")
+        );
+    }
+    assert_eq!(
+        calls[1].read_arguments().expect("read").validation_error(),
+        None
+    );
+}
+
+#[test]
+fn a_null_or_empty_required_read_field_is_rejected_as_missing() {
+    // Arrange
+    let sent = [
+        (r#"{"action":"file","path":null}"#, vec!["path"]),
+        (r#"{"action":"file","path":""}"#, vec!["path"]),
+        (r#"{"action":"search","query":""}"#, vec!["query"]),
+        (
+            r#"{"action":"show","path":null,"side":null}"#,
+            vec!["path", "side"],
+        ),
+    ];
+
+    for (arguments, missing) in sent {
+        // Act
+        let call =
+            ToolCall::from_json("call-id".to_string(), "read", arguments, None).expect("call");
+
+        // Assert
+        let read = call.read_arguments().expect("kept for corrective feedback");
+        assert!(read.validation_error().is_some(), "{arguments}");
+        assert_eq!(read.missing_fields(), missing, "{arguments}");
+        assert_eq!(call.arguments_json().expect("arguments"), arguments);
+    }
 }
 
 #[test]

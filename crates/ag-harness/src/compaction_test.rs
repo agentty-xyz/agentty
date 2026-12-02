@@ -313,10 +313,10 @@ fn render_messages_bounds_text_results_and_arguments() {
 #[test]
 fn render_messages_keeps_malformed_arguments_as_bounded_raw_text() {
     // Arrange
-    let unknown_field = ToolCall::from_json(
+    let wrong_type = ToolCall::from_json(
         "call-1".to_string(),
         "read",
-        r#"{"path src/": [true, "x"]}"#,
+        r#"{"path": [true, "x"]}"#,
         None,
     )
     .expect("call");
@@ -325,17 +325,14 @@ fn render_messages_keeps_malformed_arguments_as_bounded_raw_text() {
 
     // Act
     let rendered = render_messages(
-        &[ModelMessage::AssistantToolCalls(vec![
-            unknown_field,
-            not_json,
-        ])],
+        &[ModelMessage::AssistantToolCalls(vec![wrong_type, not_json])],
         MAX_SOURCE_TEXT_BYTES,
     );
 
     // Assert
     assert_eq!(
         rendered[0]["tool_calls"][0]["arguments"],
-        json!({"path src/": [true, "x"]})
+        json!({"path": [true, "x"]})
     );
     assert_eq!(
         rendered[0]["tool_calls"][1]["arguments"],

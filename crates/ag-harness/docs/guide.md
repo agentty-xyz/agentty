@@ -563,10 +563,16 @@ async fn review(
   above, and the empty request is reported with `ModelRequestActivity::rejected_output`
   and its usage. A second empty response in a row fails the turn with that error; any
   accepted response in between allows another retry.
+- **Tool arguments are repaired where the schema leaves one reading.** Before a tool
+  runs, a string holding JSON of the declared type (an object, array, number, or
+  boolean) is decoded, an optional property sent as a `null` or empty string its schema
+  excludes is left out, and properties the schema does not declare are dropped when it
+  sets `"additionalProperties": false`. Anything else reaches the tool as sent. The
+  session records and replays the arguments the model wrote, not the repaired ones.
 - **Malformed tool calls get error results.** A call whose arguments its tool cannot
-  decode, such as invalid JSON or a misspelled field, is journaled with its raw
-  arguments and answered with an error result naming the problem and the tool's fields,
-  while the other calls of the same response still run.
+  decode, such as invalid JSON or a value of the wrong type, is journaled with its raw
+  arguments and answered with an error result naming the problem, the arguments
+  received, and the tool's fields, while the other calls of the same response still run.
   `TurnReport::malformed_tool_calls` counts them and each is listed as
   `ToolActivity::MalformedArguments`. A third consecutive response made only of
   malformed calls to enabled tools fails the turn; any other call resets the count.

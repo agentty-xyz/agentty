@@ -1078,7 +1078,7 @@ async fn test_malformed_tool_arguments() -> Result<(), DynError> {
     let mut report = Report::new("malformed_tool_arguments");
     let cases = [
         ("not_json", r#"{"path src/": "notes.txt""#),
-        ("unknown_field", r#"{"path src/": "notes.txt"}"#),
+        ("wrong_type", r#"{"path": ["notes.txt"]}"#),
     ];
 
     // Act
