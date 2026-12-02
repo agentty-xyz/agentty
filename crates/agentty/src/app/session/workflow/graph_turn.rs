@@ -625,6 +625,7 @@ async fn prepare(
         continuation: history.map_or_else(TurnContinuation::fresh, |history| {
             TurnContinuation::replaying(history.text)
         }),
+        delegation: ag_contracts::Delegation::Off,
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         folder: env.folder,
         main_checkout_root: env.main_checkout,

@@ -23,7 +23,7 @@ use ag_harness::provider::{
 };
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::{MemoryStore, SessionStore, SqliteStore};
-use ag_harness::{Harness, HarnessBuildError, Model, StructuredOutputMode};
+use ag_harness::{Delegation, Harness, HarnessBuildError, Model, StructuredOutputMode};
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::{
     AgentModel, ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus, ModelCost,
@@ -243,6 +243,7 @@ fn harness_summarizes_on_a_usable_summary_model() {
     let context = |environment| HarnessContext {
         approval: None,
         compacts: true,
+        delegate_model: None,
         environment,
         instruction_files: true,
         reasoning_level: ReasoningLevel::Medium,
@@ -263,7 +264,7 @@ fn harness_summarizes_on_a_usable_summary_model() {
     });
     let unlisted = ModelSelection::resolve("openai-compatible/local", &keyed)
         .expect("served model")
-        .summary_entry(&keyed);
+        .catalog_entry(&keyed);
 
     // Assert
     let summarizing = summarizing.expect("harness with a summary model");
@@ -287,6 +288,133 @@ fn harness_summarizes_on_a_usable_summary_model() {
             .err()
             .is_some_and(|error| error.contains("does not list")),
     );
+}
+
+#[test]
+/// Delegates only to another cataloged model of the session's own provider,
+/// and says which model was refused and why.
+fn delegate_model_is_a_cataloged_model_of_the_session_provider() {
+    // Arrange
+    let environment = environment(&[]);
+    let session = ModelSelection::resolve("claude-sonnet-5-5", &environment).expect("session");
+    let local = ModelSelection::resolve("openai-compatible/big", &environment).expect("local");
+    let accepted = [
+        ("claude-haiku-5-5", Some("anthropic/claude-haiku-5-5")),
+        // The session's own model names nothing.
+        ("claude-sonnet-5-5", None),
+    ];
+    let refused = [
+        (
+            &session,
+            "gpt-6-luna",
+            "Cannot delegate to model `gpt-6-luna`: provider `openai` serves it, and delegated \
+             questions stay with the session model's provider `anthropic`.",
+        ),
+        (
+            &session,
+            "gemini-4-argon",
+            "Cannot delegate to model `gemini-4-argon`: The harness does not serve model \
+             `gemini-4-argon`.",
+        ),
+        (
+            &local,
+            "openai-compatible/small",
+            "Cannot delegate to model `openai-compatible/small`: the harness provider catalog \
+             does not list it.",
+        ),
+    ];
+
+    for (requested, expected) in accepted {
+        // Act
+        let delegate = session.delegate_model(requested, &environment);
+
+        // Assert
+        assert_eq!(
+            delegate.map(|delegate| delegate.as_ref().map(ModelSelection::key)),
+            Ok(expected.map(str::to_string)),
+            "{requested}"
+        );
+    }
+    for (session, requested, expected) in refused {
+        // Act
+        let delegate = session.delegate_model(requested, &environment);
+
+        // Assert
+        assert_eq!(delegate, Err(expected.to_string()));
+    }
+}
+
+#[test]
+/// Builds a harness whose delegated questions go to the named model, and
+/// fails, naming that model, when its client cannot be built or the harness
+/// refuses it.
+fn harness_delegates_to_the_named_model_or_fails() {
+    // Arrange
+    let worktree = tempfile::tempdir().expect("worktree");
+    let real_path = std::env::var("PATH").expect("test PATH should be set");
+    let keyed = environment(&[("ANTHROPIC_API_KEY", "key"), ("PATH", &real_path)]);
+    let unkeyed = environment(&[("PATH", &real_path)]);
+    let repository = repository(worktree.path(), &keyed).expect("repository");
+    let session = ModelSelection::resolve("claude-sonnet-5-5", &keyed).expect("session");
+    let delegate = session
+        .delegate_model("claude-haiku-5-5", &keyed)
+        .expect("delegate model");
+    let context = |environment, delegate_model| HarnessContext {
+        approval: None,
+        compacts: false,
+        delegate_model,
+        environment,
+        instruction_files: true,
+        reasoning_level: ReasoningLevel::Medium,
+        repository: &repository,
+        running_model: None,
+        sandbox: SESSION_SANDBOX,
+        summary_model: None,
+    };
+
+    // Act
+    let delegating = session.harness(&context(&keyed, delegate.as_ref()), |_: LifecycleEvent| {});
+    let plain = session.harness(&context(&keyed, None), |_: LifecycleEvent| {});
+    let unkeyed_delegate = context(&unkeyed, delegate.as_ref()).apply_delegate_model(|_| Ok(()));
+    let refused = context(&keyed, delegate.as_ref())
+        .apply_delegate_model(|_| Err(HarnessBuildError::ModelRequired.into()));
+
+    // Assert
+    let delegating = delegating.expect("harness with a delegate model");
+    let plain = plain.expect("harness without a delegate model");
+    assert_eq!(
+        delegating.delegate_model().map(ModelId::as_str),
+        Some("anthropic/claude-haiku-5-5")
+    );
+    assert_eq!(plain.delegate_model(), None);
+    for error in [unkeyed_delegate, refused] {
+        let error = error.expect_err("the delegate model should be refused");
+        assert!(
+            error.starts_with("Cannot delegate to model `claude-haiku-5-5`: "),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+/// Offers the `delegate` tool only when a turn turns delegation on, with the
+/// harness's default bounds.
+fn run_options_delegate_only_when_asked() {
+    // Arrange
+    let options = || {
+        RunOptions::without_tools(ProtocolRequestProfile::SessionTurn)
+            .expect("options should build")
+    };
+
+    // Act
+    let default = options();
+    let off = options().with_delegation(false);
+    let on = options().with_delegation(true);
+
+    // Assert
+    assert_eq!(default.delegation, None);
+    assert_eq!(off.delegation, None);
+    assert_eq!(on.delegation, Some(Delegation::new()));
 }
 
 /// Builds an environment snapshot from string pairs.
@@ -1222,6 +1350,7 @@ fn chatgpt_resume_only_harness_needs_no_sign_in() {
     let context = HarnessContext {
         approval: None,
         compacts: false,
+        delegate_model: None,
         sandbox: SESSION_SANDBOX,
         summary_model: None,
         environment: &environment,
@@ -1256,6 +1385,7 @@ fn served_model_resume_only_harness_keeps_provider_settings_at_their_defaults() 
     let context = HarnessContext {
         approval: None,
         compacts: false,
+        delegate_model: None,
         sandbox: SESSION_SANDBOX,
         summary_model: None,
         environment: &environment,
@@ -2168,6 +2298,7 @@ fn claude_models_register_on_the_anthropic_provider() {
     let context = HarnessContext {
         approval: None,
         compacts: false,
+        delegate_model: None,
         sandbox: SESSION_SANDBOX,
         summary_model: None,
         environment: &unkeyed,

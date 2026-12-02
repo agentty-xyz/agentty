@@ -4675,6 +4675,7 @@ fn switching_turn(folder: &Path, model: &str, prompt: &str) -> ag_contracts::Tur
         agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
         context_compaction: ag_contracts::ContextCompaction::Off,
         continuation: ag_contracts::TurnContinuation::fresh(),
+        delegation: ag_contracts::Delegation::Off,
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         folder: folder.to_path_buf(),
         host_caches: ag_contracts::HostCacheSharing::PerSession,

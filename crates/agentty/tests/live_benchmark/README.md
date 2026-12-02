@@ -77,6 +77,41 @@ Leave both unset to run every case on every configured harness provider. Other s
   open a kept session with `AGENTTY_ROOT=<scratch>/root agentty`.
 - `AGENTTY_BENCHMARK_RESULTS` (default `target/agentty-live-benchmark/results.jsonl`)
   names the results file.
+- `AGENTTY_BENCHMARK_DELEGATION` (default `off`) lists the delegation modes each case
+  runs in; see [Delegation](#delegation).
+
+## Delegation
+
+`AGENTTY_BENCHMARK_DELEGATION` takes a comma-separated list of modes for the
+experimental `--delegate` flag of `agentty run`. Each selected case runs once per listed
+mode and repetition, so one case on one commit compares:
+
+- `off`: without the `delegate` tool, the default.
+- `same`: with the tool, answered by the run's own model.
+- `smaller`: with the tool, answered by the provider's smaller model through
+  `--delegate-model`.
+
+| Provider    | Smaller model        |
+| ----------- | -------------------- |
+| `anthropic` | `claude-haiku-5-5`   |
+| `openai`    | `gpt-6-luna`         |
+| `chatgpt`   | `chatgpt/gpt-6-luna` |
+| `kimi`      | `kimi-k2.6`          |
+| `qwen`      | `qwen3.8-flash`      |
+
+`muse` and `openai-compatible` have no smaller catalog model, a run whose model already
+is the smaller one has none either, and an agent CLI never delegates; each prints `SKIP`
+for the modes it cannot run and still runs the others.
+
+Each record holds the mode as `delegation_mode` and the model named for delegated
+questions as `delegate_model`. From the run's summary it holds `turn_usage`, with the
+tokens and cost of the session's own requests as `lead` and with the helpers' added as
+`total`, `delegate_calls` with each call's `status`, `corrections`, `model_requests`,
+and `tool_calls`, and `requests`, whose entries are marked `delegated` and name the
+`model` that answered. A log is named `<provider>-<case>-<mode>-<repetition>.log` except
+in `off`, which keeps `<provider>-<case>-<repetition>.log`. When the variable is set,
+the process prints one `SUMMARY delegation=<mode>` line with the mode's `passed` and
+`total` runs before the overall `SUMMARY` line.
 
 ## Results
 

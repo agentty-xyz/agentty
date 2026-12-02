@@ -167,6 +167,27 @@ impl Fixture {
         self.root.path().join(name)
     }
 
+    /// Commits `contents` as the project file `name`, so a session's
+    /// worktree starts with it.
+    fn commit_file(&self, name: &str, contents: &str) -> TestResult {
+        std::fs::write(self.project.join(name), contents)?;
+        for arguments in [&["add", name][..], &["commit", "-m", "add a file"]] {
+            let status = std::process::Command::new("git")
+                .args(arguments)
+                .current_dir(&self.project)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", &self.home)
+                .output()?
+                .status;
+            if !status.success() {
+                return Err(format!("git {arguments:?} failed").into());
+            }
+        }
+
+        Ok(())
+    }
+
     /// Runs `agentty run` in the project on the Claude Code CLI and
     /// [`CLAUDE_MODEL`], with `arguments` after them.
     async fn run_on_claude(&self, server: &MockServer, arguments: &[&str]) -> TestResult<Output> {
@@ -1002,6 +1023,195 @@ async fn a_turn_that_changes_files_reports_their_focused_review() -> TestResult 
         .as_str()
         .unwrap_or_default();
     assert!(review.contains(REVIEW_IMPACT), "{summary}");
+
+    Ok(())
+}
+
+/// Model of the scripted Muse provider other than [`MODEL`].
+const DELEGATE_MODEL: &str = "muse-spark-1.3-contributor";
+/// Line of the project's `notes.txt` a delegated child cites.
+const DELEGATED_FACT: &str = "The harness keeps its history in harness.db";
+/// Start of the system prompt only a delegated child receives.
+const CHILD_PROMPT: &str = "You answer one question about a repository";
+
+/// Scripts a turn whose model calls `delegate` for `Find the history` and
+/// answers once the call has a result, and a child that cites
+/// [`DELEGATED_FACT`] in `notes.txt`.
+async fn delegating_provider() -> MockServer {
+    let server = provider().await;
+    let child_answer = json!({
+        "summary": "History is in harness.db.",
+        "found": true,
+        "locations": [{"path": "notes.txt", "line": 1, "quote": DELEGATED_FACT}]
+    });
+    respond(
+        &server,
+        CHILD_PROMPT,
+        2,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": child_answer.to_string()}
+            }],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25}
+        })),
+    )
+    .await;
+    respond(
+        &server,
+        r#""tool_call_id":"call-delegate""#,
+        3,
+        answer("History is in harness.db.", &json!([])),
+    )
+    .await;
+    respond(
+        &server,
+        "Find the history",
+        4,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call-delegate",
+                        "type": "function",
+                        "function": {
+                            "name": "delegate",
+                            "arguments": json!({"question": "Where is the history?"}).to_string()
+                        }
+                    }]
+                }
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+        })),
+    )
+    .await;
+
+    server
+}
+
+/// Runs `Find the history` in a fresh project holding `notes.txt` with the
+/// delegation `arguments` and returns the run's exit code and summary.
+async fn delegating_run(
+    server: &MockServer,
+    arguments: &[&str],
+) -> TestResult<(Option<i32>, Value)> {
+    let fixture = Fixture::new()?;
+    fixture.commit_file("notes.txt", &format!("{DELEGATED_FACT}\n"))?;
+    let json_out = fixture.file("summary.json");
+    let json_out_argument = json_out.to_string_lossy();
+    let mut run_arguments = vec![
+        "--prompt",
+        "Find the history",
+        "--json-out",
+        &json_out_argument,
+    ];
+    run_arguments.extend(arguments);
+    let output = fixture.run(server, &run_arguments).await?;
+
+    Ok((output.status.code(), summary(&json_out)?))
+}
+
+#[tokio::test]
+async fn a_delegating_run_reports_its_children_apart_from_its_own_requests() -> TestResult {
+    // Arrange
+    let server = delegating_provider().await;
+
+    // Act: the three runs share nothing but the scripted provider.
+    let (off, same, smaller) = tokio::join!(
+        delegating_run(&server, &[]),
+        delegating_run(&server, &["--delegate"]),
+        delegating_run(&server, &["--delegate", "--delegate-model", DELEGATE_MODEL]),
+    );
+    let ((off_code, off), (same_code, same), (smaller_code, smaller)) = (off?, same?, smaller?);
+
+    // Assert
+    assert_eq!(
+        (off_code, same_code, smaller_code),
+        (Some(0), Some(0), Some(0))
+    );
+    // Without the flag the turn offers no `delegate` tool, so the call the
+    // scripted model makes anyway is answered as unavailable.
+    assert_eq!(off["delegation"], json!({"mode": "off", "model": null}));
+    assert_eq!(off["delegate_calls"], json!([]));
+    assert_eq!(off["rejected_tool_calls"][0]["kind"], "Unavailable");
+    assert_eq!(off["turn_usage"]["lead"], off["turn_usage"]["total"]);
+    assert_eq!(off["turn_usage"]["total"]["requests"], 2);
+    assert_eq!(off["turn_usage"]["total"]["tokens"]["input"], 10 + 30);
+    for (summary, model) in [(&same, Value::Null), (&smaller, json!(DELEGATE_MODEL))] {
+        assert_eq!(summary["outcome"], "review", "{summary}");
+        assert_eq!(summary["answer"], "History is in harness.db.");
+        assert_eq!(summary["delegation"], json!({"mode": "on", "model": model}));
+        assert_eq!(
+            summary["delegate_calls"],
+            json!([{"corrections": 0, "model_requests": 1, "status": "verified", "tool_calls": 0}])
+        );
+        assert_eq!(summary["rejected_tool_calls"], json!([]));
+        let delegated = summary["requests"]
+            .as_array()
+            .expect("requests")
+            .iter()
+            .map(|request| request["delegated"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(delegated, [json!(false), json!(true), json!(false)]);
+        // The child's one request adds its tokens to the lead's two.
+        let usage = &summary["turn_usage"];
+        assert_eq!(usage["lead"]["requests"], 2, "{summary}");
+        assert_eq!(usage["lead"]["tokens"]["input"], 10 + 30);
+        assert_eq!(usage["lead"]["tokens"]["output"], 2 + 7);
+        assert_eq!(usage["total"]["requests"], 3);
+        assert_eq!(usage["total"]["tokens"]["input"], 10 + 20 + 30);
+        assert_eq!(usage["total"]["tokens"]["output"], 2 + 5 + 7);
+    }
+    assert_eq!(
+        smaller["requests"][1]["model"],
+        format!("muse/{DELEGATE_MODEL}")
+    );
+    let mut child_models = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|request| serde_json::from_slice::<Value>(&request.body).ok())
+        .filter(|body| body.to_string().contains(CHILD_PROMPT))
+        .filter_map(|body| body["model"].as_str().map(str::to_string))
+        .collect::<Vec<_>>();
+    child_models.sort();
+    assert_eq!(child_models, [MODEL, DELEGATE_MODEL]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_cannot_delegate_on_an_agent_cli_or_to_another_providers_model() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?.with_claude()?;
+    let server = delegating_provider().await;
+
+    // Act
+    let (on_claude, other_provider) = tokio::join!(
+        fixture.run_on_claude(&server, &["--prompt", "Find the history", "--delegate"]),
+        delegating_run(&server, &["--delegate", "--delegate-model", "qwen-plus"]),
+    );
+    let (on_claude, (other_provider_code, other_provider)) = (on_claude?, other_provider?);
+
+    // Assert
+    assert_eq!(on_claude.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&on_claude.stderr)
+            .contains("`--delegate` needs the native harness"),
+        "{on_claude:?}"
+    );
+    assert_eq!(other_provider_code, Some(3), "{other_provider}");
+    assert!(
+        other_provider["failure"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Cannot delegate to model `qwen-plus`: provider `qwen` serves it"),
+        "{other_provider}"
+    );
+    assert_eq!(other_provider["turn_usage"]["total"]["requests"], 0);
 
     Ok(())
 }

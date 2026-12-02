@@ -210,6 +210,68 @@ fn summary_requests_keep_their_model_price_and_window() {
     );
 }
 
+/// Returns a `model_request_completed` event of a delegated child answered
+/// by `model`.
+fn child_request(model: &Value, cost: &Value, input: u64) -> RunEventKind {
+    let mut event = json!({
+        "type": "model_request_completed",
+        "cost": cost,
+        "delegate_call_id": "call-1",
+        "model": model,
+        "usage": {
+            "input": input,
+            "output": 100,
+            "cache_read": 0,
+            "cache_write": null,
+            "reasoning": 0,
+            "unreported_requests": 0
+        }
+    });
+
+    serde_json::from_value(event.take()).expect("run event")
+}
+
+#[test]
+fn delegated_requests_count_under_the_model_that_answered_them() {
+    // Arrange
+    let mut meter = meter("anthropic/claude-opus-5-5");
+    let haiku = json!("anthropic/claude-haiku-5-5");
+    let harness_cost = json!({"micro_usd": 1_500, "pricing": "built_in"});
+
+    // Act
+    meter.observe(&request(&Value::Null, &Value::Null, 20_000, 0));
+    meter.observe(&child_request(&haiku, &harness_cost, 3_000));
+    meter.observe(&child_request(&haiku, &harness_cost, 4_000));
+    meter.observe(&child_request(&Value::Null, &Value::Null, 5_000));
+    let usage = meter.finish();
+
+    // Assert
+    assert_eq!(usage.models.len(), 2, "one entry per model: {usage:?}");
+    let (child_model, lead_model) = (&usage.models[0], &usage.models[1]);
+    // The harness priced the child's requests at the child model's prices.
+    assert_eq!(child_model.model, "claude-haiku-5-5");
+    assert_eq!(child_model.requests, 2);
+    assert_eq!(child_model.input_tokens, 7_000);
+    assert_eq!(
+        child_model.cost,
+        Some(CostEstimate::new(CostBasis::ListPrice, 3_000))
+    );
+    assert_eq!(child_model.context, None);
+    // A child on the run's own model counts with the run's requests.
+    assert_eq!(lead_model.model, "claude-opus-5-5");
+    assert_eq!(lead_model.requests, 2);
+    assert_eq!(lead_model.input_tokens, 25_000);
+    // The turn's total includes every child request.
+    let total = usage.total().expect("total");
+    assert_eq!(total.requests, 4);
+    assert_eq!(total.input_tokens, 32_000);
+    // Only the run's own request says how full the session's context is.
+    assert_eq!(
+        usage.context().map(|context| context.last_input_tokens),
+        Some(20_000)
+    );
+}
+
 #[test]
 fn endpoint_reported_costs_price_openai_compatible_requests() {
     // Arrange

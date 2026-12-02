@@ -685,7 +685,8 @@ pub(super) struct SessionWorkerContext {
     /// Graph leases that hold the session `InProgress` across turn ends.
     pub(super) graph_activity: GraphActivityRegistry,
     /// Harness models a Fast default naming one needs ready before title
-    /// and auto-commit utility prompts use it.
+    /// and auto-commit utility prompts use it, and whether chat turns hand
+    /// questions to a delegate model.
     pub(super) harness_models: HarnessModels,
     /// What a user chat turn or an automatic turn needs when the session
     /// orchestrates its graphs.
@@ -923,6 +924,7 @@ impl SessionWorkerRebaseAssistClient {
         let req = TurnRequest {
             // Assist turns resolve conflicts in a few short turns.
             context_compaction: ag_contracts::ContextCompaction::Off,
+            delegation: ag_contracts::Delegation::Off,
             provider_call_budget: None,
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             continuation: TurnContinuation::provider(

@@ -12,7 +12,7 @@ use std::fmt::Display;
 use std::io::Write;
 use std::time::Duration;
 
-use ag_contracts::{ReasoningLevel, TranscriptTurn, TranscriptTurnStatus};
+use ag_contracts::{Delegation, ReasoningLevel, TranscriptTurn, TranscriptTurnStatus};
 use ag_protocol::QuestionItem;
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, QuestionAnswer, Session,
@@ -54,6 +54,9 @@ pub struct HeadlessRequest {
     pub agent: AgentKind,
     /// How the run answers clarification questions.
     pub answer_questions: QuestionPolicy,
+    /// Whether the session's turns offer the experimental `delegate` tool,
+    /// which only the native harness runs.
+    pub delegation: Delegation,
     /// Reasoning level of the session's turns; `None` keeps the project's.
     pub effort: Option<ReasoningLevel>,
     /// Messages sent one after another once the previous turn reached
@@ -181,6 +184,12 @@ pub struct HeadlessReport {
     pub answer: Option<String>,
     /// Estimated charge of the session's model work.
     pub cost: CostSummary,
+    /// Calls of the experimental `delegate` tool in the completed harness
+    /// turns, in order; empty without delegation and on an agent CLI
+    /// backend.
+    pub delegate_calls: Vec<DelegateCallSummary>,
+    /// Whether the run's turns offered the experimental `delegate` tool.
+    pub delegation: DelegationSummary,
     /// What the session changed against its base branch.
     pub diff: DiffStat,
     /// Process exit code of `outcome`.
@@ -214,6 +223,10 @@ pub struct HeadlessReport {
     pub session_id: String,
     /// Tokens of the session's model work, utilities included.
     pub tokens: TokenSummary,
+    /// Tokens and cost of the model requests in `requests`, for the
+    /// session's own model requests alone and together with those of its
+    /// delegated children.
+    pub turn_usage: TurnUsageSummary,
     /// Every harness turn of the session, in order; empty on an agent CLI
     /// backend.
     pub turns: Vec<TurnSummary>,
@@ -264,12 +277,153 @@ pub struct DiffStat {
     pub files: usize,
 }
 
+/// Whether a run's turns offered the experimental `delegate` tool, as the
+/// run asked.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DelegationSummary {
+    /// `off`, or `on` when the turns offered the tool.
+    pub mode: &'static str,
+    /// Model the run named to answer delegated questions; `None` when they
+    /// went to the session's model, and without delegation.
+    pub model: Option<String>,
+}
+
+impl From<&Delegation> for DelegationSummary {
+    fn from(delegation: &Delegation) -> Self {
+        Self {
+            mode: if delegation.is_on() { "on" } else { "off" },
+            model: delegation.model().map(str::to_string),
+        }
+    }
+}
+
+/// One call of the experimental `delegate` tool in a completed turn.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DelegateCallSummary {
+    /// Corrections the child was asked for after its answer's quotes did
+    /// not all match the worktree.
+    pub corrections: u64,
+    /// Model requests the child sent.
+    pub model_requests: u64,
+    /// How the call was answered: `verified`, `unverified`, or `not_found`
+    /// for an answer, and otherwise why there was none, such as
+    /// `limit_reached`, `no_answer`, `failed`, or `invalid_arguments`.
+    pub status: String,
+    /// Tool calls the child's model requested.
+    pub tool_calls: u64,
+}
+
+impl DelegateCallSummary {
+    /// Summarizes the recorded `Delegate` tool activity `fields`.
+    fn of(fields: &Value) -> Self {
+        let outcome = fields["outcome"].as_str().unwrap_or_default();
+        let check = [("verified", "verified"), ("not_found", "not_found")]
+            .into_iter()
+            .find_map(|(field, status)| (fields[field] == true).then_some(status))
+            .unwrap_or("unverified");
+        let status = if outcome == "answered" {
+            check
+        } else {
+            outcome
+        };
+
+        Self {
+            corrections: fields["corrections"].as_u64().unwrap_or_default(),
+            model_requests: fields["model_requests"].as_u64().unwrap_or_default(),
+            status: status.to_string(),
+            tool_calls: fields["tool_calls"].as_u64().unwrap_or_default(),
+        }
+    }
+}
+
+/// Tokens and cost of the model requests of the completed harness turns,
+/// which leave out utility work such as titles and reviews.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct TurnUsageSummary {
+    /// The session's own model requests, without those of delegated
+    /// children.
+    pub lead: RequestTotals,
+    /// Every model request, those of delegated children included.
+    pub total: RequestTotals,
+}
+
+/// Tokens and cost of a group of model requests, as the harness recorded
+/// them for each request.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct RequestTotals {
+    /// Price of the requests in millionths of a US dollar, at the prices of
+    /// the model that answered each; `None` when the harness priced none of
+    /// them or left one unpriced.
+    pub cost_micro_usd: Option<u64>,
+    /// Number of requests.
+    pub requests: u64,
+    /// Tokens of the requests.
+    pub tokens: TokenSummary,
+}
+
+impl RequestTotals {
+    /// Sums the recorded model `requests`, counting the responses a request
+    /// discarded and sent again.
+    fn of(requests: &[&Value]) -> Self {
+        let usages = requests
+            .iter()
+            .flat_map(|request| {
+                let completion = &request["completion"];
+                let discarded = completion["discarded_usage"].as_array();
+
+                discarded
+                    .into_iter()
+                    .flatten()
+                    .chain([&completion["usage"]])
+            })
+            .filter(|usage| usage.is_object())
+            .collect::<Vec<_>>();
+        // A detail is known only when some usage was recorded and every
+        // recorded usage holds it.
+        let count = |field: &str| {
+            usages
+                .iter()
+                .map(|usage| usage[field].as_u64())
+                .sum::<Option<u64>>()
+                .filter(|_| !usages.is_empty())
+        };
+        let cost = requests
+            .iter()
+            .map(|request| request["cost"]["micro_usd"].as_u64())
+            .sum::<Option<u64>>();
+
+        Self {
+            cost_micro_usd: cost.filter(|_| !requests.is_empty()),
+            requests: u64::try_from(requests.len()).unwrap_or(u64::MAX),
+            tokens: TokenSummary {
+                cache_read: count("cache_hit"),
+                cache_write: count("cache_write"),
+                input: usages
+                    .iter()
+                    .filter_map(|usage| usage["input"].as_u64())
+                    .sum(),
+                output: usages
+                    .iter()
+                    .filter_map(|usage| usage["output"].as_u64())
+                    .sum(),
+                reasoning: count("reasoning"),
+            },
+        }
+    }
+}
+
 /// One model request of a completed turn.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RequestSummary {
+    /// Whether a delegated child sent the request, rather than the
+    /// session's own conversation.
+    pub delegated: bool,
     /// Why the provider stopped generating, such as `stop`, `tool_calls`,
     /// or `length`; `None` when the request returned no completion.
     pub finish_reason: Option<String>,
+    /// Harness catalog id of the model that answered, such as
+    /// `anthropic/claude-haiku-5-5`, when the harness recorded it.
+    pub model: Option<String>,
     /// Work the request served, such as `Turn` or `ContextSummary`.
     pub purpose: Option<String>,
     /// Whether the harness rejected the output and asked again.
@@ -308,6 +462,9 @@ pub struct TurnSummary {
 /// question the run does not answer. Failed writes to `output` are ignored,
 /// so a closed output never stops the session.
 ///
+/// The request's delegation applies to the chat turns this process runs
+/// and is not stored with the session; an agent CLI ignores it.
+///
 /// # Errors
 /// Returns an error when the model is not one the agent offers now, or the
 /// session cannot be created, messaged, read, or summarized.
@@ -326,6 +483,10 @@ pub async fn run(
         AgentKind::Harness => CreateSessionMode::Harness,
         AgentKind::Antigravity | AgentKind::Claude | AgentKind::Codex => CreateSessionMode::Regular,
     };
+    // Set before the session exists, so its first turn already follows it.
+    app.services
+        .harness_models()
+        .set_delegation(request.delegation.clone());
     let session_id = app
         .drive_session_request(service.create_session(CreateSessionRequest {
             inherit_from_session_id: None,
@@ -360,7 +521,7 @@ pub async fn run(
     let (outcome, failure, session) = run.drive(app, &request, output).await?;
     let wall = clock.now_instant().saturating_duration_since(started_at);
     let report = run
-        .report(app, outcome, failure, session, wall, request.model)
+        .report(app, outcome, failure, session, wall, request)
         .await;
     app.wait_for_background_cleanup_tasks().await;
 
@@ -592,8 +753,8 @@ impl HeadlessRun {
             .map_err(workflow_error)
     }
 
-    /// Builds the run's summary from the settled session, its transcript,
-    /// its recorded usage and turn reports, and its diff.
+    /// Builds the summary of the run of `request` from the settled session,
+    /// its transcript, its recorded usage and turn reports, and its diff.
     async fn report(
         &self,
         app: &mut App,
@@ -601,7 +762,7 @@ impl HeadlessRun {
         failure: Option<String>,
         session: Session,
         wall: Duration,
-        model: String,
+        request: HeadlessRequest,
     ) -> Result<HeadlessReport, AppError> {
         let turns = self.transcript(app).await?;
         let usage = app.services.db().usage();
@@ -614,7 +775,13 @@ impl HeadlessRun {
             .await
             .map_err(workflow_error)?
             .unwrap_or_default();
-        let (requests, rejected_tool_calls, repaired_tool_calls) = report_activity(&reports);
+        let ReportActivity {
+            delegate_calls,
+            rejected_tool_calls,
+            repaired_tool_calls,
+            requests,
+            turn_usage,
+        } = ReportActivity::of(&reports);
         let answer = session
             .messages
             .iter()
@@ -626,6 +793,8 @@ impl HeadlessRun {
             agent: self.agent.to_string(),
             answer,
             cost: CostSummary::of(&usage_rows),
+            delegate_calls,
+            delegation: DelegationSummary::from(&request.delegation),
             diff: DiffStat {
                 added_lines: diff.iter().map(|file| file.added_lines).sum(),
                 deleted_lines: diff.iter().map(|file| file.deleted_lines).sum(),
@@ -634,7 +803,7 @@ impl HeadlessRun {
             exit_code: outcome.exit_code(),
             failure,
             focused_review: session.focused_review.map(FocusedReviewSummary::from),
-            model,
+            model: request.model,
             outcome,
             questions: session.questions,
             rejected_tool_calls,
@@ -642,6 +811,7 @@ impl HeadlessRun {
             requests,
             session_id: self.session_id.to_string(),
             tokens: TokenSummary::of(&usage_rows),
+            turn_usage,
             turns: turns.iter().map(TurnSummary::of).collect(),
             wall_ms: u64::try_from(wall.as_millis()).unwrap_or(u64::MAX),
         })
@@ -819,33 +989,83 @@ fn write_questions(output: &mut dyn Write, questions: &[QuestionItem]) {
     let _ = output.flush();
 }
 
-/// Returns the model requests, the rejected tool calls, and the tool calls
-/// with repaired arguments that the recorded harness turn reports describe,
-/// each in order.
-fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>, Vec<Value>) {
-    let mut requests = Vec::new();
-    let mut rejected_tool_calls = Vec::new();
-    let mut repaired_tool_calls = Vec::new();
-    for report in reports {
-        let report = serde_json::from_str::<Value>(report).unwrap_or_default();
-        for request in report["model_requests"].as_array().into_iter().flatten() {
-            requests.push(RequestSummary {
-                finish_reason: text(&request["completion"]["finish_reason"]),
-                purpose: text(&request["purpose"]),
-                rejected_output: request["rejected_output"].as_bool().unwrap_or_default(),
-                response_type: text(&request["response_type"]),
-            });
-        }
-        let tool_calls = report["tool_calls"].as_array().into_iter().flatten();
-        rejected_tool_calls.extend(tool_calls.filter_map(rejected_tool_call));
-        let repaired = report["repaired_tool_calls"]
-            .as_array()
-            .into_iter()
-            .flatten();
-        repaired_tool_calls.extend(repaired.filter_map(repaired_tool_call));
-    }
+/// What the recorded harness turn reports of a session describe, in order.
+#[derive(Debug, Default)]
+struct ReportActivity {
+    /// Calls of the `delegate` tool.
+    delegate_calls: Vec<DelegateCallSummary>,
+    /// Tool calls the harness answered with an error instead of running.
+    rejected_tool_calls: Vec<Value>,
+    /// Tool calls whose arguments the harness repaired before the tool read
+    /// them.
+    repaired_tool_calls: Vec<Value>,
+    /// Model requests, those of delegated children included.
+    requests: Vec<RequestSummary>,
+    /// Tokens and cost of `requests`.
+    turn_usage: TurnUsageSummary,
+}
 
-    (requests, rejected_tool_calls, repaired_tool_calls)
+impl ReportActivity {
+    /// Reads the recorded turn `reports`; one that is not JSON describes
+    /// nothing.
+    fn of(reports: &[String]) -> Self {
+        let reports = reports
+            .iter()
+            .map(|report| serde_json::from_str::<Value>(report).unwrap_or_default())
+            .collect::<Vec<_>>();
+        let requests = reports
+            .iter()
+            .flat_map(|report| report["model_requests"].as_array().into_iter().flatten())
+            .collect::<Vec<_>>();
+        let tool_calls = || {
+            reports
+                .iter()
+                .flat_map(|report| report["tool_calls"].as_array().into_iter().flatten())
+        };
+        let lead = requests
+            .iter()
+            .copied()
+            .filter(|request| !is_delegated(request))
+            .collect::<Vec<_>>();
+
+        Self {
+            delegate_calls: tool_calls()
+                .filter_map(|activity| activity.get("Delegate"))
+                .map(DelegateCallSummary::of)
+                .collect(),
+            rejected_tool_calls: tool_calls().filter_map(rejected_tool_call).collect(),
+            repaired_tool_calls: reports
+                .iter()
+                .flat_map(|report| {
+                    report["repaired_tool_calls"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                })
+                .filter_map(repaired_tool_call)
+                .collect(),
+            requests: requests
+                .iter()
+                .map(|request| RequestSummary {
+                    delegated: is_delegated(request),
+                    finish_reason: text(&request["completion"]["finish_reason"]),
+                    model: text(&request["model"]),
+                    purpose: text(&request["purpose"]),
+                    rejected_output: request["rejected_output"].as_bool().unwrap_or_default(),
+                    response_type: text(&request["response_type"]),
+                })
+                .collect(),
+            turn_usage: TurnUsageSummary {
+                lead: RequestTotals::of(&lead),
+                total: RequestTotals::of(&requests),
+            },
+        }
+    }
+}
+
+/// Returns whether a delegated child sent the recorded model `request`.
+fn is_delegated(request: &Value) -> bool {
+    request["delegate_call_id"].is_string()
 }
 
 /// Returns a JSON string's text.

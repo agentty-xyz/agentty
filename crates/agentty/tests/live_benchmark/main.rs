@@ -6,6 +6,7 @@
 //! It makes live model calls, so it never runs in CI; see `README.md`.
 
 mod case;
+mod delegation;
 mod provider;
 
 use std::env;
@@ -19,6 +20,7 @@ use agentty::db::{DB_DIR, DB_FILE, Database};
 use serde_json::{Map, Value, json};
 
 use crate::case::{CASES, Case, RunOutcome};
+use crate::delegation::{DelegationMode, MODES_ENV, ModeTally};
 use crate::provider::Provider;
 
 type DynError = Box<dyn std::error::Error + Send + Sync>;
@@ -47,6 +49,7 @@ const ROLE_SETTINGS: [(SettingName, SettingName); 3] = [
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), DynError> {
     let config = Config::from_env()?;
+    let mut mode_tally = ModeTally::default();
     let mut stdout = io::stdout().lock();
     let mut results = File::options()
         .create(true)
@@ -56,22 +59,29 @@ async fn main() -> Result<(), DynError> {
     let mut total = 0;
 
     for repetition in 1..=config.repetitions {
-        for &provider in &config.providers {
+        for run in &config.runs {
             for case in &config.cases {
                 writeln!(
                     stdout,
-                    "RUN provider={} case={}",
-                    provider.as_str(),
-                    case.name
+                    "RUN provider={} case={} delegation={}",
+                    run.provider.as_str(),
+                    case.name,
+                    run.mode.as_str()
                 )?;
                 stdout.flush()?;
-                let record = run_case(&config, provider, case, repetition).await?;
+                let record = run_case(&config, run, case, repetition).await?;
                 passed += usize::from(record["passed"] == true);
                 total += 1;
                 writeln!(results, "{record}")?;
                 writeln!(stdout, "RESULT {record}")?;
                 stdout.flush()?;
+                mode_tally.record(run.mode, record["passed"] == true);
             }
+        }
+    }
+    if config.compares_delegation {
+        for line in mode_tally.lines() {
+            writeln!(stdout, "{line}")?;
         }
     }
     writeln!(
@@ -86,28 +96,68 @@ async fn main() -> Result<(), DynError> {
     Ok(())
 }
 
+/// One provider in one delegation mode.
+struct ProviderRun {
+    /// Model that answers delegated questions, when the mode names one.
+    child_model: Option<String>,
+    mode: DelegationMode,
+    provider: Provider,
+}
+
+impl ProviderRun {
+    /// Returns the runs of `provider` in each of `modes` it supports, and
+    /// one `SKIP` note for each mode it does not.
+    fn plan(provider: Provider, modes: &[DelegationMode]) -> (Vec<Self>, Vec<String>) {
+        let on_harness = provider.agent() == AgentKind::Harness;
+        let mut runs = Vec::new();
+        let mut notes = Vec::new();
+        for &mode in modes {
+            match mode.child_model(on_harness, &provider.model(), provider.smaller_model()) {
+                Ok(child_model) => runs.push(Self {
+                    child_model,
+                    mode,
+                    provider,
+                }),
+                Err(reason) => notes.push(format!(
+                    "SKIP provider={} delegation={} {reason}",
+                    provider.as_str(),
+                    mode.as_str()
+                )),
+            }
+        }
+
+        (runs, notes)
+    }
+}
+
 /// What the benchmark runs, read from the environment.
 struct Config {
     cases: Vec<&'static Case>,
+    /// Whether [`MODES_ENV`] selects the delegation modes, so the summary
+    /// breaks pass counts down by mode.
+    compares_delegation: bool,
     /// Whether scratch directories stay for the terminal UI to open.
     keep: bool,
     /// OTLP traces URL every run exports to, when set.
     otlp_endpoint: Option<String>,
     /// Directory holding run logs.
     output: PathBuf,
-    providers: Vec<Provider>,
     repetitions: usize,
     /// JSON Lines file each run's record is appended to.
     results: PathBuf,
     /// Commit of this repository the scratch clones check out.
     revision: String,
+    /// Every selected provider in every delegation mode it supports, in the
+    /// order runs go through them.
+    runs: Vec<ProviderRun>,
     /// Repository the scratch clones come from.
     source: PathBuf,
 }
 
 impl Config {
     /// Reads the selection and outputs, skipping agent CLIs and providers
-    /// whose credentials are unset unless one was selected by name.
+    /// whose credentials are unset unless one was selected by name, and the
+    /// delegation modes a selected provider cannot run.
     fn from_env() -> Result<Self, DynError> {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -152,6 +202,19 @@ impl Config {
         if providers.is_empty() {
             return Err("no provider selected or configured; see the benchmark README".into());
         }
+        let delegation = env::var(MODES_ENV).ok();
+        let modes = DelegationMode::parse_list(delegation.as_deref())?;
+        let mut runs = Vec::new();
+        for provider in providers {
+            let (provider_runs, notes) = ProviderRun::plan(provider, &modes);
+            runs.extend(provider_runs);
+            for note in notes {
+                writeln!(stderr, "{note}")?;
+            }
+        }
+        if runs.is_empty() {
+            return Err(format!("no selected provider runs a mode of {MODES_ENV}").into());
+        }
         let case_filter = env::var("AGENTTY_BENCHMARK_CASE").ok();
         let cases = CASES
             .iter()
@@ -172,9 +235,9 @@ impl Config {
 
         Ok(Self {
             cases,
+            compares_delegation: delegation.is_some(),
             keep: env::var_os("AGENTTY_BENCHMARK_KEEP").is_some(),
             otlp_endpoint: env::var("AGENTTY_BENCHMARK_OTLP_ENDPOINT").ok(),
-            providers,
             repetitions: env::var("AGENTTY_BENCHMARK_REPETITIONS")
                 .ok()
                 .and_then(|value| value.parse().ok())
@@ -183,20 +246,22 @@ impl Config {
                 .map_or_else(|| output.join("results.jsonl"), PathBuf::from),
             output,
             revision,
+            runs,
             source,
         })
     }
 }
 
-/// Runs `case` on `provider` in a fresh scratch clone and Agentty root and
-/// returns its record: the selection, pass/fail with the reason, and every
-/// field of the run's summary.
+/// Runs `case` on the provider of `run` in its delegation mode, in a fresh
+/// scratch clone and Agentty root, and returns its record: the selection,
+/// pass/fail with the reason, and every field of the run's summary.
 async fn run_case(
     config: &Config,
-    provider: Provider,
+    run: &ProviderRun,
     case: &Case,
     repetition: usize,
 ) -> Result<Value, DynError> {
+    let provider = run.provider;
     let scratch = tempfile::Builder::new()
         .prefix("agentty-benchmark-")
         .tempdir()?;
@@ -207,8 +272,13 @@ async fn run_case(
     let model = provider.model();
     seed_settings(&agentty_root, &project, &agent, &model).await?;
     let summary_path = scratch.path().join("summary.json");
+    // A run without delegation keeps the log name it always had.
+    let mode_suffix = match run.mode {
+        DelegationMode::Off => String::new(),
+        mode => format!("-{}", mode.as_str()),
+    };
     let log_path = config.output.join("logs").join(format!(
-        "{}-{}-{repetition}.log",
+        "{}-{}{mode_suffix}-{repetition}.log",
         provider.as_str(),
         case.name
     ));
@@ -223,6 +293,7 @@ async fn run_case(
         .args(["--prompt", case.prompt])
         .args(["--answer-questions", "fail", "--json-out"])
         .arg(&summary_path)
+        .args(run.mode.run_arguments(run.child_model.as_deref()))
         .env("AGENTTY_ROOT", &agentty_root)
         .envs(provider.credentials()?)
         .stdout(Stdio::from(log.try_clone()?))
@@ -255,6 +326,8 @@ async fn run_case(
         json!({
             "agent": agent,
             "case": case.name,
+            "delegate_model": run.child_model,
+            "delegation_mode": run.mode.as_str(),
             "detail": detail,
             "exit_code": status.code(),
             "log": log_path,
