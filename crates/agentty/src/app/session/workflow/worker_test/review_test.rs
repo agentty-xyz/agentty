@@ -122,7 +122,7 @@ async fn test_process_queued_message_auto_pushes_after_last_published_branch_fol
         .pop_queued_message()
         .expect("queued message should be available");
     let turn_result =
-        SessionWorkerService::process_queued_message(&context, &run_client, message).await;
+        SessionWorkerService::process_queued_message(&context, &run_client, message, false).await;
     let (turn_started_session_id, sync_events) =
         tokio::time::timeout(Duration::from_secs(1), async {
             let mut sync_events = Vec::new();
@@ -406,6 +406,7 @@ async fn apply_review_result_with_queued_follow_up(
         context,
         TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
+            reads_only: false,
             generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
             is_user_message: false,
             forwards_prompt: false,
@@ -437,6 +438,7 @@ async fn apply_review_result_with_queued_follow_up(
     let mut prompt = message.into_prompt();
     let mut metadata = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -523,6 +525,7 @@ async fn test_apply_turn_result_rejects_incomplete_review_comment_outcome_batch(
         &context,
         TurnMetadata {
             published_upstream_ref: None,
+            reads_only: false,
             generated_turn: Some(GeneratedTurnLabels::review_comments(2)),
             is_user_message: false,
             forwards_prompt: false,
@@ -910,6 +913,7 @@ async fn test_commit_failure_discards_review_operations_before_later_push() {
         &context,
         TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
+            reads_only: false,
             generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
             is_user_message: false,
             forwards_prompt: false,
@@ -1005,6 +1009,7 @@ async fn test_commit_binding_failure_retains_review_operation_for_fresh_retry() 
         &context,
         TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
+            reads_only: false,
             generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
             is_user_message: false,
             forwards_prompt: false,
@@ -1232,6 +1237,7 @@ async fn review_targets_survive_clarification_and_restore_the_follow_up_allowlis
         .expect("link review");
     let mut metadata = TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
+        reads_only: false,
         generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
         is_user_message: false,
         forwards_prompt: false,
@@ -1252,6 +1258,7 @@ async fn review_targets_survive_clarification_and_restore_the_follow_up_allowlis
         .expect("question turn");
     let mut follow_up = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -1259,12 +1266,33 @@ async fn review_targets_survive_clarification_and_restore_the_follow_up_allowlis
         review_comment_thread_ids: Vec::new(),
         session_agent: context.session_agent,
     };
+    let mut read_only = TurnMetadata {
+        published_upstream_ref: None,
+        reads_only: true,
+        generated_turn: None,
+        is_user_message: true,
+        forwards_prompt: false,
+        orchestrator: None,
+        review_comment_thread_ids: Vec::new(),
+        session_agent: context.session_agent,
+    };
+    let mut read_only_answer = TurnPrompt::from_text("What is left?".to_string());
+    SessionWorkerService::prepare_review_comment_turn(
+        &context,
+        &mut read_only,
+        &mut read_only_answer,
+    )
+    .await
+    .expect("skip targets");
     let mut answer = TurnPrompt::from_text("Use JSON".to_string());
     SessionWorkerService::prepare_review_comment_turn(&context, &mut follow_up, &mut answer)
         .await
         .expect("restore targets");
 
-    // Assert
+    // Assert: a read-only orchestrator turn leaves the targets to the
+    // follow-up that can address them.
+    assert_eq!(read_only.review_comment_thread_ids, Vec::<String>::new());
+    assert_eq!(read_only_answer.text, "What is left?");
     assert_eq!(status, Status::Question);
     assert_eq!(follow_up.review_comment_thread_ids, vec!["thread-42"]);
     assert!(answer.text.starts_with("Use JSON"));
@@ -1293,6 +1321,7 @@ async fn review_continuation_merges_targets_without_duplicates_and_rejects_missi
         queue_test_context(MockAgentChannel::new(), VecDeque::new(), Status::Review).await;
     let mut metadata = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
         is_user_message: false,
         forwards_prompt: false,
@@ -1397,6 +1426,7 @@ async fn posted_reply_survives_revalidation_commit_failure_and_successful_retry(
     let session_agent = context.session_agent;
     let metadata = || TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
+        reads_only: false,
         generated_turn: Some(GeneratedTurnLabels::review_comments(targets.len())),
         is_user_message: false,
         forwards_prompt: false,
@@ -1660,6 +1690,7 @@ async fn assert_stopped_review_call_retains_operation(block_reply: bool) {
     context.app_event_tx = app_event_tx;
     let metadata = TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
+        reads_only: false,
         generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
         is_user_message: false,
         forwards_prompt: false,

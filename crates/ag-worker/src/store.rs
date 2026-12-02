@@ -90,4 +90,9 @@ pub trait OperationRepository<E: Send + Sync + 'static>: Send + Sync {
 
     /// Requests cancellation for unfinished operations of a session.
     async fn request_cancel_for_session_operations(&self, session_id: &str) -> Result<(), E>;
+
+    /// Records `kind` as the kind of the unfinished operation
+    /// `operation_id`, as its worker decides how the work runs when it
+    /// starts it; a finished operation keeps the kind it ran as.
+    async fn set_session_operation_kind(&self, operation_id: &str, kind: &str) -> Result<(), E>;
 }

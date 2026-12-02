@@ -345,9 +345,12 @@ async fn test_saved_first_prompt_posts_auto_address_notice_after_the_prompt() {
                 .load_session_messages(&session_id)
                 .await
                 .expect("messages");
+            // The turn's answer follows the notice, so the worker is past
+            // posting it.
             if messages
                 .iter()
                 .any(|message| message.content.contains("[Auto Address]"))
+                && messages.iter().any(|message| message.content == "done")
             {
                 break messages;
             }
@@ -367,4 +370,52 @@ async fn test_saved_first_prompt_posts_auto_address_notice_after_the_prompt() {
         .position(|message| message.content.contains("[Auto Address]"))
         .expect("notice is recorded");
     assert!(prompt_index < notice_index, "{messages:?}");
+}
+
+#[tokio::test]
+async fn a_forks_saved_reply_runs_without_an_auto_address_notice() {
+    // Arrange: a fork whose saved reply resumes the copied conversation.
+    let (mut app, _directory) = crate::test_support::new_git_test_app().await;
+    let session_id = super::support::prepare_fork_with_saved_reply(&mut app).await;
+    let mut channel = MockAgentChannel::new();
+    channel
+        .expect_run_turn()
+        .returning(|_, _, _| Box::pin(async { Ok(successful_turn_result("done")) }));
+    TestSessionRunFactory::install(&mut app.services).register(&session_id, Arc::new(channel));
+
+    // Act
+    app.retry_workspace_preparation(&session_id, "session.fork")
+        .await
+        .expect("retry");
+    crate::test_support::finish_session_creation_tasks(&mut app).await;
+    let messages = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let messages = app
+                .services
+                .db()
+                .sessions()
+                .load_session_messages(&session_id)
+                .await
+                .expect("messages");
+            if messages.iter().any(|message| message.content == "done") {
+                break messages;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the saved reply runs");
+
+    // Assert: the reply is recorded, and only a session's first prompt
+    // says that review comments are addressed automatically.
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.content == "Continue the copied conversation")
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.content.contains("[Auto Address]"))
+    );
 }

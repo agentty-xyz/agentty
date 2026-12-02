@@ -1449,6 +1449,48 @@ async fn a_session_whose_turn_operations_cannot_be_read_starts_no_automatic_turn
     assert_eq!(automatic_turns, 0);
 }
 
+#[tokio::test]
+async fn a_running_read_only_orchestrator_turn_keeps_its_session_busy() {
+    // Arrange: `research`'s settlements are unclaimed, and a read-only
+    // orchestrator turn of the session runs.
+    let (mut app, _directory, pool) = Box::pin(orchestrating()).await;
+    stop(&app).await;
+    let operations = app.services.db().operations();
+    operations
+        .insert_session_operation(
+            "reading",
+            "sess",
+            crate::infra::db::ORCHESTRATOR_TURN_OPERATION_KIND,
+        )
+        .await
+        .expect("orchestrator turn");
+    operations
+        .mark_session_operation_running("reading")
+        .await
+        .expect("running");
+
+    // Act
+    let facts = app
+        .services
+        .quiescence_facts(
+            &SessionId::from("sess"),
+            crate::domain::session::Status::Review,
+            false,
+        )
+        .await
+        .expect("facts");
+    start_automatic(&mut app).await;
+    let automatic_turns: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_orchestration_automatic_turn")
+            .fetch_one(&pool)
+            .await
+            .expect("automatic turns");
+
+    // Assert
+    assert!(facts.has_worker_work);
+    assert_eq!(automatic_turns, 0);
+}
+
 /// Sets aside every event `app` queued so far.
 async fn set_aside_events(app: &mut App) {
     while let Ok(Some(_)) =

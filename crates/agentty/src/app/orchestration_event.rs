@@ -317,7 +317,7 @@ fn graph_notice(name: &str) -> String {
 }
 
 /// How a notice names the node `node_id` of the graph `name`.
-fn node_target(node_id: &str, name: &str) -> String {
+pub(crate) fn node_target(node_id: &str, name: &str) -> String {
     format!("`{}` of `{}`", code_text(node_id), code_text(name))
 }
 

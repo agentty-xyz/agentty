@@ -212,6 +212,7 @@ async fn apply_implementation_effects(
             is_user_message: false,
             forwards_prompt: false,
             published_upstream_ref: upstream,
+            reads_only: false,
             generated_turn: None,
             orchestrator: None,
             review_comment_thread_ids: Vec::new(),

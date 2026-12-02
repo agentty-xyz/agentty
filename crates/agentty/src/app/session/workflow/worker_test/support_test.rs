@@ -158,6 +158,7 @@ pub(super) fn resume_command(operation_id: &str) -> SessionCommand {
         prompt: "Continue".into(),
         turn_metadata: TurnMetadata {
             published_upstream_ref: None,
+            reads_only: false,
             generated_turn: None,
             is_user_message: false,
             forwards_prompt: false,
@@ -670,6 +671,7 @@ pub(super) async fn assert_first_prompt_was_accepted(
 pub(super) fn default_turn_metadata() -> TurnMetadata {
     TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,

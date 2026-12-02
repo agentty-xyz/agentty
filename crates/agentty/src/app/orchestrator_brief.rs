@@ -29,8 +29,8 @@ use ag_protocol::{
 use ag_session::{
     AgentDefinitionSummary, DirectiveNodeRefusal, EnvId, ExecutionGraphProgress,
     ExecutionGraphStatus, GraphBlockedReason, GraphExecutionRef, GraphNodeProgress,
-    GraphNodeStatus, GraphProposalCandidate, GraphResultRef, SessionDocumentAuthor,
-    SessionDocumentEntry, SessionError, TASK_WORKTREE_LIMIT,
+    GraphNodeStatus, GraphProposalCandidate, GraphResultRef, GraphWorkspaceAccess,
+    SessionDocumentAuthor, SessionDocumentEntry, SessionError, TASK_WORKTREE_LIMIT,
 };
 use ag_worker::GraphWriterUse;
 use async_trait::async_trait;
@@ -39,7 +39,7 @@ use crate::app::AppServices;
 use crate::app::automatic_turn::AUTOMATIC_DIRECTIVE_KINDS;
 use crate::app::graph_reply::PendingGraphReply;
 use crate::app::graph_snapshot::SessionGraphSnapshot;
-use crate::app::orchestration_event::brief_event;
+use crate::app::orchestration_event::{brief_event, node_target};
 use crate::app::orchestrator::{brief_outcome, confirmation_item};
 use crate::domain::session::SessionId;
 use crate::infra::db::{
@@ -83,6 +83,12 @@ pub(crate) trait OrchestratorBriefSource: Send + Sync {
         folder: &Path,
         batch_id: &str,
     ) -> Option<OrchestratorTurn>;
+
+    /// Names, as `[Graph]` notices name nodes, the queued and running graph
+    /// nodes of `session_id` that write in its session worktree, which a
+    /// read-only orchestrator turn waits for. Empty when none does or the
+    /// graphs cannot be read, so the wait notice names no one.
+    async fn session_worktree_writers(&self, session_id: &SessionId) -> Vec<String>;
 }
 
 /// Which events a brief lists.
@@ -615,6 +621,51 @@ impl OrchestratorBriefSource for AppServices {
     ) -> Option<OrchestratorTurn> {
         self.turn_of(session_id, folder, BriefEvents::Held(batch_id))
             .await
+    }
+
+    async fn session_worktree_writers(&self, session_id: &SessionId) -> Vec<String> {
+        let Ok(graphs) = self.db().graphs().list_graphs(session_id).await else {
+            return Vec::new();
+        };
+        let worktree = EnvId::SessionWorktree(session_id.clone());
+        let mut writers = Vec::new();
+        for graph in &graphs {
+            let Ok(Some(progress)) = self.db().graphs().progress(&graph.id).await else {
+                continue;
+            };
+            writers.extend(
+                progress
+                    .nodes
+                    .iter()
+                    .filter(|node| {
+                        matches!(
+                            node.status,
+                            GraphNodeStatus::Queued | GraphNodeStatus::Running
+                        ) && graph.nodes.iter().any(|definition| {
+                            definition.id == node.node_id
+                                && definition.env_id == worktree
+                                && definition.execution.workspace_access
+                                    == GraphWorkspaceAccess::ExclusiveWrite
+                        })
+                    })
+                    .map(|node| (graph.id.as_str(), node.node_id.clone())),
+            );
+        }
+        if writers.is_empty() {
+            return Vec::new();
+        }
+        let names = self.graph_names(session_id, &graphs).await.ok();
+
+        writers
+            .into_iter()
+            .map(|(graph_id, node_id)| {
+                let name = names
+                    .as_ref()
+                    .map_or_else(|| graph_id.to_string(), |names| names.name(graph_id));
+
+                node_target(&node_id, &name)
+            })
+            .collect()
     }
 }
 

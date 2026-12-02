@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_orchestration\nSET is_read_only_announced = 1\nWHERE session_id = ? AND is_read_only_announced = 0\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "2635bb99fd98be5844cf20a74ee7f5eabcb53ac9ebed9cc14ddb5a035e2d191d"
+}

@@ -292,7 +292,12 @@ terminal and programmatic mutations; accepted workflows persist
 workers execute them. [Tasks](@/docs/core-components/durable-components/task.md) and
 execution graphs use the same gateway and serial session worker, except that read-only
 graph task conversations, and those in a task worktree of their own, run beside it,
-ordered only by their Env lease.
+ordered only by their Env lease. As the worker starts a chat turn, it decides whether
+the turn is the session's read-only orchestrator turn, an automatic turn or a message
+the user wrote while the session's orchestrator is on, and records the operation's kind
+as `orchestrator_turn` when it is. Such a turn holds the session worktree's lease as a
+shared reader, beside graph readers, and runs read-only with branch effects withheld;
+all other session work holds the lease alone.
 
 ```mermaid
 flowchart TD

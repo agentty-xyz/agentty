@@ -924,6 +924,14 @@ writes for you, such as `/apply` or an automatic fix, carry no status. While ite
 the composer title reads `Chat (2 waiting)` and your message still reaches the model;
 press `n` to move it to a waiting item for a direct reply, and again to move back.
 
+While the orchestrator is on, its chat only plans and delegates: each turn on your
+messages reads the session worktree but never edits, commits, or pushes; the nodes it
+starts do the writing. Such a turn runs beside graph nodes that only read, and waits,
+saying so, while a node writes in the session worktree. The first such turn says once
+that the chat now delegates. Prompts Agentty writes for you, such as `/apply` or an
+automatic fix, still edit as before. Press `O` in the graph view for an ordinary chat
+that edits.
+
 From your message, the model can withdraw a node that never started, answer a node's
 waiting question (marked as its answer, or forwarding your own words, which it can do
 only with the message you just wrote, not with answers to its questions), accept an

@@ -1,6 +1,8 @@
 //! Orchestrator brief assembly and directive scope unit tests.
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use ag_protocol::{
     GraphDirective, GraphDirectiveKind, GraphDirectiveNode, OrchestratorBrief,
@@ -9,9 +11,10 @@ use ag_protocol::{
 };
 use ag_session::{
     AgentDefinitionSource, AgentDefinitionSummary, EnvId, ExecutionGraphStatus, GraphBlockedReason,
-    GraphExecutionRef, GraphNodeStatus, GraphProposalCandidate, SessionDocumentAuthor,
-    SessionDocumentEntry, SessionDocumentEntryKind, TaskWorktreeId,
+    GraphExecutionRef, GraphNodeStatus, GraphProposalCandidate, GraphWorkspaceAccess,
+    SessionDocumentAuthor, SessionDocumentEntry, SessionDocumentEntryKind, TaskWorktreeId,
 };
+use ag_store::MockGraphRepository;
 use ag_worker::GraphWriterUse;
 use async_trait::async_trait;
 
@@ -34,6 +37,10 @@ impl OrchestratorBriefSource for NoOrchestratorBriefs {
 
     async fn automatic_turn(&self, _: &SessionId, _: &Path, _: &str) -> Option<OrchestratorTurn> {
         None
+    }
+
+    async fn session_worktree_writers(&self, _: &SessionId) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -812,4 +819,136 @@ async fn a_session_whose_orchestration_cannot_be_read_gets_no_brief() {
 
     // Assert
     assert_eq!(turn, None);
+}
+
+/// A repository of `sess` whose graph `graph` has the writing nodes
+/// `first`, which runs, `second`, which succeeded, and `third`, which
+/// writes in its own task worktree, beside the reading node `reader`; and
+/// whose graph `gone` has no progress any more.
+fn writing_graphs(
+    labels: Result<BTreeMap<String, String>, ag_store::DbError>,
+) -> MockGraphRepository {
+    let view = graph_view();
+    let mut graph = view.graphs[0].clone();
+    let mut progress = view.progress.expect("progress");
+    let template = graph.nodes[0].clone();
+    let template_progress = progress.nodes[0].clone();
+    graph.nodes.clear();
+    progress.nodes.clear();
+    for (id, access, status, env_id) in [
+        (
+            "first",
+            GraphWorkspaceAccess::ExclusiveWrite,
+            GraphNodeStatus::Running,
+            None,
+        ),
+        (
+            "second",
+            GraphWorkspaceAccess::ExclusiveWrite,
+            GraphNodeStatus::Succeeded,
+            None,
+        ),
+        (
+            "third",
+            GraphWorkspaceAccess::ExclusiveWrite,
+            GraphNodeStatus::Queued,
+            Some(EnvId::TaskWorktree(TaskWorktreeId {
+                session_id: "sess".into(),
+                worktree_id: "own".into(),
+            })),
+        ),
+        (
+            "reader",
+            GraphWorkspaceAccess::SharedRead,
+            GraphNodeStatus::Running,
+            None,
+        ),
+    ] {
+        let mut node = template.clone();
+        node.id = id.into();
+        node.execution.workspace_access = access;
+        if let Some(env_id) = env_id {
+            node.env_id = env_id;
+        }
+        graph.nodes.push(node);
+        let mut node_progress = template_progress.clone();
+        node_progress.node_id = id.into();
+        node_progress.status = status;
+        progress.nodes.push(node_progress);
+    }
+    let mut gone = graph.clone();
+    gone.id = "gone".into();
+    let mut repository = MockGraphRepository::new();
+    repository
+        .expect_list_graphs()
+        .returning(move |_| Ok(vec![graph.clone(), gone.clone()]));
+    repository
+        .expect_progress()
+        .returning(move |graph_id| Ok((graph_id == "graph").then(|| progress.clone())));
+    repository
+        .expect_graph_labels()
+        .return_once(move |_| labels);
+
+    repository
+}
+
+#[tokio::test]
+async fn the_session_worktree_writers_are_its_unsettled_nodes_that_write_there() {
+    // Arrange
+    let (mut app, _directory) = crate::app::orchestrator::tests::orchestrated_app(None).await;
+    let mut readings = Vec::new();
+    let labels = [
+        Ok(BTreeMap::from([(
+            "graph".to_string(),
+            "Survey".to_string(),
+        )])),
+        Err(ag_store::DbError::InvalidData {
+            entity: "graph",
+            reason: "unavailable".into(),
+        }),
+    ];
+
+    // Act: name the writers, once with the graph's label and once when the
+    // labels cannot be read.
+    for labels in labels {
+        app.services
+            .set_graph_repository(Arc::new(writing_graphs(labels)));
+        readings.push(
+            app.services
+                .session_worktree_writers(&SessionId::from("sess"))
+                .await,
+        );
+    }
+
+    // Assert
+    assert_eq!(
+        readings,
+        [
+            vec!["`first` of `Survey`".to_string()],
+            vec!["`first` of `graph`".to_string()],
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_session_whose_graphs_cannot_be_read_names_no_writer() {
+    // Arrange
+    let (mut app, _directory) = crate::app::orchestrator::tests::orchestrated_app(None).await;
+    let mut repository = MockGraphRepository::new();
+    repository.expect_list_graphs().returning(|_| {
+        Err(ag_store::DbError::InvalidData {
+            entity: "graph",
+            reason: "unavailable".into(),
+        })
+    });
+    app.services.set_graph_repository(Arc::new(repository));
+
+    // Act
+    let writers = app
+        .services
+        .session_worktree_writers(&SessionId::from("sess"))
+        .await;
+
+    // Assert
+    assert_eq!(writers, Vec::<String>::new());
 }

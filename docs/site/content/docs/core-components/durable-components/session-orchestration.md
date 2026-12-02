@@ -35,8 +35,10 @@ The diagram shows what can happen to one directive after its turn is saved.
   `enabled_at`, when the session first orchestrated. Later approvals and canceled
   proposals change nothing. `is_enabled` is the orchestrator's switch and
   `switched_on_at` when it last went on. It also keeps the automatic turns counted in
-  the current row, whether their stop was announced, and whether automatic turns are on
-  for the session (`is_automatic_turn_enabled`), which they are by default.
+  the current row, whether their stop was announced, whether automatic turns are on for
+  the session (`is_automatic_turn_enabled`), which they are by default, and whether the
+  chat said that its turns only read (`is_read_only_announced`), which the first
+  read-only turn claims once.
 - **Automatic turn:** one per batch in `session_orchestration_automatic_turn`, `queued`
   until the turn persists (`finished`), or until it fails, is stopped or skipped, or a
   restart ends it (`released`), with whether it counts toward the row and when it ended.

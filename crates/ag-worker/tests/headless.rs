@@ -359,6 +359,10 @@ impl ag_worker::OperationRepository<String> for RecoveryStore {
     async fn request_cancel_for_session_operations(&self, _session: &str) -> Result<(), String> {
         Err("unexpected call".into())
     }
+
+    async fn set_session_operation_kind(&self, _id: &str, _kind: &str) -> Result<(), String> {
+        Err("unexpected call".into())
+    }
 }
 
 #[tokio::test]

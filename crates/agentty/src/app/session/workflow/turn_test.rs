@@ -63,6 +63,7 @@ async fn resumed_upgrade_clears_legacy_instructions_until_successful_persistence
         .expect("upgrade marker");
     let metadata = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -149,6 +150,7 @@ async fn prepared_turn_preserves_default_settings() {
     let (context, _) = persisted_turn_test_context().await;
     let metadata = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -204,6 +206,7 @@ async fn harness_session_turns_take_the_commands_approved_to_leave_the_sandbox()
         .expect("session approval");
     let metadata = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -245,6 +248,7 @@ async fn harness_session_turns_still_ask_when_approvals_cannot_be_read() {
     context.session_agent = AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3);
     let metadata = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -279,6 +283,7 @@ async fn prepared_turn_resolves_current_settings_but_keeps_the_queued_model() {
     let (context, project_id) = persisted_turn_test_context().await;
     let metadata = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -342,6 +347,7 @@ async fn prepared_turn_falls_back_to_default_settings_when_storage_fails() {
     let context = turn_test_context(repositories);
     let metadata = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -837,6 +843,7 @@ async fn an_automatic_turn_leaves_the_users_approvals_for_their_next_turn() {
         .expect("approval");
     let user = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: true,
         forwards_prompt: true,
@@ -846,6 +853,7 @@ async fn an_automatic_turn_leaves_the_users_approvals_for_their_next_turn() {
     };
     let automatic = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -859,11 +867,29 @@ async fn an_automatic_turn_leaves_the_users_approvals_for_their_next_turn() {
         session_agent: AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3),
     };
 
+    let read_only_user = TurnMetadata {
+        published_upstream_ref: None,
+        reads_only: true,
+        generated_turn: None,
+        is_user_message: true,
+        forwards_prompt: true,
+        orchestrator: None,
+        review_comment_thread_ids: Vec::new(),
+        session_agent: AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3),
+    };
+
     // Act
     let during_automatic = take_sandbox_escapes(
         &db,
         "sess1",
         &automatic,
+        &ag_contracts::AgentRequestKind::SessionResume,
+    )
+    .await;
+    let during_read_only_user = take_sandbox_escapes(
+        &db,
+        "sess1",
+        &read_only_user,
         &ag_contracts::AgentRequestKind::SessionResume,
     )
     .await;
@@ -878,6 +904,10 @@ async fn an_automatic_turn_leaves_the_users_approvals_for_their_next_turn() {
     // Assert
     assert!(matches!(
         during_automatic,
+        ag_contracts::SandboxEscapes::Unavailable
+    ));
+    assert!(matches!(
+        during_read_only_user,
         ag_contracts::SandboxEscapes::Unavailable
     ));
     assert!(matches!(
