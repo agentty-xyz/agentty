@@ -46,6 +46,7 @@ impl LifecycleCorrelator {
                 tool_call_id,
                 tool_name,
                 turn_id,
+                ..
             } => {
                 if let Some(turn) = self.turns.get_mut(turn_id) {
                     turn.tool_calls += 1;

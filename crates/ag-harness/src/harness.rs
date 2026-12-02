@@ -2460,6 +2460,7 @@ impl Harness {
             context_summaries: config.context_summaries,
             context_window: config.context_window,
             control: None,
+            delegate: None,
             effects: Effects::default(),
             events: None,
             file_system: &config.file_system,

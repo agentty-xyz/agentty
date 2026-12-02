@@ -180,6 +180,7 @@ mod context;
 #[cfg(test)]
 #[path = "../tests/support/context_projection.rs"]
 mod context_projection_test;
+mod delegation;
 mod effect;
 mod engine;
 mod error;
@@ -236,6 +237,7 @@ pub use budget::{BudgetLedger, SharedBudget};
 pub use catalog::{ModelCatalog, ModelSelector, Role};
 pub use command_journal::CommandRecord;
 pub use comparison::{ComparisonBase, ComparisonBaseError};
+pub use delegation::Delegation;
 pub use error::{ErrorKind, HarnessError, RunError};
 pub use event::{EventStream, RunEvent, RunEventKind};
 pub use harness::{Harness, HarnessBuildError, HarnessBuilder, Session, SessionBuilder};
