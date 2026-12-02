@@ -131,13 +131,14 @@ pub(crate) const CASES: [Case; 4] = [
         prompt: "Trace one session turn that runs on Agentty's native Harness backend with an \
                  Anthropic model, from the run worker down to the request sent to the provider. \
                  Do not change any files. Answer with the exact Rust name of each of these six \
-                 items and the path of the file that declares it: (1) the run worker's type whose \
-                 `submit` method runs a session turn; (2) the scheduler type that method waits on \
-                 for a turn slot before the turn starts; (3) the function the agent runtime calls \
-                 to choose the adapter for the session's agent kind; (4) the adapter type that \
-                 function returns for the native Harness backend; (5) the harness struct that \
-                 converts a model request into the router's request and sends it through the \
-                 router; (6) the router's backend struct for the Anthropic Messages wire protocol.",
+                 items and the path of the file that declares it, relative to the repository \
+                 root: (1) the run worker's type whose `submit` method runs a session turn; (2) \
+                 the scheduler type that method waits on for a turn slot before the turn starts; \
+                 (3) the function the agent runtime calls to choose the adapter for the session's \
+                 agent kind; (4) the adapter type that function returns for the native Harness \
+                 backend; (5) the harness struct that converts a model request into the router's \
+                 request and sends it through the router; (6) the router's backend struct for the \
+                 Anthropic Messages wire protocol.",
         score: score_turn_trace,
     },
 ];
