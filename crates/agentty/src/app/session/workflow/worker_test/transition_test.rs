@@ -84,6 +84,7 @@ async fn test_should_skip_worker_command_without_cancel_request() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -164,6 +165,7 @@ async fn test_should_skip_worker_command_when_cancel_is_requested() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -258,6 +260,7 @@ async fn test_should_skip_worker_command_allows_new_operation_after_cancel() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -373,6 +376,7 @@ async fn test_apply_turn_result_reports_background_push_failures() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -538,6 +542,7 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -629,12 +634,12 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
     expect_clean_main_checkout_snapshot(&mut mock_git_client, base_dir.path().join("main"));
 
     let cancel_token = Arc::new(Mutex::new(CancellationToken::new()));
-    let transcript = empty_transcript();
     let context = SessionWorkerContext {
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::clone(&cancel_token),
@@ -648,7 +653,7 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(mock_fs_client_with_existing_directories()),
         git_client: Arc::new(mock_git_client),
-        transcript: Arc::clone(&transcript),
+        transcript: empty_transcript(),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
@@ -679,7 +684,7 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
         error_message.contains("[Stopped]"),
         "error should contain [Stopped], got: {error_message}"
     );
-    let output_text = transcript_text(&transcript);
+    let output_text = transcript_text(&context.transcript);
     assert!(
         output_text.contains("[Stopped]"),
         "stopped message should be appended to transcript, got: {output_text}"
@@ -783,6 +788,7 @@ async fn test_run_channel_turn_proceeds_after_previous_cancellation() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(stale_token)),
@@ -890,6 +896,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_is_clean_after_t
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -986,6 +993,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_stays_dirty() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1088,6 +1096,7 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1139,6 +1148,7 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
 fn cancellation_turn_request(folder: PathBuf) -> TurnRequest {
     TurnRequest {
         context_compaction: ag_contracts::ContextCompaction::Off,
+        delegation: ag_contracts::Delegation::Off,
         provider_call_budget: None,
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         continuation: TurnContinuation::fresh(),
@@ -1192,6 +1202,7 @@ async fn test_run_turn_with_cancellation_honours_pre_turn_cancel() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1299,6 +1310,7 @@ async fn test_run_turn_with_cancellation_returns_stopped_after_drain_timeout() {
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),
             orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+            delegation: ag_contracts::Delegation::Off,
             harness_models: HarnessModels::default(),
             branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
             cancel_token: Arc::new(Mutex::new(CancellationToken::new())),

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 use std::{env, fs};
 
-use ag_contracts::ReasoningLevel;
+use ag_contracts::{Delegation, ReasoningLevel};
 use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, Tab};
 use agentty::domain::agent::AgentKind;
@@ -180,6 +180,7 @@ fn cli_parses_a_headless_run_with_the_trace_flags_after_it() {
     assert_eq!(request.effort, Some(ReasoningLevel::Low));
     assert_eq!(request.answer_questions, QuestionPolicy::Fail);
     assert_eq!(request.agent, AgentKind::Harness);
+    assert_eq!(request.delegation, Delegation::Off);
     assert_eq!(
         on_claude
             .command
@@ -202,6 +203,59 @@ fn cli_parses_a_headless_run_with_the_trace_flags_after_it() {
             .expect("TUI")
             .headless_project(),
         None
+    );
+}
+
+#[test]
+fn a_headless_run_delegates_only_on_the_harness_and_names_a_model_only_with_the_flag() {
+    // Arrange
+    let run = [
+        "agentty",
+        "run",
+        "--project",
+        "/tmp/project",
+        "--model",
+        "claude-sonnet-5-5",
+        "--prompt",
+        "Hello",
+    ];
+    let delegation = |arguments: &[&'static str]| {
+        Cli::try_parse_from(run.into_iter().chain(arguments.iter().copied())).map(|cli| {
+            cli.command.as_ref().map(|Command::Run(args)| {
+                args.request()
+                    .map(|request| request.delegation)
+                    .map_err(|error| error.to_string())
+            })
+        })
+    };
+
+    // Act
+    let same_model = delegation(&["--delegate"]);
+    let named = delegation(&["--delegate", "--delegate-model", "claude-haiku-5-5"]);
+    let on_claude = delegation(&["--delegate", "--agent", "claude"]);
+    let model_alone = delegation(&["--delegate-model", "claude-haiku-5-5"]);
+
+    // Assert
+    assert_eq!(
+        same_model.expect("the flag should parse"),
+        Some(Ok(Delegation::On { model: None }))
+    );
+    assert_eq!(
+        named.expect("the model should parse"),
+        Some(Ok(Delegation::On {
+            model: Some("claude-haiku-5-5".to_string())
+        }))
+    );
+    assert_eq!(
+        on_claude.expect("the flag should parse on an agent CLI"),
+        Some(Err("`--delegate` needs the native harness: the `claude` \
+                  agent CLI cannot delegate. Drop the flag or use \
+                  `--agent harness`."
+            .to_string()))
+    );
+    assert_eq!(
+        model_alone.expect_err("the model needs the flag").kind(),
+        ErrorKind::MissingRequiredArgument
     );
 }
 

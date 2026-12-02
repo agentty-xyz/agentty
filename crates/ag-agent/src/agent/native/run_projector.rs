@@ -16,7 +16,7 @@ use super::command_exit::apply_command_exit;
 use super::output::{OutputProjector, turn_notice};
 use super::sandbox::notice as sandbox_notice;
 use super::tool_description::ToolDescription;
-use crate::agent::activity_content::first_line;
+use crate::agent::activity_content::{first_line, one_line};
 
 /// Most result lines a failed call's output preview keeps.
 const FAILURE_TAIL_LINES: usize = 3;
@@ -39,6 +39,7 @@ impl RunProjector {
             output: OutputProjector::default(),
             tool_rows: ToolRows {
                 attempt_id: uuid::Uuid::new_v4().to_string(),
+                delegated: BTreeMap::new(),
                 open: BTreeMap::new(),
             },
         }
@@ -90,14 +91,32 @@ impl RunProjector {
 /// Tool rows of one run, open from the call's request until its result.
 struct ToolRows {
     attempt_id: String,
+    /// Model requests and tool calls of the child loops answering open
+    /// `delegate` calls, by the call's provider identifier.
+    delegated: BTreeMap<String, (u64, u64)>,
     /// Rows whose call has not been answered, by run item id.
     open: BTreeMap<u64, ActivityEvent>,
 }
 
 impl ToolRows {
-    /// Returns the rows `event` starts, finishes, or closes.
+    /// Returns the rows `event` starts, finishes, or closes. A delegated
+    /// child's requests and tool calls open no rows of their own; they are
+    /// counted for the row of the `delegate` call they answer.
     fn project(&mut self, event: &RunEventKind) -> Vec<ActivityEvent> {
         match event {
+            RunEventKind::ModelRequestCompleted {
+                delegate_call_id: Some(call_id),
+                ..
+            } => {
+                self.delegated.entry(call_id.clone()).or_default().0 += 1;
+
+                Vec::new()
+            }
+            RunEventKind::DelegateToolCall { call_id, .. } => {
+                self.delegated.entry(call_id.clone()).or_default().1 += 1;
+
+                Vec::new()
+            }
             RunEventKind::ToolCallRequested {
                 arguments,
                 call_id,
@@ -118,8 +137,9 @@ impl ToolRows {
                 let row = self.open.remove(&id.get()).unwrap_or_else(|| {
                     self.requested(id.get(), &call.call_id, &call.name, &call.arguments)
                 });
+                let child = self.delegated.remove(&call.call_id).unwrap_or_default();
 
-                vec![Self::answered(row, call)]
+                vec![Self::answered(row, call, child)]
             }
             RunEventKind::Completed(summary) => self.close_open(summary),
             _ => Vec::new(),
@@ -150,8 +170,9 @@ impl ToolRows {
         }
     }
 
-    /// Finishes `row` with how `call` was answered.
-    fn answered(mut row: ActivityEvent, call: &ToolCallItem) -> ActivityEvent {
+    /// Finishes `row` with how `call` was answered, and, for a `delegate`
+    /// call, with the model requests and tool calls of its `child`.
+    fn answered(mut row: ActivityEvent, call: &ToolCallItem, child: (u64, u64)) -> ActivityEvent {
         let (status, failure) = match call.status {
             ToolCallStatus::Completed | ToolCallStatus::Skipped | ToolCallStatus::Answered => {
                 (ActivityStatus::Completed, None)
@@ -161,7 +182,7 @@ impl ToolRows {
         };
         row.status = status;
         row.facts.failure = failure;
-        Self::record_outcome(&mut row, call);
+        Self::record_outcome(&mut row, call, child);
         let error = Self::error_message(&call.output);
         if row.status == ActivityStatus::Failed && row.facts.reason.is_none() {
             row.facts.reason = first_line(error.as_deref().unwrap_or(&call.output));
@@ -188,10 +209,33 @@ impl ToolRows {
     }
 
     /// Copies the structured outcome the harness reported for `call`: its
-    /// duration, a command's exit, and a write's line counts.
-    fn record_outcome(row: &mut ActivityEvent, call: &ToolCallItem) {
+    /// duration, a command's exit, a write's line counts, and, ahead of a
+    /// delegated question, how its answer was checked and what its `child`
+    /// spent, such as `verified, 3 requests, 5 tool calls · <question>`.
+    fn record_outcome(row: &mut ActivityEvent, call: &ToolCallItem, child: (u64, u64)) {
         row.facts.duration = call.duration;
         match &call.outcome {
+            Some(ToolCallOutcome::Delegate {
+                corrections,
+                not_found,
+                verified,
+                ..
+            }) => {
+                let check = [(*verified, "verified"), (*not_found, "not found")]
+                    .into_iter()
+                    .find_map(|(holds, check)| holds.then_some(check))
+                    .unwrap_or("unverified");
+                let corrected = if *corrections > 0 {
+                    " after a correction"
+                } else {
+                    ""
+                };
+                let (requests, tool_calls) = child;
+                let question = row.facts.target.take().unwrap_or_default();
+                row.facts.target = one_line(&format!(
+                    "{check}{corrected}, {requests} requests, {tool_calls} tool calls · {question}"
+                ));
+            }
             Some(ToolCallOutcome::Command(exit)) => {
                 apply_command_exit(&mut row.status, &mut row.exit_code, &mut row.facts, exit);
             }

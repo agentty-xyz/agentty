@@ -12,7 +12,7 @@ use ag_agent::{
 };
 use ag_contracts::{
     ActivityFailure, ActivityKind, ActivityStatus, AgentChannel, AgentDefinitionPrompt, AgentError,
-    AgentRequestKind, ContextCompaction, CostBasis, CostEstimate, ExecutionPolicy,
+    AgentRequestKind, ContextCompaction, CostBasis, CostEstimate, Delegation, ExecutionPolicy,
     HostCacheSharing, LiveTranscript, McpPolicy, OneShotClient, OneShotRequest, OutputEvent,
     OutputKind, PermissionMode, PricedCost, ProviderCallBudget, ReasoningLevel, ResponseStyle,
     SandboxEscapes, SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent,
@@ -83,6 +83,7 @@ fn config(data_root: &Path, mut environment: BTreeMap<String, String>) -> Native
 fn turn_request(folder: &Path, model: &str, prompt: &str) -> TurnRequest {
     TurnRequest {
         context_compaction: ContextCompaction::Off,
+        delegation: Delegation::Off,
         provider_call_budget: None,
         continuation: TurnContinuation::fresh(),
         execution_policy: ExecutionPolicy::default(),
@@ -2320,6 +2321,258 @@ async fn claude_turn_streams_messages_and_replays_signed_thinking_with_tool_resu
         later.as_array().expect("messages")[..earlier.len()],
         earlier[..]
     );
+}
+
+/// Model of the Muse provider other than [`MUSE_MODEL`].
+const MUSE_DELEGATE_MODEL: &str = "muse-spark-1.3-contributor";
+/// Line of `notes.txt` a delegated child cites.
+const DELEGATED_FACT: &str = "The harness keeps its history in harness.db";
+/// Start of the system prompt only a delegated child receives.
+const CHILD_PROMPT: &str = "You answer one question about a repository";
+
+/// Scripts `server` for a session turn that delegates one question: the
+/// lead calls `delegate` for `Find the history`, the child cites
+/// [`DELEGATED_FACT`] in `notes.txt`, and the lead then answers; every
+/// other prompt gets a plain answer.
+async fn delegating_server() -> MockServer {
+    let server = MockServer::start().await;
+    let child_answer = json!({
+        "summary": "History is in harness.db.",
+        "found": true,
+        "locations": [{"path": "notes.txt", "line": 1, "quote": DELEGATED_FACT}]
+    });
+    respond(
+        &server,
+        CHILD_PROMPT,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": child_answer.to_string()}
+            }],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25}
+        })),
+        1,
+    )
+    .await;
+    respond(
+        &server,
+        r#""tool_call_id":"call-delegate""#,
+        answer("In harness.db"),
+        2,
+    )
+    .await;
+    respond(
+        &server,
+        "Find the history",
+        tool_call(
+            "call-delegate",
+            "delegate",
+            &json!({"question": "Where is the history kept?"}),
+        ),
+        3,
+    )
+    .await;
+    respond(&server, "Say hello", answer("Hello"), 4).await;
+
+    server
+}
+
+/// Creates a worktree whose `notes.txt` holds [`DELEGATED_FACT`], so the
+/// answer the scripted child cites verifies without a correction.
+fn delegating_worktree() -> std::io::Result<tempfile::TempDir> {
+    let worktree = tempfile::tempdir()?;
+    std::fs::write(
+        worktree.path().join("notes.txt"),
+        format!("{DELEGATED_FACT}\n"),
+    )?;
+
+    Ok(worktree)
+}
+
+/// Returns a turn request for `Find the history` on [`MUSE_MODEL`] that
+/// delegates to `model`.
+fn delegating_request(folder: &Path, model: Option<&str>) -> TurnRequest {
+    let mut request = turn_request(folder, MUSE_MODEL, "Find the history");
+    request.delegation = Delegation::On {
+        model: model.map(str::to_string),
+    };
+
+    request
+}
+
+/// Returns the model each delegated child request in `bodies` was sent to.
+fn child_models(bodies: &[String]) -> Vec<String> {
+    bodies
+        .iter()
+        .filter(|body| body.contains(CHILD_PROMPT))
+        .filter_map(|body| serde_json::from_str::<Value>(body).ok())
+        .filter_map(|body| body["model"].as_str().map(str::to_string))
+        .collect()
+}
+
+#[tokio::test]
+async fn delegating_turn_answers_from_a_child_on_the_named_model() {
+    // Arrange
+    let server = delegating_server().await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = delegating_worktree().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (plain, _) = run_turn(
+        &channel,
+        "session-plain",
+        turn_request(worktree.path(), MUSE_MODEL, "Say hello"),
+    )
+    .await;
+    let plain_bodies = request_bodies(&server).await;
+    let (delegated, events) = run_turn(
+        &channel,
+        "session-delegating",
+        delegating_request(worktree.path(), Some(MUSE_DELEGATE_MODEL)),
+    )
+    .await;
+    let (same_model, _) = run_turn(
+        &channel,
+        "session-same-model",
+        delegating_request(worktree.path(), None),
+    )
+    .await;
+
+    // Assert
+    plain.expect("plain turn should succeed");
+    // Without delegation the request offers the tools it always did.
+    assert_eq!(plain_bodies.len(), 1);
+    assert!(!plain_bodies[0].contains(r#""name":"delegate""#));
+    let delegated = delegated.expect("delegating turn should succeed");
+    assert_eq!(delegated.assistant_message.answer, "In harness.db");
+    same_model.expect("turn delegating to its own model should succeed");
+    let bodies = request_bodies(&server).await;
+    assert!(bodies[1].contains(r#""name":"delegate""#));
+    assert_eq!(child_models(&bodies), [MUSE_DELEGATE_MODEL, MUSE_MODEL]);
+    // The child's request counts under the model that answered it, and the
+    // turn's total includes it.
+    let usage = &delegated.usage;
+    let child_usage = usage
+        .models
+        .iter()
+        .find(|model| model.model == MUSE_DELEGATE_MODEL)
+        .expect("child model usage");
+    assert_eq!((child_usage.requests, child_usage.input_tokens), (1, 20));
+    assert_eq!(usage.total().map(|total| total.requests), Some(3));
+    assert_eq!(usage.input_tokens(), 10 + 20 + 30);
+    let report: Value =
+        serde_json::from_str(delegated.harness_report.as_deref().expect("harness report"))
+            .expect("report JSON");
+    let delegated_requests = report["model_requests"]
+        .as_array()
+        .expect("model requests")
+        .iter()
+        .filter(|request| request["delegate_call_id"] == "call-delegate")
+        .collect::<Vec<_>>();
+    assert_eq!(delegated_requests.len(), 1, "{report}");
+    assert_eq!(
+        delegated_requests[0]["model"],
+        format!("muse/{MUSE_DELEGATE_MODEL}")
+    );
+    // The call is one tool row; the child adds none.
+    let rows = events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::Activity(row) => Some(row),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[1].name, "delegate");
+    assert_eq!(rows[1].status, ActivityStatus::Completed);
+    assert_eq!(
+        rows[1].facts.target.as_deref(),
+        Some("verified, 1 requests, 0 tool calls · Where is the history kept?")
+    );
+}
+
+#[tokio::test]
+async fn resumed_and_switched_sessions_delegate_to_the_named_model() {
+    // Arrange
+    let server = delegating_server().await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = delegating_worktree().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    for (session_id, model) in [
+        ("session-resumed", MUSE_MODEL),
+        ("session-switched", QWEN_MODEL),
+    ] {
+        let (first, _) = run_turn(
+            &channel,
+            session_id,
+            turn_request(worktree.path(), model, "Say hello"),
+        )
+        .await;
+        first.expect("first turn should succeed");
+    }
+
+    // Act
+    let mut answers = Vec::new();
+    for session_id in ["session-resumed", "session-switched"] {
+        let mut request = delegating_request(worktree.path(), Some(MUSE_DELEGATE_MODEL));
+        request.request_kind = AgentRequestKind::SessionResume;
+        let (result, _) = run_turn(&channel, session_id, request).await;
+        answers.push(result.map(|result| result.assistant_message.answer));
+    }
+
+    // Assert
+    assert_eq!(
+        answers,
+        [
+            Ok("In harness.db".to_string()),
+            Ok("In harness.db".to_string())
+        ]
+    );
+    assert_eq!(
+        child_models(&request_bodies(&server).await),
+        [MUSE_DELEGATE_MODEL, MUSE_DELEGATE_MODEL]
+    );
+}
+
+#[tokio::test]
+async fn an_unusable_delegate_model_fails_the_turn_before_any_provider_call() {
+    // Arrange
+    let server = delegating_server().await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let cases = [
+        (
+            "session-other-provider",
+            QWEN_MODEL,
+            "Cannot delegate to model `qwen-plus`: provider `qwen` serves it, and delegated \
+             questions stay with the session model's provider `muse`.",
+        ),
+        (
+            "session-unknown",
+            "gemini-4-argon",
+            "Cannot delegate to model `gemini-4-argon`: The harness does not serve model \
+             `gemini-4-argon`.",
+        ),
+    ];
+
+    for (session_id, model, expected) in cases {
+        // Act
+        let (result, _) = run_turn(
+            &channel,
+            session_id,
+            delegating_request(worktree.path(), Some(model)),
+        )
+        .await;
+
+        // Assert
+        assert_eq!(result.err().as_deref(), Some(expected));
+    }
+    assert_eq!(request_bodies(&server).await, Vec::<String>::new());
 }
 
 #[tokio::test]

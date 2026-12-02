@@ -54,15 +54,25 @@ impl UsageMeter {
     }
 
     /// Folds `event` when it completes a model request and returns the
-    /// run's cumulative usage after it.
+    /// run's cumulative usage after it. A delegated child's request counts
+    /// under the model that answered it, without a context fill.
     pub(crate) fn observe(&mut self, event: &RunEventKind) -> Option<&TurnUsage> {
         let RunEventKind::ModelRequestCompleted {
-            cost, model, usage, ..
+            cost,
+            delegate_call_id,
+            model,
+            usage,
+            ..
         } = event
         else {
             return None;
         };
-        let request = self.request_usage(*cost, model.as_ref(), usage);
+        let mut request = self.request_usage(*cost, model.as_ref(), usage);
+        // A delegated child reads in a context of its own, so its request
+        // says nothing about how full the session's context is.
+        if delegate_call_id.is_some() {
+            request.context = None;
+        }
         self.usage.record(&request);
 
         Some(&self.usage)

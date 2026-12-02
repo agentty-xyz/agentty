@@ -169,8 +169,27 @@ async fn prepared_turn_preserves_default_settings() {
         &env,
     )
     .await;
+    let named = ag_contracts::Delegation::On {
+        model: Some("claude-haiku-5-5".to_string()),
+    };
+    let context = SessionWorkerContext {
+        delegation: named.clone(),
+        ..context
+    };
+    let delegating = prepare_turn_request(
+        &context,
+        &metadata,
+        AgentRequestKind::SessionResume,
+        None,
+        &prompt,
+        &env,
+    )
+    .await;
 
     // Assert
+    // A turn delegates only once the launch turned delegation on.
+    assert_eq!(prepared.request.delegation, ag_contracts::Delegation::Off);
+    assert_eq!(delegating.request.delegation, named);
     assert_eq!(prepared.request.permission_mode, PermissionMode::AutoEdit);
     assert_eq!(prepared.request.reasoning_level, ReasoningLevel::default());
     assert_eq!(prepared.request.response_style, ResponseStyle::default());
@@ -788,6 +807,7 @@ fn turn_test_context(db: AppRepositories) -> SessionWorkerContext {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),

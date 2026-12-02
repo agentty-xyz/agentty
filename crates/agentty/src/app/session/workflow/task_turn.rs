@@ -272,6 +272,7 @@ async fn prepare(
         // Task agents run bounded assignments, and no transcript shows their
         // compaction notices.
         context_compaction: ag_contracts::ContextCompaction::Off,
+        delegation: ag_contracts::Delegation::Off,
         provider_call_budget: None,
         continuation,
         execution_policy: ag_contracts::ExecutionPolicy::default(),

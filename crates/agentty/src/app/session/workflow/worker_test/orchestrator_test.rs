@@ -426,6 +426,7 @@ async fn run_turn_in(
         fs_client: Arc::new(mock_fs_client_with_existing_directories()),
         git_client: Arc::new(git_client),
         graph_activity: GraphActivityRegistry::default(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         orchestration: TurnOrchestration {
             briefs,

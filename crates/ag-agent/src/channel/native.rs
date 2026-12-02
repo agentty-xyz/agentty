@@ -135,7 +135,7 @@ async fn run_session_turn(
     let environment = config.environment();
     let selection = ModelSelection::resolve(&req.model, &environment)?;
     let environment = with_stored_api_keys(environment).await;
-    let (compacts, summary_model) = compaction(&req.context_compaction, &selection, &environment);
+    let auxiliary = AuxiliaryModels::resolve(&req, &selection, &environment)?;
     let profile = req.request_kind.protocol_profile();
     let repository = repository(&req.folder, &environment)?;
     reject_attachments(&req.prompt.attachments)?;
@@ -156,7 +156,7 @@ async fn run_session_turn(
     let database = config.session_database(&session_id).await?;
     let opener = SessionOpener {
         approval: escape_approvals.clone(),
-        compacts,
+        auxiliary: &auxiliary,
         database: &database,
         environment: &environment,
         events: &events,
@@ -165,7 +165,6 @@ async fn run_session_turn(
         repository: &repository,
         running_model,
         session_id: &session_id,
-        summary_model: summary_model.as_ref(),
     };
     let (session, history) = opener.open(&selection).await?;
     // Turns since the last full contract, counting its own turn; `None` once
@@ -285,24 +284,59 @@ async fn session_run_options(
         &req.tool_environment,
         &sandbox,
         escape_approvals.is_some(),
-    )?;
+    )?
+    .with_delegation(req.delegation.is_on());
 
     Ok((options, escape_approvals))
 }
 
-/// Returns whether the session compacts its earlier turns automatically, and
-/// the model that writes the summaries when `compaction` names one.
-fn compaction(
-    compaction: &ContextCompaction,
-    selection: &ModelSelection,
-    environment: &BTreeMap<String, String>,
-) -> (bool, Option<ModelSelection>) {
-    match compaction {
-        ContextCompaction::Off => (false, None),
-        ContextCompaction::Automatic { summary_model } => (
-            true,
-            selection.summary_model(summary_model.as_deref(), environment, chatgpt_is_signed_in),
-        ),
+/// Models that answer some of a turn's requests in its model's place, as
+/// its request asks.
+struct AuxiliaryModels {
+    /// Whether the session compacts its earlier turns automatically.
+    compacts: bool,
+    /// Model that answers delegated questions, when the request names one
+    /// other than the turn's.
+    delegate: Option<ModelSelection>,
+    /// Model that writes compaction summaries, when the request names a
+    /// usable one.
+    summary: Option<ModelSelection>,
+}
+
+impl AuxiliaryModels {
+    /// Resolves the models `req` names for a turn on `selection`. A summary
+    /// model that cannot serve summaries is passed over, since the turn's
+    /// own model can write them.
+    ///
+    /// # Errors
+    /// Returns why the model named for delegated questions cannot answer
+    /// them: the user asked for it, so the turn does not run without it.
+    fn resolve(
+        req: &TurnRequest,
+        selection: &ModelSelection,
+        environment: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let (compacts, summary) = match &req.context_compaction {
+            ContextCompaction::Off => (false, None),
+            ContextCompaction::Automatic { summary_model } => (
+                true,
+                selection.summary_model(
+                    summary_model.as_deref(),
+                    environment,
+                    chatgpt_is_signed_in,
+                ),
+            ),
+        };
+        let delegate = match req.delegation.model() {
+            Some(requested) => selection.delegate_model(requested, environment)?,
+            None => None,
+        };
+
+        Ok(Self {
+            compacts,
+            delegate,
+            summary,
+        })
     }
 }
 
@@ -521,7 +555,7 @@ fn lock(active: &ActiveTurns) -> MutexGuard<'_, HashMap<String, ActiveRun>> {
 /// Inputs needed to create, resume, or switch one durable harness session.
 struct SessionOpener<'a> {
     approval: Option<Arc<SandboxEscapeApprovals>>,
-    compacts: bool,
+    auxiliary: &'a AuxiliaryModels,
     database: &'a Path,
     environment: &'a BTreeMap<String, String>,
     events: &'a mpsc::UnboundedSender<TurnEvent>,
@@ -530,7 +564,6 @@ struct SessionOpener<'a> {
     repository: &'a Repository,
     running_model: Option<RunningModel>,
     session_id: &'a str,
-    summary_model: Option<&'a ModelSelection>,
 }
 
 impl SessionOpener<'_> {
@@ -595,9 +628,11 @@ impl SessionOpener<'_> {
                 "Failed to switch the harness model",
             ))?;
         // The switch drops the summary model the stored model had, so the
-        // new model gets its own for this turn.
-        self.context()
-            .apply_summary_model(|summary| session.set_summary_model(summary));
+        // new model gets its own for this turn, and the harness that
+        // resumed the session named no model for delegated questions.
+        let context = self.context();
+        context.apply_summary_model(|summary| session.set_summary_model(summary));
+        context.apply_delegate_model(|delegate| session.set_delegate_model(delegate))?;
 
         Ok(session)
     }
@@ -643,14 +678,15 @@ impl SessionOpener<'_> {
                 .approval
                 .clone()
                 .map(|approvals| approvals as Arc<dyn ApprovalHandler>),
-            compacts: self.compacts,
+            compacts: self.auxiliary.compacts,
+            delegate_model: self.auxiliary.delegate.as_ref(),
             environment: self.environment,
             instruction_files: true,
             reasoning_level: self.reasoning_level,
             repository: self.repository,
             running_model: self.running_model,
             sandbox: SESSION_SANDBOX,
-            summary_model: self.summary_model,
+            summary_model: self.auxiliary.summary.as_ref(),
         }
     }
 }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use ag_contracts::Delegation;
 use ag_forge::ReviewRequestClient;
 use ag_git::GitClient;
 use ag_session::{AgentAvailabilityProbe, StaticAgentAvailabilityProbe};
@@ -85,6 +86,10 @@ pub struct AppServices {
     review_request_client: Arc<dyn ReviewRequestClient>,
     run_client: Arc<dyn RunClient>,
     run_worker: Arc<RunWorker>,
+    /// Sessions whose chat turns offer the experimental `delegate` tool, as
+    /// a headless run asked for its own session. It is never stored, so a
+    /// later launch that opens such a session runs it without the tool.
+    session_delegations: Arc<Mutex<HashMap<SessionId, Delegation>>>,
     session_run_factory: Arc<dyn SessionRunFactory>,
     session_update_versions: SessionUpdateVersionMap,
     session_worker_tasks: Arc<Mutex<Vec<(String, SessionWorkerTask)>>>,
@@ -183,6 +188,7 @@ impl AppServices {
             agent_profile_catalog_client,
             repositories,
             review_request_client,
+            session_delegations: Arc::default(),
             session_update_versions: Arc::default(),
             session_worker_tasks: Arc::default(),
             telemetry_task_handles: Arc::default(),
@@ -291,6 +297,28 @@ impl AppServices {
                 analytics.record_turn_end(turn, outcome).await;
             }));
         }
+    }
+
+    /// Makes the chat turns of session `session_id` follow `delegation`.
+    /// Call it before the session's first message: its worker reads the
+    /// choice once, when it starts.
+    pub(crate) fn set_session_delegation(&self, session_id: &SessionId, delegation: Delegation) {
+        self.session_delegations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(session_id.clone(), delegation);
+    }
+
+    /// Returns whether the chat turns of session `session_id` delegate:
+    /// what [`Self::set_session_delegation`] chose for it, and off for every
+    /// other session.
+    pub(crate) fn session_delegation(&self, session_id: &SessionId) -> Delegation {
+        self.session_delegations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Returns the session base path.
