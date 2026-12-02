@@ -9,9 +9,11 @@ use ag_session::{
     NodeRemoteRead, NodeRemoteReadReason, SessionId, SessionNodePublish, TaskWorktreeId,
 };
 use ag_store::{
-    Database, DbError, NODE_PUBLISH_PROBLEM_MAX_CHARS, NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS,
-    NODE_PULL_REQUEST_TITLE_MAX_CHARS, NODE_PULL_REQUEST_URL_MAX_CHARS, NodePublishIntent,
-    NodePublishTransition, NodePullRequestFound,
+    Database, DbError, NODE_FOLLOW_UP_KEY_MAX_CHARS, NODE_FOLLOW_UP_KEYS_MAX,
+    NODE_PUBLISH_PROBLEM_MAX_CHARS, NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS,
+    NODE_PULL_REQUEST_STATUS_MAX_CHARS, NODE_PULL_REQUEST_TITLE_MAX_CHARS,
+    NODE_PULL_REQUEST_URL_MAX_CHARS, NodeFollowUpLedger, NodePublishIntent, NodePublishTransition,
+    NodePullRequestFound, NodePullRequestStatus,
 };
 
 const FIRST: &str = "1111111111111111111111111111111111111111";
@@ -839,6 +841,290 @@ async fn a_sessions_publish_decision_is_stored_replaced_and_dropped_with_it() ->
     assert_eq!(allowed, Some(decision(true, 20)));
     assert_eq!(after_delete, None);
     assert_eq!(records_after_delete, Vec::<NodePullRequest>::new());
+
+    Ok(())
+}
+
+/// Moves generation `generation` of `worktree_id`, already begun with
+/// `commit`, through its push to an open pull request.
+async fn open_generation(
+    database: &Database,
+    worktree_id: &str,
+    generation: u32,
+    commit: &str,
+) -> Result<(), DbError> {
+    let records = database.node_pull_requests();
+    let worktree = worktree(worktree_id);
+    records
+        .record_node_pushed(&worktree, generation, commit)
+        .await?;
+    records
+        .record_node_pull_request_found(
+            &worktree,
+            generation,
+            &found("#7"),
+            NodePullRequestState::Open,
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// A session whose worktree `api` has an open pull request in generation 1.
+async fn open_first_generation() -> Result<Database, DbError> {
+    let database = session_database().await?;
+    database
+        .node_pull_requests()
+        .begin_node_publish(&intent("api", FIRST), None)
+        .await?;
+    open_generation(&database, "api", 1, FIRST).await?;
+
+    Ok(database)
+}
+
+fn status(summary: &str) -> NodePullRequestStatus {
+    NodePullRequestStatus {
+        is_draft: false,
+        refreshed_at: 456,
+        status_summary: Some(summary.into()),
+    }
+}
+
+fn ledger(fix_attempt_count: u32, handled_keys: &[&str]) -> NodeFollowUpLedger {
+    NodeFollowUpLedger {
+        fix_attempt_count,
+        handled_keys: handled_keys.iter().map(|key| (*key).to_string()).collect(),
+    }
+}
+
+#[tokio::test]
+async fn a_status_is_stored_only_on_the_latest_generation_while_open() -> Result<(), DbError> {
+    // Arrange: `web` is only pushed and `api` is open.
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    let web = worktree("web");
+    records
+        .begin_node_publish(&intent("web", FIRST), None)
+        .await?;
+    records.record_node_pushed(&web, 1, FIRST).await?;
+
+    // Act
+    let on_open = records
+        .record_node_pull_request_status(&api, 1, &status("2 checks failed"))
+        .await?;
+    let on_pushed = records
+        .record_node_pull_request_status(&web, 1, &status("pending"))
+        .await?;
+    let on_missing = records
+        .record_node_pull_request_status(&api, 2, &status("pending"))
+        .await?;
+    let record = latest(&database, "api").await?;
+    records
+        .record_node_pull_request_finished(&api, 1, NodePullRequestState::Merged)
+        .await?;
+    let on_merged = records
+        .record_node_pull_request_status(&api, 1, &status("passed"))
+        .await?;
+
+    // Assert
+    assert!(on_open);
+    assert!(!on_pushed);
+    assert!(!on_missing);
+    assert!(!on_merged);
+    assert!(!record.is_draft);
+    assert_eq!(record.last_refreshed_at, Some(456));
+    assert_eq!(record.status_summary.as_deref(), Some("2 checks failed"));
+    assert_eq!(
+        latest(&database, "api").await?.status_summary.as_deref(),
+        Some("2 checks failed")
+    );
+    assert_eq!(latest(&database, "web").await?.status_summary, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_poll_or_follow_up_of_an_earlier_generation_leaves_the_next_alone()
+-> Result<(), DbError> {
+    // Arrange: generation 1 closed and generation 2 is open.
+    let database = closed_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    records
+        .begin_node_publish(&intent_at("api", SECOND, 2), None)
+        .await?;
+    open_generation(&database, "api", 2, SECOND).await?;
+
+    // Act
+    let late_status = records
+        .record_node_pull_request_status(&api, 1, &status("stale"))
+        .await?;
+    let late_follow_up = records
+        .record_node_follow_up(&api, 1, &ledger(0, &[]), &ledger(1, &["ci:build"]))
+        .await?;
+    let first = records.load_node_follow_up(&api, 1).await?;
+    let second = records.load_node_follow_up(&api, 2).await?;
+
+    // Assert
+    assert!(!late_status);
+    assert!(!late_follow_up);
+    assert_eq!(first, Some(NodeFollowUpLedger::default()));
+    assert_eq!(second, Some(NodeFollowUpLedger::default()));
+    assert_eq!(latest(&database, "api").await?.status_summary, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_follow_up_moves_only_from_the_ledger_its_caller_read() -> Result<(), DbError> {
+    // Arrange: two reducers read the same empty ledger.
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    let read = records
+        .load_node_follow_up(&api, 1)
+        .await?
+        .unwrap_or_default();
+
+    // Act
+    let first = records
+        .record_node_follow_up(&api, 1, &read, &ledger(1, &["ci:build"]))
+        .await?;
+    let second = records
+        .record_node_follow_up(&api, 1, &read, &ledger(1, &["ci:lint"]))
+        .await?;
+    let after_race = records.load_node_follow_up(&api, 1).await?;
+    let next = records
+        .record_node_follow_up(
+            &api,
+            1,
+            &ledger(1, &["ci:build"]),
+            &ledger(2, &["ci:build", "review:3"]),
+        )
+        .await?;
+    let missing = records.load_node_follow_up(&api, 2).await?;
+
+    // Assert
+    assert!(first);
+    assert!(!second, "the second reducer read a ledger that moved");
+    assert_eq!(after_race, Some(ledger(1, &["ci:build"])));
+    assert!(next);
+    assert_eq!(
+        records.load_node_follow_up(&api, 1).await?,
+        Some(ledger(2, &["ci:build", "review:3"]))
+    );
+    assert_eq!(missing, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_follow_up_is_recorded_only_while_its_generation_is_open() -> Result<(), DbError> {
+    // Arrange
+    let database = session_database().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    records
+        .begin_node_publish(&intent("api", FIRST), None)
+        .await?;
+    records.record_node_pushed(&api, 1, FIRST).await?;
+
+    // Act
+    let on_pushed = records
+        .record_node_follow_up(&api, 1, &ledger(0, &[]), &ledger(1, &[]))
+        .await?;
+
+    // Assert
+    assert!(!on_pushed);
+    assert_eq!(
+        records.load_node_follow_up(&api, 1).await?,
+        Some(NodeFollowUpLedger::default())
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn statuses_and_ledgers_are_bounded() -> Result<(), DbError> {
+    // Arrange
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    let longest_summary = "s".repeat(NODE_PULL_REQUEST_STATUS_MAX_CHARS);
+    let long_summary = "s".repeat(NODE_PULL_REQUEST_STATUS_MAX_CHARS + 1);
+    let longest_key = "k".repeat(NODE_FOLLOW_UP_KEY_MAX_CHARS);
+    let long_key = "k".repeat(NODE_FOLLOW_UP_KEY_MAX_CHARS + 1);
+    let most_keys = (0..NODE_FOLLOW_UP_KEYS_MAX)
+        .map(|index| format!("ci:{index}"))
+        .collect::<Vec<_>>();
+    let too_many_keys = (0..=NODE_FOLLOW_UP_KEYS_MAX)
+        .map(|index| format!("ci:{index}"))
+        .collect::<Vec<_>>();
+    let empty = NodeFollowUpLedger::default();
+
+    // Act
+    let longest_stored = records
+        .record_node_pull_request_status(&api, 1, &status(&longest_summary))
+        .await?;
+    let too_long_summary = records
+        .record_node_pull_request_status(&api, 1, &status(&long_summary))
+        .await;
+    let too_long_key = records
+        .record_node_follow_up(&api, 1, &empty, &ledger(1, &[long_key.as_str()]))
+        .await;
+    let too_many = records
+        .record_node_follow_up(
+            &api,
+            1,
+            &empty,
+            &NodeFollowUpLedger {
+                fix_attempt_count: 1,
+                handled_keys: too_many_keys,
+            },
+        )
+        .await;
+    let mut bounded_keys = most_keys;
+    bounded_keys[0] = longest_key;
+    let bounded = NodeFollowUpLedger {
+        fix_attempt_count: 1,
+        handled_keys: bounded_keys,
+    };
+    let most_stored = records
+        .record_node_follow_up(&api, 1, &empty, &bounded)
+        .await?;
+
+    // Assert
+    assert!(longest_stored);
+    assert!(matches!(too_long_summary, Err(DbError::InvalidData { .. })));
+    assert!(matches!(too_long_key, Err(DbError::InvalidData { .. })));
+    assert!(matches!(too_many, Err(DbError::InvalidData { .. })));
+    assert!(most_stored);
+    assert_eq!(records.load_node_follow_up(&api, 1).await?, Some(bounded));
+    assert_eq!(
+        latest(&database, "api").await?.status_summary,
+        Some(longest_summary)
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_keys_that_are_not_a_json_array_are_invalid() -> Result<(), DbError> {
+    // Arrange
+    let database = open_first_generation().await?;
+    sqlx::query("UPDATE node_pull_request SET handled_keys = '{}'")
+        .execute(database.pool())
+        .await?;
+
+    // Act
+    let loaded = database
+        .node_pull_requests()
+        .load_node_follow_up(&worktree("api"), 1)
+        .await;
+
+    // Assert
+    assert!(matches!(loaded, Err(DbError::InvalidData { .. })));
 
     Ok(())
 }

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT fix_attempt_count, handled_keys\nFROM node_pull_request\nWHERE session_id = ? AND worktree_id = ? AND generation = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "fix_attempt_count",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "fix_attempt_count"
+          }
+        }
+      },
+      {
+        "name": "handled_keys",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "handled_keys"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "820a1d560ab5a05156cde55f5b585dd9856c07f032c5d50743d52d5d52d8c57b"
+}
