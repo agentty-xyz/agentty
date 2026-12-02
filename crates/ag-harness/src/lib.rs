@@ -164,6 +164,7 @@ mod store_conformance_test;
 mod admission;
 pub mod approval;
 mod argument_repair;
+mod auxiliary_model;
 pub mod bash;
 pub mod budget;
 mod builtin_tool;
@@ -219,7 +220,6 @@ mod session_model;
 #[cfg(feature = "sqlite")]
 mod sqlite_store;
 pub mod store;
-mod summary_model;
 mod telemetry;
 mod template_text;
 pub mod tool;

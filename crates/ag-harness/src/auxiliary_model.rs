@@ -1,5 +1,6 @@
-//! Model that writes compaction checkpoints and in-turn round summaries in
-//! place of the session's model.
+//! Cataloged model that answers some of a session's requests in place of
+//! the session's model: compaction checkpoints and in-turn round summaries,
+//! or the children of `delegate` calls.
 
 use std::cmp;
 use std::sync::Arc;
@@ -9,10 +10,11 @@ use tokio::sync::Semaphore;
 use crate::calibration::ContextCalibration;
 use crate::catalog::{ModelHandle, ModelId, Pricing};
 use crate::context::{ContextBudget, ContextEstimator};
+use crate::engine::Engine;
 use crate::model::{Model, ModelRequest, ReasoningEffort};
 
 /// Context budget and estimator the host set explicitly, which size every
-/// provider request, including a summary model's, in place of a declared
+/// provider request, including an auxiliary model's, in place of a declared
 /// profile.
 #[derive(Clone, Default)]
 pub(crate) struct SizingOverrides {
@@ -20,12 +22,12 @@ pub(crate) struct SizingOverrides {
     pub(crate) context_estimator: Option<Arc<dyn ContextEstimator>>,
 }
 
-/// A cataloged model that summarizes, with its request budget, estimator,
-/// reasoning depth, prices, maximum output, and concurrency cap, and a
-/// calibration of its own, so its usage never calibrates the session
-/// model's estimates. Clones share the calibration.
+/// A cataloged model that answers in place of the session's, with its
+/// request budget, estimator, reasoning depth, prices, maximum output, and
+/// concurrency cap, and a calibration of its own, so its usage never
+/// calibrates the session model's estimates. Clones share the calibration.
 #[derive(Clone)]
-pub(crate) struct SummaryModel {
+pub(crate) struct AuxiliaryModel {
     /// Permits of the model's own concurrency cap, shared by every harness
     /// built from its catalog; `None` without a cap.
     pub(crate) concurrency: Option<Arc<Semaphore>>,
@@ -40,21 +42,23 @@ pub(crate) struct SummaryModel {
     pub(crate) model: Arc<dyn Model>,
     /// Prices of the model, which give each of its requests its cost.
     pub(crate) pricing: Option<Pricing>,
-    /// Reasoning depth of every summary request: low when the model's
-    /// specification declares reasoning, and otherwise none.
+    /// Reasoning depth of every request the model answers; `None` leaves
+    /// the provider's default.
     pub(crate) reasoning_effort: Option<ReasoningEffort>,
 }
 
-impl SummaryModel {
-    /// Returns the summary model `handle` resolved, sized by the host's
-    /// explicit `overrides`, else by its declared profile, else by the
-    /// session's `context_budget` and `context_estimator`; an explicit
-    /// budget larger than the declared one gives way to it.
+impl AuxiliaryModel {
+    /// Returns the model `handle` resolved, asked for `reasoning_effort`
+    /// and sized by the host's explicit `overrides`, else by its declared
+    /// profile, else by the session's `context_budget` and
+    /// `context_estimator`; an explicit budget larger than the declared one
+    /// gives way to it.
     pub(crate) fn new(
         handle: &ModelHandle,
         overrides: &SizingOverrides,
         context_budget: ContextBudget,
         context_estimator: &Arc<dyn ContextEstimator>,
+        reasoning_effort: Option<ReasoningEffort>,
     ) -> Self {
         let profile_estimator = handle
             .profile()
@@ -73,10 +77,6 @@ impl SummaryModel {
             (explicit, declared) => explicit.or(declared).unwrap_or(context_budget),
         };
         let spec = handle.spec();
-        let reasoning_effort = spec
-            .capabilities()
-            .reasoning()
-            .then_some(ReasoningEffort::Low);
 
         Self {
             concurrency: handle.concurrency(),
@@ -89,6 +89,25 @@ impl SummaryModel {
             model: handle.model(),
             pricing: spec.pricing(),
             reasoning_effort,
+        }
+    }
+
+    /// Returns `engine` with this model as the one that answers its turn:
+    /// sized by and calibrating its own estimates at its own reasoning
+    /// depth, metered by its own concurrency cap, and priced at its prices.
+    pub(crate) fn answering<'a>(&'a self, engine: Engine<'a>) -> Engine<'a> {
+        Engine {
+            concurrency: self.concurrency.as_deref(),
+            context_budget: self.context_budget,
+            context_calibration: &self.context_calibration,
+            context_estimator: &self.context_estimator,
+            context_window: self.context_window,
+            max_output: self.max_output,
+            model: &self.model,
+            model_id: Some(&self.id),
+            model_reasoning_effort: self.reasoning_effort,
+            pricing: self.pricing,
+            ..engine
         }
     }
 
@@ -105,5 +124,5 @@ impl SummaryModel {
 }
 
 #[cfg(test)]
-#[path = "summary_model_test.rs"]
+#[path = "auxiliary_model_test.rs"]
 mod tests;

@@ -82,7 +82,9 @@ const CUT_SHORT: &str =
 /// A turn with a delegation offers `delegate` after the tools of its
 /// [`ToolSet`]; without one, as by default, it offers no such tool. The
 /// model calls the tool with a `question`, and the harness answers the call
-/// with a child loop in the same process: the turn's model, a short task
+/// with a child loop in the same process: the turn's model, or the model
+/// the harness names for children (see
+/// [`crate::HarnessBuilder::delegate_model_selector`]), a short task
 /// prompt of its own and the question, none of the turn's history or
 /// instructions and no repository instruction files, and only the built-in
 /// `read` tool on the turn's repository and comparison base. The child
@@ -313,8 +315,8 @@ impl DelegateLink {
 pub(crate) struct DelegateCall<'a> {
     pub(crate) call: &'a ToolCall,
     pub(crate) delegation: Delegation,
-    /// Engine of the delegating turn, whose model, budget, and repository
-    /// the child shares.
+    /// Engine of the delegating turn, whose budget and repository the
+    /// child shares, with its model unless the harness names another.
     pub(crate) engine: &'a Engine<'a>,
     /// Takes the kinds of repair made to the call's arguments.
     pub(crate) repairs: &'a mut Vec<ArgumentRepair>,
@@ -448,8 +450,12 @@ impl<'a> DelegateCall<'a> {
             .map_err(|reason| (DelegateOutcome::Failed, reason, UNANSWERED_HINT))?;
         let mut options = TurnOptions::from_output(schema.clone())
             .with_tools(ToolSet::empty().with_read())
-            .with_generation(parent.generation())
             .with_limits(limits);
+        // The turn's generation settings were chosen for its own model, so
+        // a child on a named model keeps that model's defaults.
+        if self.engine.delegate_model.is_none() {
+            options = options.with_generation(parent.generation());
+        }
         if let Some(base) = parent.comparison_base() {
             options = options.with_comparison_base(base.clone());
         }
@@ -470,15 +476,19 @@ impl<'a> DelegateCall<'a> {
     /// `read` tool does.
     ///
     /// # Errors
-    /// Returns why no child can answer: the turn's model rejects the
+    /// Returns why no child can answer: the child's model rejects the
     /// schema, or the turn has no repository.
     fn answer_contract(&self) -> Result<(OutputSchema, ReadTool), String> {
         let schema = schema_contract::delegate_answer_schema()
             .as_ref()
             .map_err(ToString::to_string)?
             .clone();
+        let model = self
+            .engine
+            .delegate_model
+            .map_or(self.engine.model, |named| &named.model);
         OutputMode::Json(schema.clone())
-            .check_model(self.engine.model.as_ref())
+            .check_model(model.as_ref())
             .map_err(|error| error.to_string())?;
         let repository = self
             .engine
@@ -611,7 +621,8 @@ impl<'a> DelegateCall<'a> {
     ) -> (Finished, usize) {
         let parent = self.engine;
         // The child's requests carry another prompt and tool set than the
-        // turn's, so they calibrate estimates of their own, not the turn's.
+        // turn's, so on the turn's model they calibrate estimates of their
+        // own, not the turn's.
         let context_calibration = ContextCalibration::default();
         let lifecycle = parent.lifecycle.delegated(self.call.id());
         let link = DelegateLink {
@@ -639,6 +650,7 @@ impl<'a> DelegateCall<'a> {
             context_window: parent.context_window,
             control: None,
             delegate: Some(&link),
+            delegate_model: None,
             effects: Effects::default(),
             events: None,
             file_system: parent.file_system,
@@ -654,6 +666,12 @@ impl<'a> DelegateCall<'a> {
             repository: parent.repository,
             session: None,
             summary_model: None,
+        };
+        // A model the host named for children answers in place of the
+        // turn's, with a calibration its children share.
+        let child = match parent.delegate_model {
+            Some(named) => named.answering(child),
+            None => child,
         };
         let (next_request_index, report, finished) =
             match child.run(request, self.turn_id, None).await {
