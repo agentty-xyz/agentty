@@ -374,7 +374,7 @@ fn questions_are_answered_with_their_first_options_only_when_every_one_has_one()
 }
 
 #[test]
-fn reports_yield_stop_reasons_and_only_the_rejected_tool_calls() {
+fn reports_yield_stop_reasons_and_only_the_rejected_and_repaired_tool_calls() {
     // Arrange
     let report = json!({
         "model_requests": [
@@ -395,11 +395,21 @@ fn reports_yield_stop_reasons_and_only_the_rejected_tool_calls() {
             {"Host": {"duration": {"secs": 0, "nanos": 1}, "outcome": "result_too_large", "tool": "h"}},
             {"Host": {"duration": {"secs": 0, "nanos": 1}, "outcome": "denied", "tool": "h"}},
             "not an activity"
+        ],
+        "repaired_tool_calls": [
+            {"call_index": 1, "repairs": ["converted_scalar"], "tool": "read"},
+            {"call_index": 4, "repairs": ["decoded_string", "dropped_placeholder"], "tool": "h"},
+            "not a repaired call"
         ]
     });
+    let unrepaired = json!({"model_requests": [], "tool_calls": []});
 
     // Act
-    let (requests, rejected) = report_activity(&[report.to_string(), "not json".to_string()]);
+    let (requests, rejected, repaired) = report_activity(&[
+        report.to_string(),
+        "not json".to_string(),
+        unrepaired.to_string(),
+    ]);
 
     // Assert
     assert_eq!(requests.len(), 2);
@@ -414,6 +424,13 @@ fn reports_yield_stop_reasons_and_only_the_rejected_tool_calls() {
             json!({"kind": "Unavailable", "reason": "unknown", "tool": "x"}),
             json!({"kind": "Host", "outcome": "rejected", "tool": "h"}),
             json!({"kind": "Host", "outcome": "denied", "tool": "h"}),
+        ]
+    );
+    assert_eq!(
+        repaired,
+        [
+            json!({"repairs": ["converted_scalar"], "tool": "read"}),
+            json!({"repairs": ["decoded_string", "dropped_placeholder"], "tool": "h"}),
         ]
     );
 }

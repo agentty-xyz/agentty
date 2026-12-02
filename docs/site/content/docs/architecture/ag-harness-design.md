@@ -333,11 +333,13 @@ Before a call's arguments are decoded, they are repaired where the tool's parame
 schema leaves one reading: a string holding JSON of the declared type is decoded, and an
 optional property sent as a `null` or empty string the schema excludes is left out. The
 tool runs with the repaired arguments, while the session records and replays the model's
-own. Undeclared properties are never dropped: a built-in tool rejects them by name.
-Arguments that still fail are answered with a rejected result that names the problem,
-repeats the arguments received, lists the tool's fields, and asks for a corrected call.
-Built-in schemas declare optional fields without `null`, since no transport sends tool
-schemas in strict mode.
+own. The turn report lists each repaired call with the kinds of repair made, and its
+live tool-call item carries the same kinds as `argument_repairs`; neither names an
+argument or its value, and sessions do not store them. Undeclared properties are never
+dropped: a built-in tool rejects them by name. Arguments that still fail are answered
+with a rejected result that names the problem, repeats the arguments received, lists the
+tool's fields, and asks for a corrected call. Built-in schemas declare optional fields
+without `null`, since no transport sends tool schemas in strict mode.
 
 - `read` — bounded file, list, search, and `show(head)` inspection. A `list` or `search`
   path that matches no repository file returns a corrective error instead of an empty

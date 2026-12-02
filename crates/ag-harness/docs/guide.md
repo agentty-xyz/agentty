@@ -576,7 +576,10 @@ async fn review(
   boolean) is decoded, and an optional property sent as a `null` or empty string its
   schema excludes is left out. Anything else, including a property the schema does not
   declare, reaches the tool as sent. The session records and replays the arguments the
-  model wrote, not the repaired ones.
+  model wrote, not the repaired ones. `TurnReport::repaired_tool_calls` lists each
+  repaired call with its position in `TurnReport::tool_calls` and the kinds of repair
+  made (`ArgumentRepair`), and a live `ToolCallItem` carries the same kinds as
+  `argument_repairs`; a repaired call its tool still rejects is reported as both.
 - **Malformed tool calls get error results.** A call whose arguments its tool cannot
   decode, such as invalid JSON or a misspelled field, is journaled with its raw
   arguments and answered with an error result naming the problem, the arguments
@@ -660,8 +663,10 @@ place of what was sent, where it was sent; a key the tool ignores, such as a `ba
 `timeout`, is kept only with a short scalar value; and arguments sent as an array of the
 fields replay as the decoded object. A model imitates the calls in its history, so
 replaying them reordered or without keys it sent explicitly would teach it a form it
-never wrote. Repeat detection compares calls by their decoded arguments, whatever the
-key order.
+never wrote. Repeat detection compares a built-in tool's calls by their decoded
+arguments, whatever the key order or repaired form, and a host tool's calls by their
+arguments text as the model sent it. Malformed calls are not compared; the limit on
+consecutive responses made only of malformed calls bounds them.
 
 ### Instruction files
 

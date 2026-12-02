@@ -26,8 +26,8 @@ use crate::repetition::{REFETCH_CREDIT_CAP, REPETITION_STOP_AT};
 use crate::repository::Repository;
 use crate::session::SessionError;
 use crate::store::MemoryStore;
-use crate::tool::{ReadAction, ToolCall, ToolSet};
-use crate::turn::{ContextActivity, ToolActivity, TurnError, TurnOutcome};
+use crate::tool::{ArgumentRepair, ReadAction, ToolCall, ToolSet};
+use crate::turn::{ContextActivity, RepairedToolCall, ToolActivity, TurnError, TurnOutcome};
 
 /// Scripts the model's responses in order and records every request it
 /// received.
@@ -496,6 +496,53 @@ async fn malformed_calls_get_error_results_while_their_siblings_run() {
         "Call `read` again with valid JSON arguments using only its documented fields: `action` \
          (required), `ignore_case`, `limit`, `offset`, `path`, `query`, `side`."
     )));
+}
+
+#[tokio::test]
+async fn repaired_built_in_calls_are_listed_beside_how_each_was_answered() {
+    // Arrange
+    let (model, _requests) = scripted(vec![
+        Ok(ModelResponse::ToolCalls(vec![
+            read_of("plain_read", &json!({"path": "notes.txt"})),
+            read_of("repaired_read", &json!({"path": "notes.txt", "limit": "5"})),
+            malformed(
+                "bad_read",
+                "read",
+                r#"{"path":"notes.txt","offset":null,"nope":1}"#,
+            ),
+        ])),
+        Ok(output()),
+    ]);
+    let opened = Arc::new(AtomicUsize::new(0));
+    let harness = Harness::new(model, unbounded_context_budget())
+        .repository(Repository::fixture("repo"))
+        .tools(ToolSet::empty().with_read())
+        .file_system(counting_file_system(b"notes\n".to_vec(), &opened));
+
+    // Act
+    let outcome = harness
+        .run_once("read the notes", object_schema())
+        .await
+        .expect("the turn continues past the malformed call");
+
+    // Assert
+    let report = outcome.report();
+    assert!(matches!(
+        report.tool_calls(),
+        [
+            ToolActivity::Read { .. },
+            ToolActivity::Read { .. },
+            ToolActivity::MalformedArguments { .. }
+        ]
+    ));
+    assert_eq!(report.malformed_tool_calls(), 1);
+    assert_eq!(
+        report.repaired_tool_calls(),
+        [
+            RepairedToolCall::new(1, "read", vec![ArgumentRepair::ConvertedScalar]),
+            RepairedToolCall::new(2, "read", vec![ArgumentRepair::DroppedPlaceholder]),
+        ]
+    );
 }
 
 #[tokio::test]

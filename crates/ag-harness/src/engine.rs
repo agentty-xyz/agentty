@@ -49,15 +49,15 @@ use crate::run::Usage;
 use crate::sandbox::SandboxWarning;
 use crate::summary_model::SummaryModel;
 use crate::tool::{
-    Builtin, MAX_TOOL_RESULT_BYTES, MalformedArguments, ReadArguments, ToolCall, ToolCallArguments,
-    ToolDefinition, UnknownToolCall,
+    ArgumentRepair, Builtin, MAX_TOOL_RESULT_BYTES, MalformedArguments, ReadArguments, ToolCall,
+    ToolCallArguments, ToolDefinition, UnknownToolCall,
 };
 use crate::tool_handler::{
     SharedResultFits, ToolContext, ToolEffects, ToolEntry, ToolError, ToolErrorKind, ToolHandler,
     ToolOutput,
 };
 use crate::turn::{
-    ContextActivity, HostToolOutcome, ModelRequestActivity, ModelRequestPurpose,
+    ContextActivity, HostToolOutcome, ModelRequestActivity, ModelRequestPurpose, RepairedToolCall,
     StructuredOutputFallback, StructuredOutputFallbackReason, ToolActivity, TurnError, TurnOptions,
     TurnOutcome, TurnReport, sanitize_report_text, sanitized_completion_metadata,
 };
@@ -995,6 +995,9 @@ impl Engine<'_> {
             let ran_read = is_read && shortcut.is_none();
             let mut deferred = is_read && matches!(shortcut, Some(ReadShortcut::Defer));
             let item = self.request_call_item(index, call, call_items).await;
+            // A built-in call's arguments were repaired as it was decoded,
+            // a host call's are as its handler runs.
+            let mut repairs = call.argument_repairs().to_vec();
             let (mut result, mut activity) = self
                 .execute_tool_call(
                     call,
@@ -1002,6 +1005,7 @@ impl Engine<'_> {
                     (turn_id, item),
                     shortcut,
                     share.result_fits(call),
+                    &mut repairs,
                 )
                 .await?;
             let unavailable = matches!(activity, ToolActivity::Unavailable { .. });
@@ -1040,6 +1044,7 @@ impl Engine<'_> {
                 .as_ref()
                 .map_or_else(|| repetition::result_digest(&result), |(_, digest)| *digest);
             let item = item.map(|id| (id, ToolCallItem::new(call, &result, &activity)));
+            let item = item.map(|(id, item)| (id, item.with_argument_repairs(&repairs)));
             Self::persist(
                 rounds.recorder.as_ref(),
                 request.record_tool_result(call, result),
@@ -1071,7 +1076,7 @@ impl Engine<'_> {
                 rounds.repeated_calls.record(call, digest)
             };
             repetition = repetition.max(counted);
-            rounds.activity.push(activity);
+            rounds.report(call, activity, repairs);
         }
 
         Ok((repetition, refetch))
@@ -1790,7 +1795,8 @@ impl Engine<'_> {
     /// the turn's handler of its name, bounding a `read` result to what
     /// `fits` accepts, or answers an allowed `read` with `shortcut` without
     /// running it. A call that changes state first waits for the turn's
-    /// approval handler, when it has one.
+    /// approval handler, when it has one. The kinds of repair its handler's
+    /// schema makes to the arguments join `repairs`.
     async fn execute_tool_call(
         &self,
         call: &ToolCall,
@@ -1798,6 +1804,7 @@ impl Engine<'_> {
         (turn_id, item): (Option<LifecycleId>, Option<ItemId>),
         shortcut: Option<ReadShortcut<'_>>,
         fits: SharedResultFits,
+        repairs: &mut Vec<ArgumentRepair>,
     ) -> Result<(String, ToolActivity), TurnError> {
         let started_at = Instant::now();
         let mut tool_lifecycle =
@@ -1844,7 +1851,7 @@ impl Engine<'_> {
             approval,
             events: self.events.as_deref().zip(item),
         });
-        let operation = execute_tool(execution, call, gate);
+        let operation = execute_tool(execution, call, gate, repairs);
         let result = match tool_lifecycle.as_ref() {
             Some(tool_lifecycle) => tool_lifecycle.scope(operation).await,
             None => operation.await,
@@ -2253,6 +2260,7 @@ impl TurnState {
         .with_sandbox_warning(self.sandbox_warning.clone())
         .with_structured_output_fallbacks(std::mem::take(&mut self.structured_output_fallbacks))
         .with_output_continuations(self.continuations.count, self.continuations.incomplete)
+        .with_repaired_tool_calls(std::mem::take(&mut self.rounds.repaired))
     }
 
     /// Records the already published `prior` requests ahead of the turn's
@@ -2301,6 +2309,8 @@ struct ToolRounds {
     repeated_calls: RepeatedCalls,
     refetched_results: RefetchedResults,
     activity: Vec<ToolActivity>,
+    /// The calls of `activity` whose arguments were repaired.
+    repaired: Vec<RepairedToolCall>,
 }
 
 impl ToolRounds {
@@ -2312,7 +2322,21 @@ impl ToolRounds {
             repeated_calls: RepeatedCalls::default(),
             refetched_results: RefetchedResults::default(),
             activity: Vec::new(),
+            repaired: Vec::new(),
         }
+    }
+
+    /// Lists the `activity` of `call` for the report, and the call as
+    /// repaired when `repairs` names what was repaired in its arguments.
+    fn report(&mut self, call: &ToolCall, activity: ToolActivity, repairs: Vec<ArgumentRepair>) {
+        if !repairs.is_empty() {
+            self.repaired.push(RepairedToolCall::new(
+                self.activity.len(),
+                call.name(),
+                repairs,
+            ));
+        }
+        self.activity.push(activity);
     }
 }
 
@@ -2658,12 +2682,13 @@ async fn execute_tool(
     execution: ToolExecution<'_>,
     call: &ToolCall,
     gate: Option<ApprovalGate<'_>>,
+    repairs: &mut Vec<ArgumentRepair>,
 ) -> Result<(String, ToolActivity), TurnError> {
     let started_at = Instant::now();
 
     match execution {
         ToolExecution::Handler(tool, context) => {
-            run_handler(tool, call, context, gate, started_at).await
+            run_handler(tool, call, context, gate, (started_at, repairs)).await
         }
         ToolExecution::DeferredRead(arguments) => Ok((
             context::deferred_read_result(arguments),
@@ -2697,13 +2722,15 @@ async fn execute_tool(
 /// that are not a JSON object and a rejection are answered with an error
 /// result, and an oversized result is dropped. A panic fails the turn as a
 /// tool failure. With a `gate`, a call that changes state runs only once
-/// approved, and a denied one is answered with the handler's feedback.
+/// approved, and a denied one is answered with the handler's feedback. The
+/// kinds of repair the tool's schema makes to the arguments join `repairs`,
+/// each once.
 async fn run_handler(
     tool: &(ToolDefinition, Arc<dyn ToolHandler>),
     call: &ToolCall,
     mut tool_context: ToolContext,
     gate: Option<ApprovalGate<'_>>,
-    started_at: Instant,
+    (started_at, repairs): (Instant, &mut Vec<ArgumentRepair>),
 ) -> Result<(String, ToolActivity), TurnError> {
     let name = call.name();
     let handler = tool.1.as_ref();
@@ -2717,8 +2744,11 @@ async fn run_handler(
         }
     };
     // The handler runs with the repaired arguments; the call is recorded
-    // and replayed with the model's own.
-    argument_repair::repair(tool.0.parameters(), &mut arguments);
+    // and replayed with the model's own. Decoded built-in arguments
+    // already follow their schema, so this changes only a host call's.
+    repairs.extend(argument_repair::repair(tool.0.parameters(), &mut arguments));
+    repairs.sort_unstable();
+    repairs.dedup();
     // A host call's duration starts once it is approved, not while a
     // decision is pending.
     let effects = handler.call_effects(&arguments);

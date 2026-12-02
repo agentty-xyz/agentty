@@ -5,6 +5,10 @@
 //! accept or reject. It applies to the arguments a tool runs with, never to
 //! the arguments recorded and replayed as the model wrote them.
 
+use std::collections::BTreeSet;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// The type names of JSON Schema, the only ones a repair reasons about.
@@ -12,8 +16,28 @@ const JSON_TYPES: [&str; 7] = [
     "array", "boolean", "integer", "null", "number", "object", "string",
 ];
 
+/// One kind of change the harness made to a tool call's arguments before
+/// the tool read them, because the tool's parameters schema left one
+/// reading of what the model sent. It names the form of the model's
+/// mistake, never the argument or its value.
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ArgumentRepair {
+    /// A string holding a JSON object or array became that value.
+    DecodedString,
+    /// A string holding a number or boolean became that value.
+    ConvertedScalar,
+    /// An optional property sent as a `null` or empty string its schema
+    /// excludes was left out.
+    DroppedPlaceholder,
+}
+
 /// Repairs `arguments` against `schema`, the JSON Schema they are meant to
-/// follow, and returns whether it changed them:
+/// follow, and returns each kind of change it made, in declaration order
+/// and once each; none when it left them as sent:
 ///
 /// - a string where the schema declares types without `string`, holding JSON of
 ///   a type the schema does declare (an object, an array, a number, or a
@@ -29,27 +53,36 @@ const JSON_TYPES: [&str; 7] = [
 /// through `"nullable": true`, `enum`, or `const`. A property the schema does
 /// not declare is never removed, even from a closed schema: running without it
 /// would silently change what the model asked for, so the tool rejects it.
-pub(crate) fn repair(schema: &Value, arguments: &mut Value) -> bool {
-    let mut changed = false;
-    if let Value::String(text) = arguments
+pub(crate) fn repair(schema: &Value, arguments: &mut Value) -> Vec<ArgumentRepair> {
+    let mut repairs = BTreeSet::new();
+    repair_value(schema, arguments, &mut repairs);
+
+    repairs.into_iter().collect()
+}
+
+/// Repairs `value` against `schema` and adds each kind of change to
+/// `repairs`.
+fn repair_value(schema: &Value, value: &mut Value, repairs: &mut BTreeSet<ArgumentRepair>) {
+    if let Value::String(text) = value
         && let Some(decoded) = decoded_string(schema, text)
     {
-        *arguments = decoded;
-        changed = true;
+        repairs.insert(match decoded {
+            Value::Object(_) | Value::Array(_) => ArgumentRepair::DecodedString,
+            _ => ArgumentRepair::ConvertedScalar,
+        });
+        *value = decoded;
     }
-    match arguments {
-        Value::Object(fields) => changed |= repair_object(schema, fields),
+    match value {
+        Value::Object(fields) => repair_object(schema, fields, repairs),
         Value::Array(items) => {
             if let Some(item_schema) = schema.get("items").filter(|items| items.is_object()) {
                 for item in items {
-                    changed |= repair(item_schema, item);
+                    repair_value(item_schema, item, repairs);
                 }
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
-
-    changed
 }
 
 /// Returns the value `text` holds as JSON when `schema` accepts that
@@ -86,10 +119,14 @@ fn decoded_string(schema: &Value, text: &str) -> Option<Value> {
 }
 
 /// Removes the placeholders of `fields` that `schema` settles, repairs the
-/// other declared properties, and returns whether it changed anything.
-fn repair_object(schema: &Value, fields: &mut Map<String, Value>) -> bool {
+/// other declared properties, and adds each kind of change to `repairs`.
+fn repair_object(
+    schema: &Value,
+    fields: &mut Map<String, Value>,
+    repairs: &mut BTreeSet<ArgumentRepair>,
+) {
     let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
-        return false;
+        return;
     };
     let required = schema.get("required").and_then(Value::as_array);
     let is_required =
@@ -101,14 +138,14 @@ fn repair_object(schema: &Value, fields: &mut Map<String, Value>) -> bool {
                 .get(name)
                 .is_some_and(|property| is_placeholder(property, value))
     });
-    let mut changed = fields.len() != sent;
+    if fields.len() != sent {
+        repairs.insert(ArgumentRepair::DroppedPlaceholder);
+    }
     for (name, value) in fields.iter_mut() {
         if let Some(property) = properties.get(name) {
-            changed |= repair(property, value);
+            repair_value(property, value, repairs);
         }
     }
-
-    changed
 }
 
 /// Returns whether `value` stands for "no value" under `property`, the

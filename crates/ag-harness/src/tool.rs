@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Map, Number, Value, json};
 use thiserror::Error;
 
+pub use crate::argument_repair::ArgumentRepair;
 use crate::bash::{
     BashArguments, BashConfig, Capability, Enforcement, MAX_OUTSIDE_SANDBOX_REASON_CHARS,
 };
@@ -178,26 +179,38 @@ impl Builtin {
     }
 
     /// Decodes this tool's JSON arguments text, an arguments object first
-    /// repaired against [`Self::parameters`].
-    fn decode(self, arguments: &str) -> Result<ToolArguments, serde_json::Error> {
-        let repaired = self.repaired(arguments);
+    /// repaired against [`Self::parameters`], and returns the kinds of
+    /// repair made beside what the repaired arguments decode to.
+    fn decode(
+        self,
+        arguments: &str,
+    ) -> (
+        Vec<ArgumentRepair>,
+        Result<ToolArguments, serde_json::Error>,
+    ) {
+        let (repairs, repaired) = self.repaired(arguments).unzip();
         let arguments = repaired.as_deref().unwrap_or(arguments);
-
-        match self {
+        let decoded = match self {
             Self::Bash => serde_json::from_str(arguments).map(ToolArguments::Bash),
             Self::Read => serde_json::from_str(arguments).map(ToolArguments::Read),
             Self::Write => serde_json::from_str(arguments).map(ToolArguments::Write),
-        }
+        };
+
+        (repairs.unwrap_or_default(), decoded)
     }
 
-    /// Returns the arguments object `arguments` as
-    /// [`argument_repair::repair`] changes it for this tool; `None` for
-    /// arguments it leaves as they are, or that are no JSON object.
-    fn repaired(self, arguments: &str) -> Option<String> {
+    /// Returns the kinds of repair [`argument_repair::repair`] makes to
+    /// the arguments object `arguments` for this tool, and the object as
+    /// repaired; `None` for arguments it leaves as they are, or that are
+    /// no JSON object.
+    fn repaired(self, arguments: &str) -> Option<(Vec<ArgumentRepair>, String)> {
         let mut value = serde_json::from_str::<Value>(arguments).ok()?;
-        let changed = value.is_object() && argument_repair::repair(&self.parameters(), &mut value);
+        if !value.is_object() {
+            return None;
+        }
+        let repairs = argument_repair::repair(&self.parameters(), &mut value);
 
-        changed.then(|| value.to_string())
+        (!repairs.is_empty()).then(|| (repairs, value.to_string()))
     }
 }
 
@@ -475,6 +488,10 @@ pub struct ToolCall {
     assistant_text: Option<String>,
     id: String,
     reasoning_content: Option<String>,
+    /// The kinds of repair decoding made to a built-in tool's arguments;
+    /// none for arguments kept verbatim for a host tool, which are
+    /// repaired when its handler runs.
+    repairs: Vec<ArgumentRepair>,
     /// The decoded arguments object as the model wrote it: its keys, their
     /// order, and their values, as compact JSON. `None` for arguments kept
     /// verbatim as malformed or unknown.
@@ -538,6 +555,7 @@ impl ToolCall {
                     assistant_text: None,
                     id,
                     reasoning_content,
+                    repairs: Vec::new(),
                     sent: None,
                 });
             }
@@ -550,13 +568,16 @@ impl ToolCall {
         // Some models send the arguments object JSON-encoded as a string; it
         // is decoded once more, and its own failure names the model's
         // actual mistake. Any other string keeps the original error.
-        let decoded = tool
-            .decode(arguments)
+        let (mut repairs, decoded) = tool.decode(arguments);
+        let decoded = decoded
             .map(|decoded| (Self::as_sent(arguments, &decoded), decoded))
             .or_else(|error| match serde_json::from_str::<String>(arguments) {
-                Ok(inner) if inner.trim_start().starts_with('{') => tool
-                    .decode(&inner)
-                    .map(|decoded| (Self::as_sent(&inner, &decoded), decoded)),
+                Ok(inner) if inner.trim_start().starts_with('{') => {
+                    let (inner_repairs, decoded) = tool.decode(&inner);
+                    repairs = inner_repairs;
+
+                    decoded.map(|decoded| (Self::as_sent(&inner, &decoded), decoded))
+                }
                 _ => Err(error),
             });
         let (sent, arguments) = decoded.unwrap_or_else(|error| {
@@ -574,6 +595,7 @@ impl ToolCall {
             assistant_text: None,
             id,
             reasoning_content,
+            repairs,
             sent,
         })
     }
@@ -749,6 +771,13 @@ impl ToolCall {
         self.arguments.canonical()
     }
 
+    /// Returns the kinds of repair decoding made to a built-in tool's
+    /// arguments, whether or not they then decoded; none for a call whose
+    /// arguments are kept verbatim for a host tool.
+    pub(crate) fn argument_repairs(&self) -> &[ArgumentRepair] {
+        &self.repairs
+    }
+
     /// Returns the arguments as the JSON object a [`ToolHandler`] receives.
     /// Blank verbatim arguments, which some providers send for a tool
     /// without parameters, read as an empty object, and a JSON string that
@@ -806,6 +835,7 @@ impl ToolCall {
             assistant_text,
             id: self.id.clone(),
             reasoning_content,
+            repairs: self.repairs.clone(),
             sent: self.sent.clone(),
         }
     }
@@ -826,6 +856,7 @@ impl fmt::Debug for ToolCall {
                 "reasoning_content",
                 &self.reasoning_content.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("repairs", &self.repairs)
             .field("sent", &self.sent.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }

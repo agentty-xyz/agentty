@@ -201,6 +201,12 @@ pub struct HeadlessReport {
     /// order, as each completed turn's report records them; empty on an
     /// agent CLI backend.
     pub rejected_tool_calls: Vec<Value>,
+    /// Tool calls whose arguments the harness repaired before the tool read
+    /// them, in order, as `{"repairs": [...], "tool": ...}` with the kinds
+    /// of repair each completed turn's report records; a repaired call the
+    /// tool still rejected is also in `rejected_tool_calls`. Empty on an
+    /// agent CLI backend.
+    pub repaired_tool_calls: Vec<Value>,
     /// Model requests of the completed harness turns, in order; empty on an
     /// agent CLI backend.
     pub requests: Vec<RequestSummary>,
@@ -608,7 +614,7 @@ impl HeadlessRun {
             .await
             .map_err(workflow_error)?
             .unwrap_or_default();
-        let (requests, rejected_tool_calls) = report_activity(&reports);
+        let (requests, rejected_tool_calls, repaired_tool_calls) = report_activity(&reports);
         let answer = session
             .messages
             .iter()
@@ -632,6 +638,7 @@ impl HeadlessRun {
             outcome,
             questions: session.questions,
             rejected_tool_calls,
+            repaired_tool_calls,
             requests,
             session_id: self.session_id.to_string(),
             tokens: TokenSummary::of(&usage_rows),
@@ -812,11 +819,13 @@ fn write_questions(output: &mut dyn Write, questions: &[QuestionItem]) {
     let _ = output.flush();
 }
 
-/// Returns the model requests and the rejected tool calls the recorded
-/// harness turn reports describe, in order.
-fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>) {
+/// Returns the model requests, the rejected tool calls, and the tool calls
+/// with repaired arguments that the recorded harness turn reports describe,
+/// each in order.
+fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>, Vec<Value>) {
     let mut requests = Vec::new();
     let mut rejected_tool_calls = Vec::new();
+    let mut repaired_tool_calls = Vec::new();
     for report in reports {
         let report = serde_json::from_str::<Value>(report).unwrap_or_default();
         for request in report["model_requests"].as_array().into_iter().flatten() {
@@ -829,9 +838,14 @@ fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>) {
         }
         let tool_calls = report["tool_calls"].as_array().into_iter().flatten();
         rejected_tool_calls.extend(tool_calls.filter_map(rejected_tool_call));
+        let repaired = report["repaired_tool_calls"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        repaired_tool_calls.extend(repaired.filter_map(repaired_tool_call));
     }
 
-    (requests, rejected_tool_calls)
+    (requests, rejected_tool_calls, repaired_tool_calls)
 }
 
 /// Returns a JSON string's text.
@@ -860,6 +874,16 @@ fn rejected_tool_call(activity: &Value) -> Option<Value> {
     let mut call = fields.as_object().cloned().unwrap_or_default();
     call.remove("duration");
     call.insert("kind".to_string(), Value::String(kind.clone()));
+
+    Some(Value::Object(call))
+}
+
+/// Returns a report's record of a tool call with repaired arguments as
+/// `{"repairs": [...], "tool": ...}`. Its position among one turn's tool
+/// calls is left out, since the summary lists the calls of every turn.
+fn repaired_tool_call(repaired: &Value) -> Option<Value> {
+    let mut call = repaired.as_object()?.clone();
+    call.remove("call_index");
 
     Some(Value::Object(call))
 }

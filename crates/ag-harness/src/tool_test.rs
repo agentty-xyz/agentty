@@ -8,9 +8,10 @@ use jsonschema::Validator;
 use serde_json::{Value, json};
 
 use super::{
-    Builtin, MAX_IGNORED_ARGUMENT_BYTES, MAX_PATCH_BYTES, MAX_PATH_BYTES, MAX_QUERY_BYTES,
-    MAX_TOOL_CALL_ID_BYTES, READ_DESCRIPTION, ReadAction, ReadArguments, ReadSide, ToolArguments,
-    ToolCall, ToolCallArguments, ToolDefinition, ToolDefinitionError, WriteArguments,
+    ArgumentRepair, Builtin, MAX_IGNORED_ARGUMENT_BYTES, MAX_PATCH_BYTES, MAX_PATH_BYTES,
+    MAX_QUERY_BYTES, MAX_TOOL_CALL_ID_BYTES, READ_DESCRIPTION, ReadAction, ReadArguments, ReadSide,
+    ToolArguments, ToolCall, ToolCallArguments, ToolDefinition, ToolDefinitionError,
+    WriteArguments,
 };
 use crate::bash::{
     BashConfig, BashExecutor, BashProcess, CommandCleanupScope, Enforcement, ExecutionError,
@@ -32,6 +33,7 @@ impl ToolCall {
             assistant_text: None,
             id,
             reasoning_content,
+            repairs: Vec::new(),
         }
     }
 
@@ -46,6 +48,7 @@ impl ToolCall {
             assistant_text: None,
             id,
             reasoning_content,
+            repairs: Vec::new(),
         }
     }
 }
@@ -1618,6 +1621,51 @@ fn repaired_arguments_run_while_the_call_replays_as_the_model_wrote_it() {
         calls[1].read_arguments().expect("read").validation_error(),
         None
     );
+}
+
+#[test]
+fn a_built_in_call_reports_the_kinds_of_repair_its_decoding_made() {
+    // Arrange
+    let converted = [ArgumentRepair::ConvertedScalar];
+    let sent: [(&str, &str, &[ArgumentRepair]); 6] = [
+        ("read", r#"{"action":"list","path":"src"}"#, &[]),
+        (
+            "read",
+            r#"{"action":"search","query":"fn main","ignore_case":"True","path":null}"#,
+            &[
+                ArgumentRepair::ConvertedScalar,
+                ArgumentRepair::DroppedPlaceholder,
+            ],
+        ),
+        (
+            "read",
+            r#"{"path":"a.rs","limit":"40","nope":1}"#,
+            &converted,
+        ),
+        (
+            "read",
+            r#""{\"path\":\"a.rs\",\"limit\":\"40\"}""#,
+            &converted,
+        ),
+        ("read", r#"{"path":"a.rs""#, &[]),
+        ("fetch", r#"{"depth":"2","url":null}"#, &[]),
+    ];
+
+    // Act
+    let calls = sent.map(|(name, arguments, _)| {
+        ToolCall::from_json("call-id".to_string(), name, arguments, None).expect("tool call")
+    });
+
+    // Assert
+    for (call, (_, arguments, repairs)) in calls.iter().zip(sent) {
+        assert_eq!(call.argument_repairs(), repairs, "{arguments}");
+    }
+    assert!(
+        calls[2].malformed_arguments().is_some(),
+        "a repaired call its tool still cannot decode keeps its repairs"
+    );
+    assert!(calls[3].malformed_arguments().is_none());
+    assert!(format!("{:?}", calls[1]).contains("repairs: [ConvertedScalar, DroppedPlaceholder]"));
 }
 
 #[test]

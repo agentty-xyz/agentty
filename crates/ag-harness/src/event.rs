@@ -31,7 +31,7 @@ use crate::error::{ErrorKind, ErrorKindName, ErrorKindWireError, RunError};
 use crate::limit::LimitKind;
 use crate::run::{RunOutcome, RunOutput, Usage};
 use crate::sandbox::SandboxWarning;
-use crate::tool::ToolCall;
+use crate::tool::{ArgumentRepair, ToolCall};
 use crate::turn::{ContextActivity, HostToolOutcome, ToolActivity};
 use crate::usage::Cost;
 
@@ -499,6 +499,13 @@ impl Item {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct ToolCallItem {
+    /// The kinds of repair the harness made to the arguments before the
+    /// tool read them, each once, as [`crate::turn::RepairedToolCall`]
+    /// reports them; [`Self::arguments`] stays as the model sent it. Empty
+    /// for a call that needed none and in a [`crate::TurnRecord`], since
+    /// sessions do not store it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub argument_repairs: Vec<ArgumentRepair>,
     /// Arguments as the model sent them, as JSON text; arguments the tool
     /// could not decode are kept verbatim and may not be valid JSON.
     pub arguments: String,
@@ -574,9 +581,17 @@ impl ToolCallItem {
         }
     }
 
+    /// Marks the call's arguments as repaired in each of `repairs`' ways.
+    pub(crate) fn with_argument_repairs(mut self, repairs: &[ArgumentRepair]) -> Self {
+        self.argument_repairs = repairs.to_vec();
+
+        self
+    }
+
     /// Describes `call` as a session recorded it, not yet answered.
     pub(crate) fn unanswered(call: &ToolCall) -> Self {
         Self {
+            argument_repairs: Vec::new(),
             arguments: call.arguments_json().unwrap_or_default(),
             call_id: call.id().to_string(),
             duration: None,

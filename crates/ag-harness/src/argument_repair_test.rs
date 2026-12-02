@@ -3,14 +3,70 @@
 
 use serde_json::{Value, json};
 
-use crate::argument_repair::repair;
+use crate::argument_repair::{ArgumentRepair, repair};
 
 /// Returns `arguments` after repair against `schema`, and whether the
 /// repair changed them.
 fn repaired(schema: &Value, mut arguments: Value) -> (Value, bool) {
-    let changed = repair(schema, &mut arguments);
+    let changed = !repair(schema, &mut arguments).is_empty();
 
     (arguments, changed)
+}
+
+#[test]
+fn each_kind_of_repair_is_reported_once_and_unrepaired_arguments_report_none() {
+    // Arrange
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "filter": {"type": "object"},
+            "tags": {"type": "array", "items": {"type": "integer"}},
+            "limit": {"type": "integer"},
+            "deep": {"type": "boolean"},
+            "path": {"type": "string", "minLength": 1},
+            "offset": {"type": "integer"}
+        }
+    });
+    let cases = [
+        (json!({"limit": 5, "path": "a.rs"}), vec![]),
+        (
+            json!({"filter": "{}", "tags": "[]"}),
+            vec![ArgumentRepair::DecodedString],
+        ),
+        (
+            json!({"limit": "5", "deep": "true", "tags": ["1", "2"]}),
+            vec![ArgumentRepair::ConvertedScalar],
+        ),
+        (
+            json!({"path": "", "offset": null}),
+            vec![ArgumentRepair::DroppedPlaceholder],
+        ),
+        (
+            json!({"offset": null, "limit": "5", "tags": "[\"1\"]"}),
+            vec![
+                ArgumentRepair::DecodedString,
+                ArgumentRepair::ConvertedScalar,
+                ArgumentRepair::DroppedPlaceholder,
+            ],
+        ),
+    ];
+
+    for (mut arguments, expected) in cases {
+        // Act
+        let repairs = repair(&schema, &mut arguments);
+
+        // Assert
+        assert_eq!(repairs, expected, "{arguments}");
+    }
+    assert_eq!(
+        serde_json::to_value([
+            ArgumentRepair::DecodedString,
+            ArgumentRepair::ConvertedScalar,
+            ArgumentRepair::DroppedPlaceholder,
+        ])
+        .expect("JSON"),
+        json!(["decoded_string", "converted_scalar", "dropped_placeholder"])
+    );
 }
 
 #[test]

@@ -709,6 +709,7 @@ async fn a_run_on_an_agent_cli_summarizes_its_session_without_harness_turns() ->
     assert_eq!(summary["turns"], json!([]));
     assert_eq!(summary["requests"], json!([]));
     assert_eq!(summary["rejected_tool_calls"], json!([]));
+    assert_eq!(summary["repaired_tool_calls"], json!([]));
     assert_eq!(
         summary["diff"],
         json!({"added_lines": 1, "deleted_lines": 0, "files": 1})

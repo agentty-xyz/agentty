@@ -27,7 +27,7 @@ use crate::read::ReadError;
 use crate::request_option::{GenerationParams, OutputMode, StructuredOutputMode};
 use crate::sandbox::SandboxWarning;
 use crate::schema_contract::OutputSchema;
-use crate::tool::{ReadAction, ToolSet};
+use crate::tool::{ArgumentRepair, ReadAction, ToolSet};
 use crate::usage::Cost;
 use crate::write::WriteError;
 
@@ -240,6 +240,10 @@ pub struct TurnReport {
     /// turns that ended with a finished answer.
     #[serde(default, skip_serializing_if = "crate::tool::is_default")]
     output_incomplete: bool,
+    /// Absent from reports recorded before this field existed and from
+    /// turns that repaired no call's arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repaired_tool_calls: Vec<RepairedToolCall>,
     tool_calls: Vec<ToolActivity>,
 }
 
@@ -285,6 +289,15 @@ impl TurnReport {
     /// field existed report none.
     pub fn malformed_tool_calls(&self) -> usize {
         self.malformed_tool_calls
+    }
+
+    /// Returns one entry for every tool call whose arguments the harness
+    /// repaired before the tool read them, in call order, each naming its
+    /// call in [`Self::tool_calls`]. A repaired call the tool still
+    /// rejected is listed here and as that rejected activity. Reports
+    /// recorded before this field existed report none.
+    pub fn repaired_tool_calls(&self) -> &[RepairedToolCall] {
+        &self.repaired_tool_calls
     }
 
     /// Returns how many times the turn asked the model to stop repeating an
@@ -372,6 +385,7 @@ impl TurnReport {
             structured_output_fallbacks: Vec::new(),
             output_continuations: 0,
             output_incomplete: false,
+            repaired_tool_calls: Vec::new(),
             tool_calls,
         }
     }
@@ -429,6 +443,51 @@ impl TurnReport {
         self.output_incomplete = incomplete;
 
         self
+    }
+
+    pub(crate) fn with_repaired_tool_calls(
+        mut self,
+        repaired_tool_calls: Vec<RepairedToolCall>,
+    ) -> Self {
+        self.repaired_tool_calls = repaired_tool_calls;
+
+        self
+    }
+}
+
+/// A tool call whose arguments the harness repaired before the tool read
+/// them, because the tool's parameters schema left one reading of what the
+/// model sent. Argument names and values are never reported.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RepairedToolCall {
+    call_index: usize,
+    repairs: Vec<ArgumentRepair>,
+    tool: String,
+}
+
+impl RepairedToolCall {
+    /// Returns the position of the call's activity in
+    /// [`TurnReport::tool_calls`], which says how the call was answered.
+    pub fn call_index(&self) -> usize {
+        self.call_index
+    }
+
+    /// Returns the kinds of repair made, each once.
+    pub fn repairs(&self) -> &[ArgumentRepair] {
+        &self.repairs
+    }
+
+    /// Returns the function name the model called.
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
+
+    pub(crate) fn new(call_index: usize, tool: &str, repairs: Vec<ArgumentRepair>) -> Self {
+        Self {
+            call_index,
+            repairs,
+            tool: tool.to_string(),
+        }
     }
 }
 
