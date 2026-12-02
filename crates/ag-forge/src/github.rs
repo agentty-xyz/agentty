@@ -442,6 +442,28 @@ impl GitHubReviewRequestAdapter {
         )
     }
 
+    /// Runs the paginated attention query and combines its pages, with empty
+    /// review threads; failed checks of apps in `trusted_bots` are left out.
+    async fn fetch_attention_checks(
+        operations: &ReviewRequestOperations,
+        remote: &ForgeRemote,
+        pull_request_number: &str,
+        trusted_bots: &[String],
+    ) -> Result<ReviewRequestAttention, ReviewRequestError> {
+        let attention_output = operations
+            .run_review_command(
+                remote,
+                Self::attention_command(remote, pull_request_number),
+                "fetch pull-request attention",
+            )
+            .await?;
+
+        map_parse_error(
+            ForgeKind::GitHub,
+            Self::parse_attention_pages(&attention_output.stdout, trusted_bots),
+        )
+    }
+
     /// Parses and combines all `--slurp` pages of head-commit, mergeability,
     /// and check facts from the attention query. Review threads are loaded
     /// separately.
@@ -1342,6 +1364,23 @@ impl ReviewRequestAdapter for GitHubReviewRequestAdapter {
     }
 
     /// Fetches head-commit, mergeability, and every page of check facts
+    /// through one paginated GraphQL query, without the review-thread query.
+    /// Every failed check is reported, since no bot is trusted here.
+    fn fetch_authenticated_review_request_checks(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestAttention, ReviewRequestError>> {
+        let operations = self.operations.clone();
+
+        Box::pin(async move {
+            let pull_request_number = Self::parse_display_id(&display_id)?;
+
+            Self::fetch_attention_checks(&operations, &remote, &pull_request_number, &[]).await
+        })
+    }
+
+    /// Fetches head-commit, mergeability, and every page of check facts
     /// through one paginated GraphQL query, then the review threads awaiting a
     /// response from trusted authors.
     fn fetch_authenticated_review_request_attention(
@@ -1354,17 +1393,13 @@ impl ReviewRequestAdapter for GitHubReviewRequestAdapter {
 
         Box::pin(async move {
             let pull_request_number = Self::parse_display_id(&display_id)?;
-            let attention_output = operations
-                .run_review_command(
-                    &remote,
-                    Self::attention_command(&remote, &pull_request_number),
-                    "fetch pull-request attention",
-                )
-                .await?;
-            let mut attention = map_parse_error(
-                ForgeKind::GitHub,
-                Self::parse_attention_pages(&attention_output.stdout, &trusted_bots),
-            )?;
+            let mut attention = Self::fetch_attention_checks(
+                &operations,
+                &remote,
+                &pull_request_number,
+                &trusted_bots,
+            )
+            .await?;
             attention.review_threads =
                 Self::fetch_review_thread_nodes(&operations, &remote, &pull_request_number)
                     .await?

@@ -101,6 +101,69 @@ async fn fetch_authenticated_review_request_attention_reports_checks_conflicts_a
 }
 
 #[tokio::test]
+async fn fetch_authenticated_review_request_checks_leaves_the_review_thread_query_out() {
+    // Arrange
+    let remote = github_remote();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .withf({
+            let remote = remote.clone();
+
+            move |command| command == &GitHubReviewRequestAdapter::attention_command(&remote, "42")
+        })
+        .returning(|_| {
+            Box::pin(async {
+                Ok(success_output(attention_json(
+                    "CONFLICTING",
+                    &mixed_check_contexts(),
+                )))
+            })
+        });
+    let adapter = GitHubReviewRequestAdapter::new(Arc::new(command_runner));
+
+    // Act
+    let checks = adapter
+        .fetch_authenticated_review_request_checks(remote, "#42".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(
+        checks,
+        Ok(ReviewRequestAttention {
+            failed_checks: mixed_check_failures(),
+            has_merge_conflict: true,
+            has_pending_checks: true,
+            head_commit: HEAD_COMMIT.to_string(),
+            review_threads: Vec::new(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn fetch_authenticated_review_request_checks_rejects_invalid_display_id() {
+    // Arrange
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner.expect_run().never();
+    let adapter = GitHubReviewRequestAdapter::new(Arc::new(command_runner));
+
+    // Act
+    let checks = adapter
+        .fetch_authenticated_review_request_checks(github_remote(), "#abc".to_string())
+        .await;
+
+    // Assert
+    assert!(matches!(
+        checks,
+        Err(ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
 async fn fetch_authenticated_review_request_attention_trusts_comments_from_later_thread_pages() {
     // Arrange
     let remote = github_remote();

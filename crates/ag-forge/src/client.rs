@@ -158,10 +158,33 @@ pub trait ReviewRequestClient: Send + Sync {
         display_id: String,
     ) -> ForgeFuture<Result<ReviewCommentSnapshot, ReviewRequestError>>;
 
+    /// Fetches the check and conflict facts of one open review request: its
+    /// head commit, failed and pending checks for that commit, and merge
+    /// conflicts with its target branch. `review_threads` is always empty.
+    ///
+    /// No thread, comment, or author is read, so the number of forge commands
+    /// stays the same however many people commented. On GitLab, a head
+    /// pipeline of another commit reports nothing unless it is a merged
+    /// results or merge train pipeline, whose commit GitLab builds from the
+    /// merge request, and `canceling` counts as pending.
+    ///
+    /// # Errors
+    /// Returns a provider-specific review-request error when any forge lookup
+    /// cannot be completed, so callers never act on partial facts.
+    fn fetch_review_request_checks(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestAttention, ReviewRequestError>>;
+
     /// Fetches the conditions on one open review request that may need
     /// follow-up work: failed and pending checks for its head commit, merge
     /// conflicts with its target branch, and unresolved review threads
     /// awaiting a response from trusted authors.
+    ///
+    /// Checks are read as
+    /// [`fetch_review_request_checks`](Self::fetch_review_request_checks)
+    /// reads them, less the failed checks of trusted bots on GitHub.
     ///
     /// `trusted_bots` lists review-bot logins whose comments count as
     /// trusted and whose own failed checks are left to their review threads.
@@ -441,6 +464,20 @@ impl ReviewRequestClient for RealReviewRequestClient {
         )
     }
 
+    fn fetch_review_request_checks(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestAttention, ReviewRequestError>> {
+        self.call_with_authenticated_adapter(
+            remote,
+            "fetch_review_request_checks",
+            move |adapter, remote| {
+                adapter.fetch_authenticated_review_request_checks(remote, display_id)
+            },
+        )
+    }
+
     fn fetch_review_request_attention(
         &self,
         remote: ForgeRemote,
@@ -586,6 +623,14 @@ pub(crate) trait ReviewRequestAdapter: Send + Sync {
         remote: ForgeRemote,
         display_id: String,
     ) -> ForgeFuture<Result<ReviewCommentSnapshot, ReviewRequestError>>;
+
+    /// Fetches review-request check facts after authentication, with empty
+    /// review threads.
+    fn fetch_authenticated_review_request_checks(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestAttention, ReviewRequestError>>;
 
     /// Fetches review-request attention facts after authentication, trusting
     /// the review bots named by `trusted_bots`.

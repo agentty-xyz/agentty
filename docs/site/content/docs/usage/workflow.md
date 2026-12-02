@@ -473,7 +473,10 @@ checked about every five minutes until it changes:
    [Addressing Review Comments](@/docs/usage/workflow.md#addressing-review-comments).
    Once all checks finish, failed checks join the same turn.
 1. **Failing checks**: Once all checks finish, starts a turn to fix the failures. If
-   other work is running, it waits in the queue as `fix N failing checks: <names>`.
+   other work is running, it waits in the queue as `fix N failing checks: <names>`. On
+   GitLab, the head pipeline counts only when it ran on the request's latest commit or
+   is a merged results or merge train pipeline, and a `canceling` pipeline has not
+   finished yet.
 
 Trusted authors are GitHub owners, members, and collaborators, GitLab project members
 with at least the Developer role, and review bots listed in `.agentty/review-watch.json`
