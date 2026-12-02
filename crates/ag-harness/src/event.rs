@@ -553,8 +553,9 @@ pub struct ToolCallItem {
     /// Function name the model called.
     pub name: String,
     /// What the tool reported beyond its result text: how a `bash` command
-    /// exited, or a `write`'s line counts; `None` for other tools and in a
-    /// [`crate::TurnRecord`], since sessions do not store it.
+    /// exited, a `write`'s line counts, or how a `delegate` answer was
+    /// checked; `None` for other tools and in a [`crate::TurnRecord`], since
+    /// sessions do not store it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<ToolCallOutcome>,
     /// Result text the model received; empty for a call that was never
@@ -582,6 +583,17 @@ impl ToolCallItem {
             } => Some(ToolCallOutcome::Write {
                 lines_added: *lines_added,
                 lines_removed: *lines_removed,
+            }),
+            ToolActivity::Delegate {
+                corrections,
+                not_found,
+                outcome: DelegateOutcome::Answered,
+                verified,
+                ..
+            } => Some(ToolCallOutcome::Delegate {
+                corrections: *corrections,
+                not_found: *not_found,
+                verified: *verified,
             }),
             _ => None,
         };
@@ -678,6 +690,20 @@ impl DelegateToolActivity {
 pub enum ToolCallOutcome {
     /// How a `bash` command exited.
     Command(CommandExit),
+    /// How the harness checked the answer of a `delegate` call
+    /// ([`crate::Delegation`]) that a child answered, as
+    /// [`ToolActivity::Delegate`] reports it.
+    #[non_exhaustive]
+    Delegate {
+        /// Corrections the child was asked for: at most one.
+        corrections: u32,
+        /// Whether the answer says the child found nothing and cites
+        /// nothing; such an answer is never `verified`.
+        not_found: bool,
+        /// Whether the answer cites at least one location and every
+        /// location matched the worktree.
+        verified: bool,
+    },
     /// The lines a `write` added and removed, as [`ToolActivity::Write`]
     /// counts them.
     #[non_exhaustive]

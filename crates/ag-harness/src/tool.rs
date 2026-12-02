@@ -136,13 +136,15 @@ const WRITE_DESCRIPTION: &str = concat!(
 const WRITE_NAME: &str = "write";
 /// Function name of the tool a turn that delegates offers.
 pub(crate) const DELEGATE_NAME: &str = "delegate";
-/// `delegate` description: when to hand work over, and that the helper
-/// knows only the question.
+/// `delegate` description: when to hand work over, that the helper knows
+/// only the question, and the form of its checked answer.
 const DELEGATE_DESCRIPTION: &str =
     "Ask a helper to search and read the repository in its own context and return only a short \
      answer, so the files it reads stay out of yours. The helper is read-only and sees nothing of \
      this conversation. Use it for a question that would take several reads to answer; read a \
-     file you already know directly.";
+     file you already know directly. It answers in JSON: a `summary` and `locations` (`path`, \
+     `line`, `quote`). Each quote is checked against its file: `status` is `verified` when all \
+     match, `not_found` when the helper found nothing, and `unverified` otherwise.";
 /// Schema description of the `delegate` `question` argument.
 const DELEGATE_QUESTION_PARAMETER: &str =
     "What to find out, self-contained: name the paths, identifiers, or text you already know.";
@@ -1150,6 +1152,22 @@ impl ReadArguments {
             side: (action == ReadAction::Show).then(|| self.side.unwrap_or(ReadSide::Head)),
             validation_error: None,
         }
+    }
+
+    /// Returns the arguments that read up to `lines` lines of the file at
+    /// `path` from its one-based line `first` on, validated like a model's.
+    pub(crate) fn for_lines(path: String, first: NonZeroU64, lines: NonZeroU64) -> Self {
+        Self {
+            action: ReadAction::File,
+            ignore_case: false,
+            limit: Some(lines),
+            offset: Some(first),
+            path: Some(path),
+            query: None,
+            side: None,
+            validation_error: None,
+        }
+        .validated()
     }
 
     /// Returns these arguments with `path` in place of their own,

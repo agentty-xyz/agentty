@@ -908,6 +908,10 @@ impl<'de> serde_core::de::Deserialize<'de> for ag_harness::event::RunEventKind
 pub fn ag_harness::event::RunEventKind::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub enum ag_harness::event::ToolCallOutcome
 pub ag_harness::event::ToolCallOutcome::Command(ag_harness::bash::CommandExit)
+#[non_exhaustive] pub ag_harness::event::ToolCallOutcome::Delegate
+pub ag_harness::event::ToolCallOutcome::Delegate::corrections: u32
+pub ag_harness::event::ToolCallOutcome::Delegate::not_found: bool
+pub ag_harness::event::ToolCallOutcome::Delegate::verified: bool
 #[non_exhaustive] pub ag_harness::event::ToolCallOutcome::Write
 pub ag_harness::event::ToolCallOutcome::Write::lines_added: u64
 pub ag_harness::event::ToolCallOutcome::Write::lines_removed: u64
@@ -3344,10 +3348,13 @@ pub ag_harness::turn::ToolActivity::Bash::exit: ag_harness::bash::CommandExit
 pub ag_harness::turn::ToolActivity::BashLikelySandboxDenial::duration: core::time::Duration
 pub ag_harness::turn::ToolActivity::BashLikelySandboxDenial::exit: ag_harness::bash::CommandExit
 #[non_exhaustive] pub ag_harness::turn::ToolActivity::Delegate
+pub ag_harness::turn::ToolActivity::Delegate::corrections: u32
 pub ag_harness::turn::ToolActivity::Delegate::duration: core::time::Duration
 pub ag_harness::turn::ToolActivity::Delegate::model_requests: u64
+pub ag_harness::turn::ToolActivity::Delegate::not_found: bool
 pub ag_harness::turn::ToolActivity::Delegate::outcome: ag_harness::turn::DelegateOutcome
 pub ag_harness::turn::ToolActivity::Delegate::tool_calls: usize
+pub ag_harness::turn::ToolActivity::Delegate::verified: bool
 #[non_exhaustive] pub ag_harness::turn::ToolActivity::Host
 pub ag_harness::turn::ToolActivity::Host::duration: core::time::Duration
 pub ag_harness::turn::ToolActivity::Host::outcome: ag_harness::turn::HostToolOutcome
