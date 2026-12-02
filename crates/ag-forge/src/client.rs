@@ -134,6 +134,36 @@ pub trait ReviewRequestClient: Send + Sync {
         input: MergeReviewRequestInput,
     ) -> ForgeFuture<Result<ReviewRequestMergeOutcome, ReviewRequestError>>;
 
+    /// Marks one draft review request ready for review, the same way
+    /// [`merge_review_request`](Self::merge_review_request) marks a draft
+    /// before it merges.
+    ///
+    /// # Errors
+    /// Returns [`ReviewRequestError::OperationFailed`] before any command
+    /// runs when `display_id` is malformed or the forge does not offer this
+    /// yet (GitLab), and a provider-specific error when authentication or
+    /// the change fails.
+    fn mark_ready_for_review(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>>;
+
+    /// Makes `target_branch` the branch one review request merges into.
+    ///
+    /// # Errors
+    /// Returns [`ReviewRequestError::OperationFailed`] before any command
+    /// runs when `display_id` is malformed, `target_branch` is not a valid
+    /// branch name (blank, or starting with `-`, for example), or the forge
+    /// does not offer this yet (GitLab), and a provider-specific error when
+    /// authentication or the change fails.
+    fn retarget_review_request(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+        target_branch: String,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>>;
+
     /// Returns the browser-openable URL for one review request.
     ///
     /// # Errors
@@ -459,6 +489,54 @@ impl ReviewRequestClient for RealReviewRequestClient {
         )
     }
 
+    fn mark_ready_for_review(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>> {
+        if remote.forge_kind == ForgeKind::GitLab {
+            return unavailable_review_change(
+                remote.forge_kind,
+                "marking a draft ready for review",
+            );
+        }
+
+        let pull_request_number = match GitHubReviewRequestAdapter::parse_display_id(&display_id) {
+            Ok(pull_request_number) => pull_request_number,
+            Err(error) => return Box::pin(async { Err(error) }),
+        };
+        let github = GitHubReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+        self.call_with_authenticated_adapter(remote, "mark_ready_for_review", move |_, remote| {
+            github.mark_authenticated_ready_for_review(remote, pull_request_number)
+        })
+    }
+
+    fn retarget_review_request(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+        target_branch: String,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>> {
+        if remote.forge_kind == ForgeKind::GitLab {
+            return unavailable_review_change(remote.forge_kind, "changing the target branch");
+        }
+
+        let command = match GitHubReviewRequestAdapter::retarget_command(
+            &remote,
+            &display_id,
+            &target_branch,
+        ) {
+            Ok(command) => command,
+            Err(error) => return Box::pin(async { Err(error) }),
+        };
+        let github = GitHubReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+        self.call_with_authenticated_adapter(remote, "retarget_review_request", move |_, remote| {
+            github.retarget_authenticated_review_request(remote, command)
+        })
+    }
+
     fn review_request_web_url(
         &self,
         review_request: &ReviewRequestSummary,
@@ -587,6 +665,20 @@ impl ReviewRequestClient for RealReviewRequestClient {
             github.link_authenticated_stack(remote, command)
         })
     }
+}
+
+/// Refuses one review-request change that `forge_kind` does not offer yet,
+/// before authentication and without naming another forge.
+fn unavailable_review_change(
+    forge_kind: ForgeKind,
+    change: &str,
+) -> ForgeFuture<Result<(), ReviewRequestError>> {
+    let error = ReviewRequestError::OperationFailed {
+        forge_kind,
+        message: format!("{change} is not available for this forge yet"),
+    };
+
+    Box::pin(async { Err(error) })
 }
 
 /// Provider-specific operation boundary used after client-level authentication.

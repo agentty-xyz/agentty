@@ -181,7 +181,7 @@ async fn fetch_authenticated_review_request_attention_reports_pipeline_without_b
             has_merge_conflict: false,
             has_pending_checks: false,
             head_commit: HEAD_COMMIT.to_string(),
-            review_threads: Vec::new(),
+            ..ReviewRequestAttention::default()
         }
     );
 }

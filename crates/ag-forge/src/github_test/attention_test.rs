@@ -13,7 +13,10 @@ use super::support_test::{
 use crate::client::ReviewRequestAdapter;
 use crate::command::MockForgeCommandRunner;
 use crate::github::GitHubReviewRequestAdapter;
-use crate::model::{ForgeKind, ReviewCheckFailure, ReviewRequestAttention, ReviewRequestError};
+use crate::model::{
+    ForgeKind, ReviewCheckFailure, ReviewCheckHold, ReviewCheckHoldReason, ReviewRequestAttention,
+    ReviewRequestError,
+};
 
 /// Head commit reported by the attention fixtures.
 const HEAD_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -134,9 +137,23 @@ async fn fetch_authenticated_review_request_checks_leaves_the_review_thread_quer
         Ok(ReviewRequestAttention {
             failed_checks: mixed_check_failures(),
             has_merge_conflict: true,
+            has_only_skipped_checks: false,
             has_pending_checks: true,
             head_commit: HEAD_COMMIT.to_string(),
+            held_checks: vec![
+                ReviewCheckHold {
+                    name: "canceled".to_string(),
+                    reason: ReviewCheckHoldReason::Cancelled,
+                    web_url: None,
+                },
+                ReviewCheckHold {
+                    name: "unfinished".to_string(),
+                    reason: ReviewCheckHoldReason::WaitsForPerson,
+                    web_url: None,
+                },
+            ],
             review_threads: Vec::new(),
+            succeeded_check_count: 1,
         })
     );
 }
@@ -524,6 +541,173 @@ fn parse_attention_pages_reports_pending_checks_per_context_kind() {
         assert_eq!(attention.has_pending_checks, expected_pending);
         assert_eq!(attention.failed_checks, Vec::new());
     }
+}
+
+#[test]
+fn parse_attention_pages_reports_no_check_facts_while_checks_are_pending() {
+    // Arrange
+    let contexts = [
+        check_run("build", "IN_PROGRESS", None, None),
+        status_context(Some("ci/pending"), "PENDING", None),
+    ];
+
+    // Act
+    let attention = GitHubReviewRequestAdapter::parse_attention_pages(
+        &attention_json("MERGEABLE", &contexts),
+        &[],
+    )
+    .expect("attention response should parse");
+
+    // Assert
+    assert!(attention.has_pending_checks);
+    assert_eq!(attention.succeeded_check_count, 0);
+    assert_eq!(attention.held_checks, Vec::new());
+    assert!(!attention.has_only_skipped_checks);
+}
+
+#[test]
+fn parse_attention_pages_counts_succeeded_checks_beside_skipped_and_neutral_ones() {
+    // Arrange
+    let contexts = [
+        check_run("lint", "COMPLETED", Some("SUCCESS"), None),
+        check_run("docs", "COMPLETED", Some("SKIPPED"), None),
+        check_run("optional", "COMPLETED", Some("NEUTRAL"), None),
+        status_context(Some("ci/legacy"), "SUCCESS", None),
+    ];
+
+    // Act
+    let attention = GitHubReviewRequestAdapter::parse_attention_pages(
+        &attention_json("MERGEABLE", &contexts),
+        &[],
+    )
+    .expect("attention response should parse");
+
+    // Assert
+    assert_eq!(attention.succeeded_check_count, 2);
+    assert_eq!(attention.held_checks, Vec::new());
+    assert_eq!(attention.failed_checks, Vec::new());
+    assert!(!attention.has_pending_checks);
+    assert!(!attention.has_only_skipped_checks);
+}
+
+#[test]
+fn parse_attention_pages_reports_only_skipped_checks_across_pages() {
+    // Arrange
+    let stdout = attention_pages_json(&[
+        attention_page(
+            HEAD_COMMIT,
+            "MERGEABLE",
+            &[check_run("docs", "COMPLETED", Some("SKIPPED"), None)],
+        ),
+        attention_page(
+            HEAD_COMMIT,
+            "MERGEABLE",
+            &[check_run("optional", "COMPLETED", Some("NEUTRAL"), None)],
+        ),
+    ]);
+
+    // Act
+    let attention = GitHubReviewRequestAdapter::parse_attention_pages(&stdout, &[])
+        .expect("attention response should parse");
+
+    // Assert
+    assert!(attention.has_only_skipped_checks);
+    assert_eq!(attention.succeeded_check_count, 0);
+}
+
+#[test]
+fn parse_attention_pages_does_not_report_only_skipped_checks_beside_another_check() {
+    // Arrange
+    let other_checks = [
+        check_run("build", "QUEUED", None, None),
+        check_run("lint", "COMPLETED", Some("FAILURE"), None),
+        check_run("canceled", "COMPLETED", Some("CANCELLED"), None),
+        status_context(Some("ci/pending"), "PENDING", None),
+    ];
+
+    for other_check in other_checks {
+        let contexts = [
+            check_run("docs", "COMPLETED", Some("SKIPPED"), None),
+            other_check,
+        ];
+
+        // Act
+        let attention = GitHubReviewRequestAdapter::parse_attention_pages(
+            &attention_json("MERGEABLE", &contexts),
+            &[],
+        )
+        .expect("attention response should parse");
+
+        // Assert
+        assert!(!attention.has_only_skipped_checks);
+    }
+}
+
+#[test]
+fn parse_attention_pages_holds_cancelled_stale_and_person_waiting_checks() {
+    // Arrange
+    let contexts = [
+        check_run(
+            "deploy",
+            "COMPLETED",
+            Some("CANCELLED"),
+            Some("https://github.com/agentty-xyz/agentty/actions/runs/7/job/1"),
+        ),
+        check_run("nightly", "COMPLETED", Some("STALE"), Some("")),
+        check_run("review", "COMPLETED", Some("ACTION_REQUIRED"), None),
+        check_run("future", "COMPLETED", Some("SOMETHING_NEW"), None),
+        check_run_by_app(
+            "greptile-apps",
+            "Greptile Review",
+            "COMPLETED",
+            Some("CANCELLED"),
+        ),
+        check_run("lint", "COMPLETED", Some("SUCCESS"), None),
+    ];
+    let trusted_bots = ["greptile-apps".to_string()];
+
+    // Act
+    let attention = GitHubReviewRequestAdapter::parse_attention_pages(
+        &attention_json("MERGEABLE", &contexts),
+        &trusted_bots,
+    )
+    .expect("attention response should parse");
+
+    // Assert
+    assert_eq!(
+        attention.held_checks,
+        vec![
+            ReviewCheckHold {
+                name: "deploy".to_string(),
+                reason: ReviewCheckHoldReason::Cancelled,
+                web_url: Some(
+                    "https://github.com/agentty-xyz/agentty/actions/runs/7/job/1".to_string()
+                ),
+            },
+            ReviewCheckHold {
+                name: "nightly".to_string(),
+                reason: ReviewCheckHoldReason::Cancelled,
+                web_url: None,
+            },
+            ReviewCheckHold {
+                name: "review".to_string(),
+                reason: ReviewCheckHoldReason::WaitsForPerson,
+                web_url: None,
+            },
+            ReviewCheckHold {
+                name: "future".to_string(),
+                reason: ReviewCheckHoldReason::WaitsForPerson,
+                web_url: None,
+            },
+            ReviewCheckHold {
+                name: "Greptile Review".to_string(),
+                reason: ReviewCheckHoldReason::Cancelled,
+                web_url: None,
+            },
+        ]
+    );
+    assert_eq!(attention.succeeded_check_count, 1);
+    assert_eq!(attention.failed_checks, Vec::new());
 }
 
 #[test]

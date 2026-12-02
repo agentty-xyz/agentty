@@ -501,10 +501,34 @@ pub struct ReviewCheckFailure {
     pub web_url: Option<String>,
 }
 
+/// Why a completed check holds a review request back without failing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReviewCheckHoldReason {
+    /// The check was cancelled, or went stale before it completed.
+    Cancelled,
+    /// The check waits for a person to act, or completed in a way the
+    /// adapter does not know, so a person must look at it.
+    WaitsForPerson,
+}
+
+/// One completed check that neither succeeded, failed, nor was skipped.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewCheckHold {
+    /// Forge-reported check, job, or status-context name.
+    pub name: String,
+    /// Why the check holds the review request back.
+    pub reason: ReviewCheckHoldReason,
+    /// Browser-openable details URL, when the forge reports one.
+    pub web_url: Option<String>,
+}
+
 /// Conditions on one open review request that may need follow-up work.
 ///
 /// Adapters report normalized forge facts only; hosts decide whether and when
-/// to act on them.
+/// to act on them. A review request is green only when
+/// `succeeded_check_count` is above zero and `failed_checks`,
+/// `has_pending_checks`, and `held_checks` report nothing; skipped and
+/// neutral checks beside a succeeded one change nothing.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReviewRequestAttention {
     /// Completed checks that failed for `head_commit`.
@@ -515,17 +539,26 @@ pub struct ReviewRequestAttention {
     pub failed_checks: Vec<ReviewCheckFailure>,
     /// Whether the forge reports conflicts with the target branch.
     pub has_merge_conflict: bool,
+    /// Whether every check the forge shows for `head_commit` was skipped
+    /// or completed neutral; `false` when it shows none.
+    pub has_only_skipped_checks: bool,
     /// Whether any check for `head_commit` is still queued or running,
     /// including checks reported by trusted review bots.
     pub has_pending_checks: bool,
     /// Commit at the head of the source branch as seen by the forge.
     pub head_commit: String,
+    /// Completed checks for `head_commit` that were cancelled or wait for a
+    /// person, including checks reported by trusted review bots.
+    pub held_checks: Vec<ReviewCheckHold>,
     /// Unresolved threads whose latest trusted comment awaits a response.
     /// Trusted authors are the authenticated user, anyone the forge reports
     /// with write-level project membership, and the review bots the caller
     /// trusts. Comments from other authors are omitted and never decide
     /// whether a thread needs a response.
     pub review_threads: Vec<ReviewCommentThread>,
+    /// Number of checks for `head_commit` that completed successfully,
+    /// including checks reported by trusted review bots.
+    pub succeeded_check_count: usize,
 }
 
 /// Input required to create a review request on one forge.

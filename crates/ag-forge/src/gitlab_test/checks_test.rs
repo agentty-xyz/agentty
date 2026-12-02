@@ -55,7 +55,7 @@ async fn fetch_authenticated_review_request_checks_reads_no_discussions_or_autho
             has_merge_conflict: true,
             has_pending_checks: false,
             head_commit: HEAD_COMMIT.to_string(),
-            review_threads: Vec::new(),
+            ..ReviewRequestAttention::default()
         })
     );
 }

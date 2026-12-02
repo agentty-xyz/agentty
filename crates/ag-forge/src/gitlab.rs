@@ -527,7 +527,7 @@ impl GitLabReviewRequestAdapter {
             has_merge_conflict: merge_request.has_conflicts,
             has_pending_checks,
             head_commit: merge_request.sha,
-            review_threads: Vec::new(),
+            ..ReviewRequestAttention::default()
         })
     }
 
