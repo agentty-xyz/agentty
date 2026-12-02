@@ -752,15 +752,10 @@ async fn a_missing_object_fetches_nothing_whatever_the_repository_configures() {
 }
 
 #[test]
-fn every_history_read_uses_no_commit_graph_and_fetches_nothing() {
+fn every_history_read_uses_no_commit_graph() {
     // Act
     let command = history_read(Path::new("repository"), &["rev-list"], None);
 
     // Assert
     assert_eq!(command.arguments[..2], ["-c", "core.commitGraph=false"]);
-    assert!(
-        command
-            .environment
-            .contains(&("GIT_NO_LAZY_FETCH".to_string(), "1".to_string()))
-    );
 }

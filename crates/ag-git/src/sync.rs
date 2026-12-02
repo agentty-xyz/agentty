@@ -2569,8 +2569,9 @@ fn has_head_commit_sync(repo_path: &Path) -> Result<bool, GitError> {
 /// [`CommitHookRunner`], so `--no-verify` here is Agentty's own behavior,
 /// not a way around a repository's checks: it keeps the host process from
 /// running the hook again with the host's access. Host Git also searches no
-/// hooks directory (see `repo::host_configuration`), so no other commit
-/// hook runs on the host either.
+/// hooks directory and runs no hook defined in configuration (see
+/// `repo::host_configuration`), so no other commit hook runs on the host
+/// either.
 ///
 /// Uses shared git retry behavior for transient `index.lock` contention.
 fn run_commit_command(

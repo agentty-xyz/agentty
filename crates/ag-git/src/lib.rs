@@ -10,6 +10,8 @@ mod error;
 mod history;
 /// Commit hooks run outside the host Git process.
 mod hook;
+/// The configuration host Git reads, listed to switch off its hooks.
+mod host_config;
 /// Squash-merge workflows.
 mod merge;
 /// Network commands with the repository's configuration ignored.

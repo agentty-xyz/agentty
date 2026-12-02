@@ -232,13 +232,13 @@ async fn read_objects(
         .map(Objects::Read)
 }
 
-/// A Git command that reads history without a commit-graph file and
-/// without fetching a missing object, given `stdin` when there is one.
+/// A Git command that reads history without a commit-graph file, given
+/// `stdin` when there is one. Like every host Git command, it fetches no
+/// missing object.
 fn history_read(repo_path: &Path, arguments: &[&str], stdin: Option<String>) -> AsyncGitCommand {
     let mut command_arguments = vec!["-c".to_string(), "core.commitGraph=false".to_string()];
     command_arguments.extend(arguments.iter().map(ToString::to_string));
-    let command = AsyncGitCommand::new(repo_path.to_path_buf(), command_arguments)
-        .with_environment(vec![("GIT_NO_LAZY_FETCH".to_string(), "1".to_string())]);
+    let command = AsyncGitCommand::new(repo_path.to_path_buf(), command_arguments);
 
     match stdin {
         Some(stdin) => command.with_stdin(stdin.into_bytes()),

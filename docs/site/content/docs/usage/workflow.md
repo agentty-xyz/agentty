@@ -289,19 +289,28 @@ hook or its configuration can come from files the session wrote. Where the sandb
 cannot run, the hook runs without it and the session shows the sandbox warning. The
 squash merge (`m`) and conflict resolution during project sync (`s`) run the hook in a
 sandbox scoped to your checkout instead, and fail where the sandbox cannot run.
-Agentty's own Git commands run no other hooks: `commit-msg`, `prepare-commit-msg`, and
-`post-commit` hooks are skipped, and pushes skip `pre-push` hooks, so run
-`git lfs push <remote> <branch>` yourself if the project stores files with Git LFS. Hook
-tools keep their caches in the sandbox's temporary directory, so a session's first
-commit and each squash merge set up hook environments again. Both sandboxes keep the
-repository's Git metadata read-only and give the hook a throwaway copy of the index and
-an empty object directory instead, so hook managers such as prek and pre-commit can set
-unstaged changes aside and restore them. Whatever the hook stages goes to that copy and
-is discarded. A session commit stages the worktree again after the hook passes, so files
-the hook rewrote are part of it; the squash merge commits only what was staged before
-the hook ran. Hooks that write references, such as `git stash`, still fail, and tools a
-hook starts must clear `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` before running Git in
-another repository.
+Agentty's own Git commands run no other hooks, neither from the hooks directory nor
+defined in Git configuration (`hook.<name>.command`): `commit-msg`,
+`prepare-commit-msg`, and `post-commit` hooks are skipped, and pushes skip `pre-push`
+hooks, so run `git lfs push <remote> <branch>` yourself if the project stores files with
+Git LFS. Hook tools keep their caches in the sandbox's temporary directory, so a
+session's first commit and each squash merge set up hook environments again. Both
+sandboxes keep the repository's Git metadata read-only and give the hook a throwaway
+copy of the index and an empty object directory instead, so hook managers such as prek
+and pre-commit can set unstaged changes aside and restore them. Whatever the hook stages
+goes to that copy and is discarded. A session commit stages the worktree again after the
+hook passes, so files the hook rewrote are part of it; the squash merge commits only
+what was staged before the hook ran. Hooks that write references, such as `git stash`,
+still fail, and tools a hook starts must clear `GIT_INDEX_FILE` and
+`GIT_OBJECT_DIRECTORY` before running Git in another repository.
+
+Agentty's Git commands also ignore some programs configuration names: fetches and pushes
+run Git's own `git-upload-pack` and `git-receive-pack` whatever
+`remote.<name>.uploadpack` or `remote.<name>.receivepack` say, a fetch without a remote
+fetches only the default one even with `fetch.all`, the squash merge's diffs use no
+external diff or text conversion, logs check no signatures, and, from Git 2.44, no
+command fetches a missing object, so a partial clone (`git clone --filter`) cannot start
+sessions until it has every object they need.
 
 For an unlinked session, `m` queues a local squash merge using the session commit
 message, followed by the titles of any commits added after publishing. The target
