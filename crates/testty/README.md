@@ -20,15 +20,14 @@ ______________________________________________________________________
 
 ```toml
 [dev-dependencies]
-testty = "0.9"
+testty = "0.24"
 tempfile = "3"
 ```
 
 ## Command-line binary
 
-testty also ships a `testty` command-line front end so projects in any language — not
-just Rust crates — can drive TUI scenarios, generate schemas, and inspect proof
-artifacts. Install it with:
+The crate also ships a `testty` binary, so projects in any language can run TUI
+scenarios from a YAML file. Install it with:
 
 ```sh
 cargo install testty
@@ -38,23 +37,13 @@ Prebuilt binaries install with `cargo binstall testty`,
 `brew install agentty-xyz/tap/testty`, or `npm install --global @agentty-xyz/testty`.
 
 ```text
-testty run <scenario.yaml> [--bin <BIN>] [--proof <DIR>]
-testty schema
-testty proof open <html>
-testty proof gallery <dir>
-testty update
+testty run <scenario.yaml> [--bin <BIN>]
 ```
 
-- `run` — execute a scenario file against a TUI binary.
-- `schema` — print the JSON schema for scenario files.
-- `proof open` — open a single proof report.
-- `proof gallery` — build a gallery from a directory of proof reports.
-- `update` — update stored scenario snapshots to match current output.
-
 `run` executes a YAML scenario against a binary and reports pass/fail through the exit
-code (see [YAML scenarios](docs/scenarios-yaml.md)). The remaining verbs (`schema`,
-`proof open`, `proof gallery`, `update`) are still stubs: they print a "not yet
-implemented" notice and exit non-zero until the behavior is wired up.
+code; see [YAML scenarios](docs/scenarios-yaml.md). The `--proof` flag of `run` and the
+`schema`, `proof open`, `proof gallery`, and `update` commands are reserved: the
+commands print a "not yet implemented" notice and exit non-zero.
 
 ## Capabilities
 
@@ -162,8 +151,7 @@ fn save_reports(scenario: &Scenario, builder: PtySessionBuilder) {
 
 #### Run a scenario from YAML — no Rust required
 
-Installing the crate (`cargo install testty`) provides the `testty` binary, so projects
-in any language can drive TUI scenarios with a YAML file:
+The [`testty` binary](#command-line-binary) runs a scenario from a YAML file:
 
 ```yaml
 # scenario.yaml

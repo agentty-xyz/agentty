@@ -4,7 +4,7 @@
 
 ```toml
 [dev-dependencies]
-testty = "0.9"
+testty = "0.24"
 tempfile = "3"
 ```
 
