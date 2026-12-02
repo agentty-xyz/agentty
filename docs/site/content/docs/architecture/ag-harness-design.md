@@ -656,25 +656,28 @@ time than a turn that does the work itself.
 
 The case to measure first is code search. A turn that searches a repository keeps every
 search result in its history and sends that history again with each later request, so a
-search-heavy turn pays for its searches many times. A subagent searches in a context of
-its own and hands back only its conclusion.
+search-heavy turn carries every result in its context and pays for it again, at the
+cached price, with each request. A subagent searches in a context of its own and hands
+back only its conclusion.
 
 - **Tool.** The model calls one delegation tool with a question. The harness runs a
   child agent loop in the same process, on the same worktree, and returns the child's
   answer as the tool result.
-- **Child.** It gets only read-only tools: the turn's `read`, and Git lookups (history,
-  blame, and diffs) through a fixed set of subcommands. It runs no other commands. It
-  gets a short task prompt and a context window of its own, not the parent's history. It
-  cannot write, ask the user, or delegate again.
-- **Answer.** A bounded summary plus locations, each a path, a line, and the text quoted
-  from that line. The harness checks every quote against the worktree before the parent
-  sees the answer. A child whose quotes do not match gets one correction; if they still
-  do not match, the answer goes back marked unverified and the parent searches itself.
+- **Child.** It gets only read-only tools: the turn's `read`, whose comparisons keep
+  using the host-pinned base, and Git history and blame lookups through a fixed set of
+  subcommands. It runs no other commands. It gets a short task prompt and a context
+  window of its own, not the parent's history. It cannot write, ask the user, or
+  delegate again.
+- **Answer.** A bounded summary plus locations in worktree files, each a path, a line,
+  and the text quoted from that line. The harness checks each quote against the worktree
+  before the parent sees the answer. A child whose quotes do not match gets one
+  correction; if they still do not match, the answer goes back marked unverified and the
+  parent does the search itself.
 - **Model.** The child runs on the parent's model unless the application names another.
-  The first other model to measure is a smaller one from the parent's own provider; a
+  The first alternative to measure is a smaller model from the parent's own provider; a
   child never runs on a provider the user did not choose.
-- **Caching.** A child's requests keep the same prefix for every child and share the
-  parent's provider cache routing.
+- **Caching.** A child's prompt is meant to be identical across children, so provider
+  prompt caches can reuse it; see the open question on instruction files.
 - **Limits.** A child is bounded by its request count and answer size, not by time. It
   is cancelled with its turn. Calls the model sends together may run at the same time,
   up to a small cap.
