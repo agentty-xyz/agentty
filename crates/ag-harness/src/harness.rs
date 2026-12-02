@@ -1812,9 +1812,11 @@ impl Harness {
     /// # Errors
     /// Returns a [`HarnessError`] of kind [`crate::ErrorKind::Config`]
     /// wrapping [`HarnessBuildError::DelegateModelUnsupported`] when
-    /// another server than the harness's model's answers `delegate`, or it
-    /// declares no tool calls or rejects the schema of a child's answer;
-    /// the harness then keeps its previous choice.
+    /// another server than the harness's model's answers `delegate`, it
+    /// declares no tool calls or rejects the schema of a child's answer, or
+    /// it has no cost under a priced harness model, as
+    /// [`HarnessBuilder::delegate_model_selector`] describes; the harness
+    /// then keeps its previous choice.
     pub fn set_delegate_model(&mut self, delegate: &ModelHandle) -> Result<(), HarnessError> {
         let delegate = self
             .inner
@@ -2804,8 +2806,13 @@ impl HarnessBuilder {
     /// run's budget ledger, waits for a permit of its own
     /// [`crate::catalog::ModelSpec::max_concurrency`], and is reported with
     /// the delegating turn under the named model's identifier, counting
-    /// toward that turn's run limits as before. A named model without
-    /// prices leaves every run that delegates to it unpriced.
+    /// toward that turn's run limits as before. A child's request to a
+    /// named model without prices has no cost unless its endpoint reports
+    /// one ([`crate::Cost`]), and a turn's total needs a cost for every
+    /// request. So a named model without prices is refused, with
+    /// [`HarnessBuildError::DelegateModelUnsupported`], when the session's
+    /// model has prices, unless it declares [`Model::reports_cost`]: its
+    /// requests would otherwise spend nothing against a cost cap.
     pub fn delegate_model_selector(mut self, selector: impl Into<ModelSelector>) -> Self {
         self.delegate_selector = Some(selector.into());
 
@@ -3155,10 +3162,13 @@ pub enum HarnessBuildError {
     ConflictingModelSelection,
     /// The model named for delegated children cannot run them: another
     /// provider or endpoint than the session model's serves it, it declares
-    /// no tool calls, or it rejects the schema of a child's answer.
+    /// no tool calls, it rejects the schema of a child's answer, or it has
+    /// neither prices nor an endpoint that reports its cost while the
+    /// session's model has prices.
     #[error(
         "delegate model `{id}` cannot answer delegated questions: the session model's provider \
-         and endpoint must serve it, and it must make tool calls and accept the answer schema"
+         and endpoint must serve it, it must make tool calls and accept the answer schema, and \
+         under a session model with prices it needs prices or an endpoint that reports its cost"
     )]
     DelegateModelUnsupported {
         /// Catalog identifier of the named model.
@@ -3504,17 +3514,23 @@ impl HarnessConfig {
     /// # Errors
     /// Returns the identifier of a model that cannot run a child: another
     /// server than [`Self::model`]'s answers it
-    /// ([`Self::shares_server`]), it declares no tool calls, or it rejects
-    /// the schema of a child's answer.
+    /// ([`Self::shares_server`]), it declares no tool calls, it rejects
+    /// the schema of a child's answer, or it has neither prices nor an
+    /// endpoint that reports its cost although [`Self::model`] has prices,
+    /// so its requests would spend nothing against a cost cap.
     fn delegate_model_for(&self, handle: &ModelHandle) -> Result<Option<DelegateModel>, ModelId> {
         if self.model_id.as_ref() == Some(handle.id()) {
             return Ok(None);
         }
         let accepts_answers = schema_contract::delegate_answer_schema()
             .is_ok_and(|schema| handle.model().validate_schema(&schema).is_ok());
+        let has_cost = self.pricing.is_none()
+            || handle.spec().pricing().is_some()
+            || handle.model().reports_cost();
         if !(self.shares_server(handle)
             && handle.spec().capabilities().tool_calls()
-            && accepts_answers)
+            && accepts_answers
+            && has_cost)
         {
             return Err(handle.id().clone());
         }

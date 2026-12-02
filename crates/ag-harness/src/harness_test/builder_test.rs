@@ -1456,8 +1456,9 @@ fn delegate_models_that_cannot_run_a_child_are_refused_when_built_and_when_set()
         assert_eq!(
             built.get_ref().to_string(),
             "delegate model `host/cheap` cannot answer delegated questions: the session model's \
-             provider and endpoint must serve it, and it must make tool calls and accept the \
-             answer schema"
+             provider and endpoint must serve it, it must make tool calls and accept the answer \
+             schema, and under a session model with prices it needs prices or an endpoint that \
+             reports its cost"
         );
     }
 }
