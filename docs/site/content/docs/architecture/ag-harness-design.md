@@ -330,13 +330,14 @@ still describes the call by the model's arguments. A denial answers the model wi
 `"status": "denied"` result carrying the feedback.
 
 Before a call's arguments are decoded, they are repaired where the tool's parameters
-schema leaves one reading: a string holding JSON of the declared type is decoded, an
-optional property sent as a `null` or empty string the schema excludes is left out, and
-undeclared properties are dropped from a closed schema. The tool runs with the repaired
-arguments, while the session records and replays the model's own. Arguments that still
-fail are answered with a rejected result that names the problem, repeats the arguments
-received, and asks for a corrected call. Built-in schemas declare optional fields
-without `null`, since no transport sends tool schemas in strict mode.
+schema leaves one reading: a string holding JSON of the declared type is decoded, and an
+optional property sent as a `null` or empty string the schema excludes is left out. The
+tool runs with the repaired arguments, while the session records and replays the model's
+own. Undeclared properties are never dropped: a built-in tool rejects them by name.
+Arguments that still fail are answered with a rejected result that names the problem,
+repeats the arguments received, lists the tool's fields, and asks for a corrected call.
+Built-in schemas declare optional fields without `null`, since no transport sends tool
+schemas in strict mode.
 
 - `read` — bounded file, list, search, and `show(head)` inspection. A `list` or `search`
   path that matches no repository file returns a corrective error instead of an empty

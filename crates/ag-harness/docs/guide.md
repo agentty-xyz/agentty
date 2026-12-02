@@ -565,12 +565,12 @@ async fn review(
   accepted response in between allows another retry.
 - **Tool arguments are repaired where the schema leaves one reading.** Before a tool
   runs, a string holding JSON of the declared type (an object, array, number, or
-  boolean) is decoded, an optional property sent as a `null` or empty string its schema
-  excludes is left out, and properties the schema does not declare are dropped when it
-  sets `"additionalProperties": false`. Anything else reaches the tool as sent. The
-  session records and replays the arguments the model wrote, not the repaired ones.
+  boolean) is decoded, and an optional property sent as a `null` or empty string its
+  schema excludes is left out. Anything else, including a property the schema does not
+  declare, reaches the tool as sent. The session records and replays the arguments the
+  model wrote, not the repaired ones.
 - **Malformed tool calls get error results.** A call whose arguments its tool cannot
-  decode, such as invalid JSON or a value of the wrong type, is journaled with its raw
+  decode, such as invalid JSON or a misspelled field, is journaled with its raw
   arguments and answered with an error result naming the problem, the arguments
   received, and the tool's fields, while the other calls of the same response still run.
   `TurnReport::malformed_tool_calls` counts them and each is listed as

@@ -237,10 +237,9 @@ impl ToolDefinition {
     /// The harness sends the definition as given and does not validate
     /// call arguments against `parameters`; the handler decodes them. It
     /// first repairs them where `parameters` leaves one reading: a string
-    /// holding JSON of the declared type is decoded, an optional property
-    /// sent as a `null` or empty string the schema excludes is left out,
-    /// and undeclared properties are dropped under
-    /// `"additionalProperties": false`.
+    /// holding JSON of the declared type is decoded, and an optional
+    /// property sent as a `null` or empty string the schema excludes is
+    /// left out. Undeclared properties reach the handler as sent.
     ///
     /// # Errors
     /// Returns [`ToolDefinitionError`] for a name providers cannot replay or
@@ -491,12 +490,11 @@ impl ToolCall {
     /// Arguments sent as a JSON string that holds the arguments object are
     /// decoded from that string. An arguments object is repaired where the
     /// tool's schema leaves one reading of it: a string holding a number or
-    /// boolean becomes that value, an optional field sent as `null` or as
-    /// an empty string is read as left out, and fields the tool does not
-    /// declare are dropped. Decoded arguments keep the keys the model
-    /// sent, in the order it sent them, for [`Self::arguments_json`] to
-    /// replay, whatever the repair changed. Arguments the tool cannot
-    /// decode, such as invalid JSON, a missing required
+    /// boolean becomes that value, and an optional field sent as `null` or
+    /// as an empty string is read as left out. Decoded arguments keep the
+    /// keys the model sent, in the order it sent them, for
+    /// [`Self::arguments_json`] to replay, whatever the repair changed.
+    /// Arguments the tool cannot decode, such as invalid JSON, an unknown
     /// field, an oversized read path, or an unsafe write path, are kept
     /// verbatim as [`MalformedArguments`] so the harness answers the call
     /// with an error result instead of running it. Structurally valid

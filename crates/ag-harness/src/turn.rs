@@ -279,9 +279,9 @@ impl TurnReport {
     }
 
     /// Returns how many tool calls had arguments their tool could not
-    /// decode, such as invalid JSON or a value of the wrong type; each was
-    /// answered with an error result instead of running, and is also reported
-    /// as [`ToolActivity::MalformedArguments`]. Reports recorded before this
+    /// decode, such as invalid JSON or an unknown field; each was answered
+    /// with an error result instead of running, and is also reported as
+    /// [`ToolActivity::MalformedArguments`]. Reports recorded before this
     /// field existed report none.
     pub fn malformed_tool_calls(&self) -> usize {
         self.malformed_tool_calls

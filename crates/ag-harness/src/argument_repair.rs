@@ -15,13 +15,13 @@ use serde_json::{Map, Value};
 ///   boolean in any letter case), becomes that value;
 /// - an optional property given as `null` where its schema declares types
 ///   without `null`, or as an empty string its schema cannot accept, is
-///   removed, as if left out;
-/// - a property the schema does not declare is removed when the schema is
-///   closed with `"additionalProperties": false`.
+///   removed, as if left out.
 ///
 /// Declared properties and array items are repaired the same way. A schema
 /// that declares no `type` for a value, such as one built from `anyOf`,
-/// leaves that value untouched.
+/// leaves that value untouched. A property the schema does not declare is
+/// never removed, even from a closed schema: running without it would
+/// silently change what the model asked for, so the tool rejects it.
 pub(crate) fn repair(schema: &Value, arguments: &mut Value) -> bool {
     let mut changed = false;
     if let Value::String(text) = arguments
@@ -74,9 +74,8 @@ fn decoded_string(schema: &Value, text: &str) -> Option<Value> {
     accepted.then_some(decoded)
 }
 
-/// Removes the placeholders and undeclared properties of `fields` that
-/// `schema` settles, repairs the declared ones, and returns whether it
-/// changed anything.
+/// Removes the placeholders of `fields` that `schema` settles, repairs the
+/// other declared properties, and returns whether it changed anything.
 fn repair_object(schema: &Value, fields: &mut Map<String, Value>) -> bool {
     let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
         return false;
@@ -84,13 +83,12 @@ fn repair_object(schema: &Value, fields: &mut Map<String, Value>) -> bool {
     let required = schema.get("required").and_then(Value::as_array);
     let is_required =
         |name: &str| required.is_some_and(|required| required.iter().any(|field| field == name));
-    // Pattern properties declare names `properties` does not list.
-    let closed = schema.get("additionalProperties") == Some(&Value::Bool(false))
-        && schema.get("patternProperties").is_none();
     let sent = fields.len();
-    fields.retain(|name, value| match properties.get(name) {
-        Some(property) => is_required(name) || !is_placeholder(property, value),
-        None => !closed,
+    fields.retain(|name, value| {
+        is_required(name)
+            || !properties
+                .get(name)
+                .is_some_and(|property| is_placeholder(property, value))
     });
     let mut changed = fields.len() != sent;
     for (name, value) in fields.iter_mut() {

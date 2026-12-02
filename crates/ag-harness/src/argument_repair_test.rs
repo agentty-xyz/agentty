@@ -158,7 +158,7 @@ fn placeholders_the_schema_accepts_or_requires_are_left_as_sent() {
 }
 
 #[test]
-fn undeclared_properties_are_dropped_only_from_a_closed_schema() {
+fn undeclared_properties_are_left_for_the_tool_to_reject() {
     // Arrange
     let properties = json!({"path": {"type": "string"}});
     let closed = json!({
@@ -167,28 +167,14 @@ fn undeclared_properties_are_dropped_only_from_a_closed_schema() {
         "additionalProperties": false
     });
     let open = json!({"type": "object", "properties": properties});
-    let allowing = json!({
-        "type": "object",
-        "properties": properties,
-        "additionalProperties": {"type": "string"}
-    });
-    let patterned = json!({
-        "type": "object",
-        "properties": properties,
-        "patternProperties": {"^x-": {"type": "string"}},
-        "additionalProperties": false
-    });
     let without_properties = json!({"type": "object", "additionalProperties": false});
-    let arguments = json!({"path": "a.rs", "x-extra": "1"});
+    let arguments = json!({"path": "a.rs", "cwd": "/", "mode": null, "note": ""});
 
     // Act
-    let (dropped, changed) = repaired(&closed, arguments.clone());
-    let kept = [open, allowing, patterned, without_properties]
-        .map(|schema| repaired(&schema, arguments.clone()));
+    let kept =
+        [closed, open, without_properties].map(|schema| repaired(&schema, arguments.clone()));
 
     // Assert
-    assert!(changed);
-    assert_eq!(dropped, json!({"path": "a.rs"}));
     for (kept, changed) in kept {
         assert!(!changed);
         assert_eq!(kept, arguments);
@@ -233,7 +219,7 @@ fn nested_objects_and_array_items_are_repaired() {
     assert_eq!(
         arguments,
         json!({
-            "edits": [{"line": 3}, {"line": 4}],
+            "edits": [{"line": 3, "extra": true}, {"line": 4}],
             "ranges": [1, 2],
             "tuple": ["1"],
             "loose": ["1"]

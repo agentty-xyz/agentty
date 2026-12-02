@@ -294,7 +294,7 @@ fn validates_arguments_and_exposes_bounded_tool_contract_without_debug_content()
         ToolCall::from_json(
             "call".into(),
             "bash",
-            r#"{"command":["true"],"cwd":"/"}"#,
+            r#"{"command":"true","cwd":"/"}"#,
             None
         )
         .expect("kept as malformed")
