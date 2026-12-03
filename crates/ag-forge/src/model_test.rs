@@ -351,6 +351,8 @@ fn review_request_url_composes_each_forges_address_from_its_own_sign_only() {
         github.review_request_url("#"),
         github.review_request_url("#12/../1"),
         github.review_request_url("12"),
+        github.review_request_url(&format!("#{}", "1".repeat(20))),
+        github.review_request_url(&format!("#{}", "1".repeat(21))),
     ];
 
     // Assert
@@ -363,6 +365,11 @@ fn review_request_url_composes_each_forges_address_from_its_own_sign_only() {
             None,
             None,
             None,
+            None,
+            Some(format!(
+                "https://github.com/group/project/pull/{}",
+                "1".repeat(20)
+            )),
             None,
         ]
     );

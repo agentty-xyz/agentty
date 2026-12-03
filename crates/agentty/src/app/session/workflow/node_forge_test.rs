@@ -13,7 +13,8 @@ use ag_forge::{
 };
 use ag_session::{
     ForgeKind, GraphNodeStatus, NodePublishProblem, NodePublishWait, NodePullRequest,
-    NodePullRequestState, TaskWorktreeBase, TaskWorktreeId, TranscriptNotice, clean_forge_title,
+    NodePullRequestState, NodePullRequestText, TaskWorktreeBase, TaskWorktreeId, TranscriptNotice,
+    clean_forge_title,
 };
 
 use super::super::node_publish::tests::{
@@ -324,31 +325,34 @@ async fn a_forge_that_asks_for_sign_in_stores_that_and_opens_nothing() {
 }
 
 #[tokio::test]
-async fn an_adopted_title_is_cleaned_and_cut_before_it_is_stored() {
-    // Arrange
-    let raw = format!("Fix @someone's {}", "long ".repeat(400));
-    let calls = Calls::default();
-    let (fixture, api) = one_worktree(scripted(
-        Script {
-            lookups: vec![Ok(vec![ReviewRequestHead {
-                title: raw.clone(),
-                ..head("#4", ReviewRequestState::Open)
-            }])],
-            ..Script::default()
-        },
-        &calls,
-    ))
-    .await;
+async fn an_adopted_title_is_stored_cleaned_or_as_the_hosts_own_when_nothing_is_left() {
+    for raw in [
+        format!("Fix @someone's {}", "long ".repeat(400)),
+        "  ".into(),
+    ] {
+        // Arrange
+        let (fixture, api) = one_worktree(scripted(
+            Script {
+                lookups: vec![Ok(vec![ReviewRequestHead {
+                    title: raw.clone(),
+                    ..head("#4", ReviewRequestState::Open)
+                }])],
+                ..Script::default()
+            },
+            &Calls::default(),
+        ))
+        .await;
 
-    // Act
-    api_status(&fixture, &api).await;
+        // Act
+        api_status(&fixture, &api).await;
 
-    // Assert
-    let title = latest(&fixture, &api).await.title.expect("a title");
-    let cleaned = clean_forge_title(&raw).expect("a cleaned title");
-    assert!(title.chars().count() <= 256, "{title}");
-    assert_eq!(title, cleaned.chars().take(256).collect::<String>());
-    assert!(!title.contains("@someone"), "{title}");
+        // Assert
+        let title = latest(&fixture, &api).await.title.expect("a title");
+        let expected =
+            clean_forge_title(&raw).unwrap_or_else(|| NodePullRequestText::host_title(&api));
+        assert_eq!(title, expected);
+        assert!(!title.is_empty() && !title.contains("@someone"), "{title}");
+    }
 }
 
 #[tokio::test]
@@ -563,6 +567,10 @@ async fn a_record_another_run_moved_on_or_a_worktree_going_away_is_never_created
     for (change, expected) in [
         (
             "UPDATE node_pull_request SET state = 'publishing'",
+            NodePublishStatus::Problem(NodePublishProblem::LostStoreRace),
+        ),
+        (
+            "UPDATE node_pull_request SET pushed_commit = NULL",
             NodePublishStatus::Problem(NodePublishProblem::LostStoreRace),
         ),
         (

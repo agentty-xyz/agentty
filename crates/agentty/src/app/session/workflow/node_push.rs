@@ -19,7 +19,7 @@ use ag_session::{
 };
 use ag_store::{NODE_PUBLISH_PROBLEM_MAX_CHARS, NodePublishIntent, NodePublishTransition};
 
-use super::node_forge::{record_notice, write_node_notice};
+use super::node_forge::write_node_notice;
 use super::node_publish::NODE_PUBLISH_REMOTE;
 use crate::app::branch_publish::has_authentication_error_keywords;
 use crate::app::node_pull_request::NodePublishStatus;
@@ -286,7 +286,7 @@ impl SessionManager {
                             .await?,
                     )?;
                     if record.state == NodePullRequestState::Open
-                        && let Some(notice) = record_notice(record)
+                        && let Some(notice) = NodePullRequestNotice::of_record(record)
                     {
                         write_node_notice(services, &record.worktree, &notice.pushed_again());
                     }

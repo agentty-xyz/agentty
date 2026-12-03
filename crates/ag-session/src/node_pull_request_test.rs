@@ -57,6 +57,29 @@ fn states_move_only_forward_and_merged_or_closed_ones_stay() {
     );
 }
 
+#[test]
+fn a_forge_state_is_recorded_as_its_own() {
+    // Arrange
+    let reported = [
+        ag_forge::ReviewRequestState::Open,
+        ag_forge::ReviewRequestState::Merged,
+        ag_forge::ReviewRequestState::Closed,
+    ];
+
+    // Act
+    let recorded = reported.map(NodePullRequestState::of_forge);
+
+    // Assert
+    assert_eq!(
+        recorded,
+        [
+            NodePullRequestState::Open,
+            NodePullRequestState::Merged,
+            NodePullRequestState::Closed,
+        ]
+    );
+}
+
 /// The worktree `w` of session `s`.
 fn worktree() -> TaskWorktreeId {
     TaskWorktreeId {

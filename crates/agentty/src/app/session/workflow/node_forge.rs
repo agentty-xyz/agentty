@@ -3,19 +3,20 @@
 //! and read an open one before a new head is pushed to it.
 //!
 //! It runs inside the same hold of the worktree's Env gate as the push.
-//! Each record transition applies once, so the chat notice written after it
-//! is written once, across runs and restarts. The address stored is the one
-//! the forge adapter composed from the remote and the number, never one the
-//! forge answered, and an adopted title is cleaned and cut before it is
-//! stored.
+//! Each record transition applies once, and the chat notice is handed to
+//! the reducer only after its transition applied, so it is written at most
+//! once across runs and restarts: an exit in between loses it rather than
+//! repeating it. The address stored is the one the forge adapter composed
+//! from the remote and the number, never one the forge answered, and an
+//! adopted title is cleaned before it is stored.
 
-use ag_forge::{CreateReviewRequestInput, ReviewRequestError, ReviewRequestState};
+use ag_forge::{CreateReviewRequestInput, ReviewRequestError};
 use ag_session::{
-    NodePublishProblem, NodePublishWait, NodePullRequest, NodePullRequestBaseLine,
+    NodePublishProblem, NodePublishStep, NodePublishWait, NodePullRequest, NodePullRequestBaseLine,
     NodePullRequestChoice, NodePullRequestNotice, NodePullRequestState, NodePullRequestText,
     NodeTextCleaners, TaskWorktreeId, TranscriptNotice, clean_forge_title,
 };
-use ag_store::{NODE_PULL_REQUEST_TITLE_MAX_CHARS, NodePullRequestFound};
+use ag_store::NodePullRequestFound;
 
 use super::node_push::{Halt, ReadyWorktree, applied, node_intent, stop, waiting};
 use crate::app::node_pull_request::NodePublishStatus;
@@ -28,7 +29,8 @@ impl SessionManager {
     /// final, which is never opened again, and creates the draft when the
     /// branch has none. A create that fails is followed by exactly one more
     /// lookup, which adopts what the create may have opened anyway; when
-    /// that finds nothing either, the create's problem is stored.
+    /// that finds nothing either, the create's problem is stored, and when
+    /// it fails, its own.
     pub(super) async fn open_node_pull_request(
         services: &AppServices,
         ready: &ReadyWorktree<'_>,
@@ -89,30 +91,25 @@ impl SessionManager {
             Err(error) => return Err(forge_stop(services, record, &error).await),
         };
         let records = services.db().node_pull_requests();
-        let merged = match head.state {
-            ReviewRequestState::Open => {
-                let intent = node_intent(ready, record.generation, record.base_branch.clone());
+        if let NodePublishStep::Begin {
+            generation,
+            previous_intent,
+        } = NodePublishStep::after_refresh(record, &ready.head, head.state)
+        {
+            let intent = node_intent(ready, generation, record.base_branch.clone());
 
-                return applied(
-                    records
-                        .begin_node_publish(&intent, record.intended_commit.clone())
-                        .await?,
-                );
-            }
-            ReviewRequestState::Merged => true,
-            ReviewRequestState::Closed => false,
-        };
-        let state = if merged {
-            NodePullRequestState::Merged
-        } else {
-            NodePullRequestState::Closed
-        };
+            return applied(records.begin_node_publish(&intent, previous_intent).await?);
+        }
+        // Only a merged or closed pull request is left; the store refuses
+        // to finish a record in any other state.
+        let state = NodePullRequestState::of_forge(head.state);
         applied(
             records
                 .record_node_pull_request_finished(&record.worktree, record.generation, state)
                 .await?,
         )?;
-        if let Some(notice) = record_notice(record) {
+        if let Some(notice) = NodePullRequestNotice::of_record(record) {
+            let merged = state == NodePullRequestState::Merged;
             write_node_notice(services, &record.worktree, &notice.finished(merged));
         }
 
@@ -153,8 +150,9 @@ impl SessionManager {
     }
 
     /// Goes on to a create only while `record` is still the pushed latest
-    /// generation and its worktree is still ready, so a create never runs
-    /// for a generation another run moved on, or in a folder being removed.
+    /// generation, on the same intent and pushed commit, and its worktree is
+    /// still ready, so a create never runs for a record another run moved
+    /// on, or in a folder being removed.
     async fn check_before_create(
         services: &AppServices,
         ready: &ReadyWorktree<'_>,
@@ -166,7 +164,10 @@ impl SessionManager {
             .load_node_pull_request(&record.worktree)
             .await?;
         let unchanged = latest.is_some_and(|latest| {
-            latest.generation == record.generation && latest.state == NodePullRequestState::Pushed
+            latest.generation == record.generation
+                && latest.state == NodePullRequestState::Pushed
+                && latest.intended_commit == record.intended_commit
+                && latest.pushed_commit == record.pushed_commit
         });
         if !unchanged {
             return Err(Halt::Status(NodePublishStatus::Problem(
@@ -241,16 +242,6 @@ impl SessionManager {
     }
 }
 
-/// The notice of `record`'s pull request, once it has one.
-pub(super) fn record_notice(record: &NodePullRequest) -> Option<NodePullRequestNotice<'_>> {
-    Some(NodePullRequestNotice {
-        display_id: record.display_id.as_deref()?,
-        forge: record.forge_kind?,
-        is_draft: record.is_draft,
-        node: &record.node_id,
-    })
-}
-
 /// Hands `detail` to the reducer as a lasting `[Pull Request]` notice of
 /// the session of `worktree`, which stores it and shows it in the chat.
 pub(super) fn write_node_notice(services: &AppServices, worktree: &TaskWorktreeId, detail: &str) {
@@ -271,20 +262,13 @@ async fn record_found(
     record: &NodePullRequest,
     head: &ag_forge::ReviewRequestHead,
 ) -> Result<(), Halt> {
-    let state = match head.state {
-        ReviewRequestState::Open => NodePullRequestState::Open,
-        ReviewRequestState::Merged => NodePullRequestState::Merged,
-        ReviewRequestState::Closed => NodePullRequestState::Closed,
-    };
+    let state = NodePullRequestState::of_forge(head.state);
     let found = NodePullRequestFound {
         display_id: head.display_id.clone(),
         forge_kind: ready.forge.forge_kind,
         web_url: head.web_url.clone(),
         title: clean_forge_title(&head.title)
-            .unwrap_or_default()
-            .chars()
-            .take(NODE_PULL_REQUEST_TITLE_MAX_CHARS)
-            .collect(),
+            .unwrap_or_else(|| NodePullRequestText::host_title(&record.worktree)),
         is_draft: head.is_draft,
     };
     applied(

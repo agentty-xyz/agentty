@@ -278,7 +278,7 @@ impl ForgeRemote {
     /// remote's repository, composed from the repository's web address and
     /// the number, never taken from the forge: GitHub `#12` or GitLab `!12`.
     /// Returns `None` for another forge's sign, or for anything after the
-    /// sign other than digits.
+    /// sign other than one to twenty digits, as many as a `u64` holds.
     #[must_use]
     pub fn review_request_url(&self, display_id: &str) -> Option<String> {
         let sign = match self.forge_kind {
@@ -286,7 +286,8 @@ impl ForgeRemote {
             ForgeKind::GitLab => '!',
         };
         let number = display_id.strip_prefix(sign)?;
-        let is_number = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+        let is_number =
+            (1..=20).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit());
 
         is_number.then(|| self.review_request_number_url(number))
     }

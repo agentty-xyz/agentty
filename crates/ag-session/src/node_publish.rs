@@ -471,7 +471,18 @@ pub struct NodePullRequestNotice<'facts> {
     pub node: &'facts str,
 }
 
-impl NodePullRequestNotice<'_> {
+impl<'facts> NodePullRequestNotice<'facts> {
+    /// The notice of the pull request `record` holds, once it has one.
+    #[must_use]
+    pub fn of_record(record: &'facts NodePullRequest) -> Option<Self> {
+        Some(Self {
+            display_id: record.display_id.as_deref()?,
+            forge: record.forge_kind?,
+            is_draft: record.is_draft,
+            node: &record.node_id,
+        })
+    }
+
     /// The host opened the draft into `base_branch` at `web_url`.
     #[must_use]
     pub fn opened(&self, base_branch: &str, web_url: &str) -> String {

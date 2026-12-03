@@ -488,6 +488,38 @@ fn a_forge_error_gives_its_problem_without_what_the_forge_said() {
 }
 
 #[test]
+fn a_records_notice_needs_its_display_id_and_forge() {
+    // Arrange
+    let pushed = record(1, Record::Pushed, Some(PUSHED), Some(PUSHED));
+    let open = NodePullRequest {
+        display_id: Some("!3".into()),
+        forge_kind: Some(ForgeKind::GitLab),
+        is_draft: false,
+        ..pushed.clone()
+    };
+
+    // Act
+    let notices = [
+        NodePullRequestNotice::of_record(&pushed),
+        NodePullRequestNotice::of_record(&open),
+    ];
+
+    // Assert
+    assert_eq!(
+        notices,
+        [
+            None,
+            Some(NodePullRequestNotice {
+                display_id: "!3",
+                forge: ForgeKind::GitLab,
+                is_draft: false,
+                node: "n",
+            })
+        ]
+    );
+}
+
+#[test]
 fn each_notice_prints_the_stored_display_id_with_its_forges_noun() {
     // Arrange
     let notice = |display_id, forge, is_draft| NodePullRequestNotice {
