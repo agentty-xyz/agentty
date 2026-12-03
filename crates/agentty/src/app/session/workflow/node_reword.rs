@@ -149,16 +149,14 @@ impl SessionManager {
         }) {
             return Ok(Some(NodePublishWait::UncleanCommitMessage));
         }
-        let Some((graph, _)) = graph_read else {
-            return Ok(None);
-        };
+        let graph = graph_read.map(|(graph, _)| graph);
         let rows = services
             .db()
             .task_worktrees()
             .list_task_worktrees(id.session_id.as_str())
             .await?;
         for row in rows {
-            if is_built_on(graph, &row.id, id)
+            if graph.is_some_and(|graph| is_built_on(graph, &row.id, id))
                 && records.load_node_pull_request(&row.id).await?.is_none()
             {
                 return Ok(Some(NodePublishWait::UncleanCommitUnderDependents));
