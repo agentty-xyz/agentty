@@ -1,6 +1,5 @@
 //! `ChatGPT` token endpoint request, decoding, and failure-mapping tests.
 
-use std::net::TcpListener;
 use std::time::Duration;
 
 use wiremock::matchers::{body_string, header, method, path};
@@ -193,13 +192,12 @@ async fn gives_up_on_a_token_endpoint_that_stops_responding() {
 
 #[tokio::test]
 async fn reports_an_unreachable_token_endpoint_as_transport_failure() {
-    // Arrange
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind free port");
-    let issuer = format!("http://{}", listener.local_addr().expect("local address"));
-    drop(listener);
+    // Arrange: the discard port, which nothing listens on. A port freed just
+    // before the request can be taken by another test in between.
+    let issuer = "http://127.0.0.1:9";
 
     // Act
-    let result = request_tokens(&http_client(), &issuer, &[]).await;
+    let result = request_tokens(&http_client(), issuer, &[]).await;
 
     // Assert
     assert!(matches!(result, Err(ChatGptAuthError::Transport(_))));

@@ -20,7 +20,7 @@ mod text;
 
 pub use envelope::{
     ProtocolSchemaInstructionMode, build_protocol_repair_prompt, prepend_protocol_instructions,
-    prepend_protocol_refresh_reminder, workspace_instructions,
+    prepend_protocol_refresh_reminder, prepend_response_contract, workspace_instructions,
 };
 pub use fence::diff_fence;
 pub use graph_proposal::{
@@ -54,5 +54,8 @@ pub use review::{
     FocusedReview, FocusedReviewDecision, FocusedReviewEvidence, FocusedReviewSeverity,
     FocusedReviewSide, FocusedReviewSuggestion,
 };
-pub use schema::{SchemaRequiredPolicy, agent_response_output_schema, protocol_output_schema};
+pub use schema::{
+    SchemaRequiredPolicy, agent_response_output_schema, bounded_protocol_output_schema,
+    protocol_output_schema,
+};
 pub use text::{escaped_json, escaped_json_string, is_hidden_character};

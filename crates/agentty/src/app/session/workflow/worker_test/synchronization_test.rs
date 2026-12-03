@@ -103,6 +103,7 @@ async fn test_apply_turn_result_syncs_linked_review_request_metadata_after_commi
         &context,
         TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
+            reads_only: false,
             generated_turn: None,
             is_user_message: false,
             forwards_prompt: false,
@@ -196,6 +197,7 @@ async fn test_apply_turn_result_skips_review_request_metadata_sync_when_auto_pus
         &context,
         TurnMetadata {
             published_upstream_ref: Some("origin/wt/session-id".to_string()),
+            reads_only: false,
             generated_turn: None,
             is_user_message: false,
             forwards_prompt: false,
@@ -325,6 +327,7 @@ async fn test_apply_turn_result_skips_background_push_while_sync_is_queued() {
     // Act
     let turn_metadata = TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,

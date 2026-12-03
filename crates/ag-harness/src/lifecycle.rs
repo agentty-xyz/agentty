@@ -256,10 +256,12 @@ pub enum LifecycleEventKind {
     },
     /// The model repeated one tool call, with the same arguments and the
     /// same result, or called unavailable tools under any names and arguments,
+    /// or fetched one result again each time context fitting had removed it,
     /// often enough that the turn nudged it to stop or, when `stopped`, failed.
     #[non_exhaustive]
     ToolCallsRepeated {
-        /// Identical calls within the recent-call window.
+        /// Identical calls within the recent-call window, or fetches of the
+        /// one result that kept being removed.
         repeats: usize,
         /// Whether the repetition failed the turn rather than nudging it.
         stopped: bool,
@@ -407,6 +409,10 @@ pub enum TurnErrorType {
     ContextBudget,
     /// The model kept repeating an identical tool call after a nudge.
     RepeatedToolCalls,
+    /// The model kept fetching again results that context fitting had
+    /// removed, after a correction: the task does not fit its context
+    /// window.
+    RemovedResultsRefetched,
     /// The turn reached this limit of its run's [`crate::RunLimits`].
     RunLimit(LimitKind),
     /// The turn's [`crate::budget::BudgetLedger`] refused a request at this
@@ -433,6 +439,7 @@ impl TurnErrorType {
             Self::ApprovalTimeout => crate::telemetry::ERROR_APPROVAL_TIMEOUT,
             Self::ContextBudget => crate::telemetry::ERROR_CONTEXT_BUDGET,
             Self::RepeatedToolCalls => crate::telemetry::ERROR_REPEATED_TOOL_CALLS,
+            Self::RemovedResultsRefetched => crate::telemetry::ERROR_REMOVED_RESULTS_REFETCHED,
             Self::RunLimit(LimitKind::ModelRequests) => {
                 crate::telemetry::ERROR_RUN_LIMIT_MODEL_REQUESTS
             }
@@ -1046,9 +1053,13 @@ impl ModelRequestLifecycle {
     ) {
         self.active = false;
         // A request without both counts has an unknown charge, not zero.
-        let usage = Usage::from_request(completion.as_ref().and_then(CompletionMetadata::usage));
+        let usage = Usage::from_completion(completion.as_ref());
         let pricing = self.pricing.filter(|_| usage.unreported_requests == 0);
-        let cost = pricing.map(|pricing| Cost::of(&usage, pricing));
+        // Only a model without prices costs what its endpoint reported.
+        let cost = match self.pricing {
+            Some(_) => pricing.map(|pricing| Cost::of(&usage, pricing)),
+            None => Cost::reported(completion.as_ref()),
+        };
         let cost_upper_bound = pricing.is_some_and(|pricing| {
             usage.cache_read > 0 && !pricing.for_prompt(usage.input).declares_cache_read()
         });

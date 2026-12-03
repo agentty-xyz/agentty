@@ -219,18 +219,9 @@ pub(in crate::app::session::workflow) async fn publishing(is_enabled: Option<boo
     let origin = origin.to_str().expect("UTF-8 origin");
     fixture.git(&["clone", "--quiet", "--bare", ".", origin]);
     fixture.git(&["remote", "add", "origin", origin]);
-    let mut forge = ag_forge::MockReviewRequestClient::new();
-    // The bare `origin` on disk stands for the GitHub repository.
-    forge.expect_detect_remote().returning(|repo_url| {
-        let repo_url = if repo_url.starts_with("https://") {
-            repo_url
-        } else {
-            format!("{REPOSITORY}.git")
-        };
-
-        ag_forge::detect_remote(&repo_url)
-    });
-    fixture.services.set_review_request_client(Arc::new(forge));
+    fixture
+        .services
+        .set_review_request_client(Arc::new(drafting_forge(Vec::new())));
     if let Some(is_enabled) = is_enabled {
         fixture
             .services
@@ -241,6 +232,7 @@ pub(in crate::app::session::workflow) async fn publishing(is_enabled: Option<boo
                 remote_name: "origin".into(),
                 repository_url: REPOSITORY.into(),
                 is_enabled,
+                identity: Some(allowed_identity()),
                 decided_at: 1,
             })
             .await
@@ -248,6 +240,108 @@ pub(in crate::app::session::workflow) async fn publishing(is_enabled: Option<boo
     }
 
     fixture
+}
+
+/// A forge on which the bare `origin` on disk stands for the GitHub
+/// repository, and which answers nothing else unless a test adds it.
+pub(in crate::app::session::workflow) fn github_forge() -> ag_forge::MockReviewRequestClient {
+    let mut forge = ag_forge::MockReviewRequestClient::new();
+    forge.expect_detect_remote().returning(|repo_url| {
+        let repo_url = if repo_url.starts_with("https://") {
+            repo_url
+        } else {
+            format!("{REPOSITORY}.git")
+        };
+
+        ag_forge::detect_remote(&repo_url)
+    });
+
+    forge
+}
+
+/// [`github_forge`] where no branch has a pull request until a draft is
+/// opened, each draft numbered from 1, and every pull request reads as
+/// open with no conflict; a lookup of one of `unreachable` branches fails.
+pub(in crate::app::session::workflow) fn drafting_forge(
+    unreachable: Vec<String>,
+) -> ag_forge::MockReviewRequestClient {
+    drafting_forge_with_checks(unreachable, || {
+        Ok(ag_forge::ReviewRequestAttention::default())
+    })
+}
+
+/// [`drafting_forge`] whose checks of an open pull request answer
+/// `checks`.
+pub(in crate::app::session::workflow) fn drafting_forge_with_checks(
+    unreachable: Vec<String>,
+    checks: impl Fn() -> Result<ag_forge::ReviewRequestAttention, ag_forge::ReviewRequestError>
+    + Send
+    + 'static,
+) -> ag_forge::MockReviewRequestClient {
+    let mut forge = github_forge();
+    forge
+        .expect_fetch_review_request_checks()
+        .returning(move |_, _| {
+            let answer = checks();
+
+            Box::pin(async move { answer })
+        });
+    forge
+        .expect_find_all_by_source_branch()
+        .returning(move |_, branch| {
+            let found = if unreachable.contains(&branch) {
+                Err(ag_forge::ReviewRequestError::OperationFailed {
+                    forge_kind: ag_session::ForgeKind::GitHub,
+                    message: "unavailable".into(),
+                })
+            } else {
+                Ok(Vec::new())
+            };
+
+            Box::pin(async move { found })
+        });
+    let opened = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    forge
+        .expect_create_review_request()
+        .returning(move |_, input| {
+            let number = opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+
+            Box::pin(async move { Ok(created(&format!("#{number}"), &input)) })
+        });
+    forge
+        .expect_review_request_head()
+        .returning(|remote, display_id| {
+            let head = ag_forge::ReviewRequestHead {
+                head_commit: "a".repeat(40),
+                is_draft: true,
+                state: ag_forge::ReviewRequestState::Open,
+                target_branch: "main".into(),
+                title: "Add the api".into(),
+                web_url: remote.review_request_url(&display_id).expect("an identity"),
+                display_id,
+            };
+
+            Box::pin(async move { Ok(head) })
+        });
+
+    forge
+}
+
+/// What a forge answers for a draft it opened as `display_id` from `input`.
+pub(in crate::app::session::workflow) fn created(
+    display_id: &str,
+    input: &ag_forge::CreateReviewRequestInput,
+) -> ag_forge::ReviewRequestSummary {
+    ag_forge::ReviewRequestSummary {
+        display_id: display_id.into(),
+        forge_kind: ag_session::ForgeKind::GitHub,
+        source_branch: input.source_branch.clone(),
+        state: ag_forge::ReviewRequestState::Open,
+        status_summary: None,
+        target_branch: input.target_branch.clone(),
+        title: input.title.clone(),
+        web_url: "https://forge.invalid/answered-by-the-forge".into(),
+    }
 }
 
 /// Git whose `origin` is at `repo_url` and refused as `refusal`, each read
@@ -554,6 +648,10 @@ async fn a_stacked_worktree_needs_the_pull_request_below_open_on_its_base() {
     );
     let api = committed_worktree(&fixture, "api", "main").await;
     let ui = committed_worktree(&fixture, "ui", &api.branch()).await;
+    // Only this test records the pull request of `api`.
+    fixture
+        .services
+        .set_review_request_client(Arc::new(drafting_forge(vec![api.branch()])));
     let api_head = git_in(&fixture.folder(&api), &["rev-parse", "HEAD"]);
     let without_record = api_status(&fixture, &ui).await;
     let records = fixture.services.db().node_pull_requests();
@@ -727,6 +825,135 @@ async fn a_head_found_ready_before_is_not_read_again() {
 }
 
 #[tokio::test]
+async fn a_ready_range_is_read_again_once_the_allowed_identity_differs() {
+    // Arrange: a run found `api` ready under another identity than the one
+    // the decision allows now; reading its history again finds too many
+    // commits.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = committed_worktree(&fixture, "api", "main").await;
+    let NodePublishStatus::Ready { base, head, .. } = ready_at(&fixture, &api).await else {
+        return;
+    };
+    let previous = SessionNodePublishStatus::Worktrees(
+        [(
+            api.clone(),
+            NodePublishStatus::Ready {
+                base,
+                head,
+                identity: Some(ag_session::CommitIdentity {
+                    name: "Someone".into(),
+                    email: "someone@example.com".into(),
+                }),
+            },
+        )]
+        .into(),
+    );
+    fixture
+        .services
+        .set_git_client(Arc::new(real_git_with_range(Some(
+            ag_git::CommitRange::TooManyCommits,
+        ))));
+
+    // Act
+    let again = find_after(&fixture, &previous).await.status;
+
+    // Assert
+    assert_eq!(
+        statuses(again)[&api],
+        waits(NodePublishWait::TooManyCommits)
+    );
+}
+
+#[tokio::test]
+async fn a_commit_another_identity_wrote_or_committed_waits_naming_it() {
+    // Arrange: one worktree holds a commit someone else wrote, another one
+    // the allowed identity wrote and someone else committed.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[]), standalone("ui", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = ready_worktree(&fixture, "api", "main").await;
+    let ui = ready_worktree(&fixture, "ui", "main").await;
+    let someone = [
+        "-c",
+        "user.name=Someone",
+        "-c",
+        "user.email=someone@example.com",
+    ];
+    git_in(
+        &fixture.folder(&api),
+        &[
+            someone.as_slice(),
+            &["commit", "--quiet", "--allow-empty", "-m", "Add api"],
+        ]
+        .concat(),
+    );
+    git_in(
+        &fixture.folder(&ui),
+        &[
+            someone.as_slice(),
+            &[
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--author",
+                "Test <test@test.com>",
+                "-m",
+                "Add ui",
+            ],
+        ]
+        .concat(),
+    );
+    let head = |id: &TaskWorktreeId| git_in(&fixture.folder(id), &["rev-parse", "HEAD"]);
+
+    // Act
+    let found = statuses(find(&fixture).await);
+
+    // Assert
+    assert_eq!(
+        found[&api],
+        waits(NodePublishWait::OtherIdentity { commit: head(&api) })
+    );
+    assert_eq!(
+        found[&ui],
+        waits(NodePublishWait::OtherIdentity { commit: head(&ui) })
+    );
+}
+
+#[tokio::test]
+async fn a_decision_naming_no_identity_allows_nothing() {
+    // Arrange
+    let fixture = publishing(None).await;
+    fixture
+        .services
+        .db()
+        .node_pull_requests()
+        .record_session_node_publish(&SessionNodePublish {
+            session_id: SESSION.into(),
+            remote_name: "origin".into(),
+            repository_url: REPOSITORY.into(),
+            is_enabled: true,
+            identity: None,
+            decided_at: 1,
+        })
+        .await
+        .expect("decision");
+
+    // Act
+    let found = find(&fixture).await;
+
+    // Assert
+    assert_eq!(found, held(waits(NodePublishWait::AwaitingConsent)));
+}
+
+#[tokio::test]
 async fn a_ready_range_is_read_again_once_its_head_or_its_base_differs() {
     // Arrange: a run found `api` ready; then an unclean commit lands on it.
     // Another worktree holds an unclean commit below a clean head, and an
@@ -750,6 +977,7 @@ async fn a_ready_range_is_read_again_once_its_head_or_its_base_differs() {
         NodePublishStatus::Ready {
             base: unclean,
             head: git_in(&fixture.folder(&ui), &["rev-parse", "HEAD"]),
+            identity: Some(allowed_identity()),
         },
     );
 
@@ -897,6 +1125,7 @@ fn ready_before() -> SessionNodePublishStatus {
             NodePublishStatus::Ready {
                 base: "e".repeat(40),
                 head: "f".repeat(40),
+                identity: Some(allowed_identity()),
             },
         )]
         .into(),
@@ -911,6 +1140,16 @@ pub(in crate::app::session::workflow) async fn ready_at(
     NodePublishStatus::Ready {
         base: fixture.row(id).await.base_commit.expect("base commit"),
         head: git_in(&fixture.folder(id), &["rev-parse", "HEAD"]),
+        identity: Some(allowed_identity()),
+    }
+}
+
+/// The identity the fixture's decision allows: the one its repository's
+/// configuration commits under.
+pub(in crate::app::session::workflow) fn allowed_identity() -> ag_session::CommitIdentity {
+    ag_session::CommitIdentity {
+        name: "Test".into(),
+        email: "test@test.com".into(),
     }
 }
 
@@ -1047,7 +1286,7 @@ pub(in crate::app::session::workflow) fn graph_of(nodes: Vec<GraphNode>) -> Exec
 }
 
 /// A writer in `env_id`.
-fn writer(node_id: &str, env_id: EnvId) -> GraphNode {
+pub(in crate::app::session::workflow) fn writer(node_id: &str, env_id: EnvId) -> GraphNode {
     let mut node = ag_session::test_support::graph_node(node_id, SESSION);
     node.definition.read_only = false;
     node.env_id = env_id;
@@ -1112,6 +1351,20 @@ fn real_git_without_history_reads() -> ag_git::MockGitClient {
 /// Git that runs real Git for every read of a check except the history
 /// read, which answers `range`, or is never expected without one.
 fn real_git_with_range(range: Option<ag_git::CommitRange>) -> ag_git::MockGitClient {
+    real_git_with_range_and_hook(range, None)
+}
+
+/// A step run once a worktree's cleanliness was read.
+type AfterCleanRead =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+/// [`real_git_with_range`] that also runs `after_clean_read`, if any, once a
+/// worktree's cleanliness was read: between the first reads of a check and
+/// the ones beside the push.
+fn real_git_with_range_and_hook(
+    range: Option<ag_git::CommitRange>,
+    after_clean_read: Option<AfterCleanRead>,
+) -> ag_git::MockGitClient {
     let mut git = ag_git::MockGitClient::new();
     git.expect_repo_url()
         .returning(|folder| RealGitClient.repo_url(folder));
@@ -1119,8 +1372,19 @@ fn real_git_with_range(range: Option<ag_git::CommitRange>) -> ag_git::MockGitCli
         .returning(|folder, remote| RealGitClient.remote_refusal(folder, remote));
     git.expect_remote_url()
         .returning(|folder, remote| RealGitClient.remote_url(folder, remote));
-    git.expect_is_worktree_clean()
-        .returning(|folder| RealGitClient.is_worktree_clean(folder));
+    git.expect_is_worktree_clean().returning(move |folder| {
+        let read = RealGitClient.is_worktree_clean(folder);
+        let after = after_clean_read.clone();
+
+        Box::pin(async move {
+            let clean = read.await;
+            if let Some(after) = after {
+                after().await;
+            }
+
+            clean
+        })
+    });
     git.expect_head_hash()
         .returning(|folder| RealGitClient.head_hash(folder));
     git.expect_ref_hash()
@@ -1186,4 +1450,50 @@ fn each_object_store_refusal_holds_the_worktree_at_its_own_stage() {
         // Assert
         assert_eq!(stage, expected);
     }
+}
+
+#[tokio::test]
+async fn a_decision_whose_identity_changed_during_the_run_holds_the_push() {
+    // Arrange: `api` was found ready under the identity the decision allowed
+    // at the start of the run; the decision names another by the time the
+    // worktree is about to be pushed.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = committed_worktree(&fixture, "api", "main").await;
+    let previous =
+        SessionNodePublishStatus::Worktrees([(api.clone(), ready_at(&fixture, &api).await)].into());
+    let db = fixture.services.db().clone();
+    let change: AfterCleanRead = Arc::new(move || {
+        let db = db.clone();
+
+        Box::pin(async move {
+            db.node_pull_requests()
+                .record_session_node_publish(&SessionNodePublish {
+                    session_id: SESSION.into(),
+                    remote_name: "origin".into(),
+                    repository_url: REPOSITORY.into(),
+                    is_enabled: true,
+                    identity: Some(ag_session::CommitIdentity {
+                        name: "Someone".into(),
+                        email: "someone@example.com".into(),
+                    }),
+                    decided_at: 2,
+                })
+                .await
+                .expect("a decision");
+        })
+    });
+    fixture
+        .services
+        .set_git_client(Arc::new(real_git_with_range_and_hook(None, Some(change))));
+
+    // Act
+    let found = find_after(&fixture, &previous).await.status;
+
+    // Assert
+    assert_eq!(statuses(found)[&api], waits(NodePublishWait::NotConsented));
 }

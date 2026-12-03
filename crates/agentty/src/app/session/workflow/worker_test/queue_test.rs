@@ -126,7 +126,7 @@ async fn test_process_queued_message_clears_queue_when_user_stops_running_turn()
         .pop_queued_message()
         .expect("queued message should be available");
     let turn_result =
-        SessionWorkerService::process_queued_message(&context, &run_client, message).await;
+        SessionWorkerService::process_queued_message(&context, &run_client, message, false).await;
     SessionWorkerService::clear_queued_messages_after_stop(&context, turn_result.as_ref());
 
     // Assert — first prompt was dispatched, the stopped result propagated,
@@ -222,6 +222,7 @@ async fn test_apply_turn_result_skips_background_push_while_messages_are_queued(
     // Act
     let turn_metadata = TurnMetadata {
         published_upstream_ref: Some("origin/wt/session-id".to_string()),
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,
@@ -657,6 +658,7 @@ async fn worker_turn_telemetry_tracks_success_and_interruption_but_excludes_fail
             prompt: "private prompt".into(),
             turn_metadata: TurnMetadata {
                 published_upstream_ref: None,
+                reads_only: false,
                 generated_turn: None,
                 is_user_message: false,
                 forwards_prompt: false,
@@ -1159,7 +1161,7 @@ async fn test_process_queued_message_that_cannot_record_its_operation_does_not_r
         .pop_queued_message()
         .expect("queued message should be available");
     let turn_result =
-        SessionWorkerService::process_queued_message(&context, &run_client, message).await;
+        SessionWorkerService::process_queued_message(&context, &run_client, message, false).await;
 
     // Assert
     assert!(turn_result.is_none());
@@ -1171,4 +1173,70 @@ async fn test_process_queued_message_that_cannot_record_its_operation_does_not_r
         .unwrap_or_default();
     assert!(transcript.contains("queued first"));
     assert!(transcript.contains("[Queue Error] The queued message could not start"));
+}
+
+#[tokio::test]
+/// Verifies that a queued message the worker drains as a read-only
+/// orchestrator turn records that kind and runs read-only.
+async fn a_queued_message_drained_as_a_read_only_orchestrator_turn_records_its_kind() {
+    // Arrange: the agent records how the turn ran and what its operation
+    // was stored as, then the user stops it.
+    let seen = Arc::new(Mutex::new(None));
+    let (context, db, _queue_handle, _base_dir) = queue_test_context(
+        MockAgentChannel::new(),
+        VecDeque::from([queued_message(0, "What is running?")]),
+        Status::InProgress,
+    )
+    .await;
+    let mut mock_channel = MockAgentChannel::new();
+    let (seen_by_agent, operations) = (Arc::clone(&seen), db.clone());
+    mock_channel
+        .expect_run_turn()
+        .times(1)
+        .returning(move |_, request, _| {
+            let (seen, operations) = (Arc::clone(&seen_by_agent), operations.clone());
+            Box::pin(async move {
+                let kinds = operations
+                    .operations()
+                    .load_unfinished_session_operations()
+                    .await
+                    .expect("operations")
+                    .into_iter()
+                    .map(|operation| operation.kind)
+                    .collect::<Vec<_>>();
+                *seen.lock().expect("seen") = Some((request.permission_mode, kinds));
+
+                Err(AgentError::InterruptedByUser(
+                    "[Stopped] Session interrupted by user.".to_string(),
+                ))
+            })
+        });
+    mock_channel
+        .expect_shutdown_session()
+        .returning(|_| Box::pin(async { Ok(()) }));
+    let context = SessionWorkerContext {
+        session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
+        ..context
+    };
+    let message = context
+        .pop_queued_message()
+        .expect("queued message should be available");
+
+    // Act
+    let _ = SessionWorkerService::process_queued_message(
+        &context,
+        &auto_commit_run_client(),
+        message,
+        true,
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        *seen.lock().expect("seen"),
+        Some((
+            ag_contracts::PermissionMode::ReadOnly,
+            vec!["orchestrator_turn".to_string()]
+        ))
+    );
 }

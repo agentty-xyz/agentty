@@ -376,11 +376,14 @@ async fn registered_builtin_configurations_execute_through_the_selected_client()
         let client = ModelConfiguration::new(*provider, model)
             .base_url(server.uri())
             .client_from_environment(|name| {
-                Ok(if name == "CHATGPT_AUTH_FILE" {
-                    auth_file_value.clone()
+                if name == "CHATGPT_AUTH_FILE" {
+                    Ok(auth_file_value.clone())
+                } else if name == provider.api_key_environment() {
+                    Ok("fixture-key".into())
                 } else {
-                    "fixture-key".into()
-                })
+                    // A provider's other settings keep their defaults.
+                    Err(std::env::VarError::NotPresent)
+                }
             })
             .expect("client");
         let metadata = client.metadata().clone();

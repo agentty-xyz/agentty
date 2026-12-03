@@ -291,6 +291,7 @@ pub struct ProviderSpec {
     pub(crate) query: Vec<(String, String)>,
     pub(crate) reasoning: ReasoningMapping,
     pub(crate) replay: HistoryReplay,
+    pub(crate) reported_cost: ReportedCost,
     pub(crate) response_format_with_tools: bool,
     pub(crate) retry: RetryPolicy,
     pub(crate) session_header: SessionHeader,
@@ -341,6 +342,16 @@ pub(crate) enum SessionHeader {
     Sent,
     /// Send the key in the body only.
     Unsent,
+}
+
+/// Whether a Chat Completions response's `usage.cost` is read as the amount
+/// the endpoint charged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReportedCost {
+    /// Surface no cost, whatever the endpoint sends.
+    Ignored,
+    /// Read `usage.cost` as US dollars.
+    Read,
 }
 
 /// Whether a streamed Chat Completions request asks for its usage.
@@ -397,6 +408,7 @@ impl fmt::Debug for ProviderSpec {
                 &self.response_format_with_tools,
             )
             .field("replay", &self.replay)
+            .field("reported_cost", &self.reported_cost)
             .field("overflow_markers", &self.overflow_markers)
             .field("retry", &self.retry)
             .field("stream_usage", &self.stream_usage)
@@ -476,6 +488,7 @@ impl ProviderSpec {
                 ReasoningMapping::Effort(EffortNames::default())
             },
             replay: HistoryReplay::default(),
+            reported_cost: ReportedCost::Ignored,
             response_format_with_tools: false,
             retry: RetryPolicy::default(),
             session_header: SessionHeader::Unsent,
@@ -654,6 +667,24 @@ impl ProviderSpec {
     #[must_use]
     pub fn with_prompt_cache_key(mut self, prompt_cache_key: bool) -> Self {
         self.prompt_cache_key = prompt_cache_key;
+
+        self
+    }
+
+    /// Sets whether a Chat Completions response's `usage.cost` is read as
+    /// the amount the endpoint charged for it, in US dollars, into
+    /// [`crate::CompletionUsage::cost_micro_usd`]; off by default, so a
+    /// response reports no cost. Turn it on only for an endpoint known to
+    /// report its charge that way, as gateways such as `OpenRouter` do.
+    /// Nothing is sent to ask for it. Only Chat Completions reads it, so
+    /// either other protocol fails validation with it on.
+    #[must_use]
+    pub fn with_reported_cost(mut self, reported_cost: bool) -> Self {
+        self.reported_cost = if reported_cost {
+            ReportedCost::Read
+        } else {
+            ReportedCost::Ignored
+        };
 
         self
     }
@@ -1036,6 +1067,8 @@ impl ProviderSpec {
                     Some("reasoning-content replay or tool-result names")
                 } else if self.stream_usage == StreamUsage::Requested {
                     Some("`stream_options.include_usage`")
+                } else if self.reported_cost == ReportedCost::Read {
+                    Some("a reported cost")
                 } else {
                     None
                 }
@@ -1077,6 +1110,8 @@ impl ProviderSpec {
             Some("a prompt cache key")
         } else if self.stream_usage == StreamUsage::Requested {
             Some("`stream_options.include_usage`")
+        } else if self.reported_cost == ReportedCost::Read {
+            Some("a reported cost")
         } else {
             None
         }

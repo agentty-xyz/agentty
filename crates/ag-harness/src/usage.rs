@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Pricing, PricingSource};
+use crate::model::CompletionMetadata;
 use crate::run::Usage;
 use crate::turn::{ModelRequestActivity, TurnOutcome, TurnReport};
 
@@ -37,6 +38,12 @@ const TOKENS_PER_MTOK: u128 = 1_000_000;
 /// A model without [`Pricing`], such as a host model nobody priced, an
 /// OpenAI-compatible server, or a plan-billed `ChatGPT` model whose marginal
 /// requests are not metered, has no cost: `Option<Cost>` is `None` there.
+/// Only a request to such a model costs what its endpoint reported it
+/// charged, as a gateway such as `OpenRouter` does with a Chat Completions
+/// response's usage: the sum over the request's responses that reported an
+/// amount, discarded ones included, as [`PricingSource::Endpoint`]. The
+/// amount is taken to be US dollars, and the router rounds each to the
+/// nearest micro-USD, halves up. A model with [`Pricing`] ignores it.
 /// On the wire it is `{"micro_usd": 1250, "pricing": "built_in"}`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[non_exhaustive]
@@ -74,16 +81,67 @@ impl Cost {
         }
     }
 
-    /// Returns the summed [`crate::turn::ModelRequestActivity::cost`] of
-    /// every model request in `report`, each priced at the prices of the
-    /// model that answered it, or `None` without the run model's `pricing`
-    /// or when any request's model had none.
-    pub(crate) fn of_report(report: &TurnReport, pricing: Option<Pricing>) -> Option<Self> {
-        report
-            .model_requests()
+    /// Returns the cost of one request answered with `completion`: its
+    /// usage at the answering model's `pricing`, or, only for a model
+    /// without any, the amount its endpoint reported ([`Self::reported`]);
+    /// `None` without either. A reported amount need not be the whole
+    /// charge, such as a gateway's fee on a request billed to the user's own
+    /// provider key, so it never replaces prices.
+    pub(crate) fn of_completion(
+        completion: Option<&CompletionMetadata>,
+        pricing: Option<Pricing>,
+    ) -> Option<Self> {
+        match pricing {
+            Some(pricing) => Some(Self::of(&Usage::from_completion(completion), pricing)),
+            None => Self::reported(completion),
+        }
+    }
+
+    /// Returns the amount the endpoint reported it charged for the request
+    /// answered with `completion`, summed over its responses that reported
+    /// one, discarded ones included; `None` when none did.
+    pub(crate) fn reported(completion: Option<&CompletionMetadata>) -> Option<Self> {
+        let completion = completion?;
+
+        completion
+            .discarded_usage()
             .iter()
-            .map(ModelRequestActivity::cost)
-            .fold(pricing.map(Self::zero), Self::sum)
+            .chain(completion.usage())
+            .filter_map(|usage| usage.cost_micro_usd())
+            .reduce(u64::saturating_add)
+            .map(|micro_usd| Self {
+                micro_usd,
+                pricing: PricingSource::Endpoint,
+            })
+    }
+
+    /// Returns the summed [`crate::turn::ModelRequestActivity::cost`] of
+    /// every model request in `report`, as [`Self::of_requests`] sums them.
+    pub(crate) fn of_report(report: &TurnReport, pricing: Option<Pricing>) -> Option<Self> {
+        Self::of_requests(report.model_requests(), pricing)
+    }
+
+    /// Returns the summed [`crate::turn::ModelRequestActivity::cost`] of
+    /// `requests`, each priced at the prices of the model that answered it,
+    /// or `None` without the run model's `pricing` or when any request's
+    /// model had none. Once an endpoint reported the cost of any request,
+    /// the run model needs no `pricing`, but the rule stays that a total
+    /// needs every request to have a cost: one request without a cost
+    /// makes the sum `None`, although a budget ledger has already spent
+    /// what the other requests reported.
+    pub(crate) fn of_requests(
+        requests: &[ModelRequestActivity],
+        pricing: Option<Pricing>,
+    ) -> Option<Self> {
+        let costs = || requests.iter().map(ModelRequestActivity::cost);
+        if costs()
+            .flatten()
+            .any(|cost| cost.pricing == PricingSource::Endpoint)
+        {
+            return costs().reduce(Self::sum).flatten();
+        }
+
+        costs().fold(pricing.map(Self::zero), Self::sum)
     }
 
     /// Adds a request's `cost` to a running `total`, which stays `None`
@@ -188,6 +246,7 @@ struct StoredCost {
 #[serde(rename_all = "snake_case")]
 enum StoredPricingSource {
     BuiltIn,
+    Endpoint,
     Host,
     Mixed,
 }
@@ -203,6 +262,7 @@ impl From<&TurnUsage> for StoredTurnUsage {
                 micro_usd: cost.micro_usd,
                 pricing: match cost.pricing {
                     PricingSource::BuiltIn => StoredPricingSource::BuiltIn,
+                    PricingSource::Endpoint => StoredPricingSource::Endpoint,
                     PricingSource::Host => StoredPricingSource::Host,
                     PricingSource::Mixed => StoredPricingSource::Mixed,
                 },
@@ -222,6 +282,7 @@ impl From<StoredTurnUsage> for TurnUsage {
                 micro_usd: cost.micro_usd,
                 pricing: match cost.pricing {
                     StoredPricingSource::BuiltIn => PricingSource::BuiltIn,
+                    StoredPricingSource::Endpoint => PricingSource::Endpoint,
                     StoredPricingSource::Host => PricingSource::Host,
                     StoredPricingSource::Mixed => PricingSource::Mixed,
                 },

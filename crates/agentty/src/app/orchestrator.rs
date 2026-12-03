@@ -1635,7 +1635,18 @@ impl App {
                 continue;
             }
             let worktree = if *in_own_worktree {
-                format!(" {OWNED_WORKTREE_CANCEL_DROPS}.")
+                let open_pull_requests = self
+                    .stay_open_clause(session_id.as_str(), Some((graph_id, node_id)))
+                    .await;
+
+                format!(
+                    " {OWNED_WORKTREE_CANCEL_DROPS}.{}",
+                    if open_pull_requests.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {open_pull_requests}")
+                    }
+                )
             } else {
                 String::new()
             };

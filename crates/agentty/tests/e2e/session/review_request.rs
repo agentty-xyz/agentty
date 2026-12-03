@@ -113,14 +113,6 @@ fn seed_successful_review_request_publish(
         .find(|path| path.is_file())
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "git not found"))?;
     let git_path = env.stub_bin.join("git");
-    // Branch-existence lookups see only the published `main` review target.
-    let remote_lookup = r#"if [ "$1" = "ls-remote" ] && [ "$2" = "--heads" ]; then
-  case "$4" in
-    main) printf 'main\trefs/heads/main\n' ;;
-  esac
-  exit 0
-fi
-"#;
     let push_lease_guard = if remote_branch_was_deleted {
         format!(
             r#"  case "$*" in
@@ -134,15 +126,23 @@ fi
     };
     let script = format!(
         r#"#!/bin/sh
-if [ "$1" = "ls-remote" ] && [ "$2" = "--refs" ]; then
-  published_hash=$('{}' rev-parse HEAD)
-  printf '%s\trefs/heads/main\n%s\trefs/heads/{review_branch_name}\n' "$published_hash" "$published_hash"
-  exit 0
+# Options are matched anywhere: host Git inserts its own before them.
+# Branch-existence lookups see only the published `main` review target.
+if [ "$1" = "ls-remote" ]; then
+  case " $* " in
+    *" --refs "*)
+      published_hash=$('{}' rev-parse HEAD)
+      printf '%s\trefs/heads/main\n%s\trefs/heads/{review_branch_name}\n' "$published_hash" "$published_hash"
+      exit 0
+      ;;
+    *" --heads "*" main ") printf 'main\trefs/heads/main\n'; exit 0 ;;
+    *" --heads "*) exit 0 ;;
+  esac
 fi
-if [ "$1" = "fetch" ] && [ "$2" = "--no-tags" ]; then
-  exit 0
+if [ "$1" = "fetch" ]; then
+  case " $* " in *" --no-tags "*) exit 0 ;; esac
 fi
-{remote_lookup}if [ "$1" = "push" ]; then
+if [ "$1" = "push" ]; then
 {push_lease_guard}  {hold_push}
   case " $* " in
     *" --porcelain "*) printf '*\tHEAD:refs/heads/{review_branch_name}\t[new branch]\n' ;;

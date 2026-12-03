@@ -704,6 +704,7 @@ async fn native_excluded_commands_run_with_only_a_host_controlled_environment() 
     let stdout = result["stdout"].as_str().expect("stdout");
     assert!(stdout.contains("EXCLUDED_ONLY=passed\n"), "{result}");
     assert!(stdout.contains("PATH=/usr/bin:/bin\n"), "{result}");
+    assert!(stdout.contains("GIT_NO_LAZY_FETCH=1\n"), "{result}");
     assert!(!stdout.contains("SANDBOX_ONLY"), "{result}");
     assert!(!stdout.contains("TMPDIR"), "{result}");
 }

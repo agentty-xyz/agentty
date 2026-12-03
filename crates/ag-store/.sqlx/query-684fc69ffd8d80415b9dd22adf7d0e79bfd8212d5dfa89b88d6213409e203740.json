@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT session_id AS \"session_id!: String\",\n       id AS \"id!: String\",\n       graph_id,\n       node_id,\n       base_ref,\n       base_commit,\n       size_bytes,\n       is_size_lower_bound AS \"is_size_lower_bound: bool\",\n       state AS \"state: TaskWorktreeState\",\n       created_at,\n       updated_at\nFROM task_worktree\nWHERE session_id = ?\nORDER BY created_at, id\n",
+  "query": "\nSELECT session_id AS \"session_id!: String\",\n       id AS \"id!: String\",\n       graph_id,\n       node_id,\n       base_ref,\n       base_commit,\n       restack_from_commit,\n       restack_from_base_ref,\n       restack_from_base_commit,\n       size_bytes,\n       is_size_lower_bound AS \"is_size_lower_bound: bool\",\n       state AS \"state: TaskWorktreeState\",\n       created_at,\n       updated_at\nFROM task_worktree\nWHERE session_id = ?\nORDER BY created_at, id\n",
   "describe": {
     "columns": [
       {
@@ -70,8 +70,41 @@
         }
       },
       {
-        "name": "size_bytes",
+        "name": "restack_from_commit",
         "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "restack_from_commit"
+          }
+        }
+      },
+      {
+        "name": "restack_from_base_ref",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "restack_from_base_ref"
+          }
+        }
+      },
+      {
+        "name": "restack_from_base_commit",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_worktree",
+            "name": "restack_from_base_commit"
+          }
+        }
+      },
+      {
+        "name": "size_bytes",
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -82,7 +115,7 @@
       },
       {
         "name": "is_size_lower_bound: bool",
-        "ordinal": 7,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +126,7 @@
       },
       {
         "name": "state: TaskWorktreeState",
-        "ordinal": 8,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +137,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 9,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +148,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 10,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -136,11 +169,14 @@
       true,
       true,
       true,
+      true,
+      true,
+      true,
       false,
       false,
       false,
       false
     ]
   },
-  "hash": "1d8bed481d2a50dfb3f640b0463e25f33514b2e07c2af5911260091a98d83d8a"
+  "hash": "684fc69ffd8d80415b9dd22adf7d0e79bfd8212d5dfa89b88d6213409e203740"
 }

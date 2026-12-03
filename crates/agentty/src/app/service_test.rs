@@ -1058,6 +1058,10 @@ fn session_event_labels_preserve_variant_identity() {
             notice: "Working".to_string(),
             session_id: session_id.clone(),
         },
+        AppEvent::SessionWorkflowNoticeWritten {
+            notice: "Opened".to_string(),
+            session_id: session_id.clone(),
+        },
         AppEvent::PublishedBranchSyncUpdated {
             persistent_notice: None,
             session_id: session_id.clone(),

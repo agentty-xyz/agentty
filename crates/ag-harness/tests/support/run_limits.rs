@@ -443,8 +443,10 @@ async fn runs_within_their_limits_behave_like_unlimited_runs() -> Result<(), Box
         );
         assert_eq!((outcome.usage.input, outcome.usage.output), (20, 10));
     }
-    // A tool call's summary ends with `; <duration>)`, measured time that
-    // differs between runs under load, so each summary is compared without it.
+    // A tool call carries its measured time twice: its summary ends with
+    // `; <duration>)` and its `duration` field holds the same measurement.
+    // Measured time differs between runs under load, so each call is compared
+    // without either.
     let kinds = |events: &[RunEvent]| -> Vec<RunEventKind> {
         events
             .iter()
@@ -460,6 +462,7 @@ async fn runs_within_their_limits_behave_like_unlimited_runs() -> Result<(), Box
                         .rfind("; ")
                         .expect("a tool call summary ends with its duration");
                     call.summary.truncate(duration);
+                    call.duration = None;
                 }
 
                 kind

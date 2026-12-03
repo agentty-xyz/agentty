@@ -37,6 +37,7 @@ fn labels_are_stable() {
         CostBasis::ListPrice,
         CostBasis::HostPrice,
         CostBasis::AgentReported,
+        CostBasis::EndpointReported,
         CostBasis::Mixed,
     ]
     .map(CostBasis::as_str);
@@ -53,7 +54,16 @@ fn labels_are_stable() {
             "other"
         ]
     );
-    assert_eq!(bases, ["list", "host", "agent_reported", "mixed"]);
+    assert_eq!(
+        bases,
+        [
+            "list",
+            "host",
+            "agent_reported",
+            "endpoint_reported",
+            "mixed"
+        ]
+    );
 }
 
 #[test]

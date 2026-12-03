@@ -362,7 +362,7 @@ pub(crate) fn platform_actions(view: PlatformTabView<'_>) -> Vec<HelpAction> {
 /// sign-in actions while signed out or signing in, and, once signed in,
 /// sign-out and either the remote-control actions of a registered Agentty
 /// or another account check, with the keep-on toggle once the check
-/// answered.
+/// answered and the Sync project choice while Sync is on.
 pub(crate) fn platform_tab_actions(view: PlatformTabView<'_>) -> Vec<HelpAction> {
     match &view.platform.state {
         PlatformState::SignedOut { .. } => {
@@ -398,6 +398,13 @@ pub(crate) fn platform_tab_actions(view: PlatformTabView<'_>) -> Vec<HelpAction>
                     "keep on",
                     "a",
                     "Toggle starting remote control whenever Agentty starts",
+                ));
+            }
+            if account.sync {
+                actions.push(HelpAction::new(
+                    "sync project",
+                    "p",
+                    "Choose the platform's Sync project of the active project",
                 ));
             }
             actions.push(HelpAction::new("sign out", "l", "Sign out of the platform"));

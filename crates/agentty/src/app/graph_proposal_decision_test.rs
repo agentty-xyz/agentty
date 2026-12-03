@@ -130,7 +130,7 @@ async fn decision_accepts_only_contract_words_and_gates_approval() {
         run_client.expect_submit().once().returning(move |request| {
             assert_eq!(request.folder, PathBuf::from("/workspace/session"));
             assert_eq!(request.permission_mode, PermissionMode::ReadOnly);
-            assert_eq!(request.request_kind, AgentRequestKind::UtilityPrompt);
+            assert_eq!(request.request_kind, AgentRequestKind::TextGeneration);
             assert_eq!(
                 request
                     .provider_call_budget

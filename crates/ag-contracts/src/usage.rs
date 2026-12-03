@@ -67,6 +67,9 @@ pub enum CostBasis {
     HostPrice,
     /// The agent's own estimate, such as Claude Code's per-model `costUSD`.
     AgentReported,
+    /// The amount the model endpoint reported it charged, such as a
+    /// gateway's per-response cost.
+    EndpointReported,
     /// A sum of amounts priced from more than one basis.
     Mixed,
 }
@@ -78,6 +81,7 @@ impl CostBasis {
             Self::ListPrice => "list",
             Self::HostPrice => "host",
             Self::AgentReported => "agent_reported",
+            Self::EndpointReported => "endpoint_reported",
             Self::Mixed => "mixed",
         }
     }

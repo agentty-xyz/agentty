@@ -1679,6 +1679,18 @@ impl ContextFit {
                 .is_none_or(|entry| entry.changes == 0)
     }
 
+    /// Returns whether the last request left out, cleared, or cut the
+    /// current turn's canonical message at `index` to fit the context
+    /// window. A result cleared because a later call superseded it was not:
+    /// the request still shows what it held, in the newer result.
+    pub(crate) fn removed_to_fit(&self, index: usize) -> bool {
+        !self.sends_whole(index)
+            && self
+                .messages
+                .get(index)
+                .is_none_or(|entry| entry.changes & SUPERSEDED_FLAG == 0)
+    }
+
     /// Returns the capacity `budget` leaves after reserved output.
     fn capacity(budget: ContextBudget) -> u64 {
         budget.max_request_weight().get() - budget.reserved_output_weight()
@@ -3520,8 +3532,8 @@ fn cleared_reasoning_call(call: &ToolCall) -> Option<ToolCall> {
 }
 
 /// Rebuilds a `write` call with its patch replaced by a note on the outcome
-/// its result recorded, keeping its identifier, path, reasoning, and
-/// assistant text.
+/// its result recorded, keeping its identifier, path, argument order,
+/// reasoning, and assistant text.
 fn shrunk_write_call(
     call: &ToolCall,
     write_outcomes: &HashMap<String, String>,
@@ -3544,7 +3556,7 @@ fn shrunk_write_call(
     ToolCall::from_json(
         call.id().to_string(),
         call.name(),
-        &json!({"patch": patch, "path": arguments.path()}).to_string(),
+        &call.arguments_with(&[("patch", Some(patch)), ("path", Some(arguments.path()))])?,
         call.reasoning_content().map(str::to_string),
     )
     .and_then(|shrunk| shrunk.with_assistant_text(call.assistant_text().map(str::to_string)))

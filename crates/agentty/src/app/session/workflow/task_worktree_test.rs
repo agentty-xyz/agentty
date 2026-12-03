@@ -434,6 +434,19 @@ impl Fixture {
             .collect()
     }
 
+    /// Drains the lasting chat notices the services handed the reducer so
+    /// far, dropping every other event.
+    pub(in crate::app::session::workflow) fn written_notices(&self) -> Vec<String> {
+        let mut events = self.events.lock().expect("events");
+
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event {
+                crate::app::AppEvent::SessionWorkflowNoticeWritten { notice, .. } => Some(notice),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Waits, without the wall clock, until the services report the session
     /// updated, dropping the events before it.
     pub(in crate::app::session::workflow) async fn session_updated(&self) {

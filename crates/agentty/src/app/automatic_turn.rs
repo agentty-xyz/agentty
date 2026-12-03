@@ -34,8 +34,9 @@ use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::transient_message::GeneratedTurnLabels;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{
-    AppRepositories, AutomaticTurnClaim, AutomaticTurnRelease, DbError, OrchestrationEventRecord,
-    OrchestratorDirectiveState, SessionOrchestration,
+    AppRepositories, AutomaticTurnClaim, AutomaticTurnRelease, DbError,
+    ORCHESTRATOR_TURN_OPERATION_KIND, OrchestrationEventRecord, OrchestratorDirectiveState,
+    SessionOrchestration,
 };
 use crate::presentation::execution_graph::outputs_awaiting_acceptance;
 
@@ -54,8 +55,8 @@ pub(crate) const AUTOMATIC_DIRECTIVE_KINDS: &[GraphDirectiveKind] = &[
 const LOOK_AGAIN_AFTER_FAILED_READ: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The operation kinds of a session's chat turns, the user's and automatic
-/// ones.
-const TURN_OPERATION_KINDS: &[&str] = &["reply", "start_prompt"];
+/// ones, including read-only orchestrator turns.
+const TURN_OPERATION_KINDS: &[&str] = &["reply", "start_prompt", ORCHESTRATOR_TURN_OPERATION_KIND];
 
 /// Settlements a start notice names before it counts the rest.
 const NOTICE_EVENTS: usize = 3;

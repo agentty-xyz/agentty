@@ -50,6 +50,9 @@ impl RunProjector {
         if let Some(notice) = turn_notice(&event).or_else(|| sandbox_notice(&event)) {
             events.push(TurnEvent::Notice(notice));
         }
+        if let Some(progress) = Self::retry_progress(&event) {
+            events.push(TurnEvent::ThoughtDelta(progress));
+        }
         let rows = self.tool_rows.project(&event);
         events.extend(
             self.output
@@ -60,6 +63,27 @@ impl RunProjector {
         events.extend(rows.into_iter().map(TurnEvent::Activity));
 
         events
+    }
+
+    /// Returns the progress text for a model request the harness is about
+    /// to send again, such as `Rate limited · retrying in 23s`, so a turn
+    /// waiting out a provider's rate limit says why nothing else happens.
+    /// The wait is rounded up to the second.
+    fn retry_progress(event: &RunEventKind) -> Option<String> {
+        let RunEventKind::Retrying { after, kind, .. } = event else {
+            return None;
+        };
+        let cause = [
+            (ErrorKind::RateLimited, "Rate limited"),
+            (ErrorKind::Overloaded, "Provider overloaded"),
+            (ErrorKind::Transport, "Connection failed"),
+        ]
+        .into_iter()
+        .find_map(|(known, cause)| (known == *kind).then_some(cause))
+        .unwrap_or("Model request failed");
+        let seconds = after.as_secs() + u64::from(after.subsec_nanos() > 0);
+
+        Some(format!("{cause} · retrying in {seconds}s"))
     }
 }
 

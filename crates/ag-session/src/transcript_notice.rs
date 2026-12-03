@@ -59,6 +59,9 @@ pub enum TranscriptNotice {
     OutputIncomplete,
     /// Prompt image-paste failure.
     PasteImageError,
+    /// A graph node's draft pull request was opened, found, pushed to,
+    /// finished, or not published.
+    PullRequest,
     /// Queued prompt failure.
     QueueError,
     /// Session sync workflow progress.
@@ -119,6 +122,7 @@ impl TranscriptNotice {
             Self::MainCheckoutWarning => "[Main Checkout Warning]",
             Self::OutputIncomplete => "[Incomplete Answer]",
             Self::PasteImageError => "[Paste Image Error]",
+            Self::PullRequest => "[Pull Request]",
             Self::QueueError => "[Queue Error]",
             Self::Rebase => "[Sync]",
             Self::RebaseAssist => "[Sync Assist]",

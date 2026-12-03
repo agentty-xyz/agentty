@@ -515,6 +515,7 @@ fn reserved_row(
         created_at,
         id: worktree(session_id, worktree_id),
         owner: Some(owner(worktree_id)),
+        restack: None,
         size: None,
         state: TaskWorktreeState::Creating,
         updated_at: created_at,

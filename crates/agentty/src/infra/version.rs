@@ -1,5 +1,6 @@
 //! Version discovery and auto-update helpers.
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -16,6 +17,7 @@ use tokio::process::{Child, Command};
 use tokio::time;
 use tracing::{debug, warn};
 
+use crate::infra::cargo_install::CargoInstall;
 use crate::infra::install_receipt::ShellInstallReceipt;
 
 const AGENTTY_NPM_PACKAGE: &str = "agentty";
@@ -30,6 +32,12 @@ const SHELL_INSTALLER_DOWNLOAD_TIMEOUT: Duration = Duration::from_mins(1);
 /// Maximum runtime for a package-manager global install or a shell-installer
 /// run.
 const VERSION_UPDATE_COMMAND_TIMEOUT: Duration = Duration::from_mins(5);
+/// Maximum runtime for a `cargo`, `cargo-binstall`, or `brew` update, which
+/// may compile Agentty from source.
+const SOURCE_BUILD_UPDATE_COMMAND_TIMEOUT: Duration = Duration::from_mins(30);
+/// Homebrew formula of the Agentty tap, qualified so another tap's formula of
+/// the same name is never touched.
+const HOMEBREW_FORMULA: &str = "agentty-xyz/tap/agentty";
 
 /// Typed error returned by version infrastructure operations.
 ///
@@ -37,12 +45,14 @@ const VERSION_UPDATE_COMMAND_TIMEOUT: Duration = Duration::from_mins(5);
 /// command errors without parsing opaque strings.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum VersionError {
-    /// The running binary is neither one global package-manager install nor a
-    /// shell install with a matching receipt.
+    /// The running binary is none of the documented installs: one global
+    /// package-manager install, an `npx` run, a shell install with a matching
+    /// receipt, a crates.io `cargo` or `cargo-binstall` install, or a
+    /// Homebrew install.
     #[error(
-        "No global npm, Bun, or pnpm install or shell-installer receipt matches this binary; \
-         update manually with your original method, such as npm i -g agentty@latest, cargo \
-         install agentty --locked, npx agentty@latest, or rerunning the shell installer"
+        "This binary is not a global npm, Bun, or pnpm install, an npx run, a shell install with \
+         a matching receipt, a crates.io Cargo or cargo-binstall install, or a Homebrew install; \
+         update it manually with the method that installed it"
     )]
     UnknownInstallation,
 
@@ -142,6 +152,22 @@ trait VersionCommandRunner: Send + Sync {
         timeout: Duration,
     ) -> Result<VersionCommandOutput, VersionError>;
 
+    /// Runs one installer that may compile, such as `cargo` or `brew`, like
+    /// [`Self::run_command`], from the root directory and in its own process
+    /// group.
+    ///
+    /// Cargo reads `.cargo/config.toml` from the working directory and its
+    /// ancestors, so the installer never inherits a project's directory. A
+    /// run that times out or is dropped sends `SIGTERM` to the group, which
+    /// stops a build's compiler processes and a package manager's helpers
+    /// too.
+    async fn run_installer(
+        &self,
+        program: &str,
+        args: Vec<String>,
+        timeout: Duration,
+    ) -> Result<VersionCommandOutput, VersionError>;
+
     /// Runs the script at `script` with `sh` like [`Self::run_command`], in
     /// its own process group.
     ///
@@ -180,8 +206,32 @@ impl VersionCommandRunner for RealVersionCommandRunner {
         envs: Vec<(String, String)>,
         timeout: Duration,
     ) -> Result<VersionCommandOutput, VersionError> {
-        run_version_command_with_timeout(program, args, envs, timeout, Interruption::KillProcess)
-            .await
+        run_version_command_with_timeout(
+            program,
+            args,
+            envs,
+            timeout,
+            Interruption::KillProcess,
+            None,
+        )
+        .await
+    }
+
+    async fn run_installer(
+        &self,
+        program: &str,
+        args: Vec<String>,
+        timeout: Duration,
+    ) -> Result<VersionCommandOutput, VersionError> {
+        run_version_command_with_timeout(
+            program,
+            args,
+            Vec::new(),
+            timeout,
+            Interruption::TerminateGroup,
+            Some(Path::new("/")),
+        )
+        .await
     }
 
     async fn run_shell_script(
@@ -196,6 +246,7 @@ impl VersionCommandRunner for RealVersionCommandRunner {
             envs,
             timeout,
             Interruption::TerminateGroup,
+            None,
         )
         .await
     }
@@ -223,16 +274,21 @@ enum Interruption {
 }
 
 /// Runs one cancellable version subprocess with an explicit deadline,
-/// stopping it as `interruption` says when it does not finish.
+/// stopping it as `interruption` says when it does not finish, from
+/// `directory` when given and the inherited working directory otherwise.
 async fn run_version_command_with_timeout(
     program: &str,
     args: Vec<String>,
     envs: Vec<(String, String)>,
     timeout: Duration,
     interruption: Interruption,
+    directory: Option<&Path>,
 ) -> Result<VersionCommandOutput, VersionError> {
     let mut process = Command::new(program);
     process.args(&args).envs(envs).stdin(Stdio::null());
+    if let Some(directory) = directory {
+        process.current_dir(directory);
+    }
     let run = async {
         match interruption {
             Interruption::KillProcess => process.kill_on_drop(true).output().await,
@@ -317,10 +373,26 @@ impl Drop for TerminatingChild {
     }
 }
 
-/// Updates the running binary through its original installer: the matching
-/// global package manager, else the shell installer its receipt names, else
-/// [`VersionError::UnknownInstallation`] for a manual update.
-pub(crate) async fn run_update() -> Result<String, VersionError> {
+/// What [`run_update`] did for a recognized installation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum UpdateOutcome {
+    /// An `npx` run: nothing was installed because `npx` fetches the latest
+    /// release on each run.
+    AlwaysLatest,
+    /// The original installer replaced the running binary with the latest
+    /// release; a restart runs it.
+    Installed,
+}
+
+/// Updates the running binary through its original installer, the single
+/// entry point the periodic auto-update uses.
+///
+/// The installer is the one that owns the binary: the matching global package
+/// manager, else the shell installer its receipt names, else the `cargo` or
+/// `cargo-binstall` install Cargo's record shows, else Homebrew. An `npx` run
+/// installs nothing and reports [`UpdateOutcome::AlwaysLatest`]. Any other
+/// binary yields [`VersionError::UnknownInstallation`] for a manual update.
+pub(crate) async fn run_update() -> Result<UpdateOutcome, VersionError> {
     let executable = std::env::current_exe().ok();
     let receipt = ShellInstallReceipt::host_path();
 
@@ -374,15 +446,25 @@ impl PackageManager {
 
 /// Matches the current binary to its installer before mutation.
 ///
-/// Package managers take precedence: exactly one match updates through it and
-/// several matches are ambiguous. Only without any match does a shell-installer
-/// receipt at `receipt` that proves this binary select the shell installer;
-/// see [`ShellInstallReceipt::for_update`].
+/// Every check compares the binary's resolved location with what the
+/// installer itself reports or records, never a path name alone, and the first
+/// proof decides:
+///
+/// 1. Package managers take precedence: exactly one match updates through it
+///    and several matches are ambiguous.
+/// 2. A shell-installer receipt at `receipt` that proves this binary selects
+///    the shell installer; see [`ShellInstallReceipt::for_update`].
+/// 3. Cargo's install record below the binary's root selects `cargo install`,
+///    or `cargo-binstall` when its manifest also lists Agentty; see
+///    [`CargoInstall::for_update`].
+/// 4. A binary inside Homebrew's cellar for the Agentty formula selects `brew
+///    upgrade`.
+/// 5. A binary inside the `npm` cache's `npx` directory is an `npx` run.
 async fn run_update_with_runner(
     executable: Option<&Path>,
     receipt: Option<&Path>,
     command_runner: &dyn VersionCommandRunner,
-) -> Result<String, VersionError> {
+) -> Result<UpdateOutcome, VersionError> {
     let executable = executable
         .and_then(|path| command_runner.canonicalize_path(path))
         .ok_or(VersionError::UnknownInstallation)?;
@@ -390,20 +472,43 @@ async fn run_update_with_runner(
         .await
         .as_slice()
     {
-        [manager] => return run_package_update_with_runner(*manager, command_runner).await,
+        [manager] => {
+            return run_package_update_with_runner(*manager, command_runner)
+                .await
+                .map(|_| UpdateOutcome::Installed);
+        }
         [] => {}
         _ => return Err(VersionError::UnknownInstallation),
     }
-    let receipt = receipt
+    if let Some(receipt) = receipt
         .and_then(|path| command_runner.read_file(path))
         .and_then(|contents| {
             ShellInstallReceipt::for_update(&contents, &executable, |path| {
                 command_runner.canonicalize_path(path)
             })
         })
-        .ok_or(VersionError::UnknownInstallation)?;
+    {
+        return run_shell_update_with_runner(&receipt, command_runner)
+            .await
+            .map(|_| UpdateOutcome::Installed);
+    }
+    if let Some(install) =
+        CargoInstall::for_update(&executable, |path| command_runner.read_file(path))
+    {
+        return run_cargo_update_with_runner(&install, command_runner)
+            .await
+            .map(|_| UpdateOutcome::Installed);
+    }
+    if is_homebrew_install(&executable, command_runner).await {
+        return run_homebrew_update_with_runner(command_runner)
+            .await
+            .map(|_| UpdateOutcome::Installed);
+    }
+    if is_npx_run(&executable, command_runner).await {
+        return Ok(UpdateOutcome::AlwaysLatest);
+    }
 
-    run_shell_update_with_runner(&receipt, command_runner).await
+    Err(VersionError::UnknownInstallation)
 }
 
 /// Returns every global package manager whose Agentty install is
@@ -496,6 +601,112 @@ async fn run_package_update_with_runner(
         .await?;
 
     output.successful_stdout(manager.program())
+}
+
+/// Reinstalls the latest crates.io release into the install root that owns the
+/// running binary: `cargo-binstall` when it installed Agentty, else
+/// `cargo install --locked`.
+///
+/// The root comes from the binary's resolved location and goes to the command
+/// as one argument, so the new binary replaces exactly the running one. The
+/// installer runs from the filesystem root, not the inherited directory, so
+/// the `.cargo/config.toml` of the project Agentty was started in cannot steer
+/// it. A recorded `cargo-binstall` install whose installer is no longer on
+/// `PATH`, such as a stale manifest entry, falls back to `cargo install`.
+async fn run_cargo_update_with_runner(
+    install: &CargoInstall,
+    command_runner: &dyn VersionCommandRunner,
+) -> Result<String, VersionError> {
+    let root = install
+        .root()
+        .to_str()
+        .ok_or(VersionError::UnknownInstallation)?;
+    if install.is_binstall() {
+        let binstall = run_installer_with_runner(
+            command_runner,
+            "cargo-binstall",
+            &["--no-confirm", "--root", root, AGENTTY_NPM_PACKAGE],
+        )
+        .await;
+        if !matches!(binstall, Err(VersionError::CommandSpawn { .. })) {
+            return binstall;
+        }
+    }
+
+    run_installer_with_runner(
+        command_runner,
+        "cargo",
+        &["install", AGENTTY_NPM_PACKAGE, "--locked", "--root", root],
+    )
+    .await
+}
+
+/// Runs one installer through the injected boundary and returns its stdout.
+async fn run_installer_with_runner(
+    command_runner: &dyn VersionCommandRunner,
+    program: &str,
+    args: &[&str],
+) -> Result<String, VersionError> {
+    let output = command_runner
+        .run_installer(
+            program,
+            args.iter().map(ToString::to_string).collect(),
+            SOURCE_BUILD_UPDATE_COMMAND_TIMEOUT,
+        )
+        .await?;
+
+    output.successful_stdout(program)
+}
+
+/// Returns whether `executable` lives in the cellar `brew` reports for the
+/// Agentty formula, so Homebrew owns it.
+async fn is_homebrew_install(executable: &Path, command_runner: &dyn VersionCommandRunner) -> bool {
+    let Some(cellar) = lookup_path(command_runner, "brew", &["--cellar", HOMEBREW_FORMULA]).await
+    else {
+        return false;
+    };
+
+    cellar.file_name() == Some(OsStr::new(AGENTTY_NPM_PACKAGE)) && executable.starts_with(&cellar)
+}
+
+/// Upgrades the Agentty formula through Homebrew.
+async fn run_homebrew_update_with_runner(
+    command_runner: &dyn VersionCommandRunner,
+) -> Result<String, VersionError> {
+    run_installer_with_runner(command_runner, "brew", &["upgrade", HOMEBREW_FORMULA]).await
+}
+
+/// Returns whether `executable` lives in the `_npx` directory of the `npm`
+/// cache, where `npx` keeps the packages it runs.
+async fn is_npx_run(executable: &Path, command_runner: &dyn VersionCommandRunner) -> bool {
+    lookup_path(command_runner, "npm", &["config", "get", "cache"])
+        .await
+        .is_some_and(|cache| executable.starts_with(cache.join("_npx")))
+}
+
+/// Runs a lookup command that prints one absolute directory and returns its
+/// resolved path, or `None` when the command is missing, fails, or prints
+/// anything else.
+async fn lookup_path(
+    command_runner: &dyn VersionCommandRunner,
+    program: &str,
+    args: &[&str],
+) -> Option<PathBuf> {
+    let output = command_runner
+        .run_command(
+            program,
+            args.iter().map(ToString::to_string).collect(),
+            Vec::new(),
+            VERSION_LOOKUP_COMMAND_TIMEOUT,
+        )
+        .await
+        .ok()?;
+    let stdout = output.successful_stdout(program).ok()?;
+    let path = Path::new(stdout.trim());
+
+    path.is_absolute()
+        .then(|| command_runner.canonicalize_path(path))
+        .flatten()
 }
 
 /// Reinstalls the latest release into the receipt's prefix by downloading the

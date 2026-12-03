@@ -286,6 +286,26 @@ VALUES (?, ?, ?, 'queued', ?)
         Ok(())
     }
 
+    async fn set_session_operation_kind(
+        &self,
+        operation_id: &str,
+        kind: &str,
+    ) -> Result<(), DbError> {
+        sqlx::query!(
+            r"
+UPDATE session_operation
+SET kind = ?
+WHERE id = ? AND status IN ('queued', 'running')
+",
+            kind,
+            operation_id
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
     async fn request_cancel_for_session_operations(&self, session_id: &str) -> Result<(), DbError> {
         sqlx::query!(
             r"

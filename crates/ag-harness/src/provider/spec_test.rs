@@ -67,6 +67,7 @@ fn maps_every_option_onto_the_routed_specification() {
         .with_image_input(true)
         .with_max_tokens_field(Some(MaxTokensField::MaxCompletionTokens))
         .with_prompt_cache_key(true)
+        .with_reported_cost(true)
         .with_reasoning(ReasoningMapping::Thinking(
             ThinkingOptions::default()
                 .with_disable_supported(true)
@@ -140,6 +141,7 @@ fn maps_every_option_onto_the_routed_specification() {
         .with_image_input(true)
         .with_max_tokens_field(Some(ag_router::MaxTokensField::MaxCompletionTokens))
         .with_prompt_cache_key(true)
+        .with_reported_cost(true)
         .with_reasoning(ag_router::ReasoningMapping::Thinking(
             ag_router::ThinkingOptions::default()
                 .with_disable_supported(true)
@@ -195,6 +197,8 @@ fn maps_every_retry_option_onto_the_routed_policy() {
             .with_max_attempts(3)
             .with_max_backoff(Duration::from_secs(2))
             .with_max_connection_retries(2)
+            .with_max_rate_limit_backoff_wait(Duration::from_secs(45))
+            .with_max_rate_limit_wait(Duration::from_secs(90))
             .with_max_retry_after(Duration::from_secs(9))
             .with_retried(kind, true);
         let router_retry = ag_router::RetryPolicy::none()
@@ -203,6 +207,8 @@ fn maps_every_retry_option_onto_the_routed_policy() {
             .with_max_attempts(3)
             .with_max_backoff(Duration::from_secs(2))
             .with_max_connection_retries(2)
+            .with_max_rate_limit_backoff_wait(Duration::from_secs(45))
+            .with_max_rate_limit_wait(Duration::from_secs(90))
             .with_max_retry_after(Duration::from_secs(9))
             .with_retried(router_kind, true);
 

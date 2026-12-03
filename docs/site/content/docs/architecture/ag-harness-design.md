@@ -173,6 +173,16 @@ keep the original content.
   `TurnError::RepeatedToolCalls`. Calls to tools the turn does not make available share
   one repetition key, so a model that keeps calling invented or denied tools still
   reaches the stop.
+- **No-progress guard across reductions.** A task larger than the context window makes
+  the model fetch again results that fitting removed, which fitting then removes again.
+  A call that returns the same result as an earlier identical call whose result was
+  removed or cut to fit counts as fetching it again. New results earn a small capped
+  credit that refetches spend; once it is spent, the third fetch of one result adds
+  request-only feedback, and the fifth fails the turn with
+  `TurnError::RemovedResultsRefetched`. An applied `write` restarts the counts. The
+  guard bounds repeated work, not a turn's length or duration: a loop that starts late
+  is still caught within the cap, and a turn that reaches a new result for each refetch,
+  however cheap, is never stopped.
 
 ### Estimation and overflow
 
@@ -188,7 +198,8 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
 ## Sessions
 
 - The selected store is canonical. Every request replays projected history; providers
-  never hold conversation state.
+  never hold conversation state. Tool calls are stored and replayed with the argument
+  keys, key order, and values the model sent.
 - One active turn per session. Renewable leases fence concurrent processes; expired
   leases mark turns `interrupted`.
 - Failed and interrupted turns re-enter model context with what they recorded and a
@@ -317,6 +328,18 @@ tool's parameters schema before the handler runs; the session keeps the model's 
 its result carries the arguments that ran as `approved_arguments`, and context reduction
 still describes the call by the model's arguments. A denial answers the model with a
 `"status": "denied"` result carrying the feedback.
+
+Before a call's arguments are decoded, they are repaired where the tool's parameters
+schema leaves one reading: a string holding JSON of the declared type is decoded, and an
+optional property sent as a `null` or empty string the schema excludes is left out. The
+tool runs with the repaired arguments, while the session records and replays the model's
+own. The turn report lists each repaired call with the kinds of repair made, and its
+live tool-call item carries the same kinds as `argument_repairs`; neither names an
+argument or its value, and sessions do not store them. Undeclared properties are never
+dropped: a built-in tool rejects them by name. Arguments that still fail are answered
+with a rejected result that names the problem, repeats the arguments received, lists the
+tool's fields, and asks for a corrected call. Built-in schemas declare optional fields
+without `null`, since no transport sends tool schemas in strict mode.
 
 - `read` — bounded file, list, search, and `show(head)` inspection. A `list` or `search`
   path that matches no repository file returns a corrective error instead of an empty
@@ -450,35 +473,52 @@ switch.
 - The provider catalog declares each hosted model's list prices (micro-USD per million
   tokens) and capabilities, and derives its price class (`ModelProvider::cost_tier`)
   from those prices. Runs price each request in integer micro-USD; a model without
-  prices reports no cost rather than a guess. The optional `ModelCatalog` maps open
-  roles, such as smart or cheap, to ordered candidate models with replaceable defaults
-  and resolves a selector to a model and its request budget. Candidates must have the
-  role's required capabilities, and defaults assign only models with a declared context
-  profile; choosing a model for a task stays the host's decision.
+  prices reports no cost rather than a guess. The one exception is a request to such a
+  model whose Chat Completions endpoint reports what it charged, as `OpenRouter` does
+  unasked in `usage.cost`: that amount, taken to be US dollars, is the request's cost.
+  Reading it is a per-specification opt-in (`ProviderSpec::with_reported_cost`), on only
+  for `openai-compatible`, the endpoint the user configures, so no other built-in
+  provider surfaces a cost; `OPENAI_COMPATIBLE_REPORTED_COST=0` turns it off for an
+  endpoint that reports another unit. A model with prices ignores it, since a gateway's
+  figure need not be the whole charge. For the same reason a bring-your-own-key response
+  (`is_byok: true`) reports no cost: its `cost` leaves out what the provider bills
+  directly. No request field asks for it, so other servers see no unknown field, and the
+  amount is converted to micro-USD from its decimal text, rounded half up. The optional
+  `ModelCatalog` maps open roles, such as smart or cheap, to ordered candidate models
+  with replaceable defaults and resolves a selector to a model and its request budget.
+  Candidates must have the role's required capabilities, and defaults assign only models
+  with a declared context profile; choosing a model for a task stays the host's
+  decision.
 
 Durable sessions send a stable prompt-cache key where the provider policy enables it.
 Requests have bounded timeouts and retry under each provider specification's
 `RetryPolicy`: by default connection failures, `429`, `500`, `502`-`504`, and `529`
 responses, and streams that drop before any output, with jittered backoff and a capped
 `Retry-After` as delta-seconds or an HTTP date; a spent quota (`402`, or a `429`
-reporting an exhausted quota), a timed-out request, and a stream that already delivered
-output are not retried. The router's transport reports each retry before waiting, and
-the engine scopes the run's event sink around every model request, so a streamed run
-emits it as `Retrying`; cancelling the run drops the request future and its wait.
-Responses, Chat Completions, and Anthropic Messages requests stream under a 30-minute
-bound and a 5-minute idle timeout. For each turn request the engine also scopes a
-per-response item tracker, so a built-in client reports the router's deltas as
-`ItemDelta` events. They are awaited sends under the stream's lossless backpressure,
-into reasoning, message, and tool-call items opened at their first fragment. After the
-response, the engine completes those same items instead of starting new ones. Summary
-and compaction requests do not stream into items. The harness `ErrorKind`, exposed
-through `RunError` and `HarnessError`, maps these failures to `RateLimited`,
-`Overloaded`, `QuotaExceeded`, `Auth`, and `InvalidRequest` with a retryable flag and
-the capped `Retry-After`. Provider context-overflow rejections map to
-`ErrorClass::ContextOverflow` so the engine can refit. Invalid final output is
-re-requested a bounded number of times with request-only feedback, and tool calls with
-undecodable arguments are answered with a rejected result instead of failing the
-response. Diagnostics never include model content.
+reporting an exhausted quota), a timed-out request, and a stream that drops after it
+delivered output are not retried. A transient failure a provider reports inside a stream
+is retried as the status it stands for, even after output: the response is discarded
+before anything of it is journaled or run, and its reported usage is charged to the
+request. A rate-limit `429` is waited out until the reset its headers or error body
+report. One request waits on rate limits for at most fifteen minutes in total, five of
+them when no reset is reported, and fails at once when a reported reset lies past what
+is left of that total. The router's transport reports each retry before waiting, and the
+engine scopes the run's event sink around every model request, so a streamed run emits
+it as `Retrying`; cancelling the run drops the request future and its wait. Responses,
+Chat Completions, and Anthropic Messages requests stream under a 30-minute bound and a
+5-minute idle timeout. For each turn request the engine also scopes a per-response item
+tracker, so a built-in client reports the router's deltas as `ItemDelta` events. They
+are awaited sends under the stream's lossless backpressure, into reasoning, message, and
+tool-call items opened at their first fragment. After the response, the engine completes
+those same items instead of starting new ones. Summary and compaction requests do not
+stream into items. The harness `ErrorKind`, exposed through `RunError` and
+`HarnessError`, maps these failures to `RateLimited`, `Overloaded`, `QuotaExceeded`,
+`Auth`, and `InvalidRequest` with a retryable flag and the capped `Retry-After`.
+Provider context-overflow rejections map to `ErrorClass::ContextOverflow` so the engine
+can refit. Invalid final output is re-requested a bounded number of times with
+request-only feedback, and tool calls with undecodable arguments are answered with a
+rejected result instead of failing the response. Diagnostics never include model
+content.
 
 ## Input and output
 
@@ -502,6 +542,9 @@ response. Diagnostics never include model content.
   error result instead of running it. After two such responses in a row, a third
   completes the turn with its partial answer as `RunOutput::Incomplete`, which skips
   schema validation and is flagged in the turn report.
+- A response that finishes with neither an answer nor a tool call is asked again once,
+  with the turn's history kept and its usage recorded; a second one in a row fails the
+  turn.
 
 ## Observability
 
@@ -579,6 +622,11 @@ sessions start on a harness model only once its provider is configured.
 - Harnesses read
   [instruction files](@/docs/architecture/ag-harness-design.md#instruction-files), with
   the global `AGENTS.md` in the Agentty data root.
+- Agentty registers each metered model with the provider catalog's list prices, so the
+  harness prices its requests: request events, `chat` spans, and stored turn usage carry
+  the cost Agentty's usage shows. ChatGPT plan models and locally served models are
+  registered without prices; Agentty shows a plan model's API equivalent from its API
+  twin's list prices. Agentty sets no budget ledger, so prices limit nothing.
 - Each session's database lives under the Agentty data root, outside the session
   worktree; session deletion removes it.
 - A turn returns to Agentty only after `TurnControl::settled`, so Agentty commits a
@@ -607,7 +655,9 @@ Open decisions; **(recommended)** marks the suggested option:
 - **Delegation requested by a native turn.**
   - **(recommended)** Host-provided tools: `ag-harness` forwards a delegation call to
     the host, which runs it as a graph node on any worker and returns the result.
-  - Built-in subagents inside `ag-harness`.
+  - Built-in subagents inside `ag-harness`. The
+    [subagent experiment](#proposed-experiment-subagents-in-one-runtime) measures this
+    option for read-only work before the decision is made.
   - No model-requested delegation; only graphs the host plans.
 - **Worker contract.**
   - **(recommended)** One contract for vendor CLIs and `ag-harness`: a task in, a
@@ -625,6 +675,51 @@ Open decisions; **(recommended)** marks the suggested option:
   - **(recommended)** Agentty compares workers and models, offline first; live runs only
     with an approved spend limit.
   - Evaluation stays inside the `ag-harness` benchmark.
+
+### Proposed experiment: subagents in one runtime
+
+Not decided or shipped. An experiment, off by default, to learn whether a turn that
+delegates read-only work to a subagent in the same runtime spends fewer tokens and less
+time than a turn that does the work itself.
+
+The case to measure first is code search. A turn that searches a repository keeps every
+search result in its history and sends that history again with each later request, so a
+search-heavy turn pays for its searches many times. A subagent searches in a context of
+its own and hands back only its conclusion.
+
+- **Tool.** The model calls one delegation tool with a question. The harness runs a
+  child agent loop in the same process, on the same worktree, and returns the child's
+  answer as the tool result.
+- **Child.** It gets only the turn's read-only tools, such as `read`, so it runs no
+  commands; a short task prompt; and a context window of its own. It does not get the
+  parent's history. Its answer is bounded text that names files and lines. It cannot
+  write, ask the user, or delegate again.
+- **Model.** The child runs on the parent's model unless the application names another,
+  such as a faster one.
+- **Limits.** A child is bounded by its request count and answer size, not by time. It
+  is cancelled with its turn. Calls the model sends together may run at the same time,
+  up to a small cap.
+- **Records.** Each child's requests, usage, and cost are recorded under the turn that
+  started it and count toward that turn's totals. Events name the child, so an
+  application can show what it is doing.
+- **Opt-in.** The tool is offered only when the application enables it for a session, so
+  every other session behaves as it does today.
+
+Agentty's live benchmark, which runs real sessions through `agentty run`, compares the
+same tasks with the tool on and off, per model: input and output tokens of the parent
+and in total, cost, wall time, request count, and pass rate. The experiment succeeds if
+search-heavy tasks cost less in total without passing less often; it is dropped if the
+child's own prompt and requests cost more than they save.
+
+Open questions:
+
+- Whether the child's answer is free text or a small schema of locations and a summary.
+- Whether the child reads repository instruction files or only the tool rules. Leaving
+  them out keeps its prompt small and its prefix the same for every child, which helps
+  provider prompt caching.
+- Whether a weaker model searches well enough to be the default child.
+- What the experiment means for the delegation decision above: host-provided delegation
+  still fits work that needs another worker, another worktree, or writes.
 
 ### Proposed: testing without paid model calls
 

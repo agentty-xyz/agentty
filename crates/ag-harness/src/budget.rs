@@ -17,6 +17,7 @@ use async_trait::async_trait;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use crate::catalog::PricingSource;
 use crate::limit::LimitKind;
 use crate::run::Usage;
 use crate::usage::Cost;
@@ -52,7 +53,8 @@ pub trait BudgetLedger: Send + Sync {
     async fn reserve(&self, estimate: Estimate) -> Result<Reservation, LimitKind>;
 
     /// Settles `reservation` with the request's `actual` usage and its
-    /// `cost`, or `None` for a model without prices.
+    /// `cost`, or `None` for a model without prices whose endpoint reported
+    /// no charge.
     ///
     /// `actual.unreported_requests` is `1` when the provider reported no
     /// input or output count, or never answered; the counts it lacks are
@@ -198,8 +200,11 @@ impl BudgetLedger for Unlimited {
 /// Committed spend never shrinks, so a refusal is final: the same estimate
 /// would be refused again. A commit replaces the reservation's estimate
 /// with the actual usage and cost, or with the estimate itself when the
-/// provider reported no input or output count. Requests of a model without
-/// prices cost nothing against the cost cap; cap their tokens instead.
+/// provider reported no input or output count; a cost the endpoint reported
+/// for such a request still replaces the estimated cost. Requests of a model
+/// without prices count against the cost cap only what their endpoint
+/// reported it charged, and nothing before they are answered, since their
+/// estimates carry no cost; cap their tokens as well.
 ///
 /// Admission is decided atomically under one lock; with equal per-request
 /// estimates and equal actual costs, the number of admitted requests is
@@ -302,7 +307,13 @@ impl BudgetLedger for SharedBudget {
     fn commit(&self, reservation: Reservation, actual: &Usage, cost: Option<Cost>) {
         let estimate = reservation.settle();
         let (micro_usd, tokens) = if actual.unreported_requests > 0 {
-            (estimate.micro_usd(), estimate.tokens())
+            // An amount the endpoint reported needs no token counts.
+            let reported = cost.filter(|cost| cost.pricing == PricingSource::Endpoint);
+
+            (
+                reported.map_or(estimate.micro_usd(), |cost| cost.micro_usd),
+                estimate.tokens(),
+            )
         } else {
             (
                 cost.map_or(0, |cost| cost.micro_usd),

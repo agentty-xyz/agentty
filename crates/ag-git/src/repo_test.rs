@@ -1,23 +1,29 @@
 //! Repository helper tests covering non-interactive git commands, timeouts,
 //! URL normalization, and repository root and layout resolution.
 
+use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Output};
+use std::time::{Duration, SystemTime};
 
 use opentelemetry::Value;
 use opentelemetry_sdk::trace::SpanData;
 use tempfile::tempdir;
 
 use crate::error::GitError;
+use crate::host_config::{LISTINGS, ListingKey, MAX_UNREAD_INCLUDES};
 use crate::repo::{
     AsyncGitCommand, AsyncGitCommandRunner, GIT_COMMAND_TIMEOUT, NETWORK_GIT_COMMAND_TIMEOUT,
-    ProcessAsyncGitCommandRunner, apply_non_interactive_environment, batch_mode_ssh_command,
-    command_output_detail, disables_hooks, format_git_invocation, host_configuration,
-    main_checkout_working_tree, main_checkout_working_tree_sync, main_repo_root,
-    normalize_repo_url, parse_git_directory_paths, parse_repo_root, repo_root_from_git_dir_async,
-    resolve_git_dir, run_git_command_sync, run_git_command_with_timeout,
+    ProcessAsyncGitCommandRunner, apply_non_interactive_environment,
+    apply_non_interactive_environment_async, batch_mode_ssh_command, command_output_detail,
+    configured_hook_event_keys_async, configured_hook_event_keys_sync, disables_hooks,
+    format_git_invocation, host_configuration, main_checkout_working_tree,
+    main_checkout_working_tree_sync, main_repo_root, normalize_repo_url, parse_git_directory_paths,
+    parse_repo_root, pin_transport_programs, repo_root_from_git_dir_async, resolve_git_dir,
+    run_git_command_output_with_env_sync, run_git_command_sync, run_git_command_with_timeout,
+    unread_listing,
 };
 use crate::telemetry_support::{SpanCapture, attribute, attribute_keys};
 
@@ -27,7 +33,7 @@ fn test_apply_non_interactive_environment_sets_git_prompt_controls() {
     let mut command = Command::new("git");
 
     // Act
-    apply_non_interactive_environment(&mut command, &["status"]);
+    apply_non_interactive_environment(&mut command, &["status"], &[]);
 
     // Assert
     let env_pairs: Vec<(String, String)> = command
@@ -56,20 +62,32 @@ fn test_apply_non_interactive_environment_sets_git_prompt_controls() {
             .iter()
             .any(|(key, value)| key == "GIT_SSH_COMMAND" && value.contains("BatchMode=yes"))
     );
+    assert!(
+        env_pairs
+            .iter()
+            .any(|(key, value)| key == "GIT_NO_LAZY_FETCH" && value == "1")
+    );
 }
 
 #[test]
 fn host_configuration_appends_isolation_fsmonitor_and_hook_overrides_after_configured_pairs() {
+    // Arrange
+    let hook_event_keys = [
+        OsString::from("hook.lint.event"),
+        OsString::from("hook.My Hook.v2.event"),
+    ];
+
     // Act
-    let with_hooks_disabled = host_configuration(Some("2".to_string()), true);
-    let configuration_reader = host_configuration(Some("invalid".to_string()), false);
-    let alone = host_configuration(None, false);
+    let with_hooks_disabled = host_configuration(Some("2".to_string()), true, &hook_event_keys);
+    let configuration_reader =
+        host_configuration(Some("invalid".to_string()), false, &hook_event_keys);
+    let alone = host_configuration(None, false, &[]);
 
     // Assert
     let pairs = |pairs: &[(&str, &str)]| {
         pairs
             .iter()
-            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+            .map(|(key, value)| ((*key).to_string(), OsString::from(value)))
             .collect::<Vec<_>>()
     };
     assert_eq!(
@@ -83,11 +101,19 @@ fn host_configuration_appends_isolation_fsmonitor_and_hook_overrides_after_confi
             ("GIT_CONFIG_VALUE_4", "0"),
             ("GIT_CONFIG_KEY_5", "i18n.commitEncoding"),
             ("GIT_CONFIG_VALUE_5", "UTF-8"),
-            ("GIT_CONFIG_KEY_6", "core.fsmonitor"),
+            ("GIT_CONFIG_KEY_6", "log.showSignature"),
             ("GIT_CONFIG_VALUE_6", "false"),
-            ("GIT_CONFIG_KEY_7", "core.hooksPath"),
-            ("GIT_CONFIG_VALUE_7", "/dev/null"),
-            ("GIT_CONFIG_COUNT", "8"),
+            ("GIT_CONFIG_KEY_7", "fetch.all"),
+            ("GIT_CONFIG_VALUE_7", "false"),
+            ("GIT_CONFIG_KEY_8", "core.fsmonitor"),
+            ("GIT_CONFIG_VALUE_8", "false"),
+            ("GIT_CONFIG_KEY_9", "core.hooksPath"),
+            ("GIT_CONFIG_VALUE_9", "/dev/null"),
+            ("GIT_CONFIG_KEY_10", "hook.lint.event"),
+            ("GIT_CONFIG_VALUE_10", ""),
+            ("GIT_CONFIG_KEY_11", "hook.My Hook.v2.event"),
+            ("GIT_CONFIG_VALUE_11", ""),
+            ("GIT_CONFIG_COUNT", "12"),
         ])
     );
     let without_hooks_override = pairs(&[
@@ -99,12 +125,377 @@ fn host_configuration_appends_isolation_fsmonitor_and_hook_overrides_after_confi
         ("GIT_CONFIG_VALUE_2", "0"),
         ("GIT_CONFIG_KEY_3", "i18n.commitEncoding"),
         ("GIT_CONFIG_VALUE_3", "UTF-8"),
-        ("GIT_CONFIG_KEY_4", "core.fsmonitor"),
+        ("GIT_CONFIG_KEY_4", "log.showSignature"),
         ("GIT_CONFIG_VALUE_4", "false"),
-        ("GIT_CONFIG_COUNT", "5"),
+        ("GIT_CONFIG_KEY_5", "fetch.all"),
+        ("GIT_CONFIG_VALUE_5", "false"),
+        ("GIT_CONFIG_KEY_6", "core.fsmonitor"),
+        ("GIT_CONFIG_VALUE_6", "false"),
+        ("GIT_CONFIG_COUNT", "7"),
     ]);
     assert_eq!(configuration_reader, without_hooks_override);
     assert_eq!(alone, without_hooks_override);
+}
+
+#[test]
+fn global_options_with_a_separate_value_are_not_the_subcommand() {
+    // Act
+    let pinned = pin_transport_programs(&[
+        "-C",
+        "push",
+        "--git-dir",
+        "status",
+        "--work-tree",
+        "log",
+        "--namespace",
+        "diff",
+        "fetch",
+        "origin",
+    ]);
+    let unpinned = pin_transport_programs(&["-C", "fetch", "status"]);
+
+    // Assert
+    assert_eq!(
+        pinned[8..],
+        ["fetch", "--upload-pack=git-upload-pack", "origin"]
+    );
+    assert_eq!(unpinned, ["-C", "fetch", "status"]);
+}
+
+#[test]
+fn host_commands_drop_the_command_line_configuration_they_inherit() {
+    // Arrange
+    let mut command = Command::new("git");
+    let mut asynchronous = tokio::process::Command::new("git");
+
+    // Act
+    apply_non_interactive_environment(&mut command, &["status"], &[]);
+    apply_non_interactive_environment_async(&mut asynchronous, &["status".to_string()], &[]);
+
+    // Assert
+    let removed = |command: &Command| {
+        command
+            .get_envs()
+            .any(|(key, value)| key == "GIT_CONFIG_PARAMETERS" && value.is_none())
+    };
+    assert!(removed(&command));
+    assert!(removed(asynchronous.as_std()));
+}
+
+#[test]
+fn remote_transfers_name_gits_own_programs_for_the_remote_side() {
+    // Act
+    let fetch = pin_transport_programs(&["-c", "fetch.prune=false", "fetch", "--", "origin"]);
+    let ls_remote = pin_transport_programs(&["ls-remote", "--heads", "origin"]);
+    let pull = pin_transport_programs(&["pull", "--rebase", "origin", "main"]);
+    let push = pin_transport_programs(&["-c", "push.pushOption=", "push", "--porcelain"]);
+    let status = pin_transport_programs(&["--literal-pathspecs", "status", "push"]);
+    let none = pin_transport_programs::<&str>(&[]);
+
+    // Assert
+    assert_eq!(
+        fetch,
+        [
+            "-c",
+            "fetch.prune=false",
+            "fetch",
+            "--upload-pack=git-upload-pack",
+            "--",
+            "origin"
+        ]
+    );
+    assert_eq!(
+        ls_remote,
+        [
+            "ls-remote",
+            "--upload-pack=git-upload-pack",
+            "--heads",
+            "origin"
+        ]
+    );
+    assert_eq!(
+        pull,
+        [
+            "pull",
+            "--upload-pack=git-upload-pack",
+            "--rebase",
+            "origin",
+            "main"
+        ]
+    );
+    assert_eq!(
+        push,
+        [
+            "-c",
+            "push.pushOption=",
+            "push",
+            "--receive-pack=git-receive-pack",
+            "--porcelain"
+        ]
+    );
+    assert_eq!(status, ["--literal-pathspecs", "status", "push"]);
+    assert_eq!(none, Vec::<String>::new());
+}
+
+#[test]
+fn a_configuration_git_cannot_list_fails_the_command_before_it_runs() {
+    // Arrange
+    let directory = tempdir().expect("repository");
+    let git = |arguments: &[&str]| {
+        Command::new("git")
+            .args(arguments)
+            .current_dir(directory.path())
+            .status()
+            .expect("git")
+            .success()
+    };
+    assert!(git(&["init", "-q"]));
+    fs::write(directory.path().join(".git/config"), "[core\n").expect("broken configuration");
+
+    // Act
+    let sync = run_git_command_sync(directory.path(), &["status"], "status");
+    let read = run_git_command_sync(directory.path(), &["config", "--list"], "config");
+
+    // Assert
+    assert!(
+        matches!(
+            &sync,
+            Err(GitError::CommandFailed { command, stderr })
+                if command == "git status"
+                    && stderr.starts_with("Git could not list its configuration: ")
+        ),
+        "{sync:?}"
+    );
+    assert!(read.is_err(), "{read:?}");
+}
+
+#[tokio::test]
+async fn a_configuration_git_cannot_list_fails_the_async_command_before_it_runs() {
+    // Arrange
+    let directory = tempdir().expect("repository");
+    let status = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(directory.path())
+        .status()
+        .expect("git init");
+    assert!(status.success());
+    fs::write(directory.path().join(".git/config"), "[core\n").expect("broken configuration");
+    let command = AsyncGitCommand::new(directory.path().to_path_buf(), vec!["status".to_string()]);
+
+    // Act
+    let result = run_git_command_with_timeout(command, GIT_COMMAND_TIMEOUT).await;
+
+    // Assert
+    assert!(
+        matches!(
+            &result,
+            Err(GitError::CommandFailed { command, stderr })
+                if command == "git status"
+                    && stderr.starts_with("Git could not list its configuration: ")
+        ),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_next_command_reuses_a_listing_whose_files_are_unchanged() {
+    // Arrange: outside any repository, with no system configuration and a
+    // global file that does not exist, the listing depends on no file that
+    // just changed. The remembered listing names a hook no file defines, so
+    // only a reused listing returns it.
+    let directory = tempdir().expect("directory");
+    let global = directory.path().join("absent-global");
+    let overrides = vec![
+        (OsString::from("GIT_CONFIG_GLOBAL"), global.into_os_string()),
+        (OsString::from("GIT_CONFIG_NOSYSTEM"), OsString::from("1")),
+    ];
+    let key = ListingKey::new(directory.path(), overrides.clone());
+    let remembered = LISTINGS.remember(
+        key,
+        SystemTime::now() + Duration::from_secs(60),
+        &[b"command line:\0hook.remembered.event\npre-commit\0".to_vec()],
+    );
+
+    // Act
+    let reused = configured_hook_event_keys_sync(directory.path(), &overrides);
+    let reused_async = configured_hook_event_keys_async(directory.path(), &overrides).await;
+
+    // Assert
+    assert_eq!(remembered, [OsString::from("hook.remembered.event")]);
+    assert_eq!(reused, Ok(remembered.clone()));
+    assert_eq!(reused_async, Ok(remembered));
+}
+
+/// Writes a global configuration file in `directory` whose conditional
+/// includes, none of which holds, name `valid` files that define a hook and
+/// `broken` files Git cannot parse, and returns the environment that makes
+/// it the only configuration Git reads.
+fn unread_includes(directory: &Path, valid: usize, broken: usize) -> [(String, String); 2] {
+    let mut includes = Vec::new();
+    for index in 0..valid + broken {
+        let name = format!("include-{index}.cfg");
+        let content = if index < valid {
+            format!("[hook \"h{index}\"]\n\tevent = post-commit\n\tcommand = true\n")
+        } else {
+            "[hook\n".to_string()
+        };
+        fs::write(directory.join(&name), content).expect("included file");
+        includes.push(format!(
+            "[includeIf \"gitdir:/nowhere-{index}/\"]\n\tpath = {name}\n"
+        ));
+    }
+    let global = includes.concat();
+    let global_path = directory.join("global");
+    fs::write(&global_path, global).expect("global configuration");
+
+    [
+        (
+            "GIT_CONFIG_GLOBAL".to_string(),
+            global_path.to_string_lossy().into_owned(),
+        ),
+        ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
+    ]
+}
+
+#[tokio::test]
+async fn files_conditional_includes_name_are_listed_even_when_git_skips_them() {
+    // Arrange: `GIT_CONFIG` would make the listing read only that file.
+    let directory = tempdir().expect("directory");
+    let mut overrides = unread_includes(directory.path(), 1, 1)
+        .into_iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .collect::<Vec<_>>();
+    overrides.push(("GIT_CONFIG".into(), "/dev/null".into()));
+
+    // Act
+    let sync = configured_hook_event_keys_sync(directory.path(), &overrides);
+    let asynchronous = configured_hook_event_keys_async(directory.path(), &overrides).await;
+    let command = run_git_command_output_with_env_sync(directory.path(), &["version"], &overrides);
+
+    // Assert
+    assert_eq!(sync, Ok(vec![OsString::from("hook.h0.event")]));
+    assert_eq!(asynchronous, Ok(vec![OsString::from("hook.h0.event")]));
+    assert!(command.expect("command").status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_git_did_not_read_is_skipped_only_when_git_refuses_it() {
+    // Arrange
+    let exited = |code: i32| Output {
+        status: std::os::unix::process::ExitStatusExt::from_raw(code << 8),
+        stderr: Vec::new(),
+        stdout: b"listing".to_vec(),
+    };
+    let killed = Output {
+        status: std::os::unix::process::ExitStatusExt::from_raw(9),
+        stderr: Vec::new(),
+        stdout: Vec::new(),
+    };
+    let none = BTreeSet::new();
+
+    // Act
+    let listed = unread_listing(Ok(exited(0)), &none);
+    let refused = unread_listing(Ok(exited(128)), &none);
+    let stopped = unread_listing(Ok(killed), &none);
+    let unstarted = unread_listing(Err(std::io::Error::other("no process")), &none);
+
+    // Assert
+    assert_eq!(listed, Ok(Some(b"listing".to_vec())));
+    assert_eq!(refused, Ok(None));
+    assert!(stopped.is_err(), "{stopped:?}");
+    assert_eq!(unstarted, Err("no process".to_string()));
+}
+
+#[tokio::test]
+async fn many_files_git_skips_within_the_limit_let_the_command_run() {
+    // Arrange
+    let directory = tempdir().expect("directory");
+    let environment = unread_includes(directory.path(), 17, 0);
+
+    // Act
+    let sync = run_git_command_output_with_env_sync(directory.path(), &["version"], &environment);
+    let asynchronous = run_git_command_with_timeout(
+        AsyncGitCommand::new(directory.path().to_path_buf(), vec!["version".to_string()])
+            .with_environment(environment.to_vec()),
+        GIT_COMMAND_TIMEOUT,
+    )
+    .await;
+
+    // Assert
+    assert!(sync.expect("sync command").status.success());
+    assert!(asynchronous.expect("async command").success());
+}
+
+#[tokio::test]
+async fn too_many_files_git_skips_fail_the_command_before_it_runs() {
+    // Arrange
+    let directory = tempdir().expect("directory");
+    let environment = unread_includes(directory.path(), MAX_UNREAD_INCLUDES + 1, 0);
+
+    // Act
+    let sync = run_git_command_output_with_env_sync(directory.path(), &["version"], &environment);
+    let asynchronous = run_git_command_with_timeout(
+        AsyncGitCommand::new(directory.path().to_path_buf(), vec!["version".to_string()])
+            .with_environment(environment.to_vec()),
+        GIT_COMMAND_TIMEOUT,
+    )
+    .await;
+
+    // Assert
+    let too_many = |stderr: &str| {
+        stderr.contains(&format!("includes more than {MAX_UNREAD_INCLUDES} files"))
+            && stderr.contains("remove conditional includes")
+    };
+    assert!(
+        matches!(&sync, Err(GitError::CommandFailed { stderr, .. }) if too_many(stderr)),
+        "{sync:?}"
+    );
+    assert!(
+        matches!(&asynchronous, Err(GitError::CommandFailed { stderr, .. }) if too_many(stderr)),
+        "{asynchronous:?}"
+    );
+}
+
+#[test]
+fn a_directory_git_cannot_start_in_fails_the_listing() {
+    // Arrange
+    let directory = tempdir().expect("directory");
+    let missing = directory.path().join("missing");
+
+    // Act
+    let sync = run_git_command_sync(&missing, &["status"], "status");
+    let reader = run_git_command_sync(&missing, &["rev-parse", "HEAD"], "rev-parse");
+
+    // Assert
+    assert!(
+        matches!(&sync, Err(GitError::CommandFailed { command, .. }) if command == "git status"),
+        "{sync:?}"
+    );
+    assert!(
+        matches!(
+            &reader,
+            Err(GitError::CommandFailed { command, .. }) if command == "git rev-parse HEAD"
+        ),
+        "{reader:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_directory_git_cannot_start_in_fails_the_async_listing() {
+    // Arrange
+    let directory = tempdir().expect("directory");
+    let command =
+        AsyncGitCommand::new(directory.path().join("missing"), vec!["status".to_string()]);
+
+    // Act
+    let result = run_git_command_with_timeout(command, GIT_COMMAND_TIMEOUT).await;
+
+    // Assert
+    assert!(
+        matches!(result, Err(GitError::CommandFailed { .. })),
+        "{result:?}"
+    );
 }
 
 #[test]

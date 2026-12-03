@@ -3,34 +3,29 @@
     "answer"
   ],
   "title": "AgentResponse",
-  "description": "Wire-format protocol payload used for schema-driven provider output. Return this object as the entire assistant response payload. Providers that support output schemas (for example, Codex app-server) are asked to emit this object directly.",
   "type": "object",
   "properties": {
     "answer": {
-      "title": "answer",
-      "description": "Markdown answer text for delivered work, status updates, or concise completion notes. Keep clarification requests out of this field and emit them through `questions` instead.",
+      "description": "Markdown reply for the user: delivered work or its status. Put requests for input in `questions` instead.",
       "type": "string",
       "default": ""
     },
     "graph_directives": {
-      "title": "graph_directives",
-      "description": "Up to 8 actions on the session's execution graphs; emit an empty array unless the prompt holds an `orchestrator-status` block.",
+      "description": "Up to 8 graph actions; empty unless the prompt holds an `orchestrator-status` block.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/GraphDirective"
       }
     },
     "notes": {
-      "title": "notes",
-      "description": "Short notes for the session's shared document: findings, decisions, or hand-offs that other agents of this session need. Emit an empty array unless the prompt explicitly invites session notes.",
+      "description": "Short notes for the session's shared document; empty unless the prompt invites them.",
       "type": "array",
       "items": {
         "type": "string"
       }
     },
     "questions": {
-      "title": "questions",
-      "description": "Ordered clarification questions for this turn. Emit at most 5 items.\nEmit an empty array when no input is required. The field defaults to an empty array when\nomitted. Ask only to resolve a genuinely ambiguous requirement or blocking design\ndecision. Never request permission for agreed work (for example, \"Should I commit the\nchanges?\", \"Want me to push?\", \"Should I proceed?\", \"Ready for me to apply the fix?\"),\nask for satisfaction or sign-off (for example, \"Are you satisfied with the changes?\",\n\"Does this look good?\", \"Anything else you want me to adjust?\"), or seek rhetorical\nstatus confirmation. Execute agreed work and report it in `answer`.",
+      "description": "At most 5 questions for the user; empty when no input is needed. Ask\nonly to resolve an ambiguous requirement or a blocking design decision, never for\npermission to do agreed work (\"Should I proceed?\"), for sign-off (\"Does this look\ngood?\"), or to confirm status: do agreed work and report it in `answer`.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/QuestionItem"
@@ -38,8 +33,7 @@
       "default": []
     },
     "review_comment_outcomes": {
-      "title": "review_comment_outcomes",
-      "description": "Per-thread outcomes for an agent-driven forge comment-resolution turn. Emit an empty array unless the prompt explicitly supplies forge thread IDs. Copy each reported `thread_id` exactly from the prompt.",
+      "description": "At most one outcome per forge thread ID the prompt supplies; empty when it supplies none or the turn asks `questions`.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ReviewCommentOutcome"
@@ -160,13 +154,10 @@
       ]
     },
     "QuestionItem": {
-      "title": "QuestionItem",
-      "description": "One clarification question emitted by the assistant protocol payload. Keep each item focused to one actionable decision.",
       "type": "object",
       "properties": {
         "options": {
-          "title": "options",
-          "description": "Predefined answer choices the user can select from. Keep this list focused to 1-3 likely answers, put the recommended choice first, and omit deferral or non-answer choices. Defaults to an empty list when omitted.",
+          "description": "1-3 likely answers the user can pick, recommended first; no deferral or non-answer choices.",
           "type": "array",
           "items": {
             "type": "string"
@@ -174,8 +165,7 @@
           "default": []
         },
         "text": {
-          "title": "text",
-          "description": "Human-readable markdown text for this question. Ask one specific actionable question instead of bundling multiple decisions into one item.",
+          "description": "One specific, actionable question in Markdown, about a single decision.",
           "type": "string"
         }
       },
@@ -185,21 +175,15 @@
       "additionalProperties": false
     },
     "ReviewCommentOutcome": {
-      "title": "ReviewCommentOutcome",
-      "description": "Structured outcome for one forge review thread explicitly included in the turn prompt.",
       "type": "object",
       "properties": {
         "reply": {
-          "title": "reply",
-          "description": "Concise reply suitable for posting to the forge review thread.",
           "type": "string"
         },
         "resolution": {
           "$ref": "#/$defs/ReviewCommentResolution"
         },
         "thread_id": {
-          "title": "thread_id",
-          "description": "Opaque forge thread identifier copied exactly from the turn prompt.",
           "type": "string"
         }
       },
@@ -211,8 +195,6 @@
       "additionalProperties": false
     },
     "ReviewCommentResolution": {
-      "title": "ReviewCommentResolution",
-      "description": "Disposition reported for one targeted forge review thread.",
       "type": "string",
       "enum": [
         "fixed",

@@ -174,17 +174,25 @@ impl OutputSchema {
         self.validate(&value).is_ok().then_some(value)
     }
 
+    /// Validates `value`, naming the first violation by its path and the
+    /// validator's reason. A reason too long to keep whole names the
+    /// offending value as `value` instead of quoting it, so the violated
+    /// constraint, which follows the value, is not cut off: an over-long
+    /// string reads "value is longer than 2000 characters".
     fn validate(&self, value: &Value) -> Result<(), OutputValidationError> {
         if let Err(error) = self.validator.validate(value) {
             let path = match error.instance_path().as_str() {
                 "" => "$".to_string(),
                 path => bounded_diagnostic(path),
             };
+            let quoted = error.to_string();
+            let reason = if quoted.chars().count() > DIAGNOSTIC_LIMIT_CHARS {
+                bounded_diagnostic(error.masked())
+            } else {
+                quoted
+            };
 
-            return Err(OutputValidationError::SchemaViolation {
-                path,
-                reason: bounded_diagnostic(error),
-            });
+            return Err(OutputValidationError::SchemaViolation { path, reason });
         }
 
         Ok(())

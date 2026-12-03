@@ -1440,6 +1440,8 @@ async fn retries_an_opted_in_overload_under_the_spec_policy_and_reports_it()
         .with_jitter(Jitter::Full)
         .with_max_backoff(Duration::from_millis(2))
         .with_max_connection_retries(0)
+        .with_max_rate_limit_backoff_wait(Duration::from_millis(5))
+        .with_max_rate_limit_wait(Duration::from_millis(10))
         .with_max_retry_after(Duration::from_millis(5));
     let spec = preset::muse(format!("{}/v1", server.uri()), "test-key", "muse-spark-1.3")
         .with_retry(policy);

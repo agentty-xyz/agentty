@@ -30,7 +30,7 @@ use crate::session::{
     LoadedSession, NewSession, SessionError, StoreIdentity, TurnOwner, invalid_json,
 };
 use crate::store::{StoreBackend, StoredTurn};
-use crate::tool::{MalformedArguments, ReadArguments, ToolCall, UnknownToolCall, WriteArguments};
+use crate::tool::{MalformedArguments, ToolCall, UnknownToolCall};
 use crate::transcript::{TurnRange, TurnRecord, TurnStatus};
 use crate::turn_options_snapshot::StoredTurnOptions;
 use crate::usage::{StoredTurnUsage, TurnUsage};
@@ -1630,9 +1630,11 @@ struct StoredAssistantReasoningOwned {
     reasoning_content: String,
 }
 
-/// One durable tool call. Decoded arguments are stored as their JSON object;
-/// malformed arguments are stored as a JSON string holding the model's raw
-/// text, so replay keeps them verbatim.
+/// One durable tool call. Decoded arguments are stored as their JSON object,
+/// with the keys the model sent in the order it sent them, so replay keeps
+/// both; payloads stored before that hold the keys in alphabetical order and
+/// replay so. Malformed arguments are stored as a JSON string holding the
+/// model's raw text, so replay keeps them verbatim.
 ///
 /// Assistant text is optional and omitted when absent, so payloads stored
 /// before it existed decode unchanged.
@@ -1700,9 +1702,11 @@ impl StoredToolCall {
             );
         }
         match self.name.as_str() {
-            "bash" => ToolCall::from_json(
+            // Decoding the stored object like a model's call keeps its keys
+            // and their order for replay.
+            name @ ("bash" | "read" | "write") => ToolCall::from_json(
                 self.id,
-                "bash",
+                name,
                 &self.arguments.to_string(),
                 self.reasoning_content,
             )
@@ -1713,16 +1717,13 @@ impl StoredToolCall {
                 // Decoded calls are stored as objects; one that no longer
                 // decodes is corrupt rather than a malformed model call.
                 Some(malformed) => Err(SessionError::InvalidData {
-                    reason: format!("invalid persistent bash arguments: {}", malformed.reason()),
+                    reason: format!(
+                        "invalid persistent {name} arguments: {}",
+                        malformed.reason()
+                    ),
                 }),
                 None => Ok(call),
             }),
-            "read" => serde_json::from_value::<ReadArguments>(self.arguments)
-                .map(|arguments| ToolCall::read(self.id, arguments, self.reasoning_content))
-                .map_err(invalid_json),
-            "write" => serde_json::from_value::<WriteArguments>(self.arguments)
-                .map(|arguments| ToolCall::write(self.id, arguments, self.reasoning_content))
-                .map_err(invalid_json),
             _ => Err(SessionError::InvalidData {
                 reason: format!("unknown persistent tool `{}`", self.name),
             }),

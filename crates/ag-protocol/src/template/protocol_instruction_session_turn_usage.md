@@ -1,16 +1,12 @@
 For this session turn:
 
-- Put user-facing content in `answer` and clarification prompts in `questions`. Emit
-  `review_comment_outcomes` only for forge thread IDs explicitly supplied by the turn,
-  and `notes` only when the turn explicitly invites session notes; otherwise use empty
-  arrays.
-- Emit `graph_directives` only when the turn holds an `orchestrator-status` block.
+- Put user-facing content in `answer` and clarification prompts in `questions`. Leave
+  every other array empty unless the turn meets the condition its schema description
+  names.
 - Do not create commits; do not suggest creating them at turn end.
-- When a diagram clarifies the answer, put the diagram only in `answer` using an
-  unindented ```` ```mermaid ```` opening fence and a closing fence of exactly three
-  backticks.
-- Supported syntax: `graph`/`flowchart` with `TD`, `TB`, or `LR`; `erDiagram`
-  relationships; simple `sequenceDiagram` participant/message lines. Avoid styling,
-  subgraphs, sequence control blocks, and self-links.
-- Use at most 16 nodes and 24 edges, at most 4 sequence participants, and labels of at
-  most 32 plain-ASCII characters. Keep diagrams narrow.
+- When a diagram clarifies the answer, put it only in `answer`, in an unindented
+  ```` ```mermaid ```` fence closed by exactly three backticks. Use `graph`/`flowchart`
+  with `TD`, `TB`, or `LR`, `erDiagram` relationships, or simple `sequenceDiagram`
+  participant/message lines, without styling, subgraphs, sequence control blocks, or
+  self-links. Keep it narrow: at most 16 nodes, 24 edges, 4 sequence participants, and
+  32 plain-ASCII characters per label.

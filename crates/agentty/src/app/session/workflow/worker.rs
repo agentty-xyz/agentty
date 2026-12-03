@@ -52,12 +52,21 @@ use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::transient_message::{GeneratedTurnLabels, GeneratedTurnUpdate};
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{
-    AppRepositories, AutomaticTurnRelease, GRAPH_NODE_ACTIVITY_OPERATION_KIND, OperationRepository,
-    SessionOperationRow,
+    AppRepositories, AutomaticTurnRelease, GRAPH_NODE_ACTIVITY_OPERATION_KIND,
+    ORCHESTRATOR_TURN_OPERATION_KIND, OperationRepository, SessionOperationRow,
 };
 use crate::infra::fs::FsClient;
 
 const RESTART_FAILURE_REASON: &str = "Interrupted by app restart";
+/// What a read-only orchestrator turn says while a graph node writes in
+/// the session worktree it reads, when it cannot tell which.
+const WAITING_FOR_SESSION_WRITER_NOTICE: &str =
+    "Waiting for a graph node that writes in the session worktree.";
+/// What a session's chat says once, as its first read-only orchestrator
+/// turn starts.
+const READ_ONLY_CHAT_NOTICE: &str = "This session's chat now plans and delegates: it reads files \
+                                     and starts nodes, and no longer edits files itself. Press \
+                                     `O` in the graph view for an ordinary chat.";
 const CANCEL_BEFORE_EXECUTION_REASON: &str = "Session canceled before execution";
 const CREATE_REVIEW_REQUEST_OPERATION_KIND: &str = "create_review_request";
 const REBASE_OPERATION_KIND: &str = "rebase";
@@ -107,6 +116,10 @@ pub(super) struct TurnMetadata {
     /// Published-upstream reference captured when the turn was queued,
     /// consumed after turn completion by the auto-push workflow.
     pub(super) published_upstream_ref: Option<String>,
+    /// Whether the worker runs the turn as its session's read-only
+    /// orchestrator turn, which it decides as it starts the turn; see
+    /// [`TurnMetadata::is_read_only_orchestrator_turn`].
+    pub(super) reads_only: bool,
     /// Forge review-thread identifiers explicitly targeted by this turn.
     pub(super) review_comment_thread_ids: Vec<String>,
     /// Agent provider and model selected for the session when the turn was
@@ -126,6 +139,16 @@ impl TurnMetadata {
     /// when it was queued; `None` for every other turn.
     pub(super) fn automatic_batch(&self) -> Option<&str> {
         self.orchestrator.as_deref()?.automatic_batch.as_deref()
+    }
+
+    /// Whether the turn is its session's read-only orchestrator turn: an
+    /// automatic turn, or a chat message the user wrote while the session's
+    /// orchestrator was on as the turn started. Such a turn reads the
+    /// session worktree on a shared lease and never edits, commits, pushes,
+    /// or warms the build cache, so a focused review stays valid through
+    /// it.
+    pub(super) fn is_read_only_orchestrator_turn(&self) -> bool {
+        self.reads_only || self.automatic_batch().is_some()
     }
 }
 
@@ -260,6 +283,10 @@ impl SessionCommand {
                 request_kind: AgentRequestKind::UtilityPrompt,
                 ..
             } => "utility_prompt",
+            Self::Run {
+                request_kind: AgentRequestKind::TextGeneration,
+                ..
+            } => "text_generation",
             Self::Run {
                 request_kind: AgentRequestKind::AccountRead,
                 ..
@@ -416,7 +443,76 @@ struct SessionWorkerHost {
     steering_deliveries: Arc<SteeringDeliveries>,
 }
 
+/// What a read-only orchestrator turn says while `writers`, named as
+/// `[Graph]` notices name nodes, write in the session worktree it reads.
+fn waiting_for_writers_notice(writers: &[String]) -> String {
+    match writers {
+        [] => WAITING_FOR_SESSION_WRITER_NOTICE.to_string(),
+        [writer] => format!("Waiting for {writer}, which writes in the session worktree."),
+        [first @ .., last] => format!(
+            "Waiting for {} and {last}, which write in the session worktree.",
+            first.join(", ")
+        ),
+    }
+}
+
 impl SessionWorkerHost {
+    /// Takes the session worktree's lease `work` runs under. Graph turns
+    /// publish active ownership before acquiring their leases, and
+    /// completion retains those leases through operation settlement. A
+    /// read-only orchestrator turn shares the session worktree with graph
+    /// readers; all other session work holds it alone.
+    async fn lease_for(
+        &self,
+        work: &ScheduledSessionWork,
+        reads_only: bool,
+    ) -> crate::app::execution_graph::EnvironmentLease {
+        let environment = self
+            .graph_resources
+            .environment(&ag_session::EnvId::SessionWorktree(
+                self.context.session_id.clone(),
+            ));
+        let wake = self.graph_wake.clone();
+        if matches!(
+            work,
+            ScheduledSessionWork::Command(ScheduledSessionCommand {
+                command: SessionCommand::RunGraphTask(_),
+                ..
+            })
+        ) {
+            crate::app::execution_graph::EnvironmentLease::from_writer(None, wake)
+        } else if reads_only {
+            let reader = if let Ok(reader) = environment.clone().try_read_owned() {
+                reader
+            } else {
+                // Only a graph node that writes in the session worktree
+                // holds it from a reader, or waits for it ahead of one.
+                let writers = self
+                    .context
+                    .orchestration
+                    .briefs
+                    .session_worktree_writers(&self.context.session_id)
+                    .await;
+                SessionTaskService::append_workflow_notice(
+                    &self.context.transcript,
+                    &self.context.db,
+                    &self.context.app_event_tx,
+                    &self.context.session_update_versions,
+                    &self.context.session_id,
+                    &TranscriptNotice::Graph.format(waiting_for_writers_notice(&writers)),
+                )
+                .await;
+                environment.read_owned().await
+            };
+            crate::app::execution_graph::EnvironmentLease::reader(reader, wake)
+        } else {
+            crate::app::execution_graph::EnvironmentLease::from_writer(
+                Some(environment.write_owned().await),
+                wake,
+            )
+        }
+    }
+
     /// Returns whether `work` is a chat turn on the session's own
     /// conversation, the only turn queued prompts can be steered into.
     fn is_chat_turn(work: &ScheduledSessionWork) -> bool {
@@ -510,29 +606,17 @@ impl ag_worker::WorkQueue for SessionWorkerHost {
 
 #[async_trait::async_trait]
 impl ag_worker::WorkerHost for SessionWorkerHost {
-    async fn execute(&self, work: ScheduledSessionWork) {
-        let environment = self
-            .graph_resources
-            .environment(&ag_session::EnvId::SessionWorktree(
-                self.context.session_id.clone(),
-            ));
-        // Graph turns publish active ownership before acquiring their leases;
-        // completion retains those leases through operation settlement.
-        let writer = if matches!(
-            &work,
-            ScheduledSessionWork::Command(ScheduledSessionCommand {
-                command: SessionCommand::RunGraphTask(_),
-                ..
-            })
-        ) {
-            None
-        } else {
-            Some(environment.write_owned().await)
-        };
-        let _environment_lease = crate::app::execution_graph::EnvironmentLease::from_writer(
-            writer,
-            self.graph_wake.clone(),
-        );
+    async fn execute(&self, mut work: ScheduledSessionWork) {
+        let reads_only = SessionWorkerService::decide_read_only(
+            &self.context.db,
+            &self.context.session_id,
+            &mut work,
+        )
+        .await;
+        if reads_only {
+            SessionWorkerService::announce_read_only_chat(&self.context).await;
+        }
+        let _environment_lease = self.lease_for(&work, reads_only).await;
         let is_turn = matches!(
             &work,
             ScheduledSessionWork::Message(_)
@@ -579,6 +663,7 @@ impl ag_worker::WorkerHost for SessionWorkerHost {
                         &self.context,
                         &self.run_client,
                         message,
+                        reads_only,
                     )),
                     None,
                 )
@@ -1973,7 +2058,7 @@ impl SessionWorkerService {
         Self::emit_generated_turn_update(
             context,
             GeneratedTurnUpdate::Started {
-                keeps_review: turn_metadata.automatic_batch().is_some(),
+                keeps_review: turn_metadata.is_read_only_orchestrator_turn(),
                 label: labels.active.clone(),
             },
         );
@@ -2152,13 +2237,19 @@ impl SessionWorkerService {
         context: &SessionWorkerContext,
         run_client: &Arc<dyn RunClient>,
         message: QueuedMessage,
+        reads_only: bool,
     ) -> Option<Result<(), SessionError>> {
         let prompt = message.into_prompt();
         let operation_id = Uuid::new_v4().to_string();
+        let kind = if reads_only {
+            ORCHESTRATOR_TURN_OPERATION_KIND
+        } else {
+            "reply"
+        };
         let recorded = context
             .db
             .operations()
-            .insert_session_operation(&operation_id, &context.session_id, "reply")
+            .insert_session_operation(&operation_id, &context.session_id, kind)
             .await;
 
         // Mirror the queue change into render snapshots so the inline queued
@@ -2191,6 +2282,7 @@ impl SessionWorkerService {
             // the user wrote.
             turn_metadata: TurnMetadata {
                 published_upstream_ref,
+                reads_only,
                 forwards_prompt: true,
                 generated_turn: None,
                 is_user_message: true,
@@ -2201,6 +2293,112 @@ impl SessionWorkerService {
         };
 
         Self::process_session_command(context, run_client, command).await
+    }
+
+    /// Decides, as the worker starts `work` and before it takes the session
+    /// worktree's lease, whether `work` runs as its session's read-only
+    /// orchestrator turn: an automatic turn always does, and a chat message
+    /// the user wrote does while the session's orchestrator is on. The
+    /// decision marks a command's turn and records its operation's kind, so
+    /// the kind graph claims read always matches how the work runs; a
+    /// queued message records its kind as its operation is inserted. A kind
+    /// that cannot be written stays the one admission stored, which only
+    /// keeps graph readers waiting longer.
+    pub(super) async fn decide_read_only(
+        db: &AppRepositories,
+        session_id: &str,
+        work: &mut ScheduledSessionWork,
+    ) -> bool {
+        // A session's first prompt is never orchestrated: only approving a
+        // graph proposal starts its orchestrator.
+        let ScheduledSessionWork::Command(ScheduledSessionCommand {
+            command:
+                SessionCommand::Run {
+                    operation_id,
+                    request_kind: AgentRequestKind::SessionResume,
+                    turn_metadata,
+                    ..
+                },
+            ..
+        }) = work
+        else {
+            return matches!(work, ScheduledSessionWork::Message(_))
+                && Self::is_orchestrating(db, session_id).await;
+        };
+        turn_metadata.reads_only = turn_metadata.automatic_batch().is_some()
+            || (turn_metadata.is_user_chat_turn() && Self::is_orchestrating(db, session_id).await);
+        if turn_metadata.reads_only
+            && let Err(error) = db
+                .operations()
+                .set_session_operation_kind(operation_id, ORCHESTRATOR_TURN_OPERATION_KIND)
+                .await
+        {
+            tracing::warn!(
+                session_id,
+                operation_id = operation_id.as_str(),
+                %error,
+                "failed to record a read-only orchestrator turn's kind"
+            );
+        }
+
+        turn_metadata.reads_only
+    }
+
+    /// Says once per session, as its first read-only orchestrator turn
+    /// starts, that its chat turns only read and delegate; a claim that
+    /// cannot be written says nothing, and a later turn tries again.
+    pub(super) async fn announce_read_only_chat(context: &SessionWorkerContext) {
+        match context
+            .db
+            .session_orchestration()
+            .claim_read_only_announcement(&context.session_id)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::warn!(
+                    session_id = %context.session_id,
+                    %error,
+                    "failed to claim the read-only chat notice"
+                );
+
+                return;
+            }
+        }
+        SessionTaskService::append_workflow_notice(
+            &context.transcript,
+            &context.db,
+            &context.app_event_tx,
+            &context.session_update_versions,
+            &context.session_id,
+            &TranscriptNotice::Graph.format(READ_ONLY_CHAT_NOTICE),
+        )
+        .await;
+    }
+
+    /// Whether the session's orchestrator is on; a failed read counts as
+    /// on, so it never turns an orchestrated session's turn back into a
+    /// writing one, and the turn runs read-only under a shared lease.
+    async fn is_orchestrating(db: &AppRepositories, session_id: &str) -> bool {
+        match db
+            .session_orchestration()
+            .load_session_orchestration(session_id)
+            .await
+        {
+            Ok(orchestration) => {
+                orchestration.is_some_and(|orchestration| orchestration.is_enabled)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    session_id,
+                    %error,
+                    "failed to read whether the session orchestrates; running a read-only turn"
+                );
+
+                true
+            }
+        }
     }
 
     /// Emits a targeted [`AppEvent::SessionUpdated`] for the worker's session
@@ -2283,12 +2481,17 @@ impl SessionWorkerService {
 
     /// Restores unfinished, request-scoped targets at execution time, including
     /// question answers and chat messages queued before the previous turn
-    /// ended.
+    /// ended; a read-only orchestrator turn restores none.
     pub(super) async fn prepare_review_comment_turn(
         context: &SessionWorkerContext,
         turn_metadata: &mut TurnMetadata,
         prompt: &mut TurnPrompt,
     ) -> Result<(), SessionError> {
+        // A read-only orchestrator turn, which can neither edit nor reply,
+        // leaves the targets to a later turn that can.
+        if turn_metadata.is_read_only_orchestrator_turn() {
+            return Ok(());
+        }
         let pending = context
             .db
             .reviews()

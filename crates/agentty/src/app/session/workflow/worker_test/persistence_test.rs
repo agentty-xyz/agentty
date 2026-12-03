@@ -412,6 +412,7 @@ async fn test_apply_turn_result_persists_instruction_conversation_id_for_app_ser
     // Act
     let turn_metadata = TurnMetadata {
         published_upstream_ref: None,
+        reads_only: false,
         generated_turn: None,
         is_user_message: false,
         forwards_prompt: false,

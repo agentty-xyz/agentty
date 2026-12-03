@@ -27,7 +27,7 @@ use crate::read::ReadError;
 use crate::request_option::{GenerationParams, OutputMode, StructuredOutputMode};
 use crate::sandbox::SandboxWarning;
 use crate::schema_contract::OutputSchema;
-use crate::tool::{ReadAction, ToolSet};
+use crate::tool::{ArgumentRepair, ReadAction, ToolSet};
 use crate::usage::Cost;
 use crate::write::WriteError;
 
@@ -240,6 +240,10 @@ pub struct TurnReport {
     /// turns that ended with a finished answer.
     #[serde(default, skip_serializing_if = "crate::tool::is_default")]
     output_incomplete: bool,
+    /// Absent from reports recorded before this field existed and from
+    /// turns that repaired no call's arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repaired_tool_calls: Vec<RepairedToolCall>,
     tool_calls: Vec<ToolActivity>,
 }
 
@@ -270,9 +274,10 @@ impl TurnReport {
         &self.model_requests
     }
 
-    /// Returns how many final outputs were rejected as invalid JSON or for
-    /// violating the output schema and re-requested with corrective
-    /// feedback. Reports recorded before this field existed report none.
+    /// Returns how many final outputs were rejected as invalid JSON, for
+    /// violating the output schema, or as empty responses and re-requested
+    /// with corrective feedback. Reports recorded before this field existed
+    /// report none.
     pub fn output_corrections(&self) -> usize {
         self.output_corrections
     }
@@ -286,9 +291,19 @@ impl TurnReport {
         self.malformed_tool_calls
     }
 
+    /// Returns one entry for every tool call whose arguments the harness
+    /// repaired before the tool read them, in call order, each naming its
+    /// call in [`Self::tool_calls`]. A repaired call the tool still
+    /// rejected is listed here and as that rejected activity. Reports
+    /// recorded before this field existed report none.
+    pub fn repaired_tool_calls(&self) -> &[RepairedToolCall] {
+        &self.repaired_tool_calls
+    }
+
     /// Returns how many times the turn asked the model to stop repeating an
     /// identical tool call, one with the same arguments that returned the
-    /// same result. Reports recorded before this field existed report none.
+    /// same result, or to stop fetching again a result context fitting kept
+    /// removing. Reports recorded before this field existed report none.
     pub fn repetition_nudges(&self) -> usize {
         self.repetition_nudges
     }
@@ -370,6 +385,7 @@ impl TurnReport {
             structured_output_fallbacks: Vec::new(),
             output_continuations: 0,
             output_incomplete: false,
+            repaired_tool_calls: Vec::new(),
             tool_calls,
         }
     }
@@ -427,6 +443,51 @@ impl TurnReport {
         self.output_incomplete = incomplete;
 
         self
+    }
+
+    pub(crate) fn with_repaired_tool_calls(
+        mut self,
+        repaired_tool_calls: Vec<RepairedToolCall>,
+    ) -> Self {
+        self.repaired_tool_calls = repaired_tool_calls;
+
+        self
+    }
+}
+
+/// A tool call whose arguments the harness repaired before the tool read
+/// them, because the tool's parameters schema left one reading of what the
+/// model sent. Argument names and values are never reported.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RepairedToolCall {
+    call_index: usize,
+    repairs: Vec<ArgumentRepair>,
+    tool: String,
+}
+
+impl RepairedToolCall {
+    /// Returns the position of the call's activity in
+    /// [`TurnReport::tool_calls`], which says how the call was answered.
+    pub fn call_index(&self) -> usize {
+        self.call_index
+    }
+
+    /// Returns the kinds of repair made, each once.
+    pub fn repairs(&self) -> &[ArgumentRepair] {
+        &self.repairs
+    }
+
+    /// Returns the function name the model called.
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
+
+    pub(crate) fn new(call_index: usize, tool: &str, repairs: Vec<ArgumentRepair>) -> Self {
+        Self {
+            call_index,
+            repairs,
+            tool: tool.to_string(),
+        }
     }
 }
 
@@ -589,9 +650,10 @@ impl ModelRequestActivity {
     }
 
     /// Returns the price of this request's reported usage at the prices of
-    /// the model that answered it, such as a summary model's, or `None`
-    /// when that model has no [`crate::catalog::Pricing`] and for reports
-    /// recorded before this field existed.
+    /// the model that answered it, such as a summary model's. When that
+    /// model has no [`crate::catalog::Pricing`], it is the amount the
+    /// endpoint reported it charged, or `None` without one; also `None`
+    /// for reports recorded before this field existed.
     pub fn cost(&self) -> Option<Cost> {
         self.cost
     }
@@ -1263,7 +1325,7 @@ impl ToolActivity {
             write!(formatter, ", {exit}")?;
         }
         if matches!(self, Self::BashLikelySandboxDenial { .. }) {
-            formatter.write_str(", blocked by the sandbox")?;
+            formatter.write_str(", possibly blocked by the sandbox")?;
         }
 
         write!(formatter, " ({})", format_report_duration(self.duration()))
@@ -1413,6 +1475,23 @@ pub enum TurnError {
         /// Function name of the latest repeated call.
         tool: String,
     },
+    /// The model kept fetching one result again, with the same call, each
+    /// time context fitting had removed the earlier copy, after a correction
+    /// to work from what it still had: the turn's task does not fit the
+    /// model's context window, so the turn stops instead of fetching and
+    /// removing the same results without end.
+    #[error(
+        "the task does not fit the model's context window: `{tool}` returned the same result \
+         {fetches} times, because each earlier copy had to be removed to fit; use a model with a \
+         larger context window, or raise the context window configured for the model's server"
+    )]
+    #[non_exhaustive]
+    RemovedResultsRefetched {
+        /// Fetches of the identical result that stopped the turn.
+        fetches: usize,
+        /// Function name of the call that fetched it.
+        tool: String,
+    },
     /// The turn reached one of the [`RunLimits`] set for it; completed
     /// requests keep their usage, and the session accepts the next turn.
     #[error("run stopped at its {limit} limit")]
@@ -1460,7 +1539,9 @@ impl TurnError {
             | Self::MessageJournal { .. }
             | Self::UsageJournal { .. } => ErrorKind::Store,
             Self::ContextBudgetExceeded { .. } => ErrorKind::ContextOverflow,
-            Self::RepeatedToolCalls { .. } => ErrorKind::Repetition,
+            Self::RepeatedToolCalls { .. } | Self::RemovedResultsRefetched { .. } => {
+                ErrorKind::Repetition
+            }
             Self::ApprovalTimeout { .. } => ErrorKind::ApprovalTimeout,
             Self::SandboxUnavailable(_) => ErrorKind::SandboxUnavailable,
             Self::LimitReached { limit } | Self::BudgetRefused { limit } => {
@@ -1491,6 +1572,7 @@ impl TurnError {
             Self::ComparisonRepositoryMismatch => TurnErrorType::ComparisonRepositoryMismatch,
             Self::ContextBudgetExceeded { .. } => TurnErrorType::ContextBudget,
             Self::RepeatedToolCalls { .. } => TurnErrorType::RepeatedToolCalls,
+            Self::RemovedResultsRefetched { .. } => TurnErrorType::RemovedResultsRefetched,
             Self::LimitReached { limit } => TurnErrorType::RunLimit(*limit),
             Self::BudgetRefused { limit } => TurnErrorType::BudgetLedger(*limit),
             Self::CommandJournal { .. }
@@ -1513,6 +1595,7 @@ impl TurnError {
 
 pub(crate) fn sanitized_completion_metadata(metadata: &CompletionMetadata) -> CompletionMetadata {
     CompletionMetadata::new(sanitize_report_text(metadata.finish_reason()))
+        .with_discarded_usage(metadata.discarded_usage().to_vec())
         .with_response_id(metadata.response_id().map(sanitize_report_text))
         .with_response_model(metadata.response_model().map(sanitize_report_text))
         .with_system_fingerprint(metadata.system_fingerprint().map(sanitize_report_text))

@@ -3,8 +3,9 @@
 
 use ag_protocol::{ProtocolRequestProfile, QuestionItem};
 use ag_session::{
-    ExecutionGraphStatus, GraphBlockedReason, GraphCompletionGate, GraphDependency,
-    GraphNodeStatus, GraphNodeWithdrawal, GraphWorkspaceAccess,
+    ExecutionGraphStatus, ForgeKind, GraphBlockedReason, GraphCompletionGate, GraphDependency,
+    GraphNodeStatus, GraphNodeWithdrawal, GraphWorkspaceAccess, NodePullRequestLine,
+    NodePullRequestState,
 };
 use ag_tui_text::text_util::wrap_lines_breaking_long_words;
 use ratatui::Terminal;
@@ -12,7 +13,10 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::CellWidth;
 use ratatui::style::Modifier;
 
-use super::{actions, control_rows, details, header_title, node_list, render, render_details};
+use super::{
+    actions, control_rows, details, editor_label, header_title, node_list,
+    pull_request_rows_before, render, render_details,
+};
 use crate::domain::input::InputState;
 use crate::presentation::execution_graph::tests::{graph_view, parked_owner_view};
 use crate::presentation::execution_graph::{GraphEditKind, GraphEditor, GraphViewOutput};
@@ -867,4 +871,321 @@ fn the_controls_offer_switching_the_orchestrator_the_other_way_and_the_header_sh
     assert!(shown[1].contains("O switch orchestrator on"));
     assert!(shown[1].contains("| Orchestrator off"));
     assert!(!shown[2].contains("orchestrator"));
+}
+
+/// The line of an open GitHub pull request `#12` into `main`, as the host
+/// stored it.
+fn pull_request_line(text: &str) -> NodePullRequestLine {
+    NodePullRequestLine {
+        base: "main".into(),
+        display_id: Some("#12".into()),
+        forge: Some(ForgeKind::GitHub),
+        is_draft: true,
+        problem: None,
+        stack_number: None,
+        state: NodePullRequestState::Open,
+        text: text.into(),
+        url: Some("https://github.com/acme/repo/pull/12".into()),
+    }
+}
+
+#[test]
+fn a_nodes_pull_request_is_a_row_under_it_that_selection_skips() {
+    // Arrange
+    let mut view = graph_view();
+    view.pull_requests
+        .insert("first".into(), pull_request_line("PR #12 draft"));
+
+    // Act
+    let list = node_list(&view, &view.node_order(), 40);
+    let narrow = node_list(&view, &view.node_order(), 12);
+
+    // Assert
+    assert_eq!(
+        list,
+        "> first: Succeeded\n    PR #12 draft\n  second: Pending\n"
+    );
+    assert_eq!(
+        narrow,
+        "> first: Succeeded\n    PR #1...\n  second: Pending\n"
+    );
+    assert_eq!(view.node_order().len(), 2, "the row is not a node");
+}
+
+#[test]
+fn the_selected_node_stays_in_view_below_pull_request_rows() {
+    // Arrange: the list pane shows two rows, and `first` takes two of them.
+    let mut view = graph_view();
+    view.pull_requests
+        .insert("first".into(), pull_request_line("PR #12 draft"));
+    view.selected_node = 1;
+
+    // Act
+    let shown = render_text_at(&view, 100, 14);
+
+    // Assert
+    assert!(shown.contains("> second: Pending"), "{shown}");
+}
+
+#[test]
+fn details_name_the_pull_request_its_address_base_and_stack() {
+    // Arrange
+    let mut view = graph_view();
+    let mut line = pull_request_line("PR #12 draft · checks running");
+    line.stack_number = Some(7);
+    view.pull_requests.insert("first".into(), line);
+
+    // Act
+    let shown = details(&view);
+    view.selected_node = 1;
+    let other = details(&view);
+
+    // Assert
+    assert!(shown.contains(
+        "Pull request: PR #12 draft · checks running\nAddress: \
+         https://github.com/acme/repo/pull/12\nBase: main\nStack: 7\n"
+    ));
+    assert!(!other.contains("Pull request:"));
+}
+
+#[test]
+fn a_pull_request_without_an_address_shows_no_address_and_no_stack() {
+    // Arrange
+    let mut view = graph_view();
+    let mut line = pull_request_line("pushed, no pull request yet");
+    line.display_id = None;
+    line.forge = None;
+    line.url = None;
+    view.pull_requests.insert("first".into(), line);
+
+    // Act
+    let shown = details(&view);
+
+    // Assert
+    assert!(shown.contains("Pull request: pushed, no pull request yet\nBase: main\n"));
+    assert!(!shown.contains("Address:") && !shown.contains("Stack:"));
+}
+
+#[test]
+fn v_is_offered_only_for_a_pull_request_with_an_address_worded_per_forge() {
+    // Arrange
+    let mut view = graph_view();
+    let mut gitlab = pull_request_line("MR !12 draft");
+    gitlab.forge = Some(ForgeKind::GitLab);
+    let mut unknown = pull_request_line("open");
+    unknown.forge = None;
+    let mut unaddressed = pull_request_line("publishing");
+    unaddressed.url = None;
+
+    // Act
+    let none = actions(&view);
+    view.pull_requests
+        .insert("first".into(), pull_request_line("PR #12 draft"));
+    let github = actions(&view);
+    view.pull_requests.insert("first".into(), gitlab);
+    let merge = actions(&view);
+    view.pull_requests.insert("first".into(), unknown);
+    let bare = actions(&view);
+    view.pull_requests.insert("first".into(), unaddressed);
+    let without_address = actions(&view);
+
+    // Assert
+    assert!(!none.iter().any(|action| action.starts_with("v ")));
+    assert!(github.contains(&"v open pull request"), "{github:?}");
+    assert!(merge.contains(&"v open merge request"), "{merge:?}");
+    assert!(bare.contains(&"v open pull request"), "{bare:?}");
+    assert!(
+        !without_address
+            .iter()
+            .any(|action| action.starts_with("v "))
+    );
+}
+
+#[test]
+fn a_gitlab_nodes_details_say_merge_request() {
+    // Arrange
+    let mut view = graph_view();
+    let mut line = pull_request_line("MR !4 merged");
+    line.forge = Some(ForgeKind::GitLab);
+    view.pull_requests.insert("first".into(), line);
+
+    // Act
+    let shown = details(&view);
+
+    // Assert
+    assert!(shown.contains("Merge request: MR !4 merged\n"));
+}
+
+#[test]
+fn every_pull_request_row_above_a_node_scrolls_the_list() {
+    // Arrange
+    let mut view = graph_view();
+    for node in ["first", "second"] {
+        view.pull_requests
+            .insert(node.into(), pull_request_line("PR #12 draft"));
+    }
+    let order = view.node_order();
+
+    // Act
+    let before = [0, 1, 2].map(|position| pull_request_rows_before(&view, &order, position));
+
+    // Assert
+    assert_eq!(before, [0, 1, 2]);
+}
+
+/// `view` with an editor of `kind` open.
+fn editing(
+    mut view: crate::presentation::execution_graph::GraphView,
+    kind: GraphEditKind,
+) -> crate::presentation::execution_graph::GraphView {
+    view.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind,
+        needs_reconciliation: false,
+    });
+
+    view
+}
+
+/// The label of the editor `view` has open.
+fn label_of(view: &crate::presentation::execution_graph::GraphView) -> String {
+    editor_label(view, view.editor.as_ref().expect("editor"))
+}
+
+/// A running standalone owner whose node `first` published the pull request
+/// `line`.
+fn publishing_owner(
+    line: NodePullRequestLine,
+    kind: GraphEditKind,
+) -> crate::presentation::execution_graph::GraphView {
+    let mut view = parked_owner_view(true);
+    view.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    view.pull_requests.insert("first".into(), line);
+
+    editing(view, kind)
+}
+
+#[test]
+fn removing_confirmations_without_a_record_keep_their_words() {
+    // Arrange
+    let discarding = editing(parked_owner_view(true), GraphEditKind::DiscardWorktree);
+    let mut canceling = parked_owner_view(false);
+    canceling.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    let node = editing(canceling.clone(), GraphEditKind::CancelNode);
+    let graph = editing(canceling, GraphEditKind::Cancel);
+    let mut merged = pull_request_line("PR #12 merged");
+    merged.state = NodePullRequestState::Merged;
+    let finished = publishing_owner(merged, GraphEditKind::DiscardWorktree);
+
+    // Act
+    let labels = [&discarding, &node, &graph, &finished].map(label_of);
+
+    // Assert
+    assert_eq!(
+        labels,
+        [
+            discard_label_without_clause(&discarding),
+            "Type cancel, then Enter to stop running node first; the rest of the graph keeps \
+             running. Its worktree goes with the changes it has not committed, unless it holds \
+             commits"
+                .to_string(),
+            "Type cancel, then Enter to cancel this graph. The worktrees of its running \
+             standalone nodes go with the changes they have not committed, unless they hold \
+             commits"
+                .to_string(),
+            discard_label_without_clause(&finished),
+        ]
+    );
+}
+
+/// The discard label of `view` as it reads with no clause.
+fn discard_label_without_clause(view: &crate::presentation::execution_graph::GraphView) -> String {
+    format!(
+        "Type discard, then Enter to delete the worktree of node first, its branch {}, and the \
+         work in them that nothing else keeps: its commits and uncommitted changes",
+        view.kept_worktree.as_ref().expect("kept").id.branch()
+    )
+}
+
+#[test]
+fn removing_confirmations_say_which_open_pull_requests_stay() {
+    // Arrange
+    let draft = pull_request_line("PR #12 draft");
+    let mut merge_request = pull_request_line("MR !4 draft");
+    merge_request.display_id = Some("!4".into());
+    merge_request.forge = Some(ForgeKind::GitLab);
+    let discarding = publishing_owner(draft.clone(), GraphEditKind::DiscardWorktree);
+    let node = publishing_owner(merge_request, GraphEditKind::CancelNode);
+    let graph = publishing_owner(draft, GraphEditKind::Cancel);
+    let mut shared = graph.clone();
+    shared.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    shared.graphs[0].nodes[0].env_id = ag_session::EnvId::SessionWorktree("sess".into());
+
+    // Act
+    let discard = label_of(&discarding);
+    let cancel_node = label_of(&node);
+    let cancel_graph = label_of(&graph);
+    let shared_cancel_node = label_of(&editing(shared, GraphEditKind::CancelNode));
+
+    // Assert
+    assert!(discard.ends_with(
+        "uncommitted changes. The draft pull request #12 stays open and its remote branch is not \
+         deleted."
+    ));
+    assert!(cancel_node.ends_with(
+        "unless it holds commits. The draft merge request !4 stays open and its remote branch is \
+         not deleted."
+    ));
+    assert!(cancel_graph.ends_with(
+        "unless they hold commits. The draft pull request #12 stays open and its remote branch is \
+         not deleted."
+    ));
+    assert!(
+        !shared_cancel_node.contains("stays open"),
+        "a node without a worktree of its own removes nothing"
+    );
+}
+
+#[test]
+fn a_graph_cancel_without_standalone_nodes_still_names_the_pull_requests_that_stay() {
+    // Arrange
+    let mut view = editing(graph_view(), GraphEditKind::Cancel);
+    view.pull_requests
+        .insert("first".into(), pull_request_line("PR #12 draft"));
+    view.pull_requests
+        .insert("second".into(), pull_request_line("PR #13 draft"));
+    view.pull_requests
+        .get_mut("second")
+        .expect("second")
+        .display_id = Some("#13".into());
+
+    // Act
+    let label = label_of(&view);
+
+    // Assert
+    assert_eq!(
+        label,
+        "Type cancel, then Enter to cancel this graph. The draft pull requests #12 and #13 stay \
+         open and their remote branches are not deleted."
+    );
+}
+
+#[test]
+fn a_long_clause_grows_the_confirmation_instead_of_being_cut_off() {
+    // Arrange
+    let view = publishing_owner(
+        pull_request_line("PR #12 draft"),
+        GraphEditKind::DiscardWorktree,
+    );
+
+    // Act
+    let wide = render_text_at(&view, 200, 30);
+    let narrow = [40, 60, 80, 120].map(|columns| render_text_at(&view, columns, 40));
+
+    // Assert
+    assert!(wide.contains("not deleted."));
+    for text in narrow {
+        assert!(text.contains("deleted."), "the last row of the label shows");
+        assert!(text.contains("Graph input"), "the input is still there");
+    }
 }

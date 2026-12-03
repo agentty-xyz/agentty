@@ -334,6 +334,7 @@ fn test_parse_labels_round_trip_and_fall_back() {
         CostBasis::ListPrice,
         CostBasis::HostPrice,
         CostBasis::AgentReported,
+        CostBasis::EndpointReported,
         CostBasis::Mixed,
     ];
 

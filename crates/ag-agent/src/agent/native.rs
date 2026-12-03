@@ -23,7 +23,7 @@ pub use cargo_cache::TrustedCargoCache;
 pub use config::NativeHarnessConfig;
 pub(crate) use config::{
     HarnessContext, ModelSelection, RunOptions, failure, harness_models, output_schema,
-    process_environment, repository, running_context_window, system_prompt,
+    process_environment, repository, running_model, system_prompt,
 };
 pub(crate) use run_projector::RunProjector;
 pub(crate) use sandbox::SESSION_SANDBOX;

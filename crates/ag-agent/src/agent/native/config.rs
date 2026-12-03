@@ -1,11 +1,11 @@
 //! Host configuration, provider credentials, and per-turn harness assembly.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{env, io};
 
@@ -23,8 +23,8 @@ use ag_harness::model::{
     ModelRequest, ReasoningEffort,
 };
 use ag_harness::provider::{
-    ChatGptConfig, CostTier, LocalServerKind, ModelConfiguration, ModelProvider,
-    chatgpt_auth_file_in,
+    ChatGptConfig, CostTier, LocalServerKind, ModelConfiguration, ModelConfigurationError,
+    ModelProvider, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, RunningModel, chatgpt_auth_file_in,
 };
 use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::store::SqliteStore;
@@ -32,10 +32,10 @@ use ag_harness::{
     ApprovalHandler, Harness, HarnessError, InstructionFiles, Model, ModelError, OutputSchema,
     Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnRange,
 };
-use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, protocol_output_schema};
+use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, bounded_protocol_output_schema};
 use ag_session::{
-    AgentKind, AgentModel, HarnessModelOption, HarnessModelStatus, MINIMUM_RUNNING_CONTEXT_WINDOW,
-    ModelCost, ServedModel,
+    AgentKind, AgentModel, ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus,
+    MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost, ServedModel,
 };
 use ag_telemetry::{Context, TraceContextExt as _};
 use async_trait::async_trait;
@@ -60,6 +60,12 @@ const REGISTRATION_REVISION: &str = "agentty-native-2";
 /// small requests whose fixed provider cost it never weighs.
 const FALLBACK_MODEL_PROFILE: ModelProfile =
     ModelProfile::new(128_000).with_estimate_margin(16_384, 50);
+/// Last context window and response limit each local server reported for a
+/// model, by base URL and model, kept for the life of the process. A later
+/// lookup that fails reuses it, so a slow or briefly unreachable models
+/// listing does not shrink a turn back to the default window.
+static REPORTED_MODELS: LazyLock<Mutex<HashMap<(String, String), RunningModel>>> =
+    LazyLock::new(Mutex::default);
 /// Placeholder endpoint for resume-only registrations, which never send
 /// requests.
 const RESUME_ONLY_BASE_URL: &str = "http://127.0.0.1";
@@ -70,9 +76,12 @@ const RESUME_ONLY_API_KEY: &str = "resume-only";
 const SESSION_DATABASE_FILE: &str = "harness.db";
 /// Trusted Bash executable used by edit-mode `bash` calls.
 const BASH_EXECUTABLE: &str = "/bin/bash";
-/// Nonsecret identity of the native sandbox Bash policy. Change it when the
-/// grants, the Bash executable, or the `ag-harness` sandbox enforcement
-/// change.
+/// Nonsecret identity of the native sandbox Bash policy, for what the
+/// recorded policy does not name itself. Change it when a granted variable
+/// keeps its name but changes its value, when the Bash executable's
+/// contents change, or when the `ag-harness` sandbox enforcement changes. A
+/// new grant or variable name needs no new revision: the recorded policy
+/// already lists it.
 const BASH_POLICY_REVISION: &str = "agentty-native-sandbox-1";
 /// Policy revision of sessions sharing the host's dependency caches, whose
 /// cache variables name the host's caches instead of the temporary
@@ -476,13 +485,23 @@ async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessMode
         .ok()
         .flatten();
     let inventory = async { server?.inventory().await.ok() }.await;
-    let provider = inventory
+    let kind = inventory
         .as_ref()
         .map_or(LocalServerKind::OpenAiCompatible, |inventory| {
             inventory.kind
-        })
-        .display_name();
+        });
+    let provider = kind.display_name();
+    let configured_window = configured_context_window(environment);
+    // Ollama's running window is read before each turn, loading the model
+    // first, so no declared or default window stands in for one it has not
+    // reported yet.
+    let unreported_window = if kind == LocalServerKind::Ollama {
+        None
+    } else {
+        configured_window
+    };
     let local_option = |model: AgentModel, status: HarnessModelStatus| HarnessModelOption {
+        configured_context_window: unreported_window,
         context_window: None,
         cost: ModelCost::Local,
         loaded_context_window: None,
@@ -501,9 +520,16 @@ async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessMode
                 HarnessModelStatus::Ready
             };
 
+            let (configured_context_window, loaded_context_window) =
+                match served.running_model(kind) {
+                    Some(running) => turn_context_window(environment, configured_window, running),
+                    None => (unreported_window, None),
+                };
+
             Some(HarnessModelOption {
+                configured_context_window,
                 context_window: served.context_window,
-                loaded_context_window: served.loaded_context_window,
+                loaded_context_window,
                 ..local_option(
                     AgentModel::OpenAiCompatible(ServedModel::new(&served.id)?),
                     status,
@@ -523,6 +549,46 @@ async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessMode
     options
 }
 
+/// Returns the context window turns use on a local server that reports none:
+/// the one `OPENAI_COMPATIBLE_CONTEXT_WINDOW` declares, else the harness
+/// default.
+/// Returns `None` for an invalid declared profile, which the turn reports.
+fn configured_context_window(
+    environment: &BTreeMap<String, String>,
+) -> Option<ConfiguredContextWindow> {
+    let window = ModelProvider::OpenAiCompatible
+        .declared_profile("", lookup(environment))
+        .ok()
+        .flatten()?
+        .context_window_tokens();
+    if has_value(environment, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV) {
+        return Some(ConfiguredContextWindow::Declared(window));
+    }
+
+    Some(ConfiguredContextWindow::Default(window))
+}
+
+/// Returns the context window a turn uses on a model its server reports
+/// `running` for, as the harness sizes it: the declared window when it is
+/// the one that applies, else the reported one, bounded like the turn's.
+fn turn_context_window(
+    environment: &BTreeMap<String, String>,
+    configured_window: Option<ConfiguredContextWindow>,
+    running: RunningModel,
+) -> (Option<ConfiguredContextWindow>, Option<u64>) {
+    let window = ModelProvider::OpenAiCompatible
+        .reported_profile(lookup(environment), running)
+        .ok()
+        .flatten()
+        .map_or(running.context_window, ModelProfile::context_window_tokens);
+    match configured_window {
+        Some(ConfiguredContextWindow::Declared(declared)) if declared == window => {
+            (configured_window, Some(window))
+        }
+        _ => (None, Some(window)),
+    }
+}
+
 /// Returns one paid catalog model with the API key, variable, or sign-in its
 /// provider still needs, or `None` for a model no built-in provider serves.
 fn hosted_model(
@@ -536,6 +602,7 @@ fn hosted_model(
     let status = configuration_status(provider, environment, is_signed_in);
 
     Some(HarnessModelOption {
+        configured_context_window: None,
         context_window: selection
             .profile(environment, None)
             .ok()
@@ -583,39 +650,98 @@ fn provider_display_name(provider: ModelProvider) -> &'static str {
         .map_or(provider.as_str(), |(_, name)| name)
 }
 
-/// Returns the context window `selection`'s server runs its model with, or
-/// `None` for hosted providers and servers that do not report it.
+/// Returns the context window and response limit `selection`'s server
+/// reports for its model, or `None` for hosted providers and servers that
+/// report no window.
 ///
 /// Ollama loads the model first when needed, as the turn's first request
-/// would. A server that cannot be queried reports nothing, leaving the
-/// declared profile and the turn's own request to surface the failure.
+/// would. A server that cannot be queried is logged and answers with its
+/// last report in this process, when it gave one. Without one, or when the
+/// server reports no window, nothing is reported, leaving the declared or
+/// default profile and the turn's own request to surface a failure.
 ///
 /// # Errors
 /// Returns an actionable error when the server runs the model with a window
 /// too small for harness turns, which Ollama would otherwise fill by
-/// silently dropping the start of the conversation.
-pub(crate) async fn running_context_window(
+/// silently dropping the start of the conversation, or lists one for it
+/// that `OPENAI_COMPATIBLE_CONTEXT_WINDOW` does not replace.
+pub(crate) async fn running_model(
     selection: &ModelSelection,
     environment: &BTreeMap<String, String>,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<RunningModel>, String> {
     let Ok(Some(server)) = selection.provider.local_server(lookup(environment)) else {
         return Ok(None);
     };
-    let Ok(Some(window)) = server.running_context_window(&selection.model).await else {
-        return Ok(None);
+    let model = &selection.model;
+    let provider = selection.provider;
+    let base_url = nonblank(environment, provider.base_url_environment())
+        .or(provider.default_base_url())
+        .unwrap_or_default();
+    let report_key = (base_url.to_string(), model.clone());
+    let running = match server.running_model(model).await {
+        Ok(Some(running)) => {
+            lock_reported_models().insert(report_key, running);
+
+            running
+        }
+        Ok(None) => {
+            // A server that stopped reporting a window must not keep an
+            // earlier, possibly larger, one alive for later failures.
+            lock_reported_models().remove(&report_key);
+            tracing::info!(%model, "server reports no context window; using the declared or default one");
+
+            return Ok(None);
+        }
+        Err(error) => {
+            let Some(remembered) = lock_reported_models().get(&report_key).copied() else {
+                tracing::warn!(%model, %error, "context window lookup failed; using the declared or default one");
+
+                return Ok(None);
+            };
+            tracing::warn!(%model, %error, "context window lookup failed; reusing the server's last report");
+
+            remembered
+        }
     };
-    if window < MINIMUM_RUNNING_CONTEXT_WINDOW {
+    let window = running.context_window;
+    tracing::info!(%model, window, is_loaded = running.is_loaded, "server reports the context window");
+    if window >= MINIMUM_RUNNING_CONTEXT_WINDOW {
+        return Ok(Some(running));
+    }
+    if running.is_loaded && running.server != LocalServerKind::Ollama {
         return Err(format!(
-            "The local server runs `{}` with a {window}-token context window, below the \
+            "The server enforces a {window}-token context window for `{model}`, below the \
+             {MINIMUM_RUNNING_CONTEXT_WINDOW} tokens harness turns need. Raise the server's \
+             context length for the model, or pick another model with `/model`."
+        ));
+    }
+    if running.is_loaded {
+        return Err(format!(
+            "The local server runs `{model}` with a {window}-token context window, below the \
              {MINIMUM_RUNNING_CONTEXT_WINDOW} tokens harness turns need, so it would drop the \
              start of the conversation. Restart Ollama with `OLLAMA_CONTEXT_LENGTH=32768` (or \
              raise the context length in the Ollama app's settings), or pick another model with \
-             `/model`.",
-            selection.model
+             `/model`."
         ));
     }
+    if has_value(environment, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV) {
+        return Ok(Some(running));
+    }
 
-    Ok(Some(window))
+    Err(format!(
+        "The server lists `{model}` with a {window}-token context window, below the \
+         {MINIMUM_RUNNING_CONTEXT_WINDOW} tokens harness turns need. Pick another model with \
+         `/model`, or set `{OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV}` to the window the server \
+         really runs it with."
+    ))
+}
+
+/// Locks the last reports local servers gave, which hold no invariant a
+/// panicking holder could break.
+fn lock_reported_models() -> MutexGuard<'static, HashMap<(String, String), RunningModel>> {
+    REPORTED_MODELS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Reads `environment` as the lookup the harness provider catalog expects.
@@ -836,9 +962,9 @@ impl ModelSelection {
     pub(crate) fn context_window(
         &self,
         environment: &BTreeMap<String, String>,
-        running_context_window: Option<u64>,
+        running_model: Option<RunningModel>,
     ) -> Option<u64> {
-        self.profile(environment, running_context_window)
+        self.profile(environment, running_model)
             .ok()
             .map(ModelProfile::context_window_tokens)
     }
@@ -906,11 +1032,11 @@ impl ModelSelection {
     pub(crate) fn registry(
         &self,
         environment: &BTreeMap<String, String>,
-        running_context_window: Option<u64>,
+        running_model: Option<RunningModel>,
     ) -> Result<ModelRegistry, String> {
         let model = self.client(environment)?;
 
-        self.register(model, self.profile(environment, running_context_window)?)
+        self.register(model, self.profile(environment, running_model)?)
     }
 
     /// Returns this model's catalog entry as the harness provider catalog
@@ -952,7 +1078,9 @@ impl ModelSelection {
         let client = configuration
             .client_from_environment(lookup(environment))
             .map_err(|error| {
-                let remedy = if self.provider.requires_sign_in() {
+                let remedy = if let ModelConfigurationError::InvalidSwitch { name, .. } = &error {
+                    format!("Fix {name} before starting Agentty.")
+                } else if self.provider.requires_sign_in() {
                     format!("Run `{CHATGPT_SIGN_IN_COMMAND}`, then retry.")
                 } else if self.provider.requires_api_key() {
                     "Pick the model with `/model` to paste its API key, then retry.".to_string()
@@ -983,7 +1111,7 @@ impl ModelSelection {
         context: &HarnessContext<'_>,
         observer: impl LifecycleObserver + 'static,
     ) -> Result<Harness, String> {
-        let registry = self.registry(context.environment, context.running_context_window)?;
+        let registry = self.registry(context.environment, context.running_model)?;
         let mut harness = self.harness_from(&registry, context, observer)?;
         context.apply_summary_model(|summary| harness.set_summary_model(summary));
 
@@ -1011,9 +1139,16 @@ impl ModelSelection {
             })
             .map_err(failure("Invalid resume-only harness model"))?
         } else {
+            // Only the key gets a placeholder; any other setting the
+            // provider reads keeps its default.
+            let key_variable = self.provider.api_key_environment();
             ModelConfiguration::new(self.provider, &self.model)
                 .base_url(RESUME_ONLY_BASE_URL)
-                .client_from_environment(|_| Ok(RESUME_ONLY_API_KEY.to_string()))
+                .client_from_environment(|name| {
+                    (name == key_variable)
+                        .then(|| RESUME_ONLY_API_KEY.to_string())
+                        .ok_or(env::VarError::NotPresent)
+                })
                 .map_err(failure("Invalid resume-only harness model"))?
         };
         let metadata = client.metadata().clone();
@@ -1029,11 +1164,15 @@ impl ModelSelection {
     /// a cataloged model or one an OpenAI-compatible server serves, both of
     /// which the catalog describes.
     ///
-    /// The entry carries no prices, so runs stay unpriced as before, and
-    /// the harness derives the same key, revision, and capabilities
-    /// recorded sessions hold. It carries the catalog's output limit, which
+    /// The harness derives the same key, revision, and capabilities
+    /// recorded sessions hold; prices are no part of that identity. The
+    /// entry carries the catalog's list prices for a metered model, so the
+    /// harness prices its requests, on events, `chat` spans, and stored turn
+    /// usage, as [`super::usage::UsageMeter`] presents them. A `ChatGPT`
+    /// plan model and a locally served one have no prices and stay
+    /// unpriced. The entry also carries the catalog's output limit, which
     /// sizes each request's output bound; Agentty sets no budget ledger, so
-    /// the limit meters nothing.
+    /// neither the prices nor the limit meter anything.
     fn register(
         &self,
         model: Arc<dyn Model>,
@@ -1048,8 +1187,13 @@ impl ModelSelection {
             .with_provider(self.provider)
             .with_capabilities(declared)
             .with_profile(profile);
-        let spec = match self.catalog_spec().and_then(|catalog| catalog.max_output()) {
+        let catalog = self.catalog_spec();
+        let spec = match catalog.as_ref().and_then(ModelSpec::max_output) {
             Some(max_output) => spec.with_max_output(max_output),
+            None => spec,
+        };
+        let spec = match catalog.and_then(|catalog| catalog.pricing()) {
+            Some(pricing) => spec.with_pricing(pricing),
             None => spec,
         };
         let handle = ModelCatalog::builder()
@@ -1084,19 +1228,21 @@ impl ModelSelection {
         } else {
             ContextPolicy::Evict
         };
-        let instruction_files = match agentty_home(context.environment) {
-            Some(home) => InstructionFiles::default().with_global(home.join(INSTRUCTION_FILE)),
-            None => InstructionFiles::default(),
-        };
-
         let harness = Harness::from_registry(registry, &self.key())
             .map_err(failure("Invalid harness model registration"))?
             .context_policy(context_policy)
             .repository(context.repository.clone())
-            .instruction_files(instruction_files)
             .sandbox(context.sandbox)
             .model_reasoning_effort(reasoning_effort(context.reasoning_level))
             .with_lifecycle_observer(traced(observer));
+        let harness = if context.instruction_files {
+            harness.instruction_files(match agentty_home(context.environment) {
+                Some(home) => InstructionFiles::default().with_global(home.join(INSTRUCTION_FILE)),
+                None => InstructionFiles::default(),
+            })
+        } else {
+            harness
+        };
 
         Ok(match &context.approval {
             Some(approval) => harness.approval(Arc::clone(approval)),
@@ -1104,8 +1250,8 @@ impl ModelSelection {
         })
     }
 
-    /// Returns the context profile sized to the window a local server runs
-    /// the model with, else the one the harness provider catalog or the
+    /// Returns the context profile sized to the window a local server
+    /// reports for the model, else the one the harness provider catalog or the
     /// environment declares for this model, else the Agentty catalog model's
     /// declared profile, else the conservative fallback. Codex models served
     /// by the harness take the provider catalog's profile, not the one
@@ -1116,10 +1262,10 @@ impl ModelSelection {
     fn profile(
         &self,
         environment: &BTreeMap<String, String>,
-        running_context_window: Option<u64>,
+        running_model: Option<RunningModel>,
     ) -> Result<ModelProfile, String> {
-        let declared = match running_context_window {
-            Some(window) => self.provider.running_profile(lookup(environment), window),
+        let declared = match running_model {
+            Some(running) => self.provider.reported_profile(lookup(environment), running),
             None => self
                 .provider
                 .declared_profile(&self.model, lookup(environment)),
@@ -1145,12 +1291,17 @@ pub(crate) struct HarnessContext<'a> {
     pub(crate) compacts: bool,
     /// Environment snapshot used for credentials.
     pub(crate) environment: &'a BTreeMap<String, String>,
+    /// Whether the model is handed Agentty's global instruction file and
+    /// the repository's own; a run answered from its prompt alone takes
+    /// none.
+    pub(crate) instruction_files: bool,
     /// Requested reasoning depth.
     pub(crate) reasoning_level: ReasoningLevel,
     /// Validated worktree available to tools.
     pub(crate) repository: &'a Repository,
-    /// Context window the local server runs the model with, when known.
-    pub(crate) running_context_window: Option<u64>,
+    /// Context window and response limit the local server reports for the
+    /// model, when known.
+    pub(crate) running_model: Option<RunningModel>,
     /// How `bash` runs where the native sandbox cannot.
     pub(crate) sandbox: Sandbox,
     /// Model that writes compaction summaries in place of the turn's model,
@@ -1185,12 +1336,15 @@ pub(crate) fn system_prompt() -> &'static str {
     SYSTEM_PROMPT
 }
 
-/// Returns the protocol output schema for one request profile.
+/// Returns the protocol output schema for one request profile, with the
+/// bounds of a usable clarification question declared: the harness
+/// validates every final answer against it, so a question that breaks them
+/// is corrected rather than delivered.
 ///
 /// # Errors
 /// Returns an error when the harness rejects the protocol schema.
 pub(crate) fn output_schema(profile: ProtocolRequestProfile) -> Result<OutputSchema, String> {
-    OutputSchema::new(protocol_output_schema(
+    OutputSchema::new(bounded_protocol_output_schema(
         profile,
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ))
@@ -1249,6 +1403,19 @@ impl RunOptions {
             }),
             output,
             tools: ToolSet::builtins(),
+        })
+    }
+
+    /// Builds the options for a run answered from its prompt alone, which
+    /// offers no tools.
+    ///
+    /// # Errors
+    /// Returns an error when the schema is rejected.
+    pub(crate) fn without_tools(profile: ProtocolRequestProfile) -> Result<Self, String> {
+        Ok(Self {
+            bash: None,
+            output: output_schema(profile)?,
+            tools: ToolSet::empty(),
         })
     }
 

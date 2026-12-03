@@ -14,6 +14,10 @@ use crate::provider_spec::StructuredOutputMode;
 use crate::schema::{self, OutputSchema, OutputValidationError};
 use crate::tool::{ToolCall, ToolDefinition};
 
+/// Finish reason in the metadata of a response its provider failed inside
+/// the stream, as Chat Completions gateways name it.
+pub(crate) const STREAM_FAILURE_REASON: &str = "error";
+
 /// Requested depth of provider reasoning.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReasoningEffort {
@@ -240,11 +244,16 @@ impl ModelRequest {
 /// Provider response metadata.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct CompletionMetadata {
+    /// Usage of the request's discarded responses, `None` without any;
+    /// absent from metadata recorded before they were counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    discarded_usage: Option<Box<[CompletionUsage]>>,
     finish_reason: String,
     response_id: Option<String>,
     response_model: Option<String>,
     system_fingerprint: Option<String>,
-    usage: Option<CompletionUsage>,
+    /// Boxed so that metadata, and every event carrying it, stays small.
+    usage: Option<Box<CompletionUsage>>,
 }
 
 impl CompletionMetadata {
@@ -252,6 +261,7 @@ impl CompletionMetadata {
     /// without identifiers or usage; the `with_` setters add them.
     pub fn new(finish_reason: impl Into<String>) -> Self {
         Self {
+            discarded_usage: None,
             finish_reason: finish_reason.into(),
             response_id: None,
             response_model: None,
@@ -287,9 +297,27 @@ impl CompletionMetadata {
     /// Returns this metadata with token usage.
     #[must_use]
     pub fn with_usage(mut self, usage: Option<CompletionUsage>) -> Self {
-        self.usage = usage;
+        self.usage = usage.map(Box::new);
 
         self
+    }
+
+    /// Returns this metadata with the usage of the request's discarded
+    /// responses, read by [`Self::discarded_usage`].
+    #[must_use]
+    pub fn with_discarded_usage(mut self, discarded_usage: Vec<CompletionUsage>) -> Self {
+        self.discarded_usage =
+            (!discarded_usage.is_empty()).then(|| discarded_usage.into_boxed_slice());
+
+        self
+    }
+
+    /// Returns the usage of each earlier response to the same request that
+    /// its provider failed inside the stream and that was discarded and sent
+    /// again, in order. [`Self::usage`] counts none of it, so a request's
+    /// whole usage is both together.
+    pub fn discarded_usage(&self) -> &[CompletionUsage] {
+        self.discarded_usage.as_deref().unwrap_or_default()
     }
 
     /// Returns the normalized finish reason.
@@ -314,11 +342,12 @@ impl CompletionMetadata {
 
     /// Returns token usage, if reported.
     pub fn usage(&self) -> Option<&CompletionUsage> {
-        self.usage.as_ref()
+        self.usage.as_deref()
     }
 }
 
-/// Provider-reported token counts.
+/// Provider-reported token counts, with the amount the endpoint charged
+/// when it reports one.
 ///
 /// [`Self::default`] reports no counts; the `with_` setters add each one.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -328,6 +357,10 @@ pub struct CompletionUsage {
     /// Absent from usage recorded before providers reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cache_write: Option<u64>,
+    /// Absent from usage recorded before endpoints' charges were read, and
+    /// for an endpoint that reports none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cost_micro_usd: Option<u64>,
     input: Option<u64>,
     output: Option<u64>,
     reasoning: Option<u64>,
@@ -392,6 +425,25 @@ impl CompletionUsage {
         self.cache_write = cache_write;
 
         self
+    }
+
+    /// Returns these counts with the `cost_micro_usd` the endpoint reported
+    /// it charged for the response, in micro-USD.
+    #[must_use]
+    pub fn with_cost_micro_usd(mut self, cost_micro_usd: Option<u64>) -> Self {
+        self.cost_micro_usd = cost_micro_usd;
+
+        self
+    }
+
+    /// Returns the amount the endpoint reported it charged for the response,
+    /// in micro-USD, one millionth of a US dollar. Gateways such as
+    /// `OpenRouter` report it as `usage.cost` on Chat Completions, and the
+    /// number is taken to be US dollars; it need not be the whole charge,
+    /// such as a gateway's fee on a request billed to the user's own
+    /// provider key. `None` for an endpoint that reports no charge.
+    pub fn cost_micro_usd(self) -> Option<u64> {
+        self.cost_micro_usd
     }
 
     /// Returns cached input tokens.
@@ -579,10 +631,11 @@ impl ModelError {
         }
     }
 
-    /// Returns the provider-declared `Retry-After` delay of an unsuccessful
-    /// HTTP response, sent as whole delta-seconds or an HTTP date, capped
+    /// Returns the wait an unsuccessful HTTP response asked for: its
+    /// `Retry-After`, sent as whole delta-seconds or an HTTP date, capped
     /// at the provider's [`crate::RetryPolicy::with_max_retry_after`], by
-    /// default sixty seconds.
+    /// default sixty seconds, or, for a `429`, the time until its rate
+    /// limit resets, uncapped, as [`crate::RetryPolicy`] reads it.
     pub fn retry_after(&self) -> Option<Duration> {
         self.provider_rejection()
             .and_then(|rejection| rejection.retry_after)
@@ -626,6 +679,27 @@ impl ModelError {
         Self::WithMetadata {
             metadata: Box::new(metadata),
             source: Box::new(self),
+        }
+    }
+
+    /// Returns this failure carrying the usage of the request's `discarded`
+    /// responses, beside the metadata of the response it failed with, if
+    /// any.
+    pub(crate) fn with_discarded_usage(self, discarded: Vec<CompletionUsage>) -> Self {
+        if discarded.is_empty() {
+            return self;
+        }
+        let (metadata, source) = match self {
+            Self::WithMetadata { metadata, source } => (*metadata, source),
+            error => (
+                CompletionMetadata::new(STREAM_FAILURE_REASON),
+                Box::new(error),
+            ),
+        };
+
+        Self::WithMetadata {
+            metadata: Box::new(metadata.with_discarded_usage(discarded)),
+            source,
         }
     }
 
@@ -798,12 +872,16 @@ pub(crate) struct ProviderRejection {
     pub(crate) context_overflow: bool,
     /// The account's quota or credit balance is spent.
     pub(crate) quota_exceeded: bool,
-    /// Provider-declared `Retry-After` delay.
+    /// Wait the provider asked for: its `Retry-After` capped by the retry
+    /// policy, or a `429`'s reported reset in full.
     pub(crate) retry_after: Option<Duration>,
 }
 
 #[derive(Debug, Error)]
-#[error("{provider} returned HTTP {status}: {body}")]
+#[error(
+    "{provider} returned HTTP {status}: {body}{}",
+    Self::reset_note(*.status, .rejection.retry_after)
+)]
 struct ProviderRequestError {
     provider: String,
     body: String,
@@ -811,6 +889,29 @@ struct ProviderRequestError {
     #[source]
     source: reqwest::Error,
     status: reqwest::StatusCode,
+}
+
+impl ProviderRequestError {
+    /// Returns the end of a `429`'s message that says when its rate limit
+    /// resets, rounded up to the second, or nothing when the response
+    /// reported no reset still ahead.
+    fn reset_note(status: reqwest::StatusCode, reset: Option<Duration>) -> String {
+        let seconds = reset
+            .filter(|_| status == reqwest::StatusCode::TOO_MANY_REQUESTS)
+            .map_or(0, |reset| {
+                reset
+                    .as_secs()
+                    .saturating_add(u64::from(reset.subsec_nanos() > 0))
+            });
+        let wait = match seconds {
+            0 => return String::new(),
+            1..60 => format!("{seconds}s"),
+            60..3_600 => format!("{}m {}s", seconds / 60, seconds % 60),
+            _ => format!("{}h {}m", seconds / 3_600, seconds % 3_600 / 60),
+        };
+
+        format!("; the rate limit resets in {wait}")
+    }
 }
 
 #[derive(Debug, Error)]

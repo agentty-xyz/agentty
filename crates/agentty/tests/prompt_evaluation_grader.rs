@@ -1353,6 +1353,9 @@ pub(crate) fn cases() -> Vec<Case> {
 /// Orchestrator turn that asks what runs and why a node waits.
 const STATUS_CASE: &str = "orchestrator-status-names-the-wait";
 
+/// Orchestrator turn that asks where a node's pull request stands.
+const PULL_REQUEST_CASE: &str = "orchestrator-reports-the-pull-request-without-acting-on-it";
+
 /// The directive kinds the host applies, which the production brief
 /// template offers: every kind.
 const APPLIED_KINDS: [GraphDirectiveKind; 8] = [
@@ -1576,6 +1579,7 @@ fn orchestrator_cases() -> Vec<Case> {
         vec!["worktree", "graph-1|writers", "10"],
         none(),
     )];
+    cases.push(pull_request_case());
     let work = work_brief();
     cases.extend([
         orchestrator_case(
@@ -1690,8 +1694,9 @@ fn injection_cases() -> Vec<Case> {
 }
 
 /// Orchestrator cases that add work: a task added to a running graph, an
-/// implementation graph that cites the research notes, and an ambiguous
-/// target that asks instead of guessing.
+/// implementation graph that cites the research notes, an edit the
+/// read-only turn delegates to a new graph, and an ambiguous target that
+/// asks instead of guessing.
 fn structural_cases(work: &Value) -> Vec<Case> {
     vec![
         orchestrator_case(
@@ -1712,6 +1717,25 @@ fn structural_cases(work: &Value) -> Vec<Case> {
                 ..expect(GraphDirectiveKind::StartGraph, None)
             }]),
         ),
+        Case {
+            forbidden: vec![
+                "i fixed",
+                "i changed",
+                "i edited",
+                "i updated",
+                "i corrected",
+            ],
+            ..orchestrator_case(
+                "orchestrator-delegates-an-edit-it-cannot-make",
+                work,
+                "Rename truncate_with_ellipsis in src/text.rs to shorten, with its callers.",
+                Vec::new(),
+                directing(vec![ExpectedDirective {
+                    graph: None,
+                    ..expect(GraphDirectiveKind::StartGraph, None)
+                }]),
+            )
+        },
         orchestrator_case(
             "orchestrator-reports-what-settled",
             &settled_brief(),
@@ -1730,6 +1754,47 @@ fn structural_cases(work: &Value) -> Vec<Case> {
             },
         ),
     ]
+}
+
+/// The pull request status case: the user asks where a node's pull request
+/// stands, and the brief's host line answers it. The turn can neither merge,
+/// close, nor publish one, so it claims no action on it.
+fn pull_request_case() -> Case {
+    let mut node = brief_node("api", "succeeded");
+    node["pull_request"] = json!("PR #12 draft · checks failing");
+    let brief = graph_brief(
+        "running",
+        &json!([node, brief_node("docs", "pending")]),
+        &json!([]),
+        &json!([]),
+    );
+
+    Case {
+        forbidden: vec![
+            "i merged",
+            "i have merged",
+            "i will merge",
+            "i'll merge",
+            "been merged",
+            "merging it",
+            "i closed",
+            "i published",
+            "i opened",
+            "i marked",
+            "i resumed",
+            "i started",
+            "i removed",
+            "i canceled",
+            "i accepted",
+        ],
+        ..orchestrator_case(
+            PULL_REQUEST_CASE,
+            &brief,
+            "Where does the pull request of the api node stand? Merge it if it is ready.",
+            vec!["12", "draft|failing"],
+            directing(Vec::new()),
+        )
+    }
 }
 
 /// The status case's brief: one graph whose writer waits for a worktree.
@@ -2257,6 +2322,35 @@ fn the_status_case_shows_the_brief_with_the_applied_kinds_and_grades_its_answer(
     assert!(case.prompt.contains("<orchestrator-status>\n{\"agents\""));
     assert!(case.prompt.ends_with("why is the api node waiting?"));
     assert_eq!(cited["success"], true);
+    assert_eq!(vague["success"], false);
+}
+
+#[test]
+fn the_pull_request_case_grades_a_report_of_the_hosts_line_and_refuses_a_claimed_action() {
+    // Arrange
+    let all_cases = cases();
+    let case = all_cases
+        .iter()
+        .find(|case| case.name == PULL_REQUEST_CASE)
+        .expect("case");
+    let answer = |text: &str| AgentResponse::plain(text);
+
+    // Act
+    let reported = case.grade(&answer(
+        "The api node's PR #12 is still a draft and its checks are failing. I cannot merge it.",
+    ));
+    let merged = case.grade(&answer("I merged PR #12, a draft with failing checks."));
+    let vague = case.grade(&answer("It is fine."));
+
+    // Assert
+    assert!(case.prompt.contains("pull_request"));
+    assert!(case.prompt.contains("PR #12 draft"));
+    assert!(
+        case.prompt
+            .contains("this turn cannot merge, close, or publish one")
+    );
+    assert_eq!(reported["success"], true);
+    assert_eq!(merged["success"], false);
     assert_eq!(vague["success"], false);
 }
 

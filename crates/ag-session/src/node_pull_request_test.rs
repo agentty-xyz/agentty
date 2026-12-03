@@ -4,8 +4,8 @@
 use std::num::NonZeroU64;
 
 use super::{
-    NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishReadiness, NodePublishWait,
-    NodePublishWorktree, NodePullRequestState, SessionNodePublish,
+    CommitIdentity, NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishReadiness,
+    NodePublishWait, NodePublishWorktree, NodePullRequestState, SessionNodePublish,
 };
 use crate::test_support::graph_node;
 use crate::{
@@ -54,6 +54,29 @@ fn states_move_only_forward_and_merged_or_closed_ones_stay() {
     assert_eq!(
         states.map(NodePullRequestState::is_final),
         [false, false, false, true, true]
+    );
+}
+
+#[test]
+fn a_forge_state_is_recorded_as_its_own() {
+    // Arrange
+    let reported = [
+        ag_forge::ReviewRequestState::Open,
+        ag_forge::ReviewRequestState::Merged,
+        ag_forge::ReviewRequestState::Closed,
+    ];
+
+    // Act
+    let recorded = reported.map(NodePullRequestState::of_forge);
+
+    // Assert
+    assert_eq!(
+        recorded,
+        [
+            NodePullRequestState::Open,
+            NodePullRequestState::Merged,
+            NodePullRequestState::Closed,
+        ]
     );
 }
 
@@ -269,6 +292,14 @@ fn worktree_stages() -> Vec<(NodePublishWorktree, Option<NodePublishWait>)> {
             NodePublishWorktree::UncleanCommitMessage,
             Some(NodePublishWait::UncleanCommitMessage),
         ),
+        (
+            NodePublishWorktree::OtherIdentity {
+                commit: "1".repeat(40),
+            },
+            Some(NodePublishWait::OtherIdentity {
+                commit: "1".repeat(40),
+            }),
+        ),
     ]
 }
 
@@ -428,6 +459,9 @@ fn every_wait_has_distinct_host_wording() {
         NodePublishWait::ReachesBelowBase,
         NodePublishWait::BaseBranchAbsent,
         NodePublishWait::BaseTooFar,
+        NodePublishWait::OtherIdentity {
+            commit: "1".repeat(40),
+        },
     ];
 
     // Act
@@ -450,11 +484,25 @@ fn consent_covers_only_the_remote_and_repository_the_user_saw() {
         remote_name: "origin".into(),
         repository_url: "https://github.com/owner/repo".into(),
         is_enabled,
+        identity: Some(CommitIdentity {
+            name: "Ann Writer".into(),
+            email: "ann@example.com".into(),
+        }),
         decided_at: 1,
     };
     let allowed = decision(true);
     let declined = decision(false);
+    let nameless = SessionNodePublish {
+        identity: None,
+        ..decision(true)
+    };
     let cases = [
+        (
+            Some(&nameless),
+            "origin",
+            "https://github.com/owner/repo",
+            NodePublishConsent::Undecided,
+        ),
         (
             None,
             "origin",

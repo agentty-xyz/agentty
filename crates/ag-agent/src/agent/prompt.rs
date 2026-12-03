@@ -10,7 +10,7 @@ use ag_protocol::{
     TurnPromptContentPart, escaped_json, escaped_json_string, is_hidden_character,
     prepend_protocol_instructions as protocol_prepend_instructions,
     prepend_protocol_refresh_reminder as protocol_prepend_refresh_reminder,
-    split_turn_prompt_content,
+    prepend_response_contract as protocol_prepend_response_contract, split_turn_prompt_content,
 };
 use askama::Template;
 
@@ -122,7 +122,9 @@ pub(crate) struct PromptPreparationRequest<'a> {
     pub schema_instruction_mode: ProtocolSchemaInstructionMode,
     /// Workspace folder rendered into the isolation contract as the root
     /// for project edits, with an exception for tool-managed support state.
-    pub workspace_root: &'a Path,
+    /// `None` for a request that does not use its workspace, such as text
+    /// generation: its prompt carries the response contract alone.
+    pub workspace_root: Option<&'a Path>,
 }
 
 /// Controls which directories CLI prompt transports expose as filesystem access
@@ -137,11 +139,23 @@ pub(crate) enum CliPromptAccessRootMode {
 
 /// Applies transcript replay and protocol instructions to one prompt.
 ///
+/// A request without a workspace root is answered from its prompt alone, so
+/// it gets the response contract without workspace policy, agent
+/// instructions, or transcript replay, whatever its delivery mode.
+///
 /// # Errors
 /// Returns an error when replay or instruction templates fail to render.
 pub(crate) fn prepare_prompt_text(
     request: PromptPreparationRequest<'_>,
 ) -> Result<String, AgentBackendError> {
+    let Some(workspace_root) = request.workspace_root else {
+        return Ok(protocol_prepend_response_contract(
+            request.prompt,
+            request.protocol_profile,
+            request.schema_instruction_mode,
+        ));
+    };
+
     // A full bootstrap can refresh policy inside retained provider/native
     // history. Clearing must survive that refresh as well as delta delivery.
     let agent_profile_prompt = if matches!(
@@ -160,7 +174,7 @@ pub(crate) fn prepare_prompt_text(
                 &prompt,
                 request.protocol_profile,
                 request.schema_instruction_mode,
-                request.workspace_root,
+                workspace_root,
             ))
         }
         InstructionDeliveryMode::DeltaOnly => {
@@ -170,7 +184,7 @@ pub(crate) fn prepare_prompt_text(
             Ok(protocol_prepend_refresh_reminder(
                 &prompt,
                 request.protocol_profile,
-                request.workspace_root,
+                workspace_root,
             ))
         }
         InstructionDeliveryMode::BootstrapWithReplay => {
@@ -181,7 +195,7 @@ pub(crate) fn prepare_prompt_text(
                 &prompt,
                 request.protocol_profile,
                 request.schema_instruction_mode,
-                request.workspace_root,
+                workspace_root,
             ))
         }
     }
@@ -240,7 +254,10 @@ pub(crate) fn build_cli_prompt_text(
         protocol_profile: request.request_kind.protocol_profile(),
         replay_transcript: request.replay_transcript,
         schema_instruction_mode,
-        workspace_root: request.folder,
+        workspace_root: request
+            .request_kind
+            .uses_workspace()
+            .then_some(request.folder),
     })
 }
 

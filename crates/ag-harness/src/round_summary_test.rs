@@ -70,7 +70,7 @@ fn render_source_lists_the_task_earlier_summary_and_numbered_rounds() {
     assert_eq!(lines[2]["round"], 1);
     assert_eq!(
         lines[2]["messages"][0]["tool_calls"][0]["arguments"],
-        json!({"path": "src/b.rs"})
+        json!({"action": "file", "path": "src/b.rs"})
     );
     assert_eq!(lines[2]["messages"][1]["result"], "pub fn beta() {}");
     assert_eq!(lines[3]["round"], 2);

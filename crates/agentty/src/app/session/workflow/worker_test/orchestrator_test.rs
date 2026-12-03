@@ -18,11 +18,11 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::super::super::turn::run_channel_turn;
-use super::super::{SessionWorkerContext, TurnMetadata};
+use super::super::{SessionWorkerContext, SessionWorkerService, TurnMetadata};
 use super::support::{
     auto_commit_run_client, default_turn_metadata, empty_transcript,
     insert_in_progress_test_session, mock_fs_client_with_existing_directories,
-    mock_git_client_detecting_main_repo, transcript_text,
+    mock_git_client_detecting_main_repo, queued_message, transcript_text,
 };
 use crate::app::AppEvent;
 use crate::app::automatic_turn::AUTOMATIC_DIRECTIVE_KINDS;
@@ -85,6 +85,10 @@ impl OrchestratorBriefSource for OneGraph {
 
         Some(turn)
     }
+
+    async fn session_worktree_writers(&self, _: &SessionId) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// `OneGraph`'s graph, with its node `asking` waiting for an answer.
@@ -136,6 +140,10 @@ impl OrchestratorBriefSource for AskingGraph {
 
     async fn automatic_turn(&self, _: &SessionId, _: &Path, _: &str) -> Option<OrchestratorTurn> {
         None
+    }
+
+    async fn session_worktree_writers(&self, _: &SessionId) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -485,6 +493,7 @@ async fn a_user_chat_turn_reads_the_brief_and_its_directives_are_refused_with_a_
     // Arrange
     let user = TurnMetadata {
         is_user_message: true,
+        reads_only: true,
         ..default_turn_metadata()
     };
 
@@ -522,6 +531,7 @@ async fn a_user_chat_turn_that_persists_after_the_orchestrator_went_off_applies_
     let repositories = db.clone();
     let user = TurnMetadata {
         is_user_message: true,
+        reads_only: true,
         ..default_turn_metadata()
     };
 
@@ -564,10 +574,28 @@ async fn a_generated_turn_reads_no_brief_and_its_directives_are_dropped_unseen()
 }
 
 #[tokio::test]
+async fn a_user_chat_turn_started_as_ordinary_chat_reads_no_brief() {
+    // Arrange: the worker started the turn as ordinary chat, and the
+    // orchestrator was switched on as it ran.
+    let user = TurnMetadata {
+        is_user_message: true,
+        ..default_turn_metadata()
+    };
+
+    // Act
+    let turn = Box::pin(run_directing_turn(user, true)).await;
+
+    // Assert
+    assert!(!turn.briefed);
+    assert_eq!(turn.pending, 0);
+}
+
+#[tokio::test]
 async fn a_user_chat_turn_whose_directives_all_pass_writes_no_refusal() {
     // Arrange
     let user = TurnMetadata {
         is_user_message: true,
+        reads_only: true,
         ..default_turn_metadata()
     };
 
@@ -586,6 +614,7 @@ async fn only_a_plain_unsteered_message_of_the_user_is_forwarded_to_a_node() {
     let plain = || TurnMetadata {
         forwards_prompt: true,
         is_user_message: true,
+        reads_only: true,
         ..default_turn_metadata()
     };
     // A question answer is the user's turn, but its prompt quotes the
@@ -593,6 +622,7 @@ async fn only_a_plain_unsteered_message_of_the_user_is_forwarded_to_a_node() {
     let question_answer = TurnMetadata {
         forwards_prompt: false,
         is_user_message: true,
+        reads_only: true,
         ..default_turn_metadata()
     };
 
@@ -1038,5 +1068,412 @@ async fn a_stopped_automatic_turn_gives_its_count_back_and_a_failed_one_keeps_it
     assert_eq!(
         counts,
         [("released".to_string(), 0), ("released".to_string(), 1)]
+    );
+}
+
+/// A queued `reply` command of `sess1`, `operation`, whose turn is the
+/// user's message when `is_user_message`, an automatic turn when
+/// `automatic`, and a host-generated turn otherwise.
+async fn queued_turn(
+    db: &AppRepositories,
+    operation: &str,
+    is_user_message: bool,
+    automatic: bool,
+) -> super::super::ScheduledSessionWork {
+    db.operations()
+        .insert_session_operation(operation, "sess1", "reply")
+        .await
+        .expect("queued operation");
+    let mut turn_metadata = if automatic {
+        automatic_metadata()
+    } else {
+        default_turn_metadata()
+    };
+    turn_metadata.is_user_message = is_user_message;
+
+    ag_worker::ScheduledWork::Command(super::super::ScheduledSessionCommand::immediate(
+        super::super::SessionCommand::Run {
+            operation_id: operation.to_string(),
+            prompt: "What is running?".into(),
+            replay_transcript: None,
+            request_kind: AgentRequestKind::SessionResume,
+            turn_metadata,
+        },
+    ))
+}
+
+#[tokio::test]
+async fn the_worker_decides_as_a_turn_starts_whether_it_runs_read_only_and_records_its_kind() {
+    // Arrange: `sess1` orchestrates its graphs, and the user switches its
+    // orchestrator off and on while turns wait in its queue.
+    let (db, pool) = AppRepositories::in_memory_with_pool().await.expect("db");
+    insert_in_progress_test_session(&db).await;
+    sqlx::query("INSERT INTO session_orchestration (session_id, enabled_at) VALUES ('sess1', 0)")
+        .execute(&pool)
+        .await
+        .expect("an orchestrated session");
+    let mut decided = Vec::new();
+
+    // Act: each turn and a queued message start once with the switch on,
+    // and once with it off.
+    for is_on in [true, false] {
+        sqlx::query("UPDATE session_orchestration SET is_enabled = ?")
+            .bind(is_on)
+            .execute(&pool)
+            .await
+            .expect("switch");
+        for (name, is_user_message, automatic) in [
+            ("user", true, false),
+            ("automatic", false, true),
+            ("generated", false, false),
+        ] {
+            let operation = format!("{name}-{is_on}");
+            let mut work = queued_turn(&db, &operation, is_user_message, automatic).await;
+            let reads_only = SessionWorkerService::decide_read_only(&db, "sess1", &mut work).await;
+            let marked = matches!(
+                &work,
+                ag_worker::ScheduledWork::Command(command)
+                    if matches!(
+                        &command.command,
+                        super::super::SessionCommand::Run { turn_metadata, .. }
+                            if turn_metadata.is_read_only_orchestrator_turn() == reads_only
+                    )
+            );
+            let kind: String =
+                sqlx::query_scalar("SELECT kind FROM session_operation WHERE id = ?")
+                    .bind(&operation)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("kind");
+            decided.push((operation, reads_only, marked, kind));
+        }
+        let mut message = ag_worker::ScheduledWork::Message(queued_message(0, "Status?"));
+        decided.push((
+            format!("message-{is_on}"),
+            SessionWorkerService::decide_read_only(&db, "sess1", &mut message).await,
+            true,
+            String::new(),
+        ));
+    }
+
+    // Assert: the user's turn reads only while the switch is on, an
+    // automatic turn always does, and the stored kind follows.
+    let row = |name: &str, reads_only: bool, kind: &str| {
+        (name.to_string(), reads_only, true, kind.to_string())
+    };
+    assert_eq!(
+        decided,
+        [
+            row("user-true", true, "orchestrator_turn"),
+            row("automatic-true", true, "orchestrator_turn"),
+            row("generated-true", false, "reply"),
+            row("message-true", true, ""),
+            row("user-false", false, "reply"),
+            row("automatic-false", true, "orchestrator_turn"),
+            row("generated-false", false, "reply"),
+            row("message-false", false, ""),
+        ]
+    );
+}
+
+/// A session whose graph `writers` has the node `api` writing in its
+/// session worktree, and which builds no brief.
+struct WritingNode;
+
+#[async_trait]
+impl OrchestratorBriefSource for WritingNode {
+    async fn orchestrator_turn(&self, _: &SessionId, _: &Path) -> Option<OrchestratorTurn> {
+        None
+    }
+
+    async fn automatic_turn(&self, _: &SessionId, _: &Path, _: &str) -> Option<OrchestratorTurn> {
+        None
+    }
+
+    async fn session_worktree_writers(&self, _: &SessionId) -> Vec<String> {
+        vec!["`api` of `writers`".to_string()]
+    }
+}
+
+#[tokio::test]
+async fn a_read_only_orchestrator_turn_shares_the_session_worktree_with_graph_readers_only() {
+    // A user's message of an orchestrated session, while a graph node reads
+    // or writes the session worktree, with the orchestrator on or off.
+    let mut waited = Vec::new();
+    for (holds_writer, is_on) in [(false, true), (false, false), (true, true)] {
+        // Arrange: the message's operation was canceled, so the worker
+        // settles it as soon as it holds the lease.
+        let mut context = super::support::queue_helper_context(Arc::default()).await;
+        let (db, pool) = AppRepositories::in_memory_with_pool().await.expect("db");
+        context.db = db;
+        context.transcript = empty_transcript();
+        context.orchestration = TurnOrchestration::new(Arc::new(WritingNode));
+        let project = context
+            .db
+            .projects()
+            .upsert_project("project", None)
+            .await
+            .expect("project");
+        context
+            .db
+            .sessions()
+            .insert_session("sess", "gpt-6.1-sol", "main", "Review", project)
+            .await
+            .expect("session");
+        sqlx::query(
+            "INSERT INTO session_orchestration (session_id, enabled_at, is_enabled) VALUES \
+             ('sess', 0, ?)",
+        )
+        .bind(is_on)
+        .execute(&pool)
+        .await
+        .expect("an orchestrated session");
+        context
+            .db
+            .operations()
+            .insert_session_operation("turn", "sess", "reply")
+            .await
+            .expect("queued turn");
+        context
+            .db
+            .operations()
+            .request_cancel_for_session_operations("sess")
+            .await
+            .expect("canceled turn");
+        let resources = super::support::test_graph_resources();
+        let environment = resources.environment(&ag_session::EnvId::SessionWorktree("sess".into()));
+        let graph_reader = (!holds_writer).then(|| environment.clone().try_read_owned());
+        let graph_writer = holds_writer.then(|| environment.clone().try_write_owned());
+        let host = super::super::SessionWorkerHost {
+            context,
+            graph_resources: resources,
+            graph_wake: tokio::sync::watch::channel(0).0,
+            message_traces: Arc::default(),
+            run_client: Arc::new(ag_worker::MockRunClient::new()),
+            steerable_turn: Arc::default(),
+            steering_deliveries: Arc::default(),
+        };
+        let mut turn_metadata = default_turn_metadata();
+        turn_metadata.is_user_message = true;
+        let work = ag_worker::WorkerHost::execute(
+            &host,
+            ag_worker::ScheduledWork::Command(super::super::ScheduledSessionCommand::immediate(
+                super::super::SessionCommand::Run {
+                    operation_id: "turn".to_string(),
+                    prompt: "What is running?".into(),
+                    replay_transcript: None,
+                    request_kind: AgentRequestKind::SessionResume,
+                    turn_metadata,
+                },
+            )),
+        );
+        tokio::pin!(work);
+
+        // Act: a turn expected to run beside the node gets ample time to
+        // settle, and a turn expected to wait is only probed briefly, since
+        // it never settles while the node holds its lease.
+        let probe = if holds_writer || !is_on {
+            std::time::Duration::from_millis(200)
+        } else {
+            std::time::Duration::from_secs(30)
+        };
+        let waits = tokio::time::timeout(probe, &mut work).await.is_err();
+        drop((graph_reader, graph_writer));
+        if waits {
+            work.await;
+        }
+        let says_why = transcript_text(&host.context.transcript).contains(
+            "[Graph] Waiting for `api` of `writers`, which writes in the session worktree.",
+        );
+        waited.push((waits, says_why));
+    }
+
+    // Assert: only the read-only turn beside a reader runs at once, and a
+    // read-only turn names the writer it waits for.
+    assert_eq!(waited, [(false, false), (true, false), (true, true)]);
+}
+
+#[tokio::test]
+async fn a_read_only_orchestrator_turn_of_the_user_reads_its_brief_and_never_edits() {
+    // Arrange: the worker decided the user's turn runs read-only, and the
+    // session worktree holds changes its effects would commit, which the
+    // Git boundary fails.
+    let db = AppRepositories::in_memory().await.expect("db");
+    insert_in_progress_test_session(&db).await;
+    let user = TurnMetadata {
+        is_user_message: true,
+        reads_only: true,
+        ..default_turn_metadata()
+    };
+    let case = TurnCase {
+        dirty: true,
+        ..TurnCase::answering(Vec::new())
+    };
+
+    // Act
+    let (turn, request) = Box::pin(run_turn_in(db, user, Arc::new(OneGraph), case, false)).await;
+
+    // Assert: it reads its brief, may not edit, and commits nothing.
+    assert!(turn.briefed);
+    assert_eq!(
+        request.permission_mode,
+        Some(ag_contracts::PermissionMode::ReadOnly)
+    );
+    assert!(turn.transcript.contains("Graph 1 waits for a worktree."));
+}
+
+#[tokio::test]
+async fn the_first_read_only_orchestrator_turn_says_once_that_the_chat_only_delegates() {
+    // Arrange: an orchestrated session and one that never orchestrated.
+    let mut said = Vec::new();
+    for orchestrates in [true, false] {
+        let mut context = super::support::queue_helper_context(Arc::default()).await;
+        let (db, pool) = AppRepositories::in_memory_with_pool().await.expect("db");
+        context.db = db;
+        context.transcript = empty_transcript();
+        let project = context
+            .db
+            .projects()
+            .upsert_project("project", None)
+            .await
+            .expect("project");
+        context
+            .db
+            .sessions()
+            .insert_session("sess", "gpt-6.1-sol", "main", "Review", project)
+            .await
+            .expect("session");
+        if orchestrates {
+            sqlx::query(
+                "INSERT INTO session_orchestration (session_id, enabled_at) VALUES ('sess', 0)",
+            )
+            .execute(&pool)
+            .await
+            .expect("an orchestrated session");
+        }
+
+        // Act: two read-only turns start.
+        for _ in 0..2 {
+            SessionWorkerService::announce_read_only_chat(&context).await;
+        }
+        said.push(
+            transcript_text(&context.transcript)
+                .matches("[Graph] This session's chat now plans and delegates")
+                .count(),
+        );
+    }
+
+    // Assert
+    assert_eq!(said, [1, 0]);
+}
+
+#[tokio::test]
+async fn an_orchestrated_turn_whose_records_cannot_be_written_still_reads_only() {
+    // Arrange: an orchestrated session whose operations and orchestration
+    // reject every update.
+    crate::test_support::enable_tracing_log_fallback();
+    let mut context = super::support::queue_helper_context(Arc::default()).await;
+    let (db, pool) = AppRepositories::in_memory_with_pool().await.expect("db");
+    context.db = db;
+    context.transcript = empty_transcript();
+    let project = context
+        .db
+        .projects()
+        .upsert_project("project", None)
+        .await
+        .expect("project");
+    context
+        .db
+        .sessions()
+        .insert_session("sess", "gpt-6.1-sol", "main", "Review", project)
+        .await
+        .expect("session");
+    context
+        .db
+        .operations()
+        .insert_session_operation("turn", "sess", "reply")
+        .await
+        .expect("operation");
+    for statement in [
+        "INSERT INTO session_orchestration (session_id, enabled_at, is_enabled) VALUES ('sess', \
+         0, 1)",
+        "CREATE TRIGGER no_kind BEFORE UPDATE ON session_operation BEGIN SELECT RAISE(ABORT, \
+         'unwritable'); END",
+        "CREATE TRIGGER no_claim BEFORE UPDATE ON session_orchestration BEGIN SELECT RAISE(ABORT, \
+         'unwritable'); END",
+    ] {
+        sqlx::query(statement)
+            .execute(&pool)
+            .await
+            .expect("an unwritable session");
+    }
+    let mut turn_metadata = default_turn_metadata();
+    turn_metadata.is_user_message = true;
+    let mut work = super::super::ScheduledSessionWork::Command(
+        super::super::ScheduledSessionCommand::immediate(super::super::SessionCommand::Run {
+            operation_id: "turn".to_string(),
+            prompt: "What is running?".into(),
+            replay_transcript: None,
+            request_kind: AgentRequestKind::SessionResume,
+            turn_metadata,
+        }),
+    );
+
+    // Act
+    let reads_only = SessionWorkerService::decide_read_only(&context.db, "sess", &mut work).await;
+    SessionWorkerService::announce_read_only_chat(&context).await;
+    let kind: String = sqlx::query_scalar("SELECT kind FROM session_operation WHERE id = 'turn'")
+        .fetch_one(&pool)
+        .await
+        .expect("kind");
+
+    // Assert: the turn still reads only, keeps the kind admission stored,
+    // and says nothing it could not record.
+    assert!(reads_only);
+    assert_eq!(kind, "reply");
+    assert!(!transcript_text(&context.transcript).contains("now plans and delegates"));
+}
+
+#[tokio::test]
+async fn a_message_of_a_session_whose_orchestration_cannot_be_read_runs_read_only() {
+    // Arrange
+    crate::test_support::enable_tracing_log_fallback();
+    let (db, pool) = AppRepositories::in_memory_with_pool().await.expect("db");
+    sqlx::query("ALTER TABLE session_orchestration RENAME TO unreadable_orchestration")
+        .execute(&pool)
+        .await
+        .expect("an unreadable orchestration");
+    let mut work =
+        super::super::ScheduledSessionWork::Message(super::support::queued_message(0, "Hi"));
+
+    // Act
+    let reads_only = SessionWorkerService::decide_read_only(&db, "sess", &mut work).await;
+
+    // Assert: a failed read never gives an orchestrated session's chat
+    // write access.
+    assert!(reads_only);
+}
+
+#[test]
+fn the_wait_for_a_session_worktree_writer_names_each_writer() {
+    // Arrange
+    let writers = ["`a` of `g`", "`b` of `g`", "`c` of `h`"].map(String::from);
+
+    // Act
+    let notices =
+        [0, 1, 2, 3].map(|count| super::super::waiting_for_writers_notice(&writers[..count]));
+
+    // Assert
+    assert_eq!(
+        notices,
+        [
+            "Waiting for a graph node that writes in the session worktree.".to_string(),
+            "Waiting for `a` of `g`, which writes in the session worktree.".to_string(),
+            "Waiting for `a` of `g` and `b` of `g`, which write in the session worktree."
+                .to_string(),
+            "Waiting for `a` of `g`, `b` of `g` and `c` of `h`, which write in the session \
+             worktree."
+                .to_string(),
+        ]
     );
 }
