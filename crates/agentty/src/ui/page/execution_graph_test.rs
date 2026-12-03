@@ -1180,13 +1180,12 @@ fn a_long_clause_grows_the_confirmation_instead_of_being_cut_off() {
 
     // Act
     let wide = render_text_at(&view, 200, 30);
-    let narrow = render_text_at(&view, 60, 40);
+    let narrow = [40, 60, 80, 120].map(|columns| render_text_at(&view, columns, 40));
 
     // Assert
     assert!(wide.contains("not deleted."));
-    assert!(
-        narrow.contains("deleted."),
-        "the last row of the label shows"
-    );
-    assert!(narrow.contains("Graph input"), "the input is still there");
+    for text in narrow {
+        assert!(text.contains("deleted."), "the last row of the label shows");
+        assert!(text.contains("Graph input"), "the input is still there");
+    }
 }

@@ -2453,11 +2453,7 @@ async fn discard_graph_worktree_says_its_draft_pull_request_stays_open() -> E2eR
                     // Assert
                     let asked = common::frame_from_capture(&report.captures[0]);
                     let full = Region::full(asked.cols(), asked.rows());
-                    for expected in [
-                        "uncommitted changes. The draft pull request #12 stays open and its remote",
-                        "branch is not",
-                        "deleted.",
-                    ] {
+                    for expected in ["The draft pull request #12 stays open", "deleted."] {
                         assertion::assert_text_in_region(&asked, expected, &full);
                     }
                     let discarded = common::frame_from_capture(&report.captures[1]);

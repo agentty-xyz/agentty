@@ -815,8 +815,8 @@ remote. A node whose worktree Agentty has not decided to publish shows no row.
 
 Discarding a node's worktree, canceling a node, a graph, or the session, and a cancel
 the chat asks for never close a pull request or merge request, change its record, or
-delete or push a branch on the remote; they remove only what is on your machine. When a
-node has an open one, its confirmation says so, as
+delete or push a branch on the remote; they remove only what is on your machine. Each
+confirmation names the open ones of the work it removes, as
 `The draft pull request #12 stays open and its remote branch is not deleted.` or, on
 GitLab, with `merge request !4`. Close it on the forge yourself when you no longer want
 it.
