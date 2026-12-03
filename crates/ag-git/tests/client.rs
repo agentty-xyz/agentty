@@ -857,6 +857,176 @@ const WORKTREE_AND_REBASE_CASES: &[ContractCase] = &[
         expected: "Ok(()) branch=conflict",
     },
     ContractCase {
+        operation: "rebase_onto_start",
+        prepare: amend_base_under_node,
+        observe: |repository| {
+            Box::pin(async move {
+                let new_base = repository.observe_git(&["rev-parse", "amended"]);
+                let old_base = repository.observe_git(&["rev-parse", "old-base"]);
+                let inner = repository.observe_git(&["rev-parse", "inner"]);
+                let step = RealGitClient
+                    .rebase_onto_start(repository.local.clone(), new_base, old_base)
+                    .await;
+                let in_progress = RealGitClient
+                    .is_rebase_in_progress(repository.local.clone())
+                    .await;
+                let history = repository.observe_git(&["log", "--format=%s", "HEAD"]);
+                let base_file = repository.observe_git(&["show", "HEAD:base.txt"]);
+                let inner_kept = repository.observe_git(&["rev-parse", "inner"]) == inner;
+
+                format!(
+                    "{step:?} rebasing={in_progress:?} base_file={base_file} \
+                     inner_kept={inner_kept} history={}",
+                    history.replace('\n', "|")
+                )
+            })
+        },
+        expected: "Ok(Completed) rebasing=Ok(false) base_file=new inner_kept=true history=Node \
+                   more|Node work|New base|Initial commit",
+    },
+    ContractCase {
+        operation: "rebase_onto_start",
+        prepare: |repository| {
+            amend_base_under_node(repository)?;
+            repository.git(&["checkout", "--quiet", "-b", "side", "old-base"])?;
+            repository.commit_file("side.txt", "side\n", "Side work")?;
+            repository.git(&["checkout", "--quiet", "node"])?;
+            repository.git(&["merge", "--quiet", "--no-ff", "-m", "Merge side", "side"])?;
+            repository.git(&["config", "rebase.rebaseMerges", "true"])?;
+
+            Ok(())
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let new_base = repository.observe_git(&["rev-parse", "amended"]);
+                let old_base = repository.observe_git(&["rev-parse", "old-base"]);
+                let merges_before =
+                    repository.observe_git(&["rev-list", "--merges", "--count", "HEAD"]);
+                let step = RealGitClient
+                    .rebase_onto_start(repository.local.clone(), new_base, old_base)
+                    .await;
+                let merges_after =
+                    repository.observe_git(&["rev-list", "--merges", "--count", "HEAD"]);
+                let history = repository.observe_git(&["log", "--format=%s", "HEAD"]);
+
+                format!(
+                    "{step:?} merges={merges_before}->{merges_after} history={}",
+                    history.replace('\n', "|")
+                )
+            })
+        },
+        expected: "Ok(Completed) merges=1->0 history=Side work|Node more|Node work|New \
+                   base|Initial commit",
+    },
+    ContractCase {
+        operation: "rebase_onto_start",
+        prepare: |repository| {
+            amend_base_under_node(repository)?;
+            repository.git(&["checkout", "--quiet", "amended"])?;
+            repository.commit_file("README.md", "amended\n", "Edit readme")?;
+            repository.git(&["checkout", "--quiet", "node"])?;
+            repository.commit_file("README.md", "node\n", "Node edits readme")
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let new_base = repository.observe_git(&["rev-parse", "amended"]);
+                let old_base = repository.observe_git(&["rev-parse", "old-base"]);
+                let head = repository.observe_git(&["rev-parse", "HEAD"]);
+                let step = RealGitClient
+                    .rebase_onto_start(repository.local.clone(), new_base, old_base)
+                    .await;
+                let stopped = RealGitClient
+                    .is_rebase_in_progress(repository.local.clone())
+                    .await;
+                let aborted = RealGitClient.abort_rebase(repository.local.clone()).await;
+                let restored = repository.observe_git(&["rev-parse", "HEAD"]) == head;
+                let branch = repository.observe_git(&["branch", "--show-current"]);
+                let resting = RealGitClient
+                    .is_rebase_in_progress(repository.local.clone())
+                    .await;
+
+                format!(
+                    "{} rebasing={stopped:?} aborted={aborted:?} restored={restored} \
+                     branch={branch} rebasing={resting:?}",
+                    render_rebase_step(step)
+                )
+            })
+        },
+        expected: "Ok(Conflict) detail=true rebasing=Ok(true) aborted=Ok(()) restored=true \
+                   branch=node rebasing=Ok(false)",
+    },
+    ContractCase {
+        operation: "rebase_onto_start",
+        prepare: amend_base_under_node,
+        observe: |repository| {
+            Box::pin(async move {
+                let new_base = repository.observe_git(&["rev-parse", "amended"]);
+                let unrelated = repository.observe_git(&["rev-parse", "feature"]);
+                let head = repository.observe_git(&["rev-parse", "HEAD"]);
+                let step = RealGitClient
+                    .rebase_onto_start(repository.local.clone(), new_base, unrelated)
+                    .await;
+                let in_progress = RealGitClient
+                    .is_rebase_in_progress(repository.local.clone())
+                    .await;
+                let unchanged = repository.observe_git(&["rev-parse", "HEAD"]) == head;
+                let refused = matches!(
+                    &step,
+                    Err(GitError::CommandFailed { command, stderr })
+                        if command == "git rebase --onto"
+                            && stderr.ends_with("is not a base of HEAD.")
+                );
+
+                format!("refused={refused} rebasing={in_progress:?} unchanged={unchanged}")
+            })
+        },
+        expected: "refused=true rebasing=Ok(false) unchanged=true",
+    },
+    ContractCase {
+        operation: "rebase_onto_start",
+        prepare: amend_base_under_node,
+        observe: |repository| {
+            Box::pin(async move {
+                let object = repository.observe_git(&["rev-parse", "amended"]);
+                let old_base = repository.observe_git(&["rev-parse", "old-base"]);
+                let uppercase = object.to_uppercase();
+                let short = object[..7].to_string();
+                let absent = "1".repeat(40);
+                let mut observations = Vec::new();
+                for (new_base, old_base) in [
+                    ("amended".to_string(), object.clone()),
+                    (object.clone(), "HEAD".to_string()),
+                    (uppercase, object.clone()),
+                    (short, object.clone()),
+                    ("--abort".to_string(), object.clone()),
+                    (object.clone(), "0".repeat(40)),
+                    (object.clone(), String::new()),
+                    (absent.clone(), old_base),
+                    (object.clone(), absent),
+                ] {
+                    let step = RealGitClient
+                        .rebase_onto_start(repository.local.clone(), new_base, old_base)
+                        .await;
+                    observations.push(render_outcome(step));
+                }
+                let in_progress = RealGitClient
+                    .is_rebase_in_progress(repository.local.clone())
+                    .await;
+
+                format!("{} rebasing={in_progress:?}", observations.join("\n"))
+            })
+        },
+        expected: "Err(A pushed or expected commit must be a full, non-zero object ID)\nErr(A \
+                   pushed or expected commit must be a full, non-zero object ID)\nErr(A pushed or \
+                   expected commit must be a full, non-zero object ID)\nErr(A pushed or expected \
+                   commit must be a full, non-zero object ID)\nErr(A pushed or expected commit \
+                   must be a full, non-zero object ID)\nErr(A pushed or expected commit must be a \
+                   full, non-zero object ID)\nErr(A pushed or expected commit must be a full, \
+                   non-zero object ID)\nErr(git rebase --onto: Failed to rebase onto \
+                   1111111111111111111111111111111111111111)\nErr(git merge-base --is-ancestor: \
+                   Git could not compare the commits) rebasing=Ok(false)",
+    },
+    ContractCase {
         operation: "is_rebase_in_progress",
         prepare: start_conflicting_rebase,
         observe: |repository| {
@@ -1258,6 +1428,26 @@ fn start_conflicting_rebase(repository: &ContractRepository) -> TestResult<()> {
     if rebase.status.success() {
         return Err("rebase should stop on the README.md conflict".into());
     }
+
+    Ok(())
+}
+
+/// Builds a `node` branch of two commits on top of an `old-base` commit of
+/// `main`, with an `inner` branch at its first commit, and an `amended`
+/// branch that replaces `old-base` with a `New base` commit on the initial
+/// one. Leaves `node` checked out, configured to move the branches it
+/// passes when it rebases, which a rebase onto a new base must not do.
+fn amend_base_under_node(repository: &ContractRepository) -> TestResult<()> {
+    repository.commit_file("base.txt", "old\n", "Old base")?;
+    repository.git(&["branch", "old-base"])?;
+    repository.git(&["checkout", "--quiet", "-b", "node"])?;
+    repository.commit_file("node.txt", "node\n", "Node work")?;
+    repository.git(&["branch", "inner"])?;
+    repository.commit_file("node-more.txt", "more\n", "Node more")?;
+    repository.git(&["checkout", "--quiet", "-b", "amended", "main~1"])?;
+    repository.commit_file("base.txt", "new\n", "New base")?;
+    repository.git(&["checkout", "--quiet", "node"])?;
+    repository.git(&["config", "rebase.updateRefs", "true"])?;
 
     Ok(())
 }

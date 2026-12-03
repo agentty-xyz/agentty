@@ -8,11 +8,12 @@ use std::process::Output;
 use std::time::Duration;
 
 use super::error::GitError;
+use super::publish::{check_object_id, is_ancestor};
 use super::repo::{
     command_output_detail, resolve_git_dir, run_git_command_output_sync,
     run_git_command_output_with_env_sync, run_git_command_sync, spawn_blocking_in_context,
 };
-use super::sync::refuse_embedded_gitlink_repositories;
+use super::sync::{head_hash, refuse_embedded_gitlink_repositories};
 use crate::{Sleeper, ThreadSleeper};
 
 /// Allow five seconds of waiting for an in-flight index writer to finish.
@@ -163,6 +164,69 @@ pub(crate) async fn rebase_start(
         let rebase_args = ["rebase", target_branch.as_str()];
         run_rebase_step(&repo_path, &rebase_args, "git rebase", |detail| {
             format!("Failed to rebase onto {target_branch}: {detail}.")
+        })
+    })
+    .await?
+}
+
+/// Moves the commits of the current branch that `old_base` does not reach
+/// onto `new_base`, as `git rebase --onto <new_base> <old_base>`.
+///
+/// This is for a branch whose base commit moved, such as a base that was
+/// amended or squash-merged: replaying `new_base..HEAD` would carry the old
+/// base's commits along, so the caller names the base the branch was built on.
+/// Both commits are full object IDs, so neither can be read as an option or a
+/// branch name. Hooks and the editor are off, as for [`rebase_start`], and
+/// Git keeps the other branches that point into the rebased range where they
+/// are, whatever `rebase.updateRefs` says. Merge commits in the range are
+/// flattened, whatever `rebase.rebaseMerges` says.
+///
+/// `old_base` must be `HEAD` or one of its ancestors; otherwise the branch was
+/// not built on it and nothing is changed. A conflict stops the rebase with its
+/// metadata in place, as for [`rebase_start`], so the caller continues it, or
+/// restores the original head with [`abort_rebase`].
+///
+/// # Arguments
+/// * `repo_path` - Path to the git repository or worktree
+/// * `new_base` - Full object ID of the commit to move the branch onto
+/// * `old_base` - Full object ID of the commit the branch is built on now
+///
+/// # Returns
+/// A [`RebaseStepResult`] describing whether the rebase completed or
+/// stopped for conflicts.
+///
+/// # Errors
+/// Returns a [`GitError`] before any change for a commit that is no full
+/// object ID, an `old_base` that is not `HEAD` or one of its ancestors, or a
+/// commit the repository does not have, and for non-conflict git failures.
+pub(crate) async fn rebase_onto_start(
+    repo_path: PathBuf,
+    new_base: String,
+    old_base: String,
+) -> Result<RebaseStepResult, GitError> {
+    check_object_id(&new_base)?;
+    check_object_id(&old_base)?;
+    let head = head_hash(repo_path.clone()).await?;
+    if !is_ancestor(repo_path.clone(), old_base.clone(), head).await? {
+        return Err(GitError::CommandFailed {
+            command: "git rebase --onto".to_string(),
+            stderr: format!("Failed to rebase onto {new_base}: {old_base} is not a base of HEAD."),
+        });
+    }
+
+    spawn_blocking_in_context(move || {
+        let rebase_args = [
+            "-c",
+            "rebase.updateRefs=false",
+            "-c",
+            "rebase.rebaseMerges=false",
+            "rebase",
+            "--onto",
+            new_base.as_str(),
+            old_base.as_str(),
+        ];
+        run_rebase_step(&repo_path, &rebase_args, "git rebase --onto", |detail| {
+            format!("Failed to rebase onto {new_base}: {detail}.")
         })
     })
     .await?
