@@ -75,7 +75,9 @@ review is preparing or running.
 it takes the Agentty root and opens the database, then runs the device sign-in that the
 `Platform` tab runs, from `app/platform_sign_in.rs`, printing each step instead of
 projecting it into the tab. Both save the token through the same functions, so a sign-in
-either one saved is the other's.
+either one saved is the other's. `agentty auth logout` likewise takes the root and runs
+the tab's sign-out from the same file: forgetting the saved sign-in, then removing the
+registration and revoking the token.
 
 ## Data Channels
 
