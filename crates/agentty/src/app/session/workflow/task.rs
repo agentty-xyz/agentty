@@ -21,6 +21,7 @@ use crate::app::assist::{
     run_agent_assist,
 };
 use crate::app::graph_activity::{GraphActivityRegistry, StatusChange};
+use crate::app::node_commit::commit_failure_summary;
 use crate::app::service::{AppServices, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
 use crate::app::{AppEvent, SessionManager, setting};
@@ -355,7 +356,11 @@ pub(crate) enum AutoCommitOutcome {
     /// The worktree contained no changes to commit.
     NoChanges,
     /// Agentty could not commit the pending worktree changes.
-    Failed,
+    Failed {
+        /// The failed `pre-commit` hook and the first line of its output,
+        /// or else the first line of the failure, cleaned as an excerpt.
+        summary: String,
+    },
 }
 
 /// Inputs needed to execute an agent-assisted edit task.
@@ -530,17 +535,27 @@ impl SessionTaskService {
     /// A task worktree's commit, which `base` names, runs beside the
     /// session's own work, so it neither shows the committing label nor
     /// retitles the session.
+    ///
+    /// A graph node's commit, which the context's `node_commit` names, keeps
+    /// its steps and attempts on the node instead of the session: they
+    /// never reach the status line or the transcript, and the chat gets one
+    /// outcome line when the commit settles. A failure's line names the
+    /// failed hook and the first line of its error.
     pub(in crate::app) async fn handle_auto_commit(
         context: AssistContext,
         base: AutoCommitBase<'_>,
     ) -> AutoCommitOutcome {
         let is_session = base == AutoCommitBase::Session;
-        if is_session {
+        let shows_progress = is_session && context.node_commit.is_none();
+        if shows_progress {
             Self::set_session_progress(
                 &context.app_event_tx,
                 &context.id,
                 Some(COMMITTING_PROGRESS_LABEL.to_string()),
             );
+        }
+        if let Some(steps) = &context.node_commit {
+            steps.committing();
         }
 
         let outcome = match Self::commit_changes_with_assist(&context, base).await {
@@ -559,11 +574,14 @@ impl SessionTaskService {
                     .await;
                 }
 
-                let place = match base {
-                    AutoCommitBase::Session => String::new(),
-                    AutoCommitBase::TaskWorktree(commit) => {
+                let place = match (base, &context.node_commit) {
+                    (AutoCommitBase::TaskWorktree(commit), _) => {
                         format!("node `{}` on `{}` ", commit.node_id, commit.branch)
                     }
+                    (AutoCommitBase::Session, Some(steps)) => {
+                        format!("node `{}` ", steps.node_id())
+                    }
+                    (AutoCommitBase::Session, None) => String::new(),
                 };
                 let message = TranscriptNotice::Commit.format_line(format!(
                     "committed {place}with hash `{}`",
@@ -575,29 +593,46 @@ impl SessionTaskService {
                 AutoCommitOutcome::Committed(outcome)
             }
             Ok(None) => {
-                let message = TranscriptNotice::Commit.format_line("No changes to commit.");
+                let place = context
+                    .node_commit
+                    .as_ref()
+                    .map_or_else(String::new, |steps| {
+                        format!(" for node `{}`", steps.node_id())
+                    });
+                let message =
+                    TranscriptNotice::Commit.format_line(format!("No changes to commit{place}."));
                 Self::emit_session_workflow_notice(&context.app_event_tx, &context.id, message);
 
                 AutoCommitOutcome::NoChanges
             }
             Err(commit_error) => {
-                let message = TranscriptNotice::CommitError.format(&commit_error);
-                Self::append_workflow_notice(
-                    &context.transcript,
-                    &context.db,
-                    &context.app_event_tx,
-                    &context.session_update_versions,
-                    &context.id,
-                    &message,
-                )
-                .await;
+                let summary = commit_failure_summary(&commit_error.to_string());
+                if let Some(steps) = &context.node_commit {
+                    // The node's own transcript is a throwaway, so its
+                    // failure goes to the session chat.
+                    steps.report_failure(&summary).await;
+                } else {
+                    let message = TranscriptNotice::CommitError.format(&commit_error);
+                    Self::append_workflow_notice(
+                        &context.transcript,
+                        &context.db,
+                        &context.app_event_tx,
+                        &context.session_update_versions,
+                        &context.id,
+                        &message,
+                    )
+                    .await;
+                }
 
-                AutoCommitOutcome::Failed
+                AutoCommitOutcome::Failed { summary }
             }
         };
 
-        if is_session {
+        if shows_progress {
             Self::clear_session_progress(&context.app_event_tx, &context.id);
+        }
+        if let Some(steps) = &context.node_commit {
+            steps.finish();
         }
 
         outcome
@@ -970,6 +1005,11 @@ impl SessionTaskService {
         let mut assist_attempt = 0;
         loop {
             assist_attempt += 1;
+            if assist_attempt > 1
+                && let Some(steps) = &context.node_commit
+            {
+                steps.committing();
+            }
             match Self::commit_changes_with_git_client(context, base).await {
                 Ok(commit_outcome) => {
                     return Ok(Some(commit_outcome));
@@ -1003,8 +1043,20 @@ impl SessionTaskService {
                         return Err(commit_error);
                     }
 
-                    Self::append_commit_assist_header(context, assist_attempt, &commit_error_str)
-                        .await;
+                    match &context.node_commit {
+                        Some(steps) => steps.attempt_failed(
+                            (assist_attempt, AUTO_COMMIT_ASSIST_POLICY.max_attempts),
+                            &commit_error_str,
+                        ),
+                        None => {
+                            Self::append_commit_assist_header(
+                                context,
+                                assist_attempt,
+                                &commit_error_str,
+                            )
+                            .await;
+                        }
+                    }
                     Self::run_commit_assist_for_error(context, &commit_error_str).await?;
                 }
             }
@@ -1658,51 +1710,15 @@ impl SessionTaskService {
     pub(crate) async fn run_agent_assist_task(
         input: RunAgentAssistTaskInput,
     ) -> Result<(), SessionError> {
+        let (assist_submission, activity) = Self::submit_agent_assist(&input).await;
         let RunAgentAssistTaskInput {
             app_event_tx,
-            child_pid,
             db,
-            folder,
             id,
-            run_client,
-            prompt,
-            purpose,
-            session_agent,
             session_update_versions,
             transcript,
+            ..
         } = input;
-        let run_client = ag_worker::scoped_client(
-            run_client,
-            ag_worker::RunScope {
-                session_id: Some(id.clone()),
-                purpose: Some("agent assistance".to_string()),
-                usage_purpose: Some(purpose),
-                ..ag_worker::RunScope::default()
-            },
-        );
-        // App-server utilities own a separate temporary runtime. Their PID
-        // cleanup must not clear the retained chat runtime's accounting root.
-        let assist_child_pid =
-            (!ag_worker::uses_persistent_session(session_agent.kind())).then_some(child_pid);
-        let (activity_tx, activity_rx) = mpsc::unbounded_channel();
-        let (assist_submission, activity) = tokio::join!(
-            run_client.submit(ag_contracts::OneShotRequest {
-                activity_tx: Some(activity_tx),
-                attachments: Vec::new(),
-                execution_policy: ag_contracts::ExecutionPolicy::default(),
-                provider_call_budget: None,
-                harness: (session_agent.kind()).to_string(),
-                child_pid: assist_child_pid,
-                folder,
-                model: (session_agent.model()).as_str().to_string(),
-                permission_mode: ag_contracts::PermissionMode::AutoEdit,
-                prompt,
-                request_kind: ag_contracts::AgentRequestKind::UtilityPrompt,
-                reasoning_level: crate::domain::agent::ReasoningLevel::default(),
-                speed_mode: crate::domain::agent::SpeedMode::Normal,
-            }),
-            TurnActivity::collect(activity_rx),
-        );
         let (answer_kind, answer_text) = Self::assist_response_message(&assist_submission);
         let activity_summary = activity.summary().render(None);
         for (kind, raw_content) in [
@@ -1729,6 +1745,65 @@ impl SessionTaskService {
         assist_submission?;
 
         Ok(())
+    }
+
+    /// Executes one isolated assist prompt for a graph node's commit and
+    /// writes nothing to the session transcript: the node's inspector lists
+    /// its attempts, and its failure is the returned error.
+    ///
+    /// # Errors
+    /// Returns an error when the one-shot prompt fails or returns invalid
+    /// protocol output.
+    pub(crate) async fn run_quiet_agent_assist_task(
+        input: RunAgentAssistTaskInput,
+    ) -> Result<(), SessionError> {
+        let (assist_submission, _activity) = Self::submit_agent_assist(&input).await;
+        assist_submission?;
+
+        Ok(())
+    }
+
+    /// Submits one isolated assist prompt and collects the activity it
+    /// reports meanwhile.
+    async fn submit_agent_assist(
+        input: &RunAgentAssistTaskInput,
+    ) -> (
+        Result<ag_contracts::OneShotSubmission, ag_contracts::OneShotError>,
+        TurnActivity,
+    ) {
+        let run_client = ag_worker::scoped_client(
+            Arc::clone(&input.run_client),
+            ag_worker::RunScope {
+                session_id: Some(input.id.clone()),
+                purpose: Some("agent assistance".to_string()),
+                usage_purpose: Some(input.purpose),
+                ..ag_worker::RunScope::default()
+            },
+        );
+        // App-server utilities own a separate temporary runtime. Their PID
+        // cleanup must not clear the retained chat runtime's accounting root.
+        let assist_child_pid = (!ag_worker::uses_persistent_session(input.session_agent.kind()))
+            .then(|| Arc::clone(&input.child_pid));
+        let (activity_tx, activity_rx) = mpsc::unbounded_channel();
+
+        tokio::join!(
+            run_client.submit(ag_contracts::OneShotRequest {
+                activity_tx: Some(activity_tx),
+                attachments: Vec::new(),
+                execution_policy: ag_contracts::ExecutionPolicy::default(),
+                provider_call_budget: None,
+                harness: (input.session_agent.kind()).to_string(),
+                child_pid: assist_child_pid,
+                folder: input.folder.clone(),
+                model: (input.session_agent.model()).as_str().to_string(),
+                permission_mode: ag_contracts::PermissionMode::AutoEdit,
+                prompt: input.prompt.clone(),
+                request_kind: ag_contracts::AgentRequestKind::UtilityPrompt,
+                reasoning_level: crate::domain::agent::ReasoningLevel::default(),
+                speed_mode: crate::domain::agent::SpeedMode::Normal,
+            }),
+            TurnActivity::collect(activity_rx),
+        )
     }
 
     /// Identifies the attempt's output before its activity footer. Callers

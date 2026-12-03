@@ -54,6 +54,26 @@ again when one of its nodes settles, a resource it waited for frees, or the host
 `rescan`, and reloads the graph each time. With `with_wave_limit`, each wave settles
 first.
 
+## Node Commits
+
+A writer's turn ends through the session's post-turn effects, whose commit steps belong
+to the node, not to the session chat, in the session worktree and in a task worktree
+alike:
+
+| Where             | What it shows                                                                  |
+| ----------------- | ------------------------------------------------------------------------------ |
+| Graph row         | The step: `committing`, or `fixing a commit failure, attempt N/M`              |
+| Node details      | The step and each failed attempt with its first error line                     |
+| Session status    | Nothing: no `Committing...` label, and no attempt headers in the transcript    |
+| Chat, on success  | One `[Commit]` notice that names the node (and its branch in a task worktree)  |
+| Chat, on failure  | One `[Commit Error]` notice that names the node, the hook, and its first error |
+| Orchestrator, too | The node's settled event, whose failure carries the same words                 |
+
+The failure line names the failed `pre-commit` hook and the first line of its output,
+cleaned like any other excerpt: hidden characters are removed, credentials are redacted,
+and it is shortened. A commit that fails for another reason reports its own first line.
+The node's attempts are not written to any transcript.
+
 ## Contexts and Lanes
 
 `GraphContext::TaskConversation` gives each node its own task, whose attempts keep an

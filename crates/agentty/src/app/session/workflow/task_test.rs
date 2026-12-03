@@ -9,6 +9,9 @@ mod display;
 #[path = "task_test/lifecycle_test.rs"]
 mod lifecycle;
 
+#[path = "task_test/node_commit_test.rs"]
+mod node_commit;
+
 #[path = "task_test/persistence_test.rs"]
 mod persistence;
 
