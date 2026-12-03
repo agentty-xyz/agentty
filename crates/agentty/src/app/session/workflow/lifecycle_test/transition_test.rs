@@ -761,7 +761,7 @@ async fn test_run_title_generation_command_returns_answer_text() {
             );
             assert_eq!(request.prompt, "Generate a title");
             assert_eq!(request.reasoning_level, ReasoningLevel::Low);
-            assert_eq!(request.request_kind, AgentRequestKind::UtilityPrompt);
+            assert_eq!(request.request_kind, AgentRequestKind::TextGeneration);
             assert_eq!(request.speed_mode, SpeedMode::Fast);
 
             Ok(OneShotSubmission {

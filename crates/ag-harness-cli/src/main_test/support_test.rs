@@ -68,7 +68,7 @@ impl ag_harness::Model for FailOnceModel {
         _request: ag_harness::model::ModelRequest,
     ) -> Result<ag_harness::model::ModelCompletion, ag_harness::ModelError> {
         if self.requests.fetch_add(1, Ordering::SeqCst) == 0 {
-            return Err(ag_harness::ModelError::InvalidResponse);
+            return Err(ag_harness::ModelError::ResponseBodyTooLarge);
         }
 
         Ok(ag_harness::model::ModelCompletion::from_response(

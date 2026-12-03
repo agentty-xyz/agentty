@@ -103,6 +103,10 @@ impl LocalRepositoryCommandRunner {
             .await
     }
 
+    /// Runs `git` in `root` with a cleared environment: no system
+    /// configuration, literal pathspecs, no optional locks, and no fetch of a
+    /// missing object, which in a partial clone would run the transport
+    /// program the repository configures, such as `remote.<name>.uploadpack`.
     async fn run_git_bounded(
         &self,
         git_executable: &Path,
@@ -119,6 +123,7 @@ impl LocalRepositoryCommandRunner {
             .current_dir(root)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_LITERAL_PATHSPECS", "1")
+            .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("LC_ALL", "C")
             .kill_on_drop(true)

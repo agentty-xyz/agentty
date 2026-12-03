@@ -7,19 +7,23 @@ use url::{Url, form_urlencoded};
 
 use super::{
     CreateReviewRequestInput, ForgeCommand, ForgeCommandRunner, ForgeFuture, ForgeKind,
-    ForgeRemote, MergeReviewRequestInput, ReviewCheckFailure, ReviewComment,
-    ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewCommentThread, ReviewRequestAdapter,
-    ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestMergeOutcome,
-    ReviewRequestMetadata, ReviewRequestMetadataEdit, ReviewRequestOperations, ReviewRequestState,
-    ReviewRequestSummary, SyncReviewRequestMetadataConfig, UpdateReviewRequestInput,
-    is_branch_name, is_full_object_id, is_gitlab_host, map_parse_error, normalize_provider_label,
-    parse_remote_url, status_summary_parts, strip_port,
+    ForgeRemote, MergeReviewRequestInput, ReviewCheckFailure, ReviewCheckHold,
+    ReviewCheckHoldReason, ReviewComment, ReviewCommentAnchorSide, ReviewCommentSnapshot,
+    ReviewCommentThread, ReviewRequestAdapter, ReviewRequestAttention, ReviewRequestError,
+    ReviewRequestHead, ReviewRequestMergeOutcome, ReviewRequestMetadata, ReviewRequestMetadataEdit,
+    ReviewRequestOperations, ReviewRequestState, ReviewRequestSummary,
+    SyncReviewRequestMetadataConfig, UpdateReviewRequestInput, is_branch_name, is_full_object_id,
+    is_gitlab_host, map_parse_error, normalize_provider_label, parse_remote_url,
+    status_summary_parts, strip_port,
 };
 
 /// Lowest GitLab project access level trusted to request changes: Developer.
 const TRUSTED_ACCESS_LEVEL: u32 = 30;
 /// Outcome label reported for failed pipelines and jobs.
 const FAILED_CHECK_OUTCOME: &str = "Failed";
+
+#[path = "gitlab_review_target.rs"]
+mod review_target;
 
 /// GitLab merge-request adapter that normalizes `glab` command output.
 #[derive(Clone)]
@@ -279,7 +283,7 @@ impl GitLabReviewRequestAdapter {
 
     /// Parses one GitLab merge-request display id into the numeric argument for
     /// `glab`.
-    fn parse_display_id(display_id: &str) -> Result<String, ReviewRequestError> {
+    pub(crate) fn parse_display_id(display_id: &str) -> Result<String, ReviewRequestError> {
         Self::parse_display_id_value(display_id).map_err(|message| {
             ReviewRequestError::OperationFailed {
                 forge_kind: ForgeKind::GitLab,
@@ -488,6 +492,51 @@ impl GitLabReviewRequestAdapter {
             ForgeKind::GitLab,
             Self::parse_current_user_response(&current_user_output.stdout),
         )
+    }
+
+    /// Reads one merge request's head commit, conflict, and head-pipeline
+    /// facts, with empty review threads.
+    ///
+    /// A branch or detached pipeline of an earlier commit counts as none, so
+    /// its failure is not reported as current.
+    async fn fetch_head_commit_checks(
+        operations: &ReviewRequestOperations,
+        remote: &ForgeRemote,
+        merge_request_iid: &str,
+    ) -> Result<ReviewRequestAttention, ReviewRequestError> {
+        let view_output = operations
+            .run_review_command(
+                remote,
+                Self::view_command(remote, merge_request_iid),
+                "fetch merge-request attention",
+            )
+            .await?;
+        let merge_request = map_parse_error(
+            ForgeKind::GitLab,
+            Self::parse_attention_response(&view_output.stdout),
+        )?;
+        let mut attention = ReviewRequestAttention {
+            has_merge_conflict: merge_request.has_conflicts,
+            head_commit: merge_request.sha.clone(),
+            ..ReviewRequestAttention::default()
+        };
+        if let Some(pipeline) = merge_request
+            .head_pipeline
+            .as_ref()
+            .filter(|pipeline| pipeline.runs_for_head_commit(&merge_request.sha))
+        {
+            attention.failed_checks =
+                Self::fetch_failed_checks(operations, remote, pipeline).await?;
+            attention.has_pending_checks = pipeline.is_pending();
+            match pipeline.settled_outcome() {
+                Some(GitLabSettledPipeline::Succeeded) => attention.succeeded_check_count = 1,
+                Some(GitLabSettledPipeline::Skipped) => attention.has_only_skipped_checks = true,
+                Some(GitLabSettledPipeline::Held(hold)) => attention.held_checks.push(hold),
+                None => {}
+            }
+        }
+
+        Ok(attention)
     }
 
     /// Loads the failures that block one head pipeline.
@@ -1066,6 +1115,23 @@ impl ReviewRequestAdapter for GitLabReviewRequestAdapter {
         })
     }
 
+    /// Fetches head-commit, conflict, and head-pipeline facts from one merge
+    /// request view and the failed jobs of a failed pipeline, without the
+    /// current user, discussion, or member lookups.
+    fn fetch_authenticated_review_request_checks(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestAttention, ReviewRequestError>> {
+        let operations = self.operations.clone();
+
+        Box::pin(async move {
+            let merge_request_iid = Self::parse_display_id(&display_id)?;
+
+            Self::fetch_head_commit_checks(&operations, &remote, &merge_request_iid).await
+        })
+    }
+
     /// Fetches head-commit, conflict, and head-pipeline facts from the merge
     /// request, the failed jobs of a failed pipeline, and the discussions
     /// awaiting a response from trusted project members and trusted bots.
@@ -1080,24 +1146,9 @@ impl ReviewRequestAdapter for GitLabReviewRequestAdapter {
 
         Box::pin(async move {
             let merge_request_iid = Self::parse_display_id(&display_id)?;
-            let view_output = operations
-                .run_review_command(
-                    &remote,
-                    Self::view_command(&remote, &merge_request_iid),
-                    "fetch merge-request attention",
-                )
-                .await?;
-            let merge_request = map_parse_error(
-                ForgeKind::GitLab,
-                Self::parse_attention_response(&view_output.stdout),
-            )?;
-            let mut failed_checks = Vec::new();
-            let mut has_pending_checks = false;
-            if let Some(pipeline) = merge_request.head_pipeline.as_ref() {
-                failed_checks = Self::fetch_failed_checks(&operations, &remote, pipeline).await?;
-                has_pending_checks = pipeline.is_pending();
-            }
-            let review_threads = Self::fetch_trusted_review_threads(
+            let mut attention =
+                Self::fetch_head_commit_checks(&operations, &remote, &merge_request_iid).await?;
+            attention.review_threads = Self::fetch_trusted_review_threads(
                 &operations,
                 &remote,
                 &merge_request_iid,
@@ -1105,13 +1156,7 @@ impl ReviewRequestAdapter for GitLabReviewRequestAdapter {
             )
             .await?;
 
-            Ok(ReviewRequestAttention {
-                failed_checks,
-                has_merge_conflict: merge_request.has_conflicts,
-                has_pending_checks,
-                head_commit: merge_request.sha,
-                review_threads,
-            })
+            Ok(attention)
         })
     }
 
@@ -1269,7 +1314,7 @@ impl GitLabMergeRequestHeadResponse {
             state,
             target_branch: self.target_branch,
             title: self.title,
-            web_url: format!("{}/-/merge_requests/{iid}", remote.web_url),
+            web_url: remote.review_request_number_url(iid),
         })
     }
 }
@@ -1365,20 +1410,73 @@ struct GitLabAttentionResponse {
     sha: String,
 }
 
-/// Pipeline running on the head commit of a merge-request source branch.
+/// Head pipeline of a merge request, as `glab mr view --output json` reports
+/// it.
 #[derive(Deserialize)]
 struct GitLabPipeline {
     id: u64,
+    #[serde(default, rename = "ref")]
+    git_ref: Option<String>,
+    #[serde(default)]
+    sha: Option<String>,
     status: String,
     web_url: Option<String>,
 }
 
 impl GitLabPipeline {
+    /// Returns whether the pipeline reports on `head_commit`.
+    ///
+    /// A pipeline without a commit counts. Merged results and merge train
+    /// pipelines, on `refs/merge-requests/<iid>/merge` or `/train`, run on a
+    /// commit GitLab builds from the merge request, so their commit never
+    /// matches and they count too. Any other pipeline, a branch pipeline or a
+    /// detached one on `/head`, counts only on `head_commit`.
+    fn runs_for_head_commit(&self, head_commit: &str) -> bool {
+        let Some(sha) = self.sha.as_deref() else {
+            return true;
+        };
+
+        sha == head_commit || self.runs_on_merged_result()
+    }
+
+    /// Returns whether the pipeline runs on a merge request's merged results
+    /// or merge train ref, never a branch whose name ends the same way.
+    fn runs_on_merged_result(&self) -> bool {
+        self.git_ref.as_deref().is_some_and(|git_ref| {
+            git_ref.starts_with("refs/merge-requests/")
+                && (git_ref.ends_with("/merge") || git_ref.ends_with("/train"))
+        })
+    }
+
+    /// Returns how this finished pipeline counts toward a green merge
+    /// request, or `None` when it is pending, failed, or no pipeline applies.
+    ///
+    /// `success` succeeded and `skipped` ran no job. `canceled` is held as
+    /// cancelled. `manual`, which waits for a person to start a job, and any
+    /// status this adapter does not know are held for a person, never green.
+    fn settled_outcome(&self) -> Option<GitLabSettledPipeline> {
+        let reason = match self.status.as_str() {
+            "success" => return Some(GitLabSettledPipeline::Succeeded),
+            "skipped" => return Some(GitLabSettledPipeline::Skipped),
+            "failed" => return None,
+            "canceled" => ReviewCheckHoldReason::Cancelled,
+            _ if self.is_pending() => return None,
+            _ => ReviewCheckHoldReason::WaitsForPerson,
+        };
+
+        Some(GitLabSettledPipeline::Held(ReviewCheckHold {
+            name: format!("pipeline #{}", self.id),
+            reason,
+            web_url: self.web_url.clone().filter(|web_url| !web_url.is_empty()),
+        }))
+    }
+
     /// Returns whether the pipeline has not reached a final status yet.
     fn is_pending(&self) -> bool {
         matches!(
             self.status.as_str(),
-            "created"
+            "canceling"
+                | "created"
                 | "waiting_for_resource"
                 | "preparing"
                 | "waiting_for_callback"
@@ -1387,6 +1485,16 @@ impl GitLabPipeline {
                 | "scheduled"
         )
     }
+}
+
+/// How one finished head pipeline counts toward a green merge request.
+enum GitLabSettledPipeline {
+    /// The pipeline succeeded.
+    Succeeded,
+    /// The pipeline ran no job.
+    Skipped,
+    /// The pipeline was canceled or waits for a person.
+    Held(ReviewCheckHold),
 }
 
 /// One job returned by the pipeline jobs API.

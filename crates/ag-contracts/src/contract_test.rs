@@ -194,6 +194,22 @@ fn test_agent_request_kind_account_read_uses_utility_protocol_profile() {
 }
 
 #[test]
+fn text_generation_uses_the_utility_profile_without_the_workspace() {
+    // Arrange
+    let text_generation = AgentRequestKind::TextGeneration;
+    let utility_prompt = AgentRequestKind::UtilityPrompt;
+
+    // Act / Assert
+    assert_eq!(
+        text_generation.protocol_profile(),
+        ProtocolRequestProfile::UtilityPrompt
+    );
+    assert!(!text_generation.uses_workspace());
+    assert!(utility_prompt.uses_workspace());
+    assert!(!text_generation.is_resume());
+}
+
+#[test]
 fn metadata_requests_select_the_direct_wire_profile() {
     // Arrange
     let kind = AgentRequestKind::ReviewMetadata;

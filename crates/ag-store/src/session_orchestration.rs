@@ -553,6 +553,12 @@ pub trait SessionOrchestrationRepository: Send + Sync {
     /// the user wrote to its chat does: no earlier turn counts in it any
     /// more, so none can give a count back to the new row.
     async fn reset_automatic_turns(&self, session_id: &str) -> Result<(), DbError>;
+
+    /// Claims, once per session, saying that `session_id`'s chat turns only
+    /// read and delegate. Returns whether this call claimed it: `false`
+    /// once it was said, as by another process, or when the session does
+    /// not orchestrate its graphs.
+    async fn claim_read_only_announcement(&self, session_id: &str) -> Result<bool, DbError>;
 }
 
 /// Records an orchestrator turn's directives and marks what its brief
@@ -1778,6 +1784,21 @@ WHERE state = 'queued'
         }
 
         Ok(released)
+    }
+
+    async fn claim_read_only_announcement(&self, session_id: &str) -> Result<bool, DbError> {
+        let claimed = sqlx::query!(
+            r"
+UPDATE session_orchestration
+SET is_read_only_announced = 1
+WHERE session_id = ? AND is_read_only_announced = 0
+",
+            session_id
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(claimed.rows_affected() == 1)
     }
 
     async fn reset_automatic_turns(&self, session_id: &str) -> Result<(), DbError> {

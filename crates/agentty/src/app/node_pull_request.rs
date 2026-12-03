@@ -17,12 +17,14 @@ use crate::domain::session::SessionId;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum NodePublishStatus {
     /// It may be published at `head`, the history from `base` to it having
-    /// been read.
+    /// been read and found written and committed by `identity`.
     Ready {
         /// The commit the worktree started from, where the read began.
         base: String,
         /// The head commit whose history was read.
         head: String,
+        /// The identity the decision allowed when the history was read.
+        identity: Option<ag_session::CommitIdentity>,
     },
     /// It waits for this.
     Wait(NodePublishWait),
@@ -149,6 +151,14 @@ impl AppServices {
                     .await;
                 for env in busy {
                     services.check_node_publishing_once_free(&session_id, env);
+                }
+                // A session that may publish restacks its node branches
+                // whose base moved; a branch that moved goes out in one
+                // more run.
+                if matches!(found, SessionNodePublishStatus::Worktrees(_))
+                    && SessionManager::restack_node_worktrees(&services, &session_id).await
+                {
+                    services.check_node_publishing(&session_id);
                 }
                 if found != previous {
                     SessionTaskService::emit_session_updated(

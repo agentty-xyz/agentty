@@ -18,18 +18,18 @@ use crate::bash::{
 use crate::command_journal::CommandCleanupScope;
 use crate::context_budget_fixture::unbounded_context_budget;
 use crate::error::ErrorKind;
-use crate::event::ToolCallStatus;
+use crate::event::{Item, RunEventKind, ToolCallStatus};
 use crate::harness::Harness;
 use crate::memory_store::MemoryStore;
 use crate::model::{MockModel, ModelError, ModelMessage, ModelRequest, ModelResponse};
 use crate::recovery::ExecutionIdentity;
 use crate::session::SessionError;
 use crate::tool::{
-    Builtin, ToolCall, ToolContext, ToolDefinition, ToolEffects, ToolError, ToolHandler,
-    ToolOutput, ToolSet,
+    ArgumentRepair, Builtin, ToolCall, ToolContext, ToolDefinition, ToolEffects, ToolError,
+    ToolHandler, ToolOutput, ToolSet,
 };
 use crate::tool_handler::BuiltinPermissions;
-use crate::turn::{HostToolOutcome, ToolActivity, TurnError};
+use crate::turn::{HostToolOutcome, RepairedToolCall, ToolActivity, TurnError};
 use crate::{ComparisonBase, Repository, RunRequest, TurnOptions};
 
 /// SHA-256 of the built-in definitions advertised with every built-in
@@ -38,7 +38,7 @@ use crate::{ComparisonBase, Repository, RunRequest, TurnOptions};
 /// `read`, `write`, and `bash_none` entries of [`BUILTIN_DEFINITIONS`], and
 /// changes only with a deliberate change to what models are sent.
 const BUILTIN_DEFINITIONS_SHA256: &str =
-    "f234e80ce5e5fa1f8f9a8961b1c7de7bda2562ca6d6320846721f3d13a6621bc";
+    "41f67b5847a625f76697d7a0ff020825acf20cc90b99854d0a4b9b98345ffb65";
 
 /// Every distinct built-in definition, by key, as `[name, description,
 /// parameters]`.
@@ -233,6 +233,104 @@ async fn a_host_handler_answers_its_calls_without_a_repository() {
 }
 
 #[tokio::test]
+async fn a_host_handler_runs_with_repaired_arguments_and_the_call_replays_as_written() {
+    // Arrange
+    let recorder = Recorder::new(Answer::Echo);
+    let sent = r#"{"depth":"2","url":null}"#;
+    let (model, requests) = scripted(vec![
+        ModelResponse::ToolCall(fetch("fetch_0", sent)),
+        output(),
+    ]);
+    let harness = harness(model, tool_set(recorder));
+
+    // Act
+    let outcome = harness.run(request()).await;
+
+    // Assert
+    outcome.result.as_ref().expect("run output");
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(
+        result_for(&requests[1], "fetch_0"),
+        r#"{"fetched":{"depth":"2"}}"#,
+        "the undeclared `depth` is left as sent and the null optional `url` is left out"
+    );
+    let replayed = requests[1]
+        .messages()
+        .iter()
+        .find_map(|message| match message {
+            ModelMessage::AssistantToolCall(call) => call.arguments_json().ok(),
+            _ => None,
+        });
+    assert_eq!(replayed.as_deref(), Some(sent));
+}
+
+#[tokio::test]
+async fn a_repaired_host_call_is_marked_in_the_report_and_its_item_even_when_rejected() {
+    // Arrange
+    let recorder = Recorder::new(Answer::Reject);
+    let calls = vec![
+        fetch("fetch_0", r#"{"url":"https://example.com"}"#),
+        fetch("fetch_1", r#"{"url":null}"#),
+    ];
+    let (model, _requests) = scripted(vec![ModelResponse::ToolCalls(calls), output()]);
+    let harness = harness(model, tool_set(recorder));
+
+    // Act
+    let (mut events, handle) = harness.run(request()).into_parts();
+    let outcome = handle.outcome().await;
+    let mut items = Vec::new();
+    while let Some(event) =
+        std::future::poll_fn(|poll_context| std::pin::Pin::new(&mut events).poll_next(poll_context))
+            .await
+    {
+        if let RunEventKind::ItemCompleted {
+            item: Item::ToolCall(item),
+            ..
+        } = event.kind
+        {
+            items.push(item);
+        }
+    }
+
+    // Assert
+    outcome.result.as_ref().expect("run output");
+    assert_eq!(
+        host_outcomes(outcome.report.tool_calls()),
+        [Some(HostToolOutcome::Rejected); 2]
+    );
+    assert_eq!(
+        outcome.report.repaired_tool_calls(),
+        [RepairedToolCall::new(
+            1,
+            "fetch",
+            vec![ArgumentRepair::DroppedPlaceholder]
+        )]
+    );
+    let marked: Vec<_> = items
+        .iter()
+        .map(|item| {
+            (
+                item.call_id.as_str(),
+                item.status,
+                &item.argument_repairs[..],
+            )
+        })
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            ("fetch_0", ToolCallStatus::Rejected, &[][..]),
+            (
+                "fetch_1",
+                ToolCallStatus::Rejected,
+                &[ArgumentRepair::DroppedPlaceholder][..]
+            ),
+        ]
+    );
+    assert_eq!(items[1].arguments, r#"{"url":null}"#);
+}
+
+#[tokio::test]
 async fn rejections_and_arguments_that_are_not_an_object_are_answered_with_errors() {
     // Arrange
     let recorder = Recorder::new(Answer::Reject);
@@ -267,9 +365,16 @@ async fn rejections_and_arguments_that_are_not_an_object_are_answered_with_error
             .is_some_and(|error| error.starts_with("failed to parse function arguments: ")),
         "{unparsable}"
     );
+    assert_eq!(unparsable["received"], r#"{"url""#);
     assert_eq!(
-        result_for(&requests[1], "fetch_2"),
-        r#"{"error":"function arguments must be a JSON object","status":"rejected"}"#
+        serde_json::from_str::<Value>(&result_for(&requests[1], "fetch_2")).expect("JSON result"),
+        json!({
+            "error": "function arguments must be a JSON object",
+            "hint": "This call did not run. Call `fetch` again with its arguments as one JSON \
+                     object.",
+            "received": "[1]",
+            "status": "rejected",
+        })
     );
     assert_eq!(
         host_outcomes(outcome.report.tool_calls()),

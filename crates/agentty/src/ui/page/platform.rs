@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 
 use crate::presentation::help_action::platform_tab_actions;
 use crate::presentation::platform::{
-    PlatformAccess, PlatformAccountView, PlatformState, PlatformTabView,
+    PlatformAccess, PlatformAccountView, PlatformState, PlatformTabView, SyncProjectRow,
 };
 use crate::ui::Page;
 use crate::ui::page::remote_control::{
@@ -28,7 +28,7 @@ const KEEP_ON_HINT: &str =
     "With keep on, remote control through the platform's relay starts whenever Agentty starts.";
 
 /// Sync state while the account answer enables it.
-const SYNC_ON: &str = "On: each new session's first message is recorded on the platform";
+const SYNC_ON: &str = "On";
 
 /// Title of the Platform tab, which names no project: paired devices pick
 /// their own among the projects the terminal lists.
@@ -128,6 +128,9 @@ impl<'a> PlatformPage<'a> {
         }
         lines.extend(keep_on_lines(account));
         lines.push(sync_line(account));
+        if account.sync {
+            lines.extend(sync_project_lines(self.view.sync_project));
+        }
         lines.push(Line::from(""));
         let (status, color) = match &account.access {
             PlatformAccess::Checking => ("Checking the account...", palette::warning()),
@@ -223,6 +226,41 @@ fn sync_line(account: &PlatformAccountView) -> Line<'static> {
     }
 
     field_line("Sync", "Off", palette::text_muted())
+}
+
+/// Returns the Sync project row of the active project and what it means:
+/// a project without one starts no task, and one whose chosen project the
+/// platform answered as unavailable says so.
+fn sync_project_lines(row: SyncProjectRow<'_>) -> Vec<Line<'static>> {
+    let (value, color, hint) = match (row.key, row.is_stale) {
+        (None, _) => (
+            "None".to_string(),
+            palette::text_muted(),
+            format!(
+                "Sessions of {} start no task on the platform. Press p to choose its Sync project.",
+                row.project_name
+            ),
+        ),
+        (Some(key), false) => (
+            key.to_string(),
+            palette::text(),
+            format!(
+                "Sessions of {} record their work in this Sync project. Press p to change it.",
+                row.project_name
+            ),
+        ),
+        (Some(key), true) => (
+            format!("{key} (unavailable)"),
+            palette::warning(),
+            format!(
+                "The platform has no such project for this account, so sessions of {} start no \
+                 task. Press p to choose another Sync project.",
+                row.project_name
+            ),
+        ),
+    };
+
+    vec![field_line("Project", &value, color), muted_line(&hint)]
 }
 
 /// Builds one row of `text` in `color`.

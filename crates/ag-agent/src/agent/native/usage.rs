@@ -6,22 +6,27 @@ use std::pin::Pin;
 
 use ag_contracts::{ContextFill, ModelUsage, PlanLogin, TurnUsage};
 use ag_harness::catalog::{ModelId, ModelSpec};
+use ag_harness::provider::RunningModel;
 use ag_harness::{Cost, EventStream, RunEventKind, Usage};
 use futures_core::Stream as _;
 
 use super::config::ModelSelection;
-use crate::agent::usage::{cost_estimate, price};
+use crate::agent::usage::{cost_estimate, endpoint_reported, price};
 
 /// Folds each completed model request of one run into per-model usage.
 ///
-/// The harness prices requests only for models registered with prices, and
-/// Agentty registers its models without them, so an unpriced request is
-/// priced at the harness provider catalog's list price of the model that
-/// answered it. A `ChatGPT` plan model has no price, as its plan bills a flat
-/// fee, so its requests carry the API equivalent: the list price of the
-/// same-named `OpenAI` API model, or no cost without one. A request's context
-/// fill is its reported input against that model's window. The requests' usage
-/// sums to the run outcome's usage.
+/// The harness prices the requests of metered models, which Agentty
+/// registers with the harness provider catalog's list prices; the meter only
+/// labels that cost with its basis and whether it is an upper bound. The
+/// harness reads an endpoint-reported cost only from the OpenAI-compatible
+/// provider, whose models have no list price, and such a request keeps that
+/// cost, even without token counts. A `ChatGPT` plan model is registered
+/// without a price, as its plan bills a flat fee, so the meter adds its
+/// requests' API equivalent: the list price of the same-named `OpenAI` API
+/// model, or no cost without one. A request the harness left without a cost
+/// otherwise stays without one. A request's context fill is its reported input
+/// against that model's window. The requests' usage sums to the run outcome's
+/// usage.
 pub(crate) struct UsageMeter {
     /// Registration key of the run's model, which answers requests whose
     /// event names no catalog model.
@@ -34,16 +39,16 @@ pub(crate) struct UsageMeter {
 
 impl UsageMeter {
     /// Creates a meter for a run on `selection`, whose requests are fitted
-    /// to the window its profile resolves in `environment`, or to
-    /// `running_context_window` when a local server reports one.
+    /// to the window its profile resolves in `environment` and from the
+    /// `running_model` a local server reports.
     pub(crate) fn new(
         selection: &ModelSelection,
         environment: &BTreeMap<String, String>,
-        running_context_window: Option<u64>,
+        running_model: Option<RunningModel>,
     ) -> Self {
         Self {
             run_key: selection.key(),
-            run_window: selection.context_window(environment, running_context_window),
+            run_window: selection.context_window(environment, running_model),
             usage: TurnUsage::default(),
         }
     }
@@ -96,11 +101,12 @@ impl UsageMeter {
         };
         let model = ModelSelection::model_id_of(key);
         // A request whose provider omitted its counts leaves every detail
-        // and its charge unknown; one that omitted only its output still
-        // reports what the model saw.
+        // unknown, and its charge too unless its endpoint reported one; one
+        // that omitted only its output still reports what the model saw.
         if usage.unreported_requests > 0 {
             return ModelUsage {
                 context: (usage.input > 0).then(|| ContextFill::of_request(usage.input, window)),
+                cost: cost.and_then(endpoint_reported),
                 input_tokens: usage.input,
                 output_tokens: usage.output,
                 ..ModelUsage::unreported(model, 1)
@@ -119,7 +125,6 @@ impl UsageMeter {
         let pricing = spec.and_then(|spec| spec.pricing());
         request.cost = cost
             .map(|cost| cost_estimate(cost, &request, pricing))
-            .or_else(|| pricing.map(|pricing| price(&request, pricing)))
             .or_else(|| {
                 api_twin
                     .and_then(|twin| twin.pricing())

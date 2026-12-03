@@ -183,9 +183,9 @@ impl fmt::Display for Capabilities {
     }
 }
 
-/// Where a [`Pricing`] came from.
+/// Where a [`Pricing`], or the amount of a [`crate::Cost`], came from.
 ///
-/// On the wire it is `built_in`, `host`, or `mixed`.
+/// On the wire it is `built_in`, `host`, `mixed`, or `endpoint`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -200,6 +200,11 @@ pub enum PricingSource {
     /// [`crate::Cost`], such as a session total over turns of differently
     /// priced models; no [`Pricing`] has it.
     Mixed,
+    /// No prices: the amount the endpoint reported it charged, taken to be
+    /// US dollars, as a gateway such as `OpenRouter` does with each
+    /// response's usage. Only on the [`crate::Cost`] of a model without
+    /// prices; no [`Pricing`] has it.
+    Endpoint,
 }
 
 /// Token prices of one model in integer micro-USD per million tokens.

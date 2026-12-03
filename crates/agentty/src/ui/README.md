@@ -18,8 +18,9 @@ concerns** design pattern, splitting rendering logic by page and component type.
 
 ### Module Structure
 
-- **`../ui.rs`**: Main entry point containing the top-level `render` function that
-  dispatches to pages based on `AppMode`. Defines the `Page` and `Component` traits.
+- **`../ui.rs`**: Module entry point. Re-exports the top-level `render` function and the
+  `Page` and `Component` traits from `render.rs`.
+- **`router.rs`**: Chooses the page to draw from `AppMode`.
 - **`page/`**: Each page is a separate module implementing the `Page` trait.
   - `session_list.rs` - Session list view (`AppMode::List`)
   - `session_chat.rs` - Session chat interface (`AppMode::View`, `AppMode::Prompt`)

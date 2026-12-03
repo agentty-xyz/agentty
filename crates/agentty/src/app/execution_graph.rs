@@ -2156,8 +2156,10 @@ pub(super) struct EnvironmentLease {
 }
 
 impl EnvironmentLease {
-    /// Holds a reader lease of either gate of an Env, which excludes graph
-    /// writers, and wakes graph drivers on release.
+    /// Holds a reader lease on an Env gate, and wakes graph drivers on
+    /// release: a background reader's, which overlaps ordinary session work
+    /// but excludes graph writers, or a read-only orchestrator turn's on the
+    /// session worktree, which overlaps graph readers but excludes writers.
     pub(super) fn reader(
         reader: tokio::sync::OwnedRwLockReadGuard<()>,
         wake: tokio::sync::watch::Sender<u64>,

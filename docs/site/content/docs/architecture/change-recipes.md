@@ -76,6 +76,11 @@ and dispatch through the public API.
 
 1. Submit an owned `OneShotRequest` through the worker `RunClient`; do not select a CLI,
    app-server, backend, or protocol-repair helper from application orchestration.
+1. Choose the request kind by what the task reads. `AgentRequestKind::TextGeneration`
+   answers from the prompt alone, such as a title or a one-word decision, and is sent
+   without tools, repository instruction files, or workspace policy. Use
+   `AgentRequestKind::UtilityPrompt` when the task inspects the worktree or follows
+   repository guidance.
 1. Inject `&dyn RunClient` into the smallest workflow helper that needs deterministic
    coverage and test it with `MockRunClient`.
 1. Background work captures purpose and ownership with `ag-worker::scoped_client`;

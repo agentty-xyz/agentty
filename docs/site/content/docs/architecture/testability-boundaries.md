@@ -29,7 +29,7 @@ integration tests exercise supported APIs without exposing private implementatio
 | Provider setup                 | `AgentBackend`                  |
 | Provider runtime lifecycle     | `AppServerClient`               |
 | Provider availability, keys    | `AgentAvailabilityProbe`        |
-| Forge requests and comments    | `ReviewRequestClient`           |
+| Forge reviews, threads, stacks | `ReviewRequestClient`           |
 | Programmatic session lifecycle | `SessionBackend`                |
 | Terminal events                | `EventSource`                   |
 | Wall and monotonic time        | `Clock`                         |
@@ -59,6 +59,10 @@ identifies the owning crates and layers.
 - **Storage** tests use real SQLite adapters with injected timestamps. They prove atomic
   admission, rollback, ownership, idempotent redelivery, and that reopening the database
   restores state without replaying or dispatching work.
+- **History rewrites** run against real Git repositories, since a mock cannot show what
+  Git leaves behind. They prove that only the intended commits move, that a conflict
+  stops with its metadata until an abort restores the head, and that invalid input is
+  refused before any change.
 - **Workers** are tested through injected queues, hosts, persistence, and runtime
   contracts; scripted providers stand in for models. Real process tests verify
   descendant cleanup and inherited pipes.
@@ -69,6 +73,11 @@ identifies the owning crates and layers.
   provider events. Live provider behavior, event availability, and native sandbox
   enforcement need separate qualification; mocks cannot prove them, and missing native
   infrastructure is a failed qualification, not a skipped check.
+- **Forge adapters** run against mocked command runners. They prove the exact `gh` and
+  `glab` arguments, that an invalid display id or option-like branch is refused before
+  any command, that a GitLab merge request still a draft after being marked ready is an
+  error, and how forge check states, including GitLab pipeline statuses, map to the
+  check facts a review request reports.
 - **PTY scenarios** cover user journeys end to end with pinned time and scripted
   providers.
 

@@ -125,7 +125,7 @@ impl Model for TestModel {
                     .expect("write call"),
                 ),
             )),
-            "fail" => Err(ModelError::InvalidResponse),
+            "fail" => Err(ModelError::ResponseBodyTooLarge),
             _ => Ok(ModelCompletion::from_response(ModelResponse::Output(
                 json!({}),
             ))),

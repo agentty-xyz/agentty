@@ -10,8 +10,10 @@ use ag_session::{
     AgentDefinition, AgentKind, AgentModel, AgentSelection, ContinueGraphNodeRequest, EnvId,
     ExecutionGraph, GraphCompletionGate, GraphContext, GraphDependency, GraphExecutionProfile,
     GraphExecutionRef, GraphNode, GraphNodeContinuation, GraphOutput, GraphPostProcessing,
-    GraphWorkspaceAccess, SettingName, TaskWorktreeId, test_support as model_fixture,
+    GraphWorkspaceAccess, NodePullRequestState, SettingName, TaskWorktreeId,
+    test_support as model_fixture,
 };
+use ag_store::{NodePublishIntent, NodePullRequestFound, NodePullRequestStatus};
 use ag_worker::{GraphAdmission, GraphDispatch, GraphEnvLocation};
 use agentty::db::{Database, GraphOutputReplyRecord};
 use testty::assertion;
@@ -2366,6 +2368,105 @@ async fn discard_graph_worktree_confirms() -> E2eResult {
     Ok(())
 }
 
+/// Seeds the restored graph `discard-worktrees` of two standalone writers
+/// like [`seed_discardable_writers`], and records an open draft pull request
+/// `#12` for the worktree of `api`.
+async fn seed_discardable_writer_with_draft(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let graph = standalone_graph("discard-worktrees", &["api", "ui"])?;
+    launch_restored_calls(&database, &graph).await?;
+    let worktree = TaskWorktreeId::for_node(&SESSION.into(), "discard-worktrees", "api");
+    let commit = "1".repeat(40);
+    let records = database.node_pull_requests();
+    records
+        .begin_node_publish(
+            &NodePublishIntent {
+                worktree: worktree.clone(),
+                generation: 1,
+                graph_id: "discard-worktrees".into(),
+                node_id: "api".into(),
+                remote_name: "origin".into(),
+                head_branch: worktree.branch(),
+                base_branch: "main".into(),
+                base_worktree: None,
+                intended_commit: commit.clone(),
+            },
+            None,
+        )
+        .await?;
+    records.record_node_pushed(&worktree, 1, &commit).await?;
+    records
+        .record_node_pull_request_found(
+            &worktree,
+            1,
+            &NodePullRequestFound {
+                display_id: "#12".into(),
+                forge_kind: ag_session::ForgeKind::GitHub,
+                web_url: "https://github.com/acme/repo/pull/12".into(),
+                title: "Add api".into(),
+                is_draft: true,
+            },
+            NodePullRequestState::Open,
+        )
+        .await?;
+
+    install_writer_stub(env, "*'Build api'*")
+}
+
+/// Discarding the worktree of a node whose branch has an open draft pull
+/// request says that the draft stays open and its remote branch stays, and
+/// the draft's row is still there once the worktree is gone.
+#[tokio::test]
+async fn discard_graph_worktree_says_its_draft_pull_request_stays_open() -> E2eResult {
+    // Arrange
+    FeatureTest::new("discard_graph_worktree_draft_stays_open")
+        .with_git()
+        .with_terminal_size(250, 36)
+        .setup(|env| Box::pin(seed_discardable_writer_with_draft(env)))
+        .run(
+            |scenario| {
+                // Act: run both writers, then ask to discard the one with work.
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .press_key("q")
+                    .wait_for_text("[Commit] committed node", 30000)
+                    .press_key("w")
+                    .wait_for_text("api: Succeeded", 30000)
+                    .wait_for_text("ui: Succeeded", 30000)
+                    .press_key("r")
+                    .wait_for_text("d discard worktree", 10000)
+                    .press_key("d")
+                    .wait_for_text("Type discard", 5000)
+                    .capture_labeled("asked", "The discard names the draft that stays open")
+                    .write_text("discard")
+                    .press_key("Enter")
+                    .wait_for_text("Worktrees 0/10", 10000)
+                    .capture_labeled("discarded", "The draft's row outlives the worktree")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let asked = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(asked.cols(), asked.rows());
+                    for expected in ["The draft pull request #12 stays open", "deleted."] {
+                        assertion::assert_text_in_region(&asked, expected, &full);
+                    }
+                    let discarded = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(discarded.cols(), discarded.rows());
+                    assertion::assert_text_in_region(&discarded, "PR #12 draft", &full);
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// Seeds a session that keeps as many task worktrees as it may and whose
 /// first graph proposal, one standalone writer `api`, the user approved, so
 /// the session orchestrates its graphs. Its chat turns answer from the
@@ -2432,8 +2533,9 @@ async fn seed_orchestrated_graph(
 
 /// The Claude provider of the orchestrated sessions: the node `api` runs a
 /// long turn, asks a question, or finishes, as the scenario's `NODE_TURN`
-/// says, and finishes once answered; a chat turn answers from its brief, or
-/// sends the directive its message names.
+/// says, and finishes once answered; a chat turn answers from its brief,
+/// sends the directive its message names, or says whether it runs under
+/// the read-only sandbox.
 const ORCHESTRATOR_STUB: &str = r#"#!/bin/sh
 if [ "$1" = "update" ]; then exit 0; fi
 if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
@@ -2449,6 +2551,12 @@ nodes() {
   printf '{\\"calls\\":null,\\"graph\\":%s,\\"kind\\":\\"%s\\",\\"label\\":%s,\\"node\\":null,\\"nodes\\":[{\\"agent_id\\":\\"%s\\",\\"depends_on\\":[],\\"id\\":\\"%s\\",\\"parent_id\\":null,\\"shares_session_worktree\\":false,\\"task\\":\\"%s\\",\\"writes\\":%s}],\\"text\\":null}' "$1" "$2" "$3" "$4" "$5" "$6" "$7"
 }
 case "$prompt" in
+  *'Can you write'*|*'Still writing'*)
+    case "$prompt" in *'Still writing'*) turn='The next turn' ;; *) turn='This turn' ;; esac
+    case "$*" in
+      *denyWrite*) reply "{\\\"answer\\\":\\\"$turn only reads.\\\"}" ;;
+      *) reply "{\\\"answer\\\":\\\"$turn may write.\\\"}" ;;
+    esac ;;
   *'Build api'*|*"session's orchestrator, not the user"*)
     case "$prompt" in
       *'session cache'*) reply '{\"answer\":\"Built with the cache.\"}' ;;
@@ -2461,7 +2569,7 @@ case "$prompt" in
           *) reply '{\"answer\":\"Built.\"}' ;;
         esac ;;
     esac ;;
-  *'orchestrator-status'*)
+  *'<orchestrator-status>'*)
     case "$prompt" in
       *'Automatic turn '*)
         if printf '%s' "$prompt" | grep -q 'node_failed'; then
@@ -3050,6 +3158,56 @@ async fn an_automatic_turn_acts_on_a_failure_and_stops_once_nothing_remains() ->
     Ok(())
 }
 
+/// An orchestrated session's chat turns run read-only, which the chat says
+/// once, and switching the orchestrator off with `O` gives back a chat that
+/// may write.
+#[tokio::test]
+async fn orchestrated_chat_reads_only_until_the_orchestrator_is_off() -> E2eResult {
+    // Arrange
+    FeatureTest::new("orchestrated_chat_reads_only_until_the_orchestrator_is_off")
+        .with_git()
+        .with_terminal_size(140, 48)
+        .setup(|env| Box::pin(seed_orchestrated_worktree_session(env)))
+        .run(
+            |scenario| {
+                // Act
+                send_to_orchestrator(scenario, "Can you write files?")
+                    .wait_for_text("This turn only reads.", 30000)
+                    .press_key("Enter")
+                    .write_text("Still writing nothing?")
+                    .press_key("Enter")
+                    .wait_for_text("The next turn only reads.", 30000)
+                    .capture_labeled("read-only", "Both orchestrated turns only read")
+                    .press_key("w")
+                    .wait_for_text("O switch orchestrator off", 5000)
+                    .write_text("O")
+                    .wait_for_text("O switch orchestrator on", 5000)
+                    .press_key("q")
+                    .wait_for_text("The orchestrator is off", 5000)
+                    .press_key("Enter")
+                    .write_text("Can you write now?")
+                    .press_key("Enter")
+                    .wait_for_text("This turn may write.", 30000)
+                    .capture_labeled("ordinary", "The ordinary chat may write")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let read_only = common::frame_from_capture(&report.captures[0]).all_text();
+                    assert!(read_only.contains("This turn only reads."));
+                    assert_eq!(read_only.matches("now plans and delegates").count(), 1);
+                    assert_capture_shows(
+                        &report.captures[1],
+                        &["This turn may write.", "The orchestrator is off"],
+                    );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// The graph view's `O` switches the session's orchestrator off, which the
 /// chat says, and on again.
 #[tokio::test]
@@ -3095,6 +3253,136 @@ async fn o_switches_the_orchestrator_off_and_on() -> E2eResult {
                         "The orchestrator is off: your messages carry no graph",
                         &full,
                     );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds the restored graph `pr-graph` of two standalone writers whose
+/// worktrees the host published: `api` has an open draft pull request whose
+/// checks failed, and `ui` is stuck publishing.
+async fn seed_published_nodes_graph(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let graph = standalone_graph("pr-graph", &["api", "ui"])?;
+    launch_restored_calls(&database, &graph).await?;
+    let commit = "1".repeat(40);
+    let records = database.node_pull_requests();
+    for node_id in ["api", "ui"] {
+        let worktree = TaskWorktreeId::for_node(&SESSION.into(), "pr-graph", node_id);
+        records
+            .begin_node_publish(
+                &NodePublishIntent {
+                    worktree: worktree.clone(),
+                    generation: 1,
+                    graph_id: "pr-graph".into(),
+                    node_id: node_id.into(),
+                    remote_name: "origin".into(),
+                    head_branch: worktree.branch(),
+                    base_branch: "main".into(),
+                    base_worktree: None,
+                    intended_commit: commit.clone(),
+                },
+                None,
+            )
+            .await?;
+    }
+    let api = TaskWorktreeId::for_node(&SESSION.into(), "pr-graph", "api");
+    records.record_node_pushed(&api, 1, &commit).await?;
+    records
+        .record_node_pull_request_found(
+            &api,
+            1,
+            &NodePullRequestFound {
+                display_id: "#12".into(),
+                forge_kind: ag_session::ForgeKind::GitHub,
+                web_url: "https://github.com/acme/repo/pull/12".into(),
+                title: "Add api".into(),
+                is_draft: true,
+            },
+            NodePullRequestState::Open,
+        )
+        .await?;
+    records
+        .record_node_pull_request_status(
+            &api,
+            1,
+            &NodePullRequestStatus {
+                is_draft: true,
+                refreshed_at: 9_000_000_000,
+                status_summary: Some("2 checks failed".into()),
+            },
+        )
+        .await?;
+    let ui = TaskWorktreeId::for_node(&SESSION.into(), "pr-graph", "ui");
+    records
+        .record_node_publish_problem(&ui, 1, Some("Sign in to the forge first".into()))
+        .await?;
+
+    Ok(())
+}
+
+/// The inspector lists each published node's pull request under it, shows
+/// its address and base in the details, and refuses to open an address the
+/// repository's remote does not vouch for, which this fixture's has none
+/// for.
+#[tokio::test]
+async fn graph_nodes_show_their_pull_requests_and_open_only_the_remotes_own() -> E2eResult {
+    // Arrange
+    FeatureTest::new("graph_node_pull_requests")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_published_nodes_graph(env)))
+        .run(
+            |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("PR #12 draft", 5000)
+                    .wait_for_text("Address: https://github.com/acme/repo/pull/12", 5000)
+                    .wait_for_text("v open pull request", 5000)
+                    .capture_labeled("api", "The open draft shows under its node")
+                    .press_key("v")
+                    .wait_for_text("Not opened:", 5000)
+                    .capture_labeled("refused", "An address the remote does not vouch for")
+                    .press_key("j")
+                    .wait_for_text("Pull request: publishing", 5000)
+                    .capture_labeled("ui", "A stuck publish says why")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let api = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(api.cols(), api.rows());
+                    for expected in [
+                        "> api:",
+                        "PR #12 draft · 2 checks failed",
+                        "Base: main",
+                        "ui:",
+                        "publishing",
+                    ] {
+                        assertion::assert_text_in_region(&api, expected, &full);
+                    }
+                    let refused = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(refused.cols(), refused.rows());
+                    assertion::assert_text_in_region(
+                        &refused,
+                        "Not opened: this session's repository remote cannot be read",
+                        &full,
+                    );
+                    let ui = common::frame_from_capture(&report.captures[2]);
+                    let full = Region::full(ui.cols(), ui.rows());
+                    assertion::assert_text_in_region(
+                        &ui,
+                        "Pull request: publishing · problem: Sign in to the forge first",
+                        &full,
+                    );
+                    assertion::assert_not_visible(&ui, "v open pull request");
                 })
             },
         )

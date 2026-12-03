@@ -1899,3 +1899,27 @@ async fn a_turn_that_persists_after_the_switch_went_off_has_its_directives_refus
 
     Ok(())
 }
+
+#[tokio::test]
+async fn the_read_only_chat_is_announced_once_per_orchestrated_session()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = orchestrated_with(&[]).await?;
+    let orchestration = database.session_orchestration();
+
+    // Act
+    let first = orchestration
+        .claim_read_only_announcement("session")
+        .await?;
+    let again = orchestration
+        .claim_read_only_announcement("session")
+        .await?;
+    let elsewhere = orchestration
+        .claim_read_only_announcement("not-orchestrated")
+        .await?;
+
+    // Assert
+    assert_eq!((first, again, elsewhere), (true, false, false));
+
+    Ok(())
+}

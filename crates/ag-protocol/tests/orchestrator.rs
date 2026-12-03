@@ -320,8 +320,7 @@ fn directive_schemas_carry_only_their_shape_and_no_list_bound() {
     // Assert
     assert_eq!(
         field["description"],
-        "Up to 8 actions on the session's execution graphs; emit an empty array unless the prompt \
-         holds an `orchestrator-status` block."
+        "Up to 8 graph actions; empty unless the prompt holds an `orchestrator-status` block."
     );
     assert_eq!(GraphDirective::MAX_PER_RESPONSE, 8);
     for keyword in ["maxItems", "minItems"] {
@@ -365,12 +364,31 @@ fn session_turn_instructions_limit_directives_to_turns_with_a_status_block() {
     );
     let refresh =
         prepend_protocol_refresh_reminder("", ProtocolRequestProfile::SessionTurn, workspace);
+    let descriptions = [
+        SchemaRequiredPolicy::AllProperties,
+        SchemaRequiredPolicy::MinimumProtocolKeys,
+    ]
+    .map(|policy| {
+        let schema = protocol_output_schema(ProtocolRequestProfile::SessionTurn, policy);
 
-    // Assert
+        schema["properties"]["graph_directives"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    });
+
+    // Assert: the instructions defer to the schema, which names the block.
     let bootstrap = bootstrap.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(bootstrap.contains(
-        "- Emit `graph_directives` only when the turn holds an `orchestrator-status` block."
+        "Leave every other array empty unless the turn meets the condition its schema description \
+         names."
     ));
+    for description in descriptions {
+        assert!(
+            description.contains("`orchestrator-status`"),
+            "{description}"
+        );
+    }
     let refresh = refresh.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(refresh.contains("`notes`, and `graph_directives` fields"));
 }

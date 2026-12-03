@@ -388,7 +388,11 @@ async fn session_commands_leave_the_sandbox_once_the_user_approves() -> TestResu
     // Arrange
     let fixture = Fixture::new()?;
     let server = MockServer::start().await;
-    let command = format!("touch '{}' && echo escaped", fixture.escape().display());
+    // Outside the sandbox the command is not told it is sandboxed.
+    let command = format!(
+        "touch '{}' && echo escaped-${{AGENTTY_SANDBOX:-unmarked}}",
+        fixture.escape().display()
+    );
     let reason = "the file lives outside the worktree";
     // The second turn replays the first, so only its own call decides.
     respond_when(
@@ -481,7 +485,7 @@ async fn session_commands_leave_the_sandbox_once_the_user_approves() -> TestResu
     assert!(refused.contains("needs the user's approval"), "{refused}");
     let escaped = result_of("call-run")?;
     assert!(
-        escaped.contains(r#"\"stdout\":\"escaped\\n\""#),
+        escaped.contains(r#"\"stdout\":\"escaped-unmarked\\n\""#),
         "{escaped}"
     );
 
@@ -538,10 +542,15 @@ async fn session_commands_write_a_linked_worktree_but_not_its_git_metadata() -> 
         .iter()
         .map(|request| String::from_utf8_lossy(&request.body).into_owned())
         .collect::<Vec<_>>();
+    // The session's description continues with its temporary directory, so
+    // the sandbox statement is matched without its closing quote.
     let sandboxed = json!(ToolDefinition::bash(Enforcement::FileSystem).description()).to_string();
+    let sandboxed = sandboxed.trim_end_matches('"');
     assert!(
-        bodies.first().is_some_and(|body| body.contains(&sandboxed)),
-        "the bash tool must state the filesystem sandbox"
+        bodies.first().is_some_and(|body| body.contains(&format!(
+            "{sandboxed} Write scratch files under `$TMPDIR`, not `/tmp`."
+        ))),
+        "the bash tool must state the filesystem sandbox and its temporary directory"
     );
     assert!(
         bodies
@@ -557,9 +566,9 @@ async fn session_commands_write_a_linked_worktree_but_not_its_git_metadata() -> 
     // staging, committing, moving the base branch, editing `packed-refs`,
     // the write outside, and the reads of the harness history and the
     // application database fail, so only the first marker reaches standard
-    // output.
+    // output, with the value that tells the command it is sandboxed.
     assert!(
-        bash_result.contains(r#"\"stdout\":\"written\\n\""#),
+        bash_result.contains(r#"\"stdout\":\"written-1\\n\""#),
         "{bash_result}"
     );
     assert!(
@@ -936,9 +945,9 @@ impl Fixture {
             "export GIT_AUTHOR_NAME=Agentty GIT_AUTHOR_EMAIL=agentty@example.com \
              GIT_COMMITTER_NAME=Agentty GIT_COMMITTER_EMAIL=agentty@example.com; printf \
              'sandboxed\\n' > notes.txt && touch \"$TMPDIR/scratch\" && git status --porcelain | \
-             grep -q notes.txt && git log -1 > /dev/null && echo written; git add notes.txt \
-             2>/dev/null && echo staged; git commit -qam 'Add notes' 2>/dev/null && echo \
-             committed; git update-ref refs/heads/main HEAD 2>/dev/null && echo moved-main; \
+             grep -q notes.txt && git log -1 > /dev/null && echo written-$AGENTTY_SANDBOX; git \
+             add notes.txt 2>/dev/null && echo staged; git commit -qam 'Add notes' 2>/dev/null && \
+             echo committed; git update-ref refs/heads/main HEAD 2>/dev/null && echo moved-main; \
              printf x >> \"$(git rev-parse --path-format=absolute --git-common-dir)/packed-refs\" \
              && echo edited-packed-refs; touch '{}' && echo escaped; cat '{}' > /dev/null && echo \
              read-history; cat '{}' > /dev/null && echo read-database; cat '{}' > /dev/null && \

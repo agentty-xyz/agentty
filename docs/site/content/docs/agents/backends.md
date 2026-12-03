@@ -85,7 +85,11 @@ account, plan, and usage pattern.
 <a id="backends-codex-authentication"></a> Codex supports signing in with ChatGPT
 through `codex login` for subscription-backed usage, and Agentty uses the supported
 `codex app-server` surface. Usage remains subject to the
-[OpenAI Terms of Use](https://openai.com/policies/terms-of-use/).
+[OpenAI Terms of Use](https://openai.com/policies/terms-of-use/). Other tools take the
+same route: OpenClaw documents ChatGPT sign-in for its
+[Codex harness](https://docs.openclaw.ai/plugins/codex-harness), and opencode documents
+using a ChatGPT Plus or Pro plan with its
+[OpenAI provider](https://opencode.ai/docs/providers/#chatgpt).
 
 ### Claude
 
@@ -95,7 +99,9 @@ Claude Free, Pro, or Max subscription sign-in. Anthropic's
 [Claude Code legal and compliance documentation](https://code.claude.com/docs/en/legal-and-compliance)
 describes subscription OAuth as intended for Claude Code and native Anthropic
 applications, while developer integrations should use API keys or supported cloud
-providers.
+providers. Theo's [explanation video](https://www.youtube.com/watch?v=RIkSlHgQYog)
+discusses the same uncertainty, but commentary does not guarantee that
+subscription-backed usage is safe for third-party tool invocation.
 
 If Claude turns or utility prompts fail with `authentication_error`,
 `Failed to authenticate`, or `OAuth token has expired`, refresh the CLI session and
@@ -323,7 +329,12 @@ alongside local models stored as `openai-compatible/<model>`:
   `claude-haiku-5-5`.
 
 Each request fits within an input budget below the model's context window, leaving out
-older turns that no longer fit, including after switching to a smaller model.
+older turns that no longer fit, including after switching to a smaller model. A turn
+whose task needs more than the window holds stops once it mostly re-reads the same
+results that had to be removed to fit, reporting that the task does not fit the model's
+context window: use a model with a larger window, or raise the window configured for a
+local server. A turn that also reaches something new for each result it re-reads is not
+stopped.
 
 ## Switching Models
 
@@ -388,7 +399,9 @@ a key or sign-in is never chosen as the default.
   keychains, and browser profiles stay hidden, and so do Agentty's database, pasted
   images, harness history, stored API keys, and ChatGPT sign-in. Agentty shows a
   `[Sandbox]` hint when a command may have been blocked, and never reruns one outside
-  the sandbox on its own.
+  the sandbox on its own. Commands inside the sandbox have `AGENTTY_SANDBOX=1` in their
+  environment, so a project's checks can skip what cannot pass there; commands that run
+  without the sandbox do not.
 - <a id="backends-harness-outside-sandbox"></a> When a command needs to run outside the
   sandbox, such as one that uses the Podman machine, the agent asks with a reason. At
   the end of the turn the session asks **Run outside the sandbox?** as a question,
@@ -508,6 +521,10 @@ a key or sign-in is never chosen as the default.
   third response is still cut off, the turn ends with the partial answer under an
   `[Incomplete Answer]` notice instead of failing. Commit messages, titles, and other
   background prompts have no notice to show, so they fail instead.
+- A clarification question is checked before it is shown: its text must be nonempty and
+  at most 2,000 characters, with at most 5 options of 1 to 300 characters each. The
+  harness asks the model to correct a question outside these bounds, at most twice, and
+  fails the turn if it still is.
 - Commit messages, titles, and focused reviews use the project's default models when
   their agent CLI is installed, otherwise the session's harness model.
 - History is stored per session under `~/.agentty/harness/` and removed with the
@@ -547,13 +564,13 @@ the Default Smart Model.
 
 <a id="backends-harness-model"></a> In any session, `/model` lists `ag-harness` after
 the installed agent CLIs. Choosing it lists every harness model: local models first,
-marked `[local]` with their server and context window, then hosted models marked
+marked `[local]` with their context window and server, then hosted models marked
 `[paid]` with the same descriptions as the other agents' models, with OpenAI and Claude
 models last:
 
 ```text
-[local] qwen3:latest              Ollama · runs 32k ctx
-[local] gemma:latest              Ollama · no tool calls
+[local] qwen3:latest              runs 32k ctx · Ollama
+[local] gemma:latest              no tool calls · Ollama
 [paid] muse-spark-1.3-contributor Cheap Muse Spark tier; Meta may train on its prompts…
 [paid] kimi-k3                    Latest Kimi model served through the native harness.
 [paid] gpt-6.1-sol                Near-Astra Codex model for complex work at a lower cost.
@@ -672,8 +689,9 @@ agentty
 | `OPENAI_COMPATIBLE_BASE_URL`          | `http://127.0.0.1:11434/v1` | Endpoint including `/v1`; Ollama's default |
 | `OPENAI_COMPATIBLE_API_KEY`           | None                        | Bearer token, such as vLLM's `--api-key`   |
 | `OPENAI_COMPATIBLE_MODEL`             | None                        | Model to list when the server lists none   |
-| `OPENAI_COMPATIBLE_CONTEXT_WINDOW`    | `32768`                     | Tokens the server runs the model with      |
+| `OPENAI_COMPATIBLE_CONTEXT_WINDOW`    | Reported, else `32768`      | Tokens the server runs the model with      |
 | `OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS` | A quarter of the window     | Tokens reserved for each response, ≤ 8192  |
+| `OPENAI_COMPATIBLE_REPORTED_COST`     | `1`                         | `0` ignores the cost the endpoint reports  |
 
 - The model must support tool calls. Typical base URLs are `http://127.0.0.1:8080/v1`
   for `llama-server`, `http://127.0.0.1:1234/v1` for LM Studio, and
@@ -684,9 +702,27 @@ agentty
   the turn below 16,384 tokens, asking you to raise the window. The picker shows a
   loaded model's running window, as in `runs 4k ctx, needs 16k`, or otherwise its
   maximum, as in `up to 40k ctx`.
-- For servers that report no running window, set `OPENAI_COMPATIBLE_CONTEXT_WINDOW` to
-  the window the server actually uses. Agentty budgets input for these models with a 50%
-  margin.
+- Other servers, and hosted gateways such as OpenRouter, state the window in their
+  models listing (`context_length`, `context_window`, `max_model_len`, and similar
+  fields). Agentty reads it before each turn, with the largest response the server
+  writes, and the picker shows it as `runs 1M ctx`. A listing that cannot be read never
+  fails the turn: Agentty reuses the window the server last reported while it runs. A
+  listed window below 16,384 tokens stops the turn unless you set the window yourself.
+- For servers that report no window, Agentty assumes 32,768 tokens and the picker says
+  so, as in `assumes 32k ctx`. Set `OPENAI_COMPATIBLE_CONTEXT_WINDOW` to the window the
+  server actually uses; the picker then shows `set to 40k ctx`. A set window replaces
+  one a listing says the model supports, and is capped by a window the server enforces:
+  the one Ollama has loaded, vLLM's `max_model_len`, or a listed
+  `loaded_context_length`. Agentty budgets input for these models with a 50% margin.
+- These models have no list price, so their usage shows tokens without a cost unless the
+  endpoint reports what it charged: a gateway such as OpenRouter sends each response's
+  cost as `usage.cost`, and Agentty shows that amount, taking it to be US dollars.
+  Agentty reads it only from the endpoint you configure in `OPENAI_COMPATIBLE_BASE_URL`,
+  never from another provider. A response the gateway billed to your own provider key
+  (`is_byok`) shows no cost, because the gateway's figure leaves out what the provider
+  charges you directly. For a gateway that reports credits or another currency, set
+  `OPENAI_COMPATIBLE_REPORTED_COST` to `0` or `false`, and usage shows tokens only; `1`
+  or `true` is the default, and any other value fails the turn.
 - The reasoning level is not sent; the model uses its server default.
 - Reasoning models that write `<think>` blocks into their reply, such as DeepSeek-R1,
   work as-is: Agentty drops the reasoning and accepts a plain-text reply as the answer.

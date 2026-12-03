@@ -54,5 +54,6 @@ pub(crate) fn busy_attention() -> ReviewRequestAttention {
         has_pending_checks: false,
         head_commit: "abc123".to_string(),
         review_threads: vec![review_thread("thread-1", 1)],
+        ..ReviewRequestAttention::default()
     }
 }

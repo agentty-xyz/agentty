@@ -7,15 +7,15 @@ use serde_json::json;
 
 use super::{
     ContextActivity, HistoryActivity, HostToolOutcome, ModelRequestActivity, ModelRequestPurpose,
-    StructuredOutputFallback, StructuredOutputFallbackReason, ToolActivity, TurnError, TurnOutcome,
-    TurnReport,
+    RepairedToolCall, StructuredOutputFallback, StructuredOutputFallbackReason, ToolActivity,
+    TurnError, TurnOutcome, TurnReport,
 };
 use crate::bash::CommandExit;
 use crate::lifecycle::{ModelResponseType, ToolUnavailableReason, TurnErrorType};
 use crate::model::{CompletionMetadata, CompletionUsage};
 use crate::request_option::StructuredOutputMode;
 use crate::sandbox::SandboxUnavailableReason;
-use crate::tool::ReadAction;
+use crate::tool::{ArgumentRepair, ReadAction};
 
 #[test]
 fn bash_activity_exposes_only_its_name_duration_and_exit() {
@@ -47,7 +47,7 @@ fn bash_activity_exposes_only_its_name_duration_and_exit() {
     );
     assert_eq!(
         blocked.to_string(),
-        "bash, exit 1, blocked by the sandbox (12 ms)"
+        "bash, exit 1, possibly blocked by the sandbox (12 ms)"
     );
 }
 
@@ -70,7 +70,7 @@ fn tool_outcomes_default_in_legacy_reports_and_stay_omitted_when_empty() {
         decoded.each_ref().map(ToString::to_string),
         [
             "bash (12 ms)",
-            "bash, blocked by the sandbox (12 ms)",
+            "bash, possibly blocked by the sandbox (12 ms)",
             "write a.rs (4 bytes; 12 ms)",
         ]
     );
@@ -349,6 +349,55 @@ fn output_continuations_round_trip_and_stay_out_of_reports_without_them() {
     assert_eq!(encoded["output_incomplete"], true);
     assert!(plain.get("output_continuations").is_none());
     assert!(plain.get("output_incomplete").is_none());
+}
+
+#[test]
+fn repaired_tool_calls_round_trip_and_stay_out_of_reports_without_them() {
+    // Arrange
+    let repaired = RepairedToolCall::new(
+        1,
+        "read",
+        vec![
+            ArgumentRepair::ConvertedScalar,
+            ArgumentRepair::DroppedPlaceholder,
+        ],
+    );
+    let report = TurnReport::new(Duration::from_millis(1), Vec::new(), Vec::new())
+        .with_repaired_tool_calls(vec![repaired.clone()]);
+    let unrepaired = TurnReport::new(Duration::from_millis(1), Vec::new(), Vec::new());
+
+    // Act
+    let encoded = serde_json::to_value(&report).expect("encoded report");
+    let decoded: TurnReport = serde_json::from_value(encoded.clone()).expect("decoded report");
+    let plain = serde_json::to_value(&unrepaired).expect("encoded report");
+
+    // Assert
+    assert_eq!(decoded, report);
+    assert_eq!(
+        decoded.repaired_tool_calls(),
+        std::slice::from_ref(&repaired)
+    );
+    assert_eq!(
+        encoded["repaired_tool_calls"],
+        json!([{
+            "call_index": 1,
+            "repairs": ["converted_scalar", "dropped_placeholder"],
+            "tool": "read"
+        }])
+    );
+    assert_eq!(
+        (repaired.call_index(), repaired.tool(), repaired.repairs()),
+        (
+            1,
+            "read",
+            &[
+                ArgumentRepair::ConvertedScalar,
+                ArgumentRepair::DroppedPlaceholder
+            ][..]
+        )
+    );
+    assert!(plain.get("repaired_tool_calls").is_none());
+    assert_eq!(unrepaired.repaired_tool_calls(), []);
 }
 
 #[test]

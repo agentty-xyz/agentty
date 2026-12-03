@@ -261,3 +261,54 @@ async fn heartbeat_updates_running_operations_without_reviving_terminal_rows() {
     assert!(running[0].heartbeat_at.is_some_and(|value| value > 0));
     assert_eq!(terminal, ("done".into(), 0));
 }
+
+#[tokio::test]
+async fn an_unfinished_operation_takes_the_kind_its_worker_runs_it_as() {
+    // Arrange: one queued and one finished operation of a session.
+    let (database, pool) = AppRepositories::in_memory_with_pool()
+        .await
+        .expect("database");
+    let project = database
+        .projects()
+        .upsert_project("operation-project", None)
+        .await
+        .expect("project");
+    database
+        .sessions()
+        .insert_session("session", "gpt-5.6-sol", "main", "Review", project)
+        .await
+        .expect("session");
+    let operations = database.operations();
+    for id in ["queued", "finished"] {
+        operations
+            .insert_session_operation(id, "session", "reply")
+            .await
+            .expect("queue");
+    }
+    operations
+        .mark_session_operation_done("finished")
+        .await
+        .expect("finish");
+
+    // Act
+    for id in ["queued", "finished"] {
+        operations
+            .set_session_operation_kind(id, crate::ORCHESTRATOR_TURN_OPERATION_KIND)
+            .await
+            .expect("kind");
+    }
+    let kinds: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, kind FROM session_operation ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .expect("kinds");
+
+    // Assert
+    assert_eq!(
+        kinds,
+        [
+            ("finished".to_string(), "reply".to_string()),
+            ("queued".to_string(), "orchestrator_turn".to_string()),
+        ]
+    );
+}

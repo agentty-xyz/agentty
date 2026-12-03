@@ -2,7 +2,9 @@
 //! work its sessions do on every computer it is signed in on.
 //!
 //! This is unrelated to syncing a project with its default branch. It runs
-//! only while the latest account answer enables Sync. While the first
+//! only while the latest account answer enables Sync, and only for a
+//! project that names its Sync project (`app/sync_project.rs`): the
+//! sessions of any other project start no task. While the first
 //! message of a session is processed, before the session starts, a
 //! background request asks the platform whether that work exists: when it
 //! does not, the session takes a new or matching open task and starts;
@@ -62,6 +64,10 @@ const NO_REPOSITORY: &str = "This session started without a task on the platform
 /// Shown when the platform no longer offers Sync to the account.
 const SYNC_DISABLED: &str =
     "This session started without a task: the platform no longer offers Sync to this account.";
+/// Shown when the Sync project a project names changed before a waiting start
+/// was asked again.
+const NO_PROJECT: &str = "This session started without a task: the Sync project its project names \
+                          changed while the start waited.";
 /// Names a holding session whose client gave it no label.
 const UNLABELLED_HOLDER: &str = "a session without a label";
 /// Shown when the session's task could not be read as its answer came.
@@ -138,6 +144,9 @@ pub(crate) enum StartFailure {
     /// The repository names no host and path the platform accepts, so no
     /// request was sent.
     NoRepository,
+    /// The platform answered that the account has no Sync project with the
+    /// key `project`, which the request named.
+    ProjectUnavailable { error: SyncError, project: String },
     /// The platform refused, failed, or did not answer.
     Sync(SyncError),
     /// The answer came after the sign-in it was sent under ended, so its
@@ -152,6 +161,7 @@ pub(crate) enum StartFailure {
 struct StartRequest {
     brief: String,
     not_duplicates: Vec<u64>,
+    project: String,
     repository_dir: PathBuf,
     session: String,
     takeover: Option<u64>,
@@ -200,7 +210,8 @@ impl App {
 
     /// Sends the start request for the first message `prompt` of the
     /// `Draft` session `session_id` when the account answer enables Sync,
-    /// the session has no platform task yet, and the message has text.
+    /// its project names a Sync project, the session has no platform task
+    /// yet, and the message has text.
     /// Returns whether a request is now on its way, so the session's start
     /// waits for it.
     pub(crate) async fn begin_platform_task(
@@ -216,6 +227,9 @@ impl App {
             return false;
         };
         let Some(title) = work_title(&prompt.text) else {
+            return false;
+        };
+        let Some(project) = self.session_sync_project(session_id).await else {
             return false;
         };
         let brief = work_brief(&prompt.text);
@@ -235,7 +249,7 @@ impl App {
             return false;
         }
         let request = self
-            .start_request(session_id, title, brief, None, Vec::new())
+            .start_request(session_id, project, title, brief, None, Vec::new())
             .await;
         self.send_platform_task_start(session_id, access, request);
 
@@ -589,6 +603,9 @@ impl App {
                     )
                     .await;
 
+                self.mark_sync_project_available(session_id, &task.project)
+                    .await;
+
                 held_notice(&start, self.platform_sync_now_ms())
             }
             Err(StartFailure::Sync(SyncError::TaskInProgress { holder, task })) => {
@@ -607,6 +624,19 @@ impl App {
                         self.platform.disable_sync(ticket);
 
                         SYNC_DISABLED.to_string()
+                    }
+                    StartFailure::Sync(error @ SyncError::MilestoneRequired { .. }) => {
+                        format!("This session started without a task. {error}")
+                    }
+                    StartFailure::ProjectUnavailable { error, project } => {
+                        self.mark_sync_project_unavailable(session_id, &project)
+                            .await;
+
+                        format!(
+                            "This session started without a task. {error}\nThe Sync project \
+                             chosen for this project is unavailable. Choose it again in the \
+                             Platform tab."
+                        )
                     }
                     StartFailure::Sync(error) => format!(
                         "This session started without a task on the platform's Sync: {error}"
@@ -705,9 +735,18 @@ impl App {
             _ => return,
         };
         let Some(access) = self.platform.sync_access() else {
-            let _ = tasks.resolve_platform_task(session_id).await;
-            self.resume_platform_task_start(session_id).await;
-            self.post_platform_task_notice(session_id, SYNC_OFF.to_string());
+            self.start_without_platform_task(session_id, SYNC_OFF).await;
+
+            return;
+        };
+        let project = self.session_sync_project(session_id).await;
+        // A task number and a not-duplicate number belong to the project
+        // that raised the conflict, so they never apply to another.
+        let is_other_project = (takeover.is_some() || not_duplicates != task.not_duplicates)
+            && task.task_project.as_deref() != project.as_deref();
+        let Some(project) = project.filter(|_| !is_other_project) else {
+            self.start_without_platform_task(session_id, NO_PROJECT)
+                .await;
 
             return;
         };
@@ -717,9 +756,37 @@ impl App {
             .check_platform_task_again(session_id, &access.platform_url, &not_duplicates)
             .await;
         let request = self
-            .start_request(session_id, task.title, task.brief, takeover, not_duplicates)
+            .start_request(
+                session_id,
+                project,
+                task.title,
+                task.brief,
+                takeover,
+                not_duplicates,
+            )
             .await;
         self.send_platform_task_start(session_id, access, request);
+    }
+
+    /// Ends the wait of `session_id` for the platform's Sync: the session
+    /// starts without a task and shows `notice`.
+    async fn start_without_platform_task(&mut self, session_id: &str, notice: &str) {
+        let _ = self
+            .services
+            .db()
+            .platform_tasks()
+            .resolve_platform_task(session_id)
+            .await;
+        self.resume_platform_task_start(session_id).await;
+        self.post_platform_task_notice(session_id, notice.to_string());
+    }
+
+    /// Returns the key of the Sync project the project of `session_id`
+    /// names; `None` means its sessions start no task.
+    async fn session_sync_project(&self, session_id: &str) -> Option<String> {
+        let project_id = self.session_project_id(session_id).await.ok()?;
+
+        self.sync_project_of(project_id).await
     }
 
     /// Builds the start request of `session_id`, labelled with this
@@ -727,6 +794,7 @@ impl App {
     async fn start_request(
         &self,
         session_id: &str,
+        project: String,
         title: String,
         brief: String,
         takeover: Option<u64>,
@@ -735,6 +803,7 @@ impl App {
         StartRequest {
             brief,
             not_duplicates,
+            project,
             // An unknown checkout reads as no `origin` remote, so no
             // request is sent.
             repository_dir: self
@@ -884,6 +953,7 @@ async fn start_platform_task(
     let work = SyncWork {
         brief: request.brief,
         not_duplicates: request.not_duplicates,
+        project: request.project,
         repository,
         session: request.session,
         takeover: request.takeover,
@@ -894,7 +964,13 @@ async fn start_platform_task(
         .client
         .start_sync_work(&access.token, &work)
         .await
-        .map_err(StartFailure::Sync)
+        .map_err(|error| match error {
+            SyncError::ProjectUnavailable { .. } => StartFailure::ProjectUnavailable {
+                error,
+                project: work.project.clone(),
+            },
+            error => StartFailure::Sync(error),
+        })
 }
 
 /// Sends the finish of a held task with `summary` and its review request,

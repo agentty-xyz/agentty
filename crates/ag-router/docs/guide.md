@@ -1,0 +1,235 @@
+# `ag-router` guide
+
+The full contract behind the [README](../README.md): provider specifications, response
+handling, retries, streaming, and each built-in provider. Start with the README; come
+here when you need the details. The API docs on each type carry the exact signatures.
+
+## Overview
+
+One Rust API for structured chat requests to Muse, Kimi, Qwen, `OpenAI` (`openai`,
+through the Responses API, or `chatgpt`, billed to a ChatGPT plan), Anthropic Claude
+(`anthropic`, through the Messages API), and any OpenAI-compatible Chat Completions
+server (`openai-compatible`), such as Ollama, llama.cpp, LM Studio, or vLLM. The host
+supplies provider credentials and chooses the model explicitly as `provider/model`. The
+model component may itself contain `/`. Every request requires a named JSON Schema
+response format. The router returns locally validated JSON or generic function calls for
+the caller to execute.
+
+## Provider specifications
+
+Each provider is a `ProviderSpec`: its `WireProtocol` (`ChatCompletions`, `Responses`,
+or `AnthropicMessages`), base URL, `Auth` (none, a bearer key, a named header, or a
+refreshing `CredentialSource`), extra headers and query parameters, and request policy:
+structured-output mode, reasoning mapping, reasoning-text replay, output-bound field,
+image input, prompt cache key, and context-overflow markers. `ProviderSpec::new` starts
+from the standard request for the protocol with no optional capabilities, so a host adds
+an OpenAI-compatible, Responses, or Anthropic Messages provider without code changes.
+Provider quirks are opt-ins: the legacy `max_tokens` field (`with_max_tokens_field`; the
+default is the current `OpenAI` field `max_completion_tokens`, which some compatible
+servers ignore, leaving output unbounded), turn instructions joined to the preceding
+user message (`with_instruction_placement(InstructionPlacement::JoinPreviousUser)`),
+reasoning-text replay, and tool-result names. Each Chat Completions preset states its
+output-bound field and enables the quirks its provider needs. Chat Completions states
+the schema in the prompt by default (`StructuredOutputMode::SchemaPrompt`). Its
+fallback, `StructuredOutputMode::ForcedTool`, offers a request with tools an unforced
+`final_output` tool too, and reads that tool's arguments as the answer. Every answer is
+validated locally with `OutputSchema::parse_and_validate`, which first drops leading
+`<think>` reasoning and accepts a plain-text reply as `answer` under a schema requiring
+only that property. The built-in providers are `preset`s routed as `anthropic`,
+`chatgpt`, `kimi`, `muse`, `openai`, `openai-compatible`, and `qwen`; every preset
+except `openai_compatible` is tailored to one model and serves only that model
+(`ProviderSpec::for_model`). A router routes `provider/model` to the specification for
+that model, else to the provider's model-independent one, so it can hold one preset per
+model; a model no specification serves fails with `ModelError::NoProviderSpec`. Of
+duplicate specifications the router keeps the first in every build;
+`Router::with_override` replaces one. `ProviderSpec::validate` rejects a specification
+no request can be sent with, and every request runs it before any network access,
+failing with `ModelError::InvalidProviderConfig` naming the field. Header and query
+values, and credentials or a query in the base URL, are never printed by debug output or
+errors, and requests follow no redirect, so keys never reach another host.
+
+## Responses
+
+The public response contract is always JSON Schema. Muse receives native `json_schema`
+wire requests; Kimi and Qwen use their supported `json_object` mode plus a schema
+instruction, then all three undergo the same local validation. Tool calls are
+intermediate responses and are never executed by this crate. A response stopped at its
+output-token limit, or an Anthropic paused turn, returns as `Completion::Truncated` with
+the text and calls it got to; it is never validated, and the call the stop cut short
+carries `{}` as its arguments. Text a model writes beside its calls is kept on the first
+call (`ToolCall::assistant_text`) and replayed as that assistant message's `content`. An
+optional `GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse and
+Kimi, which route requests sharing a key to the backend holding their cached prefix;
+Qwen requests leave it off. A request that asks for another schema than the conversation
+it continues sets `GenerationOptions::prefix_schema` to the conversation's schema: Kimi
+and Qwen keep stating that one in their leading schema instruction, so the request keeps
+the cached prefix (`Router::keeps_prefix_across_schemas`), and the caller states the
+requested schema after the conversation; Muse receives the requested schema natively.
+Provider selection is explicit; routing does not retry a request on another provider.
+
+## Retries
+
+Each specification retries failed requests under its `RetryPolicy`
+(`ProviderSpec::with_retry`). The default, which every preset keeps, retries a server
+error (`500`, `502`-`504`) or an overloaded `529` up to five times, and two connection
+failures. Each of those retries waits an exponential backoff from one second capped at
+five, with equal jitter, or the provider's `Retry-After` (delta-seconds or an HTTP date,
+capped at sixty seconds) when longer. A stream that drops or closes before any output
+arrives is sent again under the same budget; one that drops once output arrived never
+is. A transient failure a provider reports inside a Chat Completions or Anthropic
+Messages stream is retried as the HTTP status it stands for, even after output arrived:
+an `error` whose `code` is `429`, `500`, `502`-`504`, or `529` or names a rate limit,
+server error, overload, or timeout, or whose `type` does when it has no `code`, such as
+Anthropic's `overloaded_error`. The failed response is discarded, so none of its text or
+tool calls reaches the completion, and `CompletionMetadata::discarded_usage` keeps the
+usage it reported; a Chat Completions stream is read on for at most three seconds after
+its error for that usage. `with_retried` turns a `RetryKind` off, and the builder also
+sets the attempts, base delay, caps, and `Jitter`. A spent quota (`402`, or a `429`
+reporting one) and a timed-out request are never retried. `Router::execute_observed`
+reports each retry to a `RetryObserver` before its wait, and dropping the request future
+stops a pending wait.
+
+### Rate limits
+
+A `429` without a spent-quota marker is waited out instead, on its own budget. Each
+retry waits until the reset the response reports, plus a jittered margin of up to a
+second: its `Retry-After`, or else the reset of the limit its headers report spent
+(`x-ratelimit-remaining-*`, `anthropic-ratelimit-*-remaining` at zero), among
+`x-ratelimit-reset-requests` and `x-ratelimit-reset-tokens` (durations such as `6m0s`),
+the `anthropic-ratelimit-*-reset` headers (RFC 3339), and `x-ratelimit-reset` (seconds
+from now, or Unix seconds or milliseconds), or the soonest of them when none reports
+itself spent. They are read from the response headers or from the headers a gateway
+echoes in a JSON error body, and a reset given as a time is read against the response's
+`Date`, so a skewed local clock does not change the wait. Without a reported reset the
+backoff doubles up to thirty seconds.
+
+One call waits on rate limits for at most fifteen minutes in total
+(`RetryPolicy::with_max_rate_limit_wait`), of which at most five on backoff with no
+reported reset (`with_max_rate_limit_backoff_wait`), and thirty retries. A reported
+reset past what is left of the total fails the request at once: its error says when the
+limit resets, and `ModelError::retry_after` returns that reset uncapped.
+
+## Streaming
+
+Requests of every protocol stream (`stream: true`). Chat Completions also asks for usage
+with `stream_options.include_usage`, which every preset keeps;
+`ProviderSpec::with_stream_usage(false)` turns it off for a server that rejects it. A
+stream may run for 30 minutes in total but fails after 5 minutes of silence. A Chat
+Completions or Anthropic Messages server that ignores `stream` and answers with one JSON
+body is read as before. `Router::execute_streamed` reports each `ResponseDelta` (text,
+reasoning, or a call's arguments by its position) to a `DeltaObserver` as it arrives.
+The returned completion is decoded exactly as an unstreamed response would be, so deltas
+only preview it. Answer text that starts repeating one short unit over a long stretch,
+such as filler looping inside a JSON string, stops the stream with
+`ModelError::RepetitiveOutput` instead of running to the output bound; reasoning and
+ordinary tool arguments are not watched. A failure reported inside a stream is
+classified like an HTTP rejection, and a stream that ends before its response finishes
+is a transport failure. When a failed stream is sent again, the retry reported to the
+`RetryObserver` ends the deltas of the discarded response, and the retried response
+reports its own from the start. A Responses stream's `error` and `response.failed`
+events are not retried.
+
+## OpenAI-compatible servers
+
+`openai-compatible` applies a conservative policy for servers whose extensions are
+unknown: the API key is optional (`None` sends no `Authorization` header), requests
+carry only `model`, `messages`, `tools`, `response_format`, the legacy `max_tokens`, and
+the `stream` and `stream_options` fields every streamed Chat Completions request sends
+(Ollama, llama.cpp, LM Studio, and vLLM report streamed usage only when asked;
+`with_stream_usage(false)` drops `stream_options`), with no `prompt_cache_key`,
+reasoning controls, or image input, and turn instructions join the preceding user
+message for chat templates that require alternating roles. A server that supports more
+opts in with the preset's `with_*` methods, such as `with_image_input(true)` or
+`JsonSchema` structured output. The schema is stated in a leading system message like
+Kimi and Qwen, worded to invite tool calls before the final JSON answer because small
+local models read an unconditional "return only JSON" as forbidding them; requests
+without tools also send the `json_schema` response format, which Ollama, llama.cpp, LM
+Studio, and vLLM all accept. Reasoning a server returns is not replayed, so the history
+stays portable. Context overflow is recognized from the shared `OpenAI` markers and
+llama.cpp's `exceed_context_size_error`. `LocalServer` reads such a server's model
+inventory (`LocalServer::inventory`: Ollama's `/api/tags` and `/api/show` with context
+windows, tool support, and loaded windows from `/api/ps`, else `GET {base}/models`)
+under two-second request timeouts, and the window the server runs a model with
+(`LocalServer::running_model`), loading an unloaded Ollama model first because Ollama
+reports the window only for loaded models. Other servers state the window in the model's
+entry of the models API, beside the largest response they write: the window they
+enforce, as vLLM's `max_model_len` or a `loaded_context_length`, which takes precedence,
+else the one the model supports, as OpenRouter's `context_length`.
+
+## OpenAI
+
+`openai` sends requests to `{base_url}/responses`, the only `OpenAI` API that offers
+function tools to the current GPT models. Requests are stateless (`store: false`) and
+streamed; the router reads the server-sent events and returns one completion, so callers
+see the same contract as every other provider. System messages travel as `developer`
+messages, the schema is a native but non-strict `json_schema` text format beside
+non-strict function tools, `parallel_tool_calls` is on, and `prompt_cache_key` is sent.
+The reasoning items of a response are returned as one JSON array in the reasoning
+content of its first call or output, and replayed verbatim before that assistant turn;
+reasoning content that is not such an array is omitted. Usage reports cached input
+tokens and, where the model reports them, cache writes. An overflow is recognized from
+an HTTP rejection or from a streamed `response.failed`, a response cut short reports its
+`incomplete_details` reason, and a stream that closes before its terminal event is a
+transport failure. Output text, reasoning summary, and function-argument deltas reach a
+`DeltaObserver`. The current `Task` surface supports chat only; other model modes are
+not yet implemented.
+
+## Anthropic
+
+`anthropic` sends streamed requests to `{base_url}/messages` with the key in `x-api-key`
+and the protocol's `anthropic-version: 2023-06-01` header, which `with_header` replaces.
+System messages become top-level `system` blocks, consecutive messages of one role
+merge, tool results return as `tool_result` blocks, and images as base64 `image` blocks.
+A request without an output bound sends `max_tokens` 16,000
+(`ProviderSpec::with_fallback_max_tokens`), since the API requires one. By default
+(`StructuredOutputMode::Prompt`) the schema is stated in a last `system` block and the
+answer is free text that local validation checks: under the native
+`output_config.format`, Claude Opus 5.5 looped inside a long JSON string until
+`max_tokens`. `with_structured_output(StructuredOutputMode::JsonSchema)` selects the
+native format instead, and each mode is the other's fallback
+(`Router::structured_output_fallback`), which a request picks with
+`GenerationOptions::structured_output`. With `StructuredOutputMode::ForcedTool` the
+answer is a `structured_output` tool whose input is the answer, forced only for a
+specification without a reasoning mapping, since thinking forbids a forced tool. The
+native schema keeps only the JSON Schema keywords Anthropic structured outputs support:
+constraints such as `maxItems`, `minimum`, or `maxLength` move into the field's
+`description`, `oneOf` becomes `anyOf`, every object sets `additionalProperties: false`,
+and `anyOf` or `allOf` shapes the API rejects are merged into accepted ones where that
+is safe, while the response is still validated against the full schema. A reasoning
+effort is sent as `output_config.effort` with summarized adaptive thinking. A response's
+signed `thinking` and `redacted_thinking` blocks are returned as one JSON array in the
+reasoning content of its first call or output, with markers where its text and calls
+went, and replayed verbatim in that order; other reasoning content is omitted. Signed
+thinking survives only history that grows, so `Router::replays_turn_instructions` tells
+callers to replay earlier turns' instructions as first sent. Text, thinking, and
+tool-argument deltas reach a `DeltaObserver`, thinking blocks separated by a blank line,
+and a forced-tool answer streams as text, after any text the model wrote before the
+call, which the completion leaves out of the answer. Unless
+`with_cache_breakpoints(false)` turns it off, the last tool definition, the last
+`system` block, and the last message's last block that is not signed thinking carry a
+`cache_control: {"type": "ephemeral"}` breakpoint, so a request repeating an earlier
+prefix reads it from the prompt cache. Usage counts cache reads and writes as input and
+reports the writes. A `max_tokens`, `pause_turn`, or `refusal` stop is an incomplete
+response; one that stopped at the output bound keeps the bounded tail of the last
+content it generated, here and for the other protocols, so a runaway response can be
+diagnosed. A `model_context_window_exceeded` stop or a "prompt is too long" `400` is a
+context overflow, and an HTTP `529` keeps its status for the caller's overload handling.
+A stream `error` event fails as the HTTP status its type stands for, such as `529` for
+`overloaded_error`, and is retried as the policy retries that status, reported to the
+`RetryObserver`, whether or not content had begun.
+
+## ChatGPT plan
+
+`chatgpt` sends the same Responses requests billed to the user's ChatGPT plan through
+OpenAI's "Sign in with ChatGPT" instead of API credits. Its preset authenticates with
+`Auth::Credential`, a `CredentialSource` the router asks for a token before each
+request. It also sends the prompt cache key as the `session-id` header, from which the
+plan backend derives prompt-cache affinity; without it, a session's requests reach
+machines that do not hold their cached prefix. `chatgpt::ChatGptLogin` runs the browser
+sign-in (PKCE against `auth.openai.com`, registering the app as "Agentty" on first use
+and reusing that `client_id` afterwards) and `chatgpt::ChatGptAuth` reads the stored
+`chatgpt::ChatGptCredentials`, refreshing the one-hour access token five minutes before
+it expires. Refresh tokens rotate, so `ChatGptAuth` serializes refreshes within the
+process and, through an exclusive lock on a sibling `.lock` file, across processes, and
+a terminal refresh error asks the user to sign in again. A credential may replace the
+API key of any provider.

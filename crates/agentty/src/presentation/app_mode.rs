@@ -822,6 +822,12 @@ pub enum AppMode {
         /// guidance.
         message: String,
     },
+    /// Displays the picker that chooses the platform Sync project of the
+    /// active project, opened from the Platform tab.
+    SyncProjectPicker {
+        /// Choices, highlight, and the request the list waits for.
+        picker: Box<crate::presentation::sync_project_picker::SyncProjectPicker>,
+    },
     /// Displays the MRU-ordered project switcher popup above the sessions
     /// list.
     ProjectSwitcher {

@@ -141,7 +141,7 @@ impl Model for CompactingModel {
                 .failing_turns_after
                 .is_some_and(|limit| answered >= limit)
             {
-                return Err(ModelError::InvalidResponse);
+                return Err(ModelError::ResponseBodyTooLarge);
             }
 
             return Ok(ModelCompletion::from_response(ModelResponse::Output(
@@ -498,8 +498,8 @@ async fn a_session_resumed_for_each_turn_keeps_its_compaction_backoff() {
     for store in crate::store_fixture::stores().await {
         // Arrange
         let (model, requests) = CompactingModel::new(vec![
-            Err(ModelError::InvalidResponse),
-            Err(ModelError::InvalidResponse),
+            Err(ModelError::ResponseBodyTooLarge),
+            Err(ModelError::ResponseBodyTooLarge),
         ]);
         // At this threshold every turn after the second is due to compact.
         let harness = harness(model, at(50)).store(Arc::clone(&store));
@@ -549,7 +549,8 @@ async fn a_session_resumed_for_each_turn_keeps_its_compaction_backoff() {
 #[tokio::test]
 async fn a_model_switch_clears_the_compaction_backoff() {
     // Arrange: the session's first model fails its compaction.
-    let (failing, failing_requests) = CompactingModel::new(vec![Err(ModelError::InvalidResponse)]);
+    let (failing, failing_requests) =
+        CompactingModel::new(vec![Err(ModelError::ResponseBodyTooLarge)]);
     let (next, next_requests) = CompactingModel::new(Vec::new());
     let catalog = ModelCatalog::builder()
         .model(
@@ -609,7 +610,7 @@ async fn a_model_switch_clears_the_compaction_backoff() {
 async fn a_backoff_the_store_refuses_still_holds_for_the_handle_and_fails_no_turn() {
     // Arrange
     let store = Arc::new(FaultStore::new());
-    let (model, requests) = CompactingModel::new(vec![Err(ModelError::InvalidResponse)]);
+    let (model, requests) = CompactingModel::new(vec![Err(ModelError::ResponseBodyTooLarge)]);
     let mut session = harness(model, at(50))
         .store(Arc::clone(&store) as Arc<dyn SessionStore>)
         .session("unstored-backoff", object_schema())
@@ -712,7 +713,7 @@ async fn a_compaction_source_cut_short_by_size_covers_every_turn_it_holds() {
 #[tokio::test]
 async fn failed_compaction_falls_back_to_eviction_and_reports_it() {
     // Arrange
-    let (model, requests) = CompactingModel::new(vec![Err(ModelError::InvalidResponse)]);
+    let (model, requests) = CompactingModel::new(vec![Err(ModelError::ResponseBodyTooLarge)]);
     let harness = harness(model, ContextPolicy::auto_compact());
     let mut session = harness
         .session("failing", object_schema())
@@ -730,7 +731,7 @@ async fn failed_compaction_falls_back_to_eviction_and_reports_it() {
     let report = compaction_report(&events);
     assert_eq!(
         report.outcome,
-        CompactionOutcome::Failed(model_failure(ModelError::InvalidResponse))
+        CompactionOutcome::Failed(model_failure(ModelError::ResponseBodyTooLarge))
     );
     assert!(evicted(&outcome) > 0);
     // The failed request completed nothing, so only the turn's own request
@@ -880,8 +881,8 @@ async fn failed_compaction_backs_off_before_retrying() {
     for streamed in [false, true] {
         // Arrange
         let (model, requests) = CompactingModel::new(vec![
-            Err(ModelError::InvalidResponse),
-            Err(ModelError::InvalidResponse),
+            Err(ModelError::ResponseBodyTooLarge),
+            Err(ModelError::ResponseBodyTooLarge),
         ]);
         // At this threshold every turn after the second is due to compact.
         let harness = harness(model, at(50));
@@ -1033,7 +1034,7 @@ async fn compaction_requests_belong_to_the_turns_own_lifecycle_turn() {
     // first answer violates the checkpoint schema and is corrected.
     let cases: [(Vec<ScriptedCompaction>, &[u64]); 3] = [
         (Vec::new(), &[0, 1]),
-        (vec![Err(ModelError::InvalidResponse)], &[0, 1]),
+        (vec![Err(ModelError::ResponseBodyTooLarge)], &[0, 1]),
         (
             vec![Ok(ModelResponse::Output(json!({"unexpected": true})))],
             &[0, 1, 2],

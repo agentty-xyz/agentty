@@ -31,7 +31,7 @@ use crate::error::{ErrorKind, ErrorKindName, ErrorKindWireError, RunError};
 use crate::limit::LimitKind;
 use crate::run::{RunOutcome, RunOutput, Usage};
 use crate::sandbox::SandboxWarning;
-use crate::tool::ToolCall;
+use crate::tool::{ArgumentRepair, ToolCall};
 use crate::turn::{ContextActivity, HostToolOutcome, ToolActivity};
 use crate::usage::Cost;
 
@@ -270,8 +270,9 @@ pub enum RunEventKind {
     #[non_exhaustive]
     ModelRequestCompleted {
         /// Price of `usage` at the prices of `model`, the model that
-        /// answered this request, or `None` when that model has no
-        /// [`crate::catalog::Pricing`].
+        /// answered this request. When that model has no
+        /// [`crate::catalog::Pricing`], it is the amount the endpoint
+        /// reported it charged, or `None` without one.
         cost: Option<Cost>,
         /// Catalog identifier of the model that answered this request, such
         /// as the summary model answering a round summary request, when the
@@ -498,6 +499,13 @@ impl Item {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct ToolCallItem {
+    /// The kinds of repair the harness made to the arguments before the
+    /// tool read them, each once, as [`crate::turn::RepairedToolCall`]
+    /// reports them; [`Self::arguments`] stays as the model sent it. Empty
+    /// for a call that needed none and in a [`crate::TurnRecord`], since
+    /// sessions do not store it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub argument_repairs: Vec<ArgumentRepair>,
     /// Arguments as the model sent them, as JSON text; arguments the tool
     /// could not decode are kept verbatim and may not be valid JSON.
     pub arguments: String,
@@ -573,9 +581,17 @@ impl ToolCallItem {
         }
     }
 
+    /// Marks the call's arguments as repaired in each of `repairs`' ways.
+    pub(crate) fn with_argument_repairs(mut self, repairs: &[ArgumentRepair]) -> Self {
+        self.argument_repairs = repairs.to_vec();
+
+        self
+    }
+
     /// Describes `call` as a session recorded it, not yet answered.
     pub(crate) fn unanswered(call: &ToolCall) -> Self {
         Self {
+            argument_repairs: Vec::new(),
             arguments: call.arguments_json().unwrap_or_default(),
             call_id: call.id().to_string(),
             duration: None,
@@ -928,6 +944,37 @@ impl StreamedItems {
             id,
         })
         .await;
+    }
+
+    /// Closes the items of a response that failed while it streamed and is
+    /// sent again, so the retried response opens its own: its reasoning and
+    /// message items complete with the text streamed into them, as those of
+    /// any discarded response do, and its tool-call items stay open, since
+    /// their calls never run.
+    #[cfg(any(
+        feature = "providers-anthropic",
+        feature = "providers-compat",
+        feature = "providers-openai"
+    ))]
+    pub(crate) async fn discard(&self, sink: &EventSink) {
+        let open = std::mem::take(&mut *self.state.lock().await);
+        let reasoning = open.reasoning.map(|streamed| {
+            let item = Item::Reasoning {
+                text: streamed.text,
+            };
+
+            (streamed.id, item)
+        });
+        let message = open.message.map(|streamed| {
+            let item = Item::Message {
+                text: streamed.text,
+            };
+
+            (streamed.id, item)
+        });
+        for (id, item) in reasoning.into_iter().chain(message) {
+            sink.emit(RunEventKind::ItemCompleted { id, item }).await;
+        }
     }
 
     /// Streams `text` into the response's reasoning item, for

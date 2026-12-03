@@ -1,19 +1,26 @@
-//! Providers the benchmark runs, the credentials that gate each, and the
-//! harness model each runs by default.
+//! Providers the benchmark runs, on the native harness or through an agent
+//! CLI, the credentials or executable that gate each, and the model each
+//! runs by default.
 
 use std::env;
 use std::path::PathBuf;
+
+use ag_session::AgentKind;
 
 /// Variable that replaces a provider's default model for every run.
 const MODEL_ENV: &str = "AGENTTY_BENCHMARK_MODEL";
 /// Variable naming the `ChatGPT` sign-in file the harness reads.
 const CHATGPT_AUTH_FILE_ENV: &str = "CHATGPT_AUTH_FILE";
 
-/// One harness provider.
+/// One harness provider, or one agent CLI backend.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Provider {
     Anthropic,
     ChatGpt,
+    /// Claude Code CLI, on the Anthropic provider's default model.
+    ClaudeCli,
+    /// Codex CLI, on the `OpenAI` provider's default model.
+    CodexCli,
     Kimi,
     Muse,
     OpenAi,
@@ -23,7 +30,7 @@ pub(crate) enum Provider {
 
 impl Provider {
     /// Every provider, in the order runs go through them.
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Anthropic,
         Self::OpenAi,
         Self::ChatGpt,
@@ -31,7 +38,25 @@ impl Provider {
         Self::Kimi,
         Self::Qwen,
         Self::OpenAiCompatible,
+        Self::ClaudeCli,
+        Self::CodexCli,
     ];
+
+    /// Returns the backend `agentty run --agent` selects for this provider:
+    /// its agent CLI, or the native harness.
+    pub(crate) fn agent(self) -> AgentKind {
+        match self {
+            Self::ClaudeCli => AgentKind::Claude,
+            Self::CodexCli => AgentKind::Codex,
+            Self::Anthropic
+            | Self::ChatGpt
+            | Self::Kimi
+            | Self::Muse
+            | Self::OpenAi
+            | Self::OpenAiCompatible
+            | Self::Qwen => AgentKind::Harness,
+        }
+    }
 
     /// Returns the name `AGENTTY_BENCHMARK_PROVIDER` selects this provider
     /// by.
@@ -39,6 +64,8 @@ impl Provider {
         match self {
             Self::Anthropic => "anthropic",
             Self::ChatGpt => "chatgpt",
+            Self::ClaudeCli => "claude-cli",
+            Self::CodexCli => "codex-cli",
             Self::Kimi => "kimi",
             Self::Muse => "muse",
             Self::OpenAi => "openai",
@@ -49,11 +76,12 @@ impl Provider {
 
     /// Returns the variables `agentty run` needs beyond the inherited
     /// environment, or why this provider cannot run: a missing key, server,
-    /// or sign-in.
+    /// sign-in, or agent CLI. An agent CLI uses its own sign-in.
     pub(crate) fn credentials(self) -> Result<Vec<(&'static str, String)>, String> {
         let required = match self {
             Self::Anthropic => &["ANTHROPIC_API_KEY"][..],
             Self::ChatGpt => return chatgpt_sign_in(),
+            Self::ClaudeCli | Self::CodexCli => return agent_cli(self.agent()),
             Self::Kimi => &["KIMI_API_KEY"],
             Self::Muse => &["MODEL_API_KEY"],
             Self::OpenAi => &["OPENAI_API_KEY"],
@@ -72,25 +100,40 @@ impl Provider {
         nonblank(MODEL_ENV).is_some()
     }
 
-    /// Returns the harness model id runs select: `AGENTTY_BENCHMARK_MODEL`
-    /// when set, otherwise this provider's default.
+    /// Returns the model id runs select: `AGENTTY_BENCHMARK_MODEL` when
+    /// set, otherwise this provider's default. An agent CLI defaults to the
+    /// model of the harness provider serving the same models, so their runs
+    /// compare.
     pub(crate) fn model(self) -> String {
         if let Some(model) = nonblank(MODEL_ENV) {
             return model;
         }
 
         match self {
-            Self::Anthropic => "claude-sonnet-5-5".to_string(),
+            Self::Anthropic | Self::ClaudeCli => "claude-sonnet-5-5".to_string(),
             Self::ChatGpt => "chatgpt/gpt-6.1-sol".to_string(),
             Self::Kimi => "kimi-k3".to_string(),
             Self::Muse => "muse-spark-1.3".to_string(),
-            Self::OpenAi => "gpt-6.1-sol".to_string(),
+            Self::OpenAi | Self::CodexCli => "gpt-6.1-sol".to_string(),
             Self::OpenAiCompatible => format!(
                 "openai-compatible/{}",
                 nonblank("OPENAI_COMPATIBLE_MODEL").unwrap_or_default()
             ),
             Self::Qwen => "qwen-plus".to_string(),
         }
+    }
+}
+
+/// Checks that the executable of the agent CLI `agent` is on `PATH`, where
+/// `agentty run` looks for it.
+fn agent_cli(agent: AgentKind) -> Result<Vec<(&'static str, String)>, String> {
+    let executable = agent.executable_name().unwrap_or_default();
+    let is_on_path = env::var_os("PATH")
+        .is_some_and(|path| env::split_paths(&path).any(|entry| entry.join(executable).is_file()));
+    if is_on_path {
+        Ok(Vec::new())
+    } else {
+        Err(format!("`{executable}` is not on PATH"))
     }
 }
 

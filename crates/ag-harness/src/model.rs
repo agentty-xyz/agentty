@@ -356,9 +356,7 @@ impl ModelClient {
     /// empty or contains only whitespace.
     #[cfg(feature = "providers-compat")]
     pub fn openai_compatible(config: OpenAiCompatibleConfig) -> Result<Self, ModelMetadataError> {
-        let model = config.model.clone();
-
-        Self::routed(ProviderSpec::openai_compatible(config), &model, None)
+        Self::openai_compatible_reporting(config, true)
     }
 
     /// Creates a client backed by Alibaba Cloud Model Studio's Qwen API.
@@ -466,14 +464,11 @@ impl ModelClient {
                 Some(event::RequestEvents { sink, streamed }) => {
                     let deltas = DeltaEvents {
                         sink: Arc::clone(&sink),
-                        streamed,
+                        streamed: streamed.clone(),
                     };
+                    let retries = RetryEvents { sink, streamed };
                     self.router
-                        .execute_streamed(
-                            routed,
-                            Arc::new(deltas),
-                            Some(Arc::new(RetryEvents(sink))),
-                        )
+                        .execute_streamed(routed, Arc::new(deltas), Some(Arc::new(retries)))
                         .await
                 }
                 None => self.router.execute(routed).await,
@@ -513,6 +508,24 @@ impl ModelClient {
         }
 
         result
+    }
+
+    /// Creates the client of [`Self::openai_compatible`], reading the cost
+    /// the endpoint reports with its usage only when `reported_cost` holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelMetadataError`] when the configured model identifier is
+    /// empty or contains only whitespace.
+    #[cfg(feature = "providers-compat")]
+    pub(crate) fn openai_compatible_reporting(
+        config: OpenAiCompatibleConfig,
+        reported_cost: bool,
+    ) -> Result<Self, ModelMetadataError> {
+        let model = config.model.clone();
+        let spec = ProviderSpec::openai_compatible(config).with_reported_cost(reported_cost);
+
+        Self::routed(spec, &model, None)
     }
 
     fn routed(
@@ -887,13 +900,18 @@ impl Model for ModelClient {
 }
 
 /// Reports a routed request's retries to the streamed run it belongs to as
-/// [`RunEventKind::Retrying`] events.
+/// [`RunEventKind::Retrying`] events. A retry discards the response that
+/// was streaming, so the items its deltas opened in `streamed` are closed
+/// first, and the retried response opens its own.
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
-struct RetryEvents(Arc<EventSink>);
+struct RetryEvents {
+    sink: Arc<EventSink>,
+    streamed: Option<Arc<StreamedItems>>,
+}
 
 #[cfg(any(
     feature = "providers-anthropic",
@@ -922,7 +940,10 @@ impl RetryEvents {
 #[async_trait]
 impl ag_router::RetryObserver for RetryEvents {
     async fn retrying(&self, notice: ag_router::RetryNotice) {
-        self.0
+        if let Some(streamed) = &self.streamed {
+            streamed.discard(&self.sink).await;
+        }
+        self.sink
             .emit(RunEventKind::retrying(
                 notice.after,
                 notice.attempt,
@@ -2018,9 +2039,11 @@ impl ModelError {
         self.provider_status().and_then(|status| status.http_status)
     }
 
-    /// Returns the provider-declared `Retry-After` delay of an unsuccessful
-    /// HTTP response, when one was received. Built-in providers honor only
-    /// delta-seconds values, capped at sixty seconds.
+    /// Returns the wait an unsuccessful HTTP response asked for, when it
+    /// declared one. Built-in providers report a `Retry-After`, as
+    /// delta-seconds or an HTTP date, capped by the provider's
+    /// [`crate::provider::RetryPolicy`], by default at sixty seconds, and
+    /// for a `429` the time until its rate limit resets, uncapped.
     pub fn retry_after(&self) -> Option<Duration> {
         self.provider_status().and_then(|status| status.retry_after)
     }

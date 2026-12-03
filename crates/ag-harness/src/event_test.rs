@@ -15,7 +15,7 @@ use crate::error::{ErrorKind, RunError};
 use crate::lifecycle::ToolUnavailableReason;
 use crate::limit::LimitKind;
 use crate::run::{RunOutcome, RunOutput, Usage};
-use crate::tool::{ReadAction, ToolCall};
+use crate::tool::{ArgumentRepair, ReadAction, ToolCall};
 use crate::turn::{ContextActivity, HostToolOutcome, ToolActivity, TurnError, TurnReport};
 use crate::usage::Cost;
 
@@ -228,6 +228,37 @@ fn only_a_likely_sandbox_denial_sets_the_advisory_flag() -> Result<(), Box<dyn E
             .is_none()
     );
     assert!(!unanswered.likely_sandbox_denial);
+
+    Ok(())
+}
+
+#[test]
+fn only_a_repaired_call_lists_its_argument_repairs() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let call = ToolCall::from_json("call-1".into(), "bash", r#"{"command":"ls"}"#, None)?;
+    let activity = bash(Duration::from_millis(1), Some(0));
+    let repairs = [
+        ArgumentRepair::DecodedString,
+        ArgumentRepair::DroppedPlaceholder,
+    ];
+
+    // Act
+    let repaired = ToolCallItem::new(&call, "{}", &activity).with_argument_repairs(&repairs);
+    let plain = ToolCallItem::new(&call, "{}", &activity);
+    let encoded = serde_json::to_value(&repaired)?;
+
+    // Assert
+    assert_eq!(repaired.argument_repairs, repairs);
+    assert_eq!(
+        encoded["argument_repairs"],
+        json!(["decoded_string", "dropped_placeholder"])
+    );
+    assert_eq!(serde_json::from_value::<ToolCallItem>(encoded)?, repaired);
+    assert!(
+        serde_json::to_value(&plain)?
+            .get("argument_repairs")
+            .is_none()
+    );
 
     Ok(())
 }

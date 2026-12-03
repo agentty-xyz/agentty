@@ -1,6 +1,7 @@
 //! Bash tool unit tests for construction, executor failures and panics, and
 //! command outcome reporting.
 
+use std::ffi::OsString;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -165,6 +166,68 @@ fn configuration() -> BashConfig {
     );
 
     configuration.expect("config").with_host_information()
+}
+
+/// Returns a Bash tool with `configuration` and nothing journaled.
+fn plain_tool(configuration: BashConfig) -> BashTool {
+    BashTool {
+        cleanup_scope: CommandCleanupScope::ProcessGroupBestEffort,
+        commands: Commands::default(),
+        configuration,
+        excluded: None,
+        executor: Arc::new(Finishing {
+            cleanup_failure: None,
+        }),
+        external_reads: Vec::new(),
+        journal: None,
+        root: "/workspace".into(),
+    }
+}
+
+/// Returns every value the grants give `name`.
+fn granted_values(tool: &BashTool, name: &str) -> Vec<OsString> {
+    tool.grants()
+        .environment
+        .into_iter()
+        .filter(|(granted, _)| granted == name)
+        .map(|(_, value)| value)
+        .collect()
+}
+
+#[test]
+fn commands_never_let_git_fetch_missing_objects() {
+    // Arrange
+    let default = plain_tool(configuration());
+    let overridden = plain_tool(
+        configuration()
+            .with_environment("GIT_NO_LAZY_FETCH".into(), "0".into())
+            .expect("environment grant")
+            .with_environment("GREETING".into(), "hello".into())
+            .expect("environment grant")
+            .with_temporary_directory("/private/tmp/session".into())
+            .expect("temporary directory"),
+    );
+    let excluded = plain_tool(
+        BashTool::excluded_configuration(
+            &configuration()
+                .with_excluded_environment("GIT_NO_LAZY_FETCH".into(), "0".into())
+                .expect("excluded value"),
+            std::path::Path::new("/workspace"),
+        )
+        .expect("excluded configuration"),
+    );
+
+    // Act
+    let granted =
+        [&default, &overridden, &excluded].map(|tool| granted_values(tool, "GIT_NO_LAZY_FETCH"));
+
+    // Assert
+    assert_eq!(granted, [["1"], ["1"], ["1"]]);
+    assert_eq!(granted_values(&overridden, "GREETING"), ["hello"]);
+    assert_eq!(
+        granted_values(&overridden, "TMPDIR"),
+        ["/private/tmp/session"]
+    );
 }
 
 #[test]

@@ -15,7 +15,7 @@ use thiserror::Error;
 
 use crate::retry::{RetryKind, RetryNotice, RetryObserver, RetryPolicy};
 use crate::stream::StreamClosed;
-use crate::{model, schema as schema_contract};
+use crate::{model, rate_limit, schema as schema_contract};
 
 pub(crate) const ERROR_BODY_LIMIT_BYTES: usize = 4 * 1024;
 const JSON_STRING_MAX_EXPANSION: usize = 6;
@@ -23,6 +23,10 @@ pub(crate) const RESPONSE_ENVELOPE_LIMIT_BYTES: usize = 64 * 1024;
 pub(crate) const SUCCESS_BODY_LIMIT_BYTES: usize = schema_contract::RESPONSE_CONTENT_LIMIT_BYTES
     * JSON_STRING_MAX_EXPANSION
     + RESPONSE_ENVELOPE_LIMIT_BYTES;
+
+/// How long a stream is read on after its provider reported a failure
+/// inside it, for the usage of the failed response.
+const STREAM_FAILURE_GRACE: Duration = Duration::from_secs(3);
 
 /// Lowercase markers that, in an unsuccessful response body from any
 /// OpenAI-compatible provider, mean the request input exceeded the model's
@@ -189,7 +193,9 @@ impl HttpTransport {
     /// Sends `request` and returns its successful response with the body
     /// unread, retrying the failures its [`RetryPolicy`] retries and
     /// reporting each retry to its observer before waiting. A `429` whose
-    /// body reports a spent quota is returned without a retry.
+    /// body reports a spent quota is returned without a retry; any other
+    /// `429` is waited out until its limit resets, within the policy's
+    /// bounds, and fails carrying the reset it reported in full.
     ///
     /// `retries` counts the call's retries so far, so a stream sent again
     /// after [`Self::retry_stream`] keeps spending one budget. A timed-out
@@ -228,17 +234,21 @@ impl HttpTransport {
 
             if let Err(source) = response.error_for_status_ref() {
                 let status = response.status();
-                let retry_after = policy.retry_after(response.headers(), (self.clock.now)());
+                let now = (self.clock.now)();
+                let headers = std::mem::take(response.headers_mut());
                 let body = error_body_summary(&mut response).await;
-                let retried_kind = RetryKind::of_status(status).filter(|kind| {
-                    !is_quota_exceeded(status, &body) && retries.allows(policy, *kind)
-                });
+                drop(response);
+                let retry_after = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                    rate_limit::reset(&headers, &body, now)
+                } else {
+                    policy.retry_after(&headers, now)
+                };
 
-                if let Some(kind) = retried_kind {
-                    drop(response);
-                    self.wait_status_retry(request, retries, kind, status, retry_after)
-                        .await;
-
+                if !is_quota_exceeded(status, &body)
+                    && self
+                        .wait_status_retry(request, retries, status, retry_after)
+                        .await
+                {
                     continue;
                 }
 
@@ -259,46 +269,46 @@ impl HttpTransport {
     }
 
     /// Decides whether to send `request` again after `failure` ended its
-    /// stream before any output arrived; the caller must not ask once
-    /// output arrived, since its deltas may already have been reported.
+    /// stream, `before_output` when none of its output had arrived.
     ///
     /// A failure the provider reported inside the stream, such as an
     /// Anthropic `overloaded_error` event, is retried as an unsuccessful
-    /// response with the status it stands for; a stream that dropped or
-    /// closed early, but did not time out, as a connection failure. The
+    /// response with the status it stands for, whatever output arrived
+    /// before it: the caller discards that response, and the retry reported
+    /// to the request's observer tells a host to drop the deltas it was
+    /// given. A stream that dropped or closed early, but did not time out,
+    /// is retried as a connection failure, only before any output. The
     /// request's [`RetryPolicy`] and the call's `retries` decide, and a
     /// retry is reported to the request's observer and waited out first.
     pub(crate) async fn retry_stream(
         &self,
         request: &ProviderRequest,
         failure: &TransportError,
+        before_output: bool,
         retries: &mut RetryCount,
     ) -> bool {
-        let policy = &request.retry;
         match failure {
             TransportError::StreamFailed {
                 code,
+                kind,
                 message,
                 status: Some(status),
+                ..
             } => {
-                let description = format!(
-                    "{} {}",
-                    code.as_deref().unwrap_or_default(),
-                    message.as_deref().unwrap_or_default()
+                let description = stream_failure_description(
+                    code.as_deref(),
+                    kind.as_deref(),
+                    message.as_deref(),
                 );
-                let Some(kind) = RetryKind::of_status(*status).filter(|kind| {
-                    !is_quota_exceeded(*status, &description) && retries.allows(policy, *kind)
-                }) else {
-                    return false;
-                };
-                self.wait_status_retry(request, retries, kind, *status, None)
-                    .await;
-
-                true
+                !is_quota_exceeded(*status, &description)
+                    && self
+                        .wait_status_retry(request, retries, *status, None)
+                        .await
             }
             TransportError::Transport(source)
-                if is_dropped_stream(source.as_ref())
-                    && retries.allows(policy, RetryKind::Connection) =>
+                if before_output
+                    && is_dropped_stream(source.as_ref())
+                    && retries.allows(&request.retry, RetryKind::Connection) =>
             {
                 self.wait_connection_retry(request, retries).await;
 
@@ -318,23 +328,27 @@ impl HttpTransport {
             .await;
     }
 
-    /// Counts one more retry of `request` after `status`, then reports and
-    /// waits it out: its status backoff, or `retry_after` when longer.
+    /// Returns whether `request` is retried after `status`, whose response
+    /// asked to wait `retry_after`; when it is, counts one more retry, then
+    /// reports and waits it out.
     async fn wait_status_retry(
         &self,
         request: &ProviderRequest,
         retries: &mut RetryCount,
-        kind: RetryKind,
         status: reqwest::StatusCode,
         retry_after: Option<Duration>,
-    ) {
-        let delay = request
-            .retry
-            .status_delay(retries.status, retry_after, (self.clock.jitter)());
-        retries.status += 1;
-
+    ) -> bool {
+        let Some(kind) = RetryKind::of_status(status) else {
+            return false;
+        };
+        let sample = (self.clock.jitter)();
+        let Some(delay) = retries.spend_status(&request.retry, kind, retry_after, sample) else {
+            return false;
+        };
         self.wait(request, retries.total(), delay, kind, Some(status.as_u16()))
             .await;
+
+        true
     }
 
     /// Reports retry `attempt` of `request` to its observer, then waits
@@ -360,6 +374,14 @@ impl HttpTransport {
 
         (self.clock.sleep)(delay).await;
     }
+
+    /// Returns the wait that bounds reading on a stream after its provider
+    /// reported a failure inside it: what follows may carry the failed
+    /// response's usage, but a server that keeps the connection open must
+    /// not hold the failure back until the stream's idle timeout.
+    pub(crate) fn stream_failure_grace(&self) -> tokio::time::Sleep {
+        (self.clock.sleep)(STREAM_FAILURE_GRACE)
+    }
 }
 
 /// Retries one call has spent so far: a request and every time its stream
@@ -367,6 +389,14 @@ impl HttpTransport {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RetryCount {
     connection: u32,
+    /// Rate-limit retries, which wait on their own budget.
+    rate_limit: u32,
+    /// Time waited on rate limits whose backoff set the wait: they
+    /// reported no reset, or one closer than the backoff.
+    rate_limit_backoff_wait: Duration,
+    /// Time waited on rate limits so far, with or without a reported reset.
+    rate_limit_wait: Duration,
+    /// Retries of server errors and overloads.
     status: u32,
 }
 
@@ -376,9 +406,44 @@ impl RetryCount {
         policy.allows(kind, self.status, self.connection)
     }
 
-    /// Returns the retries spent, of either kind.
+    /// Counts one more retry of an unsuccessful status of `kind`, whose
+    /// response asked to wait `retry_after`, and returns its wait spread by
+    /// `sample`; `None`, counting nothing, when `policy` does not retry it.
+    fn spend_status(
+        &mut self,
+        policy: &RetryPolicy,
+        kind: RetryKind,
+        retry_after: Option<Duration>,
+        sample: f64,
+    ) -> Option<Duration> {
+        if !self.allows(policy, kind) {
+            return None;
+        }
+        if kind == RetryKind::RateLimited {
+            let delay = policy.rate_limit_delay(
+                self.rate_limit,
+                self.rate_limit_wait,
+                self.rate_limit_backoff_wait,
+                retry_after,
+                sample,
+            )?;
+            if policy.is_rate_limit_backoff(self.rate_limit, retry_after, sample) {
+                self.rate_limit_backoff_wait += delay;
+            }
+            self.rate_limit += 1;
+            self.rate_limit_wait += delay;
+
+            return Some(delay);
+        }
+        let delay = policy.status_delay(self.status, retry_after, sample);
+        self.status += 1;
+
+        Some(delay)
+    }
+
+    /// Returns the retries spent, of every kind.
     fn total(self) -> u32 {
-        self.connection + self.status
+        self.connection + self.rate_limit + self.status
     }
 }
 
@@ -484,20 +549,72 @@ pub(crate) async fn decode_success_body<Response: DeserializeOwned>(
     serde_json::from_slice(&body).map_err(TransportError::InvalidResponse)
 }
 
+/// HTTP status each transient failure a provider reports inside a stream
+/// stands for, by its numeric `code` or by the name in its `code` or
+/// `type`: a rate limit, a server error, an overload, or an upstream
+/// timeout, which the same failure of an unstreamed request answers with.
+const STREAM_FAILURE_STATUSES: [(&str, u16); 16] = [
+    ("429", 429),
+    ("500", 500),
+    ("502", 502),
+    ("503", 503),
+    ("504", 504),
+    ("529", 529),
+    ("api_error", 500),
+    ("internal_server_error", 500),
+    ("overloaded", 529),
+    ("overloaded_error", 529),
+    ("rate_limit_error", 429),
+    ("rate_limit_exceeded", 429),
+    ("server_error", 500),
+    ("service_unavailable", 503),
+    ("timeout", 504),
+    ("timeout_error", 504),
+];
+
+/// Returns the HTTP status that the `code` of a failure reported inside a
+/// stream stands for, or its `kind`, the error's `type`, when it has no
+/// code, or `None` when that names no transient failure. A code always
+/// decides, so a failure whose code is not transient is never retried for
+/// its type.
+pub(crate) fn stream_failure_status(
+    code: Option<&str>,
+    kind: Option<&str>,
+) -> Option<reqwest::StatusCode> {
+    let name = code.or(kind)?;
+
+    STREAM_FAILURE_STATUSES
+        .iter()
+        .find(|(known, _)| *known == name)
+        .and_then(|(_, status)| reqwest::StatusCode::from_u16(*status).ok())
+}
+
+/// Returns the text of a failure reported inside a stream in which quota
+/// and context-overflow markers are looked for: its `code`, its `kind`,
+/// the error's `type`, and its `message`.
+pub(crate) fn stream_failure_description(
+    code: Option<&str>,
+    kind: Option<&str>,
+    message: Option<&str>,
+) -> String {
+    format!(
+        "{} {} {}",
+        code.unwrap_or_default(),
+        kind.unwrap_or_default(),
+        message.unwrap_or_default()
+    )
+}
+
 /// Classifies a failure `provider` reported inside a stream it had already
 /// begun answering, such as an input over the context window, by its
-/// `code` and `message`.
+/// `code`, its `kind`, and its `message`.
 pub(crate) fn streamed_failure(
     provider: &str,
     overflow_markers: &[String],
-    code: Option<String>,
+    (code, kind): (Option<String>, Option<&str>),
     message: Option<String>,
 ) -> model::ModelError {
-    let description = format!(
-        "{} {}",
-        code.as_deref().unwrap_or_default(),
-        message.as_deref().unwrap_or_default()
-    );
+    let description = stream_failure_description(code.as_deref(), kind, message.as_deref());
     let error_type = if has_context_overflow_marker(&description, overflow_markers) {
         model::ModelErrorType::ContextOverflow
     } else {
@@ -517,18 +634,18 @@ pub(crate) fn streamed_failure(
 
 /// Classifies a failure `provider` reported inside a stream it had already
 /// begun answering, by the HTTP `status` its error type names, exactly as an
-/// unsuccessful response with that status and the failure's `code` and
-/// `message` as its body: an Anthropic `overloaded_error` fails as a `529`
-/// does, a `request_too_large` as a context-window overflow, and a
+/// unsuccessful response with that status and the failure's `code`, `kind`,
+/// and `message` as its body: an Anthropic `overloaded_error` fails as a
+/// `529` does, a `request_too_large` as a context-window overflow, and a
 /// `billing_error` as a spent quota.
 pub(crate) fn streamed_rejection(
     provider: &str,
     overflow_markers: &[String],
     status: reqwest::StatusCode,
-    code: String,
+    (code, kind): (String, Option<&str>),
     message: Option<String>,
 ) -> model::ModelError {
-    let description = format!("{code} {}", message.as_deref().unwrap_or_default());
+    let description = stream_failure_description(Some(&code), kind, message.as_deref());
     let rejection = model::ProviderRejection {
         context_overflow: is_context_overflow(status, &description, overflow_markers),
         quota_exceeded: is_quota_exceeded(status, &description),
@@ -589,7 +706,8 @@ pub(crate) enum TransportError {
     #[error("model API returned HTTP {status}: {body}")]
     Http {
         body: String,
-        /// Provider-declared `Retry-After` of the final response.
+        /// Wait the final response asked for: its `Retry-After` capped by
+        /// the policy, or a `429`'s reported reset in full.
         retry_after: Option<Duration>,
         #[source]
         source: reqwest::Error,
@@ -613,8 +731,12 @@ pub(crate) enum TransportError {
     #[error("model API stream reported a failure")]
     StreamFailed {
         code: Option<String>,
+        /// The error's `type`, when it reports one beside its `code`.
+        kind: Option<String>,
         message: Option<String>,
         status: Option<reqwest::StatusCode>,
+        /// Usage the provider reported for the failed response.
+        usage: Option<Box<model::CompletionUsage>>,
     },
     #[error("model API transport failed: {0}")]
     Transport(#[source] Box<dyn Error + Send + Sync>),
@@ -629,6 +751,16 @@ impl TransportError {
     /// carry keys.
     pub(crate) fn reqwest(error: reqwest::Error) -> Self {
         Self::transport(error.without_url())
+    }
+
+    /// Returns the usage of the response this failure discards when its
+    /// request is sent again: what a provider reported with a failure
+    /// inside its stream.
+    pub(crate) fn discarded_usage(&self) -> Option<model::CompletionUsage> {
+        match self {
+            Self::StreamFailed { usage, .. } => usage.as_deref().copied(),
+            _ => None,
+        }
     }
 
     /// Classifies this failure for `provider`, recognizing a context-window
@@ -666,12 +798,39 @@ impl TransportError {
             Self::ResponseBodyTooLarge => model::ModelError::ResponseBodyTooLarge,
             Self::RepetitiveOutput => model::ModelError::RepetitiveOutput,
             Self::StreamFailed {
-                code: Some(code),
+                code,
+                kind,
                 message,
-                status: Some(status),
-            } => streamed_rejection(provider, overflow_markers, status, code, message),
-            Self::StreamFailed { code, message, .. } => {
-                streamed_failure(provider, overflow_markers, code, message)
+                status,
+                usage,
+            } => {
+                // A failure without a code is named by its type.
+                let (code, kind) = match code {
+                    Some(code) => (Some(code), kind),
+                    None => (kind, None),
+                };
+                let kind = kind.as_deref();
+                let error = match (code, status) {
+                    (Some(code), Some(status)) => streamed_rejection(
+                        provider,
+                        overflow_markers,
+                        status,
+                        (code, kind),
+                        message,
+                    ),
+                    (code, _) => {
+                        streamed_failure(provider, overflow_markers, (code, kind), message)
+                    }
+                };
+                // A failed response that reported usage keeps it, so the
+                // request is still charged what it cost.
+                match usage {
+                    Some(usage) => error.with_metadata(
+                        model::CompletionMetadata::new(model::STREAM_FAILURE_REASON)
+                            .with_usage(Some(*usage)),
+                    ),
+                    None => error,
+                }
             }
             error @ Self::Transport(_) => model::ModelError::classified_request(
                 model::ModelErrorType::Transport,

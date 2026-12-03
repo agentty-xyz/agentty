@@ -225,6 +225,7 @@ pub fn ag_harness::bash::BashConfig::with_linux_bubblewrap(self, std::path::Path
 pub fn ag_harness::bash::BashConfig::with_network(self) -> Self
 pub fn ag_harness::bash::BashConfig::with_read(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
 pub fn ag_harness::bash::BashConfig::with_reserved_environment(self, alloc::string::String, alloc::string::String) -> core::result::Result<Self, ag_harness::bash::BashError>
+pub fn ag_harness::bash::BashConfig::with_sandbox_environment(self, alloc::string::String, alloc::string::String) -> core::result::Result<Self, ag_harness::bash::BashError>
 pub fn ag_harness::bash::BashConfig::with_system_reads(self) -> Self
 pub fn ag_harness::bash::BashConfig::with_temporary_directory(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
 pub fn ag_harness::bash::BashConfig::with_unix_socket(self, std::path::PathBuf) -> core::result::Result<Self, ag_harness::bash::BashError>
@@ -560,6 +561,7 @@ pub fn ag_harness::ModelSelector::fmt(&self, &mut core::fmt::Formatter<'_>) -> c
 impl core::marker::StructuralPartialEq for ag_harness::ModelSelector
 #[non_exhaustive] pub enum ag_harness::catalog::PricingSource
 pub ag_harness::catalog::PricingSource::BuiltIn
+pub ag_harness::catalog::PricingSource::Endpoint
 pub ag_harness::catalog::PricingSource::Host
 pub ag_harness::catalog::PricingSource::Mixed
 impl core::clone::Clone for ag_harness::catalog::PricingSource
@@ -1112,6 +1114,7 @@ pub fn ag_harness::event::SessionId::serialize<__S>(&self, __S) -> core::result:
 impl<'de> serde_core::de::Deserialize<'de> for ag_harness::event::SessionId
 pub fn ag_harness::event::SessionId::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub struct ag_harness::event::ToolCallItem
+pub ag_harness::event::ToolCallItem::argument_repairs: alloc::vec::Vec<ag_harness::tool::ArgumentRepair>
 pub ag_harness::event::ToolCallItem::arguments: alloc::string::String
 pub ag_harness::event::ToolCallItem::call_id: alloc::string::String
 pub ag_harness::event::ToolCallItem::duration: core::option::Option<core::time::Duration>
@@ -1349,6 +1352,7 @@ pub ag_harness::lifecycle::TurnErrorType::Cancelled
 pub ag_harness::lifecycle::TurnErrorType::ComparisonRepositoryMismatch
 pub ag_harness::lifecycle::TurnErrorType::ContextBudget
 pub ag_harness::lifecycle::TurnErrorType::Model(ag_harness::model::ModelErrorType)
+pub ag_harness::lifecycle::TurnErrorType::RemovedResultsRefetched
 pub ag_harness::lifecycle::TurnErrorType::RepeatedToolCalls
 pub ag_harness::lifecycle::TurnErrorType::RepositoryRequired
 pub ag_harness::lifecycle::TurnErrorType::RunLimit(ag_harness::LimitKind)
@@ -1924,6 +1928,7 @@ pub use ag_harness::provider::LocalModel
 pub use ag_harness::provider::LocalServer
 pub use ag_harness::provider::LocalServerError
 pub use ag_harness::provider::LocalServerKind
+pub use ag_harness::provider::RunningModel
 #[non_exhaustive] pub enum ag_harness::provider::Auth
 pub ag_harness::provider::Auth::Bearer(alloc::string::String)
 pub ag_harness::provider::Auth::Credential(alloc::rcs::arc::Arc<dyn ag_harness::provider::CredentialSource>)
@@ -2026,6 +2031,9 @@ pub ag_harness::provider::ModelConfigurationError::BaseUrl::name: &'static str
 pub ag_harness::provider::ModelConfigurationError::Environment
 pub ag_harness::provider::ModelConfigurationError::Environment::name: &'static str
 pub ag_harness::provider::ModelConfigurationError::Environment::source: std::env::VarError
+pub ag_harness::provider::ModelConfigurationError::InvalidSwitch
+pub ag_harness::provider::ModelConfigurationError::InvalidSwitch::name: &'static str
+pub ag_harness::provider::ModelConfigurationError::InvalidSwitch::value: alloc::string::String
 pub ag_harness::provider::ModelConfigurationError::InvalidTokenCount
 pub ag_harness::provider::ModelConfigurationError::InvalidTokenCount::name: &'static str
 pub ag_harness::provider::ModelConfigurationError::InvalidTokenCount::value: alloc::string::String
@@ -2071,6 +2079,7 @@ pub const fn ag_harness::provider::ModelProvider::known_models(self) -> &'static
 pub fn ag_harness::provider::ModelProvider::local_server(self, impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>) -> core::result::Result<core::option::Option<ag_router::local_server::LocalServer>, ag_harness::provider::ModelConfigurationError>
 pub fn ag_harness::provider::ModelProvider::model_spec(self, &str) -> core::option::Option<ag_harness::catalog::ModelSpec>
 pub fn ag_harness::provider::ModelProvider::pricing(self, &str) -> core::option::Option<ag_harness::catalog::Pricing>
+pub fn ag_harness::provider::ModelProvider::reported_profile(self, impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>, ag_router::local_server::RunningModel) -> core::result::Result<core::option::Option<ag_harness::model::ModelProfile>, ag_harness::provider::ModelConfigurationError>
 pub const fn ag_harness::provider::ModelProvider::requires_api_key(self) -> bool
 pub const fn ag_harness::provider::ModelProvider::requires_sign_in(self) -> bool
 pub fn ag_harness::provider::ModelProvider::running_profile(self, impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>, u64) -> core::result::Result<core::option::Option<ag_harness::model::ModelProfile>, ag_harness::provider::ModelConfigurationError>
@@ -2274,6 +2283,7 @@ pub fn ag_harness::provider::ProviderSpec::with_query(self, impl core::convert::
 pub fn ag_harness::provider::ProviderSpec::with_reasoning(self, ag_harness::provider::ReasoningMapping) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_reasoning_family(self, ag_harness::model::ReasoningFamily) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_reasoning_text_replay(self, bool) -> Self
+pub fn ag_harness::provider::ProviderSpec::with_reported_cost(self, bool) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_response_format_with_tools(self, bool) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_retry(self, ag_harness::provider::RetryPolicy) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_structured_output(self, ag_harness::StructuredOutputMode) -> Self
@@ -2294,6 +2304,8 @@ pub fn ag_harness::provider::RetryPolicy::with_jitter(self, ag_harness::provider
 pub fn ag_harness::provider::RetryPolicy::with_max_attempts(self, u32) -> Self
 pub fn ag_harness::provider::RetryPolicy::with_max_backoff(self, core::time::Duration) -> Self
 pub fn ag_harness::provider::RetryPolicy::with_max_connection_retries(self, u32) -> Self
+pub fn ag_harness::provider::RetryPolicy::with_max_rate_limit_backoff_wait(self, core::time::Duration) -> Self
+pub fn ag_harness::provider::RetryPolicy::with_max_rate_limit_wait(self, core::time::Duration) -> Self
 pub fn ag_harness::provider::RetryPolicy::with_max_retry_after(self, core::time::Duration) -> Self
 pub fn ag_harness::provider::RetryPolicy::with_retried(self, ag_harness::provider::RetryKind, bool) -> Self
 impl core::clone::Clone for ag_harness::provider::RetryPolicy
@@ -2347,10 +2359,12 @@ pub const ag_harness::provider::GPT_6_ASTRA: &str
 pub const ag_harness::provider::GPT_6_LUNA: &str
 pub const ag_harness::provider::KIMI_K2_6: &str
 pub const ag_harness::provider::KIMI_K3: &str
+pub const ag_harness::provider::MAX_REPORTED_CONTEXT_WINDOW_TOKENS: u64
 pub const ag_harness::provider::MUSE_SPARK_1_3: &str
 pub const ag_harness::provider::MUSE_SPARK_1_3_CONTRIBUTOR: &str
 pub const ag_harness::provider::OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV: &str
 pub const ag_harness::provider::OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV: &str
+pub const ag_harness::provider::OPENAI_COMPATIBLE_REPORTED_COST_ENV: &str
 pub const ag_harness::provider::QWEN3_7_FLASH: &str
 pub const ag_harness::provider::QWEN3_8_FLASH: &str
 pub const ag_harness::provider::QWEN3_8_MAX: &str
@@ -2640,6 +2654,34 @@ pub const ag_harness::store::SQLITE_BUSY_TIMEOUT: core::time::Duration
 pub trait ag_harness::store::SessionStore: StoreBackend
 impl<T: StoreBackend> ag_harness::store::SessionStore for T
 pub mod ag_harness::tool
+#[non_exhaustive] pub enum ag_harness::tool::ArgumentRepair
+pub ag_harness::tool::ArgumentRepair::ConvertedScalar
+pub ag_harness::tool::ArgumentRepair::DecodedString
+pub ag_harness::tool::ArgumentRepair::DroppedPlaceholder
+impl core::clone::Clone for ag_harness::tool::ArgumentRepair
+pub fn ag_harness::tool::ArgumentRepair::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::tool::ArgumentRepair
+impl core::cmp::Ord for ag_harness::tool::ArgumentRepair
+pub fn ag_harness::tool::ArgumentRepair::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ag_harness::tool::ArgumentRepair
+pub fn ag_harness::tool::ArgumentRepair::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for ag_harness::tool::ArgumentRepair
+pub fn ag_harness::tool::ArgumentRepair::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ag_harness::tool::ArgumentRepair
+pub fn ag_harness::tool::ArgumentRepair::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ag_harness::tool::ArgumentRepair
+pub fn ag_harness::tool::ArgumentRepair::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ag_harness::tool::ArgumentRepair
+impl core::marker::StructuralPartialEq for ag_harness::tool::ArgumentRepair
+impl schemars::JsonSchema for ag_harness::tool::ArgumentRepair
+pub fn ag_harness::tool::ArgumentRepair::inline_schema() -> bool
+pub fn ag_harness::tool::ArgumentRepair::json_schema(&mut schemars::generate::SchemaGenerator) -> schemars::schema::Schema
+pub fn ag_harness::tool::ArgumentRepair::schema_id() -> alloc::borrow::Cow<'static, str>
+pub fn ag_harness::tool::ArgumentRepair::schema_name() -> alloc::borrow::Cow<'static, str>
+impl serde_core::ser::Serialize for ag_harness::tool::ArgumentRepair
+pub fn ag_harness::tool::ArgumentRepair::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for ag_harness::tool::ArgumentRepair
+pub fn ag_harness::tool::ArgumentRepair::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub enum ag_harness::tool::ReadAction
 pub ag_harness::tool::ReadAction::Diff
 pub ag_harness::tool::ReadAction::File
@@ -3340,6 +3382,9 @@ pub ag_harness::turn::TurnError::LimitReached::limit: ag_harness::LimitKind
 pub ag_harness::turn::TurnError::MessageJournal::source: alloc::boxed::Box<ag_harness::SessionError>
 pub ag_harness::turn::TurnError::Model(ag_harness::model::ModelError)
 pub ag_harness::turn::TurnError::Read(ag_harness::tool::ReadError)
+#[non_exhaustive] pub ag_harness::turn::TurnError::RemovedResultsRefetched
+pub ag_harness::turn::TurnError::RemovedResultsRefetched::fetches: usize
+pub ag_harness::turn::TurnError::RemovedResultsRefetched::tool: alloc::string::String
 #[non_exhaustive] pub ag_harness::turn::TurnError::RepeatedToolCalls
 pub ag_harness::turn::TurnError::RepeatedToolCalls::repeats: usize
 pub ag_harness::turn::TurnError::RepeatedToolCalls::tool: alloc::string::String
@@ -3465,6 +3510,23 @@ impl<'a> core::future::into_future::IntoFuture for ag_harness::turn::OneShotTurn
 pub type ag_harness::turn::OneShotTurn<'a>::IntoFuture = core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = <ag_harness::turn::OneShotTurn<'a> as core::future::into_future::IntoFuture>::Output> + core::marker::Send + 'a)>>
 pub type ag_harness::turn::OneShotTurn<'a>::Output = core::result::Result<ag_harness::turn::TurnOutcome, ag_harness::turn::TurnError>
 pub fn ag_harness::turn::OneShotTurn<'a>::into_future(self) -> Self::IntoFuture
+pub struct ag_harness::turn::RepairedToolCall
+impl ag_harness::turn::RepairedToolCall
+pub fn ag_harness::turn::RepairedToolCall::call_index(&self) -> usize
+pub fn ag_harness::turn::RepairedToolCall::repairs(&self) -> &[ag_harness::tool::ArgumentRepair]
+pub fn ag_harness::turn::RepairedToolCall::tool(&self) -> &str
+impl core::clone::Clone for ag_harness::turn::RepairedToolCall
+pub fn ag_harness::turn::RepairedToolCall::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::turn::RepairedToolCall
+impl core::cmp::PartialEq for ag_harness::turn::RepairedToolCall
+pub fn ag_harness::turn::RepairedToolCall::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::turn::RepairedToolCall
+pub fn ag_harness::turn::RepairedToolCall::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_harness::turn::RepairedToolCall
+impl serde_core::ser::Serialize for ag_harness::turn::RepairedToolCall
+pub fn ag_harness::turn::RepairedToolCall::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for ag_harness::turn::RepairedToolCall
+pub fn ag_harness::turn::RepairedToolCall::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 pub struct ag_harness::turn::SessionTurn<'a>
 impl<'a> ag_harness::turn::SessionTurn<'a>
 pub fn ag_harness::turn::SessionTurn<'a>::host_id(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -3563,6 +3625,7 @@ pub fn ag_harness::turn::TurnReport::model_requests(&self) -> &[ag_harness::turn
 pub fn ag_harness::turn::TurnReport::output_continuations(&self) -> usize
 pub fn ag_harness::turn::TurnReport::output_corrections(&self) -> usize
 pub fn ag_harness::turn::TurnReport::output_incomplete(&self) -> bool
+pub fn ag_harness::turn::TurnReport::repaired_tool_calls(&self) -> &[ag_harness::turn::RepairedToolCall]
 pub fn ag_harness::turn::TurnReport::repetition_nudges(&self) -> usize
 pub fn ag_harness::turn::TurnReport::sandbox_warning(&self) -> core::option::Option<&ag_harness::sandbox::SandboxWarning>
 pub fn ag_harness::turn::TurnReport::structured_output_fallbacks(&self) -> &[ag_harness::turn::StructuredOutputFallback]
@@ -4057,6 +4120,9 @@ pub ag_harness::TurnError::LimitReached::limit: ag_harness::LimitKind
 pub ag_harness::TurnError::MessageJournal::source: alloc::boxed::Box<ag_harness::SessionError>
 pub ag_harness::TurnError::Model(ag_harness::model::ModelError)
 pub ag_harness::TurnError::Read(ag_harness::tool::ReadError)
+#[non_exhaustive] pub ag_harness::TurnError::RemovedResultsRefetched
+pub ag_harness::TurnError::RemovedResultsRefetched::fetches: usize
+pub ag_harness::TurnError::RemovedResultsRefetched::tool: alloc::string::String
 #[non_exhaustive] pub ag_harness::TurnError::RepeatedToolCalls
 pub ag_harness::TurnError::RepeatedToolCalls::repeats: usize
 pub ag_harness::TurnError::RepeatedToolCalls::tool: alloc::string::String
@@ -4724,6 +4790,7 @@ pub fn ag_harness::turn::TurnReport::model_requests(&self) -> &[ag_harness::turn
 pub fn ag_harness::turn::TurnReport::output_continuations(&self) -> usize
 pub fn ag_harness::turn::TurnReport::output_corrections(&self) -> usize
 pub fn ag_harness::turn::TurnReport::output_incomplete(&self) -> bool
+pub fn ag_harness::turn::TurnReport::repaired_tool_calls(&self) -> &[ag_harness::turn::RepairedToolCall]
 pub fn ag_harness::turn::TurnReport::repetition_nudges(&self) -> usize
 pub fn ag_harness::turn::TurnReport::sandbox_warning(&self) -> core::option::Option<&ag_harness::sandbox::SandboxWarning>
 pub fn ag_harness::turn::TurnReport::structured_output_fallbacks(&self) -> &[ag_harness::turn::StructuredOutputFallback]

@@ -22,7 +22,11 @@ const STREAM_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 /// Fragments of one kind concatenate, in order, to the streamed content of
 /// that kind. The completion the request returns stays authoritative: it is
 /// decoded from the whole response exactly as an unstreamed one would be,
-/// and a response that fails after streaming began returns its error.
+/// and a response that fails after streaming began returns its error. A
+/// response its provider fails inside the stream with a retried failure is
+/// discarded and its request sent again: the [`crate::RetryNotice`] of that
+/// retry ends the discarded response's fragments, and the retried response
+/// reports its own from the start.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum ResponseDelta {

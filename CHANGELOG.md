@@ -7,6 +7,196 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [v0.24.0] - 2026-12-01
+
+### Added
+
+- `agentty`: let a session hold several execution graphs. `/graph` starts a new graph or
+  extends one of up to eight shown graphs, each with a short purpose label and an
+  ordinal that stays with it for the life of the session. The sidebar, inspector,
+  composer title, and notices name a graph by its label, and an unclear target becomes a
+  question instead of a guess.
+- `agentty`: let graph nodes have children, shown under their parent, and let a writer
+  node run standalone in a worktree of its own, on its own unpushed branch. A session
+  holds at most 10 such worktrees. The graph inspector shows how many are in use and the
+  disk space they take, worktrees that nodes no longer need are freed, and canceling or
+  deleting the session discards the unpublished work.
+- `agentty`: start graph nodes as soon as their dependencies and resources allow, not
+  after their whole wave, and share notes between nodes through a session document.
+  Withdraw nodes that have not started, or cancel one running node, from the inspector
+  without losing the rest of the graph.
+- `agentty`: add the global `Graph Writers` setting. Graph writers of every session
+  share one pool of build slots and queue for a slot, and their build commands get lower
+  `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `RUST_TEST_THREADS`, `AGENTTY_BUILD_JOBS`,
+  and `MAKEFLAGS` job counts. The `Free Disk Floor` setting now bounds the space
+  standalone worktrees take and appears among the global settings.
+- `agentty`: let an orchestrated session's chat manage its graphs. After the first
+  `/graph` approval, chat turns read a status brief of the session's graphs, can start
+  and extend graphs within the session's pool without an approval step, can withdraw or
+  cancel nodes, and say once what settled. Automatic turns start when the session goes
+  quiet, run read-only and offline, and every start, stop, and refusal shows in the
+  chat. `O` in the graph view switches the orchestrator and its automatic turns off and
+  on.
+- `agentty`: check in the background whether a session may publish its node worktrees,
+  and review a branch before opening its pull request. Nothing is pushed for nodes yet.
+- `agentty`: add `agentty run`, a headless command that runs one session from a script
+  through the same path as an interactive session, and a manual live benchmark built on
+  it. `--agent` picks the native harness (the default) or the Claude, Codex, or
+  Antigravity CLI, and the JSON summary names the agent and reports cache-write tokens.
+  Close the terminal app first, because both need the Agentty root to themselves.
+- `agentty`: sync every running and review-ready session of the active project from the
+  session list with `r` after confirmation; `s` still syncs only the active project
+  branch.
+- `agentty`: open a trajectory tree and inspector for `ag-harness` sessions with `T` in
+  session view, and choose `ag-harness` models as the default fast and review models. A
+  review model that is not ready falls back to the Default Smart Model.
+- `agentty`: ask before a native-harness command that the sandbox blocked runs on the
+  host. Approving a command for the session lasts until the session ends.
+- `agentty`: animate the nerpa surfacing and diving in the session chat.
+- `agentty`: share compiled crates between worktrees through `sccache` 0.20.1 or newer
+  to speed up builds across checkouts.
+- `ag-harness`: load `AGENTS.md` instruction files in sessions: the global one from
+  Agentty's data directory, the worktree root's, and those of the subfolders a session
+  works in.
+- `ag-harness`: ship prebuilt binaries in releases, installable from the release
+  archives, the shell installer, or Homebrew without a Rust toolchain.
+- `ag-harness`: add an `initialize` handshake to the `serve` protocol, let clients
+  declare their own tools that the server calls back, add an unpublished Python client
+  in the repository, and add a `search` option to the `read` tool (breaking: `serve`
+  clients must send `initialize` first, or every other request fails with `-32002`).
+- `ag-harness`: add an opt-in fixed-window quota to `SharedBudget` that fails fast
+  (`budget::Quota`, `QuotaBalance`, `Balance::quota`, and `LimitKind::WindowQuota`).
+- `ag-router`: add `StructuredOutputMode` and structured-output accessors on
+  `ProviderSpec` and `Router`, `GenerationOptions::structured_output`, and
+  `ModelError::RepetitiveOutput` (breaking for code that builds `GenerationOptions` with
+  a struct literal or matches every `ModelError` variant).
+- `ag-remote`: publish a JSON Schema and TypeScript types for the remote-control frames
+  and export them in standards version 4. The wire format and `PROTOCOL_VERSION` are
+  unchanged.
+- `ag-git`, `ag-forge`, and `ag-session`: add the reads and decisions that publishing a
+  node worktree needs, such as reading a branch's pull or merge requests in any state,
+  reading a range of commits as the objects a push would send, and pushing a node's head
+  under the lease its record keeps (breaking for outside implementors of `GitClient` and
+  for users of `NodePublishProblem`, `RemoteRefusal`, and `CommitPushOutcome`).
+- `ag-session`: add `node_stacks`, `NodeStack`, and `StackMember`, which order a graph's
+  node pull requests into stacks from the graph's shape.
+- docs site: show the repository's star count in the header, add high-contrast text
+  tokens for readers whose system asks for more contrast, and extend the design guide to
+  native apps.
+
+### Changed
+
+- `agentty`: retry transient provider errors and dropped streams by default, so sessions
+  recover from brief outages by themselves. A run that still fails can take longer to
+  report it. Library callers of `RetryPolicy::default()` get the retries too; pass
+  `RetryPolicy::none()` to keep the old behavior.
+- `agentty`: in native-harness sessions, wait out a provider's request rate limit and
+  say why the turn is waiting, instead of failing the turn, and retry a provider error
+  that arrives inside a stream. `429` retries no longer count against the retry policy's
+  attempt limit; two new `ag-router` policy settings bound the waiting.
+- `agentty`: use the context window an OpenAI-compatible server reports for its model,
+  and show which window a session runs with. Set `OPENAI_COMPATIBLE_CONTEXT_WINDOW` to
+  keep a fixed value.
+- `agentty`: send fewer input tokens on every turn with a shorter turn policy, answer
+  schema, and harness tool definitions, and send title and reply-decision requests
+  without instruction files or tools. A persistent provider conversation receives its
+  full instructions once more after upgrading, and on harness models a refined session
+  title is in English whatever a project's language instruction says (breaking for
+  exhaustive matches on the `ag-contracts` request kind, which gains a variant).
+- `agentty`: bound each model request's output in native-harness sessions. An over-long
+  response now stops at the bound and keeps its partial answer, marked incomplete, where
+  the turn used to fail and lose it. `chatgpt/` plan models accept no bound and stay
+  uncapped (breaking: `ModelError::IncompleteResponse` gains a `tail` field, and new
+  incomplete or truncated variants appear in run output and the published schemas).
+- `agentty`: ask Anthropic models for structured output in the prompt, with native JSON
+  as a per-provider or per-model setting, and stop a looping stream early instead of
+  letting it run to the token limit. Make the final answer forgiving for local and
+  reasoning models on OpenAI-compatible servers, and make the `read` tool easier for
+  models to call.
+- `agentty`: compact a long `AutoCompact` session's history before it outgrows its byte
+  limit, where it used to drop the oldest turns silently. An existing long session
+  catches up with one compaction per turn.
+- `agentty`: replace a session's remote branch only over the commit the session last
+  pushed. A publish, automatic push, or review request stops and names the commit it
+  found when the remote branch holds anything else, and a remote branch deleted after
+  its pull request merged is created again by the next push.
+- `agentty`: keep the turn status headline steady and show the current activity as muted
+  detail beside it, with status words instead of the repeated running call.
+- `agentty`: run commit hooks in the sandbox instead of on the host. Hooks that write
+  the Git index, such as those of prek and pre-commit, work again for automatic commits
+  on every backend, but the index changes they make are discarded, and hooks that write
+  references, such as `git stash`, fail. Where the native sandbox cannot run, a project
+  with a `pre-commit` hook can no longer squash-merge or resolve sync conflicts through
+  Agentty.
+- `agentty`: allow anonymous Unix-domain socket pairs in the Linux sandbox so tools on
+  async runtimes start, and hide Podman machine keys and registry logins from sandboxed
+  commands.
+- `agentty`: keep finished turns, without repeating their questions, when the base
+  branch moves mid-turn in `ag-harness` sessions whose commands run outside the sandbox.
+  Their commit and publish wait until the next turn.
+- `agentty`: record the usage and cost of failed model requests, so totals include
+  tokens that used to be missing.
+- `agentty`: keep mentions and issue references out of standalone node commit messages
+  by inserting a space after their sign.
+- `agentty`: let `Free Disk Floor` values below 20 GiB reserve only that floor per
+  unmeasured worktree, and nothing at 0 GiB, instead of 20 GiB each.
+- `ag-harness`: classify every turn failure with one stored `ErrorKind`, and carry
+  sandbox escape requests and the escape policy in run events and the `serve` schemas
+  (breaking for embedders that read the old string values; stored values migrate when
+  the database opens).
+- `ag-relay`: bound what the relay holds for clients that stop reading, and let refused
+  and closed remote-control peers read the frames sent before the close, such as a
+  refusal's reason (breaking: `RelayLimits` gains three public fields, and a shutdown
+  with a client that never answers can take up to one second).
+- `ag-session`: scope graph admission conflicts to each environment, locate node
+  environments through a host port, and add `GraphNodeStatus::Withdrawn`,
+  `GraphBlockedReason::Withdrawn`, `GraphRepository::withdraw_node`, and
+  `GraphRepository::cancel_node` (breaking for callers of
+  `GraphDispatchRepository::claim`, `GraphRunRequest`, and `GraphExecutor::run_ready`,
+  and for code that matches these enums exhaustively or implements the trait).
+- `ag-contracts`: carry graph directives and the orchestrator brief in session turns
+  (breaking for code that builds `AgentResponse` or `TurnRequest` with struct literals).
+- `ag-store`: add migrations that run automatically when the store opens. An older build
+  cannot open a store this version migrated.
+
+### Fixed
+
+- `agentty`: keep the automatic review after a graph from going missing when an
+  automatic turn interrupts it or outruns its diff, and keep a finished focused review
+  through an automatic turn.
+- `agentty`: read a GitLab merge request that is being merged as open for that moment
+  instead of closed.
+- `agentty`: keep native-harness turns going when a model returns one empty response,
+  asks an unusable clarification question, or needs its own tool call arguments replayed
+  as written, and end a turn that keeps re-reading results removed to fit the context
+  window with a clear reason instead of looping.
+- `agentty`: note a likely sandbox denial on a failed command even when a pipeline hides
+  the failure.
+
+### Removed
+
+- `agentty`: stop running the `commit-msg`, `prepare-commit-msg`, `post-commit`, and
+  `pre-push` hooks for Agentty's own Git commands. Projects that use Git LFS run
+  `git lfs push` themselves after Agentty pushes.
+- `agentty`: stop showing context use and estimated cost in the session input footer.
+  Open `/usage` to see them between turns.
+
+### Security
+
+- `agentty`: move to `snow` 0.10.2 and `curve25519-dalek` 5.1.0, fixing
+  RUSTSEC-2026-0626 in the remote-control handshake and RUSTSEC-2026-0620.
+- `agentty`: run Agentty's own Git commands on the host without hooks defined in
+  configuration, including files that conditional includes name, without external diff
+  or textconv drivers, repository-chosen upload-pack or receive-pack programs, or
+  inherited command-line configuration, and, on Git versions that support it, without
+  lazy fetches of missing objects, so Git configuration that a session can write cannot
+  run a program outside the sandbox.
+
+### Contributors
+
+- @andagaev
+- @minev-dev
+
 ## [v0.23.0] - 2026-11-27
 
 ### Added

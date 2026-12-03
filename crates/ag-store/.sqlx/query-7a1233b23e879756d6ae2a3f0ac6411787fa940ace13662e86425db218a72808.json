@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE task_worktree\nSET restack_from_commit = ?,\n    restack_from_base_ref = base_ref,\n    restack_from_base_commit = base_commit,\n    base_ref = ?,\n    base_commit = ?,\n    updated_at = ?\nWHERE session_id = ?\n  AND id = ?\n  AND state = 'ready'\n  AND restack_from_commit IS NULL\n  AND base_ref = ?\n  AND base_commit = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "7a1233b23e879756d6ae2a3f0ac6411787fa940ace13662e86425db218a72808"
+}

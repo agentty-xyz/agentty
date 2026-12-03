@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::{env, fmt};
 
-use ag_router::LocalServer;
 use ag_router::chatgpt::ChatGptAuthError;
 #[cfg(feature = "providers-openai")]
 use ag_router::chatgpt::ChatGptCredentials;
+use ag_router::{LocalServer, RunningModel};
 use thiserror::Error;
 
 use super::{anthropic, chatgpt, kimi, muse, openai, openai_compatible, qwen};
@@ -337,7 +337,8 @@ impl ModelProvider {
     /// models the harness cannot know, so its profile comes from
     /// `OPENAI_COMPATIBLE_CONTEXT_WINDOW` (default 32,768 tokens) and
     /// `OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS` (default 8,192), weighed the
-    /// same way.
+    /// same way; [`Self::reported_profile`] sizes it to what the server
+    /// reports instead.
     ///
     /// # Errors
     ///
@@ -380,9 +381,34 @@ impl ModelProvider {
         environment: impl FnMut(&str) -> Result<String, env::VarError>,
         running_context_window: u64,
     ) -> Result<Option<ModelProfile>, ModelConfigurationError> {
+        self.reported_profile(environment, RunningModel::loaded(running_context_window))
+    }
+
+    /// Returns the profile of a model the server reports `running` for, as
+    /// [`LocalServer::running_model`] reads it, or `None` for providers
+    /// whose catalog models the host profiles itself.
+    ///
+    /// For [`Self::OpenAiCompatible`], a window the server enforces, such as
+    /// the one Ollama loaded or vLLM's `max_model_len`, caps a larger
+    /// declared `OPENAI_COMPATIBLE_CONTEXT_WINDOW`, like
+    /// [`Self::running_profile`]. A window the models API only states the
+    /// model supports sizes the profile without a declared one, which it
+    /// never lowers, and counts up to
+    /// [`super::MAX_REPORTED_CONTEXT_WINDOW_TOKENS`]. An undeclared output
+    /// reservation is a quarter of the window, at most 8,192 tokens and the
+    /// largest response the server reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelConfigurationError`] like [`Self::declared_profile`].
+    pub fn reported_profile(
+        self,
+        environment: impl FnMut(&str) -> Result<String, env::VarError>,
+        running: RunningModel,
+    ) -> Result<Option<ModelProfile>, ModelConfigurationError> {
         match self {
             Self::OpenAiCompatible => {
-                openai_compatible::running_profile(environment, running_context_window).map(Some)
+                openai_compatible::running_profile(environment, running).map(Some)
             }
             Self::Anthropic
             | Self::ChatGpt
@@ -420,12 +446,14 @@ impl ModelProvider {
     }
 
     /// Builds the client, or fails for a provider whose family feature is
-    /// not compiled in.
+    /// not compiled in. Only [`Self::OpenAiCompatible`] weighs
+    /// `reported_cost`, whether to read the cost its endpoint reports.
     fn client(
         self,
         credential: Credential,
         base_url: String,
         model: String,
+        reported_cost: bool,
     ) -> Result<ModelClient, ModelConfigurationError> {
         let (api_key, auth_file) = match credential {
             Credential::ApiKey(api_key) => (api_key, None::<PathBuf>),
@@ -464,13 +492,14 @@ impl ModelProvider {
                 model,
             }),
             #[cfg(feature = "providers-compat")]
-            Self::OpenAiCompatible => {
-                ModelClient::openai_compatible(openai_compatible::OpenAiCompatibleConfig {
+            Self::OpenAiCompatible => ModelClient::openai_compatible_reporting(
+                openai_compatible::OpenAiCompatibleConfig {
                     api_key,
                     base_url,
                     model,
-                })
-            }
+                },
+                reported_cost,
+            ),
             #[cfg(feature = "providers-compat")]
             Self::Qwen => ModelClient::qwen(qwen::QwenConfig {
                 api_key: api_key.unwrap_or_default(),
@@ -478,14 +507,14 @@ impl ModelProvider {
                 model,
             }),
             // `client_from_environment` rejects a disabled family first; its
-            // credential and endpoint go unused here.
+            // credential, endpoint, and settings go unused here.
             #[cfg(not(all(
                 feature = "providers-anthropic",
                 feature = "providers-compat",
                 feature = "providers-openai"
             )))]
             provider => {
-                drop((api_key, auth_file, base_url, model));
+                drop((api_key, auth_file, base_url, model, reported_cost));
 
                 return Err(ModelConfigurationError::ProviderDisabled { provider });
             }
@@ -600,9 +629,12 @@ impl ModelConfiguration {
     ///
     /// [`ModelProvider::ChatGpt`] reads the credential file set by
     /// [`Self::auth_file`], else the one `CHATGPT_AUTH_FILE` names, and
-    /// requires the user to have signed in. A provider this build omits
-    /// fails with [`ModelConfigurationError::ProviderDisabled`] before any
-    /// variable or credential file is read.
+    /// requires the user to have signed in.
+    /// [`ModelProvider::OpenAiCompatible`] reads the cost its endpoint
+    /// reports unless `OPENAI_COMPATIBLE_REPORTED_COST` is `0` or `false`.
+    /// A provider this build omits fails with
+    /// [`ModelConfigurationError::ProviderDisabled`] before any variable or
+    /// credential file is read.
     pub fn client_from_environment(
         mut self,
         mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
@@ -622,9 +654,12 @@ impl ModelConfiguration {
         // Only the disabled `ChatGPT` provider signs in.
         #[cfg(not(feature = "providers-openai"))]
         let credential = self.api_key_credential(&mut environment)?;
+        let reported_cost = self.provider == ModelProvider::OpenAiCompatible
+            && openai_compatible::reported_cost(&mut environment)?;
         let base_url = self.resolve_base_url(environment)?;
 
-        self.provider.client(credential, base_url, self.model)
+        self.provider
+            .client(credential, base_url, self.model, reported_cost)
     }
 
     /// Returns the provider's API key, or `None` when it is optional and
@@ -715,6 +750,14 @@ pub enum ModelConfigurationError {
         name: &'static str,
         /// Environment lookup failure.
         source: env::VarError,
+    },
+    /// An on/off setting is none of `1`, `true`, `0`, and `false`.
+    #[error("{name} must be `1`, `true`, `0`, or `false`, not `{value}`")]
+    InvalidSwitch {
+        /// Environment variable holding the setting.
+        name: &'static str,
+        /// Rejected value.
+        value: String,
     },
     /// A declared token count is not a positive integer.
     #[error("{name} must be a positive token count, not `{value}`")]

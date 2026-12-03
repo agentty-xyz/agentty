@@ -92,9 +92,10 @@ A `/graph` request enters through the gateway, and an approved proposal publishe
 graph whose driver dispatches ready nodes under shared limits. In an orchestrated
 session the chat turn, also one the host starts on settled work, reads a brief of these
 records and answers with directives, applied through the gateway or a store transaction;
-see [Orchestrator](@/docs/core-components/execution-components/orchestrator.md). Node
-worktree publishing goes as far as a push, but no publish decision is recorded yet, so
-no worktree is pushed.
+see [Orchestrator](@/docs/core-components/execution-components/orchestrator.md). A
+standalone node's branch is published as a draft pull request, restacked, and followed
+up on by the host, but no publish decision is recorded yet, so no worktree gets that
+far.
 
 - **Control plane:** the
   [Command Gateway](@/docs/core-components/control-plane/command-gateway.md) admits

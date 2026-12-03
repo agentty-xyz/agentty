@@ -11,9 +11,10 @@ use std::fmt;
 use std::num::NonZeroU64;
 
 use serde::{Deserialize, Deserializer, Serialize, de};
-use serde_json::{Number, Value, json};
+use serde_json::{Map, Number, Value, json};
 use thiserror::Error;
 
+pub use crate::argument_repair::ArgumentRepair;
 use crate::bash::{
     BashArguments, BashConfig, Capability, Enforcement, MAX_OUTSIDE_SANDBOX_REASON_CHARS,
 };
@@ -24,25 +25,28 @@ pub use crate::tool_handler::{
     ToolSetError,
 };
 pub use crate::write::{WriteError, WriteOutput};
-use crate::{ComparisonBase, model, schema_contract, write};
+use crate::{ComparisonBase, argument_repair, model, schema_contract, write};
 
 /// `bash` isolation clause when the executor enforces nothing.
-const BASH_UNSANDBOXED: &str = "Run Bash directly on the host without a sandbox. Commands run \
-                                with the host process's own access; writes and network access are \
-                                not restricted by the harness.";
+const BASH_UNSANDBOXED: &str = "Run Bash on the host without a sandbox: commands have the host \
+                                process's own file and network access.";
 /// `bash` isolation clause when only the filesystem policy is enforced.
-const BASH_FILE_SYSTEM_SANDBOX: &str = "Run Bash inside a host filesystem sandbox. Workspace \
-                                        reads are allowed; writes require host grants. Network \
-                                        access is not restricted by the harness.";
+const BASH_FILE_SYSTEM_SANDBOX: &str = "Run Bash in a host filesystem sandbox: workspace reads \
+                                        are allowed, writes need host grants, and network access \
+                                        is unrestricted.";
 /// `bash` isolation clause when filesystem and network policy are enforced.
-const BASH_FULL_SANDBOX: &str = "Run Bash inside the host sandbox. Workspace reads are allowed; \
-                                 writes require host grants. Network access is denied.";
+const BASH_FULL_SANDBOX: &str = "Run Bash in the host sandbox: workspace reads are allowed, \
+                                 writes need host grants, and network access is denied.";
 /// `bash` clause on the repository's Git metadata, which every enforcing
 /// executor keeps read-only.
-const BASH_READ_ONLY_GIT: &str = "Git metadata is read-only: `git status`, `git diff`, and `git \
-                                  log` work, but staging, committing, stashing, and creating or \
-                                  switching branches fail. Do not retry them; the host commits \
-                                  your changes after the turn.";
+const BASH_READ_ONLY_GIT: &str =
+    "Git metadata is read-only: `git status`, `git diff`, and `git log` work, but staging, \
+     committing, stashing, and creating or switching branches fail. Do not retry them; the host \
+     commits your changes after the turn. Hook runners that stash the work tree fail the same \
+     way; pass explicit files (e.g. `--files <paths>`).";
+/// `bash` clause naming the granted temporary directory, for an enforcing
+/// executor whose configuration has one.
+const BASH_TEMPORARY_DIRECTORY: &str = "Write scratch files under `$TMPDIR`, not `/tmp`.";
 /// Start of the `bash` clause naming programs excluded from the sandbox.
 const BASH_EXCLUDED_PREFIX: &str = "Programs excluded from the sandbox:";
 /// End of the `bash` clause naming programs excluded from the sandbox.
@@ -55,77 +59,68 @@ const BASH_EXCLUDED_SUFFIX: &str = "A command that starts with one of them and c
 /// honours the model's requests to run commands outside the sandbox.
 const BASH_UNSANDBOXED_REQUESTS: &str =
     "If the sandbox blocks a command that genuinely needs to run outside it, call `bash` again \
-     with the same command and `outside_sandbox_reason` explaining why. The host asks the user, \
-     and the command runs outside the sandbox, with the user's full access, only if they approve. \
-     Omit `outside_sandbox_reason` for commands that work inside the sandbox.";
+     with the same command and `outside_sandbox_reason`. The command then runs outside the \
+     sandbox, with the user's full access, only if the user approves.";
 /// Schema description of the `bash` `outside_sandbox_reason` argument.
-const BASH_REASON_PARAMETER: &str =
-    "Why this command must run outside the sandbox, shown to the user who decides whether it may.";
+const BASH_REASON_PARAMETER: &str = "Why the command must run outside the sandbox, shown to the \
+                                     user. Omit it for commands that work inside the sandbox.";
 /// `bash` limits that hold for every executor.
 const BASH_LIMITS: &str = "Output and duration are bounded; long output keeps each stream's start \
                            and end. Applied writes are not rolled back.";
-const READ_DESCRIPTION: &str = concat!(
-    "Inspect the repository with one bounded read-only action. Use `file` with `path` and ",
-    "optional `offset`/`limit` for worktree text; `list` with optional `path`/`limit`; ",
-    "`search` with `query` and optional `path`/`limit`/`ignore_case`; `diff` with optional ",
-    "`path` for changes from the host-selected commit; or `show` with `path`, `side` (`base` or ",
-    "`head`), and optional `offset`/`limit`. Paths are relative to the repository root; absolute ",
-    "paths inside it also work. Search queries are literal, case-sensitive strings, not regular ",
-    "expressions. File/show offsets are one-based line numbers and limits count lines. If ",
-    "truncated, continue file/show at next_offset; narrow list/search/diff when no continuation ",
-    "is supplied."
-);
-/// `read` description when the host configured no comparison base.
-const READ_DESCRIPTION_WITHOUT_BASE: &str = concat!(
-    "Inspect repository worktree text with file, list, or search, or use show with side head ",
-    "for committed text. No comparison base is configured; diff and show(base) are unavailable. ",
-    "File and show accept path and optional offset/limit; list accepts optional path/limit; ",
-    "search requires a literal, case-sensitive query (not a regex) and accepts optional ",
-    "path/limit/ignore_case. Paths are relative to the repository root; absolute paths inside ",
-    "it also work. File/show offsets are one-based lines. On truncation follow next_offset for ",
-    "file/show; narrow other requests."
-);
+/// `read` description. Each rule is stated once, here or on the field it
+/// constrains, and nothing the schema's types, enums, and `required` say is
+/// repeated; `tool_test.rs` bounds the size of every built-in definition.
+const READ_DESCRIPTION: &str = "Inspect the repository with one read-only action. Paths are \
+                                relative to the repository root; absolute paths inside it also \
+                                work. When a result is truncated, continue `file` or `show` from \
+                                its `next_offset` and narrow any other action.";
 /// Schema description of the `read` `action` argument.
-const READ_ACTION_PARAMETER: &str = "Operation to run: `file` reads worktree text at `path`; \
-                                     `list` lists repository files under `path`; `search` finds \
-                                     lines containing `query`; `diff` shows changes from the \
-                                     comparison base; `show` reads `path` at revision `side`.";
+const READ_ACTION_PARAMETER: &str = "`file` reads worktree text at `path`; `list` lists files \
+                                     under `path`; `search` finds lines containing `query`; \
+                                     `diff` shows changes from the comparison base; `show` reads \
+                                     `path` at revision `side`.";
 /// Schema description of the `read` `action` argument without a
 /// comparison base.
 const READ_ACTION_PARAMETER_WITHOUT_BASE: &str =
-    "Operation to run: `file` reads worktree text at `path`; `list` lists repository files under \
-     `path`; `search` finds lines containing `query`; `show` reads `path` at the `head` commit.";
+    "`file` reads worktree text at `path`; `list` lists files under `path`; `search` finds lines \
+     containing `query`; `show` reads `path` at the `head` commit.";
 /// Schema description of the `read` `path` argument.
-const READ_PATH_PARAMETER: &str = "File or directory relative to the repository root, such as \
-                                   `src/lib.rs`; an absolute path inside the repository also \
-                                   works. Required for `file` and `show`; an optional filter for \
-                                   the other actions. Omit it to cover the whole repository.";
+const READ_PATH_PARAMETER: &str = "File or directory, such as `src/lib.rs`. Required for `file` \
+                                   and `show`; narrows the other actions.";
 /// Schema description of the `read` `query` argument.
-const READ_QUERY_PARAMETER: &str = "Text to find; required for `search`. Matched literally, not \
-                                    as a regular expression, so search for an identifier, a code \
-                                    fragment, or an exact error string rather than a description.";
+const READ_QUERY_PARAMETER: &str = "Required for `search`: literal text, not a regular \
+                                    expression, such as an identifier or an exact error string.";
 /// Schema description of the `read` `ignore_case` argument.
 const READ_IGNORE_CASE_PARAMETER: &str =
-    "For `search` only: match `query` in any letter case. Defaults to false (case-sensitive).";
+    "`search` only: true matches any letter case; case-sensitive otherwise.";
 /// Schema description of the `read` `side` argument.
-const READ_SIDE_PARAMETER: &str = "Revision for `show`, required there: `head` for the latest \
-                                   commit or `base` for the comparison base.";
+const READ_SIDE_PARAMETER: &str =
+    "Required for `show`: `head` is the latest commit, `base` the comparison base.";
 /// Schema description of the `read` `side` argument without a comparison
 /// base.
-const READ_SIDE_PARAMETER_WITHOUT_BASE: &str =
-    "Revision for `show`, required there: `head` for the latest commit.";
+const READ_SIDE_PARAMETER_WITHOUT_BASE: &str = "Required for `show`: `head` is the latest commit.";
 /// Schema description of the `read` `offset` argument.
-const READ_OFFSET_PARAMETER: &str = "For `file` and `show`: one-based line to start at; pass a \
-                                     truncated result's `next_offset` to continue.";
+const READ_OFFSET_PARAMETER: &str = "`file` and `show` only: one-based first line.";
 /// Schema description of the `read` `limit` argument.
-const READ_LIMIT_PARAMETER: &str = "For `file` and `show`: maximum lines to return; for `list` \
-                                    and `search`: maximum paths or matching lines to return.";
+const READ_LIMIT_PARAMETER: &str =
+    "Max lines of `file` or `show`, paths of `list`, or matches of `search` to return.";
+/// `read` path a corrected example call names when the rejected call had no
+/// usable one.
+const READ_EXAMPLE_PATH: &str = "src/lib.rs";
+/// `read` query a corrected example call names when the rejected call had
+/// none.
+const READ_EXAMPLE_QUERY: &str = "text to find";
+/// Longest path or query, in characters, that rejection feedback repeats.
+const MAX_READ_ECHO_CHARS: usize = 256;
 const BASH_NAME: &str = "bash";
 const READ_NAME: &str = "read";
 const MAX_PATCH_BYTES: usize = 1024 * 1024;
 const MAX_PATH_BYTES: usize = 4 * 1024;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const MAX_TOOL_CALL_ID_BYTES: usize = 1024;
+/// Longest value, as JSON text, replayed for a key a tool accepts and
+/// ignores.
+const MAX_IGNORED_ARGUMENT_BYTES: usize = 64;
 /// Corrective feedback for a read path that is not a safe repository path.
 const INVALID_READ_PATH: &str = "path must be relative to the repository root, or absolute inside \
                                  it, without empty, `.`, `..`, or `.git` components; omit it to \
@@ -133,11 +128,10 @@ const INVALID_READ_PATH: &str = "path must be relative to the repository root, o
 pub(crate) const MAX_TOOL_RESULT_BYTES: usize = 64 * 1024;
 const WRITE_DESCRIPTION: &str = concat!(
     "Apply one unified diff to one repository-relative text file. Hunk line counts are taken ",
-    "from the hunk body. A hunk whose context and removed lines do not match at its `@@` start ",
-    "line applies only where they match exactly one place in the file; copy those lines exactly ",
-    "and add context when they repeat. A hunk with only `+` lines needs a `-N,0` header to ",
-    "insert after line N. To create an empty file, use only `--- /dev/null` and `+++ b/<path>` ",
-    "headers."
+    "from the hunk body. Copy context and removed lines exactly: a hunk that does not match at ",
+    "its `@@` line applies only where it matches exactly one place, so add context when lines ",
+    "repeat. A hunk with only `+` lines needs a `-N,0` header to insert after line N. To create ",
+    "an empty file, send only `--- /dev/null` and `+++ b/<path>` headers."
 );
 const WRITE_NAME: &str = "write";
 
@@ -169,13 +163,54 @@ impl Builtin {
         }
     }
 
-    /// Decodes this tool's JSON arguments text.
-    fn decode(self, arguments: &str) -> Result<ToolArguments, serde_json::Error> {
+    /// Returns the schema of every argument this tool decodes, whatever a
+    /// turn's options leave out of the definition it advertises.
+    fn parameters(self) -> Value {
         match self {
+            Self::Bash => {
+                let mut definition = ToolDefinition::bash(Enforcement::None);
+                definition.offer_outside_sandbox_reason();
+
+                definition.parameters
+            }
+            Self::Read => ToolDefinition::read().parameters,
+            Self::Write => ToolDefinition::write().parameters,
+        }
+    }
+
+    /// Decodes this tool's JSON arguments text, an arguments object first
+    /// repaired against [`Self::parameters`], and returns the kinds of
+    /// repair made beside what the repaired arguments decode to.
+    fn decode(
+        self,
+        arguments: &str,
+    ) -> (
+        Vec<ArgumentRepair>,
+        Result<ToolArguments, serde_json::Error>,
+    ) {
+        let (repairs, repaired) = self.repaired(arguments).unzip();
+        let arguments = repaired.as_deref().unwrap_or(arguments);
+        let decoded = match self {
             Self::Bash => serde_json::from_str(arguments).map(ToolArguments::Bash),
             Self::Read => serde_json::from_str(arguments).map(ToolArguments::Read),
             Self::Write => serde_json::from_str(arguments).map(ToolArguments::Write),
+        };
+
+        (repairs.unwrap_or_default(), decoded)
+    }
+
+    /// Returns the kinds of repair [`argument_repair::repair`] makes to
+    /// the arguments object `arguments` for this tool, and the object as
+    /// repaired; `None` for arguments it leaves as they are, or that are
+    /// no JSON object.
+    fn repaired(self, arguments: &str) -> Option<(Vec<ArgumentRepair>, String)> {
+        let mut value = serde_json::from_str::<Value>(arguments).ok()?;
+        if !value.is_object() {
+            return None;
         }
+        let repairs = argument_repair::repair(&self.parameters(), &mut value);
+
+        (!repairs.is_empty()).then(|| (repairs, value.to_string()))
     }
 }
 
@@ -213,7 +248,11 @@ impl ToolDefinition {
     /// `parameters`.
     ///
     /// The harness sends the definition as given and does not validate
-    /// call arguments against `parameters`; the handler decodes them.
+    /// call arguments against `parameters`; the handler decodes them. It
+    /// first repairs them where `parameters` leaves one reading: a string
+    /// holding JSON of the declared type is decoded, and an optional
+    /// property sent as a `null` or empty string the schema excludes is
+    /// left out. Undeclared properties reach the handler as sent.
     ///
     /// # Errors
     /// Returns [`ToolDefinitionError`] for a name providers cannot replay or
@@ -261,7 +300,8 @@ impl ToolDefinition {
     }
 
     /// Defines shell source as [`Self::bash`] does for `configuration`'s
-    /// enforcement, also naming the programs whose simple commands run
+    /// enforcement, also pointing scratch files at a granted temporary
+    /// directory, naming the programs whose simple commands run
     /// outside the sandbox once approved, so the description never
     /// presents them as sandboxed, and offering `outside_sandbox_reason`
     /// when the configuration honours the model's requests to leave it.
@@ -269,6 +309,10 @@ impl ToolDefinition {
         let mut definition = Self::bash(configuration.enforcement());
         if configuration.enforcement() == Enforcement::None {
             return definition;
+        }
+        if configuration.snapshot.temporary_directory.is_some() {
+            definition.description =
+                format!("{} {BASH_TEMPORARY_DIRECTORY}", definition.description);
         }
         let programs = configuration
             .snapshot
@@ -289,18 +333,29 @@ impl ToolDefinition {
         {
             definition.description =
                 format!("{} {BASH_UNSANDBOXED_REQUESTS}", definition.description);
-            definition.parameters["properties"]["outside_sandbox_reason"] = json!({
-                "type": "string",
-                "minLength": 1,
-                "maxLength": MAX_OUTSIDE_SANDBOX_REASON_CHARS,
-                "description": BASH_REASON_PARAMETER
-            });
+            definition.offer_outside_sandbox_reason();
         }
 
         definition
     }
 
+    /// Declares the `bash` `outside_sandbox_reason` argument.
+    fn offer_outside_sandbox_reason(&mut self) {
+        self.parameters["properties"]["outside_sandbox_reason"] = json!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_OUTSIDE_SANDBOX_REASON_CHARS,
+            "description": BASH_REASON_PARAMETER
+        });
+    }
+
     /// Defines the native `read` function tool.
+    ///
+    /// Optional arguments are declared without `null`: no transport sends
+    /// tool schemas in strict mode, which alone would need every field
+    /// required and nullable, and a nullable type invites an explicit
+    /// `null` for a field the chosen action requires. The decoder still
+    /// reads `null` as a field left out.
     pub fn read() -> Self {
         Self {
             description: READ_DESCRIPTION.to_string(),
@@ -314,7 +369,7 @@ impl ToolDefinition {
                         "description": READ_ACTION_PARAMETER
                     },
                     "path": {
-                        "type": ["string", "null"],
+                        "type": "string",
                         "minLength": 1,
                         "maxLength": MAX_PATH_BYTES,
                         "pattern": "^[^\\\\\\u0000]*$",
@@ -325,29 +380,29 @@ impl ToolDefinition {
                         "description": READ_PATH_PARAMETER
                     },
                     "query": {
-                        "type": ["string", "null"],
+                        "type": "string",
                         "minLength": 1,
                         "maxLength": MAX_QUERY_BYTES,
                         "pattern": "^[^\\u0000]*$",
                         "description": READ_QUERY_PARAMETER
                     },
                     "ignore_case": {
-                        "type": ["boolean", "null"],
+                        "type": "boolean",
                         "description": READ_IGNORE_CASE_PARAMETER
                     },
                     "side": {
-                        "type": ["string", "null"],
-                        "enum": ["base", "head", null],
+                        "type": "string",
+                        "enum": ["base", "head"],
                         "description": READ_SIDE_PARAMETER
                     },
                     "offset": {
-                        "type": ["integer", "null"],
+                        "type": "integer",
                         "minimum": 1,
                         "maximum": u64::MAX,
                         "description": READ_OFFSET_PARAMETER
                     },
                     "limit": {
-                        "type": ["integer", "null"],
+                        "type": "integer",
                         "minimum": 1,
                         "maximum": u64::MAX,
                         "description": READ_LIMIT_PARAMETER
@@ -369,9 +424,8 @@ impl ToolDefinition {
             let properties = &mut definition.parameters["properties"];
             properties["action"]["enum"] = json!(["file", "list", "search", "show"]);
             properties["action"]["description"] = json!(READ_ACTION_PARAMETER_WITHOUT_BASE);
-            properties["side"]["enum"] = json!(["head", null]);
+            properties["side"]["enum"] = json!(["head"]);
             properties["side"]["description"] = json!(READ_SIDE_PARAMETER_WITHOUT_BASE);
-            definition.description = READ_DESCRIPTION_WITHOUT_BASE.to_string();
         }
 
         definition
@@ -434,6 +488,14 @@ pub struct ToolCall {
     assistant_text: Option<String>,
     id: String,
     reasoning_content: Option<String>,
+    /// The kinds of repair decoding made to a built-in tool's arguments;
+    /// none for arguments kept verbatim for a host tool, which are
+    /// repaired when its handler runs.
+    repairs: Vec<ArgumentRepair>,
+    /// The decoded arguments object as the model wrote it: its keys, their
+    /// order, and their values, as compact JSON. `None` for arguments kept
+    /// verbatim as malformed or unknown.
+    sent: Option<String>,
 }
 
 impl ToolCall {
@@ -443,8 +505,13 @@ impl ToolCall {
     /// 1,024 UTF-8 bytes. Accepted identifiers are preserved verbatim.
     /// Arguments and optional provider reasoning are bounded before decoding.
     /// Arguments sent as a JSON string that holds the arguments object are
-    /// decoded from that string. Arguments the tool cannot decode, such as
-    /// invalid JSON, an unknown
+    /// decoded from that string. An arguments object is repaired where the
+    /// tool's schema leaves one reading of it: a string holding a number or
+    /// boolean becomes that value, and an optional field sent as `null` or
+    /// as an empty string is read as left out. Decoded arguments keep the
+    /// keys the model sent, in the order it sent them, for
+    /// [`Self::arguments_json`] to replay, whatever the repair changed.
+    /// Arguments the tool cannot decode, such as invalid JSON, an unknown
     /// field, an oversized read path, or an unsafe write path, are kept
     /// verbatim as [`MalformedArguments`] so the harness answers the call
     /// with an error result instead of running it. Structurally valid
@@ -488,6 +555,8 @@ impl ToolCall {
                     assistant_text: None,
                     id,
                     reasoning_content,
+                    repairs: Vec::new(),
+                    sent: None,
                 });
             }
             None => {
@@ -499,18 +568,26 @@ impl ToolCall {
         // Some models send the arguments object JSON-encoded as a string; it
         // is decoded once more, and its own failure names the model's
         // actual mistake. Any other string keeps the original error.
-        let decoded = tool.decode(arguments).or_else(|error| {
-            match serde_json::from_str::<String>(arguments) {
-                Ok(inner) if inner.trim_start().starts_with('{') => tool.decode(&inner),
+        let (mut repairs, decoded) = tool.decode(arguments);
+        let decoded = decoded
+            .map(|decoded| (Self::as_sent(arguments, &decoded), decoded))
+            .or_else(|error| match serde_json::from_str::<String>(arguments) {
+                Ok(inner) if inner.trim_start().starts_with('{') => {
+                    let (inner_repairs, decoded) = tool.decode(&inner);
+                    repairs = inner_repairs;
+
+                    decoded.map(|decoded| (Self::as_sent(&inner, &decoded), decoded))
+                }
                 _ => Err(error),
-            }
-        });
-        let arguments = decoded.unwrap_or_else(|error| {
-            ToolArguments::Malformed(MalformedArguments {
+            });
+        let (sent, arguments) = decoded.unwrap_or_else(|error| {
+            let malformed = ToolArguments::Malformed(MalformedArguments {
                 raw: arguments.to_string(),
                 reason: schema_contract::bounded_diagnostic(error),
                 tool,
-            })
+            });
+
+            (None, malformed)
         });
 
         Ok(Self {
@@ -518,7 +595,33 @@ impl ToolCall {
             assistant_text: None,
             id,
             reasoning_content,
+            repairs,
+            sent,
         })
+    }
+
+    /// Returns the arguments object `text`, which decoded as `decoded`, as
+    /// compact JSON with the keys it holds in the order it holds them.
+    ///
+    /// A key the tool accepts and ignores, such as a `bash` `timeout`, is
+    /// kept only with a scalar of at most [`MAX_IGNORED_ARGUMENT_BYTES`]
+    /// bytes, so an ignored value cannot grow the replayed history. `None`
+    /// for arguments sent as anything but a JSON object, such as an array
+    /// of the fields in order, which replay in their canonical form.
+    fn as_sent(text: &str, decoded: &ToolArguments) -> Option<String> {
+        let Ok(Value::Object(mut sent)) = serde_json::from_str::<Value>(text) else {
+            return None;
+        };
+        let canonical = decoded.canonical().ok()?;
+        let canonical = serde_json::from_str::<Map<String, Value>>(&canonical).ok()?;
+        sent.retain(|name, value| {
+            canonical.contains_key(name)
+                || (!value.is_array()
+                    && !value.is_object()
+                    && value.to_string().len() <= MAX_IGNORED_ARGUMENT_BYTES)
+        });
+
+        Some(Value::Object(sent).to_string())
     }
 
     /// Attaches the assistant text the model wrote beside its calls, such as
@@ -585,16 +688,12 @@ impl ToolCall {
         }
     }
 
-    /// Returns mutable typed `read` arguments when this is a `read` call,
-    /// for the engine to resolve their path before the call is recorded.
-    pub(crate) fn read_arguments_mut(&mut self) -> Option<&mut ReadArguments> {
-        match &mut self.arguments {
-            ToolArguments::Read(arguments) => Some(arguments),
-            ToolArguments::Write(_)
-            | ToolArguments::Bash(_)
-            | ToolArguments::Malformed(_)
-            | ToolArguments::Unknown(_) => None,
-        }
+    /// Replaces a `read` call's arguments with `resolved`, whose path the
+    /// engine resolved before the call is recorded, and names that path in
+    /// the replayed arguments too.
+    pub(crate) fn resolve_read(&mut self, resolved: ReadArguments) {
+        self.sent = self.arguments_with(&[("path", resolved.path_filter())]);
+        self.arguments = ToolArguments::Read(resolved);
     }
 
     /// Returns typed `write` arguments when this is a `write` call.
@@ -625,23 +724,64 @@ impl ToolCall {
         }
     }
 
-    /// Serializes the validated arguments for replay to a provider.
+    /// Returns the arguments for replay to a provider: the keys the model
+    /// sent, in the order it sent them, with the values it sent, as compact
+    /// JSON. Arguments kept verbatim are returned as that text.
+    ///
+    /// A model imitates the calls in its history, so a replay that reordered
+    /// keys or dropped ones sent explicitly, such as `"action":"file"`,
+    /// would teach it a form it never wrote.
     ///
     /// # Errors
     /// Returns an error if the argument values cannot be serialized as JSON.
     pub fn arguments_json(&self) -> Result<String, serde_json::Error> {
-        match &self.arguments {
-            ToolArguments::Bash(arguments) => serde_json::to_string(arguments),
-            ToolArguments::Read(arguments) => serde_json::to_string(arguments),
-            ToolArguments::Write(arguments) => serde_json::to_string(arguments),
-            ToolArguments::Malformed(arguments) => Ok(arguments.raw.clone()),
-            ToolArguments::Unknown(call) => Ok(call.raw.clone()),
+        match &self.sent {
+            Some(sent) => Ok(sent.clone()),
+            None => self.canonical_arguments(),
         }
+    }
+
+    /// Returns the replayed arguments with each of `fields` set to its
+    /// text, or removed without one, keeping every other key and the order
+    /// of the keys already present; `None` for arguments that are not a
+    /// JSON object.
+    pub(crate) fn arguments_with(&self, fields: &[(&str, Option<&str>)]) -> Option<String> {
+        let sent = self.arguments_json().ok()?;
+        let mut arguments = serde_json::from_str::<Map<String, Value>>(&sent).ok()?;
+        for (key, text) in fields {
+            match text {
+                Some(text) => {
+                    arguments.insert((*key).to_string(), Value::String((*text).to_string()));
+                }
+                None => {
+                    arguments.shift_remove(*key);
+                }
+            }
+        }
+
+        Some(Value::Object(arguments).to_string())
+    }
+
+    /// Serializes the validated arguments in one canonical form, whatever
+    /// keys and order the model sent, for comparing calls.
+    ///
+    /// # Errors
+    /// Returns an error if the argument values cannot be serialized as JSON.
+    pub(crate) fn canonical_arguments(&self) -> Result<String, serde_json::Error> {
+        self.arguments.canonical()
+    }
+
+    /// Returns the kinds of repair decoding made to a built-in tool's
+    /// arguments, whether or not they then decoded; none for a call whose
+    /// arguments are kept verbatim for a host tool.
+    pub(crate) fn argument_repairs(&self) -> &[ArgumentRepair] {
+        &self.repairs
     }
 
     /// Returns the arguments as the JSON object a [`ToolHandler`] receives.
     /// Blank verbatim arguments, which some providers send for a tool
-    /// without parameters, read as an empty object.
+    /// without parameters, read as an empty object, and a JSON string that
+    /// holds the arguments object reads as that object.
     ///
     /// # Errors
     /// Returns why verbatim arguments are not a JSON object.
@@ -655,6 +795,14 @@ impl ToolCall {
             ToolArguments::Unknown(call) => serde_json::from_str(&call.raw),
         }
         .map_err(|error| format!("failed to parse function arguments: {error}"))?;
+        let value = match value {
+            Value::String(text)
+                if let Ok(inner @ Value::Object(_)) = serde_json::from_str::<Value>(&text) =>
+            {
+                inner
+            }
+            value => value,
+        };
         if !value.is_object() {
             return Err("function arguments must be a JSON object".to_string());
         }
@@ -687,34 +835,8 @@ impl ToolCall {
             assistant_text,
             id: self.id.clone(),
             reasoning_content,
-        }
-    }
-
-    #[cfg(any(feature = "sqlite", test))]
-    pub(crate) fn read(
-        id: String,
-        arguments: ReadArguments,
-        reasoning_content: Option<String>,
-    ) -> Self {
-        Self {
-            arguments: ToolArguments::Read(arguments),
-            assistant_text: None,
-            id,
-            reasoning_content,
-        }
-    }
-
-    #[cfg(any(feature = "sqlite", test))]
-    pub(crate) fn write(
-        id: String,
-        arguments: WriteArguments,
-        reasoning_content: Option<String>,
-    ) -> Self {
-        Self {
-            arguments: ToolArguments::Write(arguments),
-            assistant_text: None,
-            id,
-            reasoning_content,
+            repairs: self.repairs.clone(),
+            sent: self.sent.clone(),
         }
     }
 }
@@ -734,6 +856,8 @@ impl fmt::Debug for ToolCall {
                 "reasoning_content",
                 &self.reasoning_content.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("repairs", &self.repairs)
+            .field("sent", &self.sent.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
 }
@@ -745,6 +869,20 @@ enum ToolArguments {
     Write(WriteArguments),
     Malformed(MalformedArguments),
     Unknown(UnknownToolCall),
+}
+
+impl ToolArguments {
+    /// Serializes decoded arguments in their one canonical form; arguments
+    /// kept verbatim are returned as that text.
+    fn canonical(&self) -> Result<String, serde_json::Error> {
+        match self {
+            Self::Bash(arguments) => serde_json::to_string(arguments),
+            Self::Read(arguments) => serde_json::to_string(arguments),
+            Self::Write(arguments) => serde_json::to_string(arguments),
+            Self::Malformed(arguments) => Ok(arguments.raw.clone()),
+            Self::Unknown(call) => Ok(call.raw.clone()),
+        }
+    }
 }
 
 /// Arguments of a built-in tool call that the tool could not decode.
@@ -900,6 +1038,84 @@ impl ReadArguments {
 
     pub(crate) fn validation_error(&self) -> Option<&'static str> {
         self.validation_error
+    }
+
+    /// Returns these arguments as the JSON object of a `read` call, for
+    /// feedback on a rejected call. The action is always named, and a path
+    /// or query is cut to [`MAX_READ_ECHO_CHARS`] characters. The keys follow
+    /// the order the `read` schema declares them in, which is the order a
+    /// model should write them in.
+    pub(crate) fn call_value(&self) -> Value {
+        let echoed = |text: &String| {
+            let mut echoed = text.chars().take(MAX_READ_ECHO_CHARS).collect::<String>();
+            if echoed.len() < text.len() {
+                echoed.push('…');
+            }
+
+            echoed
+        };
+        let fields = json!(Self {
+            path: self.path.as_ref().map(echoed),
+            query: self.query.as_ref().map(echoed),
+            ..self.clone()
+        });
+        let mut call = Map::new();
+        call.insert("action".to_string(), self.action.as_str().into());
+        for name in ["path", "query", "ignore_case", "side", "offset", "limit"] {
+            if let Some(value) = fields.get(name) {
+                call.insert(name.to_string(), value.clone());
+            }
+        }
+
+        Value::Object(call)
+    }
+
+    /// Returns the fields the action requires that these arguments lack.
+    pub(crate) fn missing_fields(&self) -> Vec<&'static str> {
+        let pages = matches!(self.action, ReadAction::File | ReadAction::Show);
+
+        [
+            ("path", pages && self.path.is_none()),
+            (
+                "query",
+                self.action == ReadAction::Search && self.query.is_none(),
+            ),
+            (
+                "side",
+                self.action == ReadAction::Show && self.side.is_none(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(field, missing)| missing.then_some(field))
+        .collect()
+    }
+
+    /// Returns a call its action accepts that is closest to this one: it
+    /// keeps every argument the action takes, drops the others and an
+    /// unsafe path, and fills a missing required one with an example value.
+    pub(crate) fn corrected_example(&self) -> Self {
+        let action = self.action;
+        let pages = matches!(action, ReadAction::File | ReadAction::Show);
+        let path = self
+            .path
+            .clone()
+            .filter(|path| validate_repository_path(path).is_ok())
+            .or_else(|| pages.then(|| READ_EXAMPLE_PATH.to_string()));
+        let query = self
+            .query
+            .clone()
+            .unwrap_or_else(|| READ_EXAMPLE_QUERY.to_string());
+
+        Self {
+            action,
+            ignore_case: action == ReadAction::Search && self.ignore_case,
+            limit: self.limit.filter(|_| action != ReadAction::Diff),
+            offset: self.offset.filter(|_| pages),
+            path,
+            query: (action == ReadAction::Search).then_some(query),
+            side: (action == ReadAction::Show).then(|| self.side.unwrap_or(ReadSide::Head)),
+            validation_error: None,
+        }
     }
 
     /// Returns these arguments with `path` in place of their own,

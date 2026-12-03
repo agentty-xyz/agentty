@@ -421,6 +421,62 @@ fn unstreamed_final_answer_after_a_tool_round_replaces_nothing() {
 }
 
 #[test]
+fn a_retry_drops_the_response_that_failed_while_it_streamed() {
+    // Arrange
+    let mut projector = OutputProjector::default();
+    let retrying = event(json!({
+        "type": "retrying",
+        "after": 1_000,
+        "attempt": 1,
+        "kind": "overloaded"
+    }));
+
+    // Act
+    // The harness completes the failed response's text items before it
+    // reports the retry; its tool-call item never completes.
+    let failed = project(
+        &mut projector,
+        [
+            started(0, "message"),
+            text(0, "{\"answer\":\"Half an"),
+            started(1, "tool_call"),
+            arguments(1, "{\"q\":"),
+            completed(0, message("{\"answer\":\"Half an")),
+            retrying,
+        ],
+    );
+    let retried = project(
+        &mut projector,
+        [
+            started(2, "message"),
+            text(2, "{\"answer\":\"Ada\"}"),
+            request_completed(),
+            completed(2, message("{\"answer\":\"Ada\"}")),
+            output("Ada"),
+        ],
+    );
+
+    // Assert
+    assert_eq!(
+        failed.last(),
+        Some(&OutputEvent::Discard { ids: vec![0, 1] })
+    );
+    assert!(
+        !retried
+            .iter()
+            .any(|event| matches!(event, OutputEvent::Discard { .. })),
+        "{retried:?}"
+    );
+    assert_eq!(
+        retried.last(),
+        Some(&OutputEvent::Answer {
+            replaces: Some(2),
+            text: "Ada".to_string()
+        })
+    );
+}
+
+#[test]
 fn retries_and_run_completion_drop_unfinished_items() {
     // Arrange
     let mut projector = OutputProjector::default();

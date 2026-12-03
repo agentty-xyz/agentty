@@ -92,6 +92,9 @@ pub struct BashConfig {
     /// Names of the [`Self::environment`] values
     /// [`Self::with_reserved_environment`] granted.
     pub(crate) reserved_environment: BTreeSet<String>,
+    /// Names [`Self::with_sandbox_environment`] granted, whose
+    /// [`Self::environment`] values only isolated commands receive.
+    pub(crate) sandbox_environment: BTreeSet<String>,
     pub(crate) snapshot: BashPolicySnapshot,
 }
 
@@ -241,6 +244,7 @@ impl BashConfig {
             executor,
             host_cache_pins: HostCachePins::default(),
             reserved_environment: BTreeSet::new(),
+            sandbox_environment: BTreeSet::new(),
             snapshot: BashPolicySnapshot {
                 bash,
                 capabilities: BTreeSet::new(),
@@ -749,7 +753,8 @@ impl BashConfig {
 
     /// Grants one environment value. The policy revision identifies its value
     /// for durable recovery; snapshots retain names and revision, never values.
-    /// Hosts must change the revision when a value changes.
+    /// Hosts must change the revision when a value changes. Every command also
+    /// starts with `GIT_NO_LAZY_FETCH=1`, which replaces a grant of that name.
     ///
     /// # Errors
     /// Rejects empty, duplicate, NUL-containing, or invalid variable names,
@@ -766,6 +771,34 @@ impl BashConfig {
         self.snapshot.environment_names = self.environment.keys().cloned().collect();
 
         Ok(self)
+    }
+
+    /// Grants one environment value, as [`Self::with_environment`] does, that
+    /// only commands running under isolation receive, such as a marker
+    /// telling a command it runs inside the sandbox. Commands the harness
+    /// runs without isolation never get it: not with an executor that
+    /// enforces none, not where the native sandbox is unavailable or the
+    /// harness's [`crate::sandbox::Sandbox`] choice runs without it, and not
+    /// the commands that leave the sandbox.
+    ///
+    /// # Errors
+    /// Rejects what [`Self::with_environment`] rejects.
+    pub fn with_sandbox_environment(self, name: String, value: String) -> Result<Self, BashError> {
+        let mut configuration = self.with_environment(name.clone(), value)?;
+        configuration.sandbox_environment.insert(name);
+        if configuration.enforcement == Enforcement::None {
+            configuration.withhold_sandbox_environment();
+        }
+
+        Ok(configuration)
+    }
+
+    /// Removes the values only isolated commands receive.
+    fn withhold_sandbox_environment(&mut self) {
+        for name in &self.sandbox_environment {
+            self.environment.remove(name);
+        }
+        self.snapshot.environment_names = self.environment.keys().cloned().collect();
     }
 
     /// Grants one of at most eight environment values the host reserves for
@@ -806,7 +839,8 @@ impl BashConfig {
     /// [`Self::with_unsandboxed_requests`] lets the model run there. They
     /// get none of the values [`Self::with_environment`] grants: only these,
     /// a sanitized `PATH`, and `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`,
-    /// and `TERM` from the harness process. The policy revision identifies the
+    /// and `TERM` from the harness process, and `GIT_NO_LAZY_FETCH=1`, which
+    /// replaces a grant of that name. The policy revision identifies the
     /// value; snapshots retain only its name.
     ///
     /// # Errors
@@ -952,6 +986,7 @@ impl BashConfig {
     /// which the model-facing `bash` description states and each command
     /// intent records through the unsandboxed executor's identity: the
     /// native fallback, and the configuration excluded commands run with.
+    /// It drops the [`Self::with_sandbox_environment`] values.
     pub(crate) fn unsandboxed(&self) -> Self {
         let executor = UnsandboxedExecutor::without_isolation();
         let mut configuration = self.clone();
@@ -960,6 +995,7 @@ impl BashConfig {
         configuration.snapshot.linux_bubblewrap = None;
         configuration.enforcement = executor.enforcement();
         configuration.executor = Some(Arc::new(executor));
+        configuration.withhold_sandbox_environment();
 
         configuration
     }
@@ -982,6 +1018,7 @@ impl PartialEq for BashConfig {
             && self.environment == other.environment
             && self.excluded_environment == other.excluded_environment
             && self.reserved_environment == other.reserved_environment
+            && self.sandbox_environment == other.sandbox_environment
             && self.snapshot == other.snapshot
     }
 }

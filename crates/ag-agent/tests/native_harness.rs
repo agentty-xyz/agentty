@@ -12,10 +12,11 @@ use ag_agent::{
 };
 use ag_contracts::{
     ActivityFailure, ActivityKind, ActivityStatus, AgentChannel, AgentDefinitionPrompt, AgentError,
-    AgentRequestKind, ContextCompaction, ExecutionPolicy, HostCacheSharing, LiveTranscript,
-    McpPolicy, OneShotClient, OneShotRequest, OutputEvent, OutputKind, PermissionMode,
-    ProviderCallBudget, ReasoningLevel, ResponseStyle, SandboxEscapes, SpeedMode, TaskMilestone,
-    ToolEnvironment, TurnContinuation, TurnEvent, TurnNotice, TurnRequest,
+    AgentRequestKind, ContextCompaction, CostBasis, CostEstimate, ExecutionPolicy,
+    HostCacheSharing, LiveTranscript, McpPolicy, OneShotClient, OneShotRequest, OutputEvent,
+    OutputKind, PermissionMode, PricedCost, ProviderCallBudget, ReasoningLevel, ResponseStyle,
+    SandboxEscapes, SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent,
+    TurnNotice, TurnRequest,
 };
 use ag_harness::bash::Enforcement;
 use ag_harness::provider::ModelProvider;
@@ -26,7 +27,7 @@ use ag_protocol::{TurnPrompt, TurnPromptAttachment};
 use ag_session::AgentKind;
 use ag_telemetry::{KeyValue, Span};
 use opentelemetry::global;
-use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -317,6 +318,130 @@ async fn session_turn_answers_and_resumes_with_stored_history() {
             .await
             .is_ok()
     );
+}
+
+/// Returns a terminal structured answer asking one clarification question.
+fn question(text: &str, options: &[&str]) -> ResponseTemplate {
+    let content = json!({
+        "answer": "Two approaches fit.",
+        "questions": [{"text": text, "options": options}]
+    });
+
+    ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{"finish_reason": "stop", "message": {"content": content.to_string()}}],
+        "usage": {"prompt_tokens": 30, "completion_tokens": 7, "total_tokens": 37}
+    }))
+}
+
+#[tokio::test]
+async fn session_turn_with_an_over_long_question_is_corrected_before_it_is_delivered() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "final response was rejected",
+        question("Which approach should I pursue?", &["Budget", "Meter"]),
+        1,
+    )
+    .await;
+    respond(
+        &server,
+        "Design question",
+        question(&"Which approach? ".repeat(800), &[]),
+        2,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, _events) = run_turn(
+        &channel,
+        "session-long-question",
+        turn_request(worktree.path(), MUSE_MODEL, "Design question"),
+    )
+    .await;
+
+    // Assert
+    let result = result.expect("a corrected turn finishes");
+    let questions = result.assistant_message.questions;
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].text, "Which approach should I pursue?");
+    assert_eq!(questions[0].options, ["Budget", "Meter"]);
+    let report: Value =
+        serde_json::from_str(result.harness_report.as_deref().expect("harness report"))
+            .expect("report JSON");
+    assert_eq!(report["output_corrections"], 1);
+    let bodies = request_bodies(&server).await;
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies[1].contains("/questions/0/text: value is longer than 2000 characters"));
+}
+
+#[tokio::test]
+async fn session_turn_whose_question_options_stay_unusable_fails_after_its_corrections() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "Design question",
+        question("Which approach should I pursue?", &["Budget", ""]),
+        1,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, _events) = run_turn(
+        &channel,
+        "session-unusable-options",
+        turn_request(worktree.path(), MUSE_MODEL, "Design question"),
+    )
+    .await;
+
+    // Assert
+    let error = result.expect_err("an uncorrected question fails the turn");
+    assert!(error.contains("/questions/0/options/1"), "{error}");
+    let bodies = request_bodies(&server).await;
+    assert_eq!(bodies.len(), 3);
+    assert!(bodies[2].contains("/questions/0/options/1"));
+}
+
+#[tokio::test]
+async fn session_turn_delivers_a_usable_question_without_a_correction() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "Design question",
+        question("Which approach should I pursue?", &["Budget", "Meter"]),
+        1,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, _events) = run_turn(
+        &channel,
+        "session-usable-question",
+        turn_request(worktree.path(), MUSE_MODEL, "Design question"),
+    )
+    .await;
+
+    // Assert
+    let result = result.expect("a usable question finishes the turn");
+    assert_eq!(
+        result.assistant_message.questions[0].options,
+        ["Budget", "Meter"]
+    );
+    assert_eq!(request_bodies(&server).await.len(), 1);
 }
 
 /// Returns a Chat Completions response cut off at its output limit after
@@ -615,7 +740,7 @@ async fn traced_session_turn_exports_harness_spans_beneath_the_run() {
 
     // Assert
     untraced.expect("untraced turn should succeed");
-    traced.expect("traced turn should succeed");
+    let traced = traced.expect("traced turn should succeed");
     assert_eq!(untraced_spans, 0);
     let spans = exporter.get_finished_spans().expect("spans");
     let run = spans
@@ -644,6 +769,110 @@ async fn traced_session_turn_exports_harness_spans_beneath_the_run() {
         KeyValue::new("gen_ai.tool.name", "read"),
     ] {
         assert!(tool.attributes.contains(&attribute), "{attribute:?}");
+    }
+    assert_muse_requests_are_list_priced(&spans, &traced);
+}
+
+/// Checks that the harness priced each Muse request of `turn`, a tool call
+/// and its answer, at the list prices Agentty registers: every `chat` span
+/// in `spans` carries its cost, and the turn's usage totals the same figures.
+fn assert_muse_requests_are_list_priced(spans: &[SpanData], turn: &ag_contracts::TurnResult) {
+    let request_costs = [(10, 2), (30, 7)].map(|(input, output)| {
+        ModelProvider::Muse.pricing(MUSE_MODEL).map(|pricing| {
+            let mut usage = Usage::default();
+            usage.input = input;
+            usage.output = output;
+
+            Cost::of(&usage, pricing).micro_usd
+        })
+    });
+    let chat_spans = spans
+        .iter()
+        .filter(|span| span.name == format!("chat {MUSE_MODEL}"))
+        .collect::<Vec<_>>();
+    assert_eq!(chat_spans.len(), request_costs.len());
+    for (chat, cost) in chat_spans.iter().zip(request_costs) {
+        let micro_usd = cost.and_then(|cost| i64::try_from(cost).ok());
+        assert!(micro_usd.is_some(), "Muse has list prices");
+        for attribute in [
+            KeyValue::new(
+                "agentty.usage.cost.micro_usd",
+                micro_usd.unwrap_or_default(),
+            ),
+            KeyValue::new("agentty.usage.cost.basis", "list"),
+        ] {
+            assert!(chat.attributes.contains(&attribute), "{attribute:?}");
+        }
+    }
+    assert_eq!(
+        turn.usage
+            .models
+            .iter()
+            .map(|model| model.cost)
+            .collect::<Vec<_>>(),
+        [request_costs
+            .into_iter()
+            .sum::<Option<u64>>()
+            .map(|total| CostEstimate::new(CostBasis::ListPrice, total))]
+    );
+}
+
+#[tokio::test]
+async fn cached_turn_costs_its_list_price_and_marks_an_unpriced_cache_read_an_upper_bound() {
+    // Arrange
+    // The provider reports 400 of the request's 1,000 prompt tokens as read
+    // from its cache.
+    let cached = ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json!({"answer": "Cached", "questions": []}).to_string()}
+        }],
+        "usage": {"prompt_tokens": 1_000, "completion_tokens": 100, "total_tokens": 1_100,
+                  "prompt_tokens_details": {"cached_tokens": 400}}
+    }));
+    let server = MockServer::start().await;
+    respond(&server, "Cached question", cached, 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    // Per million tokens, Qwen-Plus lists $0.40 input, $0.08 cached input,
+    // and $1.20 output: 600 uncached, 400 cached, and 100 output tokens cost
+    // 240 + 32 + 120 micro-USD. Qwen3.8-Max lists $2 input and $6 output
+    // with no cache price, so its cached input bills at the input price,
+    // 1,200 + 800 + 600 micro-USD, as an upper bound.
+    let cases = [
+        ("session-cache-priced", "qwen-plus", 392, false),
+        ("session-cache-unpriced", "qwen3.8-max", 2_600, true),
+    ];
+
+    for (session, model, micro_usd, upper_bound) in cases {
+        // Act
+        let (turn, _) = run_turn(
+            &channel,
+            session,
+            turn_request(worktree.path(), model, "Cached question"),
+        )
+        .await;
+
+        // Assert
+        let usage = turn.expect("turn should succeed").usage;
+        assert_eq!(
+            usage
+                .models
+                .iter()
+                .map(|model| (model.cache_read_tokens, model.cost))
+                .collect::<Vec<_>>(),
+            [(
+                Some(400),
+                Some(CostEstimate::charged(PricedCost {
+                    basis: CostBasis::ListPrice,
+                    micro_usd,
+                    upper_bound,
+                }))
+            )],
+            "{model}"
+        );
     }
 }
 
@@ -1566,6 +1795,118 @@ async fn openai_compatible_turn_reads_without_a_key_and_follows_the_served_model
     }));
 }
 
+/// Returns a terminal answer whose usage reports what the gateway charged
+/// for it, as `OpenRouter` does.
+fn charged_answer() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json!({"answer": "Charged", "questions": []}).to_string()}
+        }],
+        "usage": {"prompt_tokens": 30, "completion_tokens": 7, "total_tokens": 37,
+                  "cost": 0.000_859_836}
+    }))
+}
+
+#[tokio::test]
+async fn openai_compatible_turn_costs_what_its_endpoint_reports() {
+    // Arrange
+    // A gateway reports what it charged for each response with its usage; a
+    // local server reports none.
+    let server = MockServer::start().await;
+    respond(&server, "Ask the gateway", charged_answer(), 1).await;
+    respond(&server, "Ask the local server", answer("Free"), 2).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), local_environment(&server, "qwen3:latest"));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let costs = |turn: Result<ag_contracts::TurnResult, String>| {
+        turn.expect("turn should succeed")
+            .usage
+            .models
+            .iter()
+            .map(|model| model.cost)
+            .collect::<Vec<_>>()
+    };
+
+    // Act
+    let (gateway, _) = run_turn(
+        &channel,
+        "session-gateway",
+        turn_request(worktree.path(), "openai-compatible", "Ask the gateway"),
+    )
+    .await;
+    let (local, _) = run_turn(
+        &channel,
+        "session-local",
+        turn_request(worktree.path(), "openai-compatible", "Ask the local server"),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        costs(gateway),
+        [Some(CostEstimate::new(CostBasis::EndpointReported, 860))]
+    );
+    assert_eq!(costs(local), [None]);
+}
+
+#[tokio::test]
+async fn openai_compatible_turn_shows_tokens_only_with_the_reported_cost_switched_off() {
+    // Arrange
+    // A gateway that reports credits or another currency gives a wrong
+    // dollar figure, which `OPENAI_COMPATIBLE_REPORTED_COST` turns off.
+    let server = MockServer::start().await;
+    respond(&server, "Ask the gateway", charged_answer(), 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let switched = |value: &str| {
+        let mut environment = local_environment(&server, "qwen3:latest");
+        environment.insert(
+            "OPENAI_COMPATIBLE_REPORTED_COST".to_string(),
+            value.to_string(),
+        );
+
+        create_agent_channel(
+            AgentKind::Harness,
+            None,
+            Some(&config(data_root.path(), environment)),
+        )
+    };
+    let request = || turn_request(worktree.path(), "openai-compatible", "Ask the gateway");
+
+    // Act
+    let (off, _) = run_turn(&switched("0"), "session-off", request()).await;
+    let (invalid, _) = run_turn(&switched("credits"), "session-invalid", request()).await;
+
+    // Assert
+    let usage = off.expect("turn should succeed").usage;
+    assert_eq!(
+        (usage.input_tokens(), usage.output_tokens()),
+        (30, 7),
+        "the turn keeps its tokens"
+    );
+    assert_eq!(
+        usage
+            .models
+            .iter()
+            .map(|model| model.cost)
+            .collect::<Vec<_>>(),
+        [None]
+    );
+    let error = invalid.expect_err("an unknown switch should fail the turn");
+    assert!(
+        error.contains(
+            "OPENAI_COMPATIBLE_REPORTED_COST must be `1`, `true`, `0`, or `false`, not `credits`"
+        ),
+        "{error}"
+    );
+    assert!(
+        error.ends_with("Fix OPENAI_COMPATIBLE_REPORTED_COST before starting Agentty."),
+        "{error}"
+    );
+}
+
 /// Returns one streamed Responses API response completing with `items`.
 fn responses_stream(items: &[Value]) -> ResponseTemplate {
     let mut events = items
@@ -2193,7 +2534,15 @@ async fn overloaded_provider_is_retried_after_the_requested_wait() {
         .with_priority(1)
         .mount(&server)
         .await;
-    respond(&server, "Busy provider", answer("Recovered"), 2).await;
+    // The retried request stays in flight long enough for the turn to say
+    // that its wait is over.
+    respond(
+        &server,
+        "Busy provider",
+        answer("Recovered").set_delay(Duration::from_millis(500)),
+        2,
+    )
+    .await;
     let data_root = tempfile::tempdir().expect("data root");
     let worktree = tempfile::tempdir().expect("worktree");
     let config = config(data_root.path(), environment(&server));
@@ -2201,7 +2550,7 @@ async fn overloaded_provider_is_retried_after_the_requested_wait() {
     let started = std::time::Instant::now();
 
     // Act
-    let (result, _) = run_turn(
+    let (result, events) = run_turn(
         &channel,
         "session-overloaded",
         turn_request(worktree.path(), MUSE_MODEL, "Busy provider"),
@@ -2211,6 +2560,21 @@ async fn overloaded_provider_is_retried_after_the_requested_wait() {
     // Assert
     let result = result.expect("a retried overloaded provider should answer");
     assert_eq!(result.assistant_message.answer, "Recovered");
+    let progress: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::ThoughtDelta(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        progress[progress.len() - 2..],
+        [
+            "Provider overloaded · retrying in 1s",
+            "Waiting for the model"
+        ],
+        "{progress:?}"
+    );
     assert!(started.elapsed() >= Duration::from_secs(1));
     assert_eq!(chat_requests(&server).await.len(), 2);
 }
@@ -2657,6 +3021,91 @@ async fn utility_run_charges_the_budget_and_parses_the_answer() {
     assert!(exhausted.is_err());
     assert!(budget.ensure_available().is_err());
     assert_eq!(request_bodies(&server).await.len(), 1);
+}
+
+/// A text generation run, such as a session title, sends the response
+/// contract and its prompt alone, while a utility run in the same worktree
+/// keeps its instruction files, `read` tool, and workspace policy.
+#[tokio::test]
+async fn text_generation_run_sends_no_instruction_files_tools_or_workspace_policy() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "Name this session",
+        utility_answer("Harness title"),
+        1,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    std::fs::write(
+        data_root.path().join("AGENTS.md"),
+        "Global rule from Agentty",
+    )
+    .expect("global instruction file");
+    let worktree = tempfile::tempdir().expect("worktree");
+    std::fs::write(
+        worktree.path().join("AGENTS.md"),
+        "Root rule of the repository",
+    )
+    .expect("repository instruction file");
+    let client = RealOneShotClient::pooled(None)
+        .with_native_harness(config(data_root.path(), environment(&server)));
+    let mut text_generation = utility_request(worktree.path(), None);
+    text_generation.request_kind = AgentRequestKind::TextGeneration;
+
+    // Act
+    let submission = client.submit(text_generation).await;
+    // Only a run that prepares a command sandbox creates this directory,
+    // which the utility run below does.
+    let prepared_sandbox = data_root.path().join(".utility").exists();
+    let utility = client.submit(utility_request(worktree.path(), None)).await;
+
+    // Assert
+    assert_eq!(
+        submission
+            .expect("text generation should succeed")
+            .response
+            .answer,
+        "Harness title"
+    );
+    assert!(utility.is_ok());
+    let bodies = request_bodies(&server).await;
+    assert_eq!(bodies.len(), 2, "one request per run");
+    let (text_generation, utility) = (&bodies[0], &bodies[1]);
+    let policy = [
+        "Global rule from Agentty",
+        "Root rule of the repository",
+        "Instruction files",
+        "File path output requirements:",
+        "Workspace isolation requirements:",
+        "Quality check requirements:",
+        "Instruction boundaries:",
+    ];
+    for text in policy {
+        assert!(!text_generation.contains(text), "{text}");
+        assert!(utility.contains(text), "{text}");
+    }
+    let request: Value = serde_json::from_str(text_generation).expect("request JSON");
+    assert_eq!(request.get("tools"), None);
+    let messages = request["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 1, "no system message: {messages:?}");
+    assert_eq!(messages[0]["role"], "user");
+    let prompt = messages[0]["content"].as_str().expect("prompt text");
+    assert!(prompt.starts_with(FULL_CONTRACT), "{prompt}");
+    assert!(prompt.contains(r#"return only `{"answer":"..."}`"#));
+    assert!(prompt.ends_with("Name this session"), "{prompt}");
+    assert_eq!(
+        request["response_format"]["json_schema"]["schema"]["required"],
+        json!(["answer"])
+    );
+    let utility: Value = serde_json::from_str(utility).expect("request JSON");
+    assert_eq!(utility["tools"][0]["function"]["name"], "read");
+    assert_eq!(utility["response_format"], request["response_format"]);
+    assert!(
+        !prepared_sandbox,
+        "text generation prepares no command sandbox"
+    );
 }
 
 /// Utility prompts report no notices, so an edit-mode one refuses to run

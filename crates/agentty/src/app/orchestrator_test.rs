@@ -871,6 +871,91 @@ async fn a_cancel_asks_once_per_execution_and_is_declined_confirmed_or_refused_o
     assert_eq!(transcript.matches("[Graph] Canceled").count(), 1);
 }
 
+/// Records an open draft pull request `#12` on GitHub for the worktree of
+/// node `first` of `graph`.
+async fn publish_open_draft(app: &App) {
+    let worktree = ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "first");
+    app.services
+        .db()
+        .task_worktrees()
+        .reserve_task_worktree(
+            &worktree,
+            &crate::infra::db::TaskWorktreeOwner {
+                graph_id: "graph".into(),
+                node_id: "first".into(),
+            },
+            "main",
+        )
+        .await
+        .expect("reserved");
+    let records = app.services.db().node_pull_requests();
+    let commit = "1111111111111111111111111111111111111111";
+    records
+        .begin_node_publish(
+            &ag_store::NodePublishIntent {
+                worktree: worktree.clone(),
+                generation: 1,
+                graph_id: "graph".into(),
+                node_id: "first".into(),
+                remote_name: "origin".into(),
+                head_branch: worktree.branch(),
+                base_branch: "main".into(),
+                base_worktree: None,
+                intended_commit: commit.into(),
+            },
+            None,
+        )
+        .await
+        .expect("intent");
+    records
+        .record_node_pushed(&worktree, 1, commit)
+        .await
+        .expect("pushed");
+    records
+        .record_node_pull_request_found(
+            &worktree,
+            1,
+            &ag_store::NodePullRequestFound {
+                display_id: "#12".into(),
+                forge_kind: ag_session::ForgeKind::GitHub,
+                web_url: "https://github.com/acme/repo/pull/12".into(),
+                title: "Add first".into(),
+                is_draft: true,
+            },
+            ag_session::NodePullRequestState::Open,
+        )
+        .await
+        .expect("found");
+}
+
+#[tokio::test]
+async fn a_cancel_that_removes_a_worktree_says_which_pull_request_stays_open() {
+    // Arrange: the node's worktree has an open draft pull request; one cancel
+    // is for a node in its own worktree, one for a node that shares another's.
+    let graph = graph_view().graphs[0].clone();
+    let (repository, _) = cancelling_repository();
+    let (mut app, _directory) = orchestrated_app(Some(repository)).await;
+    let session = SessionId::from("sess");
+    publish_open_draft(&app).await;
+
+    // Act
+    apply_batch(&mut app, "one", vec![Some(cancel_of(&graph, true))]).await;
+    let owned = app.pending_orchestrator_confirmation(&session).await;
+    app.decide_orchestrator_cancel(&session, &key("one", 0), false)
+        .await;
+    apply_batch(&mut app, "two", vec![Some(cancel_of(&graph, false))]).await;
+    let shared = app.pending_orchestrator_confirmation(&session).await;
+
+    // Assert
+    let (_, question) = owned.expect("asked");
+    assert!(question.ends_with(&format!(
+        " {}. The draft pull request #12 stays open and its remote branch is not deleted.",
+        crate::presentation::execution_graph::OWNED_WORKTREE_CANCEL_DROPS
+    )));
+    let (_, question) = shared.expect("asked");
+    assert!(!question.contains("stays open"));
+}
+
 #[tokio::test]
 async fn a_cancel_whose_execution_ended_is_closed_as_moot_and_never_asked() {
     // Arrange

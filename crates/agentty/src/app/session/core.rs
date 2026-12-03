@@ -1241,6 +1241,19 @@ impl SessionManager {
         );
     }
 
+    /// Appends `notice`, which its caller stores, to the live transcript of
+    /// `session_id` once that transcript holds the stored history; one that
+    /// loads later reads the notice from the store with the rest.
+    pub(crate) fn append_written_workflow_notice(&self, session_id: &str, notice: &str) {
+        let is_hydrated = self
+            .state
+            .handle(session_id)
+            .is_some_and(|handles| !handles.needs_transcript_hydration());
+        if is_hydrated {
+            self.append_workflow_notice_to_handle(session_id, notice);
+        }
+    }
+
     /// Appends one workflow notice to a live transcript handle when the
     /// session currently owns one.
     fn append_workflow_notice_to_handle(&self, session_id: &str, persistent_notice: &str) -> bool {

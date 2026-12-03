@@ -24,11 +24,11 @@ use super::{
     is_shallow_repository, is_worktree_clean, list_conflicted_files, list_local_commit_titles,
     list_staged_conflict_marker_files, list_upstream_commit_titles, main_checkout_working_tree,
     main_repo_root, prune_worktrees, pull_rebase, push_commit_with_lease, push_current_branch,
-    push_session_branch, read_commit_range, rebase, rebase_continue, rebase_start, ref_hash,
-    remote_branch_exists, remote_branch_head, remote_refusal, remote_url, remove_worktree,
-    repo_url, run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync,
-    tracked_rule_ignored_directories, tracked_worktree_status, tracks_lfs_files, unlock_worktree,
-    worktree_lock, worktree_status,
+    push_session_branch, read_commit_range, rebase, rebase_continue, rebase_onto_start,
+    rebase_start, ref_hash, remote_branch_exists, remote_branch_head, remote_refusal, remote_url,
+    remove_worktree, repo_url, run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all,
+    sync, tracked_rule_ignored_directories, tracked_worktree_status, tracks_lfs_files,
+    unlock_worktree, worktree_lock, worktree_status,
 };
 
 /// Boxed async result used by [`GitClient`] trait methods.
@@ -202,6 +202,25 @@ pub trait GitClient: Send + Sync {
         target_branch: String,
     ) -> GitFuture<Result<RebaseStepResult, GitError>>;
 
+    /// Moves the commits of the current branch that `old_base` does not
+    /// reach onto `new_base`, as `git rebase --onto <new_base> <old_base>`,
+    /// and reports whether it completed or stopped for conflicts. Both are
+    /// full object IDs, and `old_base` must be `HEAD` or one of its
+    /// ancestors; hooks and the editor are off. A stopped rebase is
+    /// continued, or abandoned with [`GitClient::abort_rebase`], which
+    /// restores the original head.
+    ///
+    /// # Errors
+    /// Returns an error, before any change, for a commit that is no full
+    /// object ID, an `old_base` that `HEAD` does not reach, or a commit the
+    /// repository does not have, and when git fails without a conflict.
+    fn rebase_onto_start(
+        &self,
+        repo_path: PathBuf,
+        new_base: String,
+        old_base: String,
+    ) -> GitFuture<Result<RebaseStepResult, GitError>>;
+
     /// Continues an in-progress rebase in `repo_path`.
     ///
     /// # Errors
@@ -288,6 +307,31 @@ pub trait GitClient: Send + Sync {
         message_strategy: SingleCommitMessageStrategy,
         hooks: Arc<dyn CommitHookRunner>,
     ) -> GitFuture<Result<(), GitError>>;
+
+    /// Commits all changes in the node worktree `repo_path` as its one
+    /// evolving commit since `base_commit`, with `message` and the
+    /// `pre-commit` hook as [`Self::commit_all_preserving_single_commit`]
+    /// runs them, written and committed by `identity` alone: an amend takes
+    /// `identity` as its author too, whatever Git's configuration names.
+    ///
+    /// # Errors
+    /// Returns an error when staging, the hook, or the commit fails.
+    fn commit_node_changes(
+        &self,
+        repo_path: PathBuf,
+        base_commit: String,
+        message: String,
+        identity: crate::CommitIdentity,
+        hooks: Arc<dyn CommitHookRunner>,
+    ) -> GitFuture<Result<(), GitError>>;
+
+    /// Returns the name and email the user's global Git configuration
+    /// sets, or `None` when it sets either not at all or one Git would not
+    /// write as given.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot be run.
+    fn global_commit_identity(&self) -> GitFuture<Result<Option<crate::CommitIdentity>, GitError>>;
 
     /// Stages all tracked and untracked changes in `repo_path`, except
     /// repositories embedded in it, untracked or tracked as gitlinks: staging
@@ -907,6 +951,15 @@ impl GitClient for RealGitClient {
         Box::pin(async move { rebase_start(repo_path, target_branch).await })
     }
 
+    fn rebase_onto_start(
+        &self,
+        repo_path: PathBuf,
+        new_base: String,
+        old_base: String,
+    ) -> GitFuture<Result<RebaseStepResult, GitError>> {
+        Box::pin(async move { rebase_onto_start(repo_path, new_base, old_base).await })
+    }
+
     fn rebase_continue(&self, repo_path: PathBuf) -> GitFuture<Result<RebaseStepResult, GitError>> {
         Box::pin(async move { rebase_continue(repo_path).await })
     }
@@ -952,6 +1005,23 @@ impl GitClient for RealGitClient {
         hooks: Arc<dyn CommitHookRunner>,
     ) -> GitFuture<Result<(), GitError>> {
         Box::pin(async move { commit_all(repo_path, message, hooks).await })
+    }
+
+    fn commit_node_changes(
+        &self,
+        repo_path: PathBuf,
+        base_commit: String,
+        message: String,
+        identity: crate::CommitIdentity,
+        hooks: Arc<dyn CommitHookRunner>,
+    ) -> GitFuture<Result<(), GitError>> {
+        Box::pin(async move {
+            crate::sync::commit_node_changes(repo_path, base_commit, message, identity, hooks).await
+        })
+    }
+
+    fn global_commit_identity(&self) -> GitFuture<Result<Option<crate::CommitIdentity>, GitError>> {
+        Box::pin(async move { crate::sync::global_commit_identity(None).await })
     }
 
     fn commit_all_preserving_single_commit(

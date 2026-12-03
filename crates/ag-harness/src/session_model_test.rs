@@ -91,7 +91,11 @@ fn quoted(text: &str) -> String {
 fn client_metadata(provider: ModelProvider, model: &str) -> (ModelMetadata, bool) {
     let client = ModelConfiguration::new(provider, model)
         .base_url("http://127.0.0.1:9")
-        .client_from_environment(|_| Ok("key".to_string()))
+        .client_from_environment(|name| {
+            (name == provider.api_key_environment())
+                .then(|| "key".to_string())
+                .ok_or(std::env::VarError::NotPresent)
+        })
         .expect("client");
 
     (

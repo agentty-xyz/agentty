@@ -251,5 +251,8 @@ async fn rejects_successful_response_without_content() {
         .expect_err("missing response content should fail");
 
     // Assert
-    assert!(matches!(error, model::ModelError::InvalidResponse));
+    assert!(matches!(
+        error.root_cause(),
+        model::ModelError::InvalidResponse
+    ));
 }

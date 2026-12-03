@@ -1,7 +1,8 @@
-//! `agentty run`: one native harness session run without the terminal UI
-//! against a scripted provider, its streamed transcript, exit codes, and
-//! JSON summary.
+//! `agentty run`: one session run without the terminal UI, on the native
+//! harness against a scripted provider or on a scripted agent CLI, its
+//! streamed transcript, exit codes, and JSON summary.
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -16,7 +17,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// Harness provider variables every run starts with, as the PTY scenarios
 /// set them: keys and endpoints blank, and the local model server on a port
 /// nothing listens on, so a host's own keys and Ollama never join a run.
-const PROVIDER_ENV: [(&str, &str); 15] = [
+const PROVIDER_ENV: [(&str, &str); 16] = [
     ("ANTHROPIC_API_KEY", ""),
     ("ANTHROPIC_BASE_URL", ""),
     ("DASHSCOPE_API_KEY", ""),
@@ -32,6 +33,7 @@ const PROVIDER_ENV: [(&str, &str); 15] = [
     ("OPENAI_COMPATIBLE_CONTEXT_WINDOW", ""),
     ("OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS", ""),
     ("OPENAI_COMPATIBLE_MODEL", ""),
+    ("OPENAI_COMPATIBLE_REPORTED_COST", ""),
 ];
 
 /// Model every run selects, served by the scripted Muse provider.
@@ -47,8 +49,55 @@ const CHOSEN_ANSWER: &str = "Going with Option Alpha.";
 /// Project impact the focused review of a session's changes reports.
 const REVIEW_IMPACT: &str = "Adds a notes file.";
 
+/// Model runs on the Claude Code CLI select.
+const CLAUDE_MODEL: &str = "claude-sonnet-5-5";
+/// What the scripted Claude Code CLI prints when a turn fails.
+const CLAUDE_FAILURE: &str = "claude stub refused the turn";
+/// A Claude Code CLI that reads one `stream-json` user message and answers
+/// it with one `result`, using only shell builtins: it titles the session,
+/// names its commits, reviews its changes without suggestions, writes
+/// `notes.txt` for `Create notes`, asks [`QUESTION`] for `Pick an approach`
+/// and answers [`CHOSEN_ANSWER`] to its first option, changes a file without
+/// answer text for `Stay silent`, does nothing for `Do nothing`, fails for
+/// `Break the turn`, and gives every other message a plain answer.
+/// Each result reports the same usage.
+const CLAUDE_STUB: &str = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '2.1.300 (Claude Code)\n'
+  exit 0
+fi
+IFS= read -r request
+case "$request" in
+  *"Generate a concise, commit-style title"* | *"Generate the canonical session commit message"*)
+    output='{"answer":"Add notes"}' ;;
+  *"Review the Git diff for display in a terminal UI."*)
+    output='{"candidate_decisions":[],"project_impact":["Adds a notes file."],"suggestions":[]}' ;;
+  *"Summarize the notes"*)
+    output='{"answer":"The notes say harness.","questions":[]}' ;;
+  *"Option Alpha"*)
+    output='{"answer":"Going with Option Alpha.","questions":[]}' ;;
+  *"Stay silent"*)
+    printf 'quiet\n' > notes.txt
+    output='{"answer":"","questions":[]}' ;;
+  *"Do nothing"*)
+    output='{"answer":"","questions":[]}' ;;
+  *"Break the turn"*)
+    printf 'claude stub refused the turn\n' >&2
+    exit 1 ;;
+  *"Create notes"*)
+    printf 'harness\n' > notes.txt
+    output='{"answer":"Created notes.txt.","questions":[]}' ;;
+  *"Pick an approach"*)
+    output='{"answer":"There are two ways.","questions":[{"options":["Option Alpha","Option Beta"],"text":"Which approach?"}]}' ;;
+  *)
+    output='{"answer":"Done.","questions":[]}' ;;
+esac
+printf '{"type":"result","subtype":"success","structured_output":%s,"usage":{"input_tokens":20,"output_tokens":5,"cache_read_input_tokens":7,"cache_creation_input_tokens":3}}\n' "$output"
+"#;
+
 /// An isolated Agentty root, home, and Git project for one run, with only
-/// Git on `PATH`: without agent CLIs, the focused review runs on the
+/// Git on `PATH` unless [`Fixture::with_claude`] adds a scripted Claude Code
+/// CLI: without agent CLIs, the focused review runs on the
 /// session's harness model rather than a CLI installed on the host.
 struct Fixture {
     agentty_root: PathBuf,
@@ -104,9 +153,31 @@ impl Fixture {
         })
     }
 
+    /// Puts the scripted [`CLAUDE_STUB`] on `PATH` as the Claude Code CLI.
+    fn with_claude(self) -> TestResult<Self> {
+        let claude = self.bin.join("claude");
+        std::fs::write(&claude, CLAUDE_STUB)?;
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))?;
+
+        Ok(self)
+    }
+
     /// Returns a path inside the fixture for run inputs and outputs.
     fn file(&self, name: &str) -> PathBuf {
         self.root.path().join(name)
+    }
+
+    /// Runs `agentty run` in the project on the Claude Code CLI and
+    /// [`CLAUDE_MODEL`], with `arguments` after them.
+    async fn run_on_claude(&self, server: &MockServer, arguments: &[&str]) -> TestResult<Output> {
+        let mut command = self.command(server);
+        command
+            .arg("--project")
+            .arg(&self.project)
+            .args(["--agent", "claude", "--model", CLAUDE_MODEL])
+            .args(arguments);
+
+        Ok(command.output().await?)
     }
 
     /// Runs `agentty run` in the project against `server`, with `arguments`
@@ -595,6 +666,316 @@ async fn a_run_that_cannot_start_or_report_exits_with_the_error() -> TestResult 
 }
 
 #[tokio::test]
+async fn a_run_on_an_agent_cli_summarizes_its_session_without_harness_turns() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?.with_claude()?;
+    let server = provider().await;
+    let json_out = fixture.file("summary.json");
+
+    // Act
+    let output = fixture
+        .run_on_claude(
+            &server,
+            &[
+                "--prompt",
+                "Create notes",
+                "--follow-up",
+                "Summarize the notes",
+                "--json-out",
+                &json_out.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let first_answer = stdout.find(FIRST_ANSWER).expect("first answer streamed");
+    let follow_up = stdout
+        .find("> Summarize the notes")
+        .expect("follow-up streamed");
+    assert!(first_answer < follow_up, "{stdout}");
+    let summary = summary(&json_out)?;
+    assert_eq!(summary["agent"], "claude");
+    assert_eq!(summary["model"], CLAUDE_MODEL);
+    assert_eq!(summary["outcome"], "review");
+    assert_eq!(summary["exit_code"], 0);
+    assert_eq!(summary["answer"], FOLLOW_UP_ANSWER);
+    assert_eq!(summary["failure"], Value::Null);
+    assert_eq!(summary["turns"], json!([]));
+    assert_eq!(summary["requests"], json!([]));
+    assert_eq!(summary["rejected_tool_calls"], json!([]));
+    assert_eq!(summary["repaired_tool_calls"], json!([]));
+    assert_eq!(
+        summary["diff"],
+        json!({"added_lines": 1, "deleted_lines": 0, "files": 1})
+    );
+    let tokens = &summary["tokens"];
+    assert!(tokens["input"].as_u64() >= Some(60), "{summary}");
+    assert!(tokens["output"].as_u64() >= Some(10), "{summary}");
+    assert!(tokens["cache_read"].as_u64() >= Some(14), "{summary}");
+    assert!(tokens["cache_write"].as_u64() >= Some(6), "{summary}");
+    let harness_requests = server.received_requests().await.unwrap_or_default();
+    assert!(harness_requests.is_empty(), "{harness_requests:?}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_cli_turn_that_fails_or_asks_ends_the_run_as_a_harness_one_does() -> TestResult {
+    // Arrange
+    let failing = Fixture::new()?.with_claude()?;
+    let asking = Fixture::new()?.with_claude()?;
+    let server = provider().await;
+    let failed_summary = failing.file("summary.json");
+    let asked_summary = asking.file("summary.json");
+
+    // Act
+    let failed = failing
+        .run_on_claude(
+            &server,
+            &[
+                "--prompt",
+                "Break the turn",
+                "--follow-up",
+                "Never sent",
+                "--json-out",
+                &failed_summary.to_string_lossy(),
+            ],
+        )
+        .await?;
+    let asked = asking
+        .run_on_claude(
+            &server,
+            &[
+                "--prompt",
+                "Pick an approach",
+                "--json-out",
+                &asked_summary.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert
+    let failed_stdout = String::from_utf8_lossy(&failed.stdout);
+    assert_eq!(failed.status.code(), Some(3), "{failed_stdout}");
+    assert!(!failed_stdout.contains("> Never sent"), "{failed_stdout}");
+    let failed_summary = summary(&failed_summary)?;
+    assert_eq!(failed_summary["agent"], "claude");
+    assert_eq!(failed_summary["outcome"], "failed");
+    assert_eq!(failed_summary["answer"], Value::Null);
+    assert!(
+        failed_summary["failure"]
+            .as_str()
+            .is_some_and(|failure| failure.contains(CLAUDE_FAILURE)),
+        "{failed_summary}"
+    );
+    let asked_stdout = String::from_utf8_lossy(&asked.stdout);
+    assert_eq!(asked.status.code(), Some(5), "{asked_stdout}");
+    let asked_summary = summary(&asked_summary)?;
+    assert_eq!(asked_summary["outcome"], "question");
+    assert_eq!(asked_summary["questions"][0]["text"], QUESTION);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_cli_run_continues_past_a_first_option_and_a_turn_without_answer_text()
+-> TestResult {
+    // Arrange
+    let answering = Fixture::new()?.with_claude()?;
+    let silent = Fixture::new()?.with_claude()?;
+    let server = provider().await;
+    let answered_summary = answering.file("summary.json");
+    let silent_summary = silent.file("summary.json");
+
+    // Act
+    let answered = answering
+        .run_on_claude(
+            &server,
+            &[
+                "--prompt",
+                "Pick an approach",
+                "--answer-questions",
+                "first",
+                "--json-out",
+                &answered_summary.to_string_lossy(),
+            ],
+        )
+        .await?;
+    let continued = silent
+        .run_on_claude(
+            &server,
+            &[
+                "--prompt",
+                "Stay silent",
+                "--follow-up",
+                "Summarize the notes",
+                "--json-out",
+                &silent_summary.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert
+    let answered_stdout = String::from_utf8_lossy(&answered.stdout);
+    assert_eq!(answered.status.code(), Some(0), "{answered_stdout}");
+    let answered_summary = summary(&answered_summary)?;
+    assert_eq!(answered_summary["outcome"], "review");
+    assert_eq!(answered_summary["answer"], CHOSEN_ANSWER);
+    let continued_stdout = String::from_utf8_lossy(&continued.stdout);
+    assert_eq!(continued.status.code(), Some(0), "{continued_stdout}");
+    assert!(
+        continued_stdout.contains("> Summarize the notes"),
+        "{continued_stdout}"
+    );
+    let silent_summary = summary(&silent_summary)?;
+    assert_eq!(silent_summary["outcome"], "review");
+    assert_eq!(silent_summary["failure"], Value::Null);
+    assert_eq!(silent_summary["answer"], FOLLOW_UP_ANSWER);
+    assert_eq!(silent_summary["diff"]["files"], 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_without_an_answer_or_changes_settles_and_the_follow_up_is_sent() -> TestResult {
+    // Arrange
+    let harness = Fixture::new()?;
+    let claude = Fixture::new()?.with_claude()?;
+    let server = provider().await;
+    respond(&server, "Summarize the notes", 2, answer("", &json!([]))).await;
+    respond(&server, "Do nothing", 3, answer("", &json!([]))).await;
+    let harness_summary = harness.file("summary.json");
+    let claude_summary = claude.file("summary.json");
+    let messages = [
+        "--prompt",
+        "Do nothing",
+        "--follow-up",
+        "Summarize the notes",
+    ];
+
+    // Act
+    let on_harness = harness
+        .run(
+            &server,
+            &[
+                &messages[..],
+                &["--json-out", &harness_summary.to_string_lossy()],
+            ]
+            .concat(),
+        )
+        .await?;
+    let on_claude = claude
+        .run_on_claude(
+            &server,
+            &[
+                &messages[..],
+                &["--json-out", &claude_summary.to_string_lossy()],
+            ]
+            .concat(),
+        )
+        .await?;
+
+    // Assert
+    let harness_stdout = String::from_utf8_lossy(&on_harness.stdout);
+    assert_eq!(on_harness.status.code(), Some(0), "{harness_stdout}");
+    assert!(
+        harness_stdout.contains("> Summarize the notes"),
+        "{harness_stdout}"
+    );
+    let harness_summary = summary(&harness_summary)?;
+    assert_eq!(harness_summary["outcome"], "review");
+    assert_eq!(harness_summary["answer"], Value::Null);
+    assert_eq!(harness_summary["failure"], Value::Null);
+    assert_eq!(harness_summary["diff"]["files"], 0);
+    assert_eq!(
+        harness_summary["turns"],
+        json!([
+            {"failure": null, "status": "completed"},
+            {"failure": null, "status": "completed"}
+        ])
+    );
+    let claude_stdout = String::from_utf8_lossy(&on_claude.stdout);
+    assert_eq!(on_claude.status.code(), Some(0), "{claude_stdout}");
+    let silent_prompt = claude_stdout
+        .find("> Do nothing")
+        .expect("silent prompt streamed");
+    let follow_up = claude_stdout
+        .find("> Summarize the notes")
+        .expect("follow-up streamed");
+    assert!(silent_prompt < follow_up, "{claude_stdout}");
+    assert!(claude_stdout.contains(FOLLOW_UP_ANSWER), "{claude_stdout}");
+    let claude_summary = summary(&claude_summary)?;
+    assert_eq!(claude_summary["outcome"], "review");
+    assert_eq!(claude_summary["answer"], FOLLOW_UP_ANSWER);
+    assert_eq!(claude_summary["failure"], Value::Null);
+    assert_eq!(claude_summary["diff"]["files"], 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_cli_run_names_the_models_it_offers_or_its_missing_executable() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?.with_claude()?;
+    let server = provider().await;
+
+    // Act
+    let harness_only_model = fixture
+        .command(&server)
+        .args(["--agent", "claude", "--model", MODEL, "--prompt", "Hello"])
+        .arg("--project")
+        .arg(&fixture.project)
+        .output()
+        .await?;
+    let missing_cli = fixture
+        .command(&server)
+        .args(["--agent", "codex", "--model", "gpt-6.1-sol"])
+        .args(["--prompt", "Hello", "--project"])
+        .arg(&fixture.project)
+        .output()
+        .await?;
+    let unknown_agent = fixture
+        .command(&server)
+        .args(["--agent", "cursor", "--model", MODEL, "--prompt", "Hello"])
+        .arg("--project")
+        .arg(&fixture.project)
+        .output()
+        .await?;
+
+    // Assert
+    let stderr = |output: &Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(harness_only_model.status.code(), Some(1));
+    assert!(
+        stderr(&harness_only_model).contains(&format!(
+            "Model `{MODEL}` is not an available claude model. Available: "
+        )) && stderr(&harness_only_model).contains(CLAUDE_MODEL),
+        "{}",
+        stderr(&harness_only_model)
+    );
+    assert_eq!(missing_cli.status.code(), Some(1));
+    assert!(
+        stderr(&missing_cli).contains("Agent `codex` is not available"),
+        "{}",
+        stderr(&missing_cli)
+    );
+    assert_eq!(unknown_agent.status.code(), Some(2));
+    assert!(
+        stderr(&unknown_agent).contains("invalid value 'cursor' for '--agent <KIND>'"),
+        "{}",
+        stderr(&unknown_agent)
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_turn_that_changes_files_reports_their_focused_review() -> TestResult {
     // Arrange
     let fixture = Fixture::new()?;
@@ -621,6 +1002,58 @@ async fn a_turn_that_changes_files_reports_their_focused_review() -> TestResult 
         .as_str()
         .unwrap_or_default();
     assert!(review.contains(REVIEW_IMPACT), "{summary}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_on_a_gateway_model_without_a_list_price_reports_the_cost_its_endpoint_charged()
+-> TestResult {
+    // Arrange
+    // A gateway behind the OpenAI-compatible provider reports what it
+    // charged for the turn's response with its usage.
+    let fixture = Fixture::new()?;
+    let server = provider().await;
+    respond(
+        &server,
+        "Ask the gateway",
+        2,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": json!({"answer": "Charged.", "questions": []}).to_string()}
+            }],
+            "usage": {"prompt_tokens": 30, "completion_tokens": 7, "total_tokens": 37,
+                      "cost": 0.000_859_836}
+        })),
+    )
+    .await;
+    let json_out = fixture.file("summary.json");
+    let mut command = fixture.command(&server);
+    command
+        .env("OPENAI_COMPATIBLE_BASE_URL", server.uri())
+        .env("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "40960")
+        .env("OPENAI_COMPATIBLE_MODEL", "gateway-model")
+        .arg("--project")
+        .arg(&fixture.project)
+        .args(["--model", "openai-compatible/gateway-model"])
+        .args(["--prompt", "Ask the gateway", "--json-out"])
+        .arg(&json_out);
+
+    // Act
+    let output = command.output().await?;
+
+    // Assert
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let summary = summary(&json_out)?;
+    assert_eq!(summary["answer"], "Charged.");
+    assert_eq!(summary["cost"]["charge_micro_usd"], 860, "{summary}");
+    assert_eq!(summary["cost"]["upper_bound"], false);
 
     Ok(())
 }

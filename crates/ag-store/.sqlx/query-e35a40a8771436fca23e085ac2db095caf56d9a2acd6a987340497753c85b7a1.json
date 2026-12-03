@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_operation\nSET kind = ?\nWHERE id = ? AND status IN ('queued', 'running')\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e35a40a8771436fca23e085ac2db095caf56d9a2acd6a987340497753c85b7a1"
+}

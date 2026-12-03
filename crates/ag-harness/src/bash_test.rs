@@ -1,6 +1,7 @@
 //! Bash tool configuration unit tests for argument validation, grant limits,
 //! policy serialization and snapshots, and executor identity.
 
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
@@ -185,6 +186,50 @@ fn reserved_environment_values_replace_granted_values_of_their_name() {
 }
 
 #[test]
+fn sandbox_environment_values_reach_only_isolated_commands() {
+    // Arrange
+    let isolated = executor_configuration(Arc::new(NamedExecutor("container".to_string())))
+        .and_then(|policy| policy.with_environment("HOST".into(), "host".into()))
+        .expect("isolating executor");
+    let unenforced = executor_configuration(Arc::new(UnsandboxedExecutor::without_isolation()))
+        .and_then(|policy| policy.with_environment("HOST".into(), "host".into()))
+        .expect("unenforcing executor");
+
+    // Act
+    let marked = isolated
+        .clone()
+        .with_sandbox_environment("IN_SANDBOX".into(), "1".into())
+        .expect("sandbox value");
+    let unsandboxed = marked.unsandboxed();
+    let never_isolated = unenforced
+        .with_sandbox_environment("IN_SANDBOX".into(), "1".into())
+        .expect("sandbox value without isolation");
+    let duplicate = marked
+        .clone()
+        .with_sandbox_environment("IN_SANDBOX".into(), "1".into());
+    let granted = isolated
+        .with_environment("IN_SANDBOX".into(), "1".into())
+        .expect("granted value");
+
+    // Assert
+    assert_eq!(
+        marked.environment.get("IN_SANDBOX").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(marked.snapshot.environment_names, ["HOST", "IN_SANDBOX"]);
+    for withheld in [&unsandboxed, &never_isolated] {
+        assert_eq!(
+            withheld.environment,
+            BTreeMap::from([("HOST".to_string(), "host".to_string())])
+        );
+        assert_eq!(withheld.snapshot.environment_names, ["HOST"]);
+    }
+    assert_eq!(duplicate, Err(BashError::InvalidPolicy));
+    assert_eq!(granted.environment, marked.environment);
+    assert_ne!(granted, marked);
+}
+
+#[test]
 fn policies_differ_when_only_which_values_are_reserved_differs() {
     // Arrange, Act
     let granted = configuration()
@@ -274,7 +319,7 @@ fn accepts_and_ignores_the_timeouts_models_send() {
     });
 
     // Assert
-    for call in calls {
+    for (call, sent) in calls.iter().zip(inputs) {
         assert!(
             matches!(
                 call.arguments(),
@@ -283,9 +328,10 @@ fn accepts_and_ignores_the_timeouts_models_send() {
             "{call:?}"
         );
         assert_eq!(
-            call.arguments_json().expect("arguments"),
+            call.canonical_arguments().expect("canonical arguments"),
             json!({"command": "true"}).to_string()
         );
+        assert_eq!(call.arguments_json().expect("arguments"), sent);
     }
 }
 
@@ -327,8 +373,8 @@ fn an_outside_sandbox_reason_is_bounded_and_kept_without_debug_content() {
             .outside_sandbox_reason(),
         None
     );
+    // An empty reason is a placeholder a call drops before decoding.
     for invalid in [
-        json!(""),
         json!(" \n"),
         json!("a\0b"),
         json!("界".repeat(1001)),

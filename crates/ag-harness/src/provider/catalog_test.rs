@@ -166,12 +166,18 @@ fn configuration_uses_provider_environment() {
         .filter(|provider| !provider.requires_sign_in())
     {
         let model = provider.known_models().first().unwrap_or(&"served-model");
+        // Only the OpenAI-compatible provider reads whether to take the
+        // cost its endpoint reports.
+        let reported_cost = (*provider == ModelProvider::OpenAiCompatible)
+            .then_some(openai_compatible::OPENAI_COMPATIBLE_REPORTED_COST_ENV);
         let mut requested_environment = Vec::new();
         let client = ModelConfiguration::new(*provider, *model)
             .client_from_environment(|name| {
                 requested_environment.push(name.to_string());
                 if name == provider.api_key_environment() {
                     Ok("provider-key".to_string())
+                } else if Some(name) == reported_cost {
+                    Ok("0".to_string())
                 } else {
                     assert_eq!(name, provider.base_url_environment());
 
@@ -181,13 +187,12 @@ fn configuration_uses_provider_environment() {
             .expect("provider environment should produce a valid client");
 
         // Assert
-        assert_eq!(
-            requested_environment,
-            [
-                provider.api_key_environment().to_string(),
-                provider.base_url_environment().to_string()
-            ]
-        );
+        let expected = [Some(provider.api_key_environment()), reported_cost]
+            .into_iter()
+            .flatten()
+            .chain([provider.base_url_environment()])
+            .collect::<Vec<_>>();
+        assert_eq!(requested_environment, expected);
         assert_eq!(client.metadata().model(), *model);
     }
 }

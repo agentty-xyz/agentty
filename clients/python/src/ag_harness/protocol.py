@@ -555,6 +555,12 @@ class Cost(TypedDict):
     A model without [`Pricing`], such as a host model nobody priced, an
     OpenAI-compatible server, or a plan-billed `ChatGPT` model whose marginal
     requests are not metered, has no cost: `Option<Cost>` is `None` there.
+    Only a request to such a model costs what its endpoint reported it
+    charged, as a gateway such as `OpenRouter` does with a Chat Completions
+    response's usage: the sum over the request's responses that reported an
+    amount, discarded ones included, as [`PricingSource::Endpoint`]. The
+    amount is taken to be US dollars, and the router rounds each to the
+    nearest micro-USD, halves up. A model with [`Pricing`] ignores it.
     On the wire it is `{"micro_usd": 1250, "pricing": "built_in"}`.
     """
 
@@ -565,9 +571,9 @@ class Cost(TypedDict):
     """Where the prices came from."""
 
 
-# Where a [`Pricing`] came from.
+# Where a [`Pricing`], or the amount of a [`crate::Cost`], came from.
 #
-# On the wire it is `built_in`, `host`, or `mixed`.
+# On the wire it is `built_in`, `host`, `mixed`, or `endpoint`.
 type PricingSource = (
     # The harness's built-in list prices, as the providers published them
     # at their lowest input tier: Anthropic on 2026-11-21, the others on
@@ -579,6 +585,11 @@ type PricingSource = (
     # [`crate::Cost`], such as a session total over turns of differently
     # priced models; no [`Pricing`] has it.
     | Literal["mixed"]
+    # No prices: the amount the endpoint reported it charged, taken to be
+    # US dollars, as a gateway such as `OpenRouter` does with each
+    # response's usage. Only on the [`crate::Cost`] of a model without
+    # prices; no [`Pricing`] has it.
+    | Literal["endpoint"]
 )
 
 
@@ -753,6 +764,14 @@ class ItemReasoning(TypedDict):
 class ItemToolCall(TypedDict):
     """A tool call and its result."""
 
+    argument_repairs: NotRequired[list[ArgumentRepair]]
+    """The kinds of repair the harness made to the arguments before the
+    tool read them, each once, as [`crate::turn::RepairedToolCall`]
+    reports them; [`Self::arguments`] stays as the model sent it. Empty
+    for a call that needed none and in a [`crate::TurnRecord`], since
+    sessions do not store it.
+    """
+
     arguments: str
     """Arguments as the model sent them, as JSON text; arguments the tool
     could not decode are kept verbatim and may not be valid JSON.
@@ -868,6 +887,21 @@ type RunOutput = (
     # joined past the response content bound is also cut to it and
     # reported incomplete.
     | RunOutputIncomplete
+)
+
+
+# One kind of change the harness made to a tool call's arguments before
+# the tool read them, because the tool's parameters schema left one
+# reading of what the model sent. It names the form of the model's
+# mistake, never the argument or its value.
+type ArgumentRepair = (
+    # A string holding a JSON object or array became that value.
+    Literal["decoded_string"]
+    # A string holding a number or boolean became that value.
+    | Literal["converted_scalar"]
+    # An optional property sent as a `null` or empty string its schema
+    # excludes was left out.
+    | Literal["dropped_placeholder"]
 )
 
 
@@ -996,6 +1030,14 @@ type ToolCallStatus = (
 
 class ToolCallItem(TypedDict):
     """A tool call the model made and the result it was answered with."""
+
+    argument_repairs: NotRequired[list[ArgumentRepair]]
+    """The kinds of repair the harness made to the arguments before the
+    tool read them, each once, as [`crate::turn::RepairedToolCall`]
+    reports them; [`Self::arguments`] stays as the model sent it. Empty
+    for a call that needed none and in a [`crate::TurnRecord`], since
+    sessions do not store it.
+    """
 
     arguments: str
     """Arguments as the model sent them, as JSON text; arguments the tool
@@ -1338,8 +1380,9 @@ class RunEventKindModelRequestCompleted(TypedDict):
     type: Literal["model_request_completed"]
     cost: NotRequired[Cost | None]
     """Price of `usage` at the prices of `model`, the model that
-    answered this request, or `None` when that model has no
-    [`crate::catalog::Pricing`].
+    answered this request. When that model has no
+    [`crate::catalog::Pricing`], it is the amount the endpoint
+    reported it charged, or `None` without one.
     """
 
     model: NotRequired[ModelId | None]

@@ -12,12 +12,16 @@
 use std::sync::Arc;
 
 use ag_session::{
-    ForgeKind, NodePullRequest, NodePullRequestState, SessionId, SessionNodePublish, TaskWorktreeId,
+    CommitIdentity, ForgeKind, NodePullRequest, NodePullRequestState, SessionId,
+    SessionNodePublish, TaskWorktreeId,
 };
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 
 use crate::{DbError, TimestampSource};
+
+/// Characters of a commit identity's name or email the store keeps at most.
+pub const COMMIT_IDENTITY_MAX_CHARS: usize = 256;
 
 /// Characters a stored problem keeps at most.
 pub const NODE_PUBLISH_PROBLEM_MAX_CHARS: usize = 300;
@@ -30,6 +34,15 @@ pub const NODE_PULL_REQUEST_URL_MAX_CHARS: usize = 2_048;
 
 /// Characters a stored pull request identity, such as `#12`, keeps at most.
 pub const NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS: usize = 64;
+
+/// Characters a stored summary of a pull request's checks keeps at most.
+pub const NODE_PULL_REQUEST_STATUS_MAX_CHARS: usize = 300;
+
+/// Keys a follow-up ledger keeps at most.
+pub const NODE_FOLLOW_UP_KEYS_MAX: usize = 64;
+
+/// Characters each key of a follow-up ledger keeps at most.
+pub const NODE_FOLLOW_UP_KEY_MAX_CHARS: usize = 128;
 
 /// The host's decision to push one node worktree's commit.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -71,6 +84,30 @@ pub struct NodePullRequestFound {
     pub is_draft: bool,
 }
 
+/// What the host last read about an open node pull request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NodePullRequestStatus {
+    /// Whether the forge shows it as a draft.
+    pub is_draft: bool,
+    /// When the host read it, in seconds since the Unix epoch.
+    pub refreshed_at: i64,
+    /// The host's summary of its checks, at most
+    /// [`NODE_PULL_REQUEST_STATUS_MAX_CHARS`] characters.
+    pub status_summary: Option<String>,
+}
+
+/// What the host did about one generation's checks: how many fixes it
+/// started and which findings it already handled.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct NodeFollowUpLedger {
+    /// Fixes started for this generation.
+    pub fix_attempt_count: u32,
+    /// Keys of the findings already handled, at most
+    /// [`NODE_FOLLOW_UP_KEYS_MAX`] of at most
+    /// [`NODE_FOLLOW_UP_KEY_MAX_CHARS`] characters each.
+    pub handled_keys: Vec<String>,
+}
+
 /// Whether a transition applied.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NodePublishTransition {
@@ -99,6 +136,15 @@ pub trait NodePullRequestRepository: Send + Sync {
         worktree: &TaskWorktreeId,
         generation: u32,
     ) -> Result<Option<NodePullRequest>, DbError>;
+
+    /// Lists the pull request of every generation of `worktree`'s record
+    /// that has one, as its generation and display id, oldest generation
+    /// first, so a lookup can tell an earlier generation's pull request from
+    /// the latest one's.
+    async fn list_node_pull_request_display_ids(
+        &self,
+        worktree: &TaskWorktreeId,
+    ) -> Result<Vec<(u32, String)>, DbError>;
 
     /// Lists the latest generation of each worktree's record of
     /// `session_id`, oldest first.
@@ -174,6 +220,55 @@ pub trait NodePullRequestRepository: Send + Sync {
         worktree: &TaskWorktreeId,
         generation: u32,
         problem: Option<String>,
+    ) -> Result<bool, DbError>;
+
+    /// Stores `status` on `generation` of `worktree` while it is the latest
+    /// and open, and no later read was stored, so a slow poll never
+    /// replaces what a newer one or a mark-ready wrote. Returns whether it
+    /// was stored.
+    ///
+    /// # Errors
+    /// Returns [`DbError::InvalidData`] for a summary longer than
+    /// [`NODE_PULL_REQUEST_STATUS_MAX_CHARS`] characters.
+    async fn record_node_pull_request_status(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        status: &NodePullRequestStatus,
+    ) -> Result<bool, DbError>;
+
+    /// Loads the follow-up ledger of `generation` of `worktree`, if that
+    /// generation exists.
+    ///
+    /// # Errors
+    /// Returns [`DbError::InvalidData`] when the stored keys are not a JSON
+    /// array of strings.
+    async fn load_node_follow_up(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+    ) -> Result<Option<NodeFollowUpLedger>, DbError>;
+
+    /// Replaces the follow-up ledger of `generation` of `worktree` with
+    /// `next` only while that generation is open and still holds exactly
+    /// `previous`, so of two callers that read the same ledger only one
+    /// moves it. Returns whether it was stored: `false` means either that
+    /// another caller moved the ledger first, or that `generation` is
+    /// missing, not the latest, or no longer open. Before retrying, a
+    /// caller reloads the ledger with
+    /// [`NodePullRequestRepository::load_node_follow_up`] and the record's
+    /// state, so it never retries against a merged or closed record.
+    ///
+    /// # Errors
+    /// Returns [`DbError::InvalidData`] when `next` holds more than
+    /// [`NODE_FOLLOW_UP_KEYS_MAX`] keys or a key longer than
+    /// [`NODE_FOLLOW_UP_KEY_MAX_CHARS`] characters.
+    async fn record_node_follow_up(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        previous: &NodeFollowUpLedger,
+        next: &NodeFollowUpLedger,
     ) -> Result<bool, DbError>;
 
     /// Loads what the user of `session_id` decided about publishing, if
@@ -302,6 +397,33 @@ fn check_intent(intent: &NodePublishIntent) -> Result<(), DbError> {
     Ok(())
 }
 
+/// Whether Git strips `character` from the ends of a name or an email.
+fn is_git_crud(character: char) -> bool {
+    character <= ' ' || ".,:;<>\"\\'".contains(character)
+}
+
+/// Refuses an identity Git would not write as given: an empty part, a
+/// part longer than [`COMMIT_IDENTITY_MAX_CHARS`] characters, a control
+/// character, or an angle bracket, which ends a name or an email, or an
+/// end Git strips, such as a trailing full stop.
+fn check_identity(identity: &CommitIdentity) -> Result<(), DbError> {
+    for part in [&identity.name, &identity.email] {
+        let plain = !part.trim().is_empty()
+            && part.trim() == part
+            && !part.starts_with(is_git_crud)
+            && !part.ends_with(is_git_crud)
+            && part.chars().count() <= COMMIT_IDENTITY_MAX_CHARS
+            && !part
+                .chars()
+                .any(|character| character.is_control() || "<>".contains(character));
+        if !plain {
+            return Err(invalid("a commit identity is a plain name and email"));
+        }
+    }
+
+    Ok(())
+}
+
 /// The state as the table stores it.
 fn state_str(state: NodePullRequestState) -> &'static str {
     match state {
@@ -341,6 +463,52 @@ fn check_bound(field: &str, value: &str, max_chars: usize) -> Result<(), DbError
     }
 
     Ok(())
+}
+
+/// Refuses a ledger with too many or too long keys.
+fn check_ledger(ledger: &NodeFollowUpLedger) -> Result<(), DbError> {
+    if ledger.handled_keys.len() > NODE_FOLLOW_UP_KEYS_MAX {
+        return Err(invalid(&format!(
+            "the follow-up holds more than {NODE_FOLLOW_UP_KEYS_MAX} keys"
+        )));
+    }
+    for key in &ledger.handled_keys {
+        check_bound("follow-up key", key, NODE_FOLLOW_UP_KEY_MAX_CHARS)?;
+    }
+
+    Ok(())
+}
+
+/// Writes a ledger's keys as the JSON array the table stores.
+///
+/// [`NodePullRequestRepository::record_node_follow_up`] is the only writer
+/// of `handled_keys`, and it stores this canonical `serde_json` output,
+/// which the column's default `[]` matches, so its compare-and-set can
+/// compare the stored text.
+fn handled_keys_json(ledger: &NodeFollowUpLedger) -> String {
+    serde_json::Value::from(ledger.handled_keys.clone()).to_string()
+}
+
+/// One stored follow-up ledger's columns.
+struct NodeFollowUpRow {
+    fix_attempt_count: i64,
+    handled_keys: String,
+}
+
+impl NodeFollowUpRow {
+    fn into_ledger(self) -> Result<NodeFollowUpLedger, DbError> {
+        let handled_keys = serde_json::from_str(&self.handled_keys).map_err(|error| {
+            invalid(&format!(
+                "the follow-up keys are not a JSON array of strings: {error}"
+            ))
+        })?;
+
+        // The table admits no negative count.
+        Ok(NodeFollowUpLedger {
+            fix_attempt_count: u32::try_from(self.fix_attempt_count).unwrap_or(u32::MAX),
+            handled_keys,
+        })
+    }
 }
 
 /// One stored record's columns.
@@ -472,6 +640,36 @@ WHERE session_id = ? AND worktree_id = ? AND generation = ?
         .await?;
 
         row.map(NodePullRequestRow::into_record).transpose()
+    }
+
+    async fn list_node_pull_request_display_ids(
+        &self,
+        worktree: &TaskWorktreeId,
+    ) -> Result<Vec<(u32, String)>, DbError> {
+        let session_id = worktree.session_id.as_str();
+        let rows = sqlx::query!(
+            r#"
+SELECT generation, display_id AS "display_id!"
+FROM node_pull_request
+WHERE session_id = ? AND worktree_id = ? AND display_id IS NOT NULL
+ORDER BY generation
+"#,
+            session_id,
+            worktree.worktree_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        // The table admits generations from 1.
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                (
+                    u32::try_from(row.generation).unwrap_or(u32::MAX),
+                    row.display_id,
+                )
+            })
+            .collect())
     }
 
     async fn list_node_pull_requests(
@@ -707,6 +905,113 @@ WHERE session_id = ? AND worktree_id = ?
         Ok(rows == 1)
     }
 
+    async fn record_node_pull_request_status(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        status: &NodePullRequestStatus,
+    ) -> Result<bool, DbError> {
+        if let Some(summary) = &status.status_summary {
+            check_bound(
+                "status summary",
+                summary,
+                NODE_PULL_REQUEST_STATUS_MAX_CHARS,
+            )?;
+        }
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = worktree.session_id.as_str();
+        let generation = i64::from(generation);
+        let rows = sqlx::query!(
+            r"
+UPDATE node_pull_request
+SET is_draft = ?, last_refreshed_at = ?, status_summary = ?, updated_at = ?
+WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
+    AND (last_refreshed_at IS NULL OR last_refreshed_at <= ?)
+    AND generation = (
+        SELECT MAX(generation) FROM node_pull_request
+        WHERE session_id = ? AND worktree_id = ?
+    )
+",
+            status.is_draft,
+            status.refreshed_at,
+            status.status_summary,
+            now,
+            session_id,
+            worktree.worktree_id,
+            generation,
+            status.refreshed_at,
+            session_id,
+            worktree.worktree_id
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        Ok(rows == 1)
+    }
+
+    async fn load_node_follow_up(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+    ) -> Result<Option<NodeFollowUpLedger>, DbError> {
+        let session_id = worktree.session_id.as_str();
+        let generation = i64::from(generation);
+        let row = sqlx::query_as!(
+            NodeFollowUpRow,
+            r"
+SELECT fix_attempt_count, handled_keys
+FROM node_pull_request
+WHERE session_id = ? AND worktree_id = ? AND generation = ?
+",
+            session_id,
+            worktree.worktree_id,
+            generation
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(NodeFollowUpRow::into_ledger).transpose()
+    }
+
+    async fn record_node_follow_up(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        previous: &NodeFollowUpLedger,
+        next: &NodeFollowUpLedger,
+    ) -> Result<bool, DbError> {
+        check_ledger(next)?;
+        let previous_keys = handled_keys_json(previous);
+        let next_keys = handled_keys_json(next);
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = worktree.session_id.as_str();
+        let generation = i64::from(generation);
+        let previous_count = i64::from(previous.fix_attempt_count);
+        let next_count = i64::from(next.fix_attempt_count);
+        let rows = sqlx::query!(
+            r"
+UPDATE node_pull_request
+SET fix_attempt_count = ?, handled_keys = ?, updated_at = ?
+WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
+    AND fix_attempt_count = ? AND handled_keys = ?
+",
+            next_count,
+            next_keys,
+            now,
+            session_id,
+            worktree.worktree_id,
+            generation,
+            previous_count,
+            previous_keys
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        Ok(rows == 1)
+    }
+
     async fn load_session_node_publish(
         &self,
         session_id: &str,
@@ -715,7 +1020,7 @@ WHERE session_id = ? AND worktree_id = ?
             r#"
 SELECT
     remote_name, repository_url, is_enabled AS "is_enabled!: bool",
-    decided_at AS "decided_at!: i64"
+    commit_name, commit_email, decided_at AS "decided_at!: i64"
 FROM session_node_publish
 WHERE session_id = ?
 "#,
@@ -729,6 +1034,10 @@ WHERE session_id = ?
             remote_name: row.remote_name,
             repository_url: row.repository_url,
             is_enabled: row.is_enabled,
+            identity: row
+                .commit_name
+                .zip(row.commit_email)
+                .map(|(name, email)| CommitIdentity { name, email }),
             decided_at: row.decided_at,
         }))
     }
@@ -737,23 +1046,39 @@ WHERE session_id = ?
         &self,
         decision: &SessionNodePublish,
     ) -> Result<(), DbError> {
+        if let Some(identity) = &decision.identity {
+            check_identity(identity)?;
+        }
         let session_id = decision.session_id.as_str();
+        let commit_name = decision
+            .identity
+            .as_ref()
+            .map(|identity| identity.name.as_str());
+        let commit_email = decision
+            .identity
+            .as_ref()
+            .map(|identity| identity.email.as_str());
         sqlx::query!(
             r"
 INSERT INTO session_node_publish (
-    session_id, remote_name, repository_url, is_enabled, decided_at
+    session_id, remote_name, repository_url, is_enabled, commit_name, commit_email,
+    decided_at
 )
-VALUES (?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (session_id) DO UPDATE SET
     remote_name = excluded.remote_name,
     repository_url = excluded.repository_url,
     is_enabled = excluded.is_enabled,
+    commit_name = excluded.commit_name,
+    commit_email = excluded.commit_email,
     decided_at = excluded.decided_at
 ",
             session_id,
             decision.remote_name,
             decision.repository_url,
             decision.is_enabled,
+            commit_name,
+            commit_email,
             decision.decided_at
         )
         .execute(&self.pool)

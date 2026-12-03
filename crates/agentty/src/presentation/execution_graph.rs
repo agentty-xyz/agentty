@@ -7,7 +7,7 @@ use ag_session::{
     EnvId, ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphBlockedReason,
     GraphCompletionGate, GraphContext, GraphExecutionRef, GraphNode, GraphNodePlacement,
     GraphNodeProgress, GraphNodeStatus, GraphProposalState, GraphResult, GraphResultState,
-    GraphWorkspaceAccess, TASK_WORKTREE_LIMIT, TaskWorktreeId,
+    GraphWorkspaceAccess, NodePullRequestLine, TASK_WORKTREE_LIMIT, TaskWorktreeId,
 };
 use ag_worker::GraphUtilityRunner;
 
@@ -51,6 +51,9 @@ pub struct GraphView {
     pub(crate) progress: Option<ExecutionGraphProgress>,
     /// Latest retained proposal, shown read-only; chat replies act on it.
     pub(crate) proposal: Option<GraphProposalState>,
+    /// The pull requests of the selected graph's standalone nodes the host
+    /// published, by node id. A node with none has no entry.
+    pub(crate) pull_requests: BTreeMap<String, NodePullRequestLine>,
     /// Whether `f` is measuring what can be freed, whose listing then opens
     /// the confirmation.
     pub(crate) reclaim_loading: bool,
@@ -97,6 +100,7 @@ impl GraphView {
             outputs: Vec::new(),
             progress: None,
             proposal: None,
+            pull_requests: BTreeMap::new(),
             reclaim_loading: false,
             reclaim_offer: None,
             reclaim_shown: ListingShown::default(),
@@ -188,6 +192,37 @@ impl GraphView {
 
     pub(crate) fn node(&self) -> Option<&GraphNodeProgress> {
         self.progress.as_ref()?.nodes.get(self.selected_node)
+    }
+
+    /// The pull request of node `node_id`, once the host published it.
+    pub(crate) fn pull_request_of(&self, node_id: &str) -> Option<&NodePullRequestLine> {
+        self.pull_requests.get(node_id)
+    }
+
+    /// The pull request of the selected node.
+    pub(crate) fn selected_pull_request(&self) -> Option<&NodePullRequestLine> {
+        let node = self.graph()?.nodes.get(self.selected_node)?;
+
+        self.pull_request_of(&node.id)
+    }
+
+    /// The sentence saying which open pull requests stay where they are
+    /// when the selected node's worktree goes, empty when it has none.
+    pub(crate) fn node_stay_open_clause(&self) -> String {
+        NodePullRequestLine::stay_open_clause(self.selected_pull_request())
+    }
+
+    /// The sentence saying which open pull requests stay where they are
+    /// when the selected graph is canceled, empty when it has none.
+    pub(crate) fn graph_stay_open_clause(&self) -> String {
+        NodePullRequestLine::stay_open_clause(self.pull_requests.values())
+    }
+
+    /// Whether `v` has an address to open: the selected node's pull request
+    /// has one, which the app checks against the remote before opening it.
+    pub(crate) fn can_open_pull_request(&self) -> bool {
+        self.selected_pull_request()
+            .is_some_and(|line| line.url.is_some())
     }
 
     /// The selected graph's nodes in the order the inspector lists them:

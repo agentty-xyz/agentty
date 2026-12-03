@@ -7,7 +7,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::infra::platform::{
     AccessToken, ClaimId, HttpPlatformClient, PlatformClient, PlatformError, SyncError, SyncHolder,
-    SyncStart, SyncTask, SyncTaskField, SyncTaskRef, SyncWork, SyncWorkInProgress,
+    SyncProject, SyncProjects, SyncStart, SyncTask, SyncTaskField, SyncTaskRef, SyncWork,
+    SyncWorkInProgress,
 };
 
 /// Token the fake platform accepts.
@@ -25,6 +26,7 @@ fn work() -> SyncWork {
     SyncWork {
         brief: "Fix the relay reconnect\n\nIt drops after a suspend.".to_string(),
         not_duplicates: Vec::new(),
+        project: "agentty".to_string(),
         repository: "github.com/agentty-xyz/agentty".to_string(),
         session: "Agentty on studio 3f9c2a".to_string(),
         takeover: None,
@@ -107,6 +109,7 @@ async fn a_start_sends_only_the_work_and_keeps_the_cleaned_answer() {
         .and(path("/api/v1/sync/work"))
         .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
         .and(body_json(json!({
+            "project": "agentty",
             "repository": "github.com/agentty-xyz/agentty",
             "title": "Fix the relay reconnect",
             "brief": "Fix the relay reconnect\n\nIt drops after a suspend.",
@@ -172,6 +175,7 @@ async fn a_repeated_start_names_the_task_it_takes_over_and_the_work_it_is_not() 
     Mock::given(method("POST"))
         .and(path("/api/v1/sync/work"))
         .and(body_json(json!({
+            "project": "agentty",
             "repository": "github.com/agentty-xyz/agentty",
             "title": "Fix the relay reconnect",
             "brief": "Fix the relay reconnect\n\nIt drops after a suspend.",
@@ -386,6 +390,14 @@ async fn a_start_outside_the_contract_is_never_sent() {
     let client = HttpPlatformClient::new(&server.uri()).expect("client");
     let works = [
         SyncWork {
+            project: "../admin".to_string(),
+            ..work()
+        },
+        SyncWork {
+            project: String::new(),
+            ..work()
+        },
+        SyncWork {
             repository: "github.com/caf\u{e9}/agentty".to_string(),
             ..work()
         },
@@ -536,6 +548,80 @@ async fn sync_failures_map_to_what_the_session_does_next() {
             409,
             untrusted_conflict,
             SyncError::Failed(PlatformError::InvalidResponse),
+        ),
+    ];
+
+    for (status, body, expected) in cases {
+        let (_server, client) = fake_sync(
+            "/api/v1/sync/work",
+            ResponseTemplate::new(status).set_body_json(body),
+        )
+        .await;
+
+        // Act
+        let start = client.start_sync_work(&token(), &work()).await;
+
+        // Assert
+        assert_eq!(start, Err(expected));
+    }
+}
+
+#[tokio::test]
+async fn a_milestone_required_answer_keeps_only_a_plain_bounded_message() {
+    // Arrange: the status, the body, then the error.
+    let cases = [
+        (
+            409,
+            json!({
+                "error": "milestone_required",
+                "message": "No open milestone of project agentty fits this work.\n\tCreate one,\u{7} then start again.  ",
+            }),
+            SyncError::MilestoneRequired {
+                message: Some(
+                    "No open milestone of project agentty fits this work. Create one, then start \
+                     again."
+                        .to_string(),
+                ),
+            },
+        ),
+        (
+            409,
+            json!({
+                "error": "milestone_required",
+                "message": "Create\u{202E} a\u{2066} mile\u{200B}stone\u{E0041}.",
+            }),
+            SyncError::MilestoneRequired {
+                message: Some("Create a milestone.".to_string()),
+            },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required", "message": "\u{202E}\u{200B}\u{E0041}" }),
+            SyncError::MilestoneRequired { message: None },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required", "message": "é".repeat(400) }),
+            SyncError::MilestoneRequired {
+                message: Some("é".repeat(300)),
+            },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required", "message": "x".repeat(400) }),
+            SyncError::MilestoneRequired {
+                message: Some("x".repeat(300)),
+            },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required", "message": " \u{7}\n " }),
+            SyncError::MilestoneRequired { message: None },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required" }),
+            SyncError::MilestoneRequired { message: None },
         ),
     ];
 
@@ -729,6 +815,16 @@ fn sync_errors_and_claims_read_plainly_without_the_claim() {
         SyncError::ClaimLost.to_string(),
         SyncError::TaskClosed.to_string(),
         SyncError::SyncDisabled.to_string(),
+        SyncError::MilestoneRequired {
+            message: Some("Create a milestone.".to_string()),
+        }
+        .to_string(),
+        SyncError::MilestoneRequired { message: None }.to_string(),
+        SyncError::ProjectUnavailable {
+            message: Some("Choose another project.".to_string()),
+        }
+        .to_string(),
+        SyncError::ProjectUnavailable { message: None }.to_string(),
         SyncError::Failed(PlatformError::Unreachable).to_string(),
         PlatformError::InvalidRequest.to_string(),
     ];
@@ -743,6 +839,11 @@ fn sync_errors_and_claims_read_plainly_without_the_claim() {
             "Another session took the task over.",
             "The task was finished or canceled elsewhere.",
             "The platform does not offer Sync to this account.",
+            "Create a milestone.",
+            "No open milestone of the platform's Sync fits this work. Create one for the new \
+             initiative, then start again.",
+            "Choose another project.",
+            "The account has no Sync project with the chosen key.",
             "Could not reach the platform.",
             "The request does not fit what the platform accepts, so it was not sent.",
         ]
@@ -770,4 +871,165 @@ fn a_held_task_names_its_project_and_number_for_later_requests() {
 
     // Assert
     assert_eq!(reference, task_ref());
+}
+
+#[tokio::test]
+async fn an_unavailable_project_answer_keeps_only_a_plain_bounded_message() {
+    // Arrange: the status, the body, then the error.
+    let cases = [
+        (
+            404,
+            json!({ "error": "project_unavailable", "message": "No such\u{7} project." }),
+            SyncError::ProjectUnavailable {
+                message: Some("No such project.".to_string()),
+            },
+        ),
+        (
+            404,
+            json!({ "error": "project_unavailable" }),
+            SyncError::ProjectUnavailable { message: None },
+        ),
+        (
+            422,
+            json!({ "error": "project_required", "message": "Name a project." }),
+            SyncError::Failed(PlatformError::Rejected {
+                message: Some("Name a project.".to_string()),
+                status: 422,
+            }),
+        ),
+    ];
+
+    for (status, body, expected) in cases {
+        let (_server, client) = fake_sync(
+            "/api/v1/sync/work",
+            ResponseTemplate::new(status).set_body_json(body),
+        )
+        .await;
+
+        // Act
+        let start = client.start_sync_work(&token(), &work()).await;
+
+        // Assert
+        assert_eq!(start, Err(expected));
+    }
+}
+
+#[tokio::test]
+async fn the_project_list_keeps_the_projects_the_terminal_can_show() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/sync/projects"))
+        .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "projects": [
+                {
+                    "key": "agentty",
+                    "name": "Agent\u{1b}ty",
+                    "repository": "github.com/agentty-xyz/agentty",
+                    "milestones": [{ "number": 1, "title": "Ship" }],
+                },
+                { "key": "notes", "name": "Notes", "repository": null },
+                { "key": "bare", "name": " \u{1b} " },
+                { "key": "../admin", "name": "Unsafe", "repository": null },
+                { "name": "No key" },
+                "not a project",
+            ],
+            "more_projects": 3,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = HttpPlatformClient::new(&server.uri()).expect("client");
+
+    // Act
+    let projects = client.list_sync_projects(&token()).await;
+
+    // Assert
+    assert_eq!(
+        projects,
+        Ok(SyncProjects {
+            more_projects: 6,
+            projects: vec![
+                SyncProject {
+                    key: "agentty".to_string(),
+                    name: "Agentty".to_string(),
+                    repository: Some("github.com/agentty-xyz/agentty".to_string()),
+                },
+                SyncProject {
+                    key: "notes".to_string(),
+                    name: "Notes".to_string(),
+                    repository: None,
+                },
+                SyncProject {
+                    key: "bare".to_string(),
+                    name: "bare".to_string(),
+                    repository: None,
+                },
+            ],
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_project_list_that_is_not_whole_is_invalid_and_a_failure_is_a_sync_error() {
+    // A list that does not say how many projects it left out is not read.
+    let invalid = || SyncError::Failed(PlatformError::InvalidResponse);
+    // Arrange: the status, the body, then the answer.
+    let cases = [
+        (
+            200,
+            json!({ "projects": [], "more_projects": 0 }),
+            Ok(SyncProjects::default()),
+        ),
+        (200, json!({ "more_projects": 0 }), Err(invalid())),
+        (200, json!({ "projects": [] }), Err(invalid())),
+        (
+            200,
+            json!({ "projects": "none", "more_projects": 0 }),
+            Err(invalid()),
+        ),
+        (
+            403,
+            json!({ "error": "sync_disabled" }),
+            Err(SyncError::SyncDisabled),
+        ),
+    ];
+
+    for (status, body, expected) in cases {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/sync/projects"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&server)
+            .await;
+        let client = HttpPlatformClient::new(&server.uri()).expect("client");
+
+        // Act
+        let projects = client.list_sync_projects(&token()).await;
+
+        // Assert
+        assert_eq!(projects, expected);
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_project_list_is_an_invalid_response() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/sync/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&server)
+        .await;
+    let client = HttpPlatformClient::new(&server.uri()).expect("client");
+
+    // Act
+    let projects = client.list_sync_projects(&token()).await;
+
+    // Assert
+    assert_eq!(
+        projects,
+        Err(SyncError::Failed(PlatformError::InvalidResponse))
+    );
 }

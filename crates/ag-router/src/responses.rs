@@ -167,11 +167,10 @@ impl<'spec> ResponsesBackend<'spec> {
             let before_output = !events.output_started;
             match read {
                 Err(failure)
-                    if before_output
-                        && self
-                            .http
-                            .retry_stream(request, &failure, &mut retries)
-                            .await => {}
+                    if self
+                        .http
+                        .retry_stream(request, &failure, before_output, &mut retries)
+                        .await => {}
                 finished => return finished,
             }
         }
@@ -333,7 +332,7 @@ impl<'spec> ResponsesBackend<'spec> {
         http::streamed_failure(
             &self.policy.display_name,
             &self.policy.overflow_markers,
-            failure.code,
+            (failure.code, None),
             failure.message,
         )
     }

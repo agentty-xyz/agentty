@@ -22,12 +22,12 @@ use crate::model::{ModelError, ModelMessage, ModelRequest, ModelResponse};
 use crate::model_profile::ModelProfile;
 use crate::model_registry::{ModelCapabilities, ModelRegistry};
 use crate::recovery::ExecutionIdentity;
-use crate::repetition::REPETITION_STOP_AT;
+use crate::repetition::{REFETCH_CREDIT_CAP, REPETITION_STOP_AT};
 use crate::repository::Repository;
 use crate::session::SessionError;
 use crate::store::MemoryStore;
-use crate::tool::{ReadAction, ToolCall, ToolSet};
-use crate::turn::{ContextActivity, ToolActivity, TurnError, TurnOutcome};
+use crate::tool::{ArgumentRepair, ReadAction, ToolCall, ToolSet};
+use crate::turn::{ContextActivity, RepairedToolCall, ToolActivity, TurnError, TurnOutcome};
 
 /// Scripts the model's responses in order and records every request it
 /// received.
@@ -486,6 +486,7 @@ async fn malformed_calls_get_error_results_while_their_siblings_run() {
     assert_eq!(calls[0].arguments_json().expect("raw"), MALFORMED_READ);
     let result = result_for(&requests[1], "bad_read");
     assert_eq!(result["status"], json!("rejected"));
+    assert_eq!(result["received"], json!(MALFORMED_READ));
     assert!(
         result["error"]
             .as_str()
@@ -495,6 +496,53 @@ async fn malformed_calls_get_error_results_while_their_siblings_run() {
         "Call `read` again with valid JSON arguments using only its documented fields: `action` \
          (required), `ignore_case`, `limit`, `offset`, `path`, `query`, `side`."
     )));
+}
+
+#[tokio::test]
+async fn repaired_built_in_calls_are_listed_beside_how_each_was_answered() {
+    // Arrange
+    let (model, _requests) = scripted(vec![
+        Ok(ModelResponse::ToolCalls(vec![
+            read_of("plain_read", &json!({"path": "notes.txt"})),
+            read_of("repaired_read", &json!({"path": "notes.txt", "limit": "5"})),
+            malformed(
+                "bad_read",
+                "read",
+                r#"{"path":"notes.txt","offset":null,"nope":1}"#,
+            ),
+        ])),
+        Ok(output()),
+    ]);
+    let opened = Arc::new(AtomicUsize::new(0));
+    let harness = Harness::new(model, unbounded_context_budget())
+        .repository(Repository::fixture("repo"))
+        .tools(ToolSet::empty().with_read())
+        .file_system(counting_file_system(b"notes\n".to_vec(), &opened));
+
+    // Act
+    let outcome = harness
+        .run_once("read the notes", object_schema())
+        .await
+        .expect("the turn continues past the malformed call");
+
+    // Assert
+    let report = outcome.report();
+    assert!(matches!(
+        report.tool_calls(),
+        [
+            ToolActivity::Read { .. },
+            ToolActivity::Read { .. },
+            ToolActivity::MalformedArguments { .. }
+        ]
+    ));
+    assert_eq!(report.malformed_tool_calls(), 1);
+    assert_eq!(
+        report.repaired_tool_calls(),
+        [
+            RepairedToolCall::new(1, "read", vec![ArgumentRepair::ConvertedScalar]),
+            RepairedToolCall::new(2, "read", vec![ArgumentRepair::DroppedPlaceholder]),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1315,7 +1363,7 @@ async fn a_failed_turn_reports_the_requests_and_tool_calls_before_its_failure() 
             "read_0",
             &json!({"path": "notes.txt"}),
         ))),
-        Err(ModelError::InvalidResponse),
+        Err(ModelError::ResponseBodyTooLarge),
     ]);
     let events = Arc::new(Mutex::new(Vec::new()));
     let harness = repetition_harness(model, &events);
@@ -1329,7 +1377,7 @@ async fn a_failed_turn_reports_the_requests_and_tool_calls_before_its_failure() 
     // Assert
     assert!(matches!(
         error,
-        TurnError::Model(ModelError::InvalidResponse)
+        TurnError::Model(ModelError::ResponseBodyTooLarge)
     ));
     let events = events.lock().expect("events lock");
     let report = events
@@ -1610,4 +1658,229 @@ async fn notes_in_reasoning_outlive_the_results_they_describe() {
             assert_eq!(requests[index].messages()[..previous.len()], *previous);
         }
     }
+}
+
+/// Files the rereading model keeps returning to: more than its window
+/// holds, and enough that no three reads of one share the window of recent
+/// identical calls.
+const ANCHORS: usize = 8;
+
+/// A model that reads the same [`ANCHORS`] files in turn, again and again,
+/// as a model does whose task needs more than its context window holds,
+/// with `new_per_cycle` files it never read before after each pass, after
+/// first reading `lead_in` files it never returns to. It answers in place
+/// of its `answer_at`th read, or never; it records every request it
+/// received.
+fn rereading_model(
+    (lead_in, new_per_cycle): (usize, usize),
+    answer_at: Option<usize>,
+) -> (crate::model::MockModel, Arc<Mutex<Vec<ModelRequest>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&requests);
+    let mut model = model();
+    model.expect_complete().returning(move |request| {
+        let mut requests = recorded.lock().expect("requests lock");
+        let read = requests.len();
+        requests.push(request);
+        if Some(read) == answer_at {
+            return Ok(response_without_metadata(output()));
+        }
+        let position = read.saturating_sub(lead_in) % (ANCHORS + new_per_cycle);
+        let path = if read >= lead_in && position < ANCHORS {
+            format!("anchor_{position}.txt")
+        } else {
+            format!("new_{read}.txt")
+        };
+        let call = read_of(&format!("read_{read}"), &json!({"path": path}));
+
+        Ok(response_without_metadata(ModelResponse::ToolCall(call)))
+    });
+
+    (model, requests)
+}
+
+/// Returns a harness whose 12,000-token window holds only a few of the
+/// 200-line files its `read` tool serves, recording lifecycle `events`.
+fn small_window_harness(
+    model: crate::model::MockModel,
+    events: &Arc<Mutex<Vec<LifecycleEvent>>>,
+) -> Harness {
+    let recorded = Arc::clone(events);
+    let content = (0..200)
+        .flat_map(|line| format!("line {line} of the notes\n").into_bytes())
+        .collect();
+    let opened = Arc::new(AtomicUsize::new(0));
+
+    budgeted_harness(
+        model,
+        12_000,
+        ToolSet::empty().with_read(),
+        counting_file_system(content, &opened),
+    )
+    .with_lifecycle_observer(move |event: LifecycleEvent| {
+        recorded.lock().expect("events lock").push(event);
+    })
+}
+
+#[tokio::test]
+async fn a_turn_that_keeps_fetching_a_removed_result_is_corrected_once_then_stops() {
+    // Arrange
+    let (model, requests) = rereading_model((0, 0), None);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let harness = small_window_harness(model, &events);
+
+    // Act
+    let error = harness
+        .run_once("review the anchors against each other", object_schema())
+        .await
+        .expect_err("the fifth fetch of the removed result fails the turn");
+
+    // Assert
+    assert!(matches!(
+        &error,
+        TurnError::RemovedResultsRefetched { fetches: 5, tool } if tool == "read"
+    ));
+    assert_eq!(error.kind(), crate::ErrorKind::Repetition);
+    assert_eq!(error.error_type(), TurnErrorType::RemovedResultsRefetched);
+    assert_eq!(error.error_type().as_str(), "removed_results_refetched");
+    assert_eq!(
+        error.to_string(),
+        "the task does not fit the model's context window: `read` returned the same result 5 \
+         times, because each earlier copy had to be removed to fit; use a model with a larger \
+         context window, or raise the context window configured for the model's server"
+    );
+    assert_eq!(
+        repetition_events(&events),
+        [
+            (3, false, "read".to_string()),
+            (5, true, "read".to_string())
+        ]
+    );
+    let requests = requests.lock().expect("requests lock");
+    // The turn ends within eight passes over the anchors instead of
+    // looping: a pass may find a file's last result still whole, which is
+    // no refetch.
+    assert!(requests.len() <= 8 * ANCHORS, "{} requests", requests.len());
+    let corrections: HashSet<String> = requests
+        .iter()
+        .flat_map(harness_feedback)
+        .filter(|feedback| feedback.contains("with the same arguments"))
+        .collect();
+    assert_eq!(corrections.len(), 1);
+    assert!(corrections.iter().all(|correction| {
+        correction.starts_with("[harness] You have called `read` with the same arguments 3 times")
+    }));
+}
+
+#[tokio::test]
+async fn a_turn_that_fetches_a_removed_result_once_more_and_answers_completes() {
+    // Arrange
+    let (model, requests) = rereading_model((0, 0), Some(2 * ANCHORS));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let harness = small_window_harness(model, &events);
+
+    // Act
+    let outcome = harness
+        .run_once("review the anchors against each other", object_schema())
+        .await
+        .expect("turn succeeds");
+
+    // Assert
+    assert_eq!(outcome.report().repetition_nudges(), 0);
+    assert_eq!(repetition_events(&events), []);
+    let requests = requests.lock().expect("requests lock");
+    assert!(requests.iter().all(|request| {
+        harness_feedback(request)
+            .iter()
+            .all(|feedback| !feedback.contains("with the same arguments"))
+    }));
+}
+
+#[tokio::test]
+async fn a_turn_that_revisits_files_among_mostly_new_ones_is_never_stopped() {
+    // Arrange
+    // Ten passes return to the same files, each after three times as many
+    // files the turn never read.
+    let passes = 10;
+    let (model, _requests) = rereading_model((0, 3 * ANCHORS), Some(passes * 4 * ANCHORS));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let harness = small_window_harness(model, &events);
+
+    // Act
+    let outcome = harness
+        .run_once("review the anchors against the new files", object_schema())
+        .await
+        .expect("turn succeeds");
+
+    // Assert
+    assert_eq!(outcome.report().repetition_nudges(), 0);
+    assert_eq!(repetition_events(&events), []);
+    assert_eq!(outcome.report().tool_calls().len(), passes * 4 * ANCHORS);
+}
+
+#[tokio::test]
+async fn a_turn_that_starts_refetching_after_long_progress_is_still_stopped_soon() {
+    // Arrange
+    let lead_in = 100;
+    let (model, requests) = rereading_model((lead_in, 0), None);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let harness = small_window_harness(model, &events);
+
+    // Act
+    let error = harness
+        .run_once("read every file, then review the anchors", object_schema())
+        .await
+        .expect_err("the loop fails the turn");
+
+    // Assert
+    assert!(matches!(
+        &error,
+        TurnError::RemovedResultsRefetched { tool, .. } if tool == "read"
+    ));
+    let stops = repetition_events(&events);
+    assert_eq!(stops.len(), 2);
+    assert!(!stops[0].1);
+    assert!(stops[1].1);
+    // The hundred new results bank no more than the credit cap: the loop
+    // ends within the passes a turn that looped from its start takes, plus
+    // the refetches that spend the cap.
+    let requests = requests.lock().expect("requests lock");
+    assert!(
+        requests.len() <= lead_in + 8 * ANCHORS + REFETCH_CREDIT_CAP,
+        "{} requests",
+        requests.len()
+    );
+}
+
+#[tokio::test]
+async fn a_long_turn_reduced_many_times_without_refetching_is_never_stopped() {
+    // Arrange
+    let mut responses: Vec<Result<ModelResponse, ModelError>> = (0..120)
+        .map(|round| {
+            Ok(ModelResponse::ToolCall(read_of(
+                &format!("read_{round}"),
+                &json!({"path": format!("notes_{round}.txt")}),
+            )))
+        })
+        .collect();
+    responses.push(Ok(output()));
+    let (model, requests) = scripted(responses);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let harness = small_window_harness(model, &events);
+
+    // Act
+    let outcome = harness
+        .run_once("list the names every notes file defines", object_schema())
+        .await
+        .expect("turn succeeds");
+
+    // Assert
+    assert_eq!(requests.lock().expect("requests lock").len(), 121);
+    assert_eq!(outcome.report().repetition_nudges(), 0);
+    assert_eq!(repetition_events(&events), []);
+    let reports = outcome.report().model_requests();
+    let reductions = (1..reports.len())
+        .filter(|index| reduces_further(reports[index - 1].context(), reports[*index].context()))
+        .count();
+    assert!(reductions >= 10, "only {reductions} reductions");
 }
