@@ -101,7 +101,8 @@ impl SessionManager {
         services: &AppServices,
         session_id: &str,
     ) -> Result<Vec<RestackPlan>, SessionError> {
-        let Ok((_, repo_url, remote)) = Self::session_publish_stage(services, session_id).await?
+        let Ok((_, repo_url, remote, _)) =
+            Self::session_publish_stage(services, session_id).await?
         else {
             return Ok(Vec::new());
         };

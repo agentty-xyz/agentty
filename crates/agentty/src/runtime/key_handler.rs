@@ -59,6 +59,7 @@ where
         AppMode::ExecutionGraph(_) => Ok(mode::execution_graph::handle(app, key).await),
         AppMode::List => mode::list::handle(app, key).await,
         AppMode::ProjectCatalog { .. } => Ok(mode::project_catalog::handle(app, key).await),
+        AppMode::SyncProjectPicker { .. } => Ok(mode::sync_project_picker::handle(app, key).await),
         AppMode::PreCommitHookWarning { .. } => Ok(handle_pre_commit_hook_warning_key(app, key)),
         AppMode::SyncBlockedPopup { .. } => Ok(mode::sync_blocked::handle(app, key)),
         AppMode::ViewInfoPopup { .. } => Ok(handle_view_info_popup_key(app, key)),

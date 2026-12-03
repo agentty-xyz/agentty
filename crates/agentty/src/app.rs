@@ -34,6 +34,14 @@ pub(crate) mod graph_view;
 mod link_copy;
 mod merge_queue;
 mod message_admission;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the checks follow-up of node pull requests uses it next"
+    )
+)]
+mod node_follow_up;
 mod node_pull_request;
 mod node_pull_request_sync;
 mod orchestration_event;
@@ -74,6 +82,7 @@ pub(crate) mod setting;
 pub(crate) mod spawn;
 mod startup;
 mod sync;
+pub(crate) mod sync_project;
 pub(crate) mod tab;
 mod task;
 pub(crate) mod trajectory;

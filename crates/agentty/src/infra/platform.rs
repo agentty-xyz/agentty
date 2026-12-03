@@ -48,6 +48,8 @@ const MAX_EXPIRES_IN: Duration = Duration::from_secs(3600);
 const INSTANCE_ID_CHARS: usize = 64;
 /// Longest Sync project name accepted, in characters.
 const MAX_SYNC_PROJECT_CHARS: usize = 100;
+/// Longest Sync project repository shown, in characters.
+const MAX_SYNC_REPOSITORY_CHARS: usize = 200;
 /// Longest Sync claim accepted, in characters.
 const MAX_SYNC_CLAIM_CHARS: usize = 256;
 /// Longest Sync task page kept, in characters.
@@ -120,13 +122,24 @@ pub trait PlatformClient: Send + Sync {
     /// reached.
     async fn revoke_token(&self, token: &AccessToken) -> Result<(), PlatformError>;
 
-    /// Asks the platform's Sync whether `work` exists, and takes the task
-    /// for the session when no other session holds it.
+    /// Lists the Sync projects the account can choose from, owned and
+    /// shared ones, in key order.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::SyncDisabled`] when the platform does not offer
+    /// Sync to the account, and [`SyncError::Failed`] otherwise, including
+    /// for an answer Agentty does not understand.
+    async fn list_sync_projects(&self, token: &AccessToken) -> Result<SyncProjects, SyncError>;
+
+    /// Asks the platform's Sync whether `work` exists in the project it
+    /// names, and takes the task for the session when no other session
+    /// holds it.
     ///
     /// # Errors
     /// Returns [`SyncError::TaskInProgress`] when another session holds the
     /// work, [`SyncError::MilestoneRequired`] when no open milestone fits
-    /// it, [`SyncError::SyncDisabled`] when the platform does not offer
+    /// it, [`SyncError::ProjectUnavailable`] when the account has no such
+    /// project, [`SyncError::SyncDisabled`] when the platform does not offer
     /// Sync to the account, and [`SyncError::Failed`] otherwise, including
     /// for `work` the contract does not allow, which is never sent.
     async fn start_sync_work(
@@ -298,6 +311,8 @@ pub struct SyncWork {
     pub brief: String,
     /// Task numbers the user declared to be other work.
     pub not_duplicates: Vec<u64>,
+    /// Key of the Sync project the work goes to, which the user chose.
+    pub project: String,
     /// The repository's `origin` remote as `host/path`.
     pub repository: String,
     /// Label of the session for the account's other sessions.
@@ -313,11 +328,33 @@ impl SyncWork {
     /// Returns whether every field fits the platform contract; anything
     /// else is never sent.
     fn is_valid(&self) -> bool {
-        platform_sync::is_sync_repository(&self.repository)
+        is_sync_project(&self.project)
+            && platform_sync::is_sync_repository(&self.repository)
             && (1..=platform_sync::MAX_TITLE_CHARS).contains(&self.title.chars().count())
             && self.brief.chars().count() <= platform_sync::MAX_BRIEF_CHARS
             && (1..=platform_sync::MAX_SESSION_CHARS).contains(&self.session.chars().count())
     }
+}
+
+/// The Sync projects an account can choose from.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SyncProjects {
+    /// How many projects the answer left out because they did not fit.
+    pub more_projects: u64,
+    /// Projects in key order.
+    pub projects: Vec<SyncProject>,
+}
+
+/// A Sync project an account can choose.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyncProject {
+    /// Key that names the project in every Sync request.
+    pub key: String,
+    /// Name of the project, fit for the terminal.
+    pub name: String,
+    /// Repository the project is for, fit for the terminal, when it names
+    /// one.
+    pub repository: Option<String>,
 }
 
 /// A Sync task, as an answer names it.
@@ -413,6 +450,13 @@ pub enum SyncError {
     /// The task was finished or canceled elsewhere.
     #[error("The task was finished or canceled elsewhere.")]
     TaskClosed,
+    /// The account has no Sync project with the key the work names.
+    #[error("{}", project_unavailable_text(message.as_deref()))]
+    ProjectUnavailable {
+        /// The platform's explanation, fit for the terminal, when it sent
+        /// one.
+        message: Option<String>,
+    },
     /// The platform does not have Sync enabled for the account.
     #[error("The platform does not offer Sync to this account.")]
     SyncDisabled,
@@ -508,6 +552,12 @@ fn milestone_required_text(message: Option<&str>) -> &str {
         "No open milestone of the platform's Sync fits this work. Create one for the new \
          initiative, then start again.",
     )
+}
+
+/// Returns the text of [`SyncError::ProjectUnavailable`]: the platform's
+/// `message`, or a plain statement when it sent none.
+fn project_unavailable_text(message: Option<&str>) -> &str {
+    message.unwrap_or("The account has no Sync project with the chosen key.")
 }
 
 /// Formats a platform message after the status in
@@ -669,6 +719,15 @@ impl PlatformClient for HttpPlatformClient {
         Ok(())
     }
 
+    async fn list_sync_projects(&self, token: &AccessToken) -> Result<SyncProjects, SyncError> {
+        let request = self.authorized(Method::GET, "/api/v1/sync/projects", token);
+        let body = self.send_sync(request).await?;
+        let answer: SyncProjectsBody =
+            serde_json::from_slice(&body).map_err(|_| invalid_sync_response())?;
+
+        Ok(answer.validate())
+    }
+
     async fn start_sync_work(
         &self,
         token: &AccessToken,
@@ -679,6 +738,7 @@ impl PlatformClient for HttpPlatformClient {
         }
         let mut body = serde_json::json!({
             "brief": work.brief,
+            "project": work.project,
             "repository": work.repository,
             "session": work.session,
             "title": work.title,
@@ -811,6 +871,9 @@ fn sync_error_for(
         (StatusCode::CONFLICT, "claim_lost") => SyncError::ClaimLost,
         (StatusCode::CONFLICT, "task_closed") => SyncError::TaskClosed,
         (StatusCode::CONFLICT, "milestone_required") => SyncError::MilestoneRequired {
+            message: answer.message.as_deref().and_then(sync_message_text),
+        },
+        (StatusCode::NOT_FOUND, "project_unavailable") => SyncError::ProjectUnavailable {
             message: answer.message.as_deref().and_then(sync_message_text),
         },
         (StatusCode::FORBIDDEN, "sync_disabled") => SyncError::SyncDisabled,
@@ -1064,6 +1127,60 @@ struct RemoteControlField {
 struct InstanceBody {
     instance_id: String,
     name: String,
+}
+
+/// Body of `GET /api/v1/sync/projects`.
+#[derive(Deserialize)]
+struct SyncProjectsBody {
+    more_projects: u64,
+    /// Read entry by entry, so one project Agentty cannot read does not
+    /// hide the others.
+    projects: Vec<serde_json::Value>,
+}
+
+impl SyncProjectsBody {
+    /// Keeps the projects whose key is safe in a request path and whose
+    /// text the terminal can show, and counts the entries it drops among
+    /// the projects left out, so only a list that left none out reads as
+    /// complete.
+    fn validate(self) -> SyncProjects {
+        let listed = self.projects.len();
+        let projects: Vec<SyncProject> = self
+            .projects
+            .into_iter()
+            .filter_map(|entry| {
+                let project: SyncProjectField = serde_json::from_value(entry).ok()?;
+                if !is_sync_project(&project.key) {
+                    return None;
+                }
+
+                Some(SyncProject {
+                    name: display_text(&project.name, MAX_SYNC_PROJECT_CHARS)
+                        .unwrap_or_else(|| project.key.clone()),
+                    repository: project.repository.and_then(|repository| {
+                        display_text(&repository, MAX_SYNC_REPOSITORY_CHARS)
+                    }),
+                    key: project.key,
+                })
+            })
+            .collect();
+        let dropped = u64::try_from(listed.saturating_sub(projects.len())).unwrap_or(u64::MAX);
+
+        SyncProjects {
+            more_projects: self.more_projects.saturating_add(dropped),
+            projects,
+        }
+    }
+}
+
+/// One entry of the `projects` list of a project answer.
+#[derive(Deserialize)]
+struct SyncProjectField {
+    key: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    repository: Option<String>,
 }
 
 /// Body of a successful `POST /api/v1/sync/work`.

@@ -12,12 +12,16 @@
 use std::sync::Arc;
 
 use ag_session::{
-    ForgeKind, NodePullRequest, NodePullRequestState, SessionId, SessionNodePublish, TaskWorktreeId,
+    CommitIdentity, ForgeKind, NodePullRequest, NodePullRequestState, SessionId,
+    SessionNodePublish, TaskWorktreeId,
 };
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 
 use crate::{DbError, TimestampSource};
+
+/// Characters of a commit identity's name or email the store keeps at most.
+pub const COMMIT_IDENTITY_MAX_CHARS: usize = 256;
 
 /// Characters a stored problem keeps at most.
 pub const NODE_PUBLISH_PROBLEM_MAX_CHARS: usize = 300;
@@ -392,6 +396,33 @@ fn check_intent(intent: &NodePublishIntent) -> Result<(), DbError> {
         return Err(invalid(
             "a pull request stacks only on its own session's work",
         ));
+    }
+
+    Ok(())
+}
+
+/// Whether Git strips `character` from the ends of a name or an email.
+fn is_git_crud(character: char) -> bool {
+    character <= ' ' || ".,:;<>\"\\'".contains(character)
+}
+
+/// Refuses an identity Git would not write as given: an empty part, a
+/// part longer than [`COMMIT_IDENTITY_MAX_CHARS`] characters, a control
+/// character, or an angle bracket, which ends a name or an email, or an
+/// end Git strips, such as a trailing full stop.
+fn check_identity(identity: &CommitIdentity) -> Result<(), DbError> {
+    for part in [&identity.name, &identity.email] {
+        let plain = !part.trim().is_empty()
+            && part.trim() == part
+            && !part.starts_with(is_git_crud)
+            && !part.ends_with(is_git_crud)
+            && part.chars().count() <= COMMIT_IDENTITY_MAX_CHARS
+            && !part
+                .chars()
+                .any(|character| character.is_control() || "<>".contains(character));
+        if !plain {
+            return Err(invalid("a commit identity is a plain name and email"));
+        }
     }
 
     Ok(())
@@ -995,7 +1026,7 @@ WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
             r#"
 SELECT
     remote_name, repository_url, is_enabled AS "is_enabled!: bool",
-    decided_at AS "decided_at!: i64"
+    commit_name, commit_email, decided_at AS "decided_at!: i64"
 FROM session_node_publish
 WHERE session_id = ?
 "#,
@@ -1009,6 +1040,10 @@ WHERE session_id = ?
             remote_name: row.remote_name,
             repository_url: row.repository_url,
             is_enabled: row.is_enabled,
+            identity: row
+                .commit_name
+                .zip(row.commit_email)
+                .map(|(name, email)| CommitIdentity { name, email }),
             decided_at: row.decided_at,
         }))
     }
@@ -1017,23 +1052,39 @@ WHERE session_id = ?
         &self,
         decision: &SessionNodePublish,
     ) -> Result<(), DbError> {
+        if let Some(identity) = &decision.identity {
+            check_identity(identity)?;
+        }
         let session_id = decision.session_id.as_str();
+        let commit_name = decision
+            .identity
+            .as_ref()
+            .map(|identity| identity.name.as_str());
+        let commit_email = decision
+            .identity
+            .as_ref()
+            .map(|identity| identity.email.as_str());
         sqlx::query!(
             r"
 INSERT INTO session_node_publish (
-    session_id, remote_name, repository_url, is_enabled, decided_at
+    session_id, remote_name, repository_url, is_enabled, commit_name, commit_email,
+    decided_at
 )
-VALUES (?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (session_id) DO UPDATE SET
     remote_name = excluded.remote_name,
     repository_url = excluded.repository_url,
     is_enabled = excluded.is_enabled,
+    commit_name = excluded.commit_name,
+    commit_email = excluded.commit_email,
     decided_at = excluded.decided_at
 ",
             session_id,
             decision.remote_name,
             decision.repository_url,
             decision.is_enabled,
+            commit_name,
+            commit_email,
             decision.decided_at
         )
         .execute(&self.pool)

@@ -338,6 +338,7 @@ fn list_keybindings(app: &App) -> Vec<HelpAction> {
         return platform_actions(PlatformTabView {
             platform: app.platform.view(),
             remote_control: app.remote_control.view(),
+            sync_project: app.sync_project_row(),
         });
     }
 

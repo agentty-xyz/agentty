@@ -98,7 +98,7 @@ pub use node_publish::{
     NodeRemoteRefusal,
 };
 pub use node_pull_request::{
-    NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
+    CommitIdentity, NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
     NodePublishOnForge, NodePublishOnRemote, NodePublishReadiness, NodePublishWait,
     NodePublishWorktree, NodePublishWorktreeChecked, NodePullRequest, NodePullRequestState,
     SessionNodePublish,
