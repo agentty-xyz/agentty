@@ -1391,19 +1391,14 @@ fn ci_skip_markers_are_broken_in_any_case_and_through_escapes() {
     assert_rule(&cases);
 }
 
-#[test]
-fn every_combination_of_rule_tokens_cleans_to_a_fixed_point_without_a_hostile_marker() {
-    // Arrange: every sequence of four tokens the rules of GitLab references,
-    // skip markers, draft markers, and quick actions are made of, through
-    // every cleaner.
+/// Checks that `clean`, the cleaner `name` names, brings every sequence of
+/// four tokens the rules of GitLab references, skip markers, draft markers,
+/// and quick actions are made of to a fixed point holding no hostile marker.
+fn assert_every_combination_cleans(name: &str, clean: Cleaner) {
+    // Arrange
     const TOKENS: [&str; 18] = [
         "!", "&", "GL-", "@", "_", ".", "1", "[", "]", "skip", "ci", "-checks", ":", " ", "\n",
         "Draft:", "fixup", "/",
-    ];
-    let cleaners: [(&str, Cleaner); 3] = [
-        ("title", clean_forge_title),
-        ("markdown", clean_forge_markdown),
-        ("commit", clean_forge_commit_message),
     ];
     let mut inputs = Vec::new();
     for first in TOKENS {
@@ -1424,33 +1419,48 @@ fn every_combination_of_rule_tokens_cleans_to_a_fixed_point_without_a_hostile_ma
         for chunk in inputs.chunks(chunk_len) {
             scope.spawn(move || {
                 for raw in chunk {
-                    for (name, clean) in cleaners {
-                        // Act
-                        let once = clean(raw).unwrap_or_default();
-                        let twice = clean(&once).unwrap_or_default();
+                    // Act
+                    let once = clean(raw).unwrap_or_default();
+                    let twice = clean(&once).unwrap_or_default();
 
-                        // Assert
-                        assert_eq!(twice, once, "{name}: {raw:?}");
-                        assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
-                        assert!(!holds_a_skip_marker(&once), "{name}: {raw:?} gave {once:?}");
-                        let subject = once.lines().next().unwrap_or_default();
-                        if name != "markdown" {
-                            assert!(!starts_with_draft_marker(subject), "{name}: {raw:?}");
-                        }
-                        let quick_action =
-                            |line: &str| line.trim_start_matches(' ').starts_with('/');
-                        // A title and a subject are no quick action; the body
-                        // lines are.
-                        let subject_lines = usize::from(name != "markdown");
-                        assert!(
-                            !once.lines().skip(subject_lines).any(quick_action),
-                            "{name}: {raw:?} gave {once:?}"
-                        );
+                    // Assert
+                    assert_eq!(twice, once, "{name}: {raw:?}");
+                    assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
+                    assert!(!holds_a_skip_marker(&once), "{name}: {raw:?} gave {once:?}");
+                    let subject = once.lines().next().unwrap_or_default();
+                    if name != "markdown" {
+                        assert!(!starts_with_draft_marker(subject), "{name}: {raw:?}");
                     }
+                    let quick_action = |line: &str| line.trim_start_matches(' ').starts_with('/');
+                    // A title and a subject are no quick action; the body
+                    // lines are.
+                    let subject_lines = usize::from(name != "markdown");
+                    assert!(
+                        !once.lines().skip(subject_lines).any(quick_action),
+                        "{name}: {raw:?} gave {once:?}"
+                    );
                 }
             });
         }
     });
+}
+
+#[test]
+fn every_combination_of_rule_tokens_cleans_to_a_fixed_point_without_a_hostile_marker_in_a_title() {
+    // Arrange, Act & Assert
+    assert_every_combination_cleans("title", clean_forge_title);
+}
+
+#[test]
+fn every_combination_of_rule_tokens_cleans_to_a_fixed_point_without_a_hostile_marker_in_markdown() {
+    // Arrange, Act & Assert
+    assert_every_combination_cleans("markdown", clean_forge_markdown);
+}
+
+#[test]
+fn every_combination_of_rule_tokens_cleans_to_a_fixed_point_without_a_hostile_marker_in_a_commit() {
+    // Arrange, Act & Assert
+    assert_every_combination_cleans("commit", clean_forge_commit_message);
 }
 
 #[test]
