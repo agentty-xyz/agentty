@@ -166,9 +166,9 @@ pub(crate) async fn commit_reaches(
 
 /// What a bounded read of the commits `head` reaches and `base` does not
 /// found.
-enum Objects {
-    /// Each commit's ID with its object, oldest first, every object hashed
-    /// to its ID.
+pub(crate) enum Objects {
+    /// Each commit's ID with its object, oldest first (parents before
+    /// children), every object hashed to its ID.
     Read(Vec<(String, Vec<u8>)>),
     /// More commits than the bound.
     TooMany,
@@ -179,7 +179,7 @@ enum Objects {
 /// Lists the commits `head` reaches and `base` does not, at most
 /// `max_commits` of them, asks their sizes, reads them, and requires each
 /// to hash to its ID.
-async fn read_objects(
+pub(crate) async fn read_objects(
     repo_path: &Path,
     base: &str,
     head: &str,
@@ -193,6 +193,7 @@ async fn read_objects(
             &[
                 "rev-list",
                 "--reverse",
+                "--topo-order",
                 &format!("--max-count={}", max_commits + 1),
                 &format!("{base}..{head}"),
                 "--",
@@ -379,7 +380,7 @@ fn header_identity(headers: &[u8], prefix: &[u8]) -> Option<CommitIdentity> {
 }
 
 /// The parents a raw commit names in its headers.
-fn commit_parents(object: &[u8]) -> impl Iterator<Item = &str> {
+pub(crate) fn commit_parents(object: &[u8]) -> impl Iterator<Item = &str> {
     split_commit(object)
         .0
         .split(|byte| *byte == b'\n')
@@ -423,7 +424,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Splits a raw commit at its first empty line into headers and message.
-fn split_commit(object: &[u8]) -> (&[u8], &[u8]) {
+pub(crate) fn split_commit(object: &[u8]) -> (&[u8], &[u8]) {
     object
         .windows(2)
         .position(|pair| pair == b"\n\n")
@@ -447,7 +448,7 @@ fn commit_message(headers: &[u8], message: &[u8]) -> CommitMessage {
 /// `tree`, any `parent`s, one `author`, one `committer`, then at most one
 /// signature whose lines go on with a leading space, and no carriage
 /// return or NUL byte.
-fn headers_as_git_writes(headers: &[u8]) -> bool {
+pub(crate) fn headers_as_git_writes(headers: &[u8]) -> bool {
     if headers.contains(&b'\r') || headers.contains(&0) {
         return false;
     }
