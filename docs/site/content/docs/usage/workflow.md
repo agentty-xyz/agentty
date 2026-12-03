@@ -1285,16 +1285,25 @@ terminal and waits at most three seconds for the final flush.
 ## Auto-Update
 
 <a id="usage-auto-update"></a> Agentty checks the npm registry at startup and hourly.
-When a newer version exists, global `npm`, Bun, and `pnpm` installs update through the
-original package manager when exactly one manager's installation matches the running
-binary. Otherwise, a shell install updates when the shell installer's receipt names the
-running binary and its version or a newer one, such as after an earlier update that
-still awaits a restart: Agentty downloads the latest installer and reruns it for the
-recorded install directory without changing `PATH`. The status bar shows progress and
-asks you to restart. Otherwise, or if the update fails, rerun your original installation
-command. Homebrew, Cargo, `cargo-binstall`, local, and `npx` installs always update
-manually. Shell installs of `v0.19.5` or earlier used an older installer: rerun the
-shell installer once to enable automatic updates. See
+When a newer version exists, it updates through the installer that owns the running
+binary. Agentty finds that installer from where the binary lives and what the installer
+itself reports or records, never from the path name alone:
+
+| Installation                 | Update                                                          | Recognized when                                                                                                     |
+| ---------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Global `npm`, Bun, or `pnpm` | The same package manager installs `agentty@latest`.             | Exactly one manager's global installation is the running binary.                                                    |
+| Shell installer              | The latest installer reruns for the recorded install directory. | Its receipt names the running binary, with this version or a newer one.                                             |
+| `cargo install`              | `cargo install agentty --locked` into the same root.            | Cargo's install record in the root holding the binary lists Agentty from crates.io, at this version or a newer one. |
+| `cargo-binstall`             | `cargo-binstall` installs the latest release.                   | As for Cargo, and `cargo-binstall` lists Agentty too.                                                               |
+| Homebrew                     | `brew upgrade agentty-xyz/tap/agentty`.                         | The binary is in the cellar `brew` reports for that formula.                                                        |
+| `npx`                        | Nothing: `npx agentty` fetches the latest release on each run.  | The binary is in the `_npx` directory of the `npm` cache.                                                           |
+
+Updates never change `PATH`. The status bar shows progress and asks you to restart; a
+`cargo install` update compiles Agentty and can take a while. Any other binary, such as
+a local build or a Cargo install from a path, a Git repository, or another registry,
+updates manually, as does an update that fails: rerun your original installation
+command. Shell installs of `v0.19.5` or earlier used an older installer: rerun the shell
+installer once to enable automatic updates. See
 [Installation](@/docs/getting-started/installation.md) for update commands.
 
 ```bash

@@ -63,8 +63,8 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/agentty-xyz/agentty/rel
 ```
 
 - The `npm`, Bun, and `pnpm` packages require Node.js 18 or newer on your `PATH`.
-- Global `npm`, Bun, and `pnpm` installs and shell installs update automatically; update
-  the others with your original method, such as `brew upgrade agentty`.
+- Every method listed here updates automatically, except `npx`, which fetches the latest
+  release on each run.
 - Prebuilt Linux binaries need glibc 2.35 or newer; older distributions and musl systems
   such as Alpine get the statically linked musl build.
 - `cargo install` on macOS needs Xcode Command Line Tools.
