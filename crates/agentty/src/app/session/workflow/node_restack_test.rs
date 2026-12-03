@@ -355,43 +355,72 @@ async fn a_branch_whose_base_merged_or_whose_own_pull_request_closed_stays() {
     }
 }
 
-#[tokio::test]
-async fn a_worktree_without_an_owner_or_a_graph_or_a_readable_branch_stays() {
-    for case in ["owner", "graph", "node", "folder"] {
-        // Arrange: `ui` loses its owner, its graph, its node, or its folder.
-        let (mut fixture, api, ui) = chain("ui.txt").await;
-        amend_api(&fixture, &api, "api.txt").await;
-        let base = fixture.row(&ui).await.base_commit;
-        match case {
-            "owner" => {
-                sqlx::query(
-                    "UPDATE task_worktree SET graph_id = NULL, node_id = NULL WHERE id = ?",
-                )
+/// What a restack candidate loses before the restack runs.
+#[derive(Clone, Copy, Debug)]
+enum Lost {
+    Owner,
+    Graph,
+    Node,
+    Folder,
+}
+
+/// Asserts that `ui` stays on its base when it lost `lost`.
+async fn assert_stays_without(lost: Lost) {
+    // Arrange: `ui` loses its owner, its graph, its node, or its folder.
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    amend_api(&fixture, &api, "api.txt").await;
+    let base = fixture.row(&ui).await.base_commit;
+    match lost {
+        Lost::Owner => {
+            sqlx::query("UPDATE task_worktree SET graph_id = NULL, node_id = NULL WHERE id = ?")
                 .bind(&ui.worktree_id)
                 .execute(&fixture.pool)
                 .await
                 .expect("owner removed");
-            }
-            "graph" => {
-                let mut graphs = ag_store::MockGraphRepository::new();
-                graphs.expect_progress().returning(|_| Ok(None));
-                fixture.services.set_graph_repository(Arc::new(graphs));
-            }
-            "node" => use_graph(
-                &mut fixture,
-                &graph_of(vec![standalone("api", &[])]),
-                GraphNodeStatus::Succeeded,
-            ),
-            _ => std::fs::remove_dir_all(fixture.folder(&ui)).expect("folder removed"),
         }
-
-        // Act
-        let moved = restack(&fixture).await;
-
-        // Assert
-        assert!(!moved, "{case}");
-        assert_eq!(fixture.row(&ui).await.base_commit, base, "{case}");
+        Lost::Graph => {
+            let mut graphs = ag_store::MockGraphRepository::new();
+            graphs.expect_progress().returning(|_| Ok(None));
+            fixture.services.set_graph_repository(Arc::new(graphs));
+        }
+        Lost::Node => use_graph(
+            &mut fixture,
+            &graph_of(vec![standalone("api", &[])]),
+            GraphNodeStatus::Succeeded,
+        ),
+        Lost::Folder => std::fs::remove_dir_all(fixture.folder(&ui)).expect("folder removed"),
     }
+
+    // Act
+    let moved = restack(&fixture).await;
+
+    // Assert
+    assert!(!moved, "{lost:?}");
+    assert_eq!(fixture.row(&ui).await.base_commit, base, "{lost:?}");
+}
+
+#[tokio::test]
+async fn a_worktree_without_an_owner_stays() {
+    // Arrange, Act & Assert
+    assert_stays_without(Lost::Owner).await;
+}
+
+#[tokio::test]
+async fn a_worktree_without_a_graph_stays() {
+    // Arrange, Act & Assert
+    assert_stays_without(Lost::Graph).await;
+}
+
+#[tokio::test]
+async fn a_worktree_without_its_node_stays() {
+    // Arrange, Act & Assert
+    assert_stays_without(Lost::Node).await;
+}
+
+#[tokio::test]
+async fn a_worktree_without_a_readable_branch_stays() {
+    // Arrange, Act & Assert
+    assert_stays_without(Lost::Folder).await;
 }
 
 #[tokio::test]
