@@ -727,12 +727,16 @@ impl SyncOrchestrator {
                 .with_context(trace.clone())
                 .await;
             outcome = combined_outcome(outcome, review_outcome);
+        }
+        // Node pull requests keep the scheduled cadence: a forced refresh,
+        // as after every turn, would multiply their forge reads, and the
+        // publisher reads its own pull request after each push.
+        if review_pass == ReviewPass::Scheduled {
             let context_rx = &self.context_rx;
             let node_outcome = self
                 .node_pull_requests
                 .run_pass(
                     &context,
-                    is_forced,
                     || context_rx.borrow().generation != context.generation,
                     &self.app_event_tx,
                 )

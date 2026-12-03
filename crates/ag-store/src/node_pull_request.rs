@@ -85,6 +85,9 @@ pub struct NodePullRequestFound {
 pub struct NodePullRequestStatus {
     /// Whether the forge shows it as a draft.
     pub is_draft: bool,
+    /// The pushed commit the reading describes; the status is stored only
+    /// while the record still holds it.
+    pub pushed_commit: Option<String>,
     /// When the host read it, in seconds since the Unix epoch.
     pub refreshed_at: i64,
     /// The host's summary of its checks, at most
@@ -219,9 +222,10 @@ pub trait NodePullRequestRepository: Send + Sync {
     ) -> Result<bool, DbError>;
 
     /// Stores `status` on `generation` of `worktree` while it is the latest
-    /// and open, and no later read was stored, so a slow poll never
-    /// replaces what a newer one or a mark-ready wrote. Returns whether it
-    /// was stored.
+    /// and open, still holds the status's pushed commit, and no later read
+    /// was stored, so a slow poll never replaces what a newer one or a
+    /// mark-ready wrote, nor describes a commit pushed since. Returns
+    /// whether it was stored.
     ///
     /// # Errors
     /// Returns [`DbError::InvalidData`] for a summary longer than
@@ -895,6 +899,7 @@ WHERE session_id = ? AND worktree_id = ?
 UPDATE node_pull_request
 SET is_draft = ?, last_refreshed_at = ?, status_summary = ?, updated_at = ?
 WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
+    AND pushed_commit IS ?
     AND (last_refreshed_at IS NULL OR last_refreshed_at <= ?)
     AND generation = (
         SELECT MAX(generation) FROM node_pull_request
@@ -908,6 +913,7 @@ WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
             session_id,
             worktree.worktree_id,
             generation,
+            status.pushed_commit,
             status.refreshed_at,
             session_id,
             worktree.worktree_id

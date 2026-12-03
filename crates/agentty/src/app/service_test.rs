@@ -1079,6 +1079,7 @@ fn session_event_labels_preserve_variant_identity() {
                 display_id: "#1".to_string(),
                 forge_kind: ag_forge::ForgeKind::GitHub,
                 generation: 1,
+                is_draft: true,
                 node_id: "api".to_string(),
                 pushed_commit: None,
                 reading: crate::app::node_pull_request_sync::NodePullRequestReading {

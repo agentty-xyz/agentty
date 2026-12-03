@@ -2120,7 +2120,8 @@ async fn a_written_workflow_notice_is_stored_and_shown_in_a_loaded_transcript_on
 }
 
 /// The poll of node `api`'s open draft `#1` in `session-1`, under sync
-/// generation `generation`, read in `state` with `summary`.
+/// generation `generation`, read in `state` with `summary`; like a forge,
+/// it reads a merged or closed pull request as no draft.
 fn node_pull_request_polled(
     generation: u64,
     state: ag_session::NodePullRequestState,
@@ -2132,11 +2133,12 @@ fn node_pull_request_polled(
             display_id: "#1".to_string(),
             forge_kind: forge::ForgeKind::GitHub,
             generation: 1,
+            is_draft: true,
             node_id: "api".to_string(),
             pushed_commit: Some("1".repeat(40)),
             reading: crate::app::node_pull_request_sync::NodePullRequestReading {
                 has_pending_checks: false,
-                is_draft: true,
+                is_draft: !state.is_final(),
                 state,
                 status_summary: summary.map(str::to_string),
             },
@@ -2152,6 +2154,54 @@ fn node_worktree() -> ag_session::TaskWorktreeId {
         session_id: "session-1".into(),
         worktree_id: "api".to_string(),
     }
+}
+
+#[tokio::test]
+/// Verifies the sync context polls the node pull requests of every session
+/// of the active page, done ones included, in a sorted order a page that
+/// only reorders keeps.
+async fn node_pull_requests_are_polled_for_the_page_sessions_in_sorted_order() {
+    // Arrange
+    let (mut app, _pool, _base_dir) = new_test_app_with_database_pool().await;
+    let project_id = app.active_project_id();
+    for (session_id, status) in [
+        ("session-c", Status::Review),
+        ("session-a", Status::Done),
+        ("session-b", Status::Review),
+    ] {
+        app.services
+            .db()
+            .sessions()
+            .insert_session(
+                session_id,
+                AgentModel::Gemini38Flash.as_str(),
+                "main",
+                &status.to_string(),
+                project_id,
+            )
+            .await
+            .expect("failed to insert session");
+        fs::create_dir_all(
+            app.services
+                .base_path()
+                .join(session_id.chars().take(8).collect::<String>()),
+        )
+        .expect("failed to create session dir");
+    }
+    app.refresh_sessions_now().await;
+
+    // Act
+    let context = App::sync_context_for(&app.projects, &app.services, &app.sessions);
+
+    // Assert
+    let session_ids = context
+        .node_pull_requests
+        .expect("node pull request sources")
+        .session_ids
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    assert_eq!(session_ids, ["session-a", "session-b", "session-c"]);
 }
 
 #[tokio::test]

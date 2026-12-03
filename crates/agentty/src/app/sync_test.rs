@@ -980,9 +980,10 @@ async fn record_review_sync_outcome_success_resets_backoff() {
 }
 
 #[tokio::test]
-/// A review-including pass also reads the active page's open node pull
-/// requests and sends each reading with the context's generation.
-async fn refresh_pass_polls_the_active_page_node_pull_requests() {
+/// A scheduled review pass also reads the active page's open node pull
+/// requests and sends each reading with the context's generation; a forced
+/// one leaves them to the schedule.
+async fn scheduled_refresh_pass_polls_the_active_page_node_pull_requests() {
     // Arrange: a pass traces its phases, which span-counting tests read.
     let _provider_guard = TRACER_PROVIDER_LOCK.lock().await;
     let db = crate::infra::db::AppRepositories::in_memory()
@@ -1023,7 +1024,7 @@ async fn refresh_pass_polls_the_active_page_node_pull_requests() {
             Box::pin(async move { Ok(head) })
         });
     let context = SyncContext {
-        git_client: Arc::new(quiet_git_client(1, 1)),
+        git_client: Arc::new(quiet_git_client(2, 2)),
         node_pull_requests: Some(crate::app::node_pull_request_sync::NodePullRequestSources {
             clock: crate::infra::clock::from_environment(),
             db,
@@ -1036,9 +1037,10 @@ async fn refresh_pass_polls_the_active_page_node_pull_requests() {
     let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx);
 
     // Act
+    orchestrator.run_refresh_pass(ReviewPass::Forced).await;
     orchestrator.run_refresh_pass(ReviewPass::Scheduled).await;
 
-    // Assert
+    // Assert: the head mock answers once, so only one pass read it.
     let polls = std::iter::from_fn(|| app_event_rx.try_recv().ok())
         .filter_map(|event| match event {
             AppEvent::NodePullRequestPolled { generation, poll } => {

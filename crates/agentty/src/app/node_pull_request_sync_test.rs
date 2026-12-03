@@ -9,15 +9,27 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ag_forge::{
-    MockReviewRequestClient, ReviewCheckFailure, ReviewCheckHold, ReviewCheckHoldReason,
-    ReviewRequestHead, ReviewRequestState,
+    ForgeKind, MockReviewRequestClient, ReviewCheckFailure, ReviewCheckHold, ReviewCheckHoldReason,
+    ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestState,
 };
 use ag_git::{GitError, MockGitClient};
-use ag_store::{DbError, MockNodePullRequestRepository, NodePublishIntent, NodePullRequestFound};
+use ag_session::{NodePullRequestState, TaskWorktreeId, TranscriptNotice};
+use ag_store::{
+    DbError, MockNodePullRequestRepository, NODE_PULL_REQUEST_STATUS_MAX_CHARS, NodePublishIntent,
+    NodePullRequestFound,
+};
+use ag_telemetry::Outcome;
 use tokio::sync::mpsc;
 
-use super::*;
+use super::{
+    NodePullRequestPoll, NodePullRequestPoller, NodePullRequestReading, NodePullRequestSources,
+    check_facts, is_forge_unreachable, status_text, store_poll,
+};
+use crate::app::AppEvent;
 use crate::app::service::test_support::accepting_session_commands;
+use crate::app::sync::SyncContext;
+use crate::infra::clock::Clock;
+use crate::infra::db::AppRepositories;
 use crate::infra::fs::MockFsClient;
 
 /// The session whose records the passes poll.
@@ -252,7 +264,7 @@ async fn seed_open(db: &AppRepositories, worktree_id: &str, number: u32) -> Task
 }
 
 /// The latest record of `worktree`.
-async fn latest(db: &AppRepositories, worktree: &TaskWorktreeId) -> NodePullRequest {
+async fn latest(db: &AppRepositories, worktree: &TaskWorktreeId) -> ag_session::NodePullRequest {
     db.node_pull_requests()
         .load_node_pull_request(worktree)
         .await
@@ -295,25 +307,18 @@ struct Sent {
 }
 
 /// Runs one pass of `poller` and returns its outcome and what it sent.
-async fn pass(
-    poller: &mut NodePullRequestPoller,
-    context: &SyncContext,
-    poll_idle_targets: bool,
-) -> (Outcome, Sent) {
-    pass_while(poller, context, poll_idle_targets, || false).await
+async fn pass(poller: &mut NodePullRequestPoller, context: &SyncContext) -> (Outcome, Sent) {
+    pass_while(poller, context, || false).await
 }
 
 /// Runs one pass of `poller`, stale once `is_stale` says so.
 async fn pass_while(
     poller: &mut NodePullRequestPoller,
     context: &SyncContext,
-    poll_idle_targets: bool,
     is_stale: impl Fn() -> bool,
 ) -> (Outcome, Sent) {
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
-    let outcome = poller
-        .run_pass(context, poll_idle_targets, is_stale, &app_event_tx)
-        .await;
+    let outcome = poller.run_pass(context, is_stale, &app_event_tx).await;
     let mut sent = Sent::default();
     let mut others = Vec::new();
     while let Ok(event) = app_event_rx.try_recv() {
@@ -403,7 +408,7 @@ async fn a_pass_reads_the_open_records_of_its_sessions_only() {
     let mut poller = NodePullRequestPoller::default();
 
     // Act
-    let (outcome, sent) = pass(&mut poller, &context, false).await;
+    let (outcome, sent) = pass(&mut poller, &context).await;
 
     // Assert
     assert_eq!(name(outcome), "completed");
@@ -417,6 +422,7 @@ async fn a_pass_reads_the_open_records_of_its_sessions_only() {
                 display_id: "#1".into(),
                 forge_kind: ForgeKind::GitHub,
                 generation: 1,
+                is_draft: true,
                 node_id: "api".into(),
                 pushed_commit: Some(PUSHED.into()),
                 reading: open_reading("checks running", true),
@@ -438,7 +444,7 @@ async fn a_context_without_sources_polls_nothing() {
     let mut poller = NodePullRequestPoller::default();
 
     // Act
-    let (outcome, sent) = pass(&mut poller, &context, true).await;
+    let (outcome, sent) = pass(&mut poller, &context).await;
 
     // Assert
     assert_eq!(name(outcome), "completed");
@@ -464,7 +470,7 @@ async fn five_open_pull_requests_are_read_four_then_one_per_pass() {
     let mut per_pass = Vec::new();
     for _ in 0..4 {
         let before = reads.head_count();
-        pass(&mut poller, &context, false).await;
+        pass(&mut poller, &context).await;
         per_pass.push(reads.head_count() - before);
     }
 
@@ -501,14 +507,12 @@ async fn an_unchanged_reading_goes_idle_while_running_checks_keep_the_full_caden
     let mut quiet_passes = Vec::new();
     for pass_index in 0..9 {
         let before = quiet_reads.head_count();
-        pass(&mut quiet_poller, &quiet, false).await;
-        pass(&mut busy_poller, &busy, false).await;
+        pass(&mut quiet_poller, &quiet).await;
+        pass(&mut busy_poller, &busy).await;
         if quiet_reads.head_count() > before {
             quiet_passes.push(pass_index);
         }
     }
-    let before_forced = quiet_reads.head_count();
-    pass(&mut quiet_poller, &quiet, true).await;
 
     // Assert
     assert_eq!(
@@ -517,11 +521,6 @@ async fn an_unchanged_reading_goes_idle_while_running_checks_keep_the_full_caden
         "idle after three unchanged readings, then every fifth pass"
     );
     assert_eq!(running_reads.head_count(), 9);
-    assert_eq!(
-        quiet_reads.head_count(),
-        before_forced + 1,
-        "a forced pass reads an idle target"
-    );
 }
 
 #[tokio::test]
@@ -546,7 +545,7 @@ async fn a_failing_read_backs_off_and_is_said_once_after_three_failures() {
     let mut outcomes = Vec::new();
     for pass_index in 0..8 {
         let before = reads.head_count();
-        let (outcome, sent) = pass(&mut poller, &context, false).await;
+        let (outcome, sent) = pass(&mut poller, &context).await;
         outcomes.push(name(outcome));
         notices.extend(sent.notices);
         if reads.head_count() > before {
@@ -591,7 +590,7 @@ async fn a_signed_out_forge_ends_the_pass() {
     let mut poller = NodePullRequestPoller::default();
 
     // Act
-    let (outcome, sent) = pass(&mut poller, &context, false).await;
+    let (outcome, sent) = pass(&mut poller, &context).await;
 
     // Assert
     assert_eq!(name(outcome), "failed");
@@ -600,10 +599,37 @@ async fn a_signed_out_forge_ends_the_pass() {
 }
 
 #[tokio::test]
-async fn a_pass_over_stale_targets_stops_and_sends_nothing() {
+async fn two_failed_reads_end_a_pass() {
+    // Arrange
+    let db = store().await;
+    for number in 1..=3 {
+        seed_open(&db, &format!("node{number}"), number).await;
+    }
+    let reads = Reads::default();
+    let failing: HeadAnswer = Arc::new(|_| {
+        Err(ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            message: "server error".into(),
+        })
+    });
+    let context = context(&db, forge(&reads, failing, unasked()), MockGitClient::new());
+    let mut poller = NodePullRequestPoller::default();
+
+    // Act
+    let (outcome, sent) = pass(&mut poller, &context).await;
+
+    // Assert
+    assert_eq!(name(outcome), "failed");
+    assert_eq!(reads.heads(), ["#1", "#2"]);
+    assert_eq!(sent.polls, []);
+}
+
+#[tokio::test]
+async fn a_pass_over_stale_targets_stops_sends_nothing_and_skips_no_target() {
     // Arrange
     let db = store().await;
     seed_open(&db, "api", 1).await;
+    seed_open(&db, "web", 2).await;
     let reads = Reads::default();
     let context = context(
         &db,
@@ -614,18 +640,24 @@ async fn a_pass_over_stale_targets_stops_and_sends_nothing() {
     let checks = AtomicUsize::new(0);
 
     // Act
-    let (before_read, before_sent) = pass_while(&mut poller, &context, false, || true).await;
-    let (after_read, after_sent) = pass_while(&mut poller, &context, false, || {
+    let (before_read, before_sent) = pass_while(&mut poller, &context, || true).await;
+    let (after_read, after_sent) = pass_while(&mut poller, &context, || {
         checks.fetch_add(1, Ordering::SeqCst) > 0
     })
     .await;
+    let (_, next_sent) = pass(&mut poller, &context).await;
 
     // Assert
     assert_eq!(name(before_read), "canceled");
     assert_eq!(name(after_read), "canceled");
-    assert_eq!(reads.head_count(), 1, "only the second pass read");
     assert_eq!(before_sent.polls, []);
     assert_eq!(after_sent.polls, []);
+    assert_eq!(
+        reads.heads(),
+        ["#1", "#2"],
+        "the first target stays due after a pass canceled before reading it"
+    );
+    assert_eq!(next_sent.polls.len(), 1);
 }
 
 #[tokio::test]
@@ -646,7 +678,7 @@ async fn a_merged_or_closed_pull_request_is_read_without_its_checks() {
         let mut poller = NodePullRequestPoller::default();
 
         // Act
-        let (_, sent) = pass(&mut poller, &context, false).await;
+        let (_, sent) = pass(&mut poller, &context).await;
 
         // Assert
         assert_eq!(
@@ -684,9 +716,40 @@ async fn a_head_agentty_did_not_push_is_said_without_reading_checks() {
     let mut poller = NodePullRequestPoller::default();
 
     // Act
-    let (_, sent) = pass(&mut poller, &context, false).await;
+    let (_, sent) = pass(&mut poller, &context).await;
 
     // Assert
+    assert_eq!(
+        readings(&sent),
+        [open_reading("shows a commit Agentty did not push", false)]
+    );
+}
+
+#[tokio::test]
+async fn checks_of_a_commit_pushed_between_the_reads_are_not_said() {
+    // Arrange
+    let db = store().await;
+    seed_open(&db, "api", 1).await;
+    let reads = Reads::default();
+    let later_checks: ChecksAnswer = Arc::new(|_| {
+        Ok(ReviewRequestAttention {
+            head_commit: "2222222222222222222222222222222222222222".to_string(),
+            succeeded_check_count: 1,
+            ..ReviewRequestAttention::default()
+        })
+    });
+    let context = context(
+        &db,
+        forge(&reads, open_head(), later_checks),
+        MockGitClient::new(),
+    );
+    let mut poller = NodePullRequestPoller::default();
+
+    // Act
+    let (_, sent) = pass(&mut poller, &context).await;
+
+    // Assert
+    assert_eq!(reads.checks(), ["#1"]);
     assert_eq!(
         readings(&sent),
         [open_reading("shows a commit Agentty did not push", false)]
@@ -714,7 +777,7 @@ async fn an_address_that_names_no_pull_request_fails_without_a_forge_read() {
     let mut poller = NodePullRequestPoller::default();
 
     // Act
-    let (outcome, sent) = pass(&mut poller, &context, false).await;
+    let (outcome, sent) = pass(&mut poller, &context).await;
 
     // Assert
     assert_eq!(name(outcome), "failed");
@@ -743,7 +806,7 @@ async fn a_store_that_cannot_list_records_fails_the_pass_without_forge_reads() {
     let mut poller = NodePullRequestPoller::default();
 
     // Act
-    let (outcome, sent) = pass(&mut poller, &context, false).await;
+    let (outcome, sent) = pass(&mut poller, &context).await;
 
     // Assert
     assert_eq!(name(outcome), "failed");
@@ -829,7 +892,7 @@ async fn a_conflict_is_said_as_a_missing_branch_when_the_remote_lacks_one() {
         let mut poller = NodePullRequestPoller::default();
 
         // Act
-        let (_, sent) = pass(&mut poller, &context, false).await;
+        let (_, sent) = pass(&mut poller, &context).await;
 
         // Assert
         assert_eq!(
@@ -977,6 +1040,7 @@ fn poll_of(worktree: &TaskWorktreeId, reading: NodePullRequestReading) -> NodePu
         display_id: "#1".into(),
         forge_kind: ForgeKind::GitHub,
         generation: 1,
+        is_draft: true,
         node_id: "api".into(),
         pushed_commit: Some(PUSHED.into()),
         reading,
@@ -985,11 +1049,11 @@ fn poll_of(worktree: &TaskWorktreeId, reading: NodePullRequestReading) -> NodePu
     }
 }
 
-/// A reading in final `state`.
-fn finished(state: NodePullRequestState, is_draft: bool) -> NodePullRequestReading {
+/// A reading in final `state`, which a forge shows as no draft.
+fn finished(state: NodePullRequestState) -> NodePullRequestReading {
     NodePullRequestReading {
         has_pending_checks: false,
-        is_draft,
+        is_draft: false,
         state,
         status_summary: None,
     }
@@ -1055,23 +1119,26 @@ async fn an_open_reading_of_another_commit_or_generation_is_dropped() {
 }
 
 #[tokio::test]
-async fn a_merge_or_close_is_recorded_and_said_once() {
-    for (state, is_draft, said) in [
+async fn a_merge_or_close_is_recorded_and_said_once_as_the_record_last_showed_it() {
+    for (state, was_draft, said) in [
         (
             NodePullRequestState::Merged,
-            false,
-            "Pull request #1 for node \"api\" was merged",
+            true,
+            "Draft #1 for node \"api\" was merged",
         ),
         (
             NodePullRequestState::Closed,
-            true,
-            "Draft #1 for node \"api\" was closed and will not be reopened",
+            false,
+            "Pull request #1 for node \"api\" was closed and will not be reopened",
         ),
     ] {
         // Arrange
         let db = store().await;
         let api = seed_open(&db, "api", 1).await;
-        let poll = poll_of(&api, finished(state, is_draft));
+        let poll = NodePullRequestPoll {
+            is_draft: was_draft,
+            ..poll_of(&api, finished(state))
+        };
 
         // Act
         let first = store_poll(&db, &poll).await;
@@ -1102,11 +1169,7 @@ async fn a_merge_the_publisher_recorded_first_is_not_said_again() {
         .expect("finished");
 
     // Act
-    let notice = store_poll(
-        &db,
-        &poll_of(&api, finished(NodePullRequestState::Merged, false)),
-    )
-    .await;
+    let notice = store_poll(&db, &poll_of(&api, finished(NodePullRequestState::Merged))).await;
 
     // Assert
     assert_eq!(notice, None);
@@ -1117,7 +1180,6 @@ async fn a_store_failure_stores_and_says_nothing() {
     // Arrange
     let db = store().await;
     let api = seed_open(&db, "api", 1).await;
-    let record = latest(&db, &api).await;
     let failure = || DbError::InvalidData {
         entity: "node pull request",
         reason: "unwritable".into(),
@@ -1126,14 +1188,7 @@ async fn a_store_failure_stores_and_says_nothing() {
     cannot_finish
         .expect_record_node_pull_request_finished()
         .returning(move |_, _, _| Err(failure()));
-    let mut cannot_load = MockNodePullRequestRepository::new();
-    cannot_load
-        .expect_load_node_pull_request()
-        .returning(move |_| Err(failure()));
     let mut cannot_store = MockNodePullRequestRepository::new();
-    cannot_store
-        .expect_load_node_pull_request()
-        .returning(move |_| Ok(Some(record.clone())));
     cannot_store
         .expect_record_node_pull_request_status()
         .times(1)
@@ -1142,12 +1197,7 @@ async fn a_store_failure_stores_and_says_nothing() {
     // Act
     let merged = store_poll(
         &db.with_node_pull_request_repository(Arc::new(cannot_finish)),
-        &poll_of(&api, finished(NodePullRequestState::Merged, false)),
-    )
-    .await;
-    let unloaded = store_poll(
-        &db.with_node_pull_request_repository(Arc::new(cannot_load)),
-        &poll_of(&api, open_reading("checks passed", false)),
+        &poll_of(&api, finished(NodePullRequestState::Merged)),
     )
     .await;
     let unstored = store_poll(
@@ -1157,5 +1207,5 @@ async fn a_store_failure_stores_and_says_nothing() {
     .await;
 
     // Assert
-    assert_eq!((merged, unloaded, unstored), (None, None, None));
+    assert_eq!((merged, unstored), (None, None));
 }

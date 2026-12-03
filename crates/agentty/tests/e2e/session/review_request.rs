@@ -343,7 +343,7 @@ case "$*" in
     exit 0
     ;;
   *"repos/agentty-xyz/agentty/pulls/12")
-    printf '%s\n' '{{"number":12,"title":"Add api","state":"closed","merged_at":"2026-01-01T00:00:00Z","draft":true,"base":{{"ref":"main","repo":{{"id":1}}}},"head":{{"sha":"{pushed}","repo":{{"id":1}}}}}}'
+    printf '%s\n' '{{"number":12,"title":"Add api","state":"closed","merged_at":"2026-01-01T00:00:00Z","draft":false,"base":{{"ref":"main","repo":{{"id":1}}}},"head":{{"sha":"{pushed}","repo":{{"id":1}}}}}}'
     ;;
   *)
     echo "unexpected gh invocation: $*" >&2
@@ -926,8 +926,6 @@ async fn review_request_notice_follows_completed_review() -> E2eResult {
     Ok(())
 }
 
-/// Verify that linked review requests refresh in the background without a
-/// manual review-request sync shortcut and disable local merge queueing.
 /// Verify that the background poll records a graph node's draft merged on
 /// the forge and says so once in its session's chat.
 #[tokio::test]
@@ -966,6 +964,8 @@ async fn node_pull_request_merge_is_noticed_by_the_background_poll() -> E2eResul
     Ok(())
 }
 
+/// Verify that linked review requests refresh in the background without a
+/// manual review-request sync shortcut and disable local merge queueing.
 #[tokio::test]
 async fn review_request_sync_runs_in_background() -> E2eResult {
     // Arrange

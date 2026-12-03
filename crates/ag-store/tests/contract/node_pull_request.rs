@@ -937,6 +937,7 @@ async fn open_first_generation() -> Result<Database, DbError> {
 fn status(summary: &str) -> NodePullRequestStatus {
     NodePullRequestStatus {
         is_draft: false,
+        pushed_commit: Some(FIRST.into()),
         refreshed_at: 456,
         status_summary: Some(summary.into()),
     }
@@ -992,6 +993,28 @@ async fn a_status_is_stored_only_on_the_latest_generation_while_open() -> Result
         Some("2 checks failed")
     );
     assert_eq!(latest(&database, "web").await?.status_summary, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_status_read_of_another_commit_is_refused() -> Result<(), DbError> {
+    // Arrange: `api` is open at `FIRST`, and a read describes `SECOND`.
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let other_commit = NodePullRequestStatus {
+        pushed_commit: Some(SECOND.into()),
+        ..status("checks passed")
+    };
+
+    // Act
+    let stored = records
+        .record_node_pull_request_status(&worktree("api"), 1, &other_commit)
+        .await?;
+
+    // Assert
+    assert!(!stored);
+    assert_eq!(latest(&database, "api").await?.status_summary, None);
 
     Ok(())
 }
@@ -1201,11 +1224,13 @@ async fn an_older_read_never_replaces_a_newer_status() -> Result<(), DbError> {
         .await?;
     let late = NodePullRequestStatus {
         is_draft: true,
+        pushed_commit: Some(FIRST.into()),
         refreshed_at: 400,
         status_summary: Some("pending".into()),
     };
     let same_time = NodePullRequestStatus {
         is_draft: false,
+        pushed_commit: Some(FIRST.into()),
         refreshed_at: 456,
         status_summary: Some("passed again".into()),
     };

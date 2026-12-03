@@ -120,11 +120,11 @@ from the project's role before a terminal switch is discarded; a switch clears b
 pages' git statuses until the poll of their new role reports. The background
 review-request refresh still covers the active project only, so a viewed page's linked
 review requests and watched sessions wait for their project to become active, or for its
-sync, which refreshes them. Beside each review-request pass, the orchestrator also polls
-the open node pull requests of the active page's sessions, at most four forge reads per
-pass, and sends each reading as `AppEvent::NodePullRequestPolled`; the reducer stores
-the readings of the current context's generation and writes the notice of a merge or
-close it recorded, as [Execution Graphs](@/docs/architecture/execution-graphs.md)
+sync, which refreshes them. Beside each scheduled review-request pass, the orchestrator
+also polls the open node pull requests of the active page's sessions, at most four forge
+reads per pass, and sends each reading as `AppEvent::NodePullRequestPolled`; the reducer
+stores the readings of the current context's generation and writes the notice of a merge
+or close it recorded, as [Execution Graphs](@/docs/architecture/execution-graphs.md)
 describes.
 
 <a id="architecture-runtime-flow-remote-control"></a> The

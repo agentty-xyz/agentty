@@ -193,21 +193,24 @@ an agent that can create any commit and file in its worktree. An agent that can 
 Git's own files or configuration can already run code as the user, so there they are
 defence in depth, not a guarantee.
 
-An open node pull request is then polled beside the review-request pass, about once a
-minute, for the active page's sessions only. Each pass reads its targets from the store,
-the latest generation of each worktree that is open on a forge, and visits each once per
-round in a fixed order, at most four forge reads per pass, so five open drafts are read
-four, then one. A read takes the pull request's state and, while it is open on the
-commit the host pushed last, its checks and conflicts for that commit; another head is
-said as such and its checks are not read. A target whose reading repeats three times is
-read every fifth pass unless its checks are running, a failing one backs off
-exponentially, its third failure in a row is said once, and a forge CLI that is missing
-or signed out ends the pass. The reducer drops a reading taken under an earlier sync
-context and stores the rest by compare-and-set: an open reading only while its
-generation is the latest, open, on the commit the poll compared, and not older than what
-is stored; a merged or closed one finishes the record and is said in one
-`[Pull Request]` notice, whichever of the poll and the publisher's own read saw it
-first. The stored summary is the host's wording, the graph view's row text:
+An open node pull request is then polled beside the scheduled review-request pass, about
+once a minute, for the active page's sessions only, done ones included; a forced
+refresh, as after each turn, leaves it to the schedule, since the publisher reads its
+own pull request after each push. Each pass reads its targets from the store, the latest
+generation of each worktree that is open on a forge, and visits each once per round in a
+fixed order, at most four forge reads per pass, so five open drafts are read four, then
+one. A read takes the pull request's state and, while it is open on the commit the host
+pushed last, its checks and conflicts for that commit; another head, or checks of a
+commit pushed between the two reads, is said as such. A target whose reading repeats
+three times is read every fifth pass unless its checks are running, a failing one backs
+off exponentially, its third failure in a row is said once, and a forge CLI that is
+missing or signed out, or a second failed read, ends the pass. The reducer drops a
+reading taken under an earlier sync context and stores the rest by compare-and-set,
+dated when the read began: an open reading only while its generation is the latest,
+open, on the commit the poll compared, and not older than what is stored; a merged or
+closed one finishes the record and is said in one `[Pull Request]` notice, as a draft
+when the record last showed one, whichever of the poll and the publisher's own read saw
+it first. The stored summary is the host's wording, the graph view's row text:
 `ready for review` first when it is not a draft, then `conflicts with <base>`, failed
 and held check counts, `checks running`, and otherwise `checks passed`,
 `checks skipped`, or `no checks reported`. A conflict is said as

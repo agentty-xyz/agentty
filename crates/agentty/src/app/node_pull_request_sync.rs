@@ -1,15 +1,16 @@
 //! Background polling of the open pull requests of node worktrees: their
 //! state, their checks, and conflicts with the branch they target.
 //!
-//! The sync orchestrator runs one pass beside each review-request pass.
-//! A pass reads its targets from the store: the latest record of each
+//! The sync orchestrator runs one pass beside each scheduled review-request
+//! pass, never a forced one, so refreshes after every turn add no forge
+//! reads. A pass reads its targets from the store: the latest record of each
 //! worktree of the active page's sessions that is open on a forge. Every
 //! target is polled once per round, and a round is split into passes of at
 //! most [`NODE_PULL_REQUEST_POLLS_PER_PASS`] forge reads, so many open
 //! drafts never flood the forge in one pass. A target whose reading stopped
 //! changing drops to the idle cadence, and one whose polls fail backs off,
-//! as [`PollSchedule`] decides; a missing or signed-out forge CLI ends the
-//! pass.
+//! as [`PollSchedule`] decides; a missing or signed-out forge CLI, or
+//! [`FAILURES_ENDING_A_PASS`] failed reads, end the pass.
 //!
 //! The reducer stores what each poll read through [`store_poll`]. Every
 //! store write is a compare-and-set, so a slow poll never replaces what a
@@ -43,6 +44,11 @@ pub(crate) const NODE_PULL_REQUEST_POLLS_PER_PASS: usize = 4;
 /// Consecutive failed polls of one pull request after which the chat says
 /// so, once.
 const FAILURE_NOTICE_THRESHOLD: u32 = 3;
+
+/// Failed reads that end a pass: failing twice in a row likely means the
+/// forge itself is failing, such as on a rate limit, so the pass stops
+/// rather than try every target.
+const FAILURES_ENDING_A_PASS: usize = 2;
 
 /// Pass counts of the node pull requests' poll schedule: idle after three
 /// unchanged readings, then polled every fifth pass, about five minutes
@@ -82,6 +88,8 @@ struct NodePullRequestTarget {
     generation: u32,
     /// Remote branch carrying the node's commits.
     head_branch: String,
+    /// Whether the record last showed it as a draft.
+    is_draft: bool,
     /// The node that owns the worktree.
     node_id: String,
     /// Commit the host pushed last.
@@ -107,6 +115,7 @@ impl NodePullRequestTarget {
             forge_kind: record.forge_kind?,
             generation: record.generation,
             head_branch: record.head_branch,
+            is_draft: record.is_draft,
             node_id: record.node_id,
             pushed_commit: record.pushed_commit,
             remote_name: record.remote_name,
@@ -148,13 +157,17 @@ pub(crate) struct NodePullRequestPoll {
     pub(crate) forge_kind: ForgeKind,
     /// The record's generation the poll read for.
     pub(crate) generation: u32,
+    /// Whether the record showed it as a draft when the poll began, which
+    /// the merge or close notice names, as the publisher's notice does.
+    pub(crate) is_draft: bool,
     /// The node that owns the worktree.
     pub(crate) node_id: String,
     /// Commit the record held as pushed when the poll began.
     pub(crate) pushed_commit: Option<String>,
     /// What the forge showed.
     pub(crate) reading: NodePullRequestReading,
-    /// When the forge was read, in Unix seconds.
+    /// When the read began, in Unix seconds, so a write that lands during
+    /// the read is never replaced by it.
     pub(crate) refreshed_at: i64,
     /// Worktree whose record it is.
     pub(crate) worktree: TaskWorktreeId,
@@ -204,15 +217,14 @@ impl NodePullRequestPoller {
     ///
     /// Up to [`NODE_PULL_REQUEST_POLLS_PER_PASS`] targets not yet visited in
     /// this round are polled, in a fixed order; a round ends once every
-    /// target was visited. Targets in backoff, and idle targets unless
-    /// `poll_idle_targets` is set, are visited without a read. The pass
-    /// stops without recording anything more once `is_stale` says newer
-    /// targets were published, and after a failure that every target would
-    /// meet, such as a signed-out forge CLI. Returns the phase's outcome.
+    /// target was visited. Targets in backoff or idle are visited without a
+    /// read. The pass stops without recording anything more once
+    /// `is_stale` says newer targets were published, after a failure that
+    /// every target would meet, such as a signed-out forge CLI, and after
+    /// [`FAILURES_ENDING_A_PASS`] failed reads. Returns the phase's outcome.
     pub(crate) async fn run_pass(
         &mut self,
         context: &SyncContext,
-        poll_idle_targets: bool,
         is_stale: impl Fn() -> bool,
         app_event_tx: &mpsc::UnboundedSender<AppEvent>,
     ) -> Outcome {
@@ -221,7 +233,7 @@ impl NodePullRequestPoller {
         };
         let phase = Span::child("sync.node_pull_requests");
         let outcome = self
-            .poll_targets(context, sources, poll_idle_targets, &is_stale, app_event_tx)
+            .poll_targets(context, sources, &is_stale, app_event_tx)
             .with_context(phase.context())
             .await;
         phase.finish(outcome);
@@ -234,7 +246,6 @@ impl NodePullRequestPoller {
         &mut self,
         context: &SyncContext,
         sources: &NodePullRequestSources,
-        poll_idle_targets: bool,
         is_stale: &impl Fn() -> bool,
         app_event_tx: &mpsc::UnboundedSender<AppEvent>,
     ) -> Outcome {
@@ -257,24 +268,28 @@ impl NodePullRequestPoller {
         }
 
         let mut polls = 0;
+        let mut failures = 0;
         for target in &targets {
             if polls == NODE_PULL_REQUEST_POLLS_PER_PASS {
                 break;
             }
             let key = target.key();
-            if !self.round.insert(key.clone())
-                || self.schedule.is_backed_off(&key, pass_index)
-                || (!poll_idle_targets
-                    && self.schedule.is_idle(&key, pass_index, |fingerprint| {
-                        &fingerprint.target == target
-                    }))
-            {
+            if self.round.contains(&key) {
                 continue;
             }
             if is_stale() {
                 return Outcome::Canceled;
             }
+            self.round.insert(key.clone());
+            if self.schedule.is_backed_off(&key, pass_index)
+                || self.schedule.is_idle(&key, pass_index, |fingerprint| {
+                    &fingerprint.target == target
+                })
+            {
+                continue;
+            }
             polls += 1;
+            let refreshed_at = unix_timestamp_seconds(sources.clock.as_ref());
             let read = poll(context, target).await;
             if is_stale() {
                 return Outcome::Canceled;
@@ -293,7 +308,6 @@ impl NodePullRequestPoller {
                             has_imminent_change,
                         },
                     );
-                    let refreshed_at = unix_timestamp_seconds(sources.clock.as_ref());
                     // Fire-and-forget: the reducer may be gone during
                     // shutdown.
                     let _ = app_event_tx.send(AppEvent::NodePullRequestPolled {
@@ -302,6 +316,7 @@ impl NodePullRequestPoller {
                             display_id: target.display_id.clone(),
                             forge_kind: target.forge_kind,
                             generation: target.generation,
+                            is_draft: target.is_draft,
                             node_id: target.node_id.clone(),
                             pushed_commit: target.pushed_commit.clone(),
                             reading,
@@ -312,8 +327,9 @@ impl NodePullRequestPoller {
                 }
                 Err(error) => {
                     outcome = Outcome::Failed;
+                    failures += 1;
                     self.record_failure(target, &error, pass_index, app_event_tx);
-                    if is_forge_unreachable(&error) {
+                    if is_forge_unreachable(&error) || failures == FAILURES_ENDING_A_PASS {
                         break;
                     }
                 }
@@ -427,6 +443,12 @@ async fn poll(
     let checks = client
         .fetch_review_request_checks(remote, target.display_id.clone())
         .await?;
+    if checks.head_commit != head.head_commit {
+        // Pushed between the two reads: these checks are not the commit's.
+        reading.status_summary = Some(status_text(&[OTHER_HEAD_TEXT.to_string()], head.is_draft));
+
+        return Ok(reading);
+    }
     let absent = if checks.has_merge_conflict {
         absent_branch(context, target).await
     } else {
@@ -566,9 +588,9 @@ fn is_forge_unreachable(error: &ReviewRequestError) -> bool {
 /// A merged or closed reading finishes the record when it is still open
 /// in that generation, and only then is it said, once, whoever saw it
 /// first. An open reading is stored only while the record is the latest,
-/// open, on the commit the poll compared, and no later read was stored.
-/// A store failure is logged and stores nothing; the next poll reads
-/// again.
+/// open, on the commit the poll compared, and no later read was stored,
+/// all checked in the store's one write. A store failure is logged and
+/// stores nothing; the next poll reads again.
 pub(crate) async fn store_poll(db: &AppRepositories, poll: &NodePullRequestPoll) -> Option<String> {
     let records = db.node_pull_requests();
     let reading = &poll.reading;
@@ -581,7 +603,7 @@ pub(crate) async fn store_poll(db: &AppRepositories, poll: &NodePullRequestPoll)
                 let notice = NodePullRequestNotice {
                     display_id: &poll.display_id,
                     forge: poll.forge_kind,
-                    is_draft: reading.is_draft,
+                    is_draft: poll.is_draft,
                     node: &poll.node_id,
                 };
                 let merged = reading.state == NodePullRequestState::Merged;
@@ -597,24 +619,9 @@ pub(crate) async fn store_poll(db: &AppRepositories, poll: &NodePullRequestPoll)
         };
     }
 
-    let latest = match records.load_node_pull_request(&poll.worktree).await {
-        Ok(latest) => latest,
-        Err(error) => {
-            tracing::warn!(%error, "Loading a node's pull request failed");
-
-            return None;
-        }
-    };
-    let is_current = latest.is_some_and(|latest| {
-        latest.generation == poll.generation
-            && latest.state == NodePullRequestState::Open
-            && latest.pushed_commit == poll.pushed_commit
-    });
-    if !is_current {
-        return None;
-    }
     let status = NodePullRequestStatus {
         is_draft: reading.is_draft,
+        pushed_commit: poll.pushed_commit.clone(),
         refreshed_at: poll.refreshed_at,
         status_summary: reading.status_summary.clone(),
     };
