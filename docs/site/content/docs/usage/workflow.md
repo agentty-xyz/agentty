@@ -823,15 +823,17 @@ whose worktree Agentty has not decided to publish shows no row.
 fail on the commit Agentty pushed, Agentty adds a fixer node under it, such as
 `fix-1a2b3c4d-1-1`, which works in the same worktree once the node is done. Its changes
 are committed there and pushed to the same pull request, and its checks are read again.
-The fixer gets the failed checks as data and never pushes, merges, or runs `gh` or
-`glab` itself. Each step is one line in the chat, in the forge's words, such as
+The fixer gets the failed checks as data, and its request tells it not to commit, push,
+merge, or run `gh` or `glab`; Agentty commits and pushes its changes. Each step is one
+line in the chat, in the forge's words, such as
 `Fixing 1 failing check: test of draft #12 for node "api" with node "fix-1a2b3c4d-1-1"`.
 At most three fixers run per pull request. Checks a fix left failing are rerun once when
 the forge can rerun them, and then left to you with one line naming them. While the
 graph is paused, one line asks you to resume it, and the fix starts once it runs. When
-the graph was canceled, its worktree is gone, or the session's graphs already hold 32
-nodes still to run, one line says no fixer is added. A conflict with the base branch is
-said once per commit.
+the fixer is added but its graph cannot run it, the line says so and asks you to resume
+the graph. When the graph was canceled, its worktree is gone, or the session's graphs
+already hold 32 nodes still to run, one line says no fixer is added. A conflict with the
+base branch is said once per commit.
 
 <a id="usage-node-pull-request-stacks"></a> A pull request of a node built on another
 node's work targets that node's branch. Once both are open, Agentty links the line they

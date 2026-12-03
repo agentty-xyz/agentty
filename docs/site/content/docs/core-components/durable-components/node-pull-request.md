@@ -379,8 +379,12 @@ the worktree's own head.
   writer moved first starts nothing; the next poll plans again.
 - A fix appends the fixer to the owner's graph with `expand_graph`, under an identity
   that makes a redelivered addition change nothing, from the graph's own budget, and
-  continues the graph. A fix the ledger counts whose fixer the graph lacks, as after a
-  crash between the two writes, is added on the next poll of that commit.
+  continues the graph. When the graph cannot run it, the notice says the fixer is added
+  and asks to resume the graph; it is not added again.
+- A fix the ledger counts whose fixer the graph lacks, as after a crash between the two
+  writes, is added on the next poll of that commit under the same conditions as a new
+  fix: a paused graph is asked once to resume and is not resumed for it, and once no
+  fixer can be added, the plan goes on to a rerun and to the user.
 - The fixer's request, `fix_node_checks_prompt.md`, fences the forge's check names and
   addresses and tells it not to commit, push, or run forge commands. Its changes are
   committed in the worktree, and the publishing check pushes them to the same pull

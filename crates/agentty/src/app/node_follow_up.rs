@@ -104,7 +104,7 @@ pub(crate) enum FixersExhaustedReason {
 }
 
 /// Why a fix waits rather than starts or is given up.
-enum FixerHold {
+pub(crate) enum FixerHold {
     /// No fixer can be added; the attempt is spent.
     Exhausted(FixersExhaustedReason),
     /// The graph is paused; the fix starts once it is resumed.
@@ -137,7 +137,7 @@ pub(crate) struct NodeFollowUpFacts<'a> {
 impl NodeFollowUpFacts<'_> {
     /// Returns why a fixer cannot be added now, if it cannot, for a ledger
     /// that counts `fix_attempt_count` fixers so far.
-    fn fixer_hold(&self, fix_attempt_count: u32) -> Option<FixerHold> {
+    pub(crate) fn fixer_hold(&self, fix_attempt_count: u32) -> Option<FixerHold> {
         let reason = if fix_attempt_count >= MAX_FIX_ATTEMPTS {
             FixersExhaustedReason::AttemptsUsed
         } else if !self.worktree_exists {

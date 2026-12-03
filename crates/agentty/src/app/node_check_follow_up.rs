@@ -6,13 +6,16 @@
 //! two deliveries of one poll only one acts, and an action the host stopped
 //! during is never started twice. A fix whose ledger was stored but whose
 //! fixer node never reached the graph, as after a crash between the two
-//! writes, is added on the next poll of the same commit; adding a fixer is
-//! itself idempotent, so a redelivered addition changes nothing.
+//! writes, is added on the next poll of the same commit under the same
+//! holds as a new fix, and left to the planner once it cannot be added;
+//! adding a fixer is itself idempotent, so a redelivered addition changes
+//! nothing.
 //!
 //! A fix adds a fixer node to the owner's graph: a child working in the
 //! owner's worktree that commits there, after which the node publish run
 //! pushes the new commit to the same pull request and the next poll reads
-//! its checks. The fixer never pushes or calls the forge itself.
+//! its checks. The fixer's prompt tells it not to commit, push, or call the
+//! forge; the host does those.
 
 use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
@@ -28,8 +31,8 @@ use ag_session::{
 use ag_store::NodeFollowUpLedger;
 
 use crate::app::node_follow_up::{
-    FixerNodeError, FixerNodeSpec, FixersExhaustedReason, MAX_FIX_ATTEMPTS, NodeFollowUp,
-    NodeFollowUpFacts, fixer_node, fixer_node_id, plan_node_follow_up,
+    FixerHold, FixerNodeError, FixerNodeSpec, FixersExhaustedReason, MAX_FIX_ATTEMPTS,
+    NodeFollowUp, NodeFollowUpFacts, fixer_node, fixer_node_id, plan_node_follow_up, resume_key,
 };
 use crate::app::node_pull_request_sync::{NodeChecksReading, NodePullRequestPoll};
 use crate::app::orchestrator::unsettled_nodes;
@@ -96,6 +99,8 @@ struct FollowUpTarget<'a> {
     checks: &'a NodeChecksReading,
     /// The owner's graph as it is now.
     graph: ExecutionGraph,
+    /// The worktree's top-level node in `graph`, whose pull request it is.
+    owner: GraphNode,
     /// The graph's progress, as the host projects it with its live drivers,
     /// so a graph without one reads as paused.
     progress: ExecutionGraphProgress,
@@ -105,26 +110,70 @@ struct FollowUpTarget<'a> {
     unsettled_nodes: usize,
 }
 
-impl FollowUpTarget<'_> {
-    /// The worktree's top-level node, whose pull request it is.
-    fn owner(&self) -> Option<&GraphNode> {
-        self.graph
-            .nodes
-            .iter()
-            .find(|node| node.id == self.record.node_id)
-    }
-}
-
 /// What starting a follow-up's effect came to, for its notice.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum EffectOutcome {
     /// The fixer node with this identity is in the graph and runs.
     FixerAdded(String),
+    /// The fixer node is in the graph, but the graph could not run it.
+    FixerStalled {
+        /// Why the graph could not run it.
+        error: String,
+        /// The fixer node's identity.
+        fixer: String,
+    },
     /// The effect could not start, for this reason.
     Failed(String),
     /// The action has no effect beyond its notice, or it was started in the
     /// background.
     Started,
+}
+
+/// A fixer node in its graph.
+struct FixerStart {
+    /// The fixer node's identity.
+    fixer: String,
+    /// Why the graph could not run it, if it could not.
+    stalled: Option<String>,
+}
+
+impl FixerStart {
+    /// What adding the fixer came to, for its notice.
+    fn outcome(self) -> EffectOutcome {
+        match self.stalled {
+            None => EffectOutcome::FixerAdded(self.fixer),
+            Some(error) => EffectOutcome::FixerStalled {
+                error,
+                fixer: self.fixer,
+            },
+        }
+    }
+}
+
+/// Why a fixer node is not in its graph.
+#[derive(Debug)]
+enum FixerAddError {
+    /// Adding it failed, and adding it again may succeed.
+    Failed(String),
+    /// The fixer can never be added, for this reason.
+    Refused(String),
+}
+
+impl Display for FixerAddError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(reason) | Self::Refused(reason) => formatter.write_str(reason),
+        }
+    }
+}
+
+/// Whether the stored fix's recovery settled the poll, with its notice, or
+/// left it to the planner.
+enum Recovery {
+    /// Nothing more happens for this poll.
+    Done(Option<String>),
+    /// The planner decides as for any poll.
+    Plan,
 }
 
 /// The pull request a notice is about.
@@ -189,10 +238,16 @@ impl App {
             .graphs
             .into_iter()
             .find(|(graph, _)| graph.id == record.graph_id)?;
+        let owner = graph
+            .nodes
+            .iter()
+            .find(|node| node.id == record.node_id)?
+            .clone();
 
         Some(FollowUpTarget {
             checks,
             graph,
+            owner,
             progress: progress?,
             record,
             unsettled_nodes,
@@ -203,7 +258,11 @@ impl App {
     /// action, returning the notice of what it did.
     async fn follow_up_target_checks(&mut self, target: &FollowUpTarget<'_>) -> Option<String> {
         let record = &target.record;
-        let owner = target.owner()?;
+        let owner = &target.owner;
+        let subject = NoticeSubject {
+            base_branch: &record.base_branch,
+            notice: NodePullRequestNotice::of_record(record)?,
+        };
         let ledger = self
             .services
             .db()
@@ -233,15 +292,11 @@ impl App {
             worktree_exists,
         };
         let attention = &target.checks.attention;
-        if missing_fixer(target, &ledger, &facts) {
-            // The fix was stored, but its fixer never reached the graph.
-            let attempt = ledger.fix_attempt_count;
-            let added = self
-                .add_fixer_node(target, attempt, &attention.failed_checks)
-                .await;
-            logged(added, "Adding a node's stored fixer again failed");
-
-            return None;
+        if missing_fixer(target, &ledger, &facts)
+            && let Recovery::Done(notice) =
+                self.recover_fixer(target, &ledger, &facts, subject).await
+        {
+            return notice;
         }
 
         let plan = plan_node_follow_up(attention, &ledger, &facts);
@@ -249,23 +304,22 @@ impl App {
             plan.ledger == ledger || self.store_ledger(record, &ledger, &plan.ledger).await;
         let action = plan.action.filter(|_| stored)?;
         let outcome = match &action {
-            NodeFollowUp::Fix { failed_checks, .. } => {
-                match self
-                    .add_fixer_node(target, plan.ledger.fix_attempt_count, failed_checks)
-                    .await
-                {
-                    Ok(fixer) => EffectOutcome::FixerAdded(fixer),
-                    Err(error) => EffectOutcome::Failed(error),
-                }
-            }
+            NodeFollowUp::Fix { failed_checks, .. } => self
+                .add_fixer_node(
+                    target,
+                    subject,
+                    plan.ledger.fix_attempt_count,
+                    failed_checks,
+                )
+                .await
+                .map_or_else(
+                    |error| EffectOutcome::Failed(error.to_string()),
+                    FixerStart::outcome,
+                ),
             NodeFollowUp::Rerun { failed_checks, .. } => {
                 self.start_node_checks_rerun(record, failed_checks)
             }
             _ => EffectOutcome::Started,
-        };
-        let subject = NoticeSubject {
-            base_branch: &record.base_branch,
-            notice: NodePullRequestNotice::of_record(record)?,
         };
 
         Some(follow_up_notice(
@@ -274,6 +328,62 @@ impl App {
             plan.ledger.fix_attempt_count,
             &outcome,
         ))
+    }
+
+    /// Completes a fix whose ledger was stored but whose fixer never reached
+    /// the graph, under the same holds as a new fix: a paused graph is asked
+    /// once to resume, and nothing is resumed for it. When no fixer can be
+    /// added any more, the planner goes on to a rerun or to the user.
+    async fn recover_fixer(
+        &mut self,
+        target: &FollowUpTarget<'_>,
+        ledger: &NodeFollowUpLedger,
+        facts: &NodeFollowUpFacts<'_>,
+        subject: NoticeSubject<'_>,
+    ) -> Recovery {
+        let attention = &target.checks.attention;
+        // `missing_fixer` holds only for a ledger that counts the fix.
+        match facts.fixer_hold(ledger.fix_attempt_count - 1) {
+            None => {
+                let added = self
+                    .add_fixer_node(
+                        target,
+                        subject,
+                        ledger.fix_attempt_count,
+                        &attention.failed_checks,
+                    )
+                    .await;
+                if matches!(added, Err(FixerAddError::Refused(_))) {
+                    return Recovery::Plan;
+                }
+                logged(added, "Adding a node's stored fixer again failed");
+
+                Recovery::Done(None)
+            }
+            Some(FixerHold::Paused) => {
+                let key = resume_key(&attention.head_commit);
+                if ledger.handled_keys.contains(&key) {
+                    return Recovery::Done(None);
+                }
+                let mut next = ledger.clone();
+                next.handled_keys.push(key);
+                let stored = self.store_ledger(&target.record, ledger, &next).await;
+                let action = NodeFollowUp::AwaitResume {
+                    failed_checks: attention.failed_checks.clone(),
+                    head_commit: attention.head_commit.clone(),
+                };
+
+                Recovery::Done(stored.then(|| {
+                    follow_up_notice(
+                        &action,
+                        subject,
+                        ledger.fix_attempt_count,
+                        &EffectOutcome::Started,
+                    )
+                }))
+            }
+            Some(FixerHold::Exhausted(_)) => Recovery::Plan,
+        }
     }
 
     /// Whether `worktree` is ready and its folder is there, so a fixer can
@@ -312,16 +422,17 @@ impl App {
 
     /// Adds fixer `attempt` of `target`'s node to its graph, unless the
     /// graph already holds it, and continues the graph so it runs. Returns
-    /// the fixer's identity, or why it could not be added.
+    /// the fixer and whether it runs, or why it could not be added.
     async fn add_fixer_node(
         &mut self,
         target: &FollowUpTarget<'_>,
+        subject: NoticeSubject<'_>,
         attempt: u32,
         failed_checks: &[ReviewCheckFailure],
-    ) -> Result<String, String> {
+    ) -> Result<FixerStart, FixerAddError> {
         let record = &target.record;
-        let owner = target.owner().ok_or("the node is no longer in its graph")?;
-        let forge_kind = record.forge_kind.ok_or("the pull request has no forge")?;
+        let forge_kind = subject.notice.forge;
+        let owner = &target.owner;
         let request = build_fix_node_checks_prompt(
             forge_kind,
             &record.node_id,
@@ -355,22 +466,38 @@ impl App {
                     id: format!("node-fixer:{}:{}", record.worktree.session_id, fixer.id),
                     nodes: vec![fixer],
                 };
-                graphs.expand_graph(&expansion).await.map_err(text)?;
+                graphs
+                    .expand_graph(&expansion)
+                    .await
+                    .map_err(text)
+                    .map_err(FixerAddError::Failed)?;
             }
             Err(FixerNodeError::AlreadyAdded) => {}
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(FixerAddError::Refused(error.to_string())),
         }
-        let expanded = graphs
-            .load_graph(&target.graph.id, None)
+        // The fixer is in the graph from here on: a failure to run it is the
+        // graph's to resolve, not a reason to add it again.
+        let stalled = self.run_expanded_graph(&target.graph.id).await.err();
+
+        Ok(FixerStart {
+            fixer: fixer_node_id(&record.worktree, record.generation, attempt),
+            stalled,
+        })
+    }
+
+    /// Runs the nodes added to graph `graph_id` at its current revision.
+    async fn run_expanded_graph(&mut self, graph_id: &str) -> Result<(), String> {
+        let expanded = self
+            .services
+            .db()
+            .graphs()
+            .load_graph(graph_id, None)
             .await
             .map_err(text)?
             .ok_or("the graph is gone")?;
         self.publish_session_change();
-        self.continue_expanded_graph(&expanded)
-            .await
-            .map_err(text)?;
 
-        Ok(fixer_node_id(&record.worktree, record.generation, attempt))
+        self.continue_expanded_graph(&expanded).await.map_err(text)
     }
 
     /// Asks the forge in the background to rerun `failed_checks` of
@@ -455,13 +582,19 @@ pub(crate) fn follow_up_notice(
             capitalized(&failed_checks_summary(failed_checks))
         ),
         NodeFollowUp::Fix { failed_checks, .. } => {
-            let fixer = match outcome {
-                EffectOutcome::FixerAdded(fixer) => fixer.as_str(),
-                _ => "",
+            let (fixer, stalled) = match outcome {
+                EffectOutcome::FixerStalled { error, fixer } => (
+                    fixer.as_str(),
+                    format!(
+                        ", but its graph could not run it: {error}; resume the graph to run it"
+                    ),
+                ),
+                EffectOutcome::FixerAdded(fixer) => (fixer.as_str(), String::new()),
+                _ => ("", String::new()),
             };
             format!(
                 "Fixing {} of {named} with node \"{fixer}\" (attempt {fix_attempt_count} of \
-                 {MAX_FIX_ATTEMPTS})",
+                 {MAX_FIX_ATTEMPTS}){stalled}",
                 failed_checks_summary(failed_checks)
             )
         }

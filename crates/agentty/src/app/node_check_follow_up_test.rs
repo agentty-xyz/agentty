@@ -469,7 +469,7 @@ async fn a_fixer_whose_identity_another_node_holds_is_not_added() {
 }
 
 #[tokio::test]
-async fn a_fixer_added_to_a_session_that_cannot_run_graphs_spends_the_attempt() {
+async fn a_fixer_its_graph_cannot_run_is_said_and_not_added_again() {
     // Arrange
     let (mut app, _directory, head) = Box::pin(fixture(0, Driver::Live)).await;
     let status = Arc::clone(
@@ -481,13 +481,93 @@ async fn a_fixer_added_to_a_session_that_cannot_run_graphs_spends_the_attempt() 
     );
     *status.lock().expect("status") = crate::domain::session::Status::Done;
 
+    let read = failed_test(&head);
+
+    // Act
+    let notice = app.follow_up_node_checks(&read).await;
+    let again = app.follow_up_node_checks(&read).await;
+
+    // Assert
+    assert!(notice.is_some_and(|notice| {
+        notice.contains(&format!(
+            "with node \"{}\" (attempt 1 of 3), but its graph could not run it",
+            fixer_node_id(&worktree(), 1, 1)
+        )) && notice.contains("resume the graph to run it")
+    }));
+    assert_eq!(again, None);
+    assert_eq!(ledger(&app).await.fix_attempt_count, 1);
+    assert_eq!(node_ids(&app).await.len(), 2);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_stored_fix_in_a_paused_graph_asks_once_to_resume_and_adds_its_fixer_after() {
+    // Arrange: the fix was stored before a restart, after which no graph has
+    // a driver.
+    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
+    let stored = ledger_of(1, &[format!("checks:{head}")]);
+    store_ledger(&app, &stored).await;
+    let read = failed_test(&head);
+
+    // Act
+    let asked = app.follow_up_node_checks(&read).await;
+    let again = app.follow_up_node_checks(&read).await;
+    let paused_nodes = node_ids(&app).await;
+    app.resume_api_execution_graph(ResumeExecutionGraphRequest {
+        graph: GraphControlRequest {
+            graph_id: GRAPH.into(),
+            revision: NonZeroU64::MIN,
+        },
+    })
+    .await
+    .expect("resumed");
+    let resumed = app.follow_up_node_checks(&read).await;
+
+    // Assert
+    assert!(asked.is_some_and(|notice| notice.contains("its graph is paused; resume it")));
+    assert_eq!((again, resumed), (None, None));
+    assert_eq!(paused_nodes, [OWNER]);
+    assert_eq!(
+        node_ids(&app).await,
+        [OWNER.to_string(), fixer_node_id(&worktree(), 1, 1)]
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_stored_fix_that_can_no_longer_be_added_goes_on_to_the_user() {
+    // Arrange: the fix was stored, then the worktree went away.
+    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::Live)).await;
+    store_ledger(&app, &ledger_of(1, &[format!("checks:{head}")])).await;
+    let folder = SessionManager::task_worktree_folder(app.services.base_path(), &worktree());
+    std::fs::remove_dir_all(&folder).expect("removed");
+
     // Act
     let notice = app.follow_up_node_checks(&failed_test(&head)).await;
 
     // Assert
-    assert!(notice.is_some_and(|notice| notice.contains("Could not add a node to fix")));
-    assert_eq!(ledger(&app).await.fix_attempt_count, 1);
-    assert_eq!(node_ids(&app).await.len(), 2);
+    assert!(notice.is_some_and(|notice| notice.contains("to you after automatic attempts")));
+    assert_eq!(node_ids(&app).await, [OWNER]);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_stored_fix_whose_fixer_is_refused_goes_on_to_the_user() {
+    // Arrange: an owner that works in no worktree of its own gets no fixer.
+    let graph = ExecutionGraph {
+        nodes: vec![reader(OWNER)],
+        ..owner_graph(0)
+    };
+    let (mut app, _directory, head) =
+        Box::pin(fixture_of(graph, Driver::Live, PULL_REQUEST_URL)).await;
+    store_ledger(&app, &ledger_of(1, &[format!("checks:{head}")])).await;
+
+    // Act
+    let notice = app.follow_up_node_checks(&failed_test(&head)).await;
+
+    // Assert
+    assert!(notice.is_some_and(|notice| notice.contains("to you after automatic attempts")));
+    assert_eq!(node_ids(&app).await, [OWNER]);
     stop(&app).await;
 }
 
