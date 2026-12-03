@@ -27,11 +27,14 @@ const ERROR_LINE_MAX_BYTES: usize = 200;
 /// a node's output is: without hidden characters or credentials, and cut to
 /// a bounded length.
 fn first_error_line(error: &str) -> String {
-    let line = error
+    // Cleaning first lets its line breaks and hidden characters decide what
+    // the first line is, and redacts a credential before any cut.
+    let cleaned = cleaned_excerpt(error, usize::MAX);
+    let line = cleaned
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .unwrap_or_default();
+        .unwrap_or("no output");
 
     cleaned_excerpt(line, ERROR_LINE_MAX_BYTES)
 }
@@ -139,6 +142,11 @@ impl NodeCommitSteps {
         &self.node_id
     }
 
+    /// The session's own chat, apart from the node's transcript.
+    pub(crate) fn chat(&self) -> &Arc<Mutex<SessionTranscript>> {
+        &self.chat
+    }
+
     /// Records that the commit started, or that it tries again after an
     /// assistance run, keeping the attempts that failed.
     pub(crate) fn committing(&self) {
@@ -188,8 +196,13 @@ impl NodeCommitSteps {
         format!("Node `{}` could not be committed: {summary}", self.node_id)
     }
 
-    /// Records that the commit settled, whatever its outcome.
-    pub(crate) fn finish(&self) {
+    /// Records that the commit settled, whatever its outcome, when the
+    /// returned guard drops.
+    pub(crate) fn settle_on_drop(&self) -> CommitSettled {
+        CommitSettled(self.clone())
+    }
+
+    fn finish(&self) {
         self.registry.remove(&self.key());
         self.announce();
     }
@@ -208,6 +221,15 @@ impl NodeCommitSteps {
             &self.session_update_versions,
             &self.session_id,
         );
+    }
+}
+
+/// Ends a node's commit in the registry when it drops.
+pub(crate) struct CommitSettled(NodeCommitSteps);
+
+impl Drop for CommitSettled {
+    fn drop(&mut self) {
+        self.0.finish();
     }
 }
 

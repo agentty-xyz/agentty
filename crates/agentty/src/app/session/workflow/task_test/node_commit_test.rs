@@ -229,15 +229,24 @@ async fn attempts_show_on_the_node_while_assistance_repairs_them() {
     assert!(run.registry.of_graph("session-id", "graph-id").is_empty());
 }
 
-#[tokio::test]
-/// Verifies a committed node says so in one line that names it.
-async fn committed_node_is_named_in_the_outcome_line() {
-    // Arrange
+/// Git of a worktree whose commit succeeds, and whose repository declares
+/// pre-commit validation without a hook when `hook_missing`.
+fn git_that_commits(hook_missing: bool) -> MockGitClient {
     let mut git_client = MockGitClient::new();
     git_client
         .expect_check_pre_commit_hook_ready()
         .once()
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(move |_| {
+            Box::pin(async move {
+                if hook_missing {
+                    Err(GitError::PreCommitHookMissing {
+                        config_file: ".pre-commit-config.yaml".to_string(),
+                    })
+                } else {
+                    Ok(())
+                }
+            })
+        });
     git_client
         .expect_is_worktree_clean()
         .once()
@@ -262,6 +271,15 @@ async fn committed_node_is_named_in_the_outcome_line() {
         .expect_head_short_hash()
         .once()
         .returning(|_| Box::pin(async { Ok("abc1234".to_string()) }));
+
+    git_client
+}
+
+#[tokio::test]
+/// Verifies a committed node says so in one line that names it.
+async fn committed_node_is_named_in_the_outcome_line() {
+    // Arrange
+    let git_client = git_that_commits(false);
     let mut run_client = MockRunClient::new();
     run_client
         .expect_submit()
@@ -282,4 +300,29 @@ async fn committed_node_is_named_in_the_outcome_line() {
     assert_eq!(run.node_messages(), 0);
     assert!(!run.touched_status_line());
     assert!(run.registry.of_graph("session-id", "graph-id").is_empty());
+}
+
+#[tokio::test]
+/// Verifies the missing-hook warning of a node's commit is recorded once, in
+/// the session chat that stores it, not in the node's own transcript.
+async fn missing_hook_warning_goes_to_the_session_chat_once() {
+    // Arrange
+    let mut run_client = MockRunClient::new();
+    run_client
+        .expect_submit()
+        .once()
+        .returning(|_| Ok(one_shot_submission("Refine the build", 0, 0)));
+    let registry = NodeCommitRegistry::default();
+
+    // Act
+    let run = commit_node(git_that_commits(true), run_client, &registry).await;
+
+    // Assert
+    let warnings = run
+        .written_notices()
+        .into_iter()
+        .filter(|notice| notice.contains("[Commit Warning]"))
+        .count();
+    assert_eq!(warnings, 1);
+    assert_eq!(run.node_messages(), 0);
 }

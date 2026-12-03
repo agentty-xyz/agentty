@@ -21,7 +21,7 @@ use crate::app::assist::{
     run_agent_assist,
 };
 use crate::app::graph_activity::{GraphActivityRegistry, StatusChange};
-use crate::app::node_commit::commit_failure_summary;
+use crate::app::node_commit::{NodeCommitSteps, commit_failure_summary};
 use crate::app::service::{AppServices, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
 use crate::app::{AppEvent, SessionManager, setting};
@@ -554,9 +554,12 @@ impl SessionTaskService {
                 Some(COMMITTING_PROGRESS_LABEL.to_string()),
             );
         }
-        if let Some(steps) = &context.node_commit {
+        // The commit's entry leaves the registry however this ends, a dropped
+        // future or a panic included.
+        let _settled = context.node_commit.as_ref().map(|steps| {
             steps.committing();
-        }
+            steps.settle_on_drop()
+        });
 
         let outcome = match Self::commit_changes_with_assist(&context, base).await {
             Ok(Some(outcome)) => {
@@ -631,9 +634,6 @@ impl SessionTaskService {
         if shows_progress {
             Self::clear_session_progress(&context.app_event_tx, &context.id);
         }
-        if let Some(steps) = &context.node_commit {
-            steps.finish();
-        }
 
         outcome
     }
@@ -649,8 +649,13 @@ impl SessionTaskService {
             Ok(()) => {}
             Err(error @ git::GitError::PreCommitHookMissing { .. }) => {
                 let message = TranscriptNotice::CommitWarning.format(error);
-                let warning_already_recorded = context
-                    .transcript
+                // The node's own transcript is a throwaway, so the warning
+                // is recorded once in the session chat that stores it.
+                let transcript = context
+                    .node_commit
+                    .as_ref()
+                    .map_or(&context.transcript, NodeCommitSteps::chat);
+                let warning_already_recorded = transcript
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .messages()
@@ -664,7 +669,7 @@ impl SessionTaskService {
                 }
 
                 Self::append_workflow_notice(
-                    &context.transcript,
+                    transcript,
                     &context.db,
                     &context.app_event_tx,
                     &context.session_update_versions,

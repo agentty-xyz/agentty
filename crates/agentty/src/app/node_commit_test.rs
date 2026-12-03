@@ -98,6 +98,26 @@ fn a_summary_is_redacted_like_any_node_excerpt() {
     assert!(!summary.contains("abcdef0123456789abcdef0123456789"));
 }
 
+#[test]
+fn the_first_line_is_found_after_cleaning_line_breaks_and_hidden_characters() {
+    // Arrange
+    let progress = "git hook run pre-commit: 10%\r50%\rDone\nlater";
+    let hidden = "git hook run pre-commit: \u{200b}\nreal line\nmore";
+    let silent = "git hook run pre-commit: ";
+
+    // Act
+    let (progress, hidden, silent) = (
+        commit_failure_summary(progress),
+        commit_failure_summary(hidden),
+        commit_failure_summary(silent),
+    );
+
+    // Assert
+    assert_eq!(progress, "the `pre-commit` hook failed: 10%");
+    assert_eq!(hidden, "the `pre-commit` hook failed: real line");
+    assert_eq!(silent, "the `pre-commit` hook failed: no output");
+}
+
 #[tokio::test]
 async fn steps_walk_a_node_commit_through_its_attempts_and_announce_each() {
     // Arrange
@@ -112,7 +132,7 @@ async fn steps_walk_a_node_commit_through_its_attempts_and_announce_each() {
     let resolving = registry.of_graph("session-id", "graph-id");
     steps.committing();
     let retrying = registry.of_graph("session-id", "graph-id");
-    steps.finish();
+    drop(steps.settle_on_drop());
     let finished = registry.of_graph("session-id", "graph-id");
 
     // Assert
@@ -137,6 +157,23 @@ async fn steps_walk_a_node_commit_through_its_attempts_and_announce_each() {
         announced += 1;
     }
     assert_eq!(announced, 4);
+}
+
+#[tokio::test]
+async fn a_dropped_guard_ends_the_commit_in_the_registry() {
+    // Arrange
+    let registry = NodeCommitRegistry::default();
+    let reported = steps_of(&registry, "graph-id", "build").await;
+    reported.steps.committing();
+
+    // Act
+    let guard = reported.steps.settle_on_drop();
+    let while_held = registry.of_graph("session-id", "graph-id").len();
+    drop(guard);
+
+    // Assert
+    assert_eq!(while_held, 1);
+    assert_eq!(registry.of_graph("session-id", "graph-id").len(), 0);
 }
 
 #[tokio::test]

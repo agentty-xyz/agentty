@@ -96,7 +96,7 @@ async fn the_open_inspector_follows_the_commits_of_its_graphs_nodes() {
     app.refresh_graph_worktree_use(&HashSet::from(["sess".into()]))
         .await;
     let while_committing = commits(&app);
-    own.finish();
+    drop(own.settle_on_drop());
     app.refresh_graph_worktree_use(&HashSet::from(["sess".into()]))
         .await;
     let settled = commits(&app);

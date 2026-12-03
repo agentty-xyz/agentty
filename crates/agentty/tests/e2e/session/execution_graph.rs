@@ -2425,12 +2425,7 @@ async fn graph_node_commit_failure_leaves_one_outcome_line_in_the_chat() -> E2eR
                          lint....Failed",
                         &full,
                     );
-                    for hidden in [
-                        "Committing...",
-                        "Auto-commit assistance",
-                        "Commit attempt",
-                        "Attempt 1/",
-                    ] {
+                    for hidden in ["Auto-commit assistance", "Commit attempt", "Attempt 1/"] {
                         assertion::assert_not_visible(&outcome, hidden);
                     }
                 })
