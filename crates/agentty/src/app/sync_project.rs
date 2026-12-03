@@ -258,9 +258,7 @@ impl App {
             )
             .await;
         if let Err(error) = saved {
-            if let AppMode::SyncProjectPicker { picker } = &mut self.mode {
-                picker.show_failure(format!("{NOT_SAVED}: {error}"));
-            }
+            picker.show_failure(format!("{NOT_SAVED}: {error}"));
 
             return;
         }
@@ -291,11 +289,9 @@ impl App {
     /// Sets the unavailable mark of the project of `session_id` while it
     /// still names `key`.
     async fn set_sync_project_stale(&mut self, session_id: &str, key: &str, is_stale: bool) {
-        let Ok(project_id) = self.session_project_id(session_id).await else {
-            return;
-        };
+        let project_id = self.session_project_id(session_id).await.ok();
         let choices = self.platform.sync_projects_mut();
-        if choices.key(project_id) == Some(key) {
+        if let Some(project_id) = project_id.filter(|id| choices.key(*id) == Some(key)) {
             choices.set_stale(project_id, is_stale);
         }
     }
