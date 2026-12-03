@@ -107,28 +107,28 @@ record, its base rule, and each removal reason.
 
 Publishing a settled worktree's branch as a draft pull request is the host's work, not a
 model's: it pushes the branch, opens or adopts the pull request, restacks the branches
-of a stack when one moves, and follows up on the checks. Nothing records the user's
-decision to publish yet, so no worktree reaches it. A push names the exact remote value
-it expects rather than trusting `--force-with-lease`, whose expectation a background
-`git fetch` moves, so a push never overwrites work it did not see. Pushes and their
-remote reads run outside the repository's own configuration, because an agent can write
-it: a credential helper, proxy, address rewrite, or remote helper it set would otherwise
-run as the user or send the push elsewhere. For the same reason the host reads objects
-only from the Git directory it recorded for the session, never through the session
-folder's `.git` pointer, hashes every commit it would publish itself instead of trusting
-a commit-graph, `shallow` file, graft, or replacement, and publishes only commits that
-the identity the user allowed wrote and committed, since an agent can write the
-repository's own identity. These checks hold against an agent that can create any commit
-and file in its worktree. An agent that can write Git's own files or configuration can
-already run code as the user, so there they are defence in depth, not a guarantee.
+of a stack when one moves, and follows up on the checks. A push names the exact remote
+value it expects rather than a bare `--force-with-lease`, whose expectation is the
+remote-tracking ref a background `git fetch` moves, so a push never overwrites work it
+did not see. Pushes and their remote reads run outside the repository's own
+configuration, because an agent can write it: a credential helper, proxy, address
+rewrite, or remote helper it set would otherwise run as the user or send the push
+elsewhere. For the same reason the host reads objects only from the Git directory it
+recorded for the session, never through the session folder's `.git` pointer, hashes
+every commit it would publish itself instead of trusting a commit-graph, `shallow` file,
+graft, or replacement, and publishes only commits that the identity the user allowed
+wrote and committed, since an agent can write the repository's own identity. These
+checks hold against an agent that can create any commit and file in its worktree. An
+agent that can write Git's own files or configuration can already run code as the user,
+so there they are defence in depth, not a guarantee.
 
 A branch is restacked only while it is settled and holds exactly the commit last pushed,
 so work the user added is never rebased, and bottom up, so each branch moves onto a base
 that has already moved. A rebase that conflicts is abandoned and not tried again onto
 the same commit, because another try meets the same conflict. The host follows up on a
 pull request's checks only while its branch, its pushed commit, and the forge's head are
-one commit, attempts each result once per head commit, and starts at most three fixers,
-so unattended fixing stays bounded. See
+one commit, attempts each result once per head commit, and caps the fixers it starts for
+each generation of a pull request, so unattended fixing stays bounded. See
 [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md) for
 the records, checks, push, stacks, restacks, and follow-up that rest on it.
 
