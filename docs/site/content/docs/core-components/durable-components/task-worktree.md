@@ -70,7 +70,9 @@ that a dependency names must commit its work
 commit hooks in their own runtime sandbox; the branch is never pushed. The commit
 message still goes through `clean_forge_commit_message` before Agentty's trailer, so the
 branch can later be published as the node's pull request; one that cleans to nothing
-reads `Update node` and the start of the worktree's id.
+reads `Update node` and the start of the worktree's id. Commits made before the cleaner
+last changed are [reworded](@/docs/architecture/execution-graphs.md#rewording) before
+the branch is published.
 
 ### Restack
 

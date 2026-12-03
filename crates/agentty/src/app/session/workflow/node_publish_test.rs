@@ -485,7 +485,7 @@ async fn a_worktree_waits_for_its_record_its_changes_its_branch_and_clean_commit
             NodePublishWait::NothingToPublish,
             NodePublishWait::Uncommitted,
             NodePublishWait::OtherBranch,
-            NodePublishWait::UncleanCommitMessage,
+            NodePublishWait::ForeignUncleanCommit,
         ]
         .map(waits)
     );
@@ -989,8 +989,8 @@ async fn a_ready_range_is_read_again_once_its_head_or_its_base_differs() {
     );
 
     // Assert
-    assert_eq!(again[&api], waits(NodePublishWait::UncleanCommitMessage));
-    assert_eq!(again[&ui], waits(NodePublishWait::UncleanCommitMessage));
+    assert_eq!(again[&api], waits(NodePublishWait::ForeignUncleanCommit));
+    assert_eq!(again[&ui], waits(NodePublishWait::ForeignUncleanCommit));
 }
 
 #[tokio::test]
