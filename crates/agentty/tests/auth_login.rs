@@ -121,6 +121,16 @@ impl Fixture {
 /// token poll as pending, then answers `decision`, and answers the account
 /// of `TOKEN` with `account`.
 async fn fake_platform(decision: ResponseTemplate, account: ResponseTemplate) -> MockServer {
+    fake_platform_expiring_in(4, decision, account).await
+}
+
+/// Starts the platform of [`fake_platform`] with a sign-in code that expires
+/// after `expires_in` seconds.
+async fn fake_platform_expiring_in(
+    expires_in: u64,
+    decision: ResponseTemplate,
+    account: ResponseTemplate,
+) -> MockServer {
     let server = MockServer::start().await;
     let uri = server.uri();
     Mock::given(method("POST"))
@@ -130,7 +140,7 @@ async fn fake_platform(decision: ResponseTemplate, account: ResponseTemplate) ->
             "user_code": USER_CODE,
             "verification_uri": format!("{uri}/device"),
             "verification_uri_complete": format!("{uri}/device?user_code={USER_CODE}"),
-            "expires_in": 4,
+            "expires_in": expires_in,
             "interval": 1,
         })))
         .mount(&server)
@@ -300,32 +310,44 @@ async fn a_waitlisted_account_is_signed_in_and_told_so() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_denied_sign_in_exits_3_and_an_unapproved_code_exits_4() -> TestResult {
+async fn a_denied_sign_in_exits_3() -> TestResult {
     // Arrange
-    let denied_fixture = Fixture::new()?;
-    let denied_platform = fake_platform(
+    let fixture = Fixture::new()?;
+    let platform = fake_platform(
         ResponseTemplate::new(400).set_body_json(json!({ "error": "access_denied" })),
         admitted(),
     )
     .await;
-    let expired_fixture = Fixture::new()?;
-    let expired_platform = fake_platform(
+
+    // Act
+    let denied = fixture.login(&platform, &[]).await?;
+
+    // Assert
+    assert_eq!(denied.status.code(), Some(3));
+    assert!(stderr(&denied).contains("denied"), "{}", stderr(&denied));
+    assert!(fixture.saved_sign_in().await?.is_none());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unapproved_code_exits_4() -> TestResult {
+    // Arrange: the code expires after the first pending poll.
+    let fixture = Fixture::new()?;
+    let platform = fake_platform_expiring_in(
+        2,
         ResponseTemplate::new(400).set_body_json(json!({ "error": "authorization_pending" })),
         admitted(),
     )
     .await;
 
     // Act
-    let denied = denied_fixture.login(&denied_platform, &[]).await?;
-    let expired = expired_fixture.login(&expired_platform, &[]).await?;
+    let expired = fixture.login(&platform, &[]).await?;
 
     // Assert
-    assert_eq!(denied.status.code(), Some(3));
-    assert!(stderr(&denied).contains("denied"), "{}", stderr(&denied));
     assert_eq!(expired.status.code(), Some(4));
     assert!(stderr(&expired).contains("expired"), "{}", stderr(&expired));
-    assert!(denied_fixture.saved_sign_in().await?.is_none());
-    assert!(expired_fixture.saved_sign_in().await?.is_none());
+    assert!(fixture.saved_sign_in().await?.is_none());
 
     Ok(())
 }
