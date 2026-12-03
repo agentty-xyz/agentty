@@ -39,6 +39,9 @@ const GRAPH: &str = "graph";
 /// The node that owns the worktree and its pull request.
 const OWNER: &str = "api";
 
+/// The address of draft `#12`.
+const PULL_REQUEST_URL: &str = "https://github.com/acme/repo/pull/12";
+
 /// The session the graph runs in.
 const SESSION: &str = "sess";
 
@@ -110,13 +113,21 @@ enum Driver {
     None,
 }
 
-/// An app whose graph's [`OWNER`] has a ready worktree holding a real Git
-/// repository and open GitHub draft `#12` pushed at that repository's head,
-/// which is returned. The graph's budget is spent, so a live driver
-/// dispatches nothing.
+/// [`fixture_of`] [`owner_graph`] with `readers` readers.
 async fn fixture(readers: usize, driver: Driver) -> (App, TempDir, String) {
+    Box::pin(fixture_of(owner_graph(readers), driver, PULL_REQUEST_URL)).await
+}
+
+/// An app running `graph`, whose [`OWNER`] has a ready worktree holding a
+/// real Git repository and open GitHub draft `#12` pushed at that
+/// repository's head, which is returned. The graph's budget is spent, so a
+/// live driver dispatches nothing.
+async fn fixture_of(
+    graph: ExecutionGraph,
+    driver: Driver,
+    web_url: &str,
+) -> (App, TempDir, String) {
     let (mut app, directory) = orchestrated_app(None).await;
-    let graph = owner_graph(readers);
     app.services
         .db()
         .graphs()
@@ -124,7 +135,7 @@ async fn fixture(readers: usize, driver: Driver) -> (App, TempDir, String) {
         .await
         .expect("launch");
     let head = ready_worktree(&app).await;
-    open_draft(&app, &head).await;
+    open_draft(&app, &head, web_url).await;
     if driver == Driver::Live {
         app.resume_api_execution_graph(ResumeExecutionGraphRequest {
             graph: GraphControlRequest {
@@ -202,7 +213,7 @@ fn git(folder: &Path, arguments: &[&str]) -> String {
 
 /// Records [`OWNER`]'s pull request as open GitHub draft `#12` pushed at
 /// `head`.
-async fn open_draft(app: &App, head: &str) {
+async fn open_draft(app: &App, head: &str, web_url: &str) {
     let records = app.services.db().node_pull_requests();
     records
         .begin_node_publish(
@@ -232,7 +243,7 @@ async fn open_draft(app: &App, head: &str) {
             &NodePullRequestFound {
                 display_id: "#12".into(),
                 forge_kind: ForgeKind::GitHub,
-                web_url: "https://github.com/acme/repo/pull/12".into(),
+                web_url: web_url.into(),
                 title: "Add api".into(),
                 is_draft: true,
             },
@@ -396,6 +407,91 @@ async fn a_fix_stored_before_a_crash_adds_its_fixer_on_the_next_poll_without_a_n
 }
 
 #[tokio::test]
+async fn a_fixer_the_graph_already_holds_is_continued_rather_than_added_again() {
+    // Arrange: the graph holds the fixer, though the ledger never counted it.
+    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::Live)).await;
+    let fixer_id = fixer_node_id(&worktree(), 1, 1);
+    let fixer = GraphNode {
+        execution: GraphExecutionProfile {
+            context: GraphContext::TaskConversation {
+                task_id: fixer_id.clone(),
+            },
+            ..owner().execution
+        },
+        id: fixer_id.clone(),
+        parent_id: Some(OWNER.into()),
+        ..owner()
+    };
+    let expanded = app
+        .services
+        .db()
+        .graphs()
+        .expand_graph(&ag_session::ExpandExecutionGraphRequest {
+            graph: GraphControlRequest {
+                graph_id: GRAPH.into(),
+                revision: NonZeroU64::MIN,
+            },
+            id: "earlier".into(),
+            nodes: vec![fixer],
+        })
+        .await
+        .expect("expanded");
+    assert!(expanded);
+
+    // Act
+    let notice = app.follow_up_node_checks(&failed_test(&head)).await;
+
+    // Assert
+    assert!(notice.is_some_and(|notice| notice.contains(&format!("with node \"{fixer_id}\""))));
+    assert_eq!(node_ids(&app).await, [OWNER.to_string(), fixer_id]);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_fixer_whose_identity_another_node_holds_is_not_added() {
+    // Arrange
+    let fixer_id = fixer_node_id(&worktree(), 1, 1);
+    let mut graph = owner_graph(0);
+    graph.nodes.push(reader(&fixer_id));
+    let (mut app, _directory, head) =
+        Box::pin(fixture_of(graph, Driver::Live, PULL_REQUEST_URL)).await;
+
+    // Act
+    let notice = app.follow_up_node_checks(&failed_test(&head)).await;
+
+    // Assert
+    assert!(notice.is_some_and(|notice| {
+        notice.contains("Could not add a node to fix the failing checks of draft #12")
+            && notice.contains("another node already has the fixer's identity")
+    }));
+    assert_eq!(ledger(&app).await.fix_attempt_count, 1);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_fixer_added_to_a_session_that_cannot_run_graphs_spends_the_attempt() {
+    // Arrange
+    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::Live)).await;
+    let status = Arc::clone(
+        &app.sessions
+            .session_handles()
+            .get(&crate::domain::session::SessionId::from(SESSION))
+            .expect("handles")
+            .status,
+    );
+    *status.lock().expect("status") = crate::domain::session::Status::Done;
+
+    // Act
+    let notice = app.follow_up_node_checks(&failed_test(&head)).await;
+
+    // Assert
+    assert!(notice.is_some_and(|notice| notice.contains("Could not add a node to fix")));
+    assert_eq!(ledger(&app).await.fix_attempt_count, 1);
+    assert_eq!(node_ids(&app).await.len(), 2);
+    stop(&app).await;
+}
+
+#[tokio::test]
 async fn a_paused_graph_is_asked_to_resume_once_without_spending_the_checks() {
     // Arrange
     let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
@@ -509,35 +605,44 @@ async fn checks_a_fix_left_failing_are_rerun_in_the_background_and_a_refusal_is_
 
 #[tokio::test]
 async fn a_rerun_whose_remote_cannot_be_named_is_said_at_once() {
-    // Arrange
-    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
-    store_ledger(&app, &ledger_of(0, &[format!("checks:{head}")])).await;
-    let mut forge = MockReviewRequestClient::new();
-    forge.expect_detect_remote().returning(|_| {
-        Err(ReviewRequestError::OperationFailed {
-            forge_kind: ForgeKind::GitHub,
-            message: "unknown host".into(),
-        })
-    });
-    app.services.set_review_request_client(Arc::new(forge));
-    let read = poll(
-        &head,
-        ReviewRequestAttention {
-            failed_checks: vec![rerunnable_check("test", "run-1")],
-            head_commit: head.clone(),
-            ..ReviewRequestAttention::default()
-        },
-    );
+    for (web_url, reason) in [
+        (PULL_REQUEST_URL, "unknown host"),
+        (
+            "https://github.com/acme/repo",
+            "the stored address names no pull request",
+        ),
+    ] {
+        // Arrange
+        let (mut app, _directory, head) =
+            Box::pin(fixture_of(owner_graph(0), Driver::None, web_url)).await;
+        store_ledger(&app, &ledger_of(0, &[format!("checks:{head}")])).await;
+        let mut forge = MockReviewRequestClient::new();
+        forge.expect_detect_remote().returning(|_| {
+            Err(ReviewRequestError::OperationFailed {
+                forge_kind: ForgeKind::GitHub,
+                message: "unknown host".into(),
+            })
+        });
+        app.services.set_review_request_client(Arc::new(forge));
+        let read = poll(
+            &head,
+            ReviewRequestAttention {
+                failed_checks: vec![rerunnable_check("test", "run-1")],
+                head_commit: head.clone(),
+                ..ReviewRequestAttention::default()
+            },
+        );
 
-    // Act
-    let notice = app.follow_up_node_checks(&read).await;
+        // Act
+        let notice = app.follow_up_node_checks(&read).await;
 
-    // Assert
-    assert!(notice.is_some_and(|notice| {
-        notice.contains("Could not rerun the failing checks of draft #12")
-            && notice.contains("unknown host")
-    }));
-    assert!(!app.node_check_reruns.contains(&worktree()));
+        // Assert
+        assert!(notice.is_some_and(|notice| {
+            notice.contains("Could not rerun the failing checks of draft #12")
+                && notice.contains(reason)
+        }));
+        assert!(!app.node_check_reruns.contains(&worktree()));
+    }
 }
 
 #[tokio::test]
