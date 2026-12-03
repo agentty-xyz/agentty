@@ -205,6 +205,7 @@ impl App {
             last_seen_session_update_versions: std::collections::HashMap::new(),
             merge_queue: crate::app::merge_queue::MergeQueue::default(),
             next_sync_operation_id: 1,
+            node_check_reruns: crate::app::node_check_follow_up::NodeCheckReruns::default(),
             open_diff_refresh: crate::app::session_diff::OpenDiffRefresh::default(),
             project_sync_status_expirations: std::collections::HashMap::new(),
             project_sync_statuses: std::collections::HashMap::new(),

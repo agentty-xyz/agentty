@@ -294,6 +294,9 @@ pub struct App {
     pub(crate) merge_queue: MergeQueue,
     /// Tracks whether the foreground runtime should render a fresh frame.
     pub(crate) needs_redraw: bool,
+    /// Node worktrees whose failed checks the forge is being asked to rerun,
+    /// which the checks follow-up does not plan for until it is asked.
+    pub(crate) node_check_reruns: crate::app::node_check_follow_up::NodeCheckReruns,
     /// Monotonic identifier assigned to the next explicit project sync.
     pub(crate) next_sync_operation_id: u64,
     /// Schedules live re-reads of the open Diff page and holds a newer diff

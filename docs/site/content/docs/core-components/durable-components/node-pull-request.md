@@ -92,6 +92,7 @@ stateDiagram-v2
 | `GitClient::read_commit_range`, `fetch_branch_tip`, `object_store_refusal`, `tracks_lfs_files` | `ag-git`               | A worktree's history as a push would send it, the target branch's tip, the object store, and LFS use |
 | `GitClient::commit_node_changes`, `global_commit_identity`                                     | `ag-git`               | The identity node commits are written and committed under                                            |
 | `AppServices::check_node_publishing`                                                           | `agentty`              | Runs the stages for one session in the background, keeps what it found in memory, and acts           |
+| `App::follow_up_node_checks`                                                                   | `agentty`              | Stores a poll's follow-up ledger, then adds the fixer, asks for the rerun, or writes the notice      |
 
 `NodePublishCheck` goes through its stages in one order, each reached only through the
 one before: an admitted forge (GitHub only in this version), a remote Git pushes to,
@@ -359,14 +360,39 @@ are one commit, and never about review threads.
   restack. It is ignored while the node's branch or its base is missing from the remote,
   so it does not hold the checks back.
 - Failed checks start a fix while fewer than three fixers ran for the generation, the
-  worktree exists, and the graph is not canceled or paused and has room for a node;
-  otherwise one notice says no fixer can be added. The returned ledger counts the fix
-  and remembers the keys; the host stores it once the action started.
+  worktree exists, the graph is not canceled, and the session's graphs have room for a
+  node; otherwise one notice says no fixer can be added, and the attempt is spent. A
+  paused graph instead gets one notice asking to resume it, and its checks wait for the
+  fix.
 - `fixer_node` builds the fixer, a child of the node that owns the worktree, named
   `fix-<worktree>-<generation>-<attempt>`, with the worktree cut to its first 8
   characters, which waits for its owner alone. It refuses a fixer the graph already
   holds, so one started before a crash is not added twice, and an identity another
   owner's node uses.
+
+After the reducer stores a poll, `App::follow_up_node_checks` plans from it, the graph's
+progress as the host projects it, so a graph without a live driver reads as paused, and
+the worktree's own head.
+
+- The ledger the plan returns is stored first, by compare-and-set, and only then is the
+  action started, so of two deliveries of one poll only one acts. A ledger another
+  writer moved first starts nothing; the next poll plans again.
+- A fix appends the fixer to the owner's graph with `expand_graph`, under an identity
+  that makes a redelivered addition change nothing, from the graph's own budget, and
+  continues the graph. When the graph cannot run it, the notice says the fixer is added
+  and asks to resume the graph; it is not added again.
+- A fix the ledger counts whose fixer the graph lacks, as after a crash between the two
+  writes, is added on the next poll of that commit under the same conditions as a new
+  fix: a paused graph is asked once to resume and is not resumed for it, and once no
+  fixer can be added, the plan goes on to a rerun and to the user.
+- The fixer's request, `fix_node_checks_prompt.md`, fences the forge's check names and
+  addresses and tells it not to commit, push, or run forge commands. Its changes are
+  committed in the worktree, and the publishing check pushes them to the same pull
+  request, whose next poll reads the new checks.
+- A rerun asks the forge in the background; the worktree's checks are not planned for
+  until it is asked, and a refusal is one notice.
+- Each action is one `[Pull Request]` notice in the forge's words, such as
+  `Fixing 1 failing check: test of draft #12 for node "api" with node "fix-…"`.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md#standalone-worktrees) for
 why the host pushes, restacks, and follows up the way it does.

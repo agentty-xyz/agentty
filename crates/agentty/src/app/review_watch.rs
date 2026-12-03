@@ -843,7 +843,7 @@ fn review_request_label(review_request: &ReviewRequest) -> String {
 
 /// Summarizes failed checks for notices and progress, such as
 /// `1 failing check: lint`.
-fn failed_checks_summary(failed_checks: &[ReviewCheckFailure]) -> String {
+pub(crate) fn failed_checks_summary(failed_checks: &[ReviewCheckFailure]) -> String {
     format!(
         "{}: {}",
         counted(failed_checks.len(), "failing check"),
@@ -852,7 +852,7 @@ fn failed_checks_summary(failed_checks: &[ReviewCheckFailure]) -> String {
 }
 
 /// Joins failed check names for notices, such as `lint, test`.
-fn failed_check_names(failed_checks: &[ReviewCheckFailure]) -> String {
+pub(crate) fn failed_check_names(failed_checks: &[ReviewCheckFailure]) -> String {
     failed_checks
         .iter()
         .map(|check| check.name.as_str())

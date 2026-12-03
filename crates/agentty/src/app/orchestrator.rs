@@ -644,7 +644,7 @@ struct Publication {
 /// How many nodes of `snapshot`'s graphs still have to run or settle: those
 /// pending, queued, running, or waiting for answers, in graphs neither
 /// completed nor canceled.
-fn unsettled_nodes(snapshot: &SessionGraphSnapshot) -> usize {
+pub(crate) fn unsettled_nodes(snapshot: &SessionGraphSnapshot) -> usize {
     snapshot
         .graphs
         .iter()

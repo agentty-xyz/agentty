@@ -544,7 +544,8 @@ impl<'facts> NodePullRequestNotice<'facts> {
 
     /// What the pull request is called: a draft while it is one, else the
     /// forge's own noun.
-    fn noun(&self) -> &'static str {
+    #[must_use]
+    pub fn noun(&self) -> &'static str {
         if self.is_draft {
             "draft"
         } else {
