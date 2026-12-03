@@ -358,7 +358,8 @@ macro_rules! classified_error_accessors {
             }
 
             /// Returns the provider-declared delay before a retry, when the
-            /// failure is retryable and the provider sent `Retry-After`.
+            /// failure is retryable and the provider sent `Retry-After` or,
+            /// with a `429`, said when its rate limit resets.
             pub fn retry_after(&self) -> Option<Duration> {
                 self.classified.retry_after
             }

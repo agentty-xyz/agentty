@@ -870,7 +870,7 @@ fn a_latest_write_shrunk_as_the_last_resort_loses_only_its_reasoning_later() {
     let write = ToolCall::from_json(
         "w1".to_string(),
         "write",
-        &json!({"patch": patch, "path": "src/lib.rs"}).to_string(),
+        &json!({"path": "src/lib.rs", "patch": patch}).to_string(),
         Some("r".repeat(2000)),
     )
     .expect("write call");
@@ -899,6 +899,13 @@ fn a_latest_write_shrunk_as_the_last_resort_loses_only_its_reasoning_later() {
             .expect("write arguments")
             .patch()
             .contains("was applied")
+    );
+    // The shrunk call keeps the key order the model sent.
+    assert!(
+        shrunk
+            .arguments_json()
+            .expect("arguments")
+            .starts_with(r#"{"path":"src/lib.rs","patch":"[patch cleared"#)
     );
     assert_eq!(shrunk.reasoning_content(), Some("r".repeat(2000).as_str()));
     let second = second.expect("reduced copy");

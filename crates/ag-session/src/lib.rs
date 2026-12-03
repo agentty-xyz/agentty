@@ -17,7 +17,10 @@ mod message;
 mod model;
 mod node_publish;
 mod node_pull_request;
+mod node_pull_request_line;
 mod node_pull_request_text;
+mod node_restack;
+mod node_stack;
 mod orchestration;
 mod project;
 mod question;
@@ -76,8 +79,8 @@ pub use forge_text::{
     clean_forge_markdown, clean_forge_title,
 };
 pub use harness_model::{
-    HarnessModelOption, HarnessModelStatus, MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost,
-    default_harness_model,
+    ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus,
+    MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost, default_harness_model,
 };
 pub use message::{
     SessionMessage, SessionMessageKind, SessionMessageKindParseError, SessionTranscript,
@@ -90,16 +93,24 @@ pub use model::{
     SessionStatus, SessionSummary, SpeedMode, activity_day_key_with_offset, session_branch,
 };
 pub use node_publish::{
-    NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice, NodePushNext,
-    NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason, NodeRemoteRefusal,
+    NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice,
+    NodePullRequestNotice, NodePushNext, NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason,
+    NodeRemoteRefusal,
 };
 pub use node_pull_request::{
-    NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
+    CommitIdentity, NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
     NodePublishOnForge, NodePublishOnRemote, NodePublishReadiness, NodePublishWait,
     NodePublishWorktree, NodePublishWorktreeChecked, NodePullRequest, NodePullRequestState,
     SessionNodePublish,
 };
+pub use node_pull_request_line::NodePullRequestLine;
 pub use node_pull_request_text::{NodePullRequestBaseLine, NodePullRequestText, NodeTextCleaners};
+pub use node_restack::{
+    RESTACK_CONFLICT_KEY_PREFIX, RestackBase, RestackCause, RestackFacts, RestackMerge,
+    RestackPlan, RestackRecovery, RestackRecoveryFacts, plan_restacks, recover_restack,
+    restack_conflict_key, restack_conflict_wording, restack_stuck_wording,
+};
+pub use node_stack::{NodeStack, StackMember, node_stacks};
 pub use orchestration::{
     DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,
     DirectiveTarget, MAX_UNSETTLED_SESSION_NODES, ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE,

@@ -729,6 +729,7 @@ impl AppServices {
             AppEvent::ImplementerAttemptSucceeded { .. } => "ImplementerAttemptSucceeded",
             AppEvent::OrchestratorDirectivesRecorded(_) => "OrchestratorDirectivesRecorded",
             AppEvent::SessionWorkflowNoticeUpdated { .. } => "SessionWorkflowNoticeUpdated",
+            AppEvent::SessionWorkflowNoticeWritten { .. } => "SessionWorkflowNoticeWritten",
             AppEvent::PublishedBranchSyncUpdated { .. } => "PublishedBranchSyncUpdated",
             AppEvent::ReviewRequestStatusUpdated { .. } => "ReviewRequestStatusUpdated",
             AppEvent::ReviewWatchRerunFinished { .. } => "ReviewWatchRerunFinished",

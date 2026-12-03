@@ -19,6 +19,7 @@ mod model;
 pub mod preset;
 mod provider;
 mod provider_spec;
+mod rate_limit;
 mod reasoning;
 mod repetition;
 mod response_error;
@@ -31,7 +32,7 @@ mod tool;
 pub use credential::CredentialSource;
 pub use input::{ImageContent, ImageMediaType, InputBlock, InputError, TurnInput};
 pub use local_server::{
-    LocalInventory, LocalModel, LocalServer, LocalServerError, LocalServerKind,
+    LocalInventory, LocalModel, LocalServer, LocalServerError, LocalServerKind, RunningModel,
 };
 pub use model::{
     ChatRequest, Completion, CompletionMetadata, CompletionUsage, ErrorClass, GenerationOptions,

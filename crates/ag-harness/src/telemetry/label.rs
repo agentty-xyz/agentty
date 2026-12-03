@@ -18,6 +18,7 @@ pub(crate) const ERROR_COMPARISON_REPOSITORY_MISMATCH: &str = "comparison_reposi
 pub(crate) const ERROR_CONTEXT_BUDGET: &str = "context_budget_exceeded";
 pub(crate) const ERROR_CONTEXT_OVERFLOW: &str = "context_overflow";
 pub(crate) const ERROR_REPEATED_TOOL_CALLS: &str = "repeated_tool_calls";
+pub(crate) const ERROR_REMOVED_RESULTS_REFETCHED: &str = "removed_results_refetched";
 pub(crate) const ERROR_RUN_LIMIT_MODEL_REQUESTS: &str = "run_limit_model_requests";
 pub(crate) const ERROR_RUN_LIMIT_TOOL_CALLS: &str = "run_limit_tool_calls";
 pub(crate) const ERROR_RUN_LIMIT_TOKENS: &str = "run_limit_tokens";

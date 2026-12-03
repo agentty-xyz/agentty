@@ -274,6 +274,24 @@ impl ForgeRemote {
         format!("{}/{}", self.namespace, self.project)
     }
 
+    /// Returns the address of the review request `display_id` names in this
+    /// remote's repository, composed from the repository's web address and
+    /// the number, never taken from the forge: GitHub `#12` or GitLab `!12`.
+    /// Returns `None` for another forge's sign, or for anything after the
+    /// sign other than one to twenty digits, as many as a `u64` holds.
+    #[must_use]
+    pub fn review_request_url(&self, display_id: &str) -> Option<String> {
+        let sign = match self.forge_kind {
+            ForgeKind::GitHub => '#',
+            ForgeKind::GitLab => '!',
+        };
+        let number = display_id.strip_prefix(sign)?;
+        let is_number =
+            (1..=20).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit());
+
+        is_number.then(|| self.review_request_number_url(number))
+    }
+
     /// Returns the browser-openable URL that starts one new pull request or
     /// review request for `source_branch` into `target_branch`.
     ///
@@ -293,6 +311,15 @@ impl ForgeRemote {
             ForgeKind::GitLab => {
                 Self::gitlab_review_request_creation_url(self, source_branch, target_branch)
             }
+        }
+    }
+
+    /// Returns the address of the review request numbered `number` in this
+    /// remote's repository.
+    pub(crate) fn review_request_number_url(&self, number: impl fmt::Display) -> String {
+        match self.forge_kind {
+            ForgeKind::GitHub => format!("{}/pull/{number}", self.web_url),
+            ForgeKind::GitLab => format!("{}/-/merge_requests/{number}", self.web_url),
         }
     }
 
@@ -501,10 +528,34 @@ pub struct ReviewCheckFailure {
     pub web_url: Option<String>,
 }
 
+/// Why a completed check holds a review request back without failing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReviewCheckHoldReason {
+    /// The check was cancelled, or went stale before it completed.
+    Cancelled,
+    /// The check waits for a person to act, or completed in a way the
+    /// adapter does not know, so a person must look at it.
+    WaitsForPerson,
+}
+
+/// One completed check that neither succeeded, failed, nor was skipped.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewCheckHold {
+    /// Forge-reported check, job, or status-context name.
+    pub name: String,
+    /// Why the check holds the review request back.
+    pub reason: ReviewCheckHoldReason,
+    /// Browser-openable details URL, when the forge reports one.
+    pub web_url: Option<String>,
+}
+
 /// Conditions on one open review request that may need follow-up work.
 ///
 /// Adapters report normalized forge facts only; hosts decide whether and when
-/// to act on them.
+/// to act on them. A review request is green only when
+/// `succeeded_check_count` is above zero and `failed_checks`,
+/// `has_pending_checks`, and `held_checks` report nothing; skipped and
+/// neutral checks beside a succeeded one change nothing.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReviewRequestAttention {
     /// Completed checks that failed for `head_commit`.
@@ -515,17 +566,26 @@ pub struct ReviewRequestAttention {
     pub failed_checks: Vec<ReviewCheckFailure>,
     /// Whether the forge reports conflicts with the target branch.
     pub has_merge_conflict: bool,
+    /// Whether every check the forge shows for `head_commit` was skipped
+    /// or completed neutral; `false` when it shows none.
+    pub has_only_skipped_checks: bool,
     /// Whether any check for `head_commit` is still queued or running,
     /// including checks reported by trusted review bots.
     pub has_pending_checks: bool,
     /// Commit at the head of the source branch as seen by the forge.
     pub head_commit: String,
+    /// Completed checks for `head_commit` that were cancelled or wait for a
+    /// person, including checks reported by trusted review bots.
+    pub held_checks: Vec<ReviewCheckHold>,
     /// Unresolved threads whose latest trusted comment awaits a response.
     /// Trusted authors are the authenticated user, anyone the forge reports
     /// with write-level project membership, and the review bots the caller
     /// trusts. Comments from other authors are omitted and never decide
     /// whether a thread needs a response.
     pub review_threads: Vec<ReviewCommentThread>,
+    /// Number of checks for `head_commit` that completed successfully,
+    /// including checks reported by trusted review bots.
+    pub succeeded_check_count: usize,
 }
 
 /// Input required to create a review request on one forge.
@@ -615,6 +675,46 @@ pub enum ReviewRequestMergeOutcome {
         /// Plain-language reason, such as a newer commit or a failing check.
         reason: String,
     },
+}
+
+/// Review requests to link into one forge stack.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LinkStackInput {
+    /// Branch the bottom review request of the stack targets.
+    pub base_branch: String,
+    /// Display ids of the review requests, bottom to top; at least two.
+    pub display_ids: Vec<String>,
+}
+
+/// Why a stack link was not made.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StackUnavailable {
+    /// The forge CLI lacks the extension that links stacks.
+    ExtensionMissing,
+    /// The forge does not offer stacks for this repository.
+    NotEnabled,
+    /// The forge has no stacks at all.
+    ForgeNotSupported,
+    /// The forge CLI refused the link for another reason.
+    Refused {
+        /// One line of the forge CLI's explanation, without escape
+        /// sequences or control characters and at most 200 characters. It
+        /// can carry text the forge chose, so show it only as untrusted
+        /// display text.
+        reason: String,
+    },
+}
+
+/// Result of one stack link attempt that passed authentication.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StackLinkOutcome {
+    /// The review requests form one stack on the forge.
+    Linked {
+        /// The forge's stack number, when the CLI reports one.
+        stack_number: Option<u64>,
+    },
+    /// No stack was linked; publishing goes on without one.
+    Unavailable(StackUnavailable),
 }
 
 /// Review-request failures normalized for actionable UI messaging.

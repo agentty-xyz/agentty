@@ -1,6 +1,8 @@
 //! Chat Completions response decoding tests.
 
-use crate::chat_completion::ChatCompletionBackend;
+use serde_json::json;
+
+use crate::chat_completion::{ChatCompletionBackend, ChatCompletionUsage};
 use crate::model::ModelError;
 use crate::schema::RESPONSE_CONTENT_LIMIT_BYTES;
 
@@ -20,4 +22,95 @@ fn oversized_content_is_reported_before_a_missing_tool_call() {
         Err(ModelError::ResponseContentTooLarge)
     ));
     assert!(matches!(missing_error, Err(ModelError::MissingToolCall)));
+}
+
+#[test]
+fn converts_a_reported_cost_into_rounded_micro_usd() {
+    // Arrange
+    let costs = [
+        (json!(0.000_859_836), Some(860)),
+        (json!(0.95), Some(950_000)),
+        (json!(2), Some(2_000_000)),
+        (json!(0), Some(0)),
+        // Half a micro-USD rounds up, and less rounds to nothing.
+        (json!(0.000_000_5), Some(1)),
+        (json!(8.5e-7), Some(1)),
+        (json!(0.000_000_49), Some(0)),
+        (json!(1e-300), Some(0)),
+        (json!(1e25), Some(u64::MAX)),
+        (json!(1e300), Some(u64::MAX)),
+        (json!(-0.5), None),
+        (json!("0.5"), None),
+        (json!(null), None),
+    ];
+
+    // Act
+    let converted = costs.clone().map(|(cost, _)| {
+        serde_json::from_value::<ChatCompletionUsage>(json!({"cost": cost}))
+            .expect("usage should parse")
+            .cost_micro_usd()
+    });
+    let absent = serde_json::from_value::<ChatCompletionUsage>(json!({}))
+        .expect("usage should parse")
+        .cost_micro_usd();
+
+    // Assert
+    assert_eq!(converted, costs.map(|(_, micro_usd)| micro_usd));
+    assert_eq!(absent, None);
+}
+
+#[test]
+fn reports_no_cost_for_a_request_billed_to_the_users_own_key() {
+    // Arrange
+    // The gateway's `cost` leaves out what the provider bills directly.
+    let usages = [
+        (json!({"cost": 0.000_043, "is_byok": true}), None),
+        (json!({"cost": 0.000_860, "is_byok": false}), Some(860)),
+        (json!({"cost": 0.000_860}), Some(860)),
+        (json!({"cost": 0.000_860, "is_byok": null}), Some(860)),
+        (json!({"cost": 0.000_860, "is_byok": "true"}), Some(860)),
+    ];
+
+    // Act
+    let costs = usages.clone().map(|(usage, _)| {
+        serde_json::from_value::<ChatCompletionUsage>(usage)
+            .expect("usage should parse")
+            .into_usage(true)
+            .cost_micro_usd()
+    });
+
+    // Assert
+    assert_eq!(costs, usages.map(|(_, micro_usd)| micro_usd));
+}
+
+#[test]
+fn converts_the_raw_text_of_a_cost_however_long_it_is() {
+    // Arrange
+    // Texts as a server may write them, which no `f64` literal keeps.
+    let below_half = format!("0.0000004{}", "9".repeat(35));
+    let half = format!("0.0000005{}", "0".repeat(35));
+    let forty_digits = format!("1{}", "0".repeat(39));
+    let costs = [
+        ("1E+2", Some(100_000_000)),
+        ("0.50", Some(500_000)),
+        ("0.0000004", Some(0)),
+        ("0.00000009", Some(0)),
+        (below_half.as_str(), Some(0)),
+        (half.as_str(), Some(1)),
+        ("18446744073709.551615", Some(u64::MAX)),
+        ("18446744073709.5516144", Some(u64::MAX - 1)),
+        ("18446744073709.5516145", Some(u64::MAX)),
+        ("99999999999999.999999", Some(u64::MAX)),
+        (forty_digits.as_str(), Some(u64::MAX)),
+        ("1e99999999999999999999", Some(u64::MAX)),
+        ("1e-99999999999999999999", Some(0)),
+        ("0e99999999999999999999", Some(0)),
+        ("-1", None),
+    ];
+
+    // Act
+    let converted = costs.map(|(text, _)| ChatCompletionUsage::micro_usd(text));
+
+    // Assert
+    assert_eq!(converted, costs.map(|(_, micro_usd)| micro_usd));
 }

@@ -68,6 +68,16 @@ pub enum HarnessModelStatus {
     NoToolSupport,
 }
 
+/// Context window in tokens turns use on a model of a local server that
+/// reports no window for it, or whose reported window the user overrides.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConfiguredContextWindow {
+    /// The user declared the window with `OPENAI_COMPATIBLE_CONTEXT_WINDOW`.
+    Declared(u64),
+    /// Nothing declares the window, so the harness assumes its default.
+    Default(u64),
+}
+
 /// One harness model a user can choose, with its cost, readiness, and
 /// context window.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -77,6 +87,11 @@ pub struct HarnessModelOption {
     /// Context window in tokens the model supports, when the server reports
     /// it.
     pub context_window: Option<u64>,
+    /// Context window turns use in place of a reported one, or `None` for a
+    /// hosted model, for a model whose reported window applies, and for an
+    /// Ollama model not loaded yet, whose running window is read from the
+    /// server before each turn.
+    pub configured_context_window: Option<ConfiguredContextWindow>,
     /// Context window in tokens the server currently runs the model with,
     /// when it reports one. It can be smaller than
     /// [`Self::context_window`], such as Ollama's 4,096-token default.

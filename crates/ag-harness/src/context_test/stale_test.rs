@@ -875,6 +875,31 @@ fn sends_whole_is_false_for_cut_latest_and_dropped_results() {
 }
 
 #[test]
+fn removed_to_fit_excludes_whole_and_superseded_results() {
+    // Arrange
+    let stale = request_with_a_stale_middle_result();
+    let mut superseding = ContextFit::default();
+    let _ = fit_owned(&mut superseding, weigh(&stale) - 1, &stale);
+    let mut large = request(Vec::new(), Vec::new(), "inspect");
+    record_read_round(&mut large, "large", 5000);
+    let mut capping = ContextFit::default();
+    let _ = capping.fit(&ByteEstimator, budget(4000), &large, None);
+
+    // Act
+    let whole = superseding.removed_to_fit(2);
+    let superseded = superseding.removed_to_fit(4);
+    let capped = capping.removed_to_fit(2);
+    let appended = capping.removed_to_fit(4);
+
+    // Assert
+    assert!(!superseding.sends_whole(4));
+    assert!(!whole);
+    assert!(!superseded);
+    assert!(capped);
+    assert!(!appended);
+}
+
+#[test]
 fn an_over_budget_request_clears_every_stale_result() {
     // Arrange
     // The two stale reads are well below the share that clears them within

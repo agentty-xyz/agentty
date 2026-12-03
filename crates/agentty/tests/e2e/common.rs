@@ -42,7 +42,7 @@ const STUB_AGENT_EXECUTABLES: [&str; 3] = ["agy", "claude", "codex"];
 /// Harness provider variables every scenario starts with: keys and
 /// endpoints blank, and the local model server on a port nothing listens
 /// on. A scenario serving a provider sets its variables again.
-const HARNESS_PROVIDER_ENV: [(&str, &str); 15] = [
+const HARNESS_PROVIDER_ENV: [(&str, &str); 16] = [
     ("ANTHROPIC_API_KEY", ""),
     ("ANTHROPIC_BASE_URL", ""),
     ("DASHSCOPE_API_KEY", ""),
@@ -58,6 +58,7 @@ const HARNESS_PROVIDER_ENV: [(&str, &str); 15] = [
     ("OPENAI_COMPATIBLE_CONTEXT_WINDOW", ""),
     ("OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS", ""),
     ("OPENAI_COMPATIBLE_MODEL", ""),
+    ("OPENAI_COMPATIBLE_REPORTED_COST", ""),
 ];
 
 /// Git variables every scenario starts with. The host's system Git

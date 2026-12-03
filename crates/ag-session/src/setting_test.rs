@@ -66,6 +66,7 @@ fn test_as_str_returns_persisted_keys() {
         (SettingName::PlatformSignIn, "PlatformSignIn"),
         (SettingName::RemoteInstanceKey, "RemoteInstanceKey"),
         (SettingName::ShareHostCaches, "ShareHostCaches"),
+        (SettingName::SyncProject, "SyncProject"),
         (SettingName::Theme, "Theme"),
     ];
 
@@ -104,6 +105,7 @@ fn test_display_matches_as_str() {
         SettingName::ProjectCatalogVisible,
         SettingName::RemoteInstanceKey,
         SettingName::ShareHostCaches,
+        SettingName::SyncProject,
         SettingName::TelemetryInstallationId,
         SettingName::Theme,
     ];

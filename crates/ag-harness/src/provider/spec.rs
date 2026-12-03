@@ -270,21 +270,46 @@ impl Jitter {
 /// a [`crate::event::RunEventKind::Retrying`] event before its wait.
 ///
 /// The default, which every preset uses, retries every [`RetryKind`]: a
-/// `429` without a spent-quota marker, a server error (`500`, `502`-`504`),
-/// or an overloaded `529` up to five times, and two connection failures,
-/// including a stream that drops before any output. Each retry waits an
-/// exponential backoff from one second, doubled per status retry, capped at
-/// five seconds, and spread by [`Jitter::Equal`], or the provider's
-/// `Retry-After`, as delta-seconds or an HTTP date capped at sixty seconds,
-/// whichever is longer. A spent quota (`402`, or a `429` reporting one) and
-/// a timed-out request are never retried, and a stream is never sent again
-/// once output arrived. [`Self::with_retried`] turns kinds off. Cancelling
-/// a run stops a pending wait.
+/// server error (`500`, `502`-`504`) or an overloaded `529` up to five
+/// times, two connection failures, including a stream that drops before
+/// any output, and a `429` without a spent-quota marker until its limit
+/// clears. Each retry of a server error or overload waits an exponential
+/// backoff from one second, doubled per retry, capped at five seconds, and
+/// spread by [`Jitter::Equal`], or the provider's `Retry-After`, as
+/// delta-seconds or an HTTP date capped at sixty seconds, whichever is
+/// longer. A spent quota (`402`, or a `429` reporting one) and a timed-out
+/// request are never retried, and a stream that drops once output arrived
+/// is never sent again. A transient failure a provider reports inside a
+/// stream is retried as the status it stands for, even after output: the
+/// failed response is discarded, and its reported usage counts toward the
+/// request. [`Self::with_retried`] turns kinds off. Cancelling a run stops
+/// a pending wait.
 ///
-/// Unsuccessful statuses and connection failures have separate budgets: a
-/// model request sends at most [`Self::with_max_attempts`] requests
-/// answered with retried statuses, and retries at most
-/// [`Self::with_max_connection_retries`] connection failures beside them.
+/// A rate limit is waited out, since waiting is what clears it. Each retry
+/// of a `429` waits until the reset the response reports plus a jittered
+/// margin of up to a second: its `Retry-After`, or else the reset of the
+/// limit its headers report spent, among `x-ratelimit-reset-requests` and
+/// `x-ratelimit-reset-tokens` (durations such as `6m0s`), the
+/// `anthropic-ratelimit-*-reset` headers (RFC 3339), and
+/// `x-ratelimit-reset` (seconds from now, or Unix seconds or
+/// milliseconds), or the soonest of them when none reports itself spent.
+/// They are read from the headers or from the headers a gateway echoes in
+/// a JSON error body, and a reset given as a time against the response's
+/// `Date`. Without a reported reset it waits the backoff, doubled up to
+/// thirty seconds.
+///
+/// One model request waits on rate limits for at most
+/// [`Self::with_max_rate_limit_wait`] in total, fifteen minutes by default,
+/// of which at most [`Self::with_max_rate_limit_backoff_wait`], five
+/// minutes by default, on backoff with no reported reset, and retries them
+/// at most thirty times. A reported reset past what is left of the total
+/// fails the request at once with the reset in its error.
+///
+/// Server errors and overloads, rate limits, and connection failures have
+/// separate budgets: a model request sends at most
+/// [`Self::with_max_attempts`] requests answered with a server error or
+/// overload, and retries at most [`Self::with_max_connection_retries`]
+/// connection failures beside them.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RetryPolicy(ag_router::RetryPolicy);
 
@@ -309,9 +334,10 @@ impl RetryPolicy {
     }
 
     /// Sets the most requests one model request sends while each is
-    /// answered with a retried status, the first included, so at most
-    /// `max_attempts - 1` status retries; `0` reads as `1`, retrying no
-    /// status. Connection retries do not count against it.
+    /// answered with a retried server error or overload, the first
+    /// included, so at most `max_attempts - 1` such retries; `0` reads as
+    /// `1`, retrying none. Rate-limit and connection retries do not count
+    /// against it.
     #[must_use]
     pub fn with_max_attempts(self, max_attempts: u32) -> Self {
         Self(self.0.with_max_attempts(max_attempts))
@@ -332,7 +358,30 @@ impl RetryPolicy {
         Self(self.0.with_max_connection_retries(max_connection_retries))
     }
 
-    /// Sets the ceiling of a provider-declared `Retry-After`.
+    /// Sets how much of [`Self::with_max_rate_limit_wait`] one model
+    /// request may spend on backoff between `429` retries whose responses
+    /// report no reset; once it is spent, such a `429` fails the request.
+    /// Zero retries only rate limits that report their reset.
+    #[must_use]
+    pub fn with_max_rate_limit_backoff_wait(self, max_rate_limit_backoff_wait: Duration) -> Self {
+        Self(
+            self.0
+                .with_max_rate_limit_backoff_wait(max_rate_limit_backoff_wait),
+        )
+    }
+
+    /// Sets how long one model request waits on rate limits in total,
+    /// across all its `429` retries; a `429` whose reported reset lies past
+    /// what is left of it fails the request, as does one arriving once it
+    /// is spent. Zero retries no rate limit.
+    #[must_use]
+    pub fn with_max_rate_limit_wait(self, max_rate_limit_wait: Duration) -> Self {
+        Self(self.0.with_max_rate_limit_wait(max_rate_limit_wait))
+    }
+
+    /// Sets the ceiling of the `Retry-After` a server error or overload
+    /// declares. A rate limit's reset is bounded by
+    /// [`Self::with_max_rate_limit_wait`] instead.
     #[must_use]
     pub fn with_max_retry_after(self, max_retry_after: Duration) -> Self {
         Self(self.0.with_max_retry_after(max_retry_after))
@@ -666,6 +715,20 @@ impl ProviderSpec {
     #[must_use]
     pub fn with_prompt_cache_key(mut self, prompt_cache_key: bool) -> Self {
         self.spec = self.spec.with_prompt_cache_key(prompt_cache_key);
+
+        self
+    }
+
+    /// Sets whether a Chat Completions response's `usage.cost` is read as
+    /// the amount the endpoint charged for it, in US dollars; off by
+    /// default, and on only in [`Self::openai_compatible`]. A request to a
+    /// model without [`crate::catalog::Pricing`] then costs that amount
+    /// ([`crate::catalog::PricingSource::Endpoint`]); a model with prices
+    /// keeps them. Turn it on only for an endpoint known to report its
+    /// charge that way, as gateways such as `OpenRouter` do.
+    #[must_use]
+    pub fn with_reported_cost(mut self, reported_cost: bool) -> Self {
+        self.spec = self.spec.with_reported_cost(reported_cost);
 
         self
     }

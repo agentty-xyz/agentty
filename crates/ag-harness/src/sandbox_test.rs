@@ -143,7 +143,10 @@ async fn host_executors_and_chosen_unsandboxed_execution_skip_the_check() {
 async fn unavailable_sandbox_runs_unsandboxed_with_a_warning_or_refuses() {
     // Arrange
     let fixture = GateFixture::new();
-    let native = fixture.native(&fixture.workspace.join("helper"));
+    let native = fixture
+        .native(&fixture.workspace.join("helper"))
+        .with_sandbox_environment("IN_SANDBOX".into(), "1".into())
+        .expect("sandbox value");
     let refusing = SandboxGate::new(Sandbox::Native {
         if_unavailable: IfUnavailable::Refuse,
     });
@@ -158,6 +161,8 @@ async fn unavailable_sandbox_runs_unsandboxed_with_a_warning_or_refuses() {
     // Assert
     assert_eq!(fallback.enforcement(), Enforcement::None);
     assert!(fallback.executor.is_some());
+    assert!(native.environment.contains_key("IN_SANDBOX"));
+    assert!(!fallback.environment.contains_key("IN_SANDBOX"));
     assert_eq!(
         warning,
         Some(SandboxWarning::new(

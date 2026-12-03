@@ -194,29 +194,49 @@ const SANDBOX_DENIAL_ERRORS: [&str; 3] = [
 /// `SIGSYS`, which a Linux seccomp filter kills a process with.
 const LINUX_SIGSYS: i32 = 31;
 
+/// Exit status of a pipeline stage that stopped because the next stage
+/// closed its input (128 + `SIGPIPE`), as `head` does to its producer; the
+/// stage did not fail.
+const CLOSED_PIPE_STATUS: i32 = 141;
+
 /// Returns whether `outcome`, of a command that ran inside the sandbox,
 /// failed in a way the sandbox may have caused, after the heuristic Codex
-/// uses to offer an unsandboxed retry: a non-zero exit with an
-/// operating-system denial on standard error, or, on Linux, a seccomp
-/// kill. The operating system reports a denial as an ordinary error, so
-/// file permissions and SSH authentication read the same, a blocked network
+/// uses to offer an unsandboxed retry: a failure with an operating-system
+/// denial in its captured output, or, on Linux, a seccomp kill. The failure
+/// is a non-zero exit or a failed stage of the final pipeline, since
+/// `command 2>&1 | tail` exits with the status of `tail` and carries the
+/// denial on standard output. A command that exits zero with every stage
+/// succeeding is never flagged, so printing or searching for such text is
+/// not evidence.
+/// The operating system reports a denial as an ordinary error, so file
+/// permissions and SSH authentication read the same, a blocked network
 /// connection reads as a resolution failure that is not detected, and the
-/// command controls its own output: the signal is advisory and
-/// model-influenceable.
+/// command controls its own output and pipeline statuses: the signal is
+/// advisory and model-influenceable.
 fn likely_denied(outcome: &CommandOutcome) -> bool {
     let exit = &outcome.exit;
     let sigsys = exit.signal == Some(LINUX_SIGSYS) || exit.exit_code == Some(128 + LINUX_SIGSYS);
     let seccomp_kill = cfg!(target_os = "linux") && sigsys;
-    let denial_error = exit.exit_code.is_some_and(|code| code != 0)
-        && [&outcome.stderr, &outcome.stderr_tail]
-            .into_iter()
-            .any(|text| {
-                let text = text.to_ascii_lowercase();
+    let failed = exit.exit_code.is_some_and(|code| code != 0)
+        || exit
+            .pipe_status
+            .iter()
+            .any(|status| *status != 0 && *status != CLOSED_PIPE_STATUS);
+    let denial_error = failed
+        && [
+            &outcome.stderr,
+            &outcome.stderr_tail,
+            &outcome.stdout,
+            &outcome.stdout_tail,
+        ]
+        .into_iter()
+        .any(|text| {
+            let text = text.to_ascii_lowercase();
 
-                SANDBOX_DENIAL_ERRORS
-                    .iter()
-                    .any(|error| text.contains(error))
-            });
+            SANDBOX_DENIAL_ERRORS
+                .iter()
+                .any(|error| text.contains(error))
+        });
 
     seccomp_kill || denial_error
 }
@@ -286,11 +306,12 @@ async fn execute_read_tool(
                     &resolved
                 }
                 Err(error) if error.is_model_correctable() => {
-                    return reject_invalid_read_arguments(
+                    return Ok(reject_invalid_read_arguments(
+                        requested,
                         requested,
                         &error.to_string(),
                         started_at,
-                    );
+                    ));
                 }
                 Err(error) => return Err(error.into()),
             }
@@ -298,7 +319,9 @@ async fn execute_read_tool(
         _ => requested,
     };
     if let Some(error) = arguments.validation_error() {
-        return reject_invalid_read_arguments(requested, error, started_at);
+        return Ok(reject_invalid_read_arguments(
+            requested, arguments, error, started_at,
+        ));
     }
     if arguments.action() == ReadAction::File {
         return execute_file_read(read_tool, arguments, fits, started_at).await;
@@ -307,13 +330,18 @@ async fn execute_read_tool(
     execute_repository_inspection(read_tool, arguments, fits, started_at).await
 }
 
+/// Answers a `read` whose `arguments`, as the model sent them, are rejected
+/// with `error`. The feedback repeats them beside the closest call the
+/// action accepts, built from `resolved`: the same arguments with an
+/// absolute path already resolved against the repository root.
 fn reject_invalid_read_arguments(
     arguments: &ReadArguments,
+    resolved: &ReadArguments,
     error: &str,
     started_at: Instant,
-) -> Result<(String, ToolActivity), TurnError> {
+) -> (String, ToolActivity) {
     let summary = read_summary(arguments);
-    let result = read::invalid_arguments_tool_result(error, summary).map_err(ReadError::from)?;
+    let result = read::invalid_arguments_tool_result(error, summary, arguments, resolved);
     let activity = if arguments.action() == ReadAction::File {
         ToolActivity::ReadRejected {
             duration: started_at.elapsed(),
@@ -327,7 +355,7 @@ fn reject_invalid_read_arguments(
         }
     };
 
-    Ok((result, activity))
+    (result, activity)
 }
 
 async fn execute_file_read(

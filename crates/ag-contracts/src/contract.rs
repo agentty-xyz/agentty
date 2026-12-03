@@ -50,6 +50,13 @@ pub enum AgentRequestKind {
     /// an existing session channel when the utility work needs provider
     /// conversation continuity without normal post-turn auto-commit handling.
     UtilityPrompt,
+    /// Generates one short text, such as a session title or a one-word
+    /// decision, from its prompt alone.
+    ///
+    /// The answer uses the utility response contract. The request carries no
+    /// workspace policy, and adapters that assemble the provider request
+    /// themselves offer it no tools and no repository instruction files.
+    TextGeneration,
     /// Reads provider account metadata without creating an agent turn.
     AccountRead,
 }
@@ -63,8 +70,18 @@ impl AgentRequestKind {
             Self::FocusedReview => ProtocolRequestProfile::FocusedReview,
             Self::GraphProposal => ProtocolRequestProfile::GraphProposal,
             Self::ReviewMetadata => ProtocolRequestProfile::ReviewMetadata,
-            Self::UtilityPrompt | Self::AccountRead => ProtocolRequestProfile::UtilityPrompt,
+            Self::UtilityPrompt | Self::TextGeneration | Self::AccountRead => {
+                ProtocolRequestProfile::UtilityPrompt
+            }
         }
+    }
+
+    /// Returns whether the request works in its folder, and so carries
+    /// workspace policy, tools, and repository instruction files. Text
+    /// generation answers from its prompt alone.
+    #[must_use]
+    pub fn uses_workspace(&self) -> bool {
+        !matches!(self, Self::TextGeneration)
     }
 
     /// Returns whether this request resumes a prior interactive session turn.

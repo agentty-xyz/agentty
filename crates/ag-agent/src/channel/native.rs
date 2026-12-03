@@ -20,11 +20,11 @@ use ag_contracts::{
     AgentChannel, AgentError, AgentFuture, ContextCompaction, ReasoningLevel, SandboxEscapes,
     SessionRef, StartSessionRequest, TurnEvent, TurnNotice, TurnRequest, TurnResult, TurnUsage,
 };
-use ag_harness::provider::chatgpt_is_signed_in;
+use ag_harness::provider::{RunningModel, chatgpt_is_signed_in};
 use ag_harness::transcript::TranscriptInput;
 use ag_harness::{
     ApprovalHandler, CancelToken, ErrorKind, EventStream, Harness, HarnessError, Repository, Run,
-    RunOutcome, RunOutput, Session, SessionError, TurnRange, TurnRecord, Unsettled,
+    RunEventKind, RunOutcome, RunOutput, Session, SessionError, TurnRange, TurnRecord, Unsettled,
 };
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::AgentKind;
@@ -36,12 +36,15 @@ use crate::agent::native::{
     ActivityBridge, HarnessContext, ModelSelection, NativeHarnessConfig, NativePrompt,
     NativeTurnError, RunOptions, RunProjector, SESSION_SANDBOX, SandboxEscapeApprovals, UsageMeter,
     charge_run, cleanup_failure, failure, output_schema, parse_output, reject_attachments,
-    repository, running_context_window, system_prompt, with_stored_api_keys,
+    repository, running_model, system_prompt, with_stored_api_keys,
 };
 use crate::agent::{
     InstructionDeliveryMode, execution_policy, instruction_bootstrap_key,
     plan_instruction_delivery, session_turn_prompt,
 };
+
+/// Progress of a turn whose retried model request has been sent again.
+const RETRY_SENT_PROGRESS: &str = "Waiting for the model";
 
 /// Started runs whose settlement a shutdown or the session's next turn must
 /// still observe, by session.
@@ -149,7 +152,7 @@ async fn run_session_turn(
     });
     let bootstrap = BootstrapMarker::parse(continuation.provider_conversation_id.as_deref());
     settle_previous_turn(active, &session_id).await?;
-    let running_context_window = running_context_window(&selection, &environment).await?;
+    let running_model = running_model(&selection, &environment).await?;
     let database = config.session_database(&session_id).await?;
     let opener = SessionOpener {
         approval: escape_approvals.clone(),
@@ -160,7 +163,7 @@ async fn run_session_turn(
         profile,
         reasoning_level: req.reasoning_level,
         repository: &repository,
-        running_context_window,
+        running_model,
         session_id: &session_id,
         summary_model: summary_model.as_ref(),
     };
@@ -183,12 +186,12 @@ async fn run_session_turn(
         prompt: &prompt_text,
         protocol_profile: profile,
         replay_transcript: replay_transcript.as_deref(),
-        workspace_root: &req.folder,
+        workspace_root: Some(&req.folder),
     }
     .render()?;
     let input_digest = input_digest(&input);
     let offers_bash = options.offers_bash();
-    let meter = UsageMeter::new(&selection, &environment, running_context_window);
+    let meter = UsageMeter::new(&selection, &environment, running_model);
     charge_run(req.provider_call_budget.as_ref())?;
     let (run, stream) = ActiveRun::start(session.run(options.request(input)));
     // Dropping this turn cancels the run, which keeps settling on its task.
@@ -309,13 +312,38 @@ fn compaction(
 /// [`TurnEvent::Notice`] events, and the turn's usage after each completed
 /// model request as [`TurnEvent::UsageUpdated`], until the run's stream
 /// ends. Returns the usage of every request.
+///
+/// The harness reports a model request it sends again only before it waits,
+/// as progress such as `Rate limited · retrying in 23s`. Once that wait is
+/// over the request is in flight again, so the progress turns back to
+/// [`RETRY_SENT_PROGRESS`] instead of naming a wait that has ended.
 async fn forward_output(
     mut stream: EventStream,
     events: &mpsc::UnboundedSender<TurnEvent>,
     mut meter: UsageMeter,
 ) -> TurnUsage {
     let mut projector = RunProjector::new();
-    while let Some(event) = poll_fn(|context| Pin::new(&mut stream).poll_next(context)).await {
+    let mut retry_sent_at = None;
+    loop {
+        let next_event = poll_fn(|context| Pin::new(&mut stream).poll_next(context));
+        let event = match retry_sent_at {
+            Some(sent_at) => tokio::select! {
+                event = next_event => event,
+                () = tokio::time::sleep_until(sent_at) => {
+                    retry_sent_at = None;
+                    let _ = events.send(TurnEvent::ThoughtDelta(RETRY_SENT_PROGRESS.to_string()));
+
+                    continue;
+                }
+            },
+            None => next_event.await,
+        };
+        let Some(event) = event else {
+            break;
+        };
+        if let RunEventKind::Retrying { after, .. } = &event.kind {
+            retry_sent_at = tokio::time::Instant::now().checked_add(*after);
+        }
         if let Some(usage) = meter.observe(&event.kind) {
             let _ = events.send(TurnEvent::UsageUpdated(usage.clone()));
         }
@@ -500,7 +528,7 @@ struct SessionOpener<'a> {
     profile: ProtocolRequestProfile,
     reasoning_level: ReasoningLevel,
     repository: &'a Repository,
-    running_context_window: Option<u64>,
+    running_model: Option<RunningModel>,
     session_id: &'a str,
     summary_model: Option<&'a ModelSelection>,
 }
@@ -555,7 +583,7 @@ impl SessionOpener<'_> {
         stored_selection: &ModelSelection,
         selection: &ModelSelection,
     ) -> Result<Session, NativeTurnError> {
-        let registry = selection.registry(self.environment, self.running_context_window)?;
+        let registry = selection.registry(self.environment, self.running_model)?;
         let harness = self.build_harness(|context, observer| {
             stored_selection.resume_only_harness(context, observer)
         })?;
@@ -617,9 +645,10 @@ impl SessionOpener<'_> {
                 .map(|approvals| approvals as Arc<dyn ApprovalHandler>),
             compacts: self.compacts,
             environment: self.environment,
+            instruction_files: true,
             reasoning_level: self.reasoning_level,
             repository: self.repository,
-            running_context_window: self.running_context_window,
+            running_model: self.running_model,
             sandbox: SESSION_SANDBOX,
             summary_model: self.summary_model,
         }

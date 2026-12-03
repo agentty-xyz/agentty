@@ -120,7 +120,7 @@ async fn interactive_chat_continues_after_a_failed_turn() {
 
     // Assert
     let output = String::from_utf8(output).expect("chat output should be UTF-8");
-    assert!(output.contains("error: model returned no response content\n"));
+    assert!(output.contains("error: model response body exceeds the size limit\n"));
     assert!(output.contains(">>> assistant> recovered\n---\n"));
     assert!(output.ends_with("tools: none\n>>> "));
 }
@@ -163,7 +163,7 @@ async fn noninteractive_chat_reports_a_failure_before_retrying() {
     // Assert
     assert!(matches!(error, CliError::ChatTurnsFailed));
     let output = String::from_utf8(output).expect("chat output should be UTF-8");
-    assert!(output.starts_with("error: model returned no response content\n"));
+    assert!(output.starts_with("error: model response body exceeds the size limit\n"));
     assert!(output.contains("assistant> recovered\n---\n"));
 }
 
@@ -206,7 +206,7 @@ async fn noninteractive_chat_returns_the_last_failure_at_eof() {
     assert!(matches!(error, CliError::ChatTurnsFailed));
     assert_eq!(
         String::from_utf8(output).expect("chat output should be UTF-8"),
-        "error: model returned no response content\n"
+        "error: model response body exceeds the size limit\n"
     );
 }
 

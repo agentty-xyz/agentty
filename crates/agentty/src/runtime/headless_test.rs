@@ -15,11 +15,11 @@ use serde_json::json;
 
 use super::{
     CostSummary, FocusedReviewSummary, HeadlessOutcome, QuestionPolicy, TokenSummary, TurnSummary,
-    first_option_answers, harness_selection, is_settled, missing_session, report_activity,
-    workflow_error, write_message,
+    agent_selection, first_option_answers, is_settled, missing_session, report_activity,
+    turn_failure, workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
-use crate::infra::db::SessionUsageRow;
+use crate::infra::db::{SessionOperationRow, SessionUsageRow};
 
 /// Returns a settled harness turn with `status` and `failure`.
 fn turn(status: TranscriptTurnStatus, failure: Option<&str>) -> TranscriptTurn {
@@ -126,8 +126,10 @@ fn a_model_the_host_does_not_serve_on_the_harness_names_the_available_ones() {
     ];
 
     // Act
-    let selected = harness_selection(&models, "muse-spark-1.3").expect("served model");
-    let error = harness_selection(&models, "claude-opus-5-5").expect_err("CLI-only model");
+    let selected =
+        agent_selection(&models, AgentKind::Harness, "muse-spark-1.3").expect("served model");
+    let error = agent_selection(&models, AgentKind::Harness, "claude-opus-5-5")
+        .expect_err("CLI-only model");
 
     // Assert
     assert_eq!(selected.kind(), AgentKind::Harness);
@@ -140,11 +142,169 @@ fn a_model_the_host_does_not_serve_on_the_harness_names_the_available_ones() {
 }
 
 #[test]
-fn a_message_settles_once_its_prompt_ended_with_nothing_queued() {
+fn an_agent_cli_selects_its_own_models_and_names_them_or_its_missing_executable() {
     // Arrange
-    let before = session(SessionStatus::Review, &[]);
+    let models = [
+        AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeOpus55),
+        AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55),
+        AgentSelection::new(AgentKind::Harness, AgentModel::ClaudeSonnet55),
+        AgentSelection::new(AgentKind::Harness, AgentModel::MuseSpark13),
+    ];
+
+    // Act
+    let selected =
+        agent_selection(&models, AgentKind::Claude, "claude-sonnet-5-5").expect("offered model");
+    let unknown_model = agent_selection(&models, AgentKind::Claude, "muse-spark-1.3")
+        .expect_err("harness-only model");
+    let missing_cli =
+        agent_selection(&models, AgentKind::Codex, "gpt-6.1-sol").expect_err("no Codex CLI");
+
+    // Assert
+    assert_eq!(
+        selected,
+        AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55)
+    );
+    assert!(
+        unknown_model.to_string().contains(
+            "Model `muse-spark-1.3` is not an available claude model. Available: claude-opus-5-5, \
+             claude-sonnet-5-5."
+        ),
+        "{unknown_model}"
+    );
+    assert!(
+        missing_cli
+            .to_string()
+            .contains("Agent `codex` is not available: its `codex` CLI was not found on `PATH`."),
+        "{missing_cli}"
+    );
+}
+
+#[test]
+fn an_agent_cli_send_fails_only_when_its_last_turn_left_its_backend_error() {
+    // Arrange
+    let message = |kind, content: &str| SessionMessage::new(0, kind, content);
+    let answered = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(SessionMessageKind::ActivitySummary, "turn-summary v1"),
+        message(SessionMessageKind::AssistantAnswer, "Created notes.txt."),
+        message(SessionMessageKind::WorkflowNotice, "[Commit] committed"),
+    ];
+    let failed_while_applying_review = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(SessionMessageKind::AssistantAnswer, "Created notes.txt."),
+        message(SessionMessageKind::AgentPrompt, "Apply the suggestions"),
+        message(SessionMessageKind::WorkflowNotice, "\nclaude exited 1\n"),
+    ];
+    let stopped = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(
+            SessionMessageKind::WorkflowNotice,
+            "\n[Stopped] Agent run canceled\n",
+        ),
+    ];
+    let refused = [message(
+        SessionMessageKind::WorkflowNotice,
+        "[Error] Session is busy",
+    )];
+    let committed_without_answer = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(SessionMessageKind::WorkflowNotice, "\n[Auto Address] on\n"),
+        message(SessionMessageKind::ActivitySummary, "turn-summary v1"),
+        message(SessionMessageKind::WorkflowNotice, "\n[Commit] committed\n"),
+    ];
+    let failed_after_a_notice = [
+        message(SessionMessageKind::UserPrompt, "Create notes"),
+        message(SessionMessageKind::WorkflowNotice, "\n[Auto Address] on\n"),
+        message(SessionMessageKind::WorkflowNotice, "\nclaude exited 1\n"),
+    ];
+    let outcome = |messages: &[SessionMessage]| {
+        HeadlessOutcome::of_messages(&messages.iter().collect::<Vec<_>>())
+    };
+
+    // Act, Assert
+    assert_eq!(outcome(&answered), (HeadlessOutcome::Review, None));
+    assert_eq!(
+        outcome(&failed_while_applying_review),
+        (HeadlessOutcome::Failed, Some("claude exited 1".to_string()))
+    );
+    assert_eq!(
+        outcome(&stopped),
+        (
+            HeadlessOutcome::Incomplete,
+            Some("[Stopped] Agent run canceled".to_string())
+        )
+    );
+    assert_eq!(
+        outcome(&refused),
+        (
+            HeadlessOutcome::Failed,
+            Some("[Error] Session is busy".to_string())
+        )
+    );
+    assert_eq!(
+        outcome(&committed_without_answer),
+        (HeadlessOutcome::Review, None)
+    );
+    assert_eq!(
+        outcome(&failed_after_a_notice),
+        (HeadlessOutcome::Failed, Some("claude exited 1".to_string()))
+    );
+    assert_eq!(
+        outcome(&[]),
+        (
+            HeadlessOutcome::Failed,
+            Some("The message started no turn".to_string())
+        )
+    );
+}
+
+#[test]
+fn a_harness_send_names_its_turn_failure_its_own_notice_or_that_no_turn_started() {
+    // Arrange
+    let notice = SessionMessage::new(1, SessionMessageKind::WorkflowNotice, "[Error] Busy");
+    let prompt = SessionMessage::new(0, SessionMessageKind::UserPrompt, "Create notes");
+    let failed = [turn(TranscriptTurnStatus::Failed, Some("auth"))];
+    let unexplained = [turn(TranscriptTurnStatus::Failed, None)];
+
+    // Act, Assert
+    assert_eq!(
+        turn_failure(&failed, &[&prompt, &notice]),
+        Some("auth".to_string())
+    );
+    assert_eq!(
+        turn_failure(&unexplained, &[&prompt, &notice]),
+        Some("[Error] Busy".to_string())
+    );
+    assert_eq!(turn_failure(&unexplained, &[&prompt]), None);
+    assert_eq!(
+        turn_failure(&[], &[&notice]),
+        Some("[Error] Busy".to_string())
+    );
+    assert_eq!(
+        turn_failure(&[], &[]),
+        Some("The message started no turn".to_string())
+    );
+}
+
+#[test]
+fn a_message_settles_once_its_operation_finished_with_nothing_queued() {
+    // Arrange
+    let operation = |session_id: &str| SessionOperationRow {
+        cancel_requested: false,
+        finished_at: None,
+        heartbeat_at: None,
+        id: "operation-1".to_string(),
+        kind: "reply".to_string(),
+        last_error: None,
+        queued_at: 0,
+        session_id: session_id.to_string(),
+        started_at: None,
+        status: "queued".to_string(),
+    };
+    let admitted = [operation("session-1")];
+    let other_session = [operation("session-2")];
     let running = session(SessionStatus::InProgress, &[SessionMessageKind::UserPrompt]);
-    let prompted = session(SessionStatus::Review, &[SessionMessageKind::UserPrompt]);
+    let silent = session(SessionStatus::Review, &[SessionMessageKind::UserPrompt]);
     let answered = session(
         SessionStatus::Review,
         &[
@@ -170,15 +330,18 @@ fn a_message_settles_once_its_prompt_ended_with_nothing_queued() {
     };
 
     // Act, Assert
-    assert!(!is_settled(&before, &before));
-    assert!(!is_settled(&before, &running));
-    assert!(!is_settled(&before, &prompted));
-    assert!(is_settled(&before, &answered));
-    assert!(is_settled(&before, &asked));
-    assert!(is_settled(&before, &refused));
-    assert!(!is_settled(&before, &queued));
-    assert!(!is_settled(&before, &committing));
-    assert!(!is_settled(&answered, &answered));
+    assert!(!is_settled(&running, &[]));
+    // A follow-up is admitted while the session still reads as in review.
+    assert!(!is_settled(&silent, &admitted));
+    // A turn without an answer or changes leaves only its prompt.
+    assert!(is_settled(&silent, &[]));
+    assert!(is_settled(&silent, &other_session));
+    assert!(!is_settled(&answered, &admitted));
+    assert!(is_settled(&answered, &[]));
+    assert!(is_settled(&asked, &[]));
+    assert!(is_settled(&refused, &[]));
+    assert!(!is_settled(&queued, &[]));
+    assert!(!is_settled(&committing, &[]));
 }
 
 #[test]
@@ -211,7 +374,7 @@ fn questions_are_answered_with_their_first_options_only_when_every_one_has_one()
 }
 
 #[test]
-fn reports_yield_stop_reasons_and_only_the_rejected_tool_calls() {
+fn reports_yield_stop_reasons_and_only_the_rejected_and_repaired_tool_calls() {
     // Arrange
     let report = json!({
         "model_requests": [
@@ -232,11 +395,21 @@ fn reports_yield_stop_reasons_and_only_the_rejected_tool_calls() {
             {"Host": {"duration": {"secs": 0, "nanos": 1}, "outcome": "result_too_large", "tool": "h"}},
             {"Host": {"duration": {"secs": 0, "nanos": 1}, "outcome": "denied", "tool": "h"}},
             "not an activity"
+        ],
+        "repaired_tool_calls": [
+            {"call_index": 1, "repairs": ["converted_scalar"], "tool": "read"},
+            {"call_index": 4, "repairs": ["decoded_string", "dropped_placeholder"], "tool": "h"},
+            "not a repaired call"
         ]
     });
+    let unrepaired = json!({"model_requests": [], "tool_calls": []});
 
     // Act
-    let (requests, rejected) = report_activity(&[report.to_string(), "not json".to_string()]);
+    let (requests, rejected, repaired) = report_activity(&[
+        report.to_string(),
+        "not json".to_string(),
+        unrepaired.to_string(),
+    ]);
 
     // Assert
     assert_eq!(requests.len(), 2);
@@ -253,6 +426,13 @@ fn reports_yield_stop_reasons_and_only_the_rejected_tool_calls() {
             json!({"kind": "Host", "outcome": "denied", "tool": "h"}),
         ]
     );
+    assert_eq!(
+        repaired,
+        [
+            json!({"repairs": ["converted_scalar"], "tool": "read"}),
+            json!({"repairs": ["decoded_string", "dropped_placeholder"], "tool": "h"}),
+        ]
+    );
 }
 
 #[test]
@@ -261,6 +441,7 @@ fn usage_sums_tokens_and_charges_and_drops_details_some_row_lacks() {
     let rows = [
         SessionUsageRow {
             cache_read_tokens: Some(5),
+            cache_write_tokens: Some(4),
             cost_micro_usd: Some(1_500_000),
             input_tokens: 30,
             output_tokens: 7,
@@ -270,6 +451,7 @@ fn usage_sums_tokens_and_charges_and_drops_details_some_row_lacks() {
         SessionUsageRow {
             api_equivalent_micro_usd: Some(250_000),
             cache_read_tokens: Some(1),
+            cache_write_tokens: Some(3),
             input_tokens: 10,
             is_api_equivalent_upper_bound: true,
             output_tokens: 3,
@@ -286,6 +468,7 @@ fn usage_sums_tokens_and_charges_and_drops_details_some_row_lacks() {
         tokens,
         TokenSummary {
             cache_read: Some(6),
+            cache_write: Some(7),
             input: 40,
             output: 10,
             reasoning: None,

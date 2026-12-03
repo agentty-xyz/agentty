@@ -10,8 +10,8 @@ use crate::credential::CredentialSource;
 use crate::model::ReasoningEffort;
 use crate::preset;
 use crate::provider_spec::{
-    Auth, InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, SessionHeader,
-    StructuredOutputMode, ThinkingOptions, WireProtocol,
+    Auth, InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, ReportedCost,
+    SessionHeader, StructuredOutputMode, ThinkingOptions, WireProtocol,
 };
 
 const BASE_URL: &str = "https://example.com/v1";
@@ -140,6 +140,14 @@ fn chat_completions_presets_opt_in_to_their_compat_quirks() {
             spec.id()
         );
         assert_eq!(spec.max_tokens_field, Some(field), "{}", spec.id());
+        // Only the generic server, whose models have no list prices, reads
+        // the cost its endpoint reports.
+        assert_eq!(
+            spec.reported_cost == ReportedCost::Read,
+            spec.id() == "openai-compatible",
+            "{}",
+            spec.id()
+        );
     }
 }
 

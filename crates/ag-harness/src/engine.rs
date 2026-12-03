@@ -40,7 +40,7 @@ use crate::model::{
     ReasoningEffort, TruncatedResponse, ensure_unique_tool_call_ids,
 };
 use crate::read::{self, ReadTool};
-use crate::repetition::{self, RepeatedCalls, Repetition};
+use crate::repetition::{self, RefetchedResults, RepeatedCalls, Repetition};
 use crate::repository::Repository;
 use crate::request_option::{OutputMode, StructuredOutputMode};
 use crate::reservation::WriteJournal;
@@ -49,21 +49,21 @@ use crate::run::Usage;
 use crate::sandbox::SandboxWarning;
 use crate::summary_model::SummaryModel;
 use crate::tool::{
-    Builtin, MAX_TOOL_RESULT_BYTES, MalformedArguments, ReadArguments, ToolCall, ToolCallArguments,
-    ToolDefinition, UnknownToolCall,
+    ArgumentRepair, Builtin, MAX_TOOL_RESULT_BYTES, MalformedArguments, ReadArguments, ToolCall,
+    ToolCallArguments, ToolDefinition, UnknownToolCall,
 };
 use crate::tool_handler::{
     SharedResultFits, ToolContext, ToolEffects, ToolEntry, ToolError, ToolErrorKind, ToolHandler,
     ToolOutput,
 };
 use crate::turn::{
-    ContextActivity, HostToolOutcome, ModelRequestActivity, ModelRequestPurpose,
+    ContextActivity, HostToolOutcome, ModelRequestActivity, ModelRequestPurpose, RepairedToolCall,
     StructuredOutputFallback, StructuredOutputFallbackReason, ToolActivity, TurnError, TurnOptions,
     TurnOutcome, TurnReport, sanitize_report_text, sanitized_completion_metadata,
 };
 use crate::usage::{Cost, TurnUsage};
 use crate::write::WriteTool;
-use crate::{compaction, context, instruction, output_bound, schema_contract};
+use crate::{argument_repair, compaction, context, instruction, output_bound, schema_contract};
 
 /// Final outputs a turn may have rejected for invalid JSON, a schema
 /// violation, or repeating itself and re-requested with corrective feedback
@@ -75,6 +75,13 @@ pub(crate) const MAX_OUTPUT_CORRECTIONS: usize = 2;
 const REPETITIVE_OUTPUT_FEEDBACK: &str = "[harness] Your previous response was stopped because it \
                                           started repeating the same text. Give your answer once, \
                                           without filler or repeated lines.";
+
+/// Request-only feedback after a response that finished with neither an
+/// answer nor a tool call; a second such response in a row fails the turn.
+const EMPTY_RESPONSE_FEEDBACK: &str = "[harness] Your previous response was empty: it had no \
+                                       answer and no tool call. If work remains, continue with a \
+                                       tool call. Otherwise reply now with your final answer in \
+                                       the required output format.";
 
 /// Consecutive tool-call responses in which every call has malformed
 /// arguments that fail a turn; each earlier one is journaled and its calls
@@ -226,7 +233,6 @@ impl Engine<'_> {
             state: TurnState::new(
                 ToolRounds::new(tools, journal),
                 context::ContextFit::new(shared_prefix_summaries),
-                self.pricing,
             ),
         };
         if let Some(prior) = self.prior_requests {
@@ -381,6 +387,7 @@ impl Engine<'_> {
                     continue;
                 }
             };
+            state.asked_after_empty_response = false;
             self.record_turn_request(state, activity, &sent);
             self.publish_requests(state).await?;
 
@@ -628,7 +635,7 @@ impl Engine<'_> {
             return calls;
         };
         for call in &mut calls {
-            let Some(arguments) = call.read_arguments_mut() else {
+            let Some(arguments) = call.read_arguments() else {
                 continue;
             };
             let Some(path) = arguments.path_filter().filter(|path| path.starts_with('/')) else {
@@ -642,7 +649,7 @@ impl Engine<'_> {
             };
             let resolved = arguments.with_path(path);
             if resolved.validation_error().is_none() {
-                *arguments = resolved;
+                call.resolve_read(resolved);
             }
         }
 
@@ -685,7 +692,7 @@ impl Engine<'_> {
         )?;
         Self::record_calls(calls, batched, request, &state.rounds).await?;
         state.running_tools = true;
-        let repetition = self
+        let (repetition, refetch) = self
             .execute_tool_calls(
                 calls,
                 turn_id,
@@ -696,7 +703,8 @@ impl Engine<'_> {
             )
             .await?;
         state.running_tools = false;
-        state.repetition_nudges += self.act_on_repetition(repetition, request, turn_id)?;
+        state.repetition_nudges += self.act_on_repetition(repetition, false, request, turn_id)?;
+        state.repetition_nudges += self.act_on_repetition(refetch, true, request, turn_id)?;
 
         Ok(())
     }
@@ -743,14 +751,20 @@ impl Engine<'_> {
     /// Once the corrections are spent, or at once for a natively constrained
     /// answer that repeated itself, the turn's requests switch to the
     /// model's fallback structured-output mode instead, at most once per
-    /// turn (see [`Self::structured_output_fallback`]). A request the
+    /// turn (see [`Self::structured_output_fallback`]). An empty response,
+    /// one that finished with neither an answer nor a tool call, is
+    /// re-requested the same way once; the next response in a row that is
+    /// empty too fails the turn, while any accepted response in between
+    /// allows another re-request. An answer in the other output mode than
+    /// the request's is not empty and fails the turn at once. A request the
     /// provider rejected as exceeding its context window is refitted under
     /// a lower calibrated ceiling and re-sent; the rejection fails the turn
     /// only once the recoveries are spent or the refit cannot shrink it. Any
     /// other failed request whose provider reported usage, such as a
     /// refusal, is recorded like an answered one, so
     /// its usage counts toward the turn's usage, cost, and report; a
-    /// rejected output past the recoveries is still reported as rejected.
+    /// rejected output or empty response past the recoveries is still
+    /// reported as rejected.
     fn recover(
         &self,
         failure: RequestFailure,
@@ -758,7 +772,19 @@ impl Engine<'_> {
         state: &mut TurnState,
         sent: &SentRequest,
     ) -> Result<(), TurnError> {
-        let RequestFailure { error, activity } = failure;
+        let RequestFailure {
+            error,
+            activity,
+            empty_response,
+        } = failure;
+        if empty_response && !state.asked_after_empty_response {
+            state.asked_after_empty_response = true;
+            state.empty_response_corrections += 1;
+            request.record_feedback(EMPTY_RESPONSE_FEEDBACK.to_string());
+            self.record_turn_request(state, activity.rejected(), sent);
+
+            return Ok(());
+        }
         let rejected_output = matches!(
             error,
             ModelError::InvalidJson { .. }
@@ -792,7 +818,7 @@ impl Engine<'_> {
             return Ok(());
         }
         if activity.completion().is_some() {
-            let activity = if rejected_output {
+            let activity = if rejected_output || empty_response {
                 activity.rejected()
             } else {
                 *activity
@@ -921,8 +947,7 @@ impl Engine<'_> {
             estimated_weight,
             activity.completion(),
         );
-        let usage = Usage::from_request(activity.completion().and_then(CompletionMetadata::usage));
-        let cost = answerer.pricing.map(|pricing| Cost::of(&usage, pricing));
+        let cost = Cost::of_completion(activity.completion(), answerer.pricing);
 
         activity
             .with_estimate(
@@ -935,7 +960,9 @@ impl Engine<'_> {
     }
 
     /// Executes one response's journaled `calls` in order and journals each
-    /// result, returning the strongest repetition among them.
+    /// result, returning the strongest repetition among them, then the
+    /// strongest among the results they fetched again after context fitting
+    /// removed them (see [`RefetchedResults`]).
     /// Each `read` result is bounded as it runs to the share of the
     /// calibrated budget one result may take, and the round's results
     /// together to the share one round may take: the first results that fit
@@ -949,12 +976,14 @@ impl Engine<'_> {
         context_fit: &context::ContextFit,
         rounds: &mut ToolRounds,
         call_items: &mut HashMap<usize, ItemId>,
-    ) -> Result<Repetition<'a>, TurnError> {
+    ) -> Result<(Repetition<'a>, Repetition<'a>), TurnError> {
         let (budget, _) = self
             .context_calibration
             .effective_budget(self.context_budget);
         let mut share = RoundShare::new(Arc::clone(self.context_estimator), budget);
         let mut repetition = Repetition::None;
+        let mut refetch = Repetition::None;
+        rounds.refetched_results.start_round();
         for (index, call) in calls.iter().enumerate() {
             let repeated = rounds.reads.repeat_of(call, context_fit);
             let shortcut = match &repeated {
@@ -966,6 +995,9 @@ impl Engine<'_> {
             let ran_read = is_read && shortcut.is_none();
             let mut deferred = is_read && matches!(shortcut, Some(ReadShortcut::Defer));
             let item = self.request_call_item(index, call, call_items).await;
+            // A built-in call's arguments were repaired as it was decoded,
+            // a host call's are as its handler runs.
+            let mut repairs = call.argument_repairs().to_vec();
             let (mut result, mut activity) = self
                 .execute_tool_call(
                     call,
@@ -973,9 +1005,16 @@ impl Engine<'_> {
                     (turn_id, item),
                     shortcut,
                     share.result_fits(call),
+                    &mut repairs,
                 )
                 .await?;
             let unavailable = matches!(activity, ToolActivity::Unavailable { .. });
+            // A rejected read is never remembered, so repeating it returns
+            // its corrective feedback again, not a pointer to the first one.
+            let rejected = matches!(
+                activity,
+                ToolActivity::ReadRejected { .. } | ToolActivity::ReadInspectionRejected { .. }
+            );
             if !share.keeps(call, &result, ran_read && !unavailable)
                 && let Some(arguments) = call.read_arguments()
             {
@@ -1005,6 +1044,7 @@ impl Engine<'_> {
                 .as_ref()
                 .map_or_else(|| repetition::result_digest(&result), |(_, digest)| *digest);
             let item = item.map(|id| (id, ToolCallItem::new(call, &result, &activity)));
+            let item = item.map(|(id, item)| (id, item.with_argument_repairs(&repairs)));
             Self::persist(
                 rounds.recorder.as_ref(),
                 request.record_tool_result(call, result),
@@ -1016,18 +1056,30 @@ impl Engine<'_> {
                 call,
                 result_index,
                 (result_bytes, digest),
-                repeated.is_some() || deferred || unavailable,
+                repeated.is_some() || deferred || unavailable || rejected,
             );
+            if matches!(activity, ToolActivity::Write { .. }) {
+                rounds.refetched_results.restart();
+                refetch = Repetition::None;
+            }
+            // A call answered without running fetched nothing.
+            if !unavailable && !deferred {
+                refetch = refetch.max(rounds.refetched_results.record(
+                    call,
+                    (digest, result_index),
+                    |earlier| context_fit.removed_to_fit(earlier),
+                ));
+            }
             let counted = if unavailable {
                 rounds.repeated_calls.record_unavailable(call)
             } else {
                 rounds.repeated_calls.record(call, digest)
             };
             repetition = repetition.max(counted);
-            rounds.activity.push(activity);
+            rounds.report(call, activity, repairs);
         }
 
-        Ok(repetition)
+        Ok((repetition, refetch))
     }
 
     /// Returns `result` of `call` carrying the instruction files of its
@@ -1074,10 +1126,14 @@ impl Engine<'_> {
     /// [`repetition::REPETITION_STOP_AT`] identical calls, or appends a
     /// request-only nudge, never journaled, when they first reached
     /// [`repetition::REPETITION_NUDGE_AT`]; returns the nudges added. The
-    /// nudge for calls to unavailable tools says they did not run.
+    /// nudge for calls to unavailable tools says they did not run. With
+    /// `refetched`, `repetition` instead counts fetches of one result that
+    /// context fitting kept removing, bounded by
+    /// [`repetition::REFETCH_NUDGE_AT`] and [`repetition::REFETCH_STOP_AT`].
     fn act_on_repetition(
         &self,
         repetition: Repetition<'_>,
+        refetched: bool,
         request: &mut ModelRequest,
         turn_id: Option<LifecycleId>,
     ) -> Result<usize, TurnError> {
@@ -1097,12 +1153,20 @@ impl Engine<'_> {
         self.lifecycle
             .repeated_tool_calls(tool, repeats, stopped, turn_id);
         if stopped {
-            return Err(TurnError::RepeatedToolCalls {
-                repeats,
-                tool: tool.to_string(),
+            let tool = tool.to_string();
+
+            return Err(if refetched {
+                TurnError::RemovedResultsRefetched {
+                    fetches: repeats,
+                    tool,
+                }
+            } else {
+                TurnError::RepeatedToolCalls { repeats, tool }
             });
         }
-        request.record_feedback(if unavailable {
+        request.record_feedback(if refetched {
+            repetition::refetch_feedback(tool, repeats)
+        } else if unavailable {
             repetition::unavailable_repetition_feedback(tool, repeats)
         } else {
             repetition::repetition_feedback(tool, repeats)
@@ -1213,6 +1277,7 @@ impl Engine<'_> {
                         | ModelError::SchemaViolation { .. }
                         | ModelError::RepetitiveOutput),
                     activity,
+                    ..
                 }) => {
                     model_requests.push(Self::accepted_request(
                         answerer,
@@ -1297,12 +1362,9 @@ impl Engine<'_> {
             return Ok(());
         }
         for activity in &state.model_requests[state.published_requests..] {
-            let usage =
-                Usage::from_request(activity.completion().and_then(CompletionMetadata::usage));
-            let cost = activity.cost();
-            state.cost = Cost::sum(state.cost, cost);
+            let usage = Usage::from_completion(activity.completion());
             self.publish(RunEventKind::ModelRequestCompleted {
-                cost,
+                cost: activity.cost(),
                 model: activity.model().cloned(),
                 usage,
             })
@@ -1313,7 +1375,7 @@ impl Engine<'_> {
             return Ok(());
         };
         let usage = TurnUsage {
-            cost: state.cost,
+            cost: Cost::of_requests(&state.model_requests, self.pricing),
             usage: Usage::from_requests(&state.model_requests),
         };
 
@@ -1565,8 +1627,8 @@ impl Engine<'_> {
             Err(failure) => &failure.activity,
         };
         if let Some(completion) = activity.completion() {
-            let usage = Usage::from_request(completion.usage());
-            let cost = answerer.pricing.map(|pricing| Cost::of(&usage, pricing));
+            let usage = Usage::from_completion(Some(completion));
+            let cost = Cost::of_completion(Some(completion), answerer.pricing);
             charge.commit(&usage, cost);
         }
 
@@ -1690,7 +1752,8 @@ impl Engine<'_> {
                 error,
                 completion.as_ref(),
                 (started_at, structured_output),
-            ));
+            )
+            .of_answer(&response));
         }
         let response_type = response.response_type();
         let activity = ModelRequestActivity::new(
@@ -1732,7 +1795,8 @@ impl Engine<'_> {
     /// the turn's handler of its name, bounding a `read` result to what
     /// `fits` accepts, or answers an allowed `read` with `shortcut` without
     /// running it. A call that changes state first waits for the turn's
-    /// approval handler, when it has one.
+    /// approval handler, when it has one. The kinds of repair its handler's
+    /// schema makes to the arguments join `repairs`.
     async fn execute_tool_call(
         &self,
         call: &ToolCall,
@@ -1740,6 +1804,7 @@ impl Engine<'_> {
         (turn_id, item): (Option<LifecycleId>, Option<ItemId>),
         shortcut: Option<ReadShortcut<'_>>,
         fits: SharedResultFits,
+        repairs: &mut Vec<ArgumentRepair>,
     ) -> Result<(String, ToolActivity), TurnError> {
         let started_at = Instant::now();
         let mut tool_lifecycle =
@@ -1786,7 +1851,7 @@ impl Engine<'_> {
             approval,
             events: self.events.as_deref().zip(item),
         });
-        let operation = execute_tool(execution, call, gate);
+        let operation = execute_tool(execution, call, gate, repairs);
         let result = match tool_lifecycle.as_ref() {
             Some(tool_lifecycle) => tool_lifecycle.scope(operation).await,
             None => operation.await,
@@ -1978,6 +2043,9 @@ impl From<ContextSummaryErrorType> for SummaryFailure {
 struct RequestFailure {
     error: ModelError,
     activity: Box<ModelRequestActivity>,
+    /// Whether the response finished with neither an answer nor a tool
+    /// call, which the turn asks again once.
+    empty_response: bool,
 }
 
 impl RequestFailure {
@@ -1997,9 +2065,20 @@ impl RequestFailure {
         .with_structured_output(structured_output);
 
         Self {
+            empty_response: matches!(error, ModelError::InvalidResponse),
             error,
             activity: Box::new(activity),
         }
+    }
+
+    /// Describes the failure as the rejection of the answer `response`,
+    /// which is empty only as blank text: an answer in the other output
+    /// mode than the request's fails with the same error but is not empty.
+    fn of_answer(mut self, response: &ModelResponse) -> Self {
+        self.empty_response =
+            matches!(response, ModelResponse::Text(text) if text.trim().is_empty());
+
+        self
     }
 }
 
@@ -2057,10 +2136,12 @@ struct TurnState {
     model_requests: Vec<ModelRequestActivity>,
     /// Leading [`Self::model_requests`] already published as run events.
     published_requests: usize,
-    /// Summed cost of the published requests, or `None` for an unpriced
-    /// model.
-    cost: Option<Cost>,
     output_corrections: usize,
+    /// Empty responses the turn re-requested with corrective feedback.
+    empty_response_corrections: usize,
+    /// Whether the turn's last response was empty and re-requested, so one
+    /// more empty response fails the turn.
+    asked_after_empty_response: bool,
     consecutive_malformed_responses: usize,
     malformed_tool_calls: usize,
     repetition_nudges: usize,
@@ -2126,16 +2207,17 @@ impl Continuations {
 }
 
 impl TurnState {
-    /// Starts the state of a turn whose model `pricing` prices its requests.
-    fn new(rounds: ToolRounds, context_fit: context::ContextFit, pricing: Option<Pricing>) -> Self {
+    /// Starts the state of a turn.
+    fn new(rounds: ToolRounds, context_fit: context::ContextFit) -> Self {
         Self {
             rounds,
             context_fit,
             model_request_index: 0,
             model_requests: Vec::new(),
             published_requests: 0,
-            cost: pricing.map(Cost::zero),
             output_corrections: 0,
+            empty_response_corrections: 0,
+            asked_after_empty_response: false,
             consecutive_malformed_responses: 0,
             malformed_tool_calls: 0,
             repetition_nudges: 0,
@@ -2153,11 +2235,7 @@ impl TurnState {
         self.model_requests
             .iter()
             .map(|request| {
-                let usage = Usage::from_request(
-                    request
-                        .completion()
-                        .and_then(|completion| completion.usage()),
-                );
+                let usage = Usage::from_completion(request.completion());
 
                 usage.input.saturating_add(usage.output)
             })
@@ -2172,13 +2250,17 @@ impl TurnState {
             std::mem::take(&mut self.model_requests),
             std::mem::take(&mut self.rounds.activity),
         )
-        .with_corrections(self.output_corrections, self.malformed_tool_calls)
+        .with_corrections(
+            self.output_corrections + self.empty_response_corrections,
+            self.malformed_tool_calls,
+        )
         .with_repetition_nudges(self.repetition_nudges)
         .with_context_overflow_recoveries(self.overflow.recoveries)
         .with_context_summary_failures(self.context_fit.summary_failures())
         .with_sandbox_warning(self.sandbox_warning.clone())
         .with_structured_output_fallbacks(std::mem::take(&mut self.structured_output_fallbacks))
         .with_output_continuations(self.continuations.count, self.continuations.incomplete)
+        .with_repaired_tool_calls(std::mem::take(&mut self.rounds.repaired))
     }
 
     /// Records the already published `prior` requests ahead of the turn's
@@ -2187,11 +2269,6 @@ impl TurnState {
     fn prepend(&mut self, prior: &PriorRequests) {
         self.model_requests.extend_from_slice(&prior.activities);
         self.published_requests = self.model_requests.len();
-        self.cost = prior
-            .activities
-            .iter()
-            .map(ModelRequestActivity::cost)
-            .fold(self.cost, Cost::sum);
         self.model_request_index = prior.lifecycle_requests;
     }
 }
@@ -2222,14 +2299,18 @@ impl Drop for Progress<'_> {
 }
 
 /// The turn's tools and journal, and what its tool rounds did so far:
-/// the reads a repeat may reuse, the window of recent identical calls, and
-/// the activity the report lists.
+/// the reads a repeat may reuse, the window of recent identical calls, the
+/// results fetched again after their removal, and the activity the report
+/// lists.
 struct ToolRounds {
     tools: Tools,
     recorder: Option<WriteJournal>,
     reads: RepeatedReads,
     repeated_calls: RepeatedCalls,
+    refetched_results: RefetchedResults,
     activity: Vec<ToolActivity>,
+    /// The calls of `activity` whose arguments were repaired.
+    repaired: Vec<RepairedToolCall>,
 }
 
 impl ToolRounds {
@@ -2239,8 +2320,23 @@ impl ToolRounds {
             recorder,
             reads: RepeatedReads::default(),
             repeated_calls: RepeatedCalls::default(),
+            refetched_results: RefetchedResults::default(),
             activity: Vec::new(),
+            repaired: Vec::new(),
         }
+    }
+
+    /// Lists the `activity` of `call` for the report, and the call as
+    /// repaired when `repairs` names what was repaired in its arguments.
+    fn report(&mut self, call: &ToolCall, activity: ToolActivity, repairs: Vec<ArgumentRepair>) {
+        if !repairs.is_empty() {
+            self.repaired.push(RepairedToolCall::new(
+                self.activity.len(),
+                call.name(),
+                repairs,
+            ));
+        }
+        self.activity.push(activity);
     }
 }
 
@@ -2339,8 +2435,8 @@ impl RepeatedReads {
     /// executed `read` as the latest
     /// for its arguments, and any `write` or `bash` call as a possible
     /// change. A call `answered` without running, such as a repeated or
-    /// deferred `read` or a call to an unavailable tool, and a malformed call
-    /// change nothing.
+    /// deferred `read`, a rejected `read`, or a call to an unavailable tool,
+    /// and a malformed call change nothing.
     fn record(
         &mut self,
         call: &ToolCall,
@@ -2371,7 +2467,7 @@ impl RepeatedReads {
     fn key(call: &ToolCall) -> Option<String> {
         call.read_arguments()?;
 
-        call.arguments_json().ok()
+        call.canonical_arguments().ok()
     }
 }
 
@@ -2586,12 +2682,13 @@ async fn execute_tool(
     execution: ToolExecution<'_>,
     call: &ToolCall,
     gate: Option<ApprovalGate<'_>>,
+    repairs: &mut Vec<ArgumentRepair>,
 ) -> Result<(String, ToolActivity), TurnError> {
     let started_at = Instant::now();
 
     match execution {
         ToolExecution::Handler(tool, context) => {
-            run_handler(tool, call, context, gate, started_at).await
+            run_handler(tool, call, context, gate, (started_at, repairs)).await
         }
         ToolExecution::DeferredRead(arguments) => Ok((
             context::deferred_read_result(arguments),
@@ -2625,27 +2722,33 @@ async fn execute_tool(
 /// that are not a JSON object and a rejection are answered with an error
 /// result, and an oversized result is dropped. A panic fails the turn as a
 /// tool failure. With a `gate`, a call that changes state runs only once
-/// approved, and a denied one is answered with the handler's feedback.
+/// approved, and a denied one is answered with the handler's feedback. The
+/// kinds of repair the tool's schema makes to the arguments join `repairs`,
+/// each once.
 async fn run_handler(
     tool: &(ToolDefinition, Arc<dyn ToolHandler>),
     call: &ToolCall,
     mut tool_context: ToolContext,
     gate: Option<ApprovalGate<'_>>,
-    started_at: Instant,
+    (started_at, repairs): (Instant, &mut Vec<ArgumentRepair>),
 ) -> Result<(String, ToolActivity), TurnError> {
     let name = call.name();
     let handler = tool.1.as_ref();
-    let arguments = match call.arguments_value() {
+    let mut arguments = match call.arguments_value() {
         Ok(arguments) => arguments,
         Err(reason) => {
-            return Ok(rejected_call(
-                name,
-                HostToolOutcome::InvalidArguments,
-                &reason,
-                started_at,
+            return Ok((
+                invalid_arguments_result(call, &reason),
+                host_activity(name, HostToolOutcome::InvalidArguments, started_at),
             ));
         }
     };
+    // The handler runs with the repaired arguments; the call is recorded
+    // and replayed with the model's own. Decoded built-in arguments
+    // already follow their schema, so this changes only a host call's.
+    repairs.extend(argument_repair::repair(tool.0.parameters(), &mut arguments));
+    repairs.sort_unstable();
+    repairs.dedup();
     // A host call's duration starts once it is approved, not while a
     // decision is pending.
     let effects = handler.call_effects(&arguments);
@@ -2790,6 +2893,24 @@ fn rejected_call(
     (result, host_activity(name, outcome, started_at))
 }
 
+/// Renders the error result that answers `call`, whose arguments are not a
+/// JSON object for `reason`: the failure, the arguments as received,
+/// bounded, and what to send instead.
+fn invalid_arguments_result(call: &ToolCall, reason: &str) -> String {
+    json!({
+        "error": schema_contract::bounded_diagnostic(reason),
+        "hint": format!(
+            "This call did not run. Call `{}` again with its arguments as one JSON object.",
+            call.name()
+        ),
+        "received": schema_contract::bounded_diagnostic(
+            call.arguments_json().unwrap_or_default()
+        ),
+        "status": "rejected",
+    })
+    .to_string()
+}
+
 /// Tells the model a host tool ran but its `bytes`-byte result was
 /// dropped, so it does not repeat the call's effects to see it.
 fn oversized_result(bytes: usize) -> String {
@@ -2899,7 +3020,8 @@ fn unavailable_tool_result(name: &str, options: &TurnOptions) -> String {
 }
 
 /// Renders the error result that answers a call with malformed arguments,
-/// naming the decoding failure and every argument field of the called tool.
+/// naming the decoding failure, the arguments as received, bounded, and
+/// every argument field of the called tool.
 fn malformed_arguments_result(arguments: &MalformedArguments, options: &TurnOptions) -> String {
     let name = arguments.name();
     let fields = context::advertised_tools(options)
@@ -2916,6 +3038,7 @@ fn malformed_arguments_result(arguments: &MalformedArguments, options: &TurnOpti
             "This call did not run. Call `{name}` again with valid JSON arguments using only its \
              documented fields: {fields}."
         ),
+        "received": schema_contract::bounded_diagnostic(arguments.raw()),
         "status": "rejected",
     })
     .to_string()

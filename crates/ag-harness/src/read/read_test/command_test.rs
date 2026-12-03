@@ -254,6 +254,82 @@ async fn local_repository_runner_environment_subprocess() {
     assert_eq!(output.stdout, b"crates/ag-harness/\n");
 }
 
+// Needs a Git that honors `GIT_NO_LAZY_FETCH`, as the workflow guide lists.
+#[cfg(unix)]
+#[tokio::test]
+async fn local_repository_runner_fetches_no_missing_object_through_the_repository_transport() {
+    // Arrange
+    let repository = tempfile::tempdir().expect("repository directory should be created");
+    let marker = repository.path().join("upload-pack-ran");
+    let upload_pack = repository.path().join("upload-pack");
+    std::fs::write(
+        &upload_pack,
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
+    )
+    .expect("upload-pack script should be created");
+    let mut permissions = std::fs::metadata(&upload_pack)
+        .expect("upload-pack metadata should be available")
+        .permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&upload_pack, permissions)
+        .expect("upload-pack permissions should be installed");
+    let git = |arguments: &[&str]| {
+        let status = std::process::Command::new(test_git_executable())
+            .args(arguments)
+            .current_dir(repository.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .expect("fixture Git command should run");
+        assert!(
+            status.success(),
+            "fixture Git command failed: {arguments:?}"
+        );
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "core.repositoryFormatVersion", "1"]);
+    git(&["config", "extensions.partialClone", "origin"]);
+    git(&[
+        "config",
+        "remote.origin.url",
+        "file:///nonexistent/promisor.git",
+    ]);
+    git(&["config", "remote.origin.promisor", "true"]);
+    git(&[
+        "config",
+        "remote.origin.uploadpack",
+        upload_pack
+            .to_str()
+            .expect("upload-pack path should be UTF-8"),
+    ]);
+    let root = repository
+        .path()
+        .canonicalize()
+        .expect("repository path should resolve");
+    let arguments = [
+        "cat-file".to_string(),
+        "-p".to_string(),
+        "0123456789abcdef0123456789abcdef01234567".to_string(),
+    ];
+
+    // Act
+    let output = LocalRepositoryCommandRunner::new(test_git_executable())
+        .run(&root, &arguments)
+        .await
+        .expect("read-only Git command should run");
+
+    // Assert
+    assert_ne!(output.code, Some(0));
+    assert!(
+        !marker.exists(),
+        "the repository's upload-pack ran to fetch a missing object"
+    );
+}
+
 #[tokio::test]
 async fn repository_verification_rejects_root_outside_selected_worktree() {
     // Arrange

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT\n    remote_name, repository_url, is_enabled AS \"is_enabled!: bool\",\n    decided_at AS \"decided_at!: i64\"\nFROM session_node_publish\nWHERE session_id = ?\n",
+  "query": "\nSELECT\n    remote_name, repository_url, is_enabled AS \"is_enabled!: bool\",\n    commit_name, commit_email, decided_at AS \"decided_at!: i64\"\nFROM session_node_publish\nWHERE session_id = ?\n",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,30 @@
         }
       },
       {
-        "name": "decided_at!: i64",
+        "name": "commit_name",
         "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_node_publish",
+            "name": "commit_name"
+          }
+        }
+      },
+      {
+        "name": "commit_email",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_node_publish",
+            "name": "commit_email"
+          }
+        }
+      },
+      {
+        "name": "decided_at!: i64",
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -55,8 +77,10 @@
       false,
       false,
       false,
+      true,
+      true,
       false
     ]
   },
-  "hash": "92cd741e39d97821c44d533256bbb6ad0a80496561e131e279bbf301a0cd1466"
+  "hash": "641f55e53b658243de3ecff8494604c8298545134be574b56f736cb7dd049b8d"
 }

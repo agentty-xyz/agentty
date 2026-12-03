@@ -10,6 +10,8 @@ mod error;
 mod history;
 /// Commit hooks run outside the host Git process.
 mod hook;
+/// The configuration host Git reads, listed to switch off its hooks.
+mod host_config;
 /// Squash-merge workflows.
 mod merge;
 /// Network commands with the repository's configuration ignored.
@@ -44,7 +46,8 @@ pub use diff::{DiffFile, hunk_starts};
 /// Re-exported typed error for git infrastructure operations.
 pub use error::GitError;
 pub use history::{
-    CommitMessage, CommitRange, CommitReach, MAX_COMMIT_BYTES, MAX_RANGE_COMMITS, MAX_REACH_COMMITS,
+    CommitIdentity, CommitMessage, CommitRange, CommitReach, MAX_COMMIT_BYTES, MAX_RANGE_COMMITS,
+    MAX_REACH_COMMITS, RangeCommit,
 };
 pub(crate) use history::{commit_reaches, read_commit_range};
 #[cfg(any(test, feature = "test-utils"))]
@@ -62,7 +65,7 @@ pub use rebase::{InProgressGitOperation, RebaseStepResult};
 pub(crate) use rebase::{
     abort_rebase, has_unmerged_paths, in_progress_operation, is_rebase_in_progress,
     list_conflicted_files, list_staged_conflict_marker_files, rebase, rebase_continue,
-    rebase_start,
+    rebase_onto_start, rebase_start,
 };
 pub use repo::normalize_repo_url;
 pub(crate) use repo::{main_checkout_working_tree, main_repo_root, remote_url, repo_url};

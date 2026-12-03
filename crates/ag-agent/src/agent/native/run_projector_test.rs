@@ -523,6 +523,33 @@ fn rows_left_open_by_a_failed_run_fail_with_its_error() {
 }
 
 #[test]
+fn retries_report_their_cause_and_wait_as_progress() {
+    // Arrange
+    let mut projector = RunProjector::new();
+    let cases = [
+        ("rate_limited", 23_750, "Rate limited · retrying in 24s"),
+        ("overloaded", 2_000, "Provider overloaded · retrying in 2s"),
+        ("transport", 1, "Connection failed · retrying in 1s"),
+        ("busy", 0, "Model request failed · retrying in 0s"),
+    ];
+
+    for (kind, after, expected) in cases {
+        let retrying = event(json!({
+            "type": "retrying",
+            "after": after,
+            "attempt": 1,
+            "kind": kind
+        }));
+
+        // Act
+        let events = project(&mut projector, [retrying]);
+
+        // Assert
+        assert_eq!(events, [TurnEvent::ThoughtDelta(expected.to_string())]);
+    }
+}
+
+#[test]
 fn notices_come_before_the_output_of_the_same_event() {
     // Arrange
     let mut projector = RunProjector::new();

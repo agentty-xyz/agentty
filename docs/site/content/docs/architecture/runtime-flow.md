@@ -71,6 +71,14 @@ its session through the session API. It treats a message as settled only when th
 status is Review or Question, no progress line or queued work remains, and no focused
 review is preparing or running.
 
+<a id="architecture-runtime-flow-auth-login"></a> `agentty auth login` builds no `App`:
+it takes the Agentty root and opens the database, then runs the device sign-in that the
+`Platform` tab runs, from `app/platform_sign_in.rs`, printing each step instead of
+projecting it into the tab. Both save the token through the same functions, so a sign-in
+either one saved is the other's. `agentty auth logout` likewise takes the root and runs
+the tab's sign-out from the same file: forgetting the saved sign-in, then removing the
+registration and revoking the token.
+
 ## Data Channels
 
 <a id="architecture-runtime-flow-channels"></a>
@@ -292,7 +300,12 @@ terminal and programmatic mutations; accepted workflows persist
 workers execute them. [Tasks](@/docs/core-components/durable-components/task.md) and
 execution graphs use the same gateway and serial session worker, except that read-only
 graph task conversations, and those in a task worktree of their own, run beside it,
-ordered only by their Env lease.
+ordered only by their Env lease. As the worker starts a chat turn, it decides whether
+the turn is the session's read-only orchestrator turn, an automatic turn or a message
+the user wrote while the session's orchestrator is on, and records the operation's kind
+as `orchestrator_turn` when it is. Such a turn holds the session worktree's lease as a
+shared reader, beside graph readers, and runs read-only with branch effects withheld;
+all other session work holds the lease alone.
 
 ```mermaid
 flowchart TD
@@ -382,7 +395,11 @@ never reused for read-only work. Provider-specific limits are described in
 response schemas, parsing, diagnostics, prompt envelopes, and repair requests. Session
 turns return `answer`, `questions`, `review_comment_outcomes`, `notes`, which hosts
 append to the session document only for graph task nodes, and `graph_directives`;
-utilities, reviews, and graph proposals use narrower request-specific schemas.
+utilities, reviews, and graph proposals use narrower request-specific schemas. Every
+request of a turn carries the session-turn schema, so it describes each field in one
+sentence, which also says when to leave the field empty, and leaves the items of
+`review_comment_outcomes` to the prompt that supplies the thread IDs. A test pins the
+byte budget of each profile's schema.
 
 `graph_directives` are actions on the session's execution graphs that only a turn
 orchestrating them may request. Such a turn carries `TurnRequest::orchestrator_brief`,
@@ -437,29 +454,44 @@ work; it does not submit an empty reply.
 | Node worktree publishing check      | Pass settling a graph with a standalone node; startup |
 
 <a id="architecture-runtime-flow-platform-sync"></a> While the account answer enables a
-platform's Sync, a session's first message records a `checking` row and sends its start
-request in the background, beside workspace preparation. Every start of a first turn,
-direct or through a prepared prompt, checks that row and holds the prompt until the
-`PlatformTaskUpdated` event resolves it: a held task or a failure starts the session, a
-conflict waits for the user, whether or not Sync is on by then. Forks reply instead of
-starting, so they take no task. An answer stores its claim only while the sign-in it was
-sent under lasts, even if an account check in between read Sync as off, and the session
-then starts from its workspace preparation, which takes over the kept prompt and keeps
-it with its images when the start fails. Turn start and end events report activity, and
-each session reload finishes or releases the claims this platform issued for sessions
-that reached `Merged`, `Done`, or `Canceled`, taking each claim from its row first so it
-is sent once. Startup marks unanswered starts `interrupted` instead of repeating them,
-and moves the kept prompt of an answered start that never ran into a failed workspace
-preparation. The row also keeps the milestone of the task the session holds, which a
-fork copies into a row of its own without the task or claim; each session, task-agent,
-and graph-node turn reads it into `TurnRequest::task_milestone`, and every channel
-prepends it, fenced as reference data, beside the response style.
+platform's Sync and the session's project names a Sync project, a session's first
+message records a `checking` row and sends its start request in the background, beside
+workspace preparation. Every start of a first turn, direct or through a prepared prompt,
+checks that row and holds the prompt until the `PlatformTaskUpdated` event resolves it:
+a held task or a failure starts the session, a conflict waits for the user, whether or
+not Sync is on by then. Forks reply instead of starting, so they take no task. An answer
+stores its claim only while the sign-in it was sent under lasts, even if an account
+check in between read Sync as off, and the session then starts from its workspace
+preparation, which takes over the kept prompt and keeps it with its images when the
+start fails. Turn start and end events report activity, and each session reload finishes
+or releases the claims this platform issued for sessions that reached `Merged`, `Done`,
+or `Canceled`, taking each claim from its row first so it is sent once. Startup marks
+unanswered starts `interrupted` instead of repeating them, and moves the kept prompt of
+an answered start that never ran into a failed workspace preparation. The row also keeps
+the milestone of the task the session holds, which a fork copies into a row of its own
+without the task or claim; each session, task-agent, and graph-node turn reads it into
+`TurnRequest::task_milestone`, and every channel prepends it, fenced as reference data,
+beside the response style.
 
 The node worktree publishing check runs once per session at a time; a request while it
 runs makes it go once more. A read it needs that fails is a wait saying so, never an
 earlier status. A worktree whose Env gate a host step holds waits, and a separate task
 checks the session again once the step lets go. It keeps what it found in memory and
 pushes each worktree that may be published in the hold of its gate that read it.
+
+After a check of a session that may publish, the same run restacks its node branches, as
+[Restacking](@/docs/core-components/durable-components/node-pull-request.md#restacking)
+plans them: a branch built on a node that pushed a new commit, and a branch on the base
+branch whose open pull request the forge reports conflicting with it, onto that branch's
+fetched tip. Each restack holds the worktree's Env gate for writing, reads the worktree
+again, stores the restack, rebases with `rebase_onto_start`, and ends it at once: a
+finished rebase makes the run go once more, which pushes the branch under the lease of
+the commit pushed before, so its pull request stays. A rebase that stops for conflicts
+is aborted, the base is put back, and the onto commit goes into the pull request's
+follow-up ledger, so the same move is not tried again; the chat and the record say so
+once. Startup ends a restack a crash left before it reconciles the worktrees, as
+`recover_restack` decides; a stuck one stays stored, which keeps its worktree, and says
+so once.
 
 All model-backed tasks use `RunClient` or `SessionRunClient`. Commit hooks, which need
 no model, run through `SessionCommandClient` from `RuntimeConfig::session_commands`

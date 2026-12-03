@@ -291,6 +291,10 @@ fn rejects_specifications_no_request_can_be_sent_with() {
             "the Responses protocol cannot express `stream_options.include_usage`",
         ),
         (
+            responses().with_reported_cost(true),
+            "the Responses protocol cannot express a reported cost",
+        ),
+        (
             chat().with_structured_output(StructuredOutputMode::ForcedTool),
             "the ChatCompletions protocol cannot express forced-tool structured output",
         ),
@@ -376,6 +380,10 @@ fn rejects_anthropic_messages_options_it_cannot_express() {
         (
             anthropic().with_stream_usage(true),
             "the AnthropicMessages protocol cannot express `stream_options.include_usage`",
+        ),
+        (
+            anthropic().with_reported_cost(true),
+            "the AnthropicMessages protocol cannot express a reported cost",
         ),
     ];
     let forced_tool = anthropic()

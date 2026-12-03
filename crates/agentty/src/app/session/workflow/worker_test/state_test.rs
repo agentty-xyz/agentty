@@ -1039,3 +1039,42 @@ async fn run_turn_with_cargo_cache(
         main_checkout,
     )
 }
+
+#[tokio::test]
+async fn an_interrupted_read_only_orchestrator_turn_recovers_like_a_reply() {
+    // Arrange: a reply and a read-only orchestrator turn of two sessions
+    // were running when Agentty stopped.
+    let mut recovered = Vec::new();
+    for kind in ["reply", crate::infra::db::ORCHESTRATOR_TURN_OPERATION_KIND] {
+        let base_dir = tempdir().expect("failed to create temp dir");
+        let db = AppRepositories::in_memory().await.expect("db should open");
+        seed_recovery_test_operation(&db, Status::InProgress, kind).await;
+        db.operations()
+            .mark_session_operation_running("op-1")
+            .await
+            .expect("running");
+
+        // Act
+        SessionWorkerService::fail_unfinished_operations_from_previous_run_at(
+            &db,
+            base_dir.path(),
+            Arc::new(MockGitClient::new()),
+            300,
+        )
+        .await
+        .expect("recovery");
+        let status = db.sessions().load_sessions().await.expect("sessions")[0]
+            .status
+            .clone();
+        let unfinished = db
+            .operations()
+            .is_session_operation_unfinished("op-1")
+            .await
+            .expect("operation");
+        recovered.push((status, unfinished));
+    }
+
+    // Assert
+    assert_eq!(recovered[0], ("Review".to_string(), false));
+    assert_eq!(recovered[1], recovered[0]);
+}

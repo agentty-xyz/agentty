@@ -106,12 +106,13 @@ minutes is checked about every five minutes until it changes.
 
 New sessions open the composer while their workspace is prepared; submit right away and
 the prompt waits for setup. When the platform you are signed in to offers
-[Sync](@/docs/usage/platform.md#usage-platform-sync), the first message also waits for
-the platform's answer, which holds the session back while another session works on the
-same task. If setup fails, press `s` in session view to retry. Prompts and images whose
-turns never began survive restart; review the transcript before retrying a turn
-interrupted during dispatch. Startup restores interrupted rebases to **Review**; storage
-or Git cleanup failures must be resolved before startup finishes.
+[Sync](@/docs/usage/platform.md#usage-platform-sync) and the project names its
+[Sync project](@/docs/usage/platform.md#usage-platform-sync-project), the first message
+also waits for the platform's answer, which holds the session back while another session
+works on the same task. If setup fails, press `s` in session view to retry. Prompts and
+images whose turns never began survive restart; review the transcript before retrying a
+turn interrupted during dispatch. Startup restores interrupted rebases to **Review**;
+storage or Git cleanup failures must be resolved before startup finishes.
 
 ### Typical Transitions
 
@@ -270,7 +271,9 @@ overall goal. Draft titles update as messages are staged, committed work uses th
 session commit title, and failed refinement keeps the provisional title. Commits added
 after publishing leave the title unchanged. Generated session titles, commit messages,
 and review-request titles and descriptions are in English unless the project's agent
-instructions specify another language.
+instructions specify another language. Harness models are the exception for session
+titles: Agentty sends them the title request without the project's instruction files or
+tools, so they refine titles in English.
 
 A Git index lock is retried for five seconds, then reported as `[Commit Error]`. Agentty
 never removes the lock; wait for active Git operations to finish, and let only the
@@ -287,19 +290,31 @@ hook or its configuration can come from files the session wrote. Where the sandb
 cannot run, the hook runs without it and the session shows the sandbox warning. The
 squash merge (`m`) and conflict resolution during project sync (`s`) run the hook in a
 sandbox scoped to your checkout instead, and fail where the sandbox cannot run.
-Agentty's own Git commands run no other hooks: `commit-msg`, `prepare-commit-msg`, and
-`post-commit` hooks are skipped, and pushes skip `pre-push` hooks, so run
-`git lfs push <remote> <branch>` yourself if the project stores files with Git LFS. Hook
-tools keep their caches in the sandbox's temporary directory, so a session's first
-commit and each squash merge set up hook environments again. Both sandboxes keep the
-repository's Git metadata read-only and give the hook a throwaway copy of the index and
-an empty object directory instead, so hook managers such as prek and pre-commit can set
-unstaged changes aside and restore them. Whatever the hook stages goes to that copy and
-is discarded. A session commit stages the worktree again after the hook passes, so files
-the hook rewrote are part of it; the squash merge commits only what was staged before
-the hook ran. Hooks that write references, such as `git stash`, still fail, and tools a
-hook starts must clear `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` before running Git in
-another repository.
+Agentty's own Git commands run no other hooks, neither from the hooks directory nor
+defined in Git configuration (`hook.<name>.command`): `commit-msg`,
+`prepare-commit-msg`, and `post-commit` hooks are skipped, and pushes skip `pre-push`
+hooks, so run `git lfs push <remote> <branch>` yourself if the project stores files with
+Git LFS. Hook tools keep their caches in the sandbox's temporary directory, so a
+session's first commit and each squash merge set up hook environments again. Both
+sandboxes keep the repository's Git metadata read-only and give the hook a throwaway
+copy of the index and an empty object directory instead, so hook managers such as prek
+and pre-commit can set unstaged changes aside and restore them. Whatever the hook stages
+goes to that copy and is discarded. A session commit stages the worktree again after the
+hook passes, so files the hook rewrote are part of it; the squash merge commits only
+what was staged before the hook ran. Hooks that write references, such as `git stash`,
+still fail, and tools a hook starts must clear `GIT_INDEX_FILE` and
+`GIT_OBJECT_DIRECTORY` before running Git in another repository.
+
+Agentty's Git commands also ignore some programs configuration names: fetches and pushes
+run Git's own `git-upload-pack` and `git-receive-pack` whatever
+`remote.<name>.uploadpack` or `remote.<name>.receivepack` say, a fetch without a remote
+fetches only the default one even with `fetch.all`, the squash merge's diffs use no
+external diff or text conversion, and logs check no signatures. With Git 2.45.0 or
+later, or a patch release of 2.39 to 2.44 from 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4,
+or 2.44.1 on, no command fetches a missing object, including the native harness's `read`
+tool and, unless a command overrides the variable, its `bash` tool, so a partial clone
+(`git clone --filter`) cannot start sessions until it has every object they need. Older
+Git still fetches it.
 
 For an unlinked session, `m` queues a local squash merge using the session commit
 message, followed by the titles of any commits added after publishing. The target
@@ -460,7 +475,10 @@ checked about every five minutes until it changes:
    [Addressing Review Comments](@/docs/usage/workflow.md#addressing-review-comments).
    Once all checks finish, failed checks join the same turn.
 1. **Failing checks**: Once all checks finish, starts a turn to fix the failures. If
-   other work is running, it waits in the queue as `fix N failing checks: <names>`.
+   other work is running, it waits in the queue as `fix N failing checks: <names>`. On
+   GitLab, the head pipeline counts only when it ran on the request's latest commit or
+   is a merged results or merge train pipeline, and a `canceling` pipeline has not
+   finished yet.
 
 Trusted authors are GitHub owners, members, and collaborators, GitLab project members
 with at least the Developer role, and review bots listed in `.agentty/review-watch.json`
@@ -618,11 +636,12 @@ cause:
 | `—`       | Not recorded: the backend does not report it, or the run predates detailed usage.                  |
 
 A lower-bound cost below half a cent reads `≥$0.00`. Costs are estimates from built-in
-list prices, configured prices, or the agent's own report; the provider's bill is
-authoritative. On a subscription login, the panel title names the login, and costs are
-API equivalents: what the same tokens would cost at the provider's API list prices. They
-are never added to charged estimates; a total with both shows them side by side, such as
-`$1.20 + ≈$5.03`. A plan model without an API twin reads `unknown`. See
+list prices, configured prices, the agent's own report, or the cost a model endpoint
+reports with each response; the provider's bill is authoritative. On a subscription
+login, the panel title names the login, and costs are API equivalents: what the same
+tokens would cost at the provider's API list prices. They are never added to charged
+estimates; a total with both shows them side by side, such as `$1.20 + ≈$5.03`. A plan
+model without an API twin reads `unknown`. See
 [subscription logins](@/docs/agents/backends.md#backends-subscription-logins) for how
 each backend is detected.
 
@@ -784,6 +803,25 @@ session keeps at most 10 worktrees; the inspector header shows the use and the s
 they take, such as `Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
 `Waiting for a worktree (10 of 10 in use)`.
 
+Once Agentty has recorded a pull request for a standalone node's branch, the inspector
+shows it in a row under the node, in the forge's words: `PR #12 draft` or `MR !12`, then
+`merged` or `closed` when it ended, what Agentty last read about an open one, and, after
+`problem:`, the reason publishing is stuck. The row is not a node, so `j` and `k` skip
+it. The node's details give the address, the branch it merges into, and its stack, and
+`v` opens the address in your browser, but only when it is the one your repository's
+`origin` remote gives that number on that forge; otherwise a notice says it was not
+opened. `v` reads the remote from the session's folder, so once the session has merged
+or been canceled and that folder is gone, the row stays but `v` says it cannot read the
+remote. A node whose worktree Agentty has not decided to publish shows no row.
+
+Discarding a node's worktree, canceling a node, a graph, or the session, and a cancel
+the chat asks for never close a pull request or merge request, change its record, or
+delete or push a branch on the remote; they remove only what is on your machine. Each
+confirmation names the open ones of the work it removes, as
+`The draft pull request #12 stays open and its remote branch is not deleted.` or, on
+GitLab, with `merge request !4`. Close it on the forge yourself when you no longer want
+it.
+
 Agentty keeps the space these worktrees take in check:
 
 - A new worktree is created only while the disk keeps `Free Disk Floor` free, or twice
@@ -905,6 +943,14 @@ session's graphs, so it can say what runs and why a node waits, such as
 writes for you, such as `/apply` or an automatic fix, carry no status. While items wait,
 the composer title reads `Chat (2 waiting)` and your message still reaches the model;
 press `n` to move it to a waiting item for a direct reply, and again to move back.
+
+While the orchestrator is on, its chat only plans and delegates: each turn on your
+messages reads the session worktree but never edits, commits, or pushes; the nodes it
+starts do the writing. Such a turn runs beside graph nodes that only read, and waits,
+saying so, while a node writes in the session worktree. The first such turn says once
+that the chat now delegates. Prompts Agentty writes for you, such as `/apply` or an
+automatic fix, still edit as before. Press `O` in the graph view for an ordinary chat
+that edits.
 
 From your message, the model can withdraw a node that never started, answer a node's
 waiting question (marked as its answer, or forwarding your own words, which it can do
@@ -1190,11 +1236,12 @@ exported as zero:
   `agentty.context.window_tokens` for each request or attempt.
 - Each of these spans carries the estimated cost only when every model involved has a
   known price. Metered usage reports its charge as `agentty.usage.cost.micro_usd`, with
-  `agentty.usage.cost.basis` (`list`, `host`, `agent_reported`, or `mixed`) and
-  `agentty.usage.cost.upper_bound`, which is `true` when cache reads were priced at the
-  input price. Subscription usage reports what it would cost at API prices under
-  `agentty.usage.api_equivalent.*` instead, with the plan `login` when known; the two
-  are never summed.
+  `agentty.usage.cost.basis` (`list`, `host`, `agent_reported`, `endpoint_reported`, or
+  `mixed`) and `agentty.usage.cost.upper_bound`, which is `true` when cache reads were
+  priced at the input price. Subscription usage reports what it would cost at API prices
+  under `agentty.usage.api_equivalent.*` instead, with the plan `login` when known; the
+  two are never summed. A harness `chat <model>` span carries the cost of a metered
+  model's request or the cost its endpoint reported, and none for a plan-billed model.
 
 Metrics add the `agentty.usage.cost` counter (`{micro_usd}`, by `gen_ai.request.model`,
 `agentty.usage.cost.basis`, and `agentty.usage.cost.upper_bound`), whose API equivalents
@@ -1247,16 +1294,25 @@ terminal and waits at most three seconds for the final flush.
 ## Auto-Update
 
 <a id="usage-auto-update"></a> Agentty checks the npm registry at startup and hourly.
-When a newer version exists, global `npm`, Bun, and `pnpm` installs update through the
-original package manager when exactly one manager's installation matches the running
-binary. Otherwise, a shell install updates when the shell installer's receipt names the
-running binary and its version or a newer one, such as after an earlier update that
-still awaits a restart: Agentty downloads the latest installer and reruns it for the
-recorded install directory without changing `PATH`. The status bar shows progress and
-asks you to restart. Otherwise, or if the update fails, rerun your original installation
-command. Homebrew, Cargo, `cargo-binstall`, local, and `npx` installs always update
-manually. Shell installs of `v0.19.5` or earlier used an older installer: rerun the
-shell installer once to enable automatic updates. See
+When a newer version exists, it updates through the installer that owns the running
+binary. Agentty finds that installer from where the binary lives and what the installer
+itself reports or records, never from the path name alone:
+
+| Installation                 | Update                                                          | Recognized when                                                                                                     |
+| ---------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Global `npm`, Bun, or `pnpm` | The same package manager installs `agentty@latest`.             | Exactly one manager's global installation is the running binary.                                                    |
+| Shell installer              | The latest installer reruns for the recorded install directory. | Its receipt names the running binary, with this version or a newer one.                                             |
+| `cargo install`              | `cargo install agentty --locked` into the same root.            | Cargo's install record in the root holding the binary lists Agentty from crates.io, at this version or a newer one. |
+| `cargo-binstall`             | `cargo-binstall` installs the latest release.                   | As for Cargo, and `cargo-binstall` lists Agentty too.                                                               |
+| Homebrew                     | `brew upgrade agentty-xyz/tap/agentty`.                         | The binary is in the cellar `brew` reports for that formula.                                                        |
+| `npx`                        | Nothing: `npx agentty` fetches the latest release on each run.  | The binary is in the `_npx` directory of the `npm` cache.                                                           |
+
+Updates never change `PATH`. The status bar shows progress and asks you to restart; a
+`cargo install` update compiles Agentty and can take a while. Any other binary, such as
+a local build or a Cargo install from a path, a Git repository, or another registry,
+updates manually, as does an update that fails: rerun your original installation
+command. Shell installs of `v0.19.5` or earlier used an older installer: rerun the shell
+installer once to enable automatic updates. See
 [Installation](@/docs/getting-started/installation.md) for update commands.
 
 ```bash

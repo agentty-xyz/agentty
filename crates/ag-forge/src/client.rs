@@ -6,10 +6,11 @@ use ag_telemetry::{Context, FutureExt as _, Outcome, Span, TraceContextExt};
 
 use super::{
     CreateReviewRequestInput, ForgeCommandRunner, ForgeFuture, ForgeKind, ForgeOperation,
-    ForgeRemote, GitHubReviewRequestAdapter, GitLabReviewRequestAdapter, MergeReviewRequestInput,
-    RealForgeCommandRunner, ReviewCommentSnapshot, ReviewRequestAttention, ReviewRequestError,
-    ReviewRequestHead, ReviewRequestMergeOutcome, ReviewRequestMetadata, ReviewRequestSummary,
-    UpdateReviewRequestInput, detect_remote,
+    ForgeRemote, GitHubReviewRequestAdapter, GitLabReviewRequestAdapter, LinkStackInput,
+    MergeReviewRequestInput, RealForgeCommandRunner, ReviewCommentSnapshot, ReviewRequestAttention,
+    ReviewRequestError, ReviewRequestHead, ReviewRequestMergeOutcome, ReviewRequestMetadata,
+    ReviewRequestSummary, StackLinkOutcome, StackUnavailable, UpdateReviewRequestInput,
+    detect_remote,
 };
 
 /// Async boundary used by app orchestration for forge review requests.
@@ -133,6 +134,35 @@ pub trait ReviewRequestClient: Send + Sync {
         input: MergeReviewRequestInput,
     ) -> ForgeFuture<Result<ReviewRequestMergeOutcome, ReviewRequestError>>;
 
+    /// Marks one draft review request ready for review, the same way
+    /// [`merge_review_request`](Self::merge_review_request) marks a draft
+    /// before it merges.
+    ///
+    /// # Errors
+    /// Returns [`ReviewRequestError::OperationFailed`] before any command
+    /// runs when `display_id` is malformed, and a provider-specific error
+    /// when authentication or the change fails, or when a GitLab merge
+    /// request is still a draft afterwards.
+    fn mark_ready_for_review(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>>;
+
+    /// Makes `target_branch` the branch one review request merges into.
+    ///
+    /// # Errors
+    /// Returns [`ReviewRequestError::OperationFailed`] before any command
+    /// runs when `display_id` is malformed, `target_branch` is not a valid
+    /// branch name (blank, or starting with `-`, for example), and a
+    /// provider-specific error when authentication or the change fails.
+    fn retarget_review_request(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+        target_branch: String,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>>;
+
     /// Returns the browser-openable URL for one review request.
     ///
     /// # Errors
@@ -158,10 +188,33 @@ pub trait ReviewRequestClient: Send + Sync {
         display_id: String,
     ) -> ForgeFuture<Result<ReviewCommentSnapshot, ReviewRequestError>>;
 
+    /// Fetches the check and conflict facts of one open review request: its
+    /// head commit, failed and pending checks for that commit, and merge
+    /// conflicts with its target branch. `review_threads` is always empty.
+    ///
+    /// No thread, comment, or author is read, so the number of forge commands
+    /// stays the same however many people commented. On GitLab, a head
+    /// pipeline of another commit reports nothing unless it is a merged
+    /// results or merge train pipeline, whose commit GitLab builds from the
+    /// merge request, and `canceling` counts as pending.
+    ///
+    /// # Errors
+    /// Returns a provider-specific review-request error when any forge lookup
+    /// cannot be completed, so callers never act on partial facts.
+    fn fetch_review_request_checks(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestAttention, ReviewRequestError>>;
+
     /// Fetches the conditions on one open review request that may need
     /// follow-up work: failed and pending checks for its head commit, merge
     /// conflicts with its target branch, and unresolved review threads
     /// awaiting a response from trusted authors.
+    ///
+    /// Checks are read as
+    /// [`fetch_review_request_checks`](Self::fetch_review_request_checks)
+    /// reads them, less the failed checks of trusted bots on GitHub.
     ///
     /// `trusted_bots` lists review-bot logins whose comments count as
     /// trusted and whose own failed checks are left to their review threads.
@@ -220,6 +273,28 @@ pub trait ReviewRequestClient: Send + Sync {
         display_id: String,
         thread_id: String,
     ) -> ForgeFuture<Result<(), ReviewRequestError>>;
+
+    /// Links review requests into one forge stack, bottom to top, so the
+    /// forge shows them as one chain.
+    ///
+    /// On `GitHub` this runs `gh stack link` from the optional `gh stack`
+    /// extension (`github/gh-stack`) with pull-request URLs only; without the
+    /// extension it answers [`StackUnavailable::ExtensionMissing`]. A forge
+    /// without stacks answers [`StackUnavailable::ForgeNotSupported`] before
+    /// authentication and runs no command. Every failure of the link itself
+    /// is a [`StackLinkOutcome::Unavailable`], so linking never fails a
+    /// publish.
+    ///
+    /// # Errors
+    /// Returns [`ReviewRequestError::OperationFailed`] before any command
+    /// runs when `input` names fewer than two review requests, its base is
+    /// not a valid branch name, a display id is malformed, or `remote` has
+    /// no worktree, and a provider-specific error when authentication fails.
+    fn link_stack(
+        &self,
+        remote: ForgeRemote,
+        input: LinkStackInput,
+    ) -> ForgeFuture<Result<StackLinkOutcome, ReviewRequestError>>;
 }
 
 /// Production [`ReviewRequestClient`] that routes to forge-specific adapters.
@@ -413,6 +488,78 @@ impl ReviewRequestClient for RealReviewRequestClient {
         )
     }
 
+    fn mark_ready_for_review(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>> {
+        if remote.forge_kind == ForgeKind::GitLab {
+            let merge_request_iid = match GitLabReviewRequestAdapter::parse_display_id(&display_id)
+            {
+                Ok(merge_request_iid) => merge_request_iid,
+                Err(error) => return Box::pin(async { Err(error) }),
+            };
+            let gitlab = GitLabReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+            return self.call_with_authenticated_adapter(
+                remote,
+                "mark_ready_for_review",
+                move |_, remote| {
+                    gitlab.mark_authenticated_ready_for_review(remote, merge_request_iid)
+                },
+            );
+        }
+
+        let pull_request_number = match GitHubReviewRequestAdapter::parse_display_id(&display_id) {
+            Ok(pull_request_number) => pull_request_number,
+            Err(error) => return Box::pin(async { Err(error) }),
+        };
+        let github = GitHubReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+        self.call_with_authenticated_adapter(remote, "mark_ready_for_review", move |_, remote| {
+            github.mark_authenticated_ready_for_review(remote, pull_request_number)
+        })
+    }
+
+    fn retarget_review_request(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+        target_branch: String,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>> {
+        if remote.forge_kind == ForgeKind::GitLab {
+            let command = match GitLabReviewRequestAdapter::retarget_command(
+                &remote,
+                &display_id,
+                &target_branch,
+            ) {
+                Ok(command) => command,
+                Err(error) => return Box::pin(async { Err(error) }),
+            };
+            let gitlab = GitLabReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+            return self.call_with_authenticated_adapter(
+                remote,
+                "retarget_review_request",
+                move |_, remote| gitlab.retarget_authenticated_review_request(remote, command),
+            );
+        }
+
+        let command = match GitHubReviewRequestAdapter::retarget_command(
+            &remote,
+            &display_id,
+            &target_branch,
+        ) {
+            Ok(command) => command,
+            Err(error) => return Box::pin(async { Err(error) }),
+        };
+        let github = GitHubReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+        self.call_with_authenticated_adapter(remote, "retarget_review_request", move |_, remote| {
+            github.retarget_authenticated_review_request(remote, command)
+        })
+    }
+
     fn review_request_web_url(
         &self,
         review_request: &ReviewRequestSummary,
@@ -437,6 +584,20 @@ impl ReviewRequestClient for RealReviewRequestClient {
             "fetch_review_comment_snapshot",
             move |adapter, remote| {
                 adapter.fetch_authenticated_review_comment_snapshot(remote, display_id)
+            },
+        )
+    }
+
+    fn fetch_review_request_checks(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestAttention, ReviewRequestError>> {
+        self.call_with_authenticated_adapter(
+            remote,
+            "fetch_review_request_checks",
+            move |adapter, remote| {
+                adapter.fetch_authenticated_review_request_checks(remote, display_id)
             },
         )
     }
@@ -501,6 +662,30 @@ impl ReviewRequestClient for RealReviewRequestClient {
     ) -> ForgeFuture<Result<(), ReviewRequestError>> {
         self.call_with_authenticated_adapter(remote, "resolve_thread", move |adapter, remote| {
             adapter.resolve_authenticated_thread(remote, display_id, thread_id)
+        })
+    }
+
+    fn link_stack(
+        &self,
+        remote: ForgeRemote,
+        input: LinkStackInput,
+    ) -> ForgeFuture<Result<StackLinkOutcome, ReviewRequestError>> {
+        if remote.forge_kind == ForgeKind::GitLab {
+            return Box::pin(async {
+                Ok(StackLinkOutcome::Unavailable(
+                    StackUnavailable::ForgeNotSupported,
+                ))
+            });
+        }
+
+        let command = match GitHubReviewRequestAdapter::link_stack_command(&remote, &input) {
+            Ok(command) => command,
+            Err(error) => return Box::pin(async { Err(error) }),
+        };
+        let github = GitHubReviewRequestAdapter::new(Arc::clone(&self.command_runner));
+
+        self.call_with_authenticated_adapter(remote, "link_stack", move |_, remote| {
+            github.link_authenticated_stack(remote, command)
         })
     }
 }
@@ -586,6 +771,14 @@ pub(crate) trait ReviewRequestAdapter: Send + Sync {
         remote: ForgeRemote,
         display_id: String,
     ) -> ForgeFuture<Result<ReviewCommentSnapshot, ReviewRequestError>>;
+
+    /// Fetches review-request check facts after authentication, with empty
+    /// review threads.
+    fn fetch_authenticated_review_request_checks(
+        &self,
+        remote: ForgeRemote,
+        display_id: String,
+    ) -> ForgeFuture<Result<ReviewRequestAttention, ReviewRequestError>>;
 
     /// Fetches review-request attention facts after authentication, trusting
     /// the review bots named by `trusted_bots`.

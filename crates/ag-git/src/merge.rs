@@ -321,7 +321,12 @@ pub(crate) async fn squash_merge_diff(
 
         run_git_command_sync(
             &repo_path,
-            &["diff", revision_range.as_str()],
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                revision_range.as_str(),
+            ],
             "Failed to read squash merge diff",
         )
     })
@@ -388,8 +393,16 @@ pub(crate) async fn squash_merge(
         )?;
 
         // `git diff --cached --quiet` exits 0 when index matches `HEAD`.
-        let cached_diff =
-            run_git_command_output_sync(&repo_path, &["diff", "--cached", "--quiet"])?;
+        let cached_diff = run_git_command_output_sync(
+            &repo_path,
+            &[
+                "diff",
+                "--cached",
+                "--quiet",
+                "--no-ext-diff",
+                "--no-textconv",
+            ],
+        )?;
         let has_staged_changes = classify_cached_diff(
             cached_diff.status.code(),
             &cached_diff.stdout,

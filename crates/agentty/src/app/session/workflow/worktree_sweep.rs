@@ -122,6 +122,9 @@ impl ArchivedWorktreeSweep {
                 services.db().sessions().load_session(session_id).await,
                 Ok(Some(row)) if is_archived(&row)
             );
+            // A restack a crash cut off is ended first: a stored one keeps
+            // its worktree from being retired.
+            SessionManager::recover_node_restacks(services, session_id).await;
             SessionManager::reconcile_task_worktrees(services, session_id, ended).await;
             if !ended {
                 services.check_node_publishing(session_id);

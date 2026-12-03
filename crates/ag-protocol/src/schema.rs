@@ -8,6 +8,7 @@ use super::model::{
     AgentResponse, ProtocolRequestProfile, ReviewMetadata, UtilityResponse,
     questions_field_description,
 };
+use super::question::QuestionItem;
 use super::review::FocusedReview;
 
 /// Selects how a provider transport lists `required` schema properties.
@@ -46,6 +47,43 @@ pub fn protocol_output_schema(
 ) -> Value {
     let mut schema = protocol_schema(profile);
     normalize_schema_for_transport(&mut schema, required_policy);
+
+    schema
+}
+
+/// Returns [`protocol_output_schema`] with the bounds of a usable
+/// clarification question declared on [`QuestionItem`]: a nonempty `text`
+/// of at most [`QuestionItem::MAX_TEXT_CHARS`] characters, and at most
+/// [`QuestionItem::MAX_OPTIONS`] `options`, each nonempty and at most
+/// [`QuestionItem::MAX_OPTION_CHARS`] characters. A profile without
+/// questions returns the transport schema unchanged.
+///
+/// For a transport that validates the answer against this schema itself
+/// and asks the model again when it fails, so a degenerate question is
+/// corrected rather than shown to the user. The schema
+/// [`protocol_output_schema`] returns leaves the bounds out because not every
+/// provider accepts `minLength`, `maxLength`, or `maxItems` in a schema it
+/// enforces.
+pub fn bounded_protocol_output_schema(
+    profile: ProtocolRequestProfile,
+    required_policy: SchemaRequiredPolicy,
+) -> Value {
+    let mut schema = protocol_output_schema(profile, required_policy);
+    let text = "/$defs/QuestionItem/properties/text";
+    let options = "/$defs/QuestionItem/properties/options";
+    let option = "/$defs/QuestionItem/properties/options/items";
+    let bounds = [
+        (text, "minLength", 1),
+        (text, "maxLength", QuestionItem::MAX_TEXT_CHARS),
+        (options, "maxItems", QuestionItem::MAX_OPTIONS),
+        (option, "minLength", 1),
+        (option, "maxLength", QuestionItem::MAX_OPTION_CHARS),
+    ];
+    for (pointer, keyword, bound) in bounds {
+        if let Some(field) = schema.pointer_mut(pointer).and_then(Value::as_object_mut) {
+            field.insert(keyword.to_string(), Value::from(bound));
+        }
+    }
 
     schema
 }
@@ -109,9 +147,9 @@ fn focused_review_json_schema() -> Value {
 
 /// Returns the self-descriptive JSON Schema for the response payload.
 ///
-/// This preserves the raw `schemars` output, including metadata such as
-/// `title` and `description`, so prompt templates can show models the richest
-/// possible schema contract.
+/// This keeps the `schemars` output, whose field descriptions are the
+/// model's instructions for filling each field. Every request carries them,
+/// so each is one sentence, and the types say which descriptions they drop.
 fn agent_response_json_schema() -> Value {
     let schema = schemars::schema_for!(AgentResponse);
     let mut schema_value = serde_json::to_value(schema).unwrap_or(Value::Null);
@@ -355,6 +393,14 @@ pub(crate) fn without_descriptions(schema: &mut schemars::Schema) {
             strip(variant);
         }
     }
+}
+
+/// Removes the title and description that doc comments give `schema`
+/// itself, keeping those of its properties, so a type that the field
+/// holding it introduces costs no second introduction.
+pub(crate) fn without_own_description(schema: &mut schemars::Schema) {
+    schema.remove("description");
+    schema.remove("title");
 }
 
 /// Pretty-prints one schema document for prompt or transport wiring.

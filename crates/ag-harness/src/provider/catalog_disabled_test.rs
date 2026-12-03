@@ -85,7 +85,7 @@ fn disabled_provider_builds_no_client_from_any_credential() {
             let base_url = "https://provider.example/v1".to_string();
 
             // Act
-            let result = provider.client(credential, base_url, "served-model".to_string());
+            let result = provider.client(credential, base_url, "served-model".to_string(), true);
 
             // Assert
             assert!(

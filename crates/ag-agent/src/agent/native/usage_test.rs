@@ -7,8 +7,8 @@ use ag_contracts::{
     ApiEquivalentCost, ContextFill, CostBasis, CostEstimate, ModelUsage, PlanLogin, PricedCost,
     TurnUsage,
 };
-use ag_harness::RunEventKind;
 use ag_harness::provider::ModelProvider;
+use ag_harness::{Cost, RunEventKind, Usage};
 use serde_json::{Value, json};
 
 use crate::agent::native::ModelSelection;
@@ -49,15 +49,48 @@ fn anthropic_window(model: &str) -> Option<u64> {
         .and_then(|spec| spec.context_window())
 }
 
+/// Returns the cost the harness reports for `usage` answered by the metered
+/// model `key`: its tokens at the list prices Agentty registers.
+fn harness_cost(key: &str, usage: &Usage) -> Cost {
+    let pricing = ModelSelection::from_key(key)
+        .and_then(|selection| selection.catalog_spec())
+        .and_then(|spec| spec.pricing())
+        .expect("list prices");
+
+    Cost::of(usage, pricing)
+}
+
+/// Returns the harness cost of the usage [`request`] reports for `input`
+/// tokens answered by the metered model `key`.
+fn request_cost(key: &str, input: u64) -> Value {
+    let mut usage = Usage::default();
+    usage.input = input;
+    usage.output = 100;
+    usage.cache_read = input / 2;
+
+    json!(harness_cost(key, &usage))
+}
+
 #[test]
-fn run_model_requests_are_list_priced_and_fill_the_run_window() {
+fn run_model_requests_keep_their_harness_cost_and_fill_the_run_window() {
     // Arrange
-    let mut meter = meter("anthropic/claude-opus-5-5");
+    let key = "anthropic/claude-opus-5-5";
+    let mut meter = meter(key);
 
     // Act
-    meter.observe(&request(&Value::Null, &Value::Null, 1_000_000, 0));
+    meter.observe(&request(
+        &Value::Null,
+        &request_cost(key, 1_000_000),
+        1_000_000,
+        0,
+    ));
     let usage = meter
-        .observe(&request(&Value::Null, &Value::Null, 400_000, 0))
+        .observe(&request(
+            &Value::Null,
+            &request_cost(key, 400_000),
+            400_000,
+            0,
+        ))
         .cloned()
         .expect("request folded");
 
@@ -83,6 +116,62 @@ fn run_model_requests_are_list_priced_and_fill_the_run_window() {
 }
 
 #[test]
+/// The harness prices a metered model's request, and the meter keeps that
+/// figure, labelling it a list price and an upper bound only when cache
+/// reads were priced at the input price. A metered request the harness left
+/// without a cost stays without one: the meter prices nothing itself.
+fn harness_costs_keep_their_figure_and_gain_their_labels() {
+    // Arrange
+    // Uncached, cached at a declared cache price, cached without one (an
+    // upper bound), and a prompt billed at the long-context tier.
+    let cases = [
+        ("anthropic/claude-opus-5-5", 1_000, 0, None, false),
+        ("anthropic/claude-opus-5-5", 1_000, 400, Some(200), false),
+        ("qwen/qwen3.8-max", 1_000, 400, None, true),
+        ("anthropic/claude-haiku-5-5", 150_000, 50_000, None, false),
+    ];
+
+    for (key, input, cache_read, cache_write, upper_bound) in cases {
+        let mut usage = Usage::default();
+        usage.input = input;
+        usage.output = 100;
+        usage.cache_read = cache_read;
+        usage.cache_write = cache_write;
+        usage.reasoning = 10;
+        let cost = harness_cost(key, &usage);
+        let folded = |cost: Value| {
+            let event = serde_json::from_value(json!({
+                "type": "model_request_completed",
+                "cost": cost,
+                "model": null,
+                "usage": usage,
+            }))
+            .expect("run event");
+            let mut meter = meter(key);
+            meter.observe(&event);
+
+            meter.finish().models[0].cost
+        };
+
+        // Act
+        let priced = folded(json!(cost));
+        let unpriced = folded(Value::Null);
+
+        // Assert
+        assert_eq!(
+            priced,
+            Some(CostEstimate::charged(PricedCost {
+                basis: CostBasis::ListPrice,
+                micro_usd: cost.micro_usd,
+                upper_bound,
+            })),
+            "{key}"
+        );
+        assert_eq!(unpriced, None, "{key}");
+    }
+}
+
+#[test]
 fn summary_requests_keep_their_model_price_and_window() {
     // Arrange
     let mut meter = meter("anthropic/claude-opus-5-5");
@@ -95,7 +184,12 @@ fn summary_requests_keep_their_model_price_and_window() {
         2_000,
         0,
     ));
-    meter.observe(&request(&Value::Null, &Value::Null, 1_000, 0));
+    meter.observe(&request(
+        &Value::Null,
+        &request_cost("anthropic/claude-opus-5-5", 1_000),
+        1_000,
+        0,
+    ));
     let usage = meter.finish();
 
     // Assert
@@ -114,6 +208,33 @@ fn summary_requests_keep_their_model_price_and_window() {
         usage.context().map(|context| context.last_input_tokens),
         Some(1_000)
     );
+}
+
+#[test]
+fn endpoint_reported_costs_price_openai_compatible_requests() {
+    // Arrange
+    let reported = json!({"micro_usd": 860, "pricing": "endpoint"});
+    let host_priced = json!({"micro_usd": 42, "pricing": "host"});
+    let cost_of = |cost: &Value, unreported_requests: u32| {
+        let mut meter = meter("openai-compatible/qwen3:latest");
+        meter.observe(&request(&Value::Null, cost, 1_000, unreported_requests));
+
+        meter.finish().models[0].cost
+    };
+
+    // Act
+    let costs = [
+        cost_of(&reported, 0),
+        // The endpoint reported its charge without both token counts.
+        cost_of(&reported, 1),
+        // A price of unknown token counts is no charge.
+        cost_of(&host_priced, 1),
+        cost_of(&Value::Null, 0),
+    ];
+
+    // Assert
+    let endpoint_reported = Some(CostEstimate::new(CostBasis::EndpointReported, 860));
+    assert_eq!(costs, [endpoint_reported, endpoint_reported, None, None]);
 }
 
 #[test]

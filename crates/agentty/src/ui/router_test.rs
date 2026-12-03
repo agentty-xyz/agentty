@@ -34,7 +34,7 @@ use crate::presentation::app_mode::{
 };
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::GraphChatSnapshot;
-use crate::presentation::platform::{PlatformTabView, PlatformView};
+use crate::presentation::platform::{PlatformTabView, PlatformView, SyncProjectRow};
 use crate::presentation::prompt::{PromptAttachmentState, PromptHistoryState, PromptSlashState};
 use crate::presentation::remote_control::{RemoteControlView, RemoteDeviceView, RemoteRelayView};
 use crate::presentation::session_document::{SessionDocumentPanel, SessionDocumentRestore};
@@ -738,6 +738,7 @@ fn render_list_background_renders_the_platform_tab_only_when_offered() {
     let view = PlatformTabView {
         platform: &platform,
         remote_control: &remote_control,
+        sync_project: SyncProjectRow::default(),
     };
 
     // Act
@@ -752,7 +753,7 @@ fn render_list_background_renders_the_platform_tab_only_when_offered() {
 }
 
 #[test]
-fn render_list_background_counts_connected_devices_in_the_platform_label() {
+fn render_list_background_keeps_the_platform_label_plain_while_devices_connect() {
     // Arrange
     let platform = PlatformView::new("https://platform.example".to_string());
     let remote_control = RemoteControlView {
@@ -770,13 +771,15 @@ fn render_list_background_counts_connected_devices_in_the_platform_label() {
     let view = PlatformTabView {
         platform: &platform,
         remote_control: &remote_control,
+        sync_project: SyncProjectRow::default(),
     };
 
     // Act
     let (rendered, _) = render_list_tab_with_platform(Tab::Sessions, None, Some(view));
 
     // Assert
-    assert!(rendered.contains(" Settings | Platform (1 online) "));
+    assert!(rendered.contains(" Settings | Platform "));
+    assert!(!rendered.contains("online"));
 }
 
 #[test]
@@ -1609,4 +1612,27 @@ fn render_project_catalog_keeps_list_background_and_explicit_scope() {
     // Assert
     assert!(handled);
     assert!(text.contains("Explicit project access"));
+}
+
+#[test]
+fn render_sync_project_picker_keeps_list_background_and_names_the_project() {
+    // Arrange
+    let mode = AppMode::SyncProjectPicker {
+        picker: Box::new(
+            crate::presentation::sync_project_picker::SyncProjectPicker::loading(
+                1,
+                1,
+                "agentty".to_string(),
+                None,
+                false,
+            ),
+        ),
+    };
+
+    // Act
+    let (handled, text) = render_list_backed_mode(&mode);
+
+    // Assert
+    assert!(handled);
+    assert!(text.contains("Project: agentty"));
 }

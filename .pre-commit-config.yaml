@@ -169,7 +169,7 @@ repos:
         stages: [manual]
       - id: test-focused
         name: cargo nextest focused
-        description: Run selected tests with the fail-fast local profile, optionally compiling only AGENTTY_TEST_PACKAGES; Agentty PTY suites run only through `test-agentty-e2e`.
+        description: Run selected tests with the fail-fast local profile, optionally compiling only AGENTTY_TEST_PACKAGES; Agentty PTY suites run only through `test-agentty-e2e`. With AGENTTY_SANDBOX set, as inside Agentty's command sandbox, the `local-sandbox` profile skips the tests that cannot pass there.
         entry: >-
           bash -eu -o pipefail -c 'package_args=(--workspace);
           if [[ -n "${AGENTTY_TEST_PACKAGES:-}" ]]; then
@@ -178,7 +178,9 @@ repos:
           echo "AGENTTY_TEST_PACKAGES must contain package names" >&2; exit 1; fi;
           package_args=();
           for package in "${packages[@]}"; do package_args+=(-p "$package"); done; fi;
-          cargo nextest run --locked --timings --profile local "${package_args[@]}"
+          profile=local; if [[ -n "${AGENTTY_SANDBOX:-}" ]]; then profile=local-sandbox;
+          echo "AGENTTY_SANDBOX is set: skipping the tests that cannot pass inside the command sandbox, which .config/nextest.toml lists with their reasons. nextest counts them below as skipped via profile.local-sandbox.default-filter." >&2; fi;
+          cargo nextest run --locked --timings --profile "$profile" "${package_args[@]}"
           --no-tests=fail -E "${AGENTTY_TEST_FILTER:?Set AGENTTY_TEST_FILTER to a nextest filterset}"'
         language: system
         always_run: true
@@ -369,7 +371,7 @@ repos:
         description: Generate coverage once from the `test-workspace` selection, write the CI LCOV report, and list every uncovered line and function; anything uncovered fails.
         entry: >-
           bash -eu -o pipefail -c 'rm -f coverage.lcov;
-          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation --cfg=curve25519_dalek_backend=\"serial\"";
+          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
           case "$(uname -s)" in Darwin)
           coverage_rustflags="$coverage_rustflags
           -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_cnts,0x4000
@@ -398,7 +400,7 @@ repos:
         stages: [manual]
       - id: coverage-focused
         name: focused coverage
-        description: Generate coverage for AGENTTY_TEST_PACKAGES with an optional AGENTTY_TEST_FILTER and list the uncovered lines and functions under optional AGENTTY_COVERAGE_PATHS.
+        description: Generate coverage for AGENTTY_TEST_PACKAGES with an optional AGENTTY_TEST_FILTER and list the uncovered lines and functions under optional AGENTTY_COVERAGE_PATHS. With AGENTTY_SANDBOX set, as inside Agentty's command sandbox, the `local-sandbox` profile skips the tests that cannot pass there, so the lines only they cover are listed as uncovered.
         entry: >-
           bash -eu -o pipefail -c 'report=target/coverage-focused.lcov; rm -f "$report";
           set -f; packages=(${AGENTTY_TEST_PACKAGES:-}); coverage_paths=(${AGENTTY_COVERAGE_PATHS:-}); set +f;
@@ -406,9 +408,11 @@ repos:
           echo "Set AGENTTY_TEST_PACKAGES to whitespace-separated package names" >&2; exit 1; fi;
           package_args=(); for package in "${packages[@]}"; do package_args+=(-p "$package"); done;
           filter_args=(); if [[ -n "${AGENTTY_TEST_FILTER:-}" ]]; then filter_args=(-E "$AGENTTY_TEST_FILTER"); fi;
+          profile=local; if [[ -n "${AGENTTY_SANDBOX:-}" ]]; then profile=local-sandbox;
+          echo "AGENTTY_SANDBOX is set: skipping the tests that cannot pass inside the command sandbox, which .config/nextest.toml lists with their reasons. nextest counts them below as skipped via profile.local-sandbox.default-filter." >&2; fi;
           check_args=("$report");
           for coverage_path in ${coverage_paths[@]+"${coverage_paths[@]}"}; do check_args+=(--path "$coverage_path"); done;
-          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation --cfg=curve25519_dalek_backend=\"serial\"";
+          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
           case "$(uname -s)" in Darwin)
           coverage_rustflags="$coverage_rustflags
           -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_cnts,0x4000
@@ -425,12 +429,16 @@ repos:
           RUSTFLAGS="$coverage_rustflags"
           cargo llvm-cov nextest --timings "${package_args[@]}"
           --bins --examples --tests
-          --locked --profile local --no-tests=fail --lcov
+          --locked --profile "$profile" --no-tests=fail --lcov
           --no-default-ignore-filename-regex --ignore-filename-regex
           "(/rustc/|/(tests|benches)/|/(tests\.rs|[0-9a-zA-Z_-]+[_-]tests?\.rs)$|/target/llvm-cov-target/|/\.cargo/(registry|git)/|/\.rustup/toolchains/)"
           --output-path "$report" ${filter_args[@]+"${filter_args[@]}"};
           test -s "$report";
-          cargo run -q --locked -p ag-xtask -- check-coverage "${check_args[@]}"'
+          check_status=0;
+          cargo run -q --locked -p ag-xtask -- check-coverage "${check_args[@]}" || check_status=$?;
+          if [[ $check_status -ne 0 && -n "${AGENTTY_SANDBOX:-}" ]]; then
+          echo "This coverage result is incomplete inside the command sandbox: gaps in code that only the skipped tests exercise are expected. Rerun outside the sandbox, or rely on the CI coverage gate, before treating a gap above as real." >&2; fi;
+          exit "$check_status"'
         language: system
         always_run: true
         pass_filenames: false
@@ -439,7 +447,7 @@ repos:
         name: native sandbox coverage
         description: Cover ag-harness source and public contracts with native launcher profiling, and run Agentty's command grants under the real sandbox, on qualified Linux and macOS hosts.
         entry: >-
-          bash -eu -o pipefail -c 'coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation --cfg=curve25519_dalek_backend=\"serial\"";
+          bash -eu -o pipefail -c 'coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
           case "$(uname -s)" in Darwin)
           coverage_rustflags="$coverage_rustflags
           -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_cnts,0x4000
@@ -480,7 +488,7 @@ repos:
         entry: >-
           bash -eu -o pipefail -c 'report=target/coverage-ag-harness-features.lcov; rm -f "$report";
           export CARGO_RESOLVER_FEATURE_UNIFICATION=selected;
-          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation --cfg=curve25519_dalek_backend=\"serial\"";
+          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
           case "$(uname -s)" in Darwin)
           coverage_rustflags="$coverage_rustflags
           -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_cnts,0x4000

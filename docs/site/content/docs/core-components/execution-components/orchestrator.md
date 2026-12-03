@@ -33,15 +33,21 @@ flowchart TD
 - A session orchestrates once its
   [session orchestration](@/docs/core-components/durable-components/session-orchestration.md)
   row exists with `is_enabled` set, read from the row alone and never from a brief
-  having been built, so a failed read cannot turn an orchestrated session's turn back
-  into a writing one once those turns are read-only. Sessions without a row keep plain
-  chat turns, and the user can [switch the orchestrator off](#switching-off).
-- Each turn that answers a chat message the user wrote carries an `OrchestratorBrief`,
-  which the worker builds when the turn starts: a new or queued message, answers to
-  questions, or a shown message from a device. Prompts the host composes, such as
-  `/apply`, automatic fixes, hidden durable messages, task messages, review-thread
-  turns, and graph nodes, carry none, and a brief that cannot be read lets the turn run
-  without one.
+  having been built; a row that cannot be read counts as on, so a failed read cannot
+  turn an orchestrated session's turn back into a writing one. Sessions without a row
+  keep plain chat turns, and the user can [switch the orchestrator off](#switching-off).
+- Each turn that answers a chat message the user wrote while the orchestrator is on is
+  read-only: a new or queued message, answers to questions, or a shown message from a
+  device. The worker decides when the turn starts, records it as an `orchestrator_turn`
+  operation, and runs it with `PermissionMode::ReadOnly` on a shared lease of the
+  session worktree that overlaps graph readers but waits for a graph writer there,
+  naming it in a `[Graph]` notice. The turn carries an `OrchestratorBrief`; never edits,
+  commits, pushes, or warms the build cache; leaves pending review threads and approved
+  out-of-sandbox commands to a later turn; and stays read-only when its brief cannot be
+  read. The chat says so once, on the first such turn of a session.
+- Prompts the host composes, such as `/apply`, automatic fixes, hidden durable messages,
+  task messages, review-thread turns, and graph nodes, carry no brief and keep the
+  session worktree's exclusive lease.
 - Besides such a message, only unclaimed settlement events start an orchestrator turn,
   as an [automatic turn](#automatic-turns).
 - While the orchestrator is on, a terminal message reaches it unless `n` moved the
@@ -52,9 +58,10 @@ flowchart TD
 
 The brief reads only this session's state, projecting each graph's progress once and
 saying it is partial when a graph changed meanwhile. It lists the graphs a new graph
-request may extend, each node's agent, status, parent, environment, error, and waits,
-the items waiting for a reply, the session document's newest entries, the agent catalog,
-outcomes of earlier directives, unclaimed events, and pool, worktree, and writer use.
+request may extend, each node's agent, status, parent, environment, error, waits, and
+pull request, the items waiting for a reply, the session document's newest entries, the
+agent catalog, outcomes of earlier directives, unclaimed events, and pool, worktree, and
+writer use.
 
 | Part          | Bound                            |
 | ------------- | -------------------------------- |
@@ -65,14 +72,15 @@ outcomes of earlier directives, unclaimed events, and pool, worktree, and writer
 | Whole brief   | 12 KiB                           |
 
 Over the whole bound it drops notes, then agent descriptions, then nodes of settled
-graphs, then the oldest graphs; limits and waiting items stay. Each event's excerpt gets
-an equal share of 4 KiB, halved for the brief's size but never below a short start.
-Every string is cleaned, bounded, and escaped; a node error has home-directory paths
-shortened and credential-like words withheld, and a worktree conflict is worded without
-internal graph identities. `limits.calls_allotted_by_chat` counts the calls the chat
-allotted to graphs it started or extended, not calls graphs spend from budgets the user
-approved. The turn's `OrchestratorScope` keeps exactly the handles and identifiers the
-bounded brief lists, so a directive can name nothing the turn was not shown.
+graphs, with their pull requests, then the oldest graphs; limits and waiting items stay.
+Each event's excerpt gets an equal share of 4 KiB, halved for the brief's size but never
+below a short start. Every string is cleaned, bounded, and escaped; a node error and a
+pull request line have home-directory paths shortened and credential-like words
+withheld, and a worktree conflict is worded without internal graph identities.
+`limits.calls_allotted_by_chat` counts the calls the chat allotted to graphs it started
+or extended, not calls graphs spend from budgets the user approved. The turn's
+`OrchestratorScope` keeps exactly the handles and identifiers the bounded brief lists,
+so a directive can name nothing the turn was not shown.
 
 ## Directives
 

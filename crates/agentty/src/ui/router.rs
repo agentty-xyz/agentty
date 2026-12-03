@@ -35,6 +35,7 @@ use crate::ui::component::diff_comment_submit_overlay::DiffCommentSubmitOverlay;
 use crate::ui::component::info_overlay::InfoOverlay;
 use crate::ui::component::nerpa_timeline::NerpaTimeline;
 use crate::ui::component::project_catalog_overlay::ProjectCatalogOverlay;
+use crate::ui::component::sync_project_overlay::SyncProjectOverlay;
 use crate::ui::usage_readout::UsageReadout;
 use crate::ui::{
     Component, Page, RenderCacheStore, RenderContext, SessionReviewSnapshot, component, markdown,
@@ -428,6 +429,7 @@ fn surface_for_mode(mode: &AppMode) -> Surface<'_> {
         | AppMode::PreCommitHookWarning { .. }
         | AppMode::ProjectCatalog { .. }
         | AppMode::ProjectSwitcher { .. }
+        | AppMode::SyncProjectPicker { .. }
         | AppMode::SyncBlockedPopup { .. }
         | AppMode::Confirmation { .. } => Surface::List,
         AppMode::Help { context, .. } => surface_for_help_context(context),
@@ -685,6 +687,7 @@ fn render_mode_overlay(
         AppMode::PreCommitHookWarning { message } => {
             InfoOverlay::new("Pre-commit hook warning", message).render(frame, area);
         }
+        AppMode::SyncProjectPicker { picker } => SyncProjectOverlay { picker }.render(frame, area),
         AppMode::ProjectSwitcher {
             selected_option_index,
         } => render_project_switcher_overlay(frame, area, shared, *selected_option_index),
@@ -1054,7 +1057,7 @@ fn render_list_background(
 
     component::tab::Tabs::new(shared.current_tab)
         .process_stats(shared.process_resources)
-        .platform_label(shared.platform.map(|platform| platform.tab_label()))
+        .platform_tab(shared.platform.is_some())
         .render(frame, chunks[0]);
 
     match shared.current_tab {

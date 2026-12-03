@@ -79,7 +79,7 @@ pub(super) async fn decide<Reply>(
                 DECISION_PROVIDER_CALLS,
             )),
             reasoning_level: ReasoningLevel::default(),
-            request_kind: ag_contracts::AgentRequestKind::UtilityPrompt,
+            request_kind: ag_contracts::AgentRequestKind::TextGeneration,
             speed_mode: SpeedMode::Normal,
         })
         .await;

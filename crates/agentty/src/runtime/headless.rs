@@ -1,10 +1,11 @@
-//! Headless session runs: `agentty run` drives one native harness session
-//! through the session API, without a terminal, until it settles.
+//! Headless session runs: `agentty run` drives one session, on the native
+//! harness or on an agent CLI backend, through the session API, without a
+//! terminal, until it settles.
 //!
 //! The run takes the place of the terminal loop: it reduces app events and
 //! session commands and refreshes sessions on a tick exactly as the terminal
 //! does, so the session takes the interactive path through the Run Worker,
-//! the agent runtime, and the harness, and stays in the database for the
+//! the agent runtime, and its backend, and stays in the database for the
 //! terminal to open afterwards.
 
 use std::fmt::Display;
@@ -23,7 +24,7 @@ use serde_json::Value;
 
 use crate::app::{App, AppError};
 use crate::domain::agent::{AgentKind, AgentSelection};
-use crate::infra::db::SessionUsageRow;
+use crate::infra::db::{SessionOperationRow, SessionUsageRow};
 
 /// How often a waiting run refreshes sessions, as the terminal's frame tick
 /// does, so it never depends on an event arriving.
@@ -39,9 +40,18 @@ const INCOMPLETE_FAILURES: [&str; 4] = [
     "repetition",
 ];
 
+/// Start of the notice a CLI backend's turn leaves when it was stopped
+/// before it finished rather than because it went wrong.
+const STOPPED_NOTICE_PREFIX: &str = "[Stopped]";
+
+/// Failure of a send that started no turn and left no notice saying why.
+const NO_TURN_FAILURE: &str = "The message started no turn";
+
 /// What one headless run sends to its session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HeadlessRequest {
+    /// Backend the session runs on: the native harness or an agent CLI.
+    pub agent: AgentKind,
     /// How the run answers clarification questions.
     pub answer_questions: QuestionPolicy,
     /// Reasoning level of the session's turns; `None` keeps the project's.
@@ -49,7 +59,7 @@ pub struct HeadlessRequest {
     /// Messages sent one after another once the previous turn reached
     /// review.
     pub follow_ups: Vec<String>,
-    /// Native harness model id, such as `muse-spark-1.3`.
+    /// Id of a model `agent` offers, such as `muse-spark-1.3`.
     pub model: String,
     /// First message of the session.
     pub prompt: String,
@@ -110,11 +120,63 @@ impl HeadlessOutcome {
             (TranscriptTurnStatus::Failed, _) => Self::Failed,
         }
     }
+
+    /// Returns the outcome of the last turn among the transcript `messages`
+    /// a send added, with the notice that explains a failure. Every backend
+    /// records these messages, so this serves agent CLI backends, which keep
+    /// no harness turns.
+    ///
+    /// The last turn starts after the last prompt, the user's or one Agentty
+    /// generated, such as a turn applying review suggestions. It failed, or
+    /// was cut off when it was stopped, only when it left its backend's
+    /// error as a notice; otherwise it reached review, also when it gave no
+    /// answer text. A send that started no turn failed with the notice saying
+    /// why, or with [`NO_TURN_FAILURE`] when it left none.
+    fn of_messages(messages: &[&SessionMessage]) -> (Self, Option<String>) {
+        let mut notices = messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| message.kind == SessionMessageKind::WorkflowNotice)
+            .map(|(index, message)| (index, message.content.trim()));
+        let Some(prompt) = messages
+            .iter()
+            .rposition(|message| message.kind.is_prompt())
+        else {
+            let failure = notices
+                .next_back()
+                .map_or(NO_TURN_FAILURE, |(_, notice)| notice);
+
+            return (Self::Failed, Some(failure.to_string()));
+        };
+        let Some((_, error)) =
+            notices.find(|(index, notice)| *index > prompt && is_turn_error(notice))
+        else {
+            return (Self::Review, None);
+        };
+        let outcome = if error.starts_with(STOPPED_NOTICE_PREFIX) {
+            Self::Incomplete
+        } else {
+            Self::Failed
+        };
+
+        (outcome, Some(error.to_string()))
+    }
+}
+
+/// Returns whether the trimmed workflow `notice` is the error a turn's
+/// backend ended with, which the transcript keeps as the backend wrote it.
+/// Every other notice of a turn, such as its commit, starts with the
+/// bracketed label of its [`ag_session::TranscriptNotice`]; among backend
+/// errors only a stopped turn's starts with a bracket.
+fn is_turn_error(notice: &str) -> bool {
+    !notice.starts_with('[') || notice.starts_with(STOPPED_NOTICE_PREFIX)
 }
 
 /// Summary of a settled headless run, which `--json-out` writes.
 #[derive(Clone, Debug, Serialize)]
 pub struct HeadlessReport {
+    /// Backend the session ran on, such as `harness` or `claude`.
+    pub agent: String,
     /// The session's latest answer, if it answered.
     pub answer: Option<String>,
     /// Estimated charge of the session's model work.
@@ -123,8 +185,8 @@ pub struct HeadlessReport {
     pub diff: DiffStat,
     /// Process exit code of `outcome`.
     pub exit_code: u8,
-    /// Failure kind of the last turn, or the notice explaining why a
-    /// message started no turn.
+    /// Failure kind of the last harness turn, or the notice explaining why
+    /// an agent CLI's turn did not answer or why a message started no turn.
     pub failure: Option<String>,
     /// The focused review the project ran on the session's changes, when
     /// one finished.
@@ -136,15 +198,24 @@ pub struct HeadlessReport {
     /// Questions the session still asks.
     pub questions: Vec<QuestionItem>,
     /// Tool calls the harness answered with an error instead of running, in
-    /// order, as each completed turn's report records them.
+    /// order, as each completed turn's report records them; empty on an
+    /// agent CLI backend.
     pub rejected_tool_calls: Vec<Value>,
-    /// Model requests of the completed turns, in order.
+    /// Tool calls whose arguments the harness repaired before the tool read
+    /// them, in order, as `{"repairs": [...], "tool": ...}` with the kinds
+    /// of repair each completed turn's report records; a repaired call the
+    /// tool still rejected is also in `rejected_tool_calls`. Empty on an
+    /// agent CLI backend.
+    pub repaired_tool_calls: Vec<Value>,
+    /// Model requests of the completed harness turns, in order; empty on an
+    /// agent CLI backend.
     pub requests: Vec<RequestSummary>,
     /// Session identifier, which the terminal opens.
     pub session_id: String,
     /// Tokens of the session's model work, utilities included.
     pub tokens: TokenSummary,
-    /// Every harness turn of the session, in order.
+    /// Every harness turn of the session, in order; empty on an agent CLI
+    /// backend.
     pub turns: Vec<TurnSummary>,
     /// Milliseconds from the first message until the session settled.
     pub wall_ms: u64,
@@ -212,6 +283,8 @@ pub struct RequestSummary {
 pub struct TokenSummary {
     /// Input tokens served from the prompt cache, when reported.
     pub cache_read: Option<u64>,
+    /// Input tokens written to the prompt cache, when reported.
+    pub cache_write: Option<u64>,
     /// Input tokens, cache included.
     pub input: u64,
     /// Output tokens, reasoning included.
@@ -229,15 +302,15 @@ pub struct TurnSummary {
     pub status: &'static str,
 }
 
-/// Runs `request` in a new native harness session of the app's project and
-/// streams its transcript to `output` until every message settled or one
-/// fails, is cut off, or asks a question the run does not answer. Failed
-/// writes to `output` are ignored, so a closed output never stops the
-/// session.
+/// Runs `request` in a new session of the app's project, on the native
+/// harness or the requested agent CLI, and streams its transcript to
+/// `output` until every message settled or one fails, is cut off, or asks a
+/// question the run does not answer. Failed writes to `output` are ignored,
+/// so a closed output never stops the session.
 ///
 /// # Errors
-/// Returns an error when the model is not an available harness model, or
-/// the session cannot be created, messaged, read, or summarized.
+/// Returns an error when the model is not one the agent offers now, or the
+/// session cannot be created, messaged, read, or summarized.
 pub async fn run(
     app: &mut App,
     request: HeadlessRequest,
@@ -248,11 +321,15 @@ pub async fn run(
         .drive_session_request(service.host_context())
         .await
         .map_err(workflow_error)?;
-    let selection = harness_selection(&context.models, &request.model)?;
+    let selection = agent_selection(&context.models, request.agent, &request.model)?;
+    let mode = match request.agent {
+        AgentKind::Harness => CreateSessionMode::Harness,
+        AgentKind::Antigravity | AgentKind::Claude | AgentKind::Codex => CreateSessionMode::Regular,
+    };
     let session_id = app
         .drive_session_request(service.create_session(CreateSessionRequest {
             inherit_from_session_id: None,
-            mode: CreateSessionMode::Harness,
+            mode,
             project_id: context.project_id,
         }))
         .await
@@ -273,6 +350,7 @@ pub async fn run(
     let clock = app.services.clock();
     let started_at = clock.now_instant();
     let mut run = HeadlessRun {
+        agent: request.agent,
         printed_position: -1,
         progress: None,
         service,
@@ -289,32 +367,42 @@ pub async fn run(
     report
 }
 
-/// Selects the native harness model `model_id` among the models the host
-/// offers now.
-fn harness_selection(
+/// Selects the model `model_id` of `kind` among the agents and models the
+/// host offers now, or names the models `kind` offers.
+fn agent_selection(
     models: &[AgentSelection],
+    kind: AgentKind,
     model_id: &str,
 ) -> Result<AgentSelection, AppError> {
-    let harness_models = models
+    let kind_models = models
         .iter()
-        .filter(|selection| selection.kind() == AgentKind::Harness)
+        .filter(|selection| selection.kind() == kind)
         .collect::<Vec<_>>();
-    if let Some(selection) = harness_models
+    if let Some(selection) = kind_models
         .iter()
         .find(|selection| selection.model().as_str() == model_id)
     {
         return Ok(**selection);
     }
-    let available = harness_models
+    let available = kind_models
         .iter()
         .map(|selection| selection.model().as_str())
         .collect::<Vec<_>>()
         .join(", ");
+    let message = match kind.executable_name() {
+        None => format!(
+            "Model `{model_id}` is not an available harness model. Available: {available}. Set \
+             the provider's key to make its models available."
+        ),
+        Some(executable) if kind_models.is_empty() => format!(
+            "Agent `{kind}` is not available: its `{executable}` CLI was not found on `PATH`."
+        ),
+        Some(_) => {
+            format!("Model `{model_id}` is not an available {kind} model. Available: {available}.")
+        }
+    };
 
-    Err(AppError::Workflow(format!(
-        "Model `{model_id}` is not an available harness model. Available: {available}. Set the \
-         provider's key to make its models available."
-    )))
+    Err(AppError::Workflow(message))
 }
 
 /// Reports a session API or transcript failure as an application error.
@@ -330,6 +418,8 @@ fn missing_session() -> AppError {
 
 /// State of one headless run while it messages its session.
 struct HeadlessRun {
+    /// Backend the session runs on.
+    agent: AgentKind,
     /// Transcript position of the last message written to the output.
     printed_position: i64,
     /// Progress line last written to the output.
@@ -357,15 +447,10 @@ impl HeadlessRun {
                 .await
                 .map_err(workflow_error)?;
             loop {
-                session = self.settle(app, &session, output).await?;
-                let turns = self.new_turns(app).await?;
-                let outcome = HeadlessOutcome::of_turns(&turns);
+                let settled = self.settle(app, output).await?;
+                let (outcome, failure) = self.send_outcome(app, &session, &settled).await?;
+                session = settled;
                 if outcome != HeadlessOutcome::Review {
-                    let failure = turns
-                        .last()
-                        .and_then(|turn| turn.failure.clone())
-                        .or(latest_notice(&session.messages));
-
                     return Ok((outcome, failure, session));
                 }
                 if session.status != SessionStatus::Question {
@@ -399,26 +484,35 @@ impl HeadlessRun {
             .ok_or_else(missing_session)
     }
 
-    /// Runs the app until the message sent after `before` settled, along
-    /// with the focused review, and the turns applying its suggestions, that
-    /// the session's project runs after each turn, writing each new
-    /// transcript message and progress line to `output`, and returns the
-    /// settled session.
-    async fn settle(
-        &mut self,
-        app: &mut App,
-        before: &Session,
-        output: &mut dyn Write,
-    ) -> Result<Session, AppError> {
+    /// Runs the app until the message just sent settled, along with the
+    /// focused review, and the turns applying its suggestions, that the
+    /// session's project runs after each turn, writing each new transcript
+    /// message and progress line to `output`, and returns the settled
+    /// session.
+    ///
+    /// The session worker's operations decide when a turn is over, since a
+    /// turn that gave no answer and changed nothing leaves no transcript
+    /// message.
+    async fn settle(&mut self, app: &mut App, output: &mut dyn Write) -> Result<Session, AppError> {
         let _session_runtime_consumer = app.sessions.foreground_consumer();
         let mut refresh = tokio::time::interval(REFRESH_INTERVAL);
 
         loop {
             app.process_pending_app_events().await;
             app.publish_reported_state_changes();
+            // The session is read first: the worker records a queued
+            // message's operation before the session's queue lets go of it.
             let session = self.load(app).await?;
+            let unfinished_operations = app
+                .services
+                .db()
+                .operations()
+                .load_unfinished_session_operations()
+                .await?;
             self.write_progress(&session, output);
-            if is_settled(before, &session) && !app.has_pending_review_work(&self.session_id) {
+            if is_settled(&session, &unfinished_operations)
+                && !app.has_pending_review_work(&self.session_id)
+            {
                 return Ok(session);
             }
             tokio::select! {
@@ -451,6 +545,29 @@ impl HeadlessRun {
             }
         }
         let _ = output.flush();
+    }
+
+    /// Returns how the send that took the session from `before` to the
+    /// settled `session` ended, with the failure that ended it: from the
+    /// harness turns it started on the native harness, and from the
+    /// transcript messages it added on an agent CLI backend, which keeps no
+    /// harness turns.
+    async fn send_outcome(
+        &mut self,
+        app: &App,
+        before: &Session,
+        session: &Session,
+    ) -> Result<(HeadlessOutcome, Option<String>), AppError> {
+        let new_messages = new_messages(before, session);
+        if self.agent != AgentKind::Harness {
+            return Ok(HeadlessOutcome::of_messages(&new_messages));
+        }
+        let turns = self.new_turns(app).await?;
+
+        Ok((
+            HeadlessOutcome::of_turns(&turns),
+            turn_failure(&turns, &new_messages),
+        ))
     }
 
     /// Returns the harness turns that settled since the previous call.
@@ -497,7 +614,7 @@ impl HeadlessRun {
             .await
             .map_err(workflow_error)?
             .unwrap_or_default();
-        let (requests, rejected_tool_calls) = report_activity(&reports);
+        let (requests, rejected_tool_calls, repaired_tool_calls) = report_activity(&reports);
         let answer = session
             .messages
             .iter()
@@ -506,6 +623,7 @@ impl HeadlessRun {
             .map(|message| message.content.clone());
 
         Ok(HeadlessReport {
+            agent: self.agent.to_string(),
             answer,
             cost: CostSummary::of(&usage_rows),
             diff: DiffStat {
@@ -520,6 +638,7 @@ impl HeadlessRun {
             outcome,
             questions: session.questions,
             rejected_tool_calls,
+            repaired_tool_calls,
             requests,
             session_id: self.session_id.to_string(),
             tokens: TokenSummary::of(&usage_rows),
@@ -566,6 +685,7 @@ impl TokenSummary {
 
         Self {
             cache_read: detail(|row| row.cache_read_tokens),
+            cache_write: detail(|row| row.cache_write_tokens),
             input: rows.iter().map(|row| count(row.input_tokens)).sum(),
             output: rows.iter().map(|row| count(row.output_tokens)).sum(),
             reasoning: detail(|row| row.reasoning_tokens),
@@ -587,59 +707,68 @@ impl TurnSummary {
     }
 }
 
-/// Returns whether the message sent after `before` settled in `session`:
-/// the session waits for review or answers with no progress line and
-/// nothing queued, and a prompt started after `before` ended in an answer
-/// or a notice, or a notice says why no prompt started.
+/// Returns whether the message last sent to `session` settled: the session
+/// waits for review or answers with no progress line and nothing queued,
+/// and none of the `unfinished_operations`, the queued or running ones of
+/// every session, is its own.
+///
+/// A message is admitted with its operation before the worker shows it in
+/// the session's status, and the operation finishes only after the turn's
+/// post-processing, such as the commit. The transcript does not decide: a
+/// turn that gave no answer and changed nothing adds no message to it.
 ///
 /// The status is the stored one, which the worker updates before the live
 /// session hears of it; the progress line follows the live session, so it
-/// stays until post-processing, such as the commit, finished.
-fn is_settled(before: &Session, session: &Session) -> bool {
+/// stays until the app heard that the turn ended.
+fn is_settled(session: &Session, unfinished_operations: &[SessionOperationRow]) -> bool {
     let waiting = matches!(
         session.status,
         SessionStatus::Review | SessionStatus::Question
     ) && session.progress.is_none()
         && session.queued_messages.is_empty()
         && session.queued_actions.is_empty();
+    let working = unfinished_operations
+        .iter()
+        .any(|operation| operation.session_id == session.id.as_str());
+
+    waiting && !working
+}
+
+/// Returns the transcript messages `session` holds after the last one of
+/// `before`.
+fn new_messages<'session>(
+    before: &Session,
+    session: &'session Session,
+) -> Vec<&'session SessionMessage> {
     let last_before = before
         .messages
         .last()
         .map_or(-1, |message| message.position);
-    let new_messages = session
+
+    session
         .messages
         .iter()
         .filter(|message| message.position > last_before)
-        .collect::<Vec<_>>();
-    let answered = new_messages
-        .iter()
-        .rposition(|message| message.kind == SessionMessageKind::UserPrompt)
-        .map_or_else(
-            || {
-                new_messages
-                    .iter()
-                    .any(|message| message.kind == SessionMessageKind::WorkflowNotice)
-            },
-            |prompt| {
-                new_messages[prompt..].iter().any(|message| {
-                    matches!(
-                        message.kind,
-                        SessionMessageKind::AssistantAnswer | SessionMessageKind::WorkflowNotice
-                    )
-                })
-            },
-        );
-
-    waiting && answered
+        .collect()
 }
 
-/// Returns the latest workflow notice of `messages`.
-fn latest_notice(messages: &[SessionMessage]) -> Option<String> {
-    messages
-        .iter()
-        .rev()
-        .find(|message| message.kind == SessionMessageKind::WorkflowNotice)
-        .map(|message| message.content.clone())
+/// Returns the failure of the last of the harness `turns` a send started:
+/// its failure kind, or else the latest workflow notice among the transcript
+/// `messages` the send added. A send that started no turn failed with that
+/// notice, or with [`NO_TURN_FAILURE`] when it left none.
+fn turn_failure(turns: &[TranscriptTurn], messages: &[&SessionMessage]) -> Option<String> {
+    let notice = || {
+        messages
+            .iter()
+            .rev()
+            .find(|message| message.kind == SessionMessageKind::WorkflowNotice)
+            .map(|message| message.content.clone())
+    };
+
+    match turns.last() {
+        Some(turn) => turn.failure.clone().or_else(notice),
+        None => Some(notice().unwrap_or_else(|| NO_TURN_FAILURE.to_string())),
+    }
 }
 
 /// Returns each question of `session` answered with its first option, or
@@ -690,11 +819,13 @@ fn write_questions(output: &mut dyn Write, questions: &[QuestionItem]) {
     let _ = output.flush();
 }
 
-/// Returns the model requests and the rejected tool calls the recorded
-/// harness turn reports describe, in order.
-fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>) {
+/// Returns the model requests, the rejected tool calls, and the tool calls
+/// with repaired arguments that the recorded harness turn reports describe,
+/// each in order.
+fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>, Vec<Value>) {
     let mut requests = Vec::new();
     let mut rejected_tool_calls = Vec::new();
+    let mut repaired_tool_calls = Vec::new();
     for report in reports {
         let report = serde_json::from_str::<Value>(report).unwrap_or_default();
         for request in report["model_requests"].as_array().into_iter().flatten() {
@@ -707,9 +838,14 @@ fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>) {
         }
         let tool_calls = report["tool_calls"].as_array().into_iter().flatten();
         rejected_tool_calls.extend(tool_calls.filter_map(rejected_tool_call));
+        let repaired = report["repaired_tool_calls"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        repaired_tool_calls.extend(repaired.filter_map(repaired_tool_call));
     }
 
-    (requests, rejected_tool_calls)
+    (requests, rejected_tool_calls, repaired_tool_calls)
 }
 
 /// Returns a JSON string's text.
@@ -738,6 +874,16 @@ fn rejected_tool_call(activity: &Value) -> Option<Value> {
     let mut call = fields.as_object().cloned().unwrap_or_default();
     call.remove("duration");
     call.insert("kind".to_string(), Value::String(kind.clone()));
+
+    Some(Value::Object(call))
+}
+
+/// Returns a report's record of a tool call with repaired arguments as
+/// `{"repairs": [...], "tool": ...}`. Its position among one turn's tool
+/// calls is left out, since the summary lists the calls of every turn.
+fn repaired_tool_call(repaired: &Value) -> Option<Value> {
+    let mut call = repaired.as_object()?.clone();
+    call.remove("call_index");
 
     Some(Value::Object(call))
 }

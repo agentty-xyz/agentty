@@ -96,6 +96,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 #[cfg(feature = "sqlite")]
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ag_harness::bash::{
@@ -1065,11 +1066,14 @@ fn external_consumer_configures_every_catalog_provider() {
             ModelConfiguration::new(**provider, model(provider))
                 .base_url("https://models.example/v1")
                 .client_from_environment(|name| {
-                    Ok(if name == "CHATGPT_AUTH_FILE" {
-                        auth_file.clone()
+                    if name == "CHATGPT_AUTH_FILE" {
+                        Ok(auth_file.clone())
+                    } else if name == provider.api_key_environment() {
+                        Ok("test-key".to_string())
                     } else {
-                        "test-key".to_string()
-                    })
+                        // A provider's other settings keep their defaults.
+                        Err(std::env::VarError::NotPresent)
+                    }
                 })
                 .expect("catalog provider should construct a client")
         })
@@ -1099,10 +1103,18 @@ fn external_consumer_configures_a_local_server_from_the_environment() {
         .declared_profile("qwen3:latest", environment)
         .expect("declared window should be valid")
         .expect("OpenAI-compatible models declare their profile");
+    let reported = ModelProvider::OpenAiCompatible
+        .reported_profile(
+            |_| Err(std::env::VarError::NotPresent),
+            ag_harness::provider::RunningModel::listed(1_048_576, Some(4096)),
+        )
+        .expect("reported window should be valid")
+        .expect("OpenAI-compatible models take the reported window");
 
     // Assert
     assert_eq!(client.metadata().model(), "qwen3:latest");
     assert_eq!(profile.context_window_tokens(), 40_960);
+    assert_eq!(reported.context_window_tokens(), 1_048_576);
     assert_eq!(
         ModelProvider::OpenAiCompatible.default_base_url(),
         Some("http://127.0.0.1:11434/v1")
@@ -1538,6 +1550,105 @@ async fn external_consumer_observes_a_repeated_call_nudge_then_stop() -> Result<
     Ok(())
 }
 
+/// Serves the same 200 lines for every file.
+struct NotesFileSystem;
+
+#[async_trait]
+impl FileSystem for NotesFileSystem {
+    async fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        Ok(path.to_path_buf())
+    }
+
+    async fn open_beneath(
+        &self,
+        _root: &Path,
+        _path: &Path,
+    ) -> io::Result<Box<dyn AsyncRead + Send + Unpin>> {
+        let content: Vec<u8> = (0..200)
+            .flat_map(|line| format!("line {line} of the notes\n").into_bytes())
+            .collect();
+
+        Ok(Box::new(Cursor::new(content)))
+    }
+
+    async fn replace_beneath(
+        &self,
+        _root: &Path,
+        _path: &Path,
+        _expected: Option<Vec<u8>>,
+        _content: Vec<u8>,
+    ) -> io::Result<()> {
+        Err(io::Error::other("read-only fixture"))
+    }
+}
+
+/// Reads the same eight files in turn, again and again, and never answers:
+/// its task needs more than its 12,000-token window holds.
+#[derive(Default)]
+struct RereadingModel {
+    /// Requests answered so far.
+    requests: AtomicUsize,
+}
+
+#[async_trait]
+impl Model for RereadingModel {
+    async fn complete(&self, _request: ModelRequest) -> Result<ModelCompletion, ModelError> {
+        let requests = self.requests.fetch_add(1, Ordering::SeqCst);
+        let call = ToolCall::from_json(
+            format!("read-{requests}"),
+            "read",
+            &json!({"path": format!("anchor_{}.txt", requests % 8)}).to_string(),
+            None,
+        )?;
+
+        Ok(ModelCompletion::from_response(ModelResponse::ToolCall(
+            call,
+        )))
+    }
+
+    fn profile(&self) -> Option<ModelProfile> {
+        Some(ModelProfile::new(12_000))
+    }
+}
+
+#[tokio::test]
+async fn external_consumer_observes_a_turn_stopped_for_refetching_removed_results()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let model = Arc::new(RereadingModel::default());
+    let directory = tempfile::tempdir()?;
+    let harness = Harness::builder()
+        .model(Arc::clone(&model) as Arc<dyn Model>)
+        .build()?
+        .repository(repository_fixture::repository_with_host_git(
+            directory.path(),
+        ))
+        .file_system(NotesFileSystem)
+        .tools(ToolSet::empty().with_read());
+
+    // Act
+    let result = harness
+        .run_once("Review the anchor", extraction_schema()?)
+        .await;
+
+    // Assert
+    let error = result.expect_err("the fifth fetch of the removed result fails the turn");
+    assert!(matches!(
+        error,
+        TurnError::RemovedResultsRefetched { fetches: 5, ref tool, .. } if tool == "read"
+    ));
+    assert_eq!(error.kind(), ErrorKind::Repetition);
+    assert!(
+        error
+            .to_string()
+            .starts_with("the task does not fit the model's context window")
+    );
+    let requests = model.requests.load(Ordering::SeqCst);
+    assert!(requests <= 64, "{requests} requests");
+
+    Ok(())
+}
+
 #[cfg(feature = "sqlite")]
 struct FailingAfterWriteModel;
 
@@ -1710,6 +1821,7 @@ async fn explicit_options_support_both_entry_points_and_retain_history_after_rev
     );
     assert_eq!(once.report().output_corrections(), 0);
     assert_eq!(once.report().malformed_tool_calls(), 0);
+    assert_eq!(once.report().repaired_tool_calls(), []);
     assert_eq!(once.report().repetition_nudges(), 0);
     assert_eq!(once.report().context_overflow_recoveries(), 0);
     assert_eq!(once.report().context_summary_failures(), 0);

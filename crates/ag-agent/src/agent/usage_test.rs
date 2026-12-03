@@ -46,6 +46,30 @@ fn cost_sources_map_to_bases() {
 }
 
 #[test]
+fn an_endpoint_reported_cost_is_exact_and_keeps_its_basis() {
+    // Arrange
+    let mut reported = Cost::of(&Usage::default(), Pricing::new(1, 1));
+    reported.micro_usd = 860;
+    reported.pricing = PricingSource::Endpoint;
+    // Cache reads make a priced estimate an upper bound, not a reported
+    // amount.
+    let cached = ModelUsage {
+        cache_read_tokens: Some(400),
+        ..request_usage(1_000, 10)
+    };
+
+    // Act
+    let estimate = cost_estimate(reported, &cached, None);
+
+    // Assert
+    assert_eq!(
+        estimate,
+        CostEstimate::new(CostBasis::EndpointReported, 860)
+    );
+    assert!(!charged(Some(estimate)).upper_bound);
+}
+
+#[test]
 fn harness_costs_with_cache_reads_are_upper_bounds_unless_a_cache_price_applies() {
     // Arrange
     let cached = ModelUsage {

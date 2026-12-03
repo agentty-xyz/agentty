@@ -2,37 +2,7 @@
 
 use ag_remote::RelayStatus;
 
-use crate::presentation::remote_control::{
-    LIGHT_CELL, RemoteControlView, RemoteDeviceView, RemotePairingRequestView, RemoteRelayView,
-};
-
-/// Builds a view with one connected device, one idle device, and one
-/// pending pairing.
-fn view_with_devices(relay: Option<RemoteRelayView>) -> RemoteControlView {
-    RemoteControlView {
-        devices: vec![
-            RemoteDeviceView {
-                id: "phone".to_string(),
-                is_connected: true,
-                name: "Phone".to_string(),
-            },
-            RemoteDeviceView {
-                id: "tablet".to_string(),
-                is_connected: false,
-                name: "Tablet".to_string(),
-            },
-        ],
-        error: None,
-        notice: None,
-        pairing_requests: vec![RemotePairingRequestView {
-            confirmation: "K7QX".to_string(),
-            device_name: "Laptop".to_string(),
-            id: 1,
-        }],
-        relay,
-        selected_device_index: 0,
-    }
-}
+use crate::presentation::remote_control::{LIGHT_CELL, RemoteRelayView};
 
 #[test]
 fn relay_view_encodes_the_link_as_square_half_block_rows() {
@@ -73,16 +43,4 @@ fn relay_view_has_no_qr_code_for_a_link_too_long_to_encode() {
 
     // Assert
     assert_eq!(relay.qr_code, Vec::<String>::new());
-}
-
-#[test]
-fn connected_device_count_counts_only_connected_devices() {
-    // Arrange
-    let view = view_with_devices(None);
-
-    // Act
-    let connected = view.connected_device_count();
-
-    // Assert
-    assert_eq!(connected, 1);
 }

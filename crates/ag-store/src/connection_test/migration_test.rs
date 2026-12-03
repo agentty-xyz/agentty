@@ -2162,6 +2162,7 @@ VALUES ('session-a', 'writer', 'commit', 'ready', 5, 6);
                 worktree_id: "writer".into(),
             },
             owner: None,
+            restack: None,
             size: None,
             state: crate::TaskWorktreeState::Ready,
             updated_at: 6,
@@ -2218,6 +2219,101 @@ VALUES ('session-a', 'writer', 'graph', 'api', 'main', 'commit', 12, 'ready', 5,
     // Assert
     assert_eq!(kept, (12, 0));
     assert!(invalid.is_err());
+}
+
+/// Migration 143 reaches databases that already applied the later 144 to
+/// 147. Opening one applies it, keeps every task worktree record with no
+/// restack in progress, and accepts only a whole restack on a record with a
+/// base to move.
+#[tokio::test]
+async fn task_worktree_restack_migration_applies_after_later_numbers_and_keeps_records() {
+    const WHOLE_RESTACK: &str = "UPDATE task_worktree SET restack_from_commit = 'head', \
+                                 restack_from_base_ref = 'main', restack_from_base_commit = \
+                                 'commit' WHERE id = ?";
+
+    // Arrange
+    let directory = tempfile::tempdir().expect("database directory");
+    let path = directory.path().join("agentty.sqlite");
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true),
+        )
+        .await
+        .expect("legacy pool");
+    // Those databases predate every migration after 147.
+    let without_restack_migration = MIGRATOR
+        .iter()
+        .filter(|migration| migration.version != 143 && migration.version <= 147)
+        .cloned()
+        .collect::<Vec<_>>();
+    Migrator::with_migrations(without_restack_migration)
+        .run(&pool)
+        .await
+        .expect("later migrations first");
+    sqlx::raw_sql(
+        r"
+INSERT INTO project (id, path) VALUES (1, 'project');
+INSERT INTO session (id, model, base_branch, status, project_id)
+VALUES ('session-a', 'gpt-5.6-sol', 'main', 'Review', 1);
+INSERT INTO task_worktree (session_id, id, graph_id, node_id, base_ref, base_commit,
+                           state, created_at, updated_at)
+VALUES ('session-a', 'writer', 'graph', 'api', 'main', 'commit', 'ready', 5, 6);
+INSERT INTO task_worktree (session_id, id, base_commit, state, created_at, updated_at)
+VALUES ('session-a', 'ownerless', 'commit', 'ready', 7, 8);
+",
+    )
+    .execute(&pool)
+    .await
+    .expect("task worktrees");
+    pool.close().await;
+
+    // Act
+    let database = Database::open(&path).await.expect("migrated database");
+    let versions = sqlx::query_scalar::<_, i64>(
+        "SELECT version FROM _sqlx_migrations WHERE version >= 143 ORDER BY version",
+    )
+    .fetch_all(database.pool())
+    .await
+    .expect("applied migrations");
+    let restacks = database
+        .task_worktrees()
+        .list_task_worktrees("session-a")
+        .await
+        .expect("kept records")
+        .into_iter()
+        .map(|row| (row.id.worktree_id, row.base_commit, row.restack))
+        .collect::<Vec<_>>();
+    let partial = sqlx::query("UPDATE task_worktree SET restack_from_commit = 'head'")
+        .execute(database.pool())
+        .await;
+    let without_base_branch = sqlx::query(WHOLE_RESTACK)
+        .bind("ownerless")
+        .execute(database.pool())
+        .await;
+    let accepted = sqlx::query(WHOLE_RESTACK)
+        .bind("writer")
+        .execute(database.pool())
+        .await;
+
+    // Assert
+    assert!(versions.contains(&143), "{versions:?}");
+    assert!(versions.contains(&147), "{versions:?}");
+    assert_eq!(
+        restacks,
+        [
+            ("writer".to_string(), Some("commit".to_string()), None),
+            ("ownerless".to_string(), Some("commit".to_string()), None),
+        ]
+    );
+    assert!(partial.is_err(), "a restack is stored whole");
+    assert!(
+        without_base_branch.is_err(),
+        "a restack needs a base branch to move"
+    );
+    assert!(accepted.is_ok());
 }
 
 #[tokio::test]

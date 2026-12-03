@@ -390,11 +390,8 @@ async fn prepare_turn_workspace(
                     Ok(PreparedTurnWorkspace { base_branch, env, snapshot })
                 }, |_: &SessionError| Outcome::Failed)
                 .await?;
-            // An automatic turn takes up no review work the user left.
-            if turn_metadata.automatic_batch().is_none() {
-                SessionWorkerService::prepare_review_comment_turn(context, turn_metadata, prompt)
-                    .await?;
-            }
+            SessionWorkerService::prepare_review_comment_turn(context, turn_metadata, prompt)
+                .await?;
 
             Ok(workspace)
         } => result,
@@ -598,9 +595,15 @@ fn attach_orchestrator_brief<'a>(
 
             return;
         }
-        if !turn_metadata.is_user_chat_turn() {
+        // A user's turn reads a brief only when the worker started it as a
+        // read-only orchestrator turn, and stays read-only whether or not
+        // its brief can still be built, since its lease is a shared
+        // reader's; a turn started as ordinary chat never reads one, even
+        // when the orchestrator is switched on as it runs.
+        if !turn_metadata.reads_only || !turn_metadata.is_user_chat_turn() {
             return;
         }
+        request.permission_mode = PermissionMode::ReadOnly;
         if let Some(turn) = context
             .orchestration
             .briefs
@@ -649,14 +652,14 @@ async fn title_request(
 }
 
 /// Warms the session's cargo cache for a turn of `turn_metadata` in `env`,
-/// in the background, so it never delays or fails the turn. An automatic
-/// turn builds nothing, so it warms nothing.
+/// in the background, so it never delays or fails the turn. A read-only
+/// orchestrator turn builds nothing, so it warms nothing.
 fn warm_cargo_cache(
     context: &SessionWorkerContext,
     turn_metadata: &TurnMetadata,
     env: &ResolvedEnv,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    if turn_metadata.automatic_batch().is_some() {
+    if turn_metadata.is_read_only_orchestrator_turn() {
         return None;
     }
 
@@ -669,14 +672,14 @@ fn warm_cargo_cache(
     )
 }
 
-/// The branch effects a turn of `turn_metadata` may run: none for an
-/// automatic turn, which never commits or pushes, and `effects` for every
-/// other turn.
+/// The branch effects a turn of `turn_metadata` may run: none for a
+/// read-only orchestrator turn, which never commits or pushes, and
+/// `effects` for every other turn.
 pub(super) fn branch_effects_of(
     turn_metadata: &TurnMetadata,
     effects: post_turn::BranchEffects,
 ) -> post_turn::BranchEffects {
-    if turn_metadata.automatic_batch().is_some() {
+    if turn_metadata.is_read_only_orchestrator_turn() {
         post_turn::BranchEffects::Withheld
     } else {
         effects
@@ -709,7 +712,7 @@ async fn take_sandbox_escapes(
     request_kind: &AgentRequestKind,
 ) -> SandboxEscapes {
     if turn_metadata.session_agent.kind() != AgentKind::Harness
-        || turn_metadata.automatic_batch().is_some()
+        || turn_metadata.is_read_only_orchestrator_turn()
         || request_kind.protocol_profile() != ProtocolRequestProfile::SessionTurn
     {
         return SandboxEscapes::Unavailable;

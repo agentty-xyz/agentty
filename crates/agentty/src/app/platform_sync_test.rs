@@ -33,8 +33,8 @@ use crate::infra::db::{
 };
 use crate::infra::platform::{
     AccessToken, ClaimId, DeviceAuthorization, DeviceCode, PlatformAccount, PlatformClient,
-    PlatformError, RegisteredInstance, SignIn, SyncError, SyncHolder, SyncStart, SyncTask,
-    SyncTaskRef, SyncWork, SyncWorkInProgress,
+    PlatformError, RegisteredInstance, SignIn, SyncError, SyncHolder, SyncProjects, SyncStart,
+    SyncTask, SyncTaskRef, SyncWork, SyncWorkInProgress,
 };
 use crate::test_support;
 
@@ -44,6 +44,8 @@ const PLATFORM_URL: &str = "https://platform.example";
 const ORIGIN: &str = "https://user:secret@github.com/agentty-xyz/agentty.git";
 /// First message of the test sessions.
 const MESSAGE: &str = "Fix the relay reconnect\n\nIt drops after a suspend.";
+/// Sync project the test project names.
+const SYNC_PROJECT: &str = "agentty";
 /// Claim the scripted platform issues.
 const CLAIM: &str = "clm_secret";
 
@@ -57,6 +59,8 @@ struct ScriptedSync {
     calls: Mutex<Vec<String>>,
     /// Released once per start that may answer, when set.
     gate: Option<Arc<Notify>>,
+    /// Answers of project list requests in order.
+    lists: Mutex<VecDeque<Result<SyncProjects, SyncError>>>,
     /// Answers of finish and release requests in order; `Ok` once they run
     /// out.
     settle_answers: Mutex<VecDeque<Result<(), SyncError>>>,
@@ -150,6 +154,14 @@ impl PlatformClient for ScriptedSync {
 
     async fn revoke_token(&self, _token: &AccessToken) -> Result<(), PlatformError> {
         Ok(())
+    }
+
+    async fn list_sync_projects(&self, _token: &AccessToken) -> Result<SyncProjects, SyncError> {
+        self.lists
+            .lock()
+            .expect("lists")
+            .pop_front()
+            .expect("an answer for every list")
     }
 
     async fn start_sync_work(
@@ -295,6 +307,13 @@ async fn connect_sync_app(
         .upsert_setting(SettingName::PlatformSignIn, &stored.to_string())
         .await
         .expect("sign-in should save");
+    let project_id = app.active_project_id();
+    app.services
+        .db()
+        .settings()
+        .upsert_project_setting(project_id, SettingName::SyncProject, SYNC_PROJECT)
+        .await
+        .expect("the Sync project should save");
     let sync = platform.sync;
     app.enable_platform(
         platform,
@@ -652,6 +671,7 @@ async fn a_first_message_waits_for_the_task_it_is_given_then_starts() {
     let works = platform.works();
     assert_eq!(works.len(), 1);
     assert_eq!(works[0].repository, "github.com/agentty-xyz/agentty");
+    assert_eq!(works[0].project, SYNC_PROJECT);
     assert_eq!(works[0].title, "Fix the relay reconnect");
     assert_eq!(works[0].brief, MESSAGE);
     assert_eq!(
@@ -734,6 +754,98 @@ async fn a_conflict_starts_as_separate_work_naming_the_task_it_is_not() {
 }
 
 #[tokio::test]
+async fn a_project_that_names_no_sync_project_starts_its_sessions_without_a_request() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(Vec::new()));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    app.services
+        .db()
+        .settings()
+        .upsert_project_setting(app.active_project_id(), SettingName::SyncProject, "")
+        .await
+        .expect("the Sync project should save");
+
+    // Act
+    let session_id = start_first_message(&mut app, &runs).await;
+    drive_until(&mut app, |app| has_started(app, &session_id)).await;
+
+    // Assert
+    assert_eq!(platform.works(), Vec::new());
+    assert_eq!(notice(&app, &session_id), None);
+    assert!(
+        app.services
+            .db()
+            .platform_tasks()
+            .load_platform_task(&session_id)
+            .await
+            .expect("load")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_unavailable_project_marks_its_choice_stale() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(vec![Err(
+        SyncError::ProjectUnavailable {
+            message: Some("No such project.".to_string()),
+        },
+    )]));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let before = app.sync_project_row().is_stale;
+
+    // Act
+    let session_id = start_first_message(&mut app, &runs).await;
+    drive_until(&mut app, |app| has_started(app, &session_id)).await;
+
+    // Assert
+    assert!(!before);
+    let notice = notice(&app, &session_id).expect("notice");
+    assert!(notice.contains("No such project."));
+    assert!(notice.contains("Choose it again in the Platform tab"));
+    assert!(app.sync_project_row().is_stale);
+    assert_eq!(app.sync_project_row().key, Some(SYNC_PROJECT));
+}
+
+#[tokio::test]
+async fn asking_again_after_the_project_dropped_its_sync_project_starts_without_a_task() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(Vec::new()));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = create_session(&mut app, &runs).await;
+    record_check(&app, &session_id).await;
+    app.services
+        .db()
+        .platform_tasks()
+        .recover_platform_tasks()
+        .await
+        .expect("recovery");
+    app.services
+        .db()
+        .settings()
+        .upsert_project_setting(app.active_project_id(), SettingName::SyncProject, "")
+        .await
+        .expect("the Sync project should save");
+    app.show_waiting_platform_tasks(app.active_project_id())
+        .await;
+
+    // Act
+    app.ask_platform_task_again(&session_id).await;
+    drive_until(&mut app, |app| has_started(app, &session_id)).await;
+
+    // Assert
+    assert_eq!(platform.works(), Vec::new());
+    assert!(
+        notice(&app, &session_id)
+            .is_some_and(|notice| notice.contains("changed while the start waited"))
+    );
+    assert_eq!(
+        platform_task(&app, &session_id).await.state,
+        PlatformTaskState::Resolved
+    );
+}
+
+#[tokio::test]
 async fn sync_never_keeps_a_session_from_starting() {
     // Arrange: the answer, the notice it leaves, then whether Sync stays on.
     let cases = [
@@ -746,6 +858,20 @@ async fn sync_never_keeps_a_session_from_starting() {
             Err(SyncError::SyncDisabled),
             "the platform no longer offers Sync to this account",
             false,
+        ),
+        (
+            Err(SyncError::MilestoneRequired {
+                message: Some("No open milestone of project agentty fits this work.".to_string()),
+            }),
+            "This session started without a task. No open milestone of project agentty fits this \
+             work.",
+            true,
+        ),
+        (
+            Err(SyncError::MilestoneRequired { message: None }),
+            "This session started without a task. No open milestone of the platform's Sync fits \
+             this work. Create one",
+            true,
         ),
     ];
 
@@ -1928,4 +2054,92 @@ async fn a_conflict_names_the_milestone_of_the_task_another_session_holds() {
             "{notice}"
         );
     }
+}
+
+#[tokio::test]
+async fn an_unavailable_answer_marks_only_the_key_it_was_sent_with() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(Vec::new()));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = create_session(&mut app, &runs).await;
+
+    // Act
+    app.mark_sync_project_unavailable(&session_id, "notes")
+        .await;
+    let after_other_key = app.sync_project_row().is_stale;
+    app.mark_sync_project_unavailable(&session_id, SYNC_PROJECT)
+        .await;
+    let after_chosen_key = app.sync_project_row().is_stale;
+    app.mark_sync_project_available(&session_id, "notes").await;
+    let still_marked = app.sync_project_row().is_stale;
+    app.mark_sync_project_available(&session_id, SYNC_PROJECT)
+        .await;
+
+    // Assert
+    assert!(!after_other_key);
+    assert!(after_chosen_key);
+    assert!(still_marked);
+    assert!(!app.sync_project_row().is_stale);
+}
+
+#[tokio::test]
+async fn a_task_the_platform_gives_clears_the_unavailable_mark() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(vec![Ok(start(true))]));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = create_session(&mut app, &runs).await;
+    app.mark_sync_project_unavailable(&session_id, SYNC_PROJECT)
+        .await;
+    let before = app.sync_project_row().is_stale;
+
+    // Act
+    let session_id = start_first_message(&mut app, &runs).await;
+    drive_until(&mut app, |app| has_started(app, &session_id)).await;
+
+    // Assert
+    assert!(before);
+    assert!(!app.sync_project_row().is_stale);
+}
+
+#[tokio::test]
+async fn signing_out_forgets_the_unavailable_marks() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(Vec::new()));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = create_session(&mut app, &runs).await;
+    app.mark_sync_project_unavailable(&session_id, SYNC_PROJECT)
+        .await;
+
+    // Act
+    sign_out_and_in_again(&mut app, &platform).await;
+
+    // Assert
+    assert!(!app.sync_project_row().is_stale);
+    assert_eq!(app.sync_project_row().key, Some(SYNC_PROJECT));
+}
+
+#[tokio::test]
+async fn a_conflict_answered_after_the_project_changed_its_sync_project_asks_nothing() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(vec![conflict()]));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = start_first_message(&mut app, &runs).await;
+    drive_until(&mut app, |app| {
+        app.platform.task_choice(&session_id) == Some(PlatformTaskChoice::Conflict)
+    })
+    .await;
+    app.services
+        .db()
+        .settings()
+        .upsert_project_setting(app.active_project_id(), SettingName::SyncProject, "notes")
+        .await
+        .expect("the Sync project should save");
+
+    // Act
+    app.take_over_platform_task(&session_id).await;
+    drive_until(&mut app, |app| has_started(app, &session_id)).await;
+
+    // Assert
+    assert_eq!(platform.works().len(), 1);
+    assert!(notice(&app, &session_id).is_some_and(|notice| notice.contains("changed while")));
 }

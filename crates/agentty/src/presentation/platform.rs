@@ -135,6 +135,19 @@ pub enum PlatformAccess {
     Waitlisted,
 }
 
+/// The Sync project the active project names, as the Platform tab shows it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SyncProjectRow<'a> {
+    /// Key of the chosen Sync project, or `None` while the project names
+    /// none and its sessions start no task.
+    pub key: Option<&'a str>,
+    /// Whether the platform answered that the chosen project is not
+    /// available to the account.
+    pub is_stale: bool,
+    /// Display name of the active project.
+    pub project_name: &'a str,
+}
+
 /// State the Platform tab renders: the sign-in and, once registered, the
 /// remote control that runs through the platform's relay.
 #[derive(Clone, Copy, Debug)]
@@ -143,20 +156,8 @@ pub struct PlatformTabView<'a> {
     pub platform: &'a PlatformView,
     /// Relay link, pairing, and paired-device state.
     pub remote_control: &'a RemoteControlView,
-}
-
-impl PlatformTabView<'_> {
-    /// Returns the Platform tab's header label, which counts the connected
-    /// devices while remote control runs.
-    pub fn tab_label(&self) -> String {
-        match self.remote_control.relay {
-            Some(_) => format!(
-                "Platform ({} online)",
-                self.remote_control.connected_device_count()
-            ),
-            None => "Platform".to_string(),
-        }
-    }
+    /// Sync project the active project names.
+    pub sync_project: SyncProjectRow<'a>,
 }
 
 #[cfg(test)]

@@ -597,6 +597,61 @@ async fn fetch_review_request_attention_authenticates_and_routes_to_github_adapt
 }
 
 #[tokio::test]
+async fn fetch_review_request_checks_authenticates_and_reads_no_review_threads() {
+    // Arrange
+    let remote = github_remote();
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "gh",
+                &["auth", "status", "--hostname", "github.com"],
+            )
+        })
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command.executable == "gh"
+                && command
+                    .arguments
+                    .iter()
+                    .any(|argument| argument.contains("headRefOid mergeable"))
+        })
+        .returning(|_| {
+            Box::pin(async {
+                Ok(success_output(
+                    r#"[{"data":{"repository":{"pullRequest":{"headRefOid":"abc123","mergeable":"CONFLICTING","statusCheckRollup":null}}}}]"#
+                        .to_string(),
+                ))
+            })
+        });
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let checks = client
+        .fetch_review_request_checks(remote, "#42".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(
+        checks,
+        Ok(ReviewRequestAttention {
+            has_merge_conflict: true,
+            head_commit: "abc123".to_string(),
+            ..ReviewRequestAttention::default()
+        })
+    );
+}
+
+#[tokio::test]
 async fn rerun_failed_checks_authenticates_and_reruns_each_distinct_workflow_run_once() {
     // Arrange
     let remote = github_remote();
@@ -753,6 +808,332 @@ async fn merge_review_request_refuses_gitlab_merge_requests() {
             reason: "Agentty merges only GitHub pull requests".to_string(),
         })
     );
+}
+
+#[tokio::test]
+async fn mark_ready_for_review_runs_gh_pr_ready_after_authentication() {
+    // Arrange
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "gh",
+                &["pr", "ready", "42", "--repo", "agentty-xyz/agentty"],
+            )
+        })
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let result = client
+        .mark_ready_for_review(github_remote(), "#42".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn mark_ready_for_review_reports_a_failed_gh_pr_ready() {
+    // Arrange
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .withf(|command| command.arguments[..2] == ["pr", "ready"])
+        .returning(|_| Box::pin(async { Ok(failure_output("HTTP 502".to_string())) }));
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let result = client
+        .mark_ready_for_review(github_remote(), "#42".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(
+        result,
+        Err(ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            message: "mark pull request ready for review: HTTP 502".to_string(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn retarget_review_request_runs_gh_pr_edit_base_after_authentication() {
+    // Arrange
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "gh",
+                &[
+                    "pr",
+                    "edit",
+                    "42",
+                    "--repo",
+                    "agentty-xyz/agentty",
+                    "--base",
+                    "feature/base",
+                ],
+            )
+        })
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let result = client
+        .retarget_review_request(
+            github_remote(),
+            "#42".to_string(),
+            "feature/base".to_string(),
+        )
+        .await;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn retarget_review_request_reports_a_failed_gh_pr_edit() {
+    // Arrange
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .withf(|command| command.arguments[..2] == ["pr", "edit"])
+        .returning(|_| Box::pin(async { Ok(failure_output("HTTP 422".to_string())) }));
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let result = client
+        .retarget_review_request(github_remote(), "#42".to_string(), "main".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(
+        result,
+        Err(ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            message: "change pull-request base branch: HTTP 422".to_string(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn retarget_review_request_refuses_a_branch_read_as_an_option_before_any_command() {
+    // Arrange
+    let client = RealReviewRequestClient::new(Arc::new(MockForgeCommandRunner::new()));
+
+    for target_branch in ["--draft", "-b", "", "  "] {
+        // Act
+        let result = client
+            .retarget_review_request(
+                github_remote(),
+                "#42".to_string(),
+                target_branch.to_string(),
+            )
+            .await;
+
+        // Assert
+        assert_eq!(
+            result,
+            Err(ReviewRequestError::OperationFailed {
+                forge_kind: ForgeKind::GitHub,
+                message: format!(
+                    "invalid pull-request base branch: `{}`",
+                    target_branch.escape_debug()
+                ),
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn mark_ready_and_retarget_refuse_a_malformed_display_id_before_any_command() {
+    // Arrange
+    let client = RealReviewRequestClient::new(Arc::new(MockForgeCommandRunner::new()));
+
+    // Act
+    let mark_ready = client
+        .mark_ready_for_review(github_remote(), "--web".to_string())
+        .await;
+    let retarget = client
+        .retarget_review_request(github_remote(), "!42".to_string(), "main".to_string())
+        .await;
+
+    // Assert
+    assert!(matches!(
+        mark_ready,
+        Err(ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            ..
+        })
+    ));
+    assert!(matches!(
+        retarget,
+        Err(ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
+async fn mark_ready_for_review_runs_glab_mr_update_after_authentication() {
+    // Arrange
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "glab",
+                &[
+                    "mr",
+                    "update",
+                    "42",
+                    "--repo",
+                    "https://gitlab.com/agentty-xyz/agentty",
+                    "--ready",
+                    "--yes",
+                ],
+            )
+        })
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command.arguments[..2] == ["mr", "view"])
+        .returning(|_| {
+            Box::pin(async { Ok(success_output(r#"{"draft":false,"iid":42,"source_branch":"a","state":"opened","target_branch":"main","title":"t","web_url":"u"}"#.to_string())) })
+        });
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let result = client
+        .mark_ready_for_review(gitlab_remote(), "!42".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn retarget_review_request_runs_glab_mr_update_target_branch_after_authentication() {
+    // Arrange
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "glab",
+                &[
+                    "mr",
+                    "update",
+                    "42",
+                    "--repo",
+                    "https://gitlab.com/agentty-xyz/agentty",
+                    "--target-branch",
+                    "feature/base",
+                    "--yes",
+                ],
+            )
+        })
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let result = client
+        .retarget_review_request(
+            gitlab_remote(),
+            "!42".to_string(),
+            "feature/base".to_string(),
+        )
+        .await;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn mark_ready_and_retarget_refuse_invalid_gitlab_input_before_any_command() {
+    // Arrange
+    let client = RealReviewRequestClient::new(Arc::new(MockForgeCommandRunner::new()));
+
+    // Act
+    let mark_ready = client
+        .mark_ready_for_review(gitlab_remote(), "--web".to_string())
+        .await;
+    let bad_id = client
+        .retarget_review_request(gitlab_remote(), "--web".to_string(), "main".to_string())
+        .await;
+    let bad_branch = client
+        .retarget_review_request(gitlab_remote(), "!42".to_string(), "--draft".to_string())
+        .await;
+
+    // Assert
+    for result in [mark_ready, bad_id, bad_branch] {
+        assert!(matches!(
+            result,
+            Err(ReviewRequestError::OperationFailed {
+                forge_kind: ForgeKind::GitLab,
+                ..
+            })
+        ));
+    }
 }
 
 /// Returns a merge input for a ready review request `#42`.

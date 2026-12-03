@@ -1,12 +1,14 @@
 //! Repository-level git command execution and metadata lookups, such as the
 //! remote URL, main repository root, and main checkout working tree.
 
+use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ag_telemetry::{Context, Outcome, Span, TraceContextExt};
 use tokio::io::AsyncWriteExt;
@@ -15,6 +17,7 @@ use tokio::task::{JoinError, spawn_blocking};
 use tokio::time;
 
 use super::error::GitError;
+use super::host_config::{self, ListingKey};
 
 /// Maximum time one local asynchronous git subprocess may run.
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -169,17 +172,30 @@ impl AsyncGitCommand {
 fn git_subcommand<'argument>(
     arguments: impl IntoIterator<Item = &'argument str>,
 ) -> Option<&'argument str> {
-    let mut arguments = arguments.into_iter();
-    while let Some(argument) = arguments.next() {
-        if argument == "-c" {
-            arguments.next();
+    let arguments = arguments.into_iter().collect::<Vec<_>>();
+
+    git_subcommand_index(&arguments).map(|index| arguments[index])
+}
+
+/// Returns the position of the git subcommand in `arguments`; see
+/// [`git_subcommand`].
+fn git_subcommand_index(arguments: &[&str]) -> Option<usize> {
+    let mut index = 0;
+    while let Some(argument) = arguments.get(index) {
+        if matches!(
+            *argument,
+            "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace"
+        ) {
+            index += 2;
 
             continue;
         }
 
         if !argument.starts_with('-') {
-            return Some(argument);
+            return Some(index);
         }
+
+        index += 1;
     }
 
     None
@@ -430,8 +446,7 @@ pub(super) async fn run_git_command(
 }
 
 /// Runs a git command in `repo_path` as [`run_git_command`] does, reading
-/// history without a commit-graph file and fetching no missing object,
-/// which would run what the repository configures.
+/// history without a commit-graph file.
 ///
 /// # Errors
 /// Returns what [`run_git_command`] returns.
@@ -444,8 +459,7 @@ pub(super) async fn run_history_git_command(
     arguments.extend(args);
 
     run_git_command_with_runner(
-        AsyncGitCommand::new(repo_path, arguments)
-            .with_environment(vec![("GIT_NO_LAZY_FETCH".to_string(), "1".to_string())]),
+        AsyncGitCommand::new(repo_path, arguments),
         &error_context,
         &ProcessAsyncGitCommandRunner,
     )
@@ -603,25 +617,35 @@ async fn run_git_command_with_timeout(
 ) -> Result<AsyncGitCommandOutput, GitError> {
     let git_invocation = format_git_invocation_from_strings(&command.arguments);
     let span = GitCommandSpan::start(command.arguments.iter().map(String::as_str));
-    let mut process = AsyncCommand::new("git");
-    process
-        .args(&command.arguments)
-        .current_dir(&command.repo_path)
-        .stdin(if command.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    apply_non_interactive_environment_async(&mut process, &command.arguments);
-    for (key, value) in &command.environment {
-        process.env(key, value);
-    }
-    let stdin = command.stdin;
-    let max_stdout = command.max_stdout;
     let run = async move {
+        let overrides = command
+            .environment
+            .iter()
+            .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+            .collect::<Vec<_>>();
+        let hook_event_keys = if disables_hooks(command.arguments.iter().map(String::as_str)) {
+            configured_hook_event_keys_async(&command.repo_path, &overrides)
+                .await
+                .map_err(std::io::Error::other)?
+        } else {
+            Vec::new()
+        };
+        let mut process = AsyncCommand::new("git");
+        process
+            .args(pin_transport_programs(&command.arguments))
+            .current_dir(&command.repo_path)
+            .stdin(if command.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        apply_non_interactive_environment_async(&mut process, &command.arguments, &hook_event_keys);
+        process.envs(overrides);
+        let stdin = command.stdin;
+        let max_stdout = command.max_stdout;
         let mut child = process.spawn()?;
         let input = child.stdin.take();
         // Written beside the read of the output, so neither pipe can fill
@@ -767,16 +791,27 @@ where
     Key: AsRef<std::ffi::OsStr>,
     Value: AsRef<std::ffi::OsStr>,
 {
+    let overrides = environment
+        .iter()
+        .map(|(key, value)| (key.as_ref().to_os_string(), value.as_ref().to_os_string()))
+        .collect::<Vec<_>>();
+    let hook_event_keys = if disables_hooks(args.iter().copied()) {
+        configured_hook_event_keys_sync(repo_path, &overrides).map_err(|stderr| {
+            GitError::CommandFailed {
+                command: format_git_invocation(args),
+                stderr,
+            }
+        })?
+    } else {
+        Vec::new()
+    };
     let mut command = Command::new("git");
     command
-        .args(args)
+        .args(pin_transport_programs(args))
         .current_dir(repo_path)
         .stdin(Stdio::null());
-    apply_non_interactive_environment(&mut command, args);
-
-    for (key, value) in environment {
-        command.env(key, value);
-    }
+    apply_non_interactive_environment(&mut command, args, &hook_event_keys);
+    command.envs(overrides);
 
     let span = GitCommandSpan::start(args.iter().copied());
     match command.output() {
@@ -812,42 +847,230 @@ pub(super) const NO_HOOKS_DIRECTORY: &str = "/dev/null";
 /// that the pre-commit readiness check resolves.
 const CONFIGURATION_READERS: [&str; 2] = ["config", "rev-parse"];
 
+/// Returns the `hook.<name>.event` keys of every hook defined in the
+/// configuration Git reads in `repo_path` under `overrides`, reusing an
+/// earlier listing while its files are unchanged; see [`host_config`].
+///
+/// # Errors
+/// Returns the reason when Git cannot list its configuration, such as a
+/// configuration file it cannot parse.
+fn configured_hook_event_keys_sync(
+    repo_path: &Path,
+    overrides: &[(OsString, OsString)],
+) -> Result<Vec<OsString>, String> {
+    let key = ListingKey::new(repo_path, overrides.to_vec());
+    if let Some(hook_event_keys) = host_config::LISTINGS.hook_event_keys(&key) {
+        return Ok(hook_event_keys);
+    }
+
+    let started = SystemTime::now();
+    let mut listings = vec![listing_stdout(list_configuration_sync(
+        repo_path, overrides, None,
+    ))?];
+    let mut listed = BTreeSet::new();
+    while let Some(file) = host_config::next_unread_include(&listings, &key, &listed) {
+        let unread = list_configuration_sync(repo_path, overrides, Some(&file));
+        listings.extend(unread_listing(unread, &listed)?);
+        listed.insert(file);
+    }
+
+    Ok(host_config::LISTINGS.remember(key, started, &listings))
+}
+
+/// Lists the configuration Git reads in `repo_path`, or only `file` and
+/// what it includes.
+fn list_configuration_sync(
+    repo_path: &Path,
+    overrides: &[(OsString, OsString)],
+    file: Option<&Path>,
+) -> std::io::Result<Output> {
+    let mut command = Command::new("git");
+    command
+        .args(host_config::LISTING_ARGUMENTS)
+        .current_dir(repo_path)
+        .stdin(Stdio::null());
+    if let Some(file) = file {
+        command.arg("--file").arg(file);
+    }
+    apply_non_interactive_environment(&mut command, &host_config::LISTING_ARGUMENTS, &[]);
+    command
+        .envs(overrides.iter().cloned())
+        .env_remove(host_config::LISTING_ONLY_FILE);
+
+    command.output()
+}
+
+/// Returns what [`configured_hook_event_keys_sync`] returns, listing the
+/// configuration through cancellable processes.
+///
+/// # Errors
+/// Returns the reason when Git cannot list its configuration.
+async fn configured_hook_event_keys_async(
+    repo_path: &Path,
+    overrides: &[(OsString, OsString)],
+) -> Result<Vec<OsString>, String> {
+    let key = ListingKey::new(repo_path, overrides.to_vec());
+    if let Some(hook_event_keys) = host_config::LISTINGS.hook_event_keys(&key) {
+        return Ok(hook_event_keys);
+    }
+
+    let started = SystemTime::now();
+    let mut listings = vec![listing_stdout(
+        list_configuration_async(repo_path, overrides, None).await,
+    )?];
+    let mut listed = BTreeSet::new();
+    while let Some(file) = host_config::next_unread_include(&listings, &key, &listed) {
+        let unread = list_configuration_async(repo_path, overrides, Some(&file)).await;
+        listings.extend(unread_listing(unread, &listed)?);
+        listed.insert(file);
+    }
+
+    Ok(host_config::LISTINGS.remember(key, started, &listings))
+}
+
+/// Lists configuration as [`list_configuration_sync`] does, through a
+/// process that stops when the command is dropped.
+async fn list_configuration_async(
+    repo_path: &Path,
+    overrides: &[(OsString, OsString)],
+    file: Option<&Path>,
+) -> std::io::Result<Output> {
+    let mut command = AsyncCommand::new("git");
+    command
+        .args(host_config::LISTING_ARGUMENTS)
+        .current_dir(repo_path)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(file) = file {
+        command.arg("--file").arg(file);
+    }
+    let listing_arguments = host_config::LISTING_ARGUMENTS.map(String::from);
+    apply_non_interactive_environment_async(&mut command, &listing_arguments, &[]);
+    command
+        .envs(overrides.iter().cloned())
+        .env_remove(host_config::LISTING_ONLY_FILE);
+
+    command.output().await
+}
+
+/// Returns the standard output of the listing of every file Git reads.
+///
+/// # Errors
+/// Returns why the listing failed: without it the host cannot tell which
+/// hooks the command would run.
+fn listing_stdout(output: std::io::Result<Output>) -> Result<Vec<u8>, String> {
+    let output = output.map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        let detail = command_output_detail(&output.stdout, &output.stderr);
+
+        return Err(format!("Git could not list its configuration: {detail}"));
+    }
+
+    Ok(output.stdout)
+}
+
+/// Returns the standard output of the listing of a file Git did not read,
+/// after the files already `listed`; nothing when Git exits with an error,
+/// such as for a file it cannot parse, from which a later Git process would
+/// run no hook either, since it would stop on that file too.
+///
+/// # Errors
+/// Returns an error past [`host_config::MAX_UNREAD_INCLUDES`] files, and
+/// when the listing did not run to an exit, so its file stays unknown.
+fn unread_listing(
+    output: std::io::Result<Output>,
+    listed: &BTreeSet<PathBuf>,
+) -> Result<Option<Vec<u8>>, String> {
+    if listed.len() >= host_config::MAX_UNREAD_INCLUDES {
+        return Err(format!(
+            "Git configuration includes more than {} files it does not read here; remove \
+             conditional includes (`includeIf`) that never match so Agentty can check them for \
+             hooks",
+            host_config::MAX_UNREAD_INCLUDES
+        ));
+    }
+
+    let output = output.map_err(|error| error.to_string())?;
+    match output.status.code() {
+        Some(0) => Ok(Some(output.stdout)),
+        Some(_) => Ok(None),
+        None => Err("Git stopped while listing its configuration".to_string()),
+    }
+}
+
+/// The variable through which a parent Git passes its `-c` options to its
+/// children. Inherited from a hook or another Git, it could set again a hook
+/// event the host clears, so every host command and listing drops it.
+const INHERITED_COMMAND_LINE_CONFIGURATION: &str = "GIT_CONFIG_PARAMETERS";
+
 /// Disables optional index writes and interactive prompts for Git subprocesses.
 /// Required locks for staging, commits, and other mutations remain enabled.
-/// See [`trusted_history_environment`] for the history Git reads and
-/// [`host_configuration`] for the programs it runs.
-fn apply_non_interactive_environment(command: &mut Command, args: &[&str]) {
-    let git_ssh_command = batch_mode_ssh_command(std::env::var("GIT_SSH_COMMAND").ok());
-
+/// See [`host_environment`] for the rest of the environment.
+fn apply_non_interactive_environment(
+    command: &mut Command,
+    args: &[&str],
+    hook_event_keys: &[OsString],
+) {
     command
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never")
-        .env("GIT_SSH_COMMAND", git_ssh_command)
-        .envs(trusted_history_environment())
-        .envs(host_configuration(
-            std::env::var("GIT_CONFIG_COUNT").ok(),
+        .env_remove(INHERITED_COMMAND_LINE_CONFIGURATION)
+        .envs(host_environment(
             disables_hooks(args.iter().copied()),
+            hook_event_keys,
         ));
 }
 
 /// Disables optional index writes and interactive prompts for async Git
 /// running `args`.
-/// See [`trusted_history_environment`] for the history Git reads and
-/// [`host_configuration`] for the programs it runs.
-fn apply_non_interactive_environment_async(command: &mut AsyncCommand, args: &[String]) {
-    let git_ssh_command = batch_mode_ssh_command(std::env::var("GIT_SSH_COMMAND").ok());
-
+/// See [`host_environment`] for the rest of the environment.
+fn apply_non_interactive_environment_async(
+    command: &mut AsyncCommand,
+    args: &[String],
+    hook_event_keys: &[OsString],
+) {
     command
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never")
-        .env("GIT_SSH_COMMAND", git_ssh_command)
-        .envs(trusted_history_environment())
-        .envs(host_configuration(
-            std::env::var("GIT_CONFIG_COUNT").ok(),
+        .env_remove(INHERITED_COMMAND_LINE_CONFIGURATION)
+        .envs(host_environment(
             disables_hooks(args.iter().map(String::as_str)),
+            hook_event_keys,
         ));
+}
+
+/// Returns the environment of every host Git command: no optional index
+/// writes, no prompts, SSH in batch mode, the history the objects record
+/// (see [`trusted_history_environment`]), no fetch of a missing object, and
+/// the [`host_configuration`] that keeps Git from running other programs.
+///
+/// A missing object in a partial clone would make Git fetch it from the
+/// promisor remote, running the transport programs the repository
+/// configures, such as `remote.<name>.uploadpack`, where no command line
+/// can name another.
+fn host_environment(
+    disable_hooks: bool,
+    hook_event_keys: &[OsString],
+) -> Vec<(OsString, OsString)> {
+    let git_ssh_command = batch_mode_ssh_command(std::env::var("GIT_SSH_COMMAND").ok());
+    let mut environment = [
+        ("GIT_OPTIONAL_LOCKS", "0"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GCM_INTERACTIVE", "never"),
+        ("GIT_NO_LAZY_FETCH", "1"),
+    ]
+    .into_iter()
+    .chain(trusted_history_environment())
+    .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+    .collect::<Vec<_>>();
+    environment.push(("GIT_SSH_COMMAND".into(), git_ssh_command.into()));
+    environment.extend(
+        host_configuration(
+            std::env::var("GIT_CONFIG_COUNT").ok(),
+            disable_hooks,
+            hook_event_keys,
+        )
+        .into_iter()
+        .map(|(key, value)| (OsString::from(key), value)),
+    );
+
+    environment
 }
 
 /// Returns Git's environment configuration, appended after the
@@ -860,40 +1083,93 @@ fn apply_non_interactive_environment_async(command: &mut AsyncCommand, args: &[S
 /// as one a hook manager configures there, or a hook manager reading its
 /// configuration from the worktree, would run session-written commands with
 /// the host's access. The commit hooks Agentty relies on run inside the
-/// session's sandbox instead. The environment overrides every configuration
-/// file, including a user's global `submodule.recurse=true`, and Git passes
-/// it on to the commands it starts, such as the background maintenance after
-/// a fetch or a commit; an explicit `git -c` still overrides it.
+/// session's sandbox instead. Hooks come from two places: the hooks
+/// directory, which `core.hooksPath` replaces, and, from Git 2.54, the
+/// configuration of any scope, which `core.hooksPath` does not reach and no
+/// single key switches off. The caller passes the `hook.<name>.event` key
+/// of every hook that configuration defines, from [`host_config`], and each
+/// gets an empty value, which clears the hook's events, so it runs on none.
+///
+/// The environment overrides every configuration file, including a user's
+/// global `submodule.recurse=true`, and Git passes it on to the commands it
+/// starts, such as the background maintenance after a fetch or a commit; an
+/// explicit `git -c` still overrides it.
 fn host_configuration(
     configured_count: Option<String>,
     disable_hooks: bool,
-) -> Vec<(String, String)> {
+    hook_event_keys: &[OsString],
+) -> Vec<(String, OsString)> {
     let first = configured_count
         .and_then(|count| count.trim().parse::<usize>().ok())
         .unwrap_or(0);
-    let mut entries = HOST_GIT_CONFIGURATION.to_vec();
-    entries.push(("core.fsmonitor", "false"));
-    if disable_hooks {
-        entries.push(("core.hooksPath", NO_HOOKS_DIRECTORY));
-    }
-    let mut environment = entries
+    let mut entries = HOST_GIT_CONFIGURATION
         .iter()
+        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+        .collect::<Vec<_>>();
+    entries.push(("core.fsmonitor".into(), "false".into()));
+    if disable_hooks {
+        entries.push(("core.hooksPath".into(), NO_HOOKS_DIRECTORY.into()));
+        entries.extend(
+            hook_event_keys
+                .iter()
+                .map(|key| (key.clone(), OsString::new())),
+        );
+    }
+    let count = entries.len();
+    let mut environment = entries
+        .into_iter()
         .enumerate()
         .flat_map(|(offset, (key, value))| {
             let index = first.saturating_add(offset);
 
             [
-                (format!("GIT_CONFIG_KEY_{index}"), (*key).to_string()),
-                (format!("GIT_CONFIG_VALUE_{index}"), (*value).to_string()),
+                (format!("GIT_CONFIG_KEY_{index}"), key),
+                (format!("GIT_CONFIG_VALUE_{index}"), value),
             ]
         })
         .collect::<Vec<_>>();
     environment.push((
         "GIT_CONFIG_COUNT".to_string(),
-        first.saturating_add(entries.len()).to_string(),
+        first.saturating_add(count).to_string().into(),
     ));
 
     environment
+}
+
+/// Option each remote-transfer subcommand gets for the program it starts
+/// for the remote side.
+///
+/// Over a local or `file://` remote Git starts that program on the host,
+/// and the repository can name it in `remote.<name>.uploadpack` or
+/// `remote.<name>.receivepack`. Git keeps the first of those values it
+/// reads, the repository's, over a command-scope one, so only the command
+/// line can name Git's own programs instead.
+const TRANSPORT_PROGRAMS: [(&str, &str); 4] = [
+    ("fetch", "--upload-pack=git-upload-pack"),
+    ("ls-remote", "--upload-pack=git-upload-pack"),
+    ("pull", "--upload-pack=git-upload-pack"),
+    ("push", "--receive-pack=git-receive-pack"),
+];
+
+/// Returns `arguments` with the [`TRANSPORT_PROGRAMS`] option of their
+/// subcommand right after it, or unchanged for other subcommands.
+fn pin_transport_programs<Argument: AsRef<str>>(arguments: &[Argument]) -> Vec<String> {
+    let arguments = arguments.iter().map(AsRef::as_ref).collect::<Vec<_>>();
+    let mut pinned = arguments
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    let program = git_subcommand_index(&arguments).and_then(|index| {
+        TRANSPORT_PROGRAMS
+            .iter()
+            .find(|(subcommand, _)| *subcommand == arguments[index])
+            .map(|(_, option)| (index, (*option).to_string()))
+    });
+    if let Some((index, option)) = program {
+        pinned.insert(index + 1, option);
+    }
+
+    pinned
 }
 
 /// Returns whether host Git runs `arguments` without the configured hooks:
@@ -921,11 +1197,23 @@ fn disables_hooks<'argument>(arguments: impl IntoIterator<Item = &'argument str>
 ///
 /// The host's commits store their messages in UTF-8 with no `encoding`
 /// header, which the check of a history before it is published refuses.
-const HOST_GIT_CONFIGURATION: [(&str, &str); 4] = [
+///
+/// Logs show no signatures: checking one runs the signing program the
+/// repository configures, and its output would mix into the messages the
+/// host reads.
+///
+/// A fetch without a remote fetches only the default one: with `fetch.all`
+/// Git fetches each remote through a Git process of its own, which gets
+/// none of the [`TRANSPORT_PROGRAMS`] options.
+const HOST_GIT_CONFIGURATION: [(&str, &str); 6] = [
     ("submodule.recurse", "false"),
     ("commit.status", "false"),
     ("maintenance.worktree-prune.auto", "0"),
     ("i18n.commitEncoding", "UTF-8"),
+    ("log.showSignature", "false"),
+    // A remote group (`git fetch <group>`) still fetches each remote through
+    // a child Git without `--upload-pack`; Agentty fetches no group.
+    ("fetch.all", "false"),
 ];
 
 /// Makes Git read the history the objects record, ignoring `refs/replace`

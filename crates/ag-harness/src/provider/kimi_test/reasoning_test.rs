@@ -65,7 +65,7 @@ async fn preserves_reasoning_text_and_named_tool_result_for_continuation() {
                     "role": "assistant",
                     "tool_calls": [{
                         "function": {
-                            "arguments": r#"{"limit":12,"offset":1,"path":"Cargo.toml"}"#,
+                            "arguments": r#"{"path":"Cargo.toml","offset":1,"limit":12}"#,
                             "name": "read"
                         },
                         "id": "call_kimi_read",

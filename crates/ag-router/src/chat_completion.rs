@@ -20,8 +20,8 @@ use crate::http::{
 };
 use crate::model::GeneratedResponse;
 use crate::provider_spec::{
-    InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, StreamUsage,
-    StructuredOutputMode, ThinkingOptions,
+    InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, ReportedCost,
+    StreamUsage, StructuredOutputMode, ThinkingOptions,
 };
 use crate::repetition::RepetitionGuard;
 use crate::retry::RetryObserver;
@@ -172,11 +172,23 @@ impl<'spec> ChatCompletionBackend<'spec> {
             payload,
         )
         .with_retry(self.policy.retry, self.observer.clone());
-        let completion = self
-            .create(&request_body, output_tool.is_some())
+        let mut discarded = Vec::new();
+        let created = self
+            .create(&request_body, output_tool.is_some(), &mut discarded)
             .await
-            .map_err(|error| self.map_completion_error(error))?
-            .ok_or(model::ModelError::InvalidResponse)?;
+            .map_err(|error| self.map_completion_error(error));
+        let mut completion = match created {
+            Ok(Ok(completion)) => completion,
+            // A response without choices is still charged what it reported.
+            Ok(Err(metadata)) => {
+                return Ok(GeneratedResponse::failed(
+                    model::ModelError::InvalidResponse,
+                    metadata.with_discarded_usage(discarded),
+                ));
+            }
+            Err(error) => return Err(error.with_discarded_usage(discarded)),
+        };
+        completion.metadata = completion.metadata.with_discarded_usage(discarded);
 
         Ok(self.decode(completion, output_tool.is_some()))
     }
@@ -560,47 +572,77 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// as they arrive, with the arguments of a lone call to
     /// [`OUTPUT_TOOL_NAME`] as answer text once the stream ends when
     /// `output_tool` holds, or the one JSON completion
-    /// of a server that does not stream; `None` for a response without
-    /// choices. A stream that fails before any content, such as by
-    /// dropping, is sent again as [`HttpTransport::retry_stream`] decides.
+    /// of a server that does not stream; the metadata alone, with its
+    /// usage, for such a response without choices. A stream that fails
+    /// before any content, such as by
+    /// dropping, or that its provider fails with an error inside it, even
+    /// after content, is sent again as [`HttpTransport::retry_stream`]
+    /// decides; the failed response is discarded, and the usage it reported
+    /// is added to `discarded`.
     async fn create(
         &self,
         request: &ProviderRequest,
         output_tool: bool,
-    ) -> Result<Option<ChatCompletion>, TransportError> {
+        discarded: &mut Vec<model::CompletionUsage>,
+    ) -> Result<Result<ChatCompletion, Box<model::CompletionMetadata>>, TransportError> {
         let mut retries = RetryCount::default();
+        let reported_cost = self.policy.reported_cost == ReportedCost::Read;
         loop {
             let mut response = self.http.send(request, &mut retries).await?;
             if !stream::is_event_stream(&response) {
                 let response =
                     http::decode_success_body::<ChatCompletionResponse>(&mut response).await?;
 
-                return Ok(response.into_completion());
+                return Ok(response.into_completion(reported_cost));
             }
-            let mut chunks = ChunkStream::new(self.deltas.is_some()).with_output_tool(output_tool);
+            let mut chunks = ChunkStream::new(self.deltas.is_some())
+                .with_output_tool(output_tool)
+                .with_reported_cost(reported_cost);
             let read = self.read(&mut response, &mut chunks).await;
             let before_content = chunks.content_bytes == 0;
-            match read.and_then(|()| chunks.finish()) {
+            // A failure the provider reported outranks whatever ended the
+            // reading after it.
+            let finished = match chunks.take_failure(&self.policy.overflow_markers) {
+                Some(failure) => Err(failure),
+                None => read.and_then(|()| chunks.finish()),
+            };
+            match finished {
                 Err(failure)
-                    if before_content
-                        && self
-                            .http
-                            .retry_stream(request, &failure, &mut retries)
-                            .await => {}
-                finished => return finished.map(Some),
+                    if self
+                        .http
+                        .retry_stream(request, &failure, before_content, &mut retries)
+                        .await =>
+                {
+                    discarded.extend(failure.discarded_usage());
+                }
+                finished => return finished.map(Ok),
             }
         }
     }
 
     /// Reads `response` into `chunks` until its `[DONE]` or its end,
     /// reporting deltas as they arrive and a lone answering call's
-    /// arguments once it ends.
+    /// arguments once it ends. Once the provider reported a failure, the
+    /// stream is read on only for [`HttpTransport::stream_failure_grace`],
+    /// for the usage that may follow.
     async fn read(
         &self,
         response: &mut reqwest::Response,
         chunks: &mut ChunkStream,
     ) -> Result<(), TransportError> {
-        while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
+        let mut grace = None;
+        loop {
+            let next = match &mut grace {
+                Some(grace) => tokio::select! {
+                    biased;
+                    next = response.chunk() => next,
+                    () = grace => return Ok(()),
+                },
+                None => response.chunk().await,
+            };
+            let Some(chunk) = next.map_err(TransportError::reqwest)? else {
+                break;
+            };
             if chunks.push(&chunk)? {
                 chunks.release_answer();
                 self.report(chunks).await;
@@ -608,6 +650,9 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 return Ok(());
             }
             self.report(chunks).await;
+            if chunks.failure.is_some() && grace.is_none() {
+                grace = Some(Box::pin(self.http.stream_failure_grace()));
+            }
         }
         chunks.close()?;
         chunks.release_answer();
@@ -770,6 +815,9 @@ struct ChunkStream {
     /// Deltas read but not yet reported.
     deltas: Vec<ResponseDelta>,
     events: SseDecoder,
+    /// Failure the provider reported inside the stream, which is read on to
+    /// its end for the usage that may follow.
+    failure: Option<ChunkError>,
     finish_reason: Option<String>,
     id: Option<String>,
     model: Option<String>,
@@ -780,6 +828,9 @@ struct ChunkStream {
     reasoning_content: Option<String>,
     /// Watches the answer text for a degenerate loop.
     repetition: RepetitionGuard,
+    /// Whether the usage's cost is read, as the provider specification
+    /// decides.
+    reported_cost: bool,
     system_fingerprint: Option<String>,
     usage: Option<ChatCompletionUsage>,
 }
@@ -801,6 +852,28 @@ impl ChunkStream {
         self
     }
 
+    /// Returns this reader reading the cost its usage reports when
+    /// `reported_cost` holds.
+    fn with_reported_cost(mut self, reported_cost: bool) -> Self {
+        self.reported_cost = reported_cost;
+
+        self
+    }
+
+    /// Takes the failure the provider reported inside the stream, if any,
+    /// classified against the provider's `overflow_markers` and with the
+    /// usage reported for the failed response.
+    fn take_failure(&mut self, overflow_markers: &[String]) -> Option<TransportError> {
+        let failure = self.failure.take()?;
+        let reported_cost = self.reported_cost;
+        let usage = self
+            .usage
+            .take()
+            .map(|usage| usage.into_usage(reported_cost));
+
+        Some(failure.into_transport_error(overflow_markers, usage))
+    }
+
     /// Returns the completion, failing when no choice finished.
     fn finish(self) -> Result<ChatCompletion, TransportError> {
         let finish_reason = self
@@ -810,7 +883,7 @@ impl ChunkStream {
             .with_response_id(self.id)
             .with_response_model(self.model)
             .with_system_fingerprint(self.system_fingerprint)
-            .with_usage(self.usage.map(model::CompletionUsage::from));
+            .with_usage(self.usage.map(|usage| usage.into_usage(self.reported_cost)));
 
         Ok(ChatCompletion {
             content: self.content,
@@ -914,9 +987,10 @@ impl ChunkStream {
         Ok(())
     }
 
-    /// Keeps `delta` for the observer, when there is one.
+    /// Keeps `delta` for the observer, when there is one; nothing read
+    /// after the provider reported a failure is part of a response.
     fn report(&mut self, delta: ResponseDelta) {
-        if self.observed {
+        if self.observed && self.failure.is_none() {
             self.deltas.push(delta);
         }
     }
@@ -935,11 +1009,7 @@ impl EventReader for ChunkStream {
         let chunk = serde_json::from_str::<ChatCompletionChunk>(data)
             .map_err(TransportError::InvalidResponse)?;
         if let Some(error) = chunk.error {
-            return Err(TransportError::StreamFailed {
-                code: error.code,
-                message: error.message,
-                status: None,
-            });
+            self.failure.get_or_insert(error);
         }
         self.id = self.id.take().or(chunk.id);
         self.model = self.model.take().or(chunk.model);
@@ -1175,7 +1245,14 @@ struct ChatCompletionResponse {
 }
 
 impl ChatCompletionResponse {
-    fn into_completion(self) -> Option<ChatCompletion> {
+    /// Returns the first choice as a completion, or, for a response without
+    /// choices, the metadata it still reports, finished for
+    /// [`model::STREAM_FAILURE_REASON`]; its usage carries a cost only with
+    /// `reported_cost`.
+    fn into_completion(
+        self,
+        reported_cost: bool,
+    ) -> Result<ChatCompletion, Box<model::CompletionMetadata>> {
         let Self {
             choices,
             id,
@@ -1183,16 +1260,20 @@ impl ChatCompletionResponse {
             system_fingerprint,
             usage,
         } = self;
-        let choice = choices.into_iter().next()?;
-        let metadata = model::CompletionMetadata::new(choice.finish_reason)
-            .with_response_id(id)
-            .with_response_model(response_model)
-            .with_system_fingerprint(system_fingerprint)
-            .with_usage(usage.map(model::CompletionUsage::from));
+        let metadata = |finish_reason: String| {
+            model::CompletionMetadata::new(finish_reason)
+                .with_response_id(id)
+                .with_response_model(response_model)
+                .with_system_fingerprint(system_fingerprint)
+                .with_usage(usage.map(|usage| usage.into_usage(reported_cost)))
+        };
+        let Some(choice) = choices.into_iter().next() else {
+            return Err(Box::new(metadata(model::STREAM_FAILURE_REASON.to_string())));
+        };
 
-        Some(ChatCompletion {
+        Ok(ChatCompletion {
             content: choice.message.content,
-            metadata,
+            metadata: metadata(choice.finish_reason),
             reasoning_content: choice.message.reasoning_content,
             tool_calls: choice.message.tool_calls.unwrap_or_default(),
         })
@@ -1219,10 +1300,51 @@ struct ChatCompletionChunk {
 /// A failure a provider reported inside its stream.
 #[derive(Deserialize)]
 struct ChunkError {
-    #[serde(default, deserialize_with = "deserialize_optional")]
-    code: Option<String>,
+    /// Error code: a name, or a number such as the HTTP status a gateway
+    /// would have answered with.
+    #[serde(default)]
+    code: Value,
+    #[serde(default, deserialize_with = "deserialize_optional", rename = "type")]
+    kind: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     message: Option<String>,
+}
+
+impl ChunkError {
+    /// Returns this failure with the `usage` reported for its response and
+    /// the HTTP status its code, or without a code its type, stands for
+    /// when that names a transient failure, so it is retried and classified
+    /// as that status is; one carrying a shared or one of the provider's
+    /// `overflow_markers` stays a context-window overflow.
+    fn into_transport_error(
+        self,
+        overflow_markers: &[String],
+        usage: Option<model::CompletionUsage>,
+    ) -> TransportError {
+        let code = match self.code {
+            Value::String(code) => Some(code),
+            Value::Number(code) => Some(code.to_string()),
+            _ => None,
+        };
+        let description = http::stream_failure_description(
+            code.as_deref(),
+            self.kind.as_deref(),
+            self.message.as_deref(),
+        );
+        let status = if http::has_context_overflow_marker(&description, overflow_markers) {
+            None
+        } else {
+            http::stream_failure_status(code.as_deref(), self.kind.as_deref())
+        };
+
+        TransportError::StreamFailed {
+            code,
+            kind: self.kind,
+            message: self.message,
+            status,
+            usage: usage.map(Box::new),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1288,6 +1410,15 @@ struct ChatCompletionUsage {
     completion_tokens: Option<u64>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     completion_tokens_details: Option<CompletionTokenDetails>,
+    /// Amount the endpoint charged for the response in US dollars, as
+    /// gateways such as `OpenRouter` report it; kept as sent, so a server
+    /// using the field otherwise still parses.
+    #[serde(default)]
+    cost: Value,
+    /// Whether the request was billed to the user's own provider key, as a
+    /// gateway reports beside `cost`; kept as sent, like `cost`.
+    #[serde(default)]
+    is_byok: Value,
     #[serde(default, deserialize_with = "deserialize_optional")]
     prompt_cache_hit_tokens: Option<u64>,
     #[serde(default, deserialize_with = "deserialize_optional")]
@@ -1300,7 +1431,95 @@ struct ChatCompletionUsage {
     total_tokens: Option<u64>,
 }
 
+impl ChatCompletionUsage {
+    /// Converts this usage, with its cost only when the provider
+    /// specification reads a `reported_cost`
+    /// ([`ProviderSpec::with_reported_cost`]); otherwise the usage carries
+    /// none, whatever the endpoint sent.
+    fn into_usage(self, reported_cost: bool) -> model::CompletionUsage {
+        let cost_micro_usd = reported_cost.then(|| self.cost_micro_usd()).flatten();
+
+        model::CompletionUsage::from(self).with_cost_micro_usd(cost_micro_usd)
+    }
+
+    /// Returns the reported `cost` in micro-USD, as [`Self::micro_usd`]
+    /// converts its decimal text. `None` for a cost that is absent,
+    /// negative, or not a number, and for a request billed to the user's
+    /// own provider key (`is_byok`): its `cost` is only the gateway's
+    /// charge, without what the provider bills directly, so it would
+    /// understate the request.
+    fn cost_micro_usd(&self) -> Option<u64> {
+        if self.is_byok == Value::Bool(true) {
+            return None;
+        }
+        let Value::Number(cost) = &self.cost else {
+            return None;
+        };
+
+        Self::micro_usd(&cost.to_string())
+    }
+
+    /// Converts the decimal `text` of a JSON number of US dollars into
+    /// micro-USD without floating-point arithmetic, however many digits it
+    /// has: rounded to the nearest micro-USD, halves up, so a charge below
+    /// half a micro-USD is zero, and saturating at `u64::MAX` micro-USD.
+    /// `None` for a negative number.
+    fn micro_usd(text: &str) -> Option<u64> {
+        /// Decimal places of a micro-USD in a US dollar.
+        const MICRO_USD_SCALE: i128 = 6;
+        /// Decimal digits of `u64::MAX`; a longer amount saturates.
+        const MAX_DIGITS: i128 = 20;
+
+        let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+        // An exponent beyond `i64` saturates at the bound of its sign.
+        let bound = if exponent.starts_with('-') {
+            i64::MIN
+        } else {
+            i64::MAX
+        };
+        let exponent = i128::from(exponent.parse::<i64>().unwrap_or(bound));
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let digits = format!("{whole}{fraction}");
+        // A sign is no digit, so a negative cost is none.
+        if !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+            return None;
+        }
+        let length = |digits: &str| i128::try_from(digits.len()).unwrap_or(i128::MAX);
+        let significant = digits.trim_start_matches('0');
+        // How many of the significant digits, padded with zeros past their
+        // end, make up the whole micro-USD; the digit after them rounds.
+        let kept = length(significant)
+            .saturating_add(exponent)
+            .saturating_add(MICRO_USD_SCALE)
+            .saturating_sub(length(fraction));
+        if significant.is_empty() || kept < 0 {
+            return Some(0);
+        }
+        if kept > MAX_DIGITS {
+            return Some(u64::MAX);
+        }
+        let kept = usize::try_from(kept).ok()?;
+        let whole_micro_usd = significant
+            .chars()
+            .chain(std::iter::repeat('0'))
+            .take(kept)
+            .collect::<String>();
+        let rounds_up = significant
+            .as_bytes()
+            .get(kept)
+            .is_some_and(|digit| *digit >= b'5');
+        let micro_usd = whole_micro_usd
+            .parse::<u128>()
+            .unwrap_or(0)
+            .saturating_add(u128::from(rounds_up));
+
+        Some(u64::try_from(micro_usd).unwrap_or(u64::MAX))
+    }
+}
+
 impl From<ChatCompletionUsage> for model::CompletionUsage {
+    /// Converts the token counts; [`ChatCompletionUsage::into_usage`] adds
+    /// a reported cost.
     fn from(usage: ChatCompletionUsage) -> Self {
         Self::default()
             .with_cache_hit_tokens(usage.prompt_cache_hit_tokens.or_else(|| {

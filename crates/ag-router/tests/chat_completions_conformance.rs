@@ -952,3 +952,161 @@ async fn rejects_an_invalid_specification_before_any_request() -> Result<(), Box
     ));
     conformance::assert_no_request(&server).await
 }
+
+#[tokio::test]
+async fn reads_the_cost_a_gateway_reports_with_its_usage() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    // The usage chunk of a gateway that reports what it charged, after the
+    // one `OpenRouter` sends.
+    let reported = json!({
+        "prompt_tokens": 10036, "completion_tokens": 740, "total_tokens": 10776,
+        "cost": 0.000_859_836, "is_byok": false,
+        "prompt_tokens_details": {"cached_tokens": 7412, "cache_write_tokens": 0},
+        "cost_details": {"upstream_inference_cost": 0.000_859_836},
+        "completion_tokens_details": {"reasoning_tokens": 534}
+    });
+    let streamed = stream_server(&[
+        json!({"choices": [{"index": 0, "delta": {"content": "{\"name\":\"Ada\"}"}}]}),
+        json!({"choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "stop"}],
+               "usage": reported}),
+    ])
+    .await;
+    let unstreamed = server(
+        200,
+        &json!({
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "{\"name\":\"Ada\"}"}}],
+            "usage": reported
+        })
+        .to_string(),
+    )
+    .await;
+    let plain = server(200, COMPLETION).await;
+    let request = || {
+        conformance::golden_request(
+            "custom/llama3.3",
+            false,
+            conformance::options(None, false, None),
+        )
+    };
+
+    // Act
+    let reading = |server: &MockServer| Router::new([custom(server).with_reported_cost(true)]);
+    // A specification reads no cost unless it says so, or once it turns
+    // the reading off again.
+    let unread_streamed = Router::new([custom(&streamed)]).execute(request()?).await?;
+    let turned_off = custom(&unstreamed)
+        .with_reported_cost(true)
+        .with_reported_cost(false);
+    let unread_unstreamed = Router::new([turned_off]).execute(request()?).await?;
+    let streamed = reading(&streamed).execute(request()?).await?;
+    let unstreamed = reading(&unstreamed).execute(request()?).await?;
+    let unpriced = reading(&plain).execute(request()?).await?;
+
+    // Assert
+    let usage = |completion: &Completion| {
+        let Completion::Output { metadata, .. } = completion else {
+            return None;
+        };
+
+        metadata.usage().copied()
+    };
+    let streamed = usage(&streamed).ok_or("streamed usage")?;
+    assert_eq!(streamed.cost_micro_usd(), Some(860));
+    assert_eq!(streamed.input_tokens(), Some(10036));
+    assert_eq!(streamed.cache_hit_tokens(), Some(7412));
+    assert_eq!(usage(&unstreamed), Some(streamed));
+    assert_eq!(usage(&unpriced).ok_or("usage")?.cost_micro_usd(), None);
+    let unread = Some(streamed.with_cost_micro_usd(None));
+    assert_eq!(usage(&unread_streamed), unread);
+    assert_eq!(usage(&unread_unstreamed), unread);
+    // The cost arrives unasked: the request carries no field for it.
+    let body: Value = serde_json::from_slice(&conformance::only_request(&plain).await?.body)?;
+    assert!(body.get("usage").is_none());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn reads_no_cost_from_a_response_billed_to_the_users_own_key() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    // The gateway charged only its fee; the provider bills the rest itself.
+    let own_key = json!({"prompt_tokens": 120, "completion_tokens": 8, "cost": 0.000_043,
+                         "is_byok": true});
+    let streamed = stream_server(&[
+        json!({"choices": [{"index": 0, "delta": {"content": "{\"name\":\"Ada\"}"}}]}),
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+               "usage": own_key}),
+    ])
+    .await;
+    let unstreamed = server(
+        200,
+        &json!({
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "{\"name\":\"Ada\"}"}}],
+            "usage": own_key
+        })
+        .to_string(),
+    )
+    .await;
+
+    for server in [streamed, unstreamed] {
+        let request = conformance::golden_request(
+            "custom/llama3.3",
+            false,
+            conformance::options(None, false, None),
+        )?;
+
+        // Act
+        let completion = Router::new([custom(&server).with_reported_cost(true)])
+            .execute(request)
+            .await?;
+
+        // Assert
+        let Completion::Output { metadata, .. } = completion else {
+            return Err("expected structured output".into());
+        };
+        let usage = metadata.usage().ok_or("usage")?;
+        assert_eq!(usage.input_tokens(), Some(120));
+        assert_eq!(usage.cost_micro_usd(), None);
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeps_the_usage_of_a_response_without_choices() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = server(
+        200,
+        &json!({
+            "id": "chatcmpl-9",
+            "choices": [],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 0, "cost": 0.000_012}
+        })
+        .to_string(),
+    )
+    .await;
+    let request = conformance::golden_request(
+        "custom/llama3.3",
+        false,
+        conformance::options(None, false, None),
+    )?;
+
+    // Act
+    let error = Router::new([custom(&server).with_reported_cost(true)])
+        .execute(request)
+        .await
+        .err()
+        .ok_or("a response without choices should fail")?;
+
+    // Assert
+    assert!(matches!(error.root_cause(), ModelError::InvalidResponse));
+    let metadata = error.metadata().ok_or("metadata")?;
+    assert_eq!(metadata.response_id(), Some("chatcmpl-9"));
+    let usage = metadata.usage().ok_or("usage")?;
+    assert_eq!(usage.input_tokens(), Some(120));
+    assert_eq!(usage.cost_micro_usd(), Some(12));
+
+    Ok(())
+}

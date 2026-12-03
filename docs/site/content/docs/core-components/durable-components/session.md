@@ -17,9 +17,12 @@ flowchart LR
   S -->|history| M[Message]
   S -->|workflow actions| O[Operation]
   S -->|desired outcomes| T[Task]
-  S -->|graphs and their records| G[Execution Graph and graph records]
+  S -->|graphs| G[Execution Graph]
   S -->|shared notes| D[Session Document]
   S -->|workspace identity| E[Env]
+  S -->|standalone node workspaces| TW[Task Worktree]
+  S -->|orchestrated chat| SO[Session Orchestration]
+  S -->|node pull requests| NP[Node Pull Request]
   S -->|one serial queue| W[Run Worker]
 ```
 

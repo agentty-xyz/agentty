@@ -1156,7 +1156,7 @@ fn cancel_confirmation_preserves_session_and_default_for_allowed_statuses() {
             .build();
 
         // Act
-        let mode = cancel_confirmation_mode(&session, 0);
+        let mode = cancel_confirmation_mode(&session, 0, "");
 
         // Assert
         if allowed {
@@ -1186,7 +1186,7 @@ fn cancel_confirmation_names_the_standalone_worktrees_it_deletes() {
         .status(Status::Review)
         .title(Some("Example session".to_string()))
         .build();
-    let message = |count| match cancel_confirmation_mode(&session, count) {
+    let message = |count| match cancel_confirmation_mode(&session, count, "") {
         Some(AppMode::Confirmation {
             confirmation_message,
             ..
@@ -1208,6 +1208,39 @@ fn cancel_confirmation_names_the_standalone_worktrees_it_deletes() {
             "Cancel session \"Example session\"? This also deletes its 3 standalone worktrees and \
              their branches, with the changes and commits there that exist nowhere else."
                 .to_string(),
+        ]
+    );
+}
+
+#[test]
+fn cancel_confirmation_says_which_open_pull_requests_stay() {
+    // Arrange
+    let session = SessionFixtureBuilder::new()
+        .status(Status::Review)
+        .title(Some("Example session".to_string()))
+        .build();
+    let clause = "The draft pull request #12 stays open and its remote branch is not deleted.";
+    let message = |count, clause| match cancel_confirmation_mode(&session, count, clause) {
+        Some(AppMode::Confirmation {
+            confirmation_message,
+            ..
+        }) => confirmation_message,
+        _ => String::new(),
+    };
+
+    // Act
+    let messages = [message(0, clause), message(2, clause)];
+
+    // Assert
+    assert_eq!(
+        messages,
+        [
+            format!("Cancel session \"Example session\"? {clause}"),
+            format!(
+                "Cancel session \"Example session\"? This also deletes its 2 standalone worktrees \
+                 and their branches, with the changes and commits there that exist nowhere else. \
+                 {clause}"
+            ),
         ]
     );
 }
@@ -2094,6 +2127,7 @@ async fn test_handle_platform_tab_keys_start_sign_in_open_help_and_move_devices(
     let expected_help = platform_actions(PlatformTabView {
         platform: app.platform.view(),
         remote_control: app.remote_control.view(),
+        sync_project: app.sync_project_row(),
     });
     let shows_platform_help = matches!(
         app.mode,

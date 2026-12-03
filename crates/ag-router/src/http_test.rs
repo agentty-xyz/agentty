@@ -13,13 +13,15 @@ use super::test_support::PostJson as _;
 use super::{
     ERROR_BODY_LIMIT_BYTES, HttpTransport, ProviderRequest, RetryClock, SUCCESS_BODY_LIMIT_BYTES,
     TransportError, append_success_chunk, has_context_overflow_marker, is_quota_exceeded,
+    stream_failure_status,
 };
 use crate::model;
 use crate::retry::RetryPolicy;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_mins(3);
-/// Rate-limit retries of the default policy.
-const DEFAULT_RATE_LIMIT_RETRIES: usize = 5;
+/// Rate-limit retries a fixture server answers before it reports a reset
+/// too far ahead to wait for.
+const RATE_LIMIT_RETRIES: usize = 2;
 
 /// Returns a production transport whose retries do not wait.
 fn transport(request_timeout: Duration) -> HttpTransport {
@@ -384,8 +386,10 @@ fn stream_failures_classify_by_their_code_and_message() {
     // Arrange
     let failure = |code: Option<&str>| TransportError::StreamFailed {
         code: code.map(str::to_string),
+        kind: None,
         message: Some("try later".to_string()),
         status: None,
+        usage: None,
     };
 
     // Act
@@ -397,7 +401,100 @@ fn stream_failures_classify_by_their_code_and_message() {
     assert_eq!(description, "model API stream reported a failure");
     assert!(overflow.is_context_overflow());
     assert_eq!(unknown.error_class(), model::ErrorClass::Provider);
+    assert_eq!(unknown.http_status(), None);
+    assert!(unknown.metadata().is_none());
     assert!(error_chain(&unknown).contains("Gateway response failed with `unknown`: try later"));
+}
+
+#[test]
+fn stream_failure_names_stand_for_the_status_of_a_transient_failure() {
+    // Arrange
+    let cases = [
+        ((Some("504"), None), Some(504)),
+        ((Some("429"), None), Some(429)),
+        ((Some("529"), None), Some(529)),
+        ((Some("rate_limit_exceeded"), None), Some(429)),
+        ((Some("server_error"), None), Some(500)),
+        ((None, Some("overloaded_error")), Some(529)),
+        // A code decides alone, so a transient type never overrides it.
+        ((Some("unlisted"), Some("timeout")), None),
+        ((Some("400"), Some("api_error")), None),
+        (
+            (Some("content_policy_violation"), Some("server_error")),
+            None,
+        ),
+        ((Some("400"), Some("invalid_request_error")), None),
+        ((Some("content_policy_violation"), None), None),
+        ((None, None), None),
+    ];
+
+    for ((code, kind), expected) in cases {
+        // Act
+        let status = stream_failure_status(code, kind).map(|status| status.as_u16());
+
+        // Assert
+        assert_eq!(status, expected, "{code:?} {kind:?}");
+    }
+}
+
+#[test]
+fn a_stream_failure_type_is_read_for_quota_and_overflow_markers() {
+    // Arrange
+    let failure = |code: &str, kind: &str, status: Option<u16>| TransportError::StreamFailed {
+        code: Some(code.to_string()),
+        kind: Some(kind.to_string()),
+        message: Some("out of credits".to_string()),
+        status: status.and_then(|status| reqwest::StatusCode::from_u16(status).ok()),
+        usage: None,
+    };
+
+    // Act
+    let quota = failure("429", "insufficient_quota", Some(429)).into_model_error("Gateway", &[]);
+    let overflow = failure("400", "context_length_exceeded", None).into_model_error("Gateway", &[]);
+    let named = TransportError::StreamFailed {
+        code: None,
+        kind: Some("server_error".to_string()),
+        message: None,
+        status: Some(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
+        usage: None,
+    }
+    .into_model_error("Gateway", &[]);
+
+    // Assert
+    assert!(quota.is_quota_exceeded());
+    assert_eq!(quota.http_status(), Some(429));
+    assert!(overflow.is_context_overflow());
+    assert_eq!(named.http_status(), Some(500));
+    assert!(error_chain(&named).contains("Gateway response failed with `server_error`"));
+}
+
+#[test]
+fn a_stream_failure_with_usage_keeps_it_with_the_status_it_stands_for() {
+    // Arrange
+    let usage = model::CompletionUsage::default()
+        .with_input_tokens(Some(12))
+        .with_output_tokens(Some(3));
+    let failure = TransportError::StreamFailed {
+        code: Some("504".to_string()),
+        kind: Some("upstream_error".to_string()),
+        message: Some("Upstream idle timeout exceeded".to_string()),
+        status: Some(reqwest::StatusCode::GATEWAY_TIMEOUT),
+        usage: Some(Box::new(usage)),
+    };
+
+    // Act
+    let error = failure.into_model_error("Gateway", &[]);
+
+    // Assert
+    assert_eq!(error.error_class(), model::ErrorClass::Provider);
+    assert_eq!(error.http_status(), Some(504));
+    let metadata = error.metadata().expect("the failed response's metadata");
+    assert_eq!(metadata.finish_reason(), "error");
+    assert_eq!(metadata.usage(), Some(&usage));
+    assert!(
+        error_chain(&error)
+            .contains("Gateway response failed with `504`: Upstream idle timeout exceeded")
+    );
 }
 
 #[test]
@@ -526,9 +623,13 @@ async fn retains_http_status_when_error_body_read_fails() {
         .local_addr()
         .expect("truncated-response listener should have an address");
     let server = tokio::task::spawn_blocking(move || {
-        for attempt in 0..=DEFAULT_RATE_LIMIT_RETRIES {
+        for attempt in 0..=RATE_LIMIT_RETRIES {
             // Only the final response's `Retry-After` should be surfaced.
-            let retry_after = u8::from(attempt == DEFAULT_RATE_LIMIT_RETRIES);
+            let retry_after = if attempt == RATE_LIMIT_RETRIES {
+                1_200
+            } else {
+                0
+            };
             let (mut stream, _) = listener
                 .accept()
                 .expect("truncated-response listener should accept a request");
@@ -573,7 +674,7 @@ async fn retains_http_status_when_error_body_read_fails() {
         Some(reqwest::StatusCode::TOO_MANY_REQUESTS)
     );
     let error = error.into_model_error("Provider", &[]);
-    assert_eq!(error.retry_after(), Some(Duration::from_secs(1)));
+    assert_eq!(error.retry_after(), Some(Duration::from_mins(20)));
     assert!(!error.is_quota_exceeded());
 }
 

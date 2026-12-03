@@ -3,7 +3,7 @@
 
 use std::env;
 
-use ag_router::LocalServer;
+use ag_router::{LocalServer, RunningModel};
 
 use super::catalog::ModelConfigurationError;
 use crate::model::{HeuristicContextEstimator, ModelProfile};
@@ -16,13 +16,23 @@ pub(crate) const OPENAI_COMPATIBLE_BASE_URL_ENV: &str = "OPENAI_COMPATIBLE_BASE_
 pub const OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV: &str = "OPENAI_COMPATIBLE_CONTEXT_WINDOW";
 /// Environment variable declaring the tokens reserved for one response.
 pub const OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV: &str = "OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS";
+/// Environment variable deciding whether the cost the endpoint reports with
+/// its usage is read, as US dollars: `1` or `true` (the default) reads it,
+/// and `0` or `false` ignores it, for an endpoint that reports credits or
+/// another currency.
+pub const OPENAI_COMPATIBLE_REPORTED_COST_ENV: &str = "OPENAI_COMPATIBLE_REPORTED_COST";
 
-/// Context window assumed when none is declared: 32,768 tokens. A server
-/// must run the model with at least this window; Ollama, for one, loads
-/// models with a 4,096-token default and silently truncates longer input.
+/// Context window assumed when none is declared and the server reports
+/// none: 32,768 tokens. Such a server must run the model with at least this
+/// window; Ollama, for one, loads models with a 4,096-token default and
+/// silently truncates longer input.
 pub const DEFAULT_CONTEXT_WINDOW_TOKENS: u64 = 32_768;
 /// Response reservation assumed when none is declared.
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 8_192;
+/// Largest context window taken from a server's report: 2,097,152 tokens,
+/// above every window served today, so a malformed report cannot size
+/// requests without bound. A declared window is not limited.
+pub const MAX_REPORTED_CONTEXT_WINDOW_TOKENS: u64 = 2_097_152;
 /// Percent by which the unfitted default estimator may under-count the
 /// tokens of an unknown tokenizer. The fitted hosted models under-count by at
 /// most 18% under their own estimators, and the default estimator ran up to
@@ -57,33 +67,49 @@ pub(crate) fn profile_from_environment(
     profile(environment, None)
 }
 
-/// Returns the profile of an OpenAI-compatible model the server runs with a
-/// `running_context_window`-token window. A declared window larger than the
-/// running one is capped to it, so requests never exceed what the server
-/// keeps; without a declared reservation, a quarter of the window, at most
-/// [`DEFAULT_MAX_OUTPUT_TOKENS`], is reserved for the response.
+/// Returns the profile of an OpenAI-compatible model the server reports
+/// `running` for.
+///
+/// A window the server enforces caps a larger declared one, so requests
+/// never exceed what the server keeps. A window the models API only states
+/// the model supports applies only without a declared one, up to
+/// [`MAX_REPORTED_CONTEXT_WINDOW_TOKENS`]. Without a declared reservation, a
+/// quarter of the window, at most [`DEFAULT_MAX_OUTPUT_TOKENS`] and the
+/// largest response the server reports, is reserved for the response.
 pub(crate) fn running_profile(
     environment: impl FnMut(&str) -> Result<String, env::VarError>,
-    running_context_window: u64,
+    running: RunningModel,
 ) -> Result<ModelProfile, ModelConfigurationError> {
-    profile(environment, Some(running_context_window))
+    profile(environment, Some(running))
 }
 
-/// Builds the profile from declared counts and the server's running window.
+/// Builds the profile from declared counts and what the server reports.
 fn profile(
     mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
-    running_context_window: Option<u64>,
+    running: Option<RunningModel>,
 ) -> Result<ModelProfile, ModelConfigurationError> {
     let declared_context_window =
         token_count(&mut environment, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV)?;
-    let context_window = match (declared_context_window, running_context_window) {
-        (Some(declared), Some(running)) => declared.min(running),
-        (declared, running) => declared
-            .or(running)
-            .unwrap_or(DEFAULT_CONTEXT_WINDOW_TOKENS),
+    let context_window = match (declared_context_window, running) {
+        (Some(declared), Some(running)) if running.is_loaded => {
+            declared.min(running.context_window)
+        }
+        (Some(declared), _) => declared,
+        (None, Some(running)) => running
+            .context_window
+            .min(MAX_REPORTED_CONTEXT_WINDOW_TOKENS),
+        (None, None) => DEFAULT_CONTEXT_WINDOW_TOKENS,
     };
+    let reported_max_output_tokens = running
+        .and_then(|running| running.max_output_tokens)
+        .filter(|limit| *limit > 0)
+        .unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS);
     let max_output_tokens = token_count(&mut environment, OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV)?
-        .unwrap_or_else(|| DEFAULT_MAX_OUTPUT_TOKENS.min(context_window / 4));
+        .unwrap_or_else(|| {
+            DEFAULT_MAX_OUTPUT_TOKENS
+                .min(context_window / 4)
+                .min(reported_max_output_tokens)
+        });
     if max_output_tokens >= context_window {
         return Err(ModelConfigurationError::OutputExceedsContextWindow {
             context_window,
@@ -116,6 +142,26 @@ fn token_count(
         .filter(|count| *count > 0)
         .map(Some)
         .ok_or(ModelConfigurationError::InvalidTokenCount { name, value })
+}
+
+/// Returns whether the cost an OpenAI-compatible endpoint reports is read,
+/// from [`OPENAI_COMPATIBLE_REPORTED_COST_ENV`]: `true` when it is unset or
+/// blank.
+pub(crate) fn reported_cost(
+    mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
+) -> Result<bool, ModelConfigurationError> {
+    let name = OPENAI_COMPATIBLE_REPORTED_COST_ENV;
+    let value = match environment(name) {
+        Ok(value) => value,
+        Err(env::VarError::NotPresent) => return Ok(true),
+        Err(source) => return Err(ModelConfigurationError::Environment { name, source }),
+    };
+
+    match value.trim() {
+        "" | "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        _ => Err(ModelConfigurationError::InvalidSwitch { name, value }),
+    }
 }
 
 /// Returns a client for the OpenAI-compatible server at

@@ -55,6 +55,9 @@ fn expected_shared_policy(
         .and_then(|config| config.with_write(PathBuf::from(".")))
         .map(BashConfig::with_network)
         .and_then(|config| config.with_temporary_directory(temporary.to_path_buf()))
+        .and_then(|config| {
+            config.with_sandbox_environment("AGENTTY_SANDBOX".to_string(), "1".to_string())
+        })
         .and_then(|config| config.with_hidden_path(data_root.to_path_buf()))
         .and_then(|config| config.with_hidden_path(auth_file.to_path_buf()))
         .and_then(|config| config.with_hidden_path(PathBuf::from("/agentty-root/auth")))

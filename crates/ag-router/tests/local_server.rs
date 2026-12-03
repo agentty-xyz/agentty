@@ -1,7 +1,7 @@
 //! Local model server discovery against recorded Ollama and `OpenAI` API
 //! shapes.
 
-use ag_router::{LocalInventory, LocalServer, LocalServerError, LocalServerKind};
+use ag_router::{LocalInventory, LocalServer, LocalServerError, LocalServerKind, RunningModel};
 use serde_json::json;
 use wiremock::matchers::{bearer_token, body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -277,6 +277,259 @@ async fn running_window_of_other_servers_comes_from_the_models_api() {
     // Assert
     assert_eq!(known.expect("models API answers"), Some(16_384));
     assert_eq!(unknown.expect("models API answers"), None);
+}
+
+#[tokio::test]
+async fn running_model_reads_every_window_field_of_the_models_api() {
+    // Arrange
+    let server = MockServer::start().await;
+    mount_get(
+        &server,
+        "/v1/models",
+        json!({"data": [
+            {"id": "context-length", "context_length": 1_048_576},
+            {"id": "context-window", "context_window": 200_000},
+            {"id": "loaded-context-length", "loaded_context_length": 8192},
+            {"id": "max-context-length", "max_context_length": 131_072},
+            {"id": "max-model-len", "max_model_len": 32_768},
+            {"id": "top-provider", "top_provider": {"context_length": 65_536}}
+        ]}),
+    )
+    .await;
+    let local_server = local_server(&server);
+
+    // Act
+    let mut windows = Vec::new();
+    for model in [
+        "context-length",
+        "context-window",
+        "loaded-context-length",
+        "max-context-length",
+        "max-model-len",
+        "top-provider",
+    ] {
+        windows.push(
+            local_server
+                .running_model(model)
+                .await
+                .expect("models API answers"),
+        );
+    }
+
+    // Assert
+    // Assert: the server enforces the two windows it runs a model with.
+    assert_eq!(
+        windows,
+        [
+            Some(RunningModel::listed(1_048_576, None)),
+            Some(RunningModel::listed(200_000, None)),
+            Some(RunningModel::loaded(8192)),
+            Some(RunningModel::listed(131_072, None)),
+            Some(RunningModel::loaded(32_768)),
+            Some(RunningModel::listed(65_536, None)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn running_model_takes_the_smallest_window_and_response_limit_listed() {
+    // Arrange: `OpenRouter`'s shape, where the top provider serves less than
+    // the model supports, and a server listing a loaded window below the
+    // model's maximum.
+    let server = MockServer::start().await;
+    mount_get(
+        &server,
+        "/v1/models",
+        json!({"data": [
+            {
+                "id": "vendor/model",
+                "context_length": 1_048_576,
+                "top_provider": {
+                    "context_length": 262_144,
+                    "max_completion_tokens": 65_536,
+                    "is_moderated": false
+                }
+            },
+            {
+                "id": "local-model",
+                "max_context_length": 131_072,
+                "loaded_context_length": 4096,
+                "max_output_tokens": 2048,
+                "max_completion_tokens": 1024
+            },
+            {"id": "enforced", "context_length": 8192, "max_model_len": 32_768}
+        ]}),
+    )
+    .await;
+    let local_server = local_server(&server);
+
+    // Act
+    let routed = local_server.running_model("vendor/model").await;
+    let loaded = local_server.running_model("local-model").await;
+    let enforced = local_server.running_model("enforced").await;
+    let inventory = local_server.inventory().await.expect("models API answers");
+
+    // Assert
+    assert_eq!(
+        routed.expect("models API answers"),
+        Some(RunningModel::listed(262_144, Some(65_536)))
+    );
+    // The window the server runs counts, not the smaller or larger one the
+    // model supports.
+    assert_eq!(
+        loaded.expect("models API answers").map(|running| (
+            running.context_window,
+            running.is_loaded,
+            running.max_output_tokens
+        )),
+        Some((4096, true, Some(1024)))
+    );
+    assert_eq!(
+        enforced.expect("models API answers"),
+        Some(RunningModel::loaded(32_768))
+    );
+    assert_eq!(
+        inventory
+            .models
+            .iter()
+            .map(|model| (
+                model.loaded_context_window,
+                model.is_loaded,
+                model.max_output_tokens
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (Some(262_144), false, Some(65_536)),
+            (Some(4096), true, Some(1024)),
+            (Some(32_768), true, None)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn running_model_ignores_malformed_windows_and_missing_models() {
+    // Arrange
+    let server = MockServer::start().await;
+    mount_get(
+        &server,
+        "/v1/models",
+        json!({"data": [
+            {"id": "text", "context_length": "32768"},
+            {"id": "zero", "context_length": 0},
+            {"id": "negative", "context_window": -4096},
+            {"id": "fraction", "max_model_len": 4096.5},
+            {"id": "null", "context_length": null, "top_provider": "unknown"},
+            {"id": "unreported"},
+            {
+                "id": "partly-valid",
+                "context_length": "large",
+                "max_model_len": 16_384,
+                "max_completion_tokens": -1
+            }
+        ]}),
+    )
+    .await;
+    let local_server = local_server(&server);
+
+    // Act
+    let mut windows = Vec::new();
+    for model in [
+        "text",
+        "zero",
+        "negative",
+        "fraction",
+        "null",
+        "unreported",
+        "missing",
+    ] {
+        windows.push(
+            local_server
+                .running_model(model)
+                .await
+                .expect("models API answers"),
+        );
+    }
+    let partly_valid = local_server.running_model("partly-valid").await;
+
+    // Assert
+    assert_eq!(windows, [None; 7]);
+    assert_eq!(
+        partly_valid.expect("models API answers"),
+        Some(RunningModel::loaded(16_384))
+    );
+}
+
+#[tokio::test]
+async fn running_model_reports_an_unreadable_models_api() {
+    // Arrange
+    let not_json = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>Sign in</html>"))
+        .mount(&not_json)
+        .await;
+    let failing = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&failing)
+        .await;
+
+    // Act
+    let undecoded = local_server(&not_json).running_model("model").await;
+    let failed = local_server(&failing).running_model("model").await;
+
+    // Assert
+    assert!(matches!(undecoded, Err(LocalServerError::Request { .. })));
+    assert!(matches!(
+        failed,
+        Err(LocalServerError::Status { status: 500, .. })
+    ));
+}
+
+#[tokio::test]
+async fn running_model_of_ollama_is_the_loaded_window_not_the_model_maximum() {
+    // Arrange: the model supports 131,072 tokens and is served with 4,096.
+    let server = MockServer::start().await;
+    mount_get(
+        &server,
+        "/api/tags",
+        json!({"models": [{
+            "name": "qwen3:latest",
+            "details": {"context_length": 131_072},
+            "capabilities": ["completion", "tools"]
+        }]}),
+    )
+    .await;
+    mount_get(
+        &server,
+        "/api/ps",
+        json!({"models": [{"name": "qwen3:latest", "context_length": 4096}]}),
+    )
+    .await;
+
+    // Act
+    let running = local_server(&server).running_model("qwen3:latest").await;
+
+    // Assert
+    assert_eq!(
+        running.expect("Ollama answers"),
+        Some(RunningModel::loaded_by_ollama(4096))
+    );
+    assert!(RunningModel::loaded(4096).is_loaded);
+    assert!(!RunningModel::listed(4096, None).is_loaded);
+    assert_eq!(
+        [
+            RunningModel::loaded_by_ollama(4096).server,
+            RunningModel::loaded(4096).server,
+            RunningModel::listed(4096, None).server
+        ],
+        [
+            LocalServerKind::Ollama,
+            LocalServerKind::OpenAiCompatible,
+            LocalServerKind::OpenAiCompatible
+        ]
+    );
 }
 
 #[tokio::test]

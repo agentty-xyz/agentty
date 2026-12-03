@@ -503,7 +503,7 @@ async fn admitted_proposal_titles_a_prepared_draft_that_still_accepts_its_first_
         .expect("prepared draft");
     let mut client = MockRunClient::new();
     client.expect_submit().returning(|request| {
-        let answer = if request.request_kind == AgentRequestKind::UtilityPrompt {
+        let answer = if request.request_kind == AgentRequestKind::TextGeneration {
             "Inspect the graph layout".to_string()
         } else {
             serde_json::json!(GraphProposalResponse {
@@ -1044,7 +1044,7 @@ fn preview_state(case: &str) -> GraphProposalState {
 fn expect_title_requests(client: &mut MockRunClient) {
     client
         .expect_submit()
-        .withf(|request| request.request_kind == AgentRequestKind::UtilityPrompt)
+        .withf(|request| request.request_kind == AgentRequestKind::TextGeneration)
         .returning(|_| Err(OneShotError::new("title unavailable")));
 }
 

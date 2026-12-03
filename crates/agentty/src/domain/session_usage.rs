@@ -294,6 +294,7 @@ pub fn parse_cost_basis(label: &str) -> CostBasis {
         CostBasis::ListPrice,
         CostBasis::HostPrice,
         CostBasis::AgentReported,
+        CostBasis::EndpointReported,
     ]
     .into_iter()
     .find(|basis| basis.as_str() == label)

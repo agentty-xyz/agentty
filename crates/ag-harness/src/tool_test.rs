@@ -8,15 +8,50 @@ use jsonschema::Validator;
 use serde_json::{Value, json};
 
 use super::{
-    Builtin, MAX_PATCH_BYTES, MAX_PATH_BYTES, MAX_QUERY_BYTES, MAX_TOOL_CALL_ID_BYTES,
-    READ_DESCRIPTION, ReadAction, ReadArguments, ReadSide, ToolCall, ToolCallArguments,
-    ToolDefinition, ToolDefinitionError, WriteArguments,
+    ArgumentRepair, Builtin, MAX_IGNORED_ARGUMENT_BYTES, MAX_PATCH_BYTES, MAX_PATH_BYTES,
+    MAX_QUERY_BYTES, MAX_TOOL_CALL_ID_BYTES, READ_DESCRIPTION, ReadAction, ReadArguments, ReadSide,
+    ToolArguments, ToolCall, ToolCallArguments, ToolDefinition, ToolDefinitionError,
+    WriteArguments,
 };
 use crate::bash::{
     BashConfig, BashExecutor, BashProcess, CommandCleanupScope, Enforcement, ExecutionError,
     UnsandboxedExecutor,
 };
 use crate::{ComparisonBase, model};
+
+/// Fixture constructors for calls built from typed arguments, replayed in
+/// their canonical form.
+impl ToolCall {
+    pub(crate) fn read(
+        id: String,
+        arguments: ReadArguments,
+        reasoning_content: Option<String>,
+    ) -> Self {
+        Self {
+            sent: serde_json::to_string(&arguments).ok(),
+            arguments: ToolArguments::Read(arguments),
+            assistant_text: None,
+            id,
+            reasoning_content,
+            repairs: Vec::new(),
+        }
+    }
+
+    pub(crate) fn write(
+        id: String,
+        arguments: WriteArguments,
+        reasoning_content: Option<String>,
+    ) -> Self {
+        Self {
+            sent: serde_json::to_string(&arguments).ok(),
+            arguments: ToolArguments::Write(arguments),
+            assistant_text: None,
+            id,
+            reasoning_content,
+            repairs: Vec::new(),
+        }
+    }
+}
 
 #[test]
 fn every_built_in_is_named_by_its_advertised_name() {
@@ -127,6 +162,7 @@ fn tool_call_from_json_rejects_empty_names_and_keeps_malformed_arguments() {
             "write",
             r#"{"path":"name.txt","patch":"patch","extra":true}"#,
         ),
+        ("bash", r#"{"command":"true","cwd":"/"}"#),
     ];
 
     // Act
@@ -363,14 +399,11 @@ fn read_definition_exposes_native_function_contract() {
         "offset": 1.0,
         "limit": 1e0
     })));
-    assert!(validator.is_valid(&json!({
-        "action": "diff",
-        "path": null,
-        "query": null,
-        "side": null,
-        "offset": null,
-        "limit": null
-    })));
+    // Optional fields are declared without `null`, which the decoder still
+    // reads as a field left out.
+    for field in ["path", "query", "ignore_case", "side", "offset", "limit"] {
+        assert!(!validator.is_valid(&json!({ "action": "diff", field: null })));
+    }
 }
 
 #[test]
@@ -539,11 +572,11 @@ fn write_definition_exposes_native_function_contract() {
         definition.description(),
         concat!(
             "Apply one unified diff to one repository-relative text file. Hunk line counts are ",
-            "taken from the hunk body. A hunk whose context and removed lines do not match at ",
-            "its `@@` start line applies only where they match exactly one place in the file; ",
-            "copy those lines exactly and add context when they repeat. A hunk with only `+` ",
-            "lines needs a `-N,0` header to insert after line N. To create an empty file, use ",
-            "only `--- /dev/null` and `+++ b/<path>` headers."
+            "taken from the hunk body. Copy context and removed lines exactly: a hunk that does ",
+            "not match at its `@@` line applies only where it matches exactly one place, so add ",
+            "context when lines repeat. A hunk with only `+` lines needs a `-N,0` header to ",
+            "insert after line N. To create an empty file, send only `--- /dev/null` and ",
+            "`+++ b/<path>` headers."
         )
     );
     assert!(validator.is_valid(&json!({
@@ -559,7 +592,8 @@ fn bash_definition_states_exactly_the_executor_enforcement() {
                   end. Applied writes are not rolled back.";
     let git = " Git metadata is read-only: `git status`, `git diff`, and `git log` work, but \
                staging, committing, stashing, and creating or switching branches fail. Do not \
-               retry them; the host commits your changes after the turn.";
+               retry them; the host commits your changes after the turn. Hook runners that stash \
+               the work tree fail the same way; pass explicit files (e.g. `--files <paths>`).";
 
     // Act
     let unsandboxed = ToolDefinition::bash(Enforcement::None);
@@ -570,23 +604,22 @@ fn bash_definition_states_exactly_the_executor_enforcement() {
     assert_eq!(
         unsandboxed.description(),
         format!(
-            "Run Bash directly on the host without a sandbox. Commands run with the host \
-             process's own access; writes and network access are not restricted by the \
-             harness.{limits}"
+            "Run Bash on the host without a sandbox: commands have the host process's own file \
+             and network access.{limits}"
         )
     );
     assert_eq!(
         file_system.description(),
         format!(
-            "Run Bash inside a host filesystem sandbox. Workspace reads are allowed; writes \
-             require host grants. Network access is not restricted by the harness.{git}{limits}"
+            "Run Bash in a host filesystem sandbox: workspace reads are allowed, writes need host \
+             grants, and network access is unrestricted.{git}{limits}"
         )
     );
     assert_eq!(
         full.description(),
         format!(
-            "Run Bash inside the host sandbox. Workspace reads are allowed; writes require host \
-             grants. Network access is denied.{git}{limits}"
+            "Run Bash in the host sandbox: workspace reads are allowed, writes need host grants, \
+             and network access is denied.{git}{limits}"
         )
     );
     assert!(
@@ -632,8 +665,8 @@ fn bash_offers_an_outside_sandbox_reason_only_where_requests_are_honoured() {
             "type": "string",
             "minLength": 1,
             "maxLength": 1000,
-            "description": "Why this command must run outside the sandbox, shown to the user who \
-                            decides whether it may."
+            "description": "Why the command must run outside the sandbox, shown to the user. \
+                            Omit it for commands that work inside the sandbox."
         })
     );
     assert_eq!(granted.parameters()["required"], json!(["command"]));
@@ -641,10 +674,8 @@ fn bash_offers_an_outside_sandbox_reason_only_where_requests_are_honoured() {
         granted.description(),
         format!(
             "{} If the sandbox blocks a command that genuinely needs to run outside it, call \
-             `bash` again with the same command and `outside_sandbox_reason` explaining why. The \
-             host asks the user, and the command runs outside the sandbox, with the user's full \
-             access, only if they approve. Omit `outside_sandbox_reason` for commands that work \
-             inside the sandbox.",
+             `bash` again with the same command and `outside_sandbox_reason`. The command then \
+             runs outside the sandbox, with the user's full access, only if the user approves.",
             plain.description()
         )
     );
@@ -1075,8 +1106,13 @@ fn tool_call_from_json_accepts_read_ranges_sent_as_strings() {
     assert_eq!(read.offset(), Some(500));
     assert_eq!(read.limit(), Some(200));
     assert_eq!(
-        call.arguments_json().expect("arguments should serialize"),
+        call.canonical_arguments()
+            .expect("arguments should serialize"),
         r#"{"limit":200,"offset":500,"path":"src/lib.rs"}"#
+    );
+    assert_eq!(
+        call.arguments_json().expect("arguments should replay"),
+        arguments
     );
 }
 
@@ -1101,7 +1137,8 @@ fn read_capabilities_and_description_follow_the_selected_base() {
     assert!(!disabled_schema.is_valid(&comparison));
     assert!(!disabled_schema.is_valid(&show_base));
     assert!(disabled_schema.is_valid(&show_head));
-    assert!(disabled.description().contains("unavailable"));
+    // Without a base the schema alone withholds `diff` and `base`.
+    assert_eq!(disabled.description(), READ_DESCRIPTION);
     assert!(
         serde_json::from_value::<ReadArguments>(json!({"action":"diff", "revision":"HEAD"}))
             .is_err()
@@ -1120,6 +1157,7 @@ fn malformed_arguments_keep_the_decoding_failure() {
     // Assert
     let malformed = call.malformed_arguments().expect("malformed");
     assert_eq!(malformed.name(), "read");
+    assert_eq!(malformed.raw(), arguments);
     assert!(malformed.reason().starts_with("unknown field `path src/`"));
     assert!(matches!(call.arguments(), ToolCallArguments::Malformed(found) if found == malformed));
 }
@@ -1233,6 +1271,7 @@ fn arguments_value_is_what_a_handler_receives() {
     let bash = call("bash", r#"{"command":"true"}"#);
     let host = call("fetch", r#"{"url":"https://example.com"}"#);
     let malformed = call("read", r#"{"path":"a.txt","extra":1}"#);
+    let encoded = call("fetch", r#""{\"url\":\"https://example.com\"}""#);
     let unparsable = call("fetch", r#"{"url""#);
     let blank = call("fetch", " ");
     let not_object = call("fetch", "[1]");
@@ -1257,6 +1296,10 @@ fn arguments_value_is_what_a_handler_receives() {
     assert_eq!(
         malformed.arguments_value().expect("malformed but JSON"),
         json!({"path": "a.txt", "extra": 1})
+    );
+    assert_eq!(
+        encoded.arguments_value().expect("object in a JSON string"),
+        json!({"url": "https://example.com"})
     );
     assert!(
         unparsable
@@ -1288,4 +1331,623 @@ fn only_a_name_providers_cannot_replay_is_marked_renamed() {
 
     // Assert
     assert_eq!(renamed, [true, true, false]);
+}
+
+/// Bytes of the `name`, `description`, and `parameters` every provider wire
+/// sends for `definition`, serialized as compact JSON.
+fn serialized_size(definition: &ToolDefinition) -> usize {
+    json!({
+        "name": definition.name(),
+        "description": definition.description(),
+        "parameters": definition.parameters(),
+    })
+    .to_string()
+    .len()
+}
+
+#[test]
+fn built_in_definitions_stay_within_their_size_budgets() {
+    // Arrange
+    // Every request of every turn carries the definitions, so each budget
+    // sits a little above the definition's current size. Raise one only for
+    // guidance that fixes an observed model failure, and say so in the change.
+    let base = ComparisonBase::fixture("repo");
+    let sandboxed = BashConfig::for_executor(
+        Arc::new(IsolatingExecutor),
+        "/bin/bash".into(),
+        "revision".into(),
+        Duration::from_secs(1),
+        1024,
+    )
+    .expect("configuration")
+    .with_temporary_directory("/private/tmp/session".into())
+    .expect("temporary directory")
+    .with_unsandboxed_requests();
+    let budgets = [
+        (
+            "read",
+            ToolDefinition::read_with_comparison_base(None),
+            1_700,
+        ),
+        (
+            "read with a comparison base",
+            ToolDefinition::read_with_comparison_base(Some(&base)),
+            1_850,
+        ),
+        ("write", ToolDefinition::write(), 1_000),
+        ("bash", ToolDefinition::bash(Enforcement::None), 450),
+        (
+            "bash in a filesystem sandbox",
+            ToolDefinition::bash(Enforcement::FileSystem),
+            800,
+        ),
+        (
+            "bash in a full sandbox",
+            ToolDefinition::bash(Enforcement::FileSystemAndNetwork),
+            780,
+        ),
+        (
+            "bash with a temporary directory and sandbox-exit requests",
+            ToolDefinition::bash_for(&sandboxed),
+            1_300,
+        ),
+    ];
+
+    // Act
+    let oversized = budgets
+        .iter()
+        .map(|(name, definition, budget)| (*name, serialized_size(definition), *budget))
+        .filter(|(_, size, budget)| size > budget)
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(oversized, []);
+}
+
+#[test]
+fn bash_points_scratch_files_at_a_granted_temporary_directory() {
+    // Arrange
+    let configuration = |executor: Arc<dyn BashExecutor>| {
+        BashConfig::for_executor(
+            executor,
+            "/bin/bash".into(),
+            "revision".into(),
+            Duration::from_secs(1),
+            1024,
+        )
+        .expect("configuration")
+    };
+    let with_directory = |executor| {
+        configuration(executor)
+            .with_temporary_directory("/private/tmp/session".into())
+            .expect("temporary directory")
+    };
+
+    // Act
+    let granted = ToolDefinition::bash_for(&with_directory(Arc::new(IsolatingExecutor)));
+    let without = ToolDefinition::bash_for(&configuration(Arc::new(IsolatingExecutor)));
+    let unenforced = ToolDefinition::bash_for(&with_directory(Arc::new(
+        UnsandboxedExecutor::without_isolation(),
+    )));
+
+    // Assert
+    assert_eq!(
+        granted.description(),
+        format!(
+            "{} Write scratch files under `$TMPDIR`, not `/tmp`.",
+            without.description()
+        )
+    );
+    assert_eq!(
+        without,
+        ToolDefinition::bash(Enforcement::FileSystemAndNetwork)
+    );
+    assert_eq!(unenforced, ToolDefinition::bash(Enforcement::None));
+}
+
+#[test]
+fn rejected_read_arguments_are_echoed_with_the_action_and_bounded_text() {
+    // Arrange
+    let long = "é".repeat(300);
+    let decode = |value: Value| {
+        serde_json::from_value::<ReadArguments>(value).expect("arguments should decode")
+    };
+
+    // Act
+    let omitted_action = decode(json!({ "limit": "40" })).call_value();
+    let search =
+        decode(json!({ "action": "search", "query": long, "path": long, "ignore_case": true }))
+            .call_value();
+
+    // Assert
+    assert_eq!(omitted_action, json!({ "action": "file", "limit": 40 }));
+    let cut = format!("{}…", "é".repeat(256));
+    assert_eq!(
+        search,
+        json!({ "action": "search", "ignore_case": true, "path": cut, "query": cut })
+    );
+}
+
+#[test]
+fn corrected_read_examples_keep_what_each_action_accepts() {
+    // Arrange
+    let cases = [
+        (
+            json!({ "action": "search", "limit": 40 }),
+            json!({ "action": "search", "limit": 40, "query": "text to find" }),
+        ),
+        (
+            json!({
+                "action": "search", "query": "needle", "path": "../src", "offset": 2,
+                "side": "head", "ignore_case": true
+            }),
+            json!({ "action": "search", "ignore_case": true, "query": "needle" }),
+        ),
+        (
+            json!({ "query": "needle", "offset": 3 }),
+            json!({ "action": "file", "offset": 3, "path": "src/lib.rs" }),
+        ),
+        (
+            json!({ "action": "list", "path": "src", "offset": 2, "limit": 5 }),
+            json!({ "action": "list", "limit": 5, "path": "src" }),
+        ),
+        (
+            json!({ "action": "diff", "path": "src", "limit": 5, "ignore_case": true }),
+            json!({ "action": "diff", "path": "src" }),
+        ),
+        (
+            json!({ "action": "show", "path": "a.rs", "limit": 5 }),
+            json!({ "action": "show", "limit": 5, "path": "a.rs", "side": "head" }),
+        ),
+        (
+            json!({ "action": "show", "side": "base", "query": "needle" }),
+            json!({ "action": "show", "path": "src/lib.rs", "side": "base" }),
+        ),
+    ];
+
+    // Act
+    let examples = cases.clone().map(|(rejected, _)| {
+        let rejected =
+            serde_json::from_value::<ReadArguments>(rejected).expect("arguments should decode");
+
+        (rejected.validation_error(), rejected.corrected_example())
+    });
+
+    // Assert
+    for ((error, example), (_, expected)) in examples.into_iter().zip(cases) {
+        assert!(error.is_some());
+        assert_eq!(example.call_value(), expected);
+        assert_eq!(
+            serde_json::from_value::<ReadArguments>(expected)
+                .expect("an example should decode")
+                .validation_error(),
+            None
+        );
+    }
+}
+
+#[test]
+fn replayed_arguments_keep_the_keys_and_order_the_model_sent() {
+    // Arrange
+    let sent = [
+        (
+            "read",
+            r#"{"action":"search","query":"fn main","ignore_case":true,"limit":40}"#,
+        ),
+        ("read", r#"{"action":"file","path":"src/lib.rs","limit":5}"#),
+        (
+            "read",
+            r#"{"limit":"5","path":"src/lib.rs","action":"read"}"#,
+        ),
+        ("write", r#"{"path":"a.txt","patch":"patch"}"#),
+        ("write", r#"{"patch":"patch","path":"a.txt"}"#),
+        (
+            "bash",
+            r#"{"outside_sandbox_reason":"why","command":"true"}"#,
+        ),
+    ];
+    let spaced = r#"{ "path": "src/lib.rs",
+        "offset": 10, "action": "file" }"#;
+    let encoded = serde_json::to_string(r#"{"path":"a.rs","action":"file"}"#).expect("encode");
+
+    // Act
+    let replayed = sent.map(|(name, arguments)| {
+        ToolCall::from_json("call-id".to_string(), name, arguments, None)
+            .expect("tool call")
+            .arguments_json()
+            .expect("arguments")
+    });
+    let spaced = ToolCall::from_json("call-id".to_string(), "read", spaced, None).expect("call");
+    let encoded = ToolCall::from_json("call-id".to_string(), "read", &encoded, None).expect("call");
+
+    // Assert
+    assert_eq!(replayed, sent.map(|(_, arguments)| arguments.to_string()));
+    assert_eq!(
+        spaced.arguments_json().expect("arguments"),
+        r#"{"path":"src/lib.rs","offset":10,"action":"file"}"#
+    );
+    assert_eq!(
+        spaced.canonical_arguments().expect("canonical arguments"),
+        r#"{"offset":10,"path":"src/lib.rs"}"#
+    );
+    assert_eq!(
+        encoded.arguments_json().expect("arguments"),
+        r#"{"path":"a.rs","action":"file"}"#
+    );
+}
+
+#[test]
+fn repaired_arguments_run_while_the_call_replays_as_the_model_wrote_it() {
+    // Arrange
+    let sent = [
+        (
+            "read",
+            r#"{"action":"search","query":"fn main","ignore_case":"True","path":null,"limit":"40"}"#,
+            r#"{"ignore_case":true,"action":"search","limit":40,"query":"fn main"}"#,
+        ),
+        (
+            "read",
+            r#"{"action":"list","path":"","side":""}"#,
+            r#"{"action":"list"}"#,
+        ),
+        (
+            "write",
+            r#"{"path":null,"patch":"--- a/a.txt\n+++ b/a.txt\n"}"#,
+            r#"{"patch":"--- a/a.txt\n+++ b/a.txt\n","path":"a.txt"}"#,
+        ),
+        (
+            "bash",
+            r#"{"command":"true","timeout":"5","outside_sandbox_reason":""}"#,
+            r#"{"command":"true"}"#,
+        ),
+    ];
+
+    // Act
+    let calls = sent.map(|(name, arguments, _)| {
+        ToolCall::from_json("call-id".to_string(), name, arguments, None).expect("tool call")
+    });
+
+    // Assert
+    for (call, (_, arguments, canonical)) in calls.iter().zip(sent) {
+        assert!(call.malformed_arguments().is_none(), "{arguments}");
+        assert_eq!(call.arguments_json().expect("arguments"), arguments);
+        assert_eq!(
+            serde_json::from_str::<Value>(&call.canonical_arguments().expect("canonical"))
+                .expect("JSON"),
+            serde_json::from_str::<Value>(canonical).expect("JSON")
+        );
+    }
+    assert_eq!(
+        calls[1].read_arguments().expect("read").validation_error(),
+        None
+    );
+}
+
+#[test]
+fn a_built_in_call_reports_the_kinds_of_repair_its_decoding_made() {
+    // Arrange
+    let converted = [ArgumentRepair::ConvertedScalar];
+    let sent: [(&str, &str, &[ArgumentRepair]); 6] = [
+        ("read", r#"{"action":"list","path":"src"}"#, &[]),
+        (
+            "read",
+            r#"{"action":"search","query":"fn main","ignore_case":"True","path":null}"#,
+            &[
+                ArgumentRepair::ConvertedScalar,
+                ArgumentRepair::DroppedPlaceholder,
+            ],
+        ),
+        (
+            "read",
+            r#"{"path":"a.rs","limit":"40","nope":1}"#,
+            &converted,
+        ),
+        (
+            "read",
+            r#""{\"path\":\"a.rs\",\"limit\":\"40\"}""#,
+            &converted,
+        ),
+        ("read", r#"{"path":"a.rs""#, &[]),
+        ("fetch", r#"{"depth":"2","url":null}"#, &[]),
+    ];
+
+    // Act
+    let calls = sent.map(|(name, arguments, _)| {
+        ToolCall::from_json("call-id".to_string(), name, arguments, None).expect("tool call")
+    });
+
+    // Assert
+    for (call, (_, arguments, repairs)) in calls.iter().zip(sent) {
+        assert_eq!(call.argument_repairs(), repairs, "{arguments}");
+    }
+    assert!(
+        calls[2].malformed_arguments().is_some(),
+        "a repaired call its tool still cannot decode keeps its repairs"
+    );
+    assert!(calls[3].malformed_arguments().is_none());
+    assert!(format!("{:?}", calls[1]).contains("repairs: [ConvertedScalar, DroppedPlaceholder]"));
+}
+
+#[test]
+fn a_null_or_empty_required_read_field_is_rejected_as_missing() {
+    // Arrange
+    let sent = [
+        (r#"{"action":"file","path":null}"#, vec!["path"]),
+        (r#"{"action":"file","path":""}"#, vec!["path"]),
+        (r#"{"action":"search","query":""}"#, vec!["query"]),
+        (
+            r#"{"action":"show","path":null,"side":null}"#,
+            vec!["path", "side"],
+        ),
+    ];
+
+    for (arguments, missing) in sent {
+        // Act
+        let call =
+            ToolCall::from_json("call-id".to_string(), "read", arguments, None).expect("call");
+
+        // Assert
+        let read = call.read_arguments().expect("kept for corrective feedback");
+        assert!(read.validation_error().is_some(), "{arguments}");
+        assert_eq!(read.missing_fields(), missing, "{arguments}");
+        assert_eq!(call.arguments_json().expect("arguments"), arguments);
+    }
+}
+
+#[test]
+fn calls_sent_in_any_key_order_compare_as_one_canonical_call() {
+    // Arrange
+    let orders = [
+        r#"{"action":"file","path":"src/lib.rs","limit":5}"#,
+        r#"{"limit":5,"path":"src/lib.rs"}"#,
+        r#"{"path":"src/lib.rs","limit":"5","action":"read"}"#,
+    ];
+
+    // Act
+    let canonical = orders.map(|arguments| {
+        ToolCall::from_json("call-id".to_string(), "read", arguments, None)
+            .expect("tool call")
+            .canonical_arguments()
+            .expect("canonical arguments")
+    });
+
+    // Assert
+    assert_eq!(
+        canonical,
+        [r#"{"limit":5,"path":"src/lib.rs"}"#; 3].map(str::to_string)
+    );
+}
+
+/// Returns one schema-valid value for the built-in tool property `name`;
+/// `None` for a property that needs a sample added here.
+fn sample_argument(name: &str) -> Option<Value> {
+    Some(match name {
+        "action" => json!("search"),
+        "command" => json!("true"),
+        "ignore_case" => json!(true),
+        "limit" => json!(2),
+        "offset" => json!(1),
+        "outside_sandbox_reason" => json!("why"),
+        "patch" => json!("patch"),
+        "path" => json!("src/lib.rs"),
+        "query" => json!("needle"),
+        "side" => json!("head"),
+        _ => return None,
+    })
+}
+
+#[test]
+fn every_built_in_replays_its_arguments_in_the_declared_property_order() {
+    // Arrange
+    let requests = BashConfig::for_executor(
+        Arc::new(IsolatingExecutor),
+        "/bin/bash".into(),
+        "revision".into(),
+        Duration::from_secs(1),
+        1024,
+    )
+    .expect("configuration")
+    .with_unsandboxed_requests();
+    let definitions = [
+        ToolDefinition::read(),
+        ToolDefinition::read_with_comparison_base(None),
+        ToolDefinition::write(),
+        ToolDefinition::bash(Enforcement::None),
+        ToolDefinition::bash_for(&requests),
+    ];
+
+    for definition in definitions {
+        let declared: Vec<String> = definition.parameters()["properties"]
+            .as_object()
+            .expect("properties")
+            .keys()
+            .cloned()
+            .collect();
+        let sent = Value::Object(
+            declared
+                .iter()
+                .map(|name| {
+                    let sample = sample_argument(name)
+                        .expect("every built-in tool property should have a sample");
+
+                    (name.clone(), sample)
+                })
+                .collect(),
+        )
+        .to_string();
+
+        // Act
+        let call = ToolCall::from_json("call-id".to_string(), definition.name(), &sent, None)
+            .expect("tool call");
+        let replayed = call.arguments_json().expect("arguments");
+
+        // Assert
+        // A model writes its arguments in the declared order, and one that
+        // sees them replayed in another order starts to imitate that order.
+        assert!(call.malformed_arguments().is_none(), "{call:?}");
+        assert_eq!(replayed, sent, "{}", definition.name());
+        let replayed_keys: Vec<String> = serde_json::from_str::<Value>(&replayed)
+            .expect("replayed JSON")
+            .as_object()
+            .expect("replayed object")
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(replayed_keys, declared, "{}", definition.name());
+        // A rejected `read` echoes the call and an example in that order too.
+        if let Some(read) = call.read_arguments() {
+            let echoed_keys: Vec<String> = read
+                .call_value()
+                .as_object()
+                .expect("echoed object")
+                .keys()
+                .cloned()
+                .collect();
+            assert_eq!(echoed_keys, declared);
+            // Every field the arguments serialize is echoed, so a new
+            // field cannot be left out of the echo unnoticed.
+            let mut serialized_keys: Vec<String> = json!(read)
+                .as_object()
+                .expect("serialized object")
+                .keys()
+                .cloned()
+                .collect();
+            let mut sorted_echo = echoed_keys;
+            serialized_keys.sort();
+            sorted_echo.sort();
+            assert_eq!(sorted_echo, serialized_keys);
+        }
+    }
+}
+
+#[test]
+fn a_resolved_read_path_takes_the_place_of_the_path_the_model_sent() {
+    // Arrange
+    let call = |arguments: &str| {
+        ToolCall::from_json("call-id".to_string(), "read", arguments, None).expect("tool call")
+    };
+    let mut file = call(r#"{"action":"file","path":"/repo/src/lib.rs","limit":5}"#);
+    let mut list = call(r#"{"action":"list","path":"/","limit":5}"#);
+    let resolved_file = file
+        .read_arguments()
+        .expect("read arguments")
+        .with_path(Some("src/lib.rs".to_string()));
+    let resolved_list = list
+        .read_arguments()
+        .expect("read arguments")
+        .with_path(None);
+
+    // Act
+    file.resolve_read(resolved_file);
+    list.resolve_read(resolved_list);
+
+    // Assert
+    assert_eq!(
+        file.arguments_json().expect("arguments"),
+        r#"{"action":"file","path":"src/lib.rs","limit":5}"#
+    );
+    assert_eq!(
+        file.read_arguments().expect("read arguments").path(),
+        "src/lib.rs"
+    );
+    assert_eq!(
+        list.arguments_json().expect("arguments"),
+        r#"{"action":"list","limit":5}"#
+    );
+    assert_eq!(
+        list.read_arguments().expect("read arguments").path_filter(),
+        None
+    );
+}
+
+#[test]
+fn arguments_sent_as_an_array_replay_as_the_canonical_object() {
+    // Arrange
+    // Derived decoding also accepts the fields as an array, in order.
+    let sent = [
+        ("bash", r#"["ls"]"#, r#"{"command":"ls"}"#),
+        (
+            "write",
+            r#"["long patch","a.txt"]"#,
+            r#"{"patch":"long patch","path":"a.txt"}"#,
+        ),
+    ];
+
+    for (name, arguments, canonical) in sent {
+        // Act
+        let call =
+            ToolCall::from_json("call-id".to_string(), name, arguments, None).expect("tool call");
+
+        // Assert
+        assert!(call.malformed_arguments().is_none(), "{call:?}");
+        assert_eq!(call.arguments_json().expect("arguments"), canonical);
+        assert!(call.arguments_with(&[("path", Some("b.txt"))]).is_some());
+    }
+}
+
+#[test]
+fn ignored_arguments_replay_only_as_short_scalars() {
+    // Arrange
+    let long = "x".repeat(MAX_IGNORED_ARGUMENT_BYTES);
+    let digits = "9".repeat(MAX_IGNORED_ARGUMENT_BYTES + 1);
+    let fits = format!(
+        r#"{{"timeout":"{}","command":"true"}}"#,
+        &long[..MAX_IGNORED_ARGUMENT_BYTES - 2]
+    );
+    let cases = [
+        (
+            r#"{"timeout":120000,"command":"true","timeout_ms":null}"#.to_string(),
+            r#"{"timeout":120000,"command":"true","timeout_ms":null}"#.to_string(),
+        ),
+        (fits.clone(), fits),
+        (
+            format!(r#"{{"timeout":"{long}","command":"true"}}"#),
+            r#"{"command":"true"}"#.to_string(),
+        ),
+        (
+            format!(r#"{{"command":"true","timeout":{digits}}}"#),
+            r#"{"command":"true"}"#.to_string(),
+        ),
+        (
+            r#"{"timeout":[1,2],"command":"true","timeout_ms":{"a":1}}"#.to_string(),
+            r#"{"command":"true"}"#.to_string(),
+        ),
+    ];
+
+    for (sent, replayed) in cases {
+        // Act
+        let call =
+            ToolCall::from_json("call-id".to_string(), "bash", &sent, None).expect("tool call");
+
+        // Assert
+        assert_eq!(call.arguments_json().expect("arguments"), replayed);
+    }
+}
+
+#[test]
+fn arguments_with_sets_and_removes_keys_in_place() {
+    // Arrange
+    let write = ToolCall::from_json(
+        "call-id".to_string(),
+        "write",
+        r#"{"path":"a.txt","patch":"long patch"}"#,
+        None,
+    )
+    .expect("write call");
+    let unknown =
+        ToolCall::from_json("call-id".to_string(), "lookup", "not json", None).expect("call");
+    let listed = ToolCall::from_json("call-id".to_string(), "lookup", "[1]", None).expect("call");
+
+    // Act
+    let replaced = write.arguments_with(&[("patch", Some("note")), ("added", Some("x"))]);
+    let removed = write.arguments_with(&[("path", None)]);
+
+    // Assert
+    assert_eq!(
+        replaced.as_deref(),
+        Some(r#"{"path":"a.txt","patch":"note","added":"x"}"#)
+    );
+    assert_eq!(removed.as_deref(), Some(r#"{"patch":"long patch"}"#));
+    assert_eq!(unknown.arguments_with(&[("path", None)]), None);
+    assert_eq!(listed.arguments_with(&[("path", None)]), None);
 }

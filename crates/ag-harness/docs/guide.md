@@ -418,7 +418,18 @@ async fn review(
   Each request's exact cost rounds to the nearest micro-USD, halves up, and sums
   saturate at `u64::MAX`. Models without prices, such as models set with
   `HarnessBuilder::model` or `switch_model`, OpenAI-compatible servers, and plan-billed
-  ChatGPT models, report no cost.
+  ChatGPT models, report no cost, with one exception: a request to such a model costs
+  what its Chat Completions endpoint reports it charged, as OpenRouter does in
+  `usage.cost`, with `PricingSource::Endpoint`. Only a provider specification that opts
+  in reads it: `ProviderSpec::openai_compatible`, for the endpoint the user configures,
+  or a host's own specification with `ProviderSpec::with_reported_cost(true)`; every
+  other provider surfaces no cost. `ModelConfiguration::client_from_environment` turns
+  it off for `ModelProvider::OpenAiCompatible` when `OPENAI_COMPATIBLE_REPORTED_COST` is
+  `0` or `false`, for an endpoint that reports credits or another currency, and rejects
+  a value other than those, `1`, and `true`. The value is taken to be US dollars, the
+  harness sends no field to ask for it, and a model with prices ignores it, because a
+  gateway's figure need not be the whole charge. A run's cost needs every one of its
+  requests to have one.
 - **Runs stream typed events.** `run.into_parts()` returns an `EventStream` (a
   `futures::Stream` of `RunEvent`) and a `RunHandle`. `EventStream::run_id` returns the
   run ID before the run starts. Each event has the run ID, a gap-free `seq`, and a
@@ -542,7 +553,9 @@ async fn review(
   match an earlier read of the same turn returns a short note naming that call instead
   of running again, while the last request still carried the earlier result whole, no
   `write` or `bash` call ran since, and the result is larger than the note. The turn
-  report lists it as `ToolActivity::ReadRepeated`. `write` and `bash` always run.
+  report lists it as `ToolActivity::ReadRepeated`. `write` and `bash` always run, and so
+  does a rejected `read`: repeating it returns its feedback again, which for arguments
+  the action rejects repeats them beside the closest call the action accepts.
 - **Invalid final output gets two corrections.** A final answer that is not valid JSON,
   violates the schema, or was stopped for repeating itself
   (`ModelError::RepetitiveOutput`) is re-requested with short, request-only feedback up
@@ -554,10 +567,26 @@ async fn review(
   itself; it switches at most once. `TurnReport::structured_output_fallbacks` lists the
   switch, `ModelRequestActivity::structured_output` names each request's mode, and
   `LifecycleEventKind::StructuredOutputFellBack` reports it to observers and traces.
+- **An empty response is asked again once.** A response that finishes with neither an
+  answer nor a tool call (`ModelError::InvalidResponse`) keeps the turn's history and is
+  followed by request-only feedback asking for the next tool call or the final answer.
+  The retry counts in `TurnReport::output_corrections`, apart from the two corrections
+  above, and the empty request is reported with `ModelRequestActivity::rejected_output`
+  and its usage. A second empty response in a row fails the turn with that error; any
+  accepted response in between allows another retry.
+- **Tool arguments are repaired where the schema leaves one reading.** Before a tool
+  runs, a string holding JSON of the declared type (an object, array, number, or
+  boolean) is decoded, and an optional property sent as a `null` or empty string its
+  schema excludes is left out. Anything else, including a property the schema does not
+  declare, reaches the tool as sent. The session records and replays the arguments the
+  model wrote, not the repaired ones. `TurnReport::repaired_tool_calls` lists each
+  repaired call with its position in `TurnReport::tool_calls` and the kinds of repair
+  made (`ArgumentRepair`), and a live `ToolCallItem` carries the same kinds as
+  `argument_repairs`; a repaired call its tool still rejects is reported as both.
 - **Malformed tool calls get error results.** A call whose arguments its tool cannot
   decode, such as invalid JSON or a misspelled field, is journaled with its raw
-  arguments and answered with an error result naming the problem and the tool's fields,
-  while the other calls of the same response still run.
+  arguments and answered with an error result naming the problem, the arguments
+  received, and the tool's fields, while the other calls of the same response still run.
   `TurnReport::malformed_tool_calls` counts them and each is listed as
   `ToolActivity::MalformedArguments`. A third consecutive response made only of
   malformed calls to enabled tools fails the turn; any other call resets the count.
@@ -577,6 +606,26 @@ async fn review(
   carries request-only feedback asking the model to stop, counted by
   `TurnReport::repetition_nudges`; at five the turn fails with
   `TurnError::RepeatedToolCalls`. Both emit `LifecycleEventKind::ToolCallsRepeated`.
+- **Results fetched again after their removal are bounded.** When a task needs more than
+  the context window holds, context fitting removes earlier results and the model may
+  fetch them again, only for them to be removed again; every such request succeeds, and
+  the calls are too far apart to count as repeated. The turn therefore also counts each
+  call that returns the same result as an earlier identical call whose result was
+  removed or cut to fit the window; a result cleared because a newer call superseded it
+  does not count. Each distinct result the turn acquires earns one credit, up to 12, and
+  each refetch spends one; the turn acts only while the credit is spent and one result
+  reached its threshold. An investigation that reaches a new result for every refetch
+  may therefore revisit a file any number of times, while a loop that starts after long
+  progress is corrected within 12 further refetches. From the third fetch of one result
+  the next request carries request-only feedback telling the model to work from what it
+  still has and to read narrower ranges; from the fifth, in a later response, the turn
+  fails with `TurnError::RemovedResultsRefetched`, which reports
+  `ErrorKind::Repetition`, is labeled `removed_results_refetched` in telemetry, and says
+  the task does not fit the model's context window. The feedback is sent once, and again
+  only after the credit refilled to 12. An applied `write` restarts every count, so a
+  turn that keeps editing is never stopped, however long it runs. A model that acquires
+  one new result per refetch, even a cheap one such as a varied search, is not stopped.
+  The feedback and the stop are counted and emitted like those of repeated calls.
 
 Input is anything `Into<TurnInput>`: a string, or ordered `InputBlock`s mixing text with
 PNG/JPEG images for models that declare image support.
@@ -609,6 +658,18 @@ result's `adjusted_hunks` reports each relocated or whitespace-tolerant hunk. Am
 or unmatched hunks reject the whole patch, and insertion-only hunks still need an exact
 `-N,0` anchor. A `read` `list` or `search` path that matches no repository file returns
 a corrective tool error rather than an empty result.
+
+A call is journaled and replayed with the arguments the model sent: the same keys, in
+the same order, with the same values, as compact JSON (`ToolCall::arguments_json`). Only
+a resolved absolute `read` path and a `write` patch cleared to fit the context take the
+place of what was sent, where it was sent; a key the tool ignores, such as a `bash`
+`timeout`, is kept only with a short scalar value; and arguments sent as an array of the
+fields replay as the decoded object. A model imitates the calls in its history, so
+replaying them reordered or without keys it sent explicitly would teach it a form it
+never wrote. Repeat detection compares a built-in tool's calls by their decoded
+arguments, whatever the key order or repaired form, and a host tool's calls by their
+arguments text as the model sent it. Malformed calls are not compared; the limit on
+consecutive responses made only of malformed calls bounds them.
 
 ### Instruction files
 
@@ -690,6 +751,7 @@ too:
 | `with_excluded_environment` | Passes one environment value to excluded and requested commands only                                                                                                           |
 | `with_environment`          | Passes one environment value, up to 64                                                                                                                                         |
 | `with_reserved_environment` | Passes one of up to eight host-reserved values, such as build job limits, that never take the place of a `with_environment` value                                              |
+| `with_sandbox_environment`  | Passes one `with_environment` value only to commands that run under isolation, such as a marker that they are sandboxed                                                        |
 | `with_host_information`     | Exposes host details such as `uname`; required                                                                                                                                 |
 
 Grants are paths: the sandbox never walks a granted directory, so a toolchain-sized read
@@ -702,14 +764,17 @@ Git metadata is read-only, as in Codex: the `.git` entry at the top of each writ
 and the Git directories the workspace's `.git` resolves to, including a linked
 worktree's administration and common directories. Commands can run `git status`,
 `git diff`, and `git log`, but staging, committing, stashing, and creating or switching
-branches fail with a permission error, and the `bash` description tells the model so.
-Your application commits what commands change, after the turn. macOS also keeps a
-missing `.git` from being created at the top of a write grant, in any letter case. A
-repository nested deeper, such as one `git init` creates in the temporary directory, is
-the command's own and stays writable, so host tools must not trust the configuration of
-a repository nested in the workspace. A command the sandbox refuses to start, for
-example because a granted directory is missing, comes back to the model as a rejected
-tool call, and the turn continues.
+branches fail with a permission error, as do hook runners that stash the work tree
+unless given explicit files. The `bash` description tells the model so, and points
+scratch files at `TMPDIR` when the configuration grants a temporary directory. Your
+application commits what commands change, after the turn. Every command starts with
+`GIT_NO_LAZY_FETCH=1`, so Git does not fetch a missing object of a partial clone,
+whatever `with_environment` grants. macOS also keeps a missing `.git` from being created
+at the top of a write grant, in any letter case. A repository nested deeper, such as one
+`git init` creates in the temporary directory, is the command's own and stays writable,
+so host tools must not trust the configuration of a repository nested in the workspace.
+A command the sandbox refuses to start, for example because a granted directory is
+missing, comes back to the model as a rejected tool call, and the turn continues.
 
 Coding sessions follow the sandboxes of Claude Code and Codex:
 
@@ -760,12 +825,14 @@ Coding sessions follow the sandboxes of Claude Code and Codex:
   lie outside every writable place. Each approval trusts arbitrary shell source with the
   user's full access, and the reason is the model's untrusted claim: show the exact
   command and escape the reason. It applies only to executors that enforce isolation.
-- A sandboxed command that fails with an operating-system denial on stderr, such as
+- A sandboxed command that fails with an operating-system denial in its output, such as
   `Operation not permitted`, gets a hedged `sandbox` note in its result, and its
-  `ToolCallItem` sets `likely_sandbox_denial`. The guess is advisory and the command's
-  own output can trigger it: never rerun a command outside the sandbox automatically.
-  Under `with_unsandboxed_requests` the note also tells the model it may ask to rerun
-  the command with an `outside_sandbox_reason`.
+  `ToolCallItem` sets `likely_sandbox_denial`. A failed stage of the final pipeline
+  counts as a failure even when the command exits zero, as in `command 2>&1 | tail`; the
+  result's exit code is unchanged. The guess is advisory and the command's own output
+  can trigger it: never rerun a command outside the sandbox automatically. Under
+  `with_unsandboxed_requests` the note also tells the model it may ask to rerun the
+  command with an `outside_sandbox_reason`.
 - Host executors receive hidden paths only by declaring
   `BashExecutor::supports_hidden_paths`.
 
@@ -805,10 +872,17 @@ profile the environment declares (`OPENAI_COMPATIBLE_CONTEXT_WINDOW`, default 32
 `OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS`, default a quarter of the window, at most 8,192)
 under the default estimator with a 50% margin. `ModelProvider::local_server` returns a
 `LocalServer` for that endpoint, which lists the served models
-(`LocalServer::inventory`) and reports the window the server runs a model with
-(`LocalServer::running_context_window`, loading an unloaded Ollama model first);
-`ModelProvider::running_profile` sizes the profile to that window, capping a larger
-declared one:
+(`LocalServer::inventory`) and reports the window the server runs a model with and the
+largest response it writes (`LocalServer::running_model`). Ollama reports the window it
+loaded the model with, loading it first; other servers state it in the model's entry of
+`GET {base}/models`: the window they enforce as `max_model_len` or
+`loaded_context_length`, else the one the model supports as `context_length`,
+`context_window`, `max_context_length`, or `top_provider.context_length`, of which the
+smallest positive integer counts. `ModelProvider::reported_profile` sizes the profile to
+that report: an enforced window caps a larger declared one, a supported window applies
+only without a declared one and up to `MAX_REPORTED_CONTEXT_WINDOW_TOKENS`, and an
+undeclared response reservation never exceeds the reported limit. Without a report the
+declared profile applies, so the 32,768-token default is only a last resort:
 
 ```rust
 use ag_harness::provider::{ModelConfiguration, ModelProvider};
@@ -819,9 +893,9 @@ async fn local_model() -> Result<(), Box<dyn std::error::Error>> {
     let server = ModelProvider::OpenAiCompatible
         .local_server(|name| std::env::var(name))?
         .expect("OpenAI-compatible models have a local server");
-    let profile = match server.running_context_window("qwen3:latest").await? {
-        Some(window) => ModelProvider::OpenAiCompatible
-            .running_profile(|name| std::env::var(name), window)?,
+    let profile = match server.running_model("qwen3:latest").await? {
+        Some(running) => ModelProvider::OpenAiCompatible
+            .reported_profile(|name| std::env::var(name), running)?,
         None => ModelProvider::OpenAiCompatible
             .declared_profile("qwen3:latest", |name| std::env::var(name))?,
     }
@@ -930,14 +1004,28 @@ fn azure_openai() -> Result<ModelClient, Box<dyn std::error::Error>> {
 ```
 
 `ProviderSpec::with_retry` sets the specification's `RetryPolicy`. The default, which
-every preset keeps, retries a `429`, a server error (`500`, `502`-`504`), or an
-overloaded `529` up to five times and two connection failures, waiting a backoff from
-one second doubled up to five with equal jitter, or a longer `Retry-After`
-(delta-seconds or an HTTP date, capped at sixty seconds). A stream that drops before any
-output arrives is sent again; one that already streamed output never is. `with_retried`
-turns a kind off; other builder methods set the attempts, delays, caps, and `Jitter`. A
-spent quota and a timed-out request are never retried, and cancelling a run stops a
-pending wait.
+every preset keeps, retries a server error (`500`, `502`-`504`) or an overloaded `529`
+up to five times and two connection failures, waiting a backoff from one second doubled
+up to five with equal jitter, or a longer `Retry-After` (delta-seconds or an HTTP date,
+capped at sixty seconds). A stream that drops before any output arrives is sent again;
+one that drops after it streamed output never is. A transient failure a provider reports
+inside a stream, such as an `error` with code `504` or an `overloaded_error`, is retried
+as the status it stands for even after output streamed: the failed response is
+discarded, so none of its tool calls run and nothing of it enters history, its streamed
+reasoning and message items complete before the `Retrying` event, and the usage it
+reported counts toward the request that was sent again. `with_retried` turns a kind off;
+other builder methods set the attempts, delays, caps, and `Jitter`. A spent quota and a
+timed-out request are never retried, and cancelling a run stops a pending wait.
+
+A `429` that reports no spent quota is waited out on its own budget: each retry waits
+until the reset the response reports (`Retry-After`, a rate-limit reset header, or the
+headers a gateway echoes in its JSON error body) plus up to a second, or a backoff
+doubled up to thirty seconds when it reports none. One model request waits on rate
+limits for at most fifteen minutes in total (`with_max_rate_limit_wait`), of which at
+most five on backoff with no reported reset (`with_max_rate_limit_backoff_wait`); a
+reported reset past what is left of the total fails the request at once with the reset
+in its error. Each wait is a `Retrying` event with its delay, so a host can show why the
+run is idle.
 
 The provider name, here `azure_openai`, is what telemetry, persisted sessions, and
 provider errors record, and a built-in provider name keeps its built-in
@@ -1247,13 +1335,14 @@ the original error through `get_ref()` and `into_inner()`. Only `RateLimited` (`
 `Overloaded` (`500`, `502`-`504`, `529`), `Transport`, and `Busy` (including a locked or
 saturated store) are retryable; a retryable provider failure also carries its
 `Retry-After` (delta-seconds or an HTTP date) as `retry_after()`, capped by the
-provider's `RetryPolicy`, by default at sixty seconds. A spent quota (`402`, or a `429`
-with OpenAI's `insufficient_quota` or Kimi's `exceeded_current_quota_error`) is
-`QuotaExceeded`, not retryable, and not retried internally; `401`/`403` are `Auth`.
-`400`, `404`, `409`, `413`, and `422` are `InvalidRequest`: the provider rejected the
-request itself, so resending it fails the same way. Custom models report the same
-classes with `ModelError::provider` and `ModelError::quota_exceeded`; a failure reported
-through `ModelError::request` is `Other`.
+provider's `RetryPolicy`, by default at sixty seconds, or for a `429` the time until its
+rate limit resets, uncapped. A spent quota (`402`, or a `429` with OpenAI's
+`insufficient_quota` or Kimi's `exceeded_current_quota_error`) is `QuotaExceeded`, not
+retryable, and not retried internally; `401`/`403` are `Auth`. `400`, `404`, `409`,
+`413`, and `422` are `InvalidRequest`: the provider rejected the request itself, so
+resending it fails the same way. Custom models report the same classes with
+`ModelError::provider` and `ModelError::quota_exceeded`; a failure reported through
+`ModelError::request` is `Other`.
 
 Each detailed error reports its classification itself through `kind()`: `TurnError`,
 `SessionError`, `ModelError`, and `BashError`; the conversions only delegate to it.

@@ -874,6 +874,7 @@ fn cost_explanation(cost: &UsageFigure, records: &[UsageRecord]) -> &'static str
             Some(CostBasis::ListPrice) => "from list prices",
             Some(CostBasis::HostPrice) => "from configured prices",
             Some(CostBasis::AgentReported) => "as the agent reported",
+            Some(CostBasis::EndpointReported) => "as the endpoint reported",
             Some(CostBasis::Mixed) | None => "from several price sources",
         },
         UsageFigure::Unpriced => "no price for these models",
@@ -1258,6 +1259,7 @@ fn basis_source(basis: CostBasis) -> &'static str {
         CostBasis::ListPrice => "from built-in list prices",
         CostBasis::HostPrice => "from configured prices",
         CostBasis::AgentReported => "by the agent itself",
+        CostBasis::EndpointReported => "by the model endpoint",
         CostBasis::Mixed => "from several price sources",
     }
 }

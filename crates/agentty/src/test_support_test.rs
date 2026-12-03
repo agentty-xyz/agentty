@@ -506,6 +506,7 @@ impl AgentAvailabilityProbe for HarnessOnlyAvailabilityProbe {
 /// Returns a ready paid harness model option for `model`.
 pub(crate) fn ready_harness_model(model: AgentModel) -> HarnessModelOption {
     HarnessModelOption {
+        configured_context_window: None,
         context_window: None,
         cost: ModelCost::Standard,
         loaded_context_window: None,

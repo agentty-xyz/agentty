@@ -75,7 +75,9 @@ pub(crate) trait VersionTaskRunner: Send + Sync {
     async fn latest_version_tag(&self) -> Option<String>;
 
     /// Installs the latest Agentty release through the running binary's
-    /// original installer and reports whether it succeeded.
+    /// original installer and reports whether it installed a release. An
+    /// `npx` run installs nothing, so it reports `false` and keeps the manual
+    /// update hint.
     async fn run_update(&self) -> bool;
 }
 
@@ -90,7 +92,10 @@ impl VersionTaskRunner for RealVersionTaskRunner {
     }
 
     async fn run_update(&self) -> bool {
-        version::run_update().await.is_ok()
+        matches!(
+            version::run_update().await,
+            Ok(version::UpdateOutcome::Installed)
+        )
     }
 }
 
