@@ -1,4 +1,4 @@
-//! When a node branch moves onto a new base, pure, so every rule is a table
+//! When a node branch moves onto a new base. Pure, so every rule is a table
 //! test: which branches to rebase after their base was amended, merged, or
 //! conflicts with the trunk, and how a restack a crash interrupted ends.
 //!
@@ -118,10 +118,12 @@ pub struct RestackPlan {
 /// Nothing moves onto the commit it is already built on, and a worktree
 /// listed again counts only once. The plans come in the order of
 /// `facts_bottom_up`.
+#[must_use]
 pub fn plan_restacks(facts_bottom_up: &[RestackFacts]) -> Vec<RestackPlan> {
     let mut seen: HashMap<&TaskWorktreeId, &RestackFacts> = HashMap::new();
     let mut held: HashSet<&TaskWorktreeId> = HashSet::new();
     let mut plans = Vec::new();
+
     for facts in facts_bottom_up {
         if seen.contains_key(&facts.worktree) {
             continue;
@@ -145,8 +147,8 @@ pub fn plan_restacks(facts_bottom_up: &[RestackFacts]) -> Vec<RestackPlan> {
 pub struct RestackRecoveryFacts {
     /// The commit the branch held when the restack began.
     pub from_commit: String,
-    /// Whether the branch's history reaches the restack's onto commit: it is
-    /// the head or one of its ancestors.
+    /// Whether the branch's history reaches the restack's onto commit: the
+    /// onto commit is the branch's head or one of its ancestors.
     pub head_reaches_onto: bool,
     /// Whether a rebase is stopped or under way in the worktree.
     pub is_rebase_in_progress: bool,

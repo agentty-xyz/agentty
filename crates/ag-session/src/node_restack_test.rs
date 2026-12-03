@@ -114,6 +114,31 @@ fn a_moved_node_base_moves_the_branch() {
             vec![plan("b", RestackCause::BaseMerged, "a1", ("m1", "main"))],
         ),
         (
+            "a merged base whose fetched tip is the base commit moves nothing",
+            vec![
+                merged("a", on_main(false, Some("m0")), "main", Some("a1")),
+                settled("b", on_node("a"), "a1", "b1"),
+            ],
+            vec![],
+        ),
+        (
+            "an unsettled base still moves its dependent onto its pushed commit",
+            vec![
+                RestackFacts {
+                    is_dirty: true,
+                    local_head: "a3".into(),
+                    ..settled("a", on_main(false, Some("m0")), "m0", "a2")
+                },
+                settled("b", on_node("a"), "a1", "b1"),
+            ],
+            vec![plan(
+                "b",
+                RestackCause::BaseAmended,
+                "a1",
+                ("a2", &branch("a")),
+            )],
+        ),
+        (
             "a merged base not fetched yet moves nothing",
             vec![
                 merged("a", on_main(false, Some("m0")), "main", None),
@@ -253,6 +278,29 @@ fn restacks_go_bottom_up() {
 }
 
 #[test]
+fn plans_come_in_the_given_order() {
+    // Arrange
+    let facts = vec![
+        settled("a", on_main(false, Some("m0")), "m0", "a2"),
+        settled("c", on_node("a"), "a1", "c1"),
+        settled("b", on_node("a"), "a1", "b1"),
+    ];
+
+    // Act
+    let plans = plan_restacks(&facts);
+
+    // Assert
+    let onto = ("a2", branch("a"));
+    assert_eq!(
+        plans,
+        vec![
+            plan("c", RestackCause::BaseAmended, "a1", (onto.0, &onto.1)),
+            plan("b", RestackCause::BaseAmended, "a1", (onto.0, &onto.1)),
+        ]
+    );
+}
+
+#[test]
 fn unsettled_branches_never_move() {
     // Arrange
     let conflicted = settled("a", on_main(true, Some("m1")), "m0", "a1");
@@ -307,16 +355,25 @@ fn unsettled_branches_never_move() {
     }
 }
 
+/// A restack begun on the head `h0` whose branch now holds `head`, reaching
+/// the onto commit when `head_reaches_onto`, with a rebase under way when
+/// `is_rebase_in_progress`.
+fn recovery(
+    head: &str,
+    head_reaches_onto: bool,
+    is_rebase_in_progress: bool,
+) -> RestackRecoveryFacts {
+    RestackRecoveryFacts {
+        from_commit: "h0".into(),
+        head_reaches_onto,
+        is_rebase_in_progress,
+        local_head: head.into(),
+    }
+}
+
 #[test]
 fn an_interrupted_restack_finishes_is_abandoned_or_is_stuck() {
     // Arrange
-    let recovery =
-        |head: &str, head_reaches_onto: bool, is_rebase_in_progress: bool| RestackRecoveryFacts {
-            from_commit: "h0".into(),
-            head_reaches_onto,
-            is_rebase_in_progress,
-            local_head: head.into(),
-        };
     let cases = [
         (
             "a rebase under way is abandoned",
