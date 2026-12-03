@@ -26,6 +26,8 @@ type E2eResult = Result<(), Box<dyn std::error::Error>>;
 const TOKEN: &str = "agp_e2e-token";
 /// First message of the scenarios.
 const MESSAGE: &str = "Fix the relay reconnect";
+/// Sync project the scenarios' project names unless they say otherwise.
+const PROJECT: &str = "agentty";
 
 /// Starts a fake platform whose account answer enables Sync when `sync` is
 /// set, and offers no relay.
@@ -96,11 +98,31 @@ async fn accept_task_requests(server: &MockServer) {
 }
 
 /// Builds the `name` scenario signed in to `server`, in a repository whose
-/// `origin` remote carries credentials that must never reach the platform.
+/// `origin` remote carries credentials that must never reach the platform,
+/// and whose project names the Sync project `agentty`.
 fn sync_test(name: &str, server: &MockServer) -> FeatureTest {
+    sync_test_choosing(name, server, Some(PROJECT))
+}
+
+/// Builds the scenario [`sync_test`] describes, for a project that names the
+/// Sync project `project`, or none.
+fn sync_test_choosing(
+    name: &str,
+    server: &MockServer,
+    project: Option<&'static str>,
+) -> FeatureTest {
     let uri = server.uri();
 
-    sync_feature(name, server).setup(move |env| Box::pin(seed_sync_repository(env, uri)))
+    sync_feature(name, server).setup(move |env| {
+        Box::pin(async move {
+            seed_sync_repository(env, uri).await?;
+            if let Some(project) = project {
+                seed_project_settings(env, &[("SyncProject", project)]).await?;
+            }
+
+            Ok(())
+        })
+    })
 }
 
 /// Builds the `name` scenario that runs Agentty against `server`.
@@ -162,6 +184,7 @@ async fn platform_sync_task_created() -> Result<(), Box<dyn std::error::Error>> 
     Mock::given(method("POST"))
         .and(path("/api/v1/sync/work"))
         .and(body_partial_json(json!({
+            "project": PROJECT,
             "repository": "github.com/agentty-xyz/agentty",
             "title": MESSAGE,
             "brief": MESSAGE,
@@ -196,9 +219,10 @@ async fn platform_sync_task_created() -> Result<(), Box<dyn std::error::Error>> 
                     let full = Region::full(platform.cols(), platform.rows());
                     assertion::assert_text_in_region(
                         &platform,
-                        "each new session's first message is recorded on the platform",
+                        "record their work in this Sync project",
                         &full,
                     );
+                    assertion::assert_text_in_region(&platform, "Project agentty", &full);
 
                     let held = common::frame_from_capture(&report.captures[1]);
                     assertion::assert_text_in_region(
@@ -341,7 +365,14 @@ printf '{"type":"result","subtype":"success","result":"","structured_output":%s,
     std::fs::write(&claude_path, script)?;
     std::fs::set_permissions(&claude_path, std::fs::Permissions::from_mode(0o750))?;
 
-    seed_project_settings(env, &[("DefaultSmartModel", "claude-haiku-5-5")]).await
+    seed_project_settings(
+        env,
+        &[
+            ("DefaultSmartModel", "claude-haiku-5-5"),
+            ("SyncProject", PROJECT),
+        ],
+    )
+    .await
 }
 
 /// Returns the user message text of every prompt the Claude stub recorded
@@ -553,6 +584,225 @@ async fn platform_sync_off_sends_nothing() -> Result<(), Box<dyn std::error::Err
             },
         )
         .await?;
+    server.verify().await;
+
+    Ok(())
+}
+
+/// Answers the project list with the account's two projects.
+async fn accept_project_list(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/api/v1/sync/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "projects": [
+                {
+                    "key": "agentty",
+                    "name": "Agentty",
+                    "repository": "github.com/agentty-xyz/agentty",
+                    "milestones": [{ "number": 1, "title": "Ship" }],
+                },
+                { "key": "notes", "name": "Team notes", "repository": null, "milestones": [] },
+            ],
+            "more_projects": 0,
+        })))
+        .mount(server)
+        .await;
+}
+
+/// Verify the Platform tab chooses a project's Sync project from the
+/// account's list, `None` first, and the next session's first message goes
+/// to the chosen project.
+#[tokio::test]
+async fn platform_sync_project_picker_chooses_a_project() -> E2eResult {
+    // Arrange
+    let server = fake_platform(true).await;
+    let uri = server.uri();
+    accept_project_list(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/work"))
+        .and(body_partial_json(json!({ "project": "notes" })))
+        .respond_with(held(&uri, true))
+        .expect(1)
+        .mount(&server)
+        .await;
+    accept_task_requests(&server).await;
+
+    // Act, Assert
+    sync_test_choosing(
+        "platform_sync_project_picker_chooses_a_project",
+        &server,
+        None,
+    )
+    .run(
+        |scenario| {
+            scenario
+                .compose(&common::wait_for_agentty_startup())
+                .compose(&common::switch_to_tab_reverse("Platform"))
+                .wait_for_text("Project None", 10000)
+                .capture_labeled("none", "A project names no Sync project by default")
+                .press_key("p")
+                .wait_for_text("Team notes", 10000)
+                .capture_labeled("picker", "The picker lists None and the projects")
+                .press_key("j")
+                .press_key("j")
+                .press_key("Enter")
+                .wait_for_text("Project notes", 5000)
+                .capture_labeled("chosen", "The Platform tab shows the chosen project")
+                .compose(&common::switch_to_tab("Projects"))
+                .compose(&common::switch_to_tab("Sessions"))
+                .compose(&common::open_new_session_prompt())
+                .write_text(MESSAGE)
+                .wait_for_text(MESSAGE, 3000)
+                .press_key("Enter")
+                .wait_for_text("recorded this session's work as task #12", 10000)
+        },
+        |_frame, report| {
+            Box::pin(async move {
+                let none = common::frame_from_capture(&report.captures[0]);
+                let full = Region::full(none.cols(), none.rows());
+                assertion::assert_text_in_region(
+                    &none,
+                    "start no task on the platform. Press p to choose its Sync project.",
+                    &full,
+                );
+
+                let picker = common::frame_from_capture(&report.captures[1]);
+                assertion::assert_text_in_region(&picker, "Chosen: None", &full);
+                assertion::assert_text_in_region(
+                    &picker,
+                    "None: its sessions start no task",
+                    &full,
+                );
+                assertion::assert_text_in_region(
+                    &picker,
+                    "Agentty (agentty)  github.com/agentty-xyz/agentty",
+                    &full,
+                );
+                assertion::assert_text_in_region(&picker, "Team notes (notes)", &full);
+
+                let chosen = common::frame_from_capture(&report.captures[2]);
+                assertion::assert_not_visible(&chosen, "Chosen: None");
+                assertion::assert_text_in_region(
+                    &chosen,
+                    "record their work in this Sync project",
+                    &full,
+                );
+            })
+        },
+    )
+    .await?;
+    server.verify().await;
+
+    Ok(())
+}
+
+/// Verify a project that names no Sync project starts its sessions without
+/// any request to the platform's Sync work route.
+#[tokio::test]
+async fn platform_sync_without_a_project_starts_no_task() -> E2eResult {
+    // Arrange
+    let server = fake_platform(true).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/work"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    // Act, Assert
+    sync_test_choosing(
+        "platform_sync_without_a_project_starts_no_task",
+        &server,
+        None,
+    )
+    .run(
+        |scenario| {
+            scenario
+                .compose(&common::wait_for_agentty_startup())
+                .compose(&common::switch_to_tab_reverse("Platform"))
+                .wait_for_text("Project None", 10000)
+                .compose(&common::switch_to_tab("Projects"))
+                .compose(&common::switch_to_tab("Sessions"))
+                .compose(&common::open_new_session_prompt())
+                .write_text(MESSAGE)
+                .wait_for_text(MESSAGE, 3000)
+                .press_key("Enter")
+                .step(common::wait_for_session_view())
+                .wait_for_stable_frame(500, 5000)
+                .capture_labeled("started", "The session starts without a task")
+        },
+        |_frame, report| {
+            Box::pin(async move {
+                let started = common::frame_from_capture(&report.captures[0]);
+                assertion::assert_not_visible(&started, "platform's Sync");
+            })
+        },
+    )
+    .await?;
+    server.verify().await;
+
+    Ok(())
+}
+
+/// Verify a chosen project the platform answers as unavailable starts the
+/// session without a task, says so in the session, and marks the choice
+/// unavailable on the Platform tab.
+#[tokio::test]
+async fn platform_sync_unavailable_project_is_marked_stale() -> E2eResult {
+    // Arrange
+    let server = fake_platform(true).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/work"))
+        .and(body_partial_json(json!({ "project": "gone" })))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "error": "project_unavailable",
+            "message": "The account has no such Sync project.",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // Act, Assert
+    sync_test_choosing(
+        "platform_sync_unavailable_project_is_marked_stale",
+        &server,
+        Some("gone"),
+    )
+    .run(
+        |scenario| {
+            submit_first_message(scenario)
+                .wait_for_text("started without a task", 10000)
+                .capture_labeled(
+                    "without_task",
+                    "The session says the project is unavailable",
+                )
+                .compose(&common::return_to_session_list())
+                .compose(&common::switch_to_tab("Settings"))
+                .compose(&common::switch_to_tab("Platform"))
+                .wait_for_text("gone (unavailable)", 5000)
+                .capture_labeled("stale", "The Platform tab marks the choice unavailable")
+        },
+        |_frame, report| {
+            Box::pin(async move {
+                let notice = common::frame_from_capture(&report.captures[0]);
+                let full = Region::full(notice.cols(), notice.rows());
+                assertion::assert_text_in_region(
+                    &notice,
+                    "The account has no such Sync project.",
+                    &full,
+                );
+                assertion::assert_text_in_region(&notice, "is unavailable", &full);
+
+                let stale = common::frame_from_capture(&report.captures[1]);
+                assertion::assert_text_in_region(
+                    &stale,
+                    "Press p to choose another Sync project.",
+                    &full,
+                );
+            })
+        },
+    )
+    .await?;
     server.verify().await;
 
     Ok(())

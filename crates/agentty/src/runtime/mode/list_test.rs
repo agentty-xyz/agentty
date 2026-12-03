@@ -2094,6 +2094,7 @@ async fn test_handle_platform_tab_keys_start_sign_in_open_help_and_move_devices(
     let expected_help = platform_actions(PlatformTabView {
         platform: app.platform.view(),
         remote_control: app.remote_control.view(),
+        sync_project: app.sync_project_row(),
     });
     let shows_platform_help = matches!(
         app.mode,

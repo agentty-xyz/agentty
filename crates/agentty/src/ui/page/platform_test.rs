@@ -6,7 +6,7 @@ use ratatui::text::Line;
 use super::PlatformPage;
 use crate::presentation::platform::{
     PlatformAccess, PlatformAccountView, PlatformSignInView, PlatformState, PlatformTabView,
-    PlatformView,
+    PlatformView, SyncProjectRow,
 };
 use crate::presentation::remote_control::{
     RemoteControlView, RemoteDeviceView, RemotePairingRequestView, RemoteRelayView,
@@ -45,11 +45,30 @@ fn rendered_text(
     width: u16,
     height: u16,
 ) -> String {
+    rendered_text_with(
+        platform,
+        remote_control,
+        SyncProjectRow::default(),
+        width,
+        height,
+    )
+}
+
+/// Renders the page like [`rendered_text`], with the active project's
+/// `sync_project`.
+fn rendered_text_with(
+    platform: &PlatformView,
+    remote_control: &RemoteControlView,
+    sync_project: SyncProjectRow<'_>,
+    width: u16,
+    height: u16,
+) -> String {
     let backend = ratatui::backend::TestBackend::new(width, height);
     let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
     let mut page = PlatformPage::new(PlatformTabView {
         platform,
         remote_control,
+        sync_project,
     });
     terminal
         .draw(|frame| {
@@ -216,10 +235,58 @@ fn the_account_shows_in_one_line_whether_the_platform_records_first_messages() {
     let off = rendered_text(&account(false), &RemoteControlView::default(), 200, 30);
 
     // Assert
-    assert!(
-        on.contains("Sync    On: each new session's first message is recorded on the platform")
-    );
+    assert!(on.contains("Sync    On"));
     assert!(off.contains("Sync    Off"));
+    assert!(!off.contains("Project"));
+}
+
+#[test]
+fn the_sync_project_row_shows_the_choice_of_the_active_project() {
+    // Arrange
+    let account = platform(PlatformState::SignedIn(PlatformAccountView {
+        sync: true,
+        ..PlatformAccountView::checking(Some("octocat".to_string()))
+    }));
+    let rows = [
+        (
+            SyncProjectRow {
+                key: None,
+                is_stale: false,
+                project_name: "agentty",
+            },
+            "Project None",
+            "Sessions of agentty start no task on the platform. Press p to choose its Sync \
+             project.",
+        ),
+        (
+            SyncProjectRow {
+                key: Some("notes"),
+                is_stale: false,
+                project_name: "agentty",
+            },
+            "Project notes",
+            "Sessions of agentty record their work in this Sync project. Press p to change it.",
+        ),
+        (
+            SyncProjectRow {
+                key: Some("gone"),
+                is_stale: true,
+                project_name: "agentty",
+            },
+            "Project gone (unavailable)",
+            "so sessions of agentty start no task. Press p to choose another Sync project.",
+        ),
+    ];
+
+    for (row, value, hint) in rows {
+        // Act
+        let text = rendered_text_with(&account, &RemoteControlView::default(), row, 200, 30);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        // Assert
+        assert!(text.contains(value), "{value} in {text}");
+        assert!(text.contains(hint), "{hint} in {text}");
+    }
 }
 
 #[test]
@@ -304,6 +371,7 @@ fn registered_page_shows_the_qr_code_wherever_it_fits() {
     let page = PlatformPage::new(PlatformTabView {
         platform: &platform,
         remote_control: &remote_control,
+        sync_project: SyncProjectRow::default(),
     });
 
     // Act

@@ -23,12 +23,13 @@ use crate::app::platform_sign_in::{
     sign_in_with_device_code, sign_out_on_platform, sign_out_text,
 };
 use crate::app::platform_sync::{SyncAccess, SyncTicket};
+use crate::app::sync_project::{SyncProjectChoices, load_saved_sync_projects};
 use crate::app::{App, AppEvent, spawn};
 use crate::domain::platform_sync::PlatformTaskChoice;
 use crate::infra::browser::BrowserClient;
 use crate::infra::platform::{
     AccessToken, DeviceAuthorization, PlatformAccount, PlatformClient, PlatformError,
-    RemoteControlService, SignIn,
+    RemoteControlService, SignIn, SyncError, SyncProjects,
 };
 use crate::infra::terminal_clipboard::TerminalClipboard;
 use crate::presentation::platform::{
@@ -86,6 +87,15 @@ pub(crate) enum PlatformUpdate {
         request_id: u64,
         /// Whether the platform removed the registration and the token.
         result: Result<(), PlatformError>,
+    },
+    /// The platform listed the account's Sync projects for a picker.
+    SyncProjectsListed {
+        /// List request this answers.
+        request_id: u64,
+        /// The projects, or why they could not be listed.
+        result: Result<SyncProjects, SyncError>,
+        /// Sign-in and account answer the request was sent under.
+        ticket: SyncTicket,
     },
 }
 
@@ -198,6 +208,16 @@ impl Platform {
         self.view.set_sync(false);
     }
 
+    /// Returns the Sync project each project names.
+    pub(crate) fn sync_projects(&self) -> &SyncProjectChoices {
+        &self.sync.projects
+    }
+
+    /// Returns the Sync project each project names, to change it.
+    pub(crate) fn sync_projects_mut(&mut self) -> &mut SyncProjectChoices {
+        &mut self.sync.projects
+    }
+
     /// Returns the choice the session `session_id` offers while its
     /// platform task holds it back.
     pub(crate) fn task_choice(&self, session_id: &str) -> Option<PlatformTaskChoice> {
@@ -277,6 +297,8 @@ struct SyncState {
     /// Whether the latest account answer enables the platform's Sync, until
     /// a Sync answer says the platform no longer does.
     is_on: bool,
+    /// The Sync project each project names.
+    projects: SyncProjectChoices,
     /// Sign-ins ended, so an answer to a request of an ended sign-in never
     /// stores its claim.
     sign_ins: u64,
@@ -324,6 +346,7 @@ impl App {
         self.platform.instance_name = instance_name;
         self.platform.view = PlatformView::new(platform_url);
         self.tabs.enable_platform();
+        self.platform.sync.projects = load_saved_sync_projects(self.services.db()).await;
         // The tab lists paired devices before remote control starts.
         self.refresh_remote_devices().await;
         if let Some(stored) = load_sign_in(
@@ -578,6 +601,11 @@ impl App {
                     self.apply_platform_refresh(login, result).await;
                 }
             }
+            PlatformUpdate::SyncProjectsListed {
+                request_id,
+                result,
+                ticket,
+            } => self.apply_sync_projects_listed(request_id, ticket, result),
             PlatformUpdate::SignedOut { request_id, result } => {
                 let is_waiting =
                     matches!(self.platform.view.state, PlatformState::SigningOut { .. });
@@ -705,6 +733,7 @@ impl App {
         self.platform.token = None;
         self.platform.sync.is_on = false;
         self.platform.sync.sign_ins += 1;
+        self.platform.sync.projects.clear_stale();
         let cleared = forget_sign_in(
             self.services.db().settings(),
             self.services.db().platform_tasks(),

@@ -161,19 +161,22 @@ platform that issued it, sent only to that platform, and never to the relay or l
 A platform may offer Sync for the signed-in account, its shared record of the work the
 account's sessions do; see
 [Sync](https://agentty.xyz/docs/usage/platform/#usage-platform-sync). Only while the
-latest account answer enables it, Agentty sends that platform, for each new session, the
+latest account answer enables it, and only for a project that names its Sync project,
+Agentty sends that platform, for each new session, the key of that Sync project, the
 first non-blank line of its first message cut to 200 characters, that message cut to
 4,000 characters, the repository's `origin` remote as `host/path` without scheme or
 credentials, and a label of this Agentty's name and the start of the session's
 identifier, before the session starts; a fork sends nothing, since it takes no task of
-its own. Afterwards it reports activity when each turn starts and ends, sends the
+its own, and neither does a session of a project that names no Sync project. Choosing a
+Sync project asks the platform for the account's projects, a request that carries only
+the token. Afterwards it reports activity when each turn starts and ends, sends the
 session's title and review request link when the session is merged or done, and gives
 the task up when the session is canceled, or deleted while Sync is on. It sends no file,
 diff, or later message. The claim that proves a session holds its task is stored in
 Agentty's database with the platform that issued it and sent only to that platform,
 under the sign-in that received it: an answer that arrives after that sign-in ended
-keeps no claim. Agentty has no switch of its own for Sync: signing out is the way to
-stop it.
+keeps no claim. A project uses Sync only when the user chooses its Sync project in the
+Platform tab, and signing out stops it for every project.
 
 Of the platform's answers, only the milestone of the task a session holds reaches an
 agent: its number, its title of at most 200 characters, and its goal of at most 4,000
