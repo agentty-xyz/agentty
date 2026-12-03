@@ -1,5 +1,5 @@
 //! Task worktree Env records: owners, bases, the per-session limit, and the
-//! creation and removal progress that restart recovery reads.
+//! creation, removal, and restack progress that restart recovery reads.
 
 use std::sync::Arc;
 
@@ -38,14 +38,49 @@ pub struct TaskWorktreeOwner {
     pub node_id: String,
 }
 
+/// A restack in progress: the branch head and the base a ready task
+/// worktree had before the host began moving its branch onto a new base.
+///
+/// The record already names the new base while this is stored, so a crash
+/// mid-restack leaves both ends: recovery finishes the restack when the
+/// branch was rebased, and otherwise puts the old base back.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskWorktreeRestack {
+    /// Commit the worktree branch pointed at before the rebase.
+    pub from_commit: String,
+    /// Base branch before the restack.
+    pub from_base_ref: String,
+    /// Base commit before the restack, the old base the rebase replays
+    /// the branch's commits from.
+    pub from_base_commit: String,
+}
+
+impl TaskWorktreeRestack {
+    /// Reads the restack columns, which the schema keeps all set or all
+    /// empty.
+    fn from_columns(
+        from_commit: Option<String>,
+        from_base_ref: Option<String>,
+        from_base_commit: Option<String>,
+    ) -> Option<Self> {
+        Some(Self {
+            from_commit: from_commit?,
+            from_base_ref: from_base_ref?,
+            from_base_commit: from_base_commit?,
+        })
+    }
+}
+
 /// One recorded task worktree.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TaskWorktreeRow {
-    /// Commit the worktree branch starts from, fixed once when the host
-    /// creates the worktree; always set once the worktree is ready.
+    /// Commit the worktree branch starts from, fixed when the host creates
+    /// the worktree and moved only by a restack; always set once the
+    /// worktree is ready.
     pub base_commit: Option<String>,
     /// Branch the worktree starts from, resolved to `base_commit` when the
-    /// host creates it; `None` only for records older than graph owners.
+    /// host creates it and moved only by a restack; `None` only for records
+    /// older than graph owners.
     pub base_ref: Option<String>,
     /// Reservation timestamp in Unix seconds.
     pub created_at: i64,
@@ -54,6 +89,9 @@ pub struct TaskWorktreeRow {
     /// Graph node that reserved the worktree; `None` only for records older
     /// than graph owners.
     pub owner: Option<TaskWorktreeOwner>,
+    /// The restack in progress, whose new base `base_ref` and `base_commit`
+    /// already name; `None` when no restack is in progress.
+    pub restack: Option<TaskWorktreeRestack>,
     /// What the host last measured the worktree to take, or `None` before
     /// it measured a ready worktree.
     pub size: Option<TaskWorktreeSize>,
@@ -244,6 +282,41 @@ pub trait TaskWorktreeRepository: Send + Sync {
         id: &TaskWorktreeId,
         size: TaskWorktreeSize,
     ) -> Result<bool, DbError>;
+
+    /// Records `restack` and moves a ready worktree's base to `onto_ref` at
+    /// `onto_commit` in one write, before the host rebases its branch:
+    /// once this returns, a commit the host makes on the branch already
+    /// belongs to the new base, and a crash leaves the old head and base to
+    /// recover from. Returns `false`, changing nothing, when the record is
+    /// missing or not ready, already stores a restack, or no longer has the
+    /// base `restack` says the host read.
+    ///
+    /// # Errors
+    /// Fails when it would record a blank commit or branch, or the record
+    /// cannot be written.
+    async fn begin_task_worktree_restack(
+        &self,
+        id: &TaskWorktreeId,
+        restack: &TaskWorktreeRestack,
+        onto_ref: &str,
+        onto_commit: &str,
+    ) -> Result<bool, DbError>;
+
+    /// Clears the stored restack once the branch is rebased onto the new
+    /// base, which the record keeps. Returns `false` when the record is
+    /// missing or stores no restack.
+    ///
+    /// # Errors
+    /// Fails when the record cannot be written.
+    async fn finish_task_worktree_restack(&self, id: &TaskWorktreeId) -> Result<bool, DbError>;
+
+    /// Puts back the base the stored restack moved from, exactly as it was,
+    /// and clears the restack, when the branch stays on its old base.
+    /// Returns `false` when the record is missing or stores no restack.
+    ///
+    /// # Errors
+    /// Fails when the record cannot be written.
+    async fn abandon_task_worktree_restack(&self, id: &TaskWorktreeId) -> Result<bool, DbError>;
 }
 
 /// `SQLite` implementation of [`TaskWorktreeRepository`].
@@ -330,6 +403,9 @@ SELECT session_id AS "session_id!: String",
        node_id,
        base_ref,
        base_commit,
+       restack_from_commit,
+       restack_from_base_ref,
+       restack_from_base_commit,
        size_bytes,
        is_size_lower_bound AS "is_size_lower_bound: bool",
        state AS "state: TaskWorktreeState",
@@ -349,6 +425,11 @@ WHERE session_id = ? AND id = ?
                 (row.session_id, row.id),
                 (row.graph_id, row.node_id),
                 (row.base_ref, row.base_commit),
+                TaskWorktreeRestack::from_columns(
+                    row.restack_from_commit,
+                    row.restack_from_base_ref,
+                    row.restack_from_base_commit,
+                ),
                 TaskWorktreeSize::from_columns(row.size_bytes, row.is_size_lower_bound),
                 row.state,
                 (row.created_at, row.updated_at),
@@ -370,6 +451,9 @@ SELECT session_id AS "session_id!: String",
        node_id,
        base_ref,
        base_commit,
+       restack_from_commit,
+       restack_from_base_ref,
+       restack_from_base_commit,
        size_bytes,
        is_size_lower_bound AS "is_size_lower_bound: bool",
        state AS "state: TaskWorktreeState",
@@ -391,6 +475,11 @@ ORDER BY created_at, id
                     (row.session_id, row.id),
                     (row.graph_id, row.node_id),
                     (row.base_ref, row.base_commit),
+                    TaskWorktreeRestack::from_columns(
+                        row.restack_from_commit,
+                        row.restack_from_base_ref,
+                        row.restack_from_base_commit,
+                    ),
                     TaskWorktreeSize::from_columns(row.size_bytes, row.is_size_lower_bound),
                     row.state,
                     (row.created_at, row.updated_at),
@@ -405,6 +494,7 @@ ORDER BY created_at, id
         (session_id, worktree_id): (String, String),
         (graph_id, node_id): (Option<String>, Option<String>),
         (base_ref, base_commit): (Option<String>, Option<String>),
+        restack: Option<TaskWorktreeRestack>,
         size: Option<TaskWorktreeSize>,
         state: TaskWorktreeState,
         (created_at, updated_at): (i64, i64),
@@ -420,6 +510,7 @@ ORDER BY created_at, id
             owner: graph_id
                 .zip(node_id)
                 .map(|(graph_id, node_id)| TaskWorktreeOwner { graph_id, node_id }),
+            restack,
             size,
             state,
             updated_at,
@@ -704,6 +795,96 @@ WHERE session_id = ? AND id = ? AND state = 'ready'
 ",
             bytes,
             size.is_lower_bound,
+            session_id,
+            id.worktree_id
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn begin_task_worktree_restack(
+        &self,
+        id: &TaskWorktreeId,
+        restack: &TaskWorktreeRestack,
+        onto_ref: &str,
+        onto_commit: &str,
+    ) -> Result<bool, DbError> {
+        let session_id = id.session_id.as_str();
+        let updated_at = self.timestamp_source.now_timestamp_seconds();
+        // One statement, so the old base is saved exactly when the new one
+        // is set, and only over the base the host read.
+        let result = sqlx::query!(
+            r"
+UPDATE task_worktree
+SET restack_from_commit = ?,
+    restack_from_base_ref = base_ref,
+    restack_from_base_commit = base_commit,
+    base_ref = ?,
+    base_commit = ?,
+    updated_at = ?
+WHERE session_id = ?
+  AND id = ?
+  AND state = 'ready'
+  AND restack_from_commit IS NULL
+  AND base_ref = ?
+  AND base_commit = ?
+",
+            restack.from_commit,
+            onto_ref,
+            onto_commit,
+            updated_at,
+            session_id,
+            id.worktree_id,
+            restack.from_base_ref,
+            restack.from_base_commit
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn finish_task_worktree_restack(&self, id: &TaskWorktreeId) -> Result<bool, DbError> {
+        let session_id = id.session_id.as_str();
+        let updated_at = self.timestamp_source.now_timestamp_seconds();
+        let result = sqlx::query!(
+            r"
+UPDATE task_worktree
+SET restack_from_commit = NULL,
+    restack_from_base_ref = NULL,
+    restack_from_base_commit = NULL,
+    updated_at = ?
+WHERE session_id = ? AND id = ? AND restack_from_commit IS NOT NULL
+",
+            updated_at,
+            session_id,
+            id.worktree_id
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn abandon_task_worktree_restack(&self, id: &TaskWorktreeId) -> Result<bool, DbError> {
+        let session_id = id.session_id.as_str();
+        let updated_at = self.timestamp_source.now_timestamp_seconds();
+        // Every right-hand side reads the record as it was before this
+        // statement, so the base comes back from the stored restack.
+        let result = sqlx::query!(
+            r"
+UPDATE task_worktree
+SET base_ref = restack_from_base_ref,
+    base_commit = restack_from_base_commit,
+    restack_from_commit = NULL,
+    restack_from_base_ref = NULL,
+    restack_from_base_commit = NULL,
+    updated_at = ?
+WHERE session_id = ? AND id = ? AND restack_from_commit IS NOT NULL
+",
+            updated_at,
             session_id,
             id.worktree_id
         )

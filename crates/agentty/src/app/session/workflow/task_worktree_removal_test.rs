@@ -860,6 +860,7 @@ fn ready_row(node_id: &str, owned: bool) -> TaskWorktreeRow {
             graph_id: "graph".into(),
             node_id: node_id.into(),
         }),
+        restack: None,
         size: None,
         state: TaskWorktreeState::Ready,
         updated_at: 1,

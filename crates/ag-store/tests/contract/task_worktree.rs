@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use ag_session::{TASK_WORKTREE_LIMIT, TaskWorktreeId};
-use ag_store::{Database, DbError, TaskWorktreeOwner, TaskWorktreeReservation, TaskWorktreeState};
+use ag_store::{
+    Database, DbError, TaskWorktreeOwner, TaskWorktreeRepository, TaskWorktreeReservation,
+    TaskWorktreeRestack, TaskWorktreeRow, TaskWorktreeState,
+};
 
 #[tokio::test]
 async fn a_session_reuses_its_worktree_slot_only_after_removal_finishes() -> Result<(), DbError> {
@@ -163,6 +166,209 @@ async fn a_retired_record_can_return_and_sessions_with_worktrees_are_listed() ->
     );
 
     Ok(())
+}
+
+#[tokio::test]
+async fn a_restack_moves_the_base_first_and_finishing_keeps_the_new_base() -> Result<(), DbError> {
+    // Arrange
+    let database = session_database().await?;
+    let worktrees = database.task_worktrees();
+    let writer = ready_worktree(worktrees, "writer").await?;
+    let before = worktrees
+        .load_task_worktree(&writer)
+        .await?
+        .expect("ready record");
+
+    // Act
+    let begun = worktrees
+        .begin_task_worktree_restack(&writer, &restack_from("main", "base"), "wt/api", "onto")
+        .await?;
+    let during = worktrees
+        .load_task_worktree(&writer)
+        .await?
+        .expect("restacking record");
+    let finished = worktrees.finish_task_worktree_restack(&writer).await?;
+    let finished_again = worktrees.finish_task_worktree_restack(&writer).await?;
+    let after = worktrees
+        .load_task_worktree(&writer)
+        .await?
+        .expect("restacked record");
+
+    // Assert
+    assert!(begun);
+    assert_eq!(
+        during,
+        TaskWorktreeRow {
+            base_commit: Some("onto".into()),
+            base_ref: Some("wt/api".into()),
+            restack: Some(restack_from("main", "base")),
+            ..before.clone()
+        }
+    );
+    assert!(finished);
+    assert!(!finished_again, "only a stored restack finishes");
+    assert_eq!(
+        after,
+        TaskWorktreeRow {
+            base_commit: Some("onto".into()),
+            base_ref: Some("wt/api".into()),
+            ..before
+        }
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn abandoning_a_restack_restores_the_exact_base() -> Result<(), DbError> {
+    // Arrange
+    let database = session_database().await?;
+    let worktrees = database.task_worktrees();
+    let writer = ready_worktree(worktrees, "writer").await?;
+    let before = worktrees.load_task_worktree(&writer).await?;
+    worktrees
+        .begin_task_worktree_restack(&writer, &restack_from("main", "base"), "wt/api", "onto")
+        .await?;
+
+    // Act
+    let abandoned = worktrees.abandon_task_worktree_restack(&writer).await?;
+    let abandoned_again = worktrees.abandon_task_worktree_restack(&writer).await?;
+    let missing = worktrees
+        .abandon_task_worktree_restack(&id("missing"))
+        .await?;
+    let after = worktrees.load_task_worktree(&writer).await?;
+
+    // Assert
+    assert!(abandoned);
+    assert!(!abandoned_again, "only a stored restack is abandoned");
+    assert!(!missing);
+    assert_eq!(after, before);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restack_begins_only_on_a_ready_record_with_the_base_read_and_none_stored()
+-> Result<(), DbError> {
+    // Arrange
+    let database = session_database().await?;
+    let worktrees = database.task_worktrees();
+    let (writer, removing, creating) = (
+        ready_worktree(worktrees, "writer").await?,
+        ready_worktree(worktrees, "removing").await?,
+        id("creating"),
+    );
+    worktrees.begin_task_worktree_removal(&removing).await?;
+    worktrees
+        .reserve_task_worktree(&creating, &owner("creating"), "main")
+        .await?;
+    worktrees.fix_task_worktree_base(&creating, "base").await?;
+    let before = worktrees.list_task_worktrees("session").await?;
+    let main_base = restack_from("main", "base");
+
+    // Act
+    let changed_commit = worktrees
+        .begin_task_worktree_restack(&writer, &restack_from("main", "moved"), "wt/api", "onto")
+        .await?;
+    let changed_branch = worktrees
+        .begin_task_worktree_restack(&writer, &restack_from("other", "base"), "wt/api", "onto")
+        .await?;
+    let mut not_ready = Vec::new();
+    for record in [&removing, &creating, &id("missing")] {
+        not_ready.push(
+            worktrees
+                .begin_task_worktree_restack(record, &main_base, "wt/api", "onto")
+                .await?,
+        );
+    }
+    let unchanged = worktrees.list_task_worktrees("session").await?;
+    let blank_onto = worktrees
+        .begin_task_worktree_restack(&writer, &main_base, "wt/api", " ")
+        .await;
+    let first = worktrees
+        .begin_task_worktree_restack(&writer, &main_base, "wt/api", "onto")
+        .await?;
+    let stored = worktrees
+        .begin_task_worktree_restack(&writer, &restack_from("wt/api", "onto"), "wt/ui", "later")
+        .await?;
+    let kept = worktrees
+        .load_task_worktree(&writer)
+        .await?
+        .expect("record");
+
+    // Assert
+    assert!(!changed_commit, "a moved base commit refuses the restack");
+    assert!(!changed_branch, "a moved base branch refuses the restack");
+    assert_eq!(not_ready, [false; 3]);
+    assert_eq!(unchanged, before, "a refused restack changes nothing");
+    assert!(blank_onto.is_err());
+    assert!(first);
+    assert!(!stored, "a stored restack refuses another");
+    assert_eq!(
+        (
+            kept.base_ref.as_deref(),
+            kept.base_commit.as_deref(),
+            kept.restack
+        ),
+        (Some("wt/api"), Some("onto"), Some(main_base))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retired_record_keeps_its_restack_when_it_returns() -> Result<(), DbError> {
+    // Arrange
+    let database = session_database().await?;
+    let worktrees = database.task_worktrees();
+    let writer = ready_worktree(worktrees, "writer").await?;
+    worktrees
+        .begin_task_worktree_restack(&writer, &restack_from("main", "base"), "wt/api", "onto")
+        .await?;
+    let restacking = worktrees
+        .load_task_worktree(&writer)
+        .await?
+        .expect("restacking record");
+
+    // Act
+    worktrees.begin_task_worktree_removal(&writer).await?;
+    let removing = worktrees.load_task_worktree(&writer).await?;
+    let reinstated = worktrees.reinstate_task_worktree(&restacking).await?;
+    let returned = worktrees.load_task_worktree(&writer).await?;
+
+    // Assert
+    assert_eq!(
+        removing.and_then(|row| row.restack),
+        Some(restack_from("main", "base"))
+    );
+    assert!(reinstated);
+    assert_eq!(returned, Some(restacking));
+
+    Ok(())
+}
+
+/// Reserves `worktree_id` from `main` and marks it ready at commit `base`.
+async fn ready_worktree(
+    worktrees: &dyn TaskWorktreeRepository,
+    worktree_id: &str,
+) -> Result<TaskWorktreeId, DbError> {
+    let id = id(worktree_id);
+    worktrees
+        .reserve_task_worktree(&id, &owner(worktree_id), "main")
+        .await?;
+    worktrees.fix_task_worktree_base(&id, "base").await?;
+    worktrees.mark_task_worktree_ready(&id).await?;
+
+    Ok(id)
+}
+
+/// A restack of the branch at `head` from `base_ref` at `base_commit`.
+fn restack_from(base_ref: &str, base_commit: &str) -> TaskWorktreeRestack {
+    TaskWorktreeRestack {
+        from_commit: "head".into(),
+        from_base_ref: base_ref.into(),
+        from_base_commit: base_commit.into(),
+    }
 }
 
 async fn session_database() -> Result<Database, DbError> {
