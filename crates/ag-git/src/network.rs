@@ -73,17 +73,13 @@ impl NetworkRepository {
     /// Git directory `common_dir`, as the host recorded it.
     ///
     /// # Errors
-    /// Returns an error for an address with a control character or one Git
-    /// could read as an option, a `common_dir` that is no longer that real
-    /// directory or whose object store [`store_refusal`] refuses, and when
-    /// Git cannot name its object format or the host-owned repository cannot
-    /// be written.
+    /// Returns an error for an address
+    /// [`crate::remote::check_recorded_address`] refuses, whichever caller
+    /// passes it, a `common_dir` that is no longer that real directory or
+    /// whose object store [`store_refusal`] refuses, and when Git cannot name
+    /// its object format or the host-owned repository cannot be written.
     pub(crate) async fn open(common_dir: PathBuf, url: &str) -> Result<Self, GitError> {
-        if url.is_empty() || url.starts_with('-') || url.chars().any(char::is_control) {
-            return Err(GitError::OutputParse(
-                "The remote address is not one Agentty reaches".to_string(),
-            ));
-        }
+        crate::remote::check_recorded_address(url)?;
         if canonical(&common_dir) != Some(common_dir.clone())
             || store_refusal(&common_dir).is_some()
         {

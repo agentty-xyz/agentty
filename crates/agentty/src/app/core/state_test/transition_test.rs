@@ -231,13 +231,6 @@ async fn push_session_branch_uses_custom_remote_branch_name_when_provided() {
                 })
             })
         });
-    mock_git_client
-        .expect_repo_url()
-        .with(mockall::predicate::eq(PathBuf::from("/tmp/review-session")))
-        .once()
-        .returning(|_| {
-            Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-        });
     let git_client: Arc<dyn ag_git::GitClient> = Arc::new(mock_git_client);
     let database = crate::infra::db::AppRepositories::in_memory()
         .await

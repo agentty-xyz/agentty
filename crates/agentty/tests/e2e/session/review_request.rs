@@ -260,6 +260,11 @@ async fn seed_slow_merged_review_request_status(
         &["remote", "add", "origin", sync_origin_path.as_str()],
     )?;
     run_git(&env.workdir, &["push", "--set-upstream", "origin", "main"])?;
+    env.route_origin_to(
+        &env.workdir,
+        "ssh://git.invalid/sync-origin.git",
+        &sync_origin,
+    )?;
 
     let gh_path = env.stub_bin.join("gh");
     std::fs::write(
@@ -321,25 +326,13 @@ fn install_delayed_worktree_remove_stub(
     env: &BuilderEnv,
     delay_seconds: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|path| path.join("git"))
-        .find(|path| path.is_file())
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "git not found"))?;
-    let real_git = real_git.to_string_lossy().replace('\'', "'\"'\"'");
-    let git_path = env.stub_bin.join("git");
-    std::fs::write(
-        &git_path,
-        format!(
-            r#"#!/bin/sh
-if [ "$1" = "worktree" ] && [ "$2" = "remove" ]; then
+    // Keeps the routes of `BuilderEnv::route_origin_to`.
+    env.install_git_stub(&format!(
+        r#"if [ "$1" = "worktree" ] && [ "$2" = "remove" ]; then
   exec sleep {delay_seconds}
 fi
-exec '{real_git}' "$@"
 "#
-        ),
-    )?;
-    #[cfg(unix)]
-    std::fs::set_permissions(&git_path, std::fs::Permissions::from_mode(0o750))?;
+    ))?;
 
     Ok(())
 }

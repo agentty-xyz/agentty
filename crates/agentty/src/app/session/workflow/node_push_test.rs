@@ -1316,10 +1316,6 @@ fn folder_origin_at(url: &str) -> ag_git::MockGitClient {
 fn real_git_except(instead: &[&str]) -> ag_git::MockGitClient {
     let mut git = ag_git::MockGitClient::new();
     let real = |name: &str| !instead.contains(&name);
-    if real("repo_url") {
-        git.expect_repo_url()
-            .returning(|folder| RealGitClient.repo_url(folder));
-    }
     git.expect_remote_refusal()
         .returning(|folder, remote| RealGitClient.remote_refusal(folder, remote));
     if real("remote_url") {

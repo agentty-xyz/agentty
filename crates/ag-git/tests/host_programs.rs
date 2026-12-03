@@ -400,7 +400,9 @@ async fn hook_operations(client: &RealGitClient, fixture: &Fixture) -> TestResul
         .rebase_onto_start(fixture.worktree(), main, turn)
         .await?;
     assert_eq!(rebase_onto, RebaseStepResult::Completed);
-    client.fetch_remote(fixture.local()).await?;
+    client
+        .fetch_remote(fixture.local(), fixture.recorded().fetch_url)
+        .await?;
     client
         .push_session_branch(
             fixture.worktree(),
@@ -459,7 +461,9 @@ async fn diff_operations(client: &RealGitClient, fixture: &Fixture) -> TestResul
 
 /// Fetches, looks up a remote branch, pushes, pulls, and pushes again.
 async fn transport_operations(client: &RealGitClient, fixture: &Fixture) -> TestResult<()> {
-    client.fetch_remote(fixture.local()).await?;
+    client
+        .fetch_remote(fixture.local(), fixture.recorded().fetch_url)
+        .await?;
     let exists = client
         .remote_branch_exists(
             fixture.git_dir(),
@@ -477,12 +481,16 @@ async fn transport_operations(client: &RealGitClient, fixture: &Fixture) -> Test
             SessionPushExpectation::Absent,
         )
         .await?;
-    client.pull_rebase(fixture.local()).await?;
+    client
+        .pull_rebase(fixture.local(), fixture.recorded().fetch_url)
+        .await?;
     fs::write(fixture.local().join("local.txt"), "local\n")?;
     client
         .commit_all(fixture.local(), "Local".to_string(), accepting_hooks())
         .await?;
-    client.push_current_branch(fixture.local()).await?;
+    client
+        .push_current_branch(fixture.local(), fixture.recorded().push_urls)
+        .await?;
 
     Ok(())
 }

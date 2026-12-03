@@ -434,8 +434,12 @@ pub(crate) async fn push_session_branch(
         branch_publish_session.published_upstream_ref.as_deref(),
     )
     .await?;
-    let review_request_creation =
-        branch_review_request_creation_info(branch_publish_session, git_client, &branch_name).await;
+    let review_request_creation = branch_review_request_creation_info(
+        branch_publish_session,
+        (&db, git_client),
+        &branch_name,
+    )
+    .await;
 
     Ok(BranchPublishTaskSuccess::Pushed {
         branch_name,
@@ -466,7 +470,7 @@ async fn publish_pull_request(
     );
     let remote = review_request_remote(
         branch_publish_session,
-        Arc::clone(generator.git_client),
+        (generator.db, Arc::clone(generator.git_client)),
         review_request_client.as_ref(),
     )
     .await?;
@@ -978,21 +982,26 @@ async fn ensure_session_branch_push_safe(
     Ok(())
 }
 
-/// Resolves one forge remote for review-request publishing.
+/// Resolves one forge remote for review-request publishing: the repository
+/// the session's recorded remote names, never the worktree's configuration,
+/// with the forge CLI run in the session worktree.
 async fn review_request_remote(
     branch_publish_session: &BranchPublishTaskSession,
-    git_client: Arc<dyn GitClient>,
+    (db, git_client): (&db::AppRepositories, Arc<dyn GitClient>),
     review_request_client: &dyn forge::ReviewRequestClient,
 ) -> Result<forge::ForgeRemote, BranchPublishTaskFailure> {
-    let repo_url = git_client
-        .repo_url(branch_publish_session.folder.clone())
-        .await
-        .map_err(|error| {
-            BranchPublishTaskFailure::failed(
-                PublishBranchAction::PublishPullRequest,
-                format!("Failed to resolve repository remote for review request: {error}"),
-            )
-        })?;
+    let repo_url = crate::app::node_pull_request::session_repo_url(
+        db,
+        git_client.as_ref(),
+        &branch_publish_session.id,
+    )
+    .await
+    .map_err(|error| {
+        BranchPublishTaskFailure::failed(
+            PublishBranchAction::PublishPullRequest,
+            format!("Failed to resolve repository remote for review request: {error}"),
+        )
+    })?;
 
     review_request_client
         .detect_remote(repo_url)
@@ -1190,16 +1199,19 @@ async fn refresh_review_request_metadata(
 }
 
 /// Returns one forge-native review-request creation helper for a pushed
-/// session.
+/// session, on the repository its recorded remote names.
 async fn branch_review_request_creation_info(
     branch_publish_session: &BranchPublishTaskSession,
-    git_client: Arc<dyn GitClient>,
+    (db, git_client): (&db::AppRepositories, Arc<dyn GitClient>),
     branch_name: &str,
 ) -> Option<ReviewRequestCreationInfo> {
-    let repo_url = git_client
-        .repo_url(branch_publish_session.folder.clone())
-        .await
-        .ok()?;
+    let repo_url = crate::app::node_pull_request::session_repo_url(
+        db,
+        git_client.as_ref(),
+        &branch_publish_session.id,
+    )
+    .await
+    .ok()?;
     let remote = forge::detect_remote(&repo_url).ok()?;
 
     Some(ReviewRequestCreationInfo {

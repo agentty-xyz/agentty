@@ -438,22 +438,23 @@ async fn review_request_remote_attaches_session_worktree_to_detected_remote() {
         review_request: None,
         status: Status::Review,
     };
-    let mut mock_git_client = git_client_with_common_dir();
+    let mut mock_git_client = git::MockGitClient::new();
     mock_git_client
-        .expect_repo_url()
+        .expect_origin_addresses()
         .once()
-        .withf({
-            let session_folder = session_folder.clone();
-            move |candidate_folder| candidate_folder == &session_folder
-        })
         .returning(|_| {
-            Box::pin(async { Ok("https://gitlab.com/agentty-xyz/agentty.git".to_string()) })
+            Box::pin(async {
+                Ok(Some(git::RemoteAddresses {
+                    fetch_url: "https://gitlab.com/agentty-xyz/agentty.git".to_string(),
+                    push_urls: vec!["https://gitlab.com/agentty-xyz/agentty.git".to_string()],
+                }))
+            })
         });
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
         .once()
-        .withf(|repo_url| repo_url == "https://gitlab.com/agentty-xyz/agentty.git")
+        .withf(|repo_url| repo_url == "https://gitlab.com/agentty-xyz/agentty")
         .returning(|_| {
             Ok(forge::ForgeRemote {
                 command_working_directory: None,
@@ -469,7 +470,10 @@ async fn review_request_remote_attaches_session_worktree_to_detected_remote() {
     // Act
     let remote = review_request_remote(
         &branch_publish_session,
-        Arc::new(mock_git_client),
+        (
+            &AppRepositories::in_memory().await.expect("database"),
+            Arc::new(mock_git_client),
+        ),
         &mock_review_request_client,
     )
     .await
@@ -499,9 +503,9 @@ async fn review_request_remote_reports_repository_and_forge_detection_failures()
             review_request: None,
             status: Status::Review,
         };
-        let mut mock_git_client = git_client_with_common_dir();
+        let mut mock_git_client = git::MockGitClient::new();
         mock_git_client
-            .expect_repo_url()
+            .expect_origin_addresses()
             .once()
             .returning(move |_| {
                 Box::pin(async move {
@@ -512,7 +516,7 @@ async fn review_request_remote_reports_repository_and_forge_detection_failures()
                         });
                     }
 
-                    Ok("https://github.com/agentty-xyz/agentty.git".to_string())
+                    Ok(Some(crate::test_support::test_origin()))
                 })
             });
         let mut mock_review_request_client = forge::MockReviewRequestClient::new();
@@ -529,7 +533,10 @@ async fn review_request_remote_reports_repository_and_forge_detection_failures()
         // Act
         let result = review_request_remote(
             &branch_publish_session,
-            Arc::new(mock_git_client),
+            (
+                &AppRepositories::in_memory().await.expect("database"),
+                Arc::new(mock_git_client),
+            ),
             &mock_review_request_client,
         )
         .await;
@@ -789,7 +796,6 @@ async fn publish_pull_request_returns_pushed_upstream_and_persists_review_reques
     let mut mock_git_client = git_client_with_common_dir();
     expect_review_target_lookup(&mut mock_git_client, "review/parent", true);
     expect_review_topic_push(&mut mock_git_client);
-    expect_github_repo_url(&mut mock_git_client);
     mock_git_client
         .expect_head_commit_message()
         .once()
@@ -869,7 +875,6 @@ async fn publish_pull_request_to_default_branch_blocks_while_rebase_is_in_progre
         status: Status::Review,
     };
     let mut mock_git_client = git_client_with_common_dir();
-    expect_github_repo_url(&mut mock_git_client);
     expect_review_target_lookup(&mut mock_git_client, "main", true);
     mock_git_client
         .expect_in_progress_operation()
@@ -923,7 +928,6 @@ async fn publish_pull_request_blocks_before_push_when_base_branch_is_not_on_remo
         status: Status::Review,
     };
     let mut mock_git_client = git_client_with_common_dir();
-    expect_github_repo_url(&mut mock_git_client);
     expect_review_target_lookup(&mut mock_git_client, "fix/merged-parent", false);
     mock_git_client.expect_in_progress_operation().times(0);
     mock_git_client.expect_push_session_branch().times(0);
@@ -987,7 +991,6 @@ async fn publish_pull_request_links_existing_review_request_without_base_branch_
         web_url: "https://example.com/review/42".into(),
     };
     let mut mock_git_client = refresh_git_client("linked");
-    expect_github_repo_url(&mut mock_git_client);
     mock_git_client.expect_remote_branch_exists().times(0);
     expect_review_topic_push(&mut mock_git_client);
     let git_client: Arc<dyn git::GitClient> = Arc::new(mock_git_client);
@@ -1103,13 +1106,6 @@ fn expect_review_topic_push(mock_git_client: &mut git::MockGitClient) {
                 })
             })
         });
-}
-
-/// Expects the repository URL lookup that resolves the GitHub forge remote.
-fn expect_github_repo_url(mock_git_client: &mut git::MockGitClient) {
-    mock_git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
 }
 
 /// Expects forge remote detection and the pre-push review-request lookup for
@@ -1893,7 +1889,7 @@ async fn push_reports_remote_lookup_and_upstream_persistence_failures() {
 }
 
 #[tokio::test]
-async fn push_without_repository_remote_omits_review_request_creation_link() {
+async fn push_to_a_remote_on_no_known_forge_omits_review_request_creation_link() {
     // Arrange
     let database = review_session_database().await;
     let branch_publish_session = BranchPublishTaskSession {
@@ -1904,7 +1900,18 @@ async fn push_without_repository_remote_omits_review_request_creation_link() {
         review_request: None,
         status: Status::Review,
     };
-    let mut mock_git_client = git_client_with_common_dir();
+    let mut mock_git_client = git::MockGitClient::new();
+    mock_git_client
+        .expect_repository_common_dir()
+        .returning(|_| Box::pin(async { Ok(PathBuf::from("/tmp/project/.git")) }));
+    mock_git_client.expect_origin_addresses().returning(|_| {
+        Box::pin(async {
+            Ok(Some(git::RemoteAddresses {
+                fetch_url: "https://git.example.invalid/agentty.git".to_string(),
+                push_urls: vec!["https://git.example.invalid/agentty.git".to_string()],
+            }))
+        })
+    });
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
     mock_git_client
         .expect_push_session_branch()
@@ -1920,14 +1927,6 @@ async fn push_without_repository_remote_omits_review_request_creation_link() {
                 })
             })
         });
-    mock_git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async {
-            Err(git::GitError::CommandFailed {
-                command: "git remote get-url origin".into(),
-                stderr: "no origin".into(),
-            })
-        })
-    });
 
     // Act
     let result = push_session_branch(

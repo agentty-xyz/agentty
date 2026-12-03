@@ -740,13 +740,18 @@ async fn test_ref_hash_resolves_branch_head() {
 }
 
 #[tokio::test]
-async fn test_pull_rebase_returns_error_without_upstream() {
+async fn test_pull_rebase_returns_error_without_a_reachable_remote() {
     // Arrange
     let dir = tempdir().expect("failed to create temp dir");
     setup_test_git_repo(dir.path());
+    let missing = dir
+        .path()
+        .join("missing.git")
+        .to_string_lossy()
+        .into_owned();
 
     // Act
-    let result = pull_rebase(dir.path().to_path_buf()).await;
+    let result = pull_rebase(dir.path().to_path_buf(), missing).await;
 
     // Assert
     assert!(result.is_err());
@@ -794,67 +799,10 @@ async fn test_pull_rebase_targets_single_upstream_when_merge_targets_are_ambiguo
     );
 
     // Act
-    let result = pull_rebase(dir.path().to_path_buf()).await;
+    let result = pull_rebase(dir.path().to_path_buf(), remote_path).await;
 
     // Assert
-    assert!(
-        matches!(result, Ok(PullRebaseResult::Completed)),
-        "pull_rebase should complete: {result:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_pull_rebase_targets_local_upstream_when_upstream_name_has_no_remote_prefix() {
-    // Arrange
-    let dir = tempdir().expect("failed to create temp dir");
-    setup_test_git_repo(dir.path());
-
-    run_git_command(dir.path(), &["checkout", "-b", "feature"]);
-    fs::write(dir.path().join("feature.txt"), "feature change").expect("failed to write file");
-    run_git_command(dir.path(), &["add", "feature.txt"]);
-    run_git_command(dir.path(), &["commit", "-m", "Add feature branch"]);
-    run_git_command(dir.path(), &["checkout", "main"]);
-
-    run_git_command(dir.path(), &["config", "branch.main.remote", "."]);
-    run_git_command(
-        dir.path(),
-        &[
-            "config",
-            "--replace-all",
-            "branch.main.merge",
-            "refs/heads/main",
-        ],
-    );
-    run_git_command(
-        dir.path(),
-        &["config", "--add", "branch.main.merge", "refs/heads/feature"],
-    );
-
-    let pull_without_explicit_target = tokio::process::Command::new("git")
-        .args(["pull", "--rebase"])
-        .current_dir(dir.path())
-        .output()
-        .await
-        .expect("failed to run pull --rebase");
-
-    assert!(
-        !pull_without_explicit_target.status.success(),
-        "expected plain pull --rebase to fail in ambiguous merge-target setup"
-    );
-    assert!(
-        String::from_utf8_lossy(&pull_without_explicit_target.stderr)
-            .contains("Cannot rebase onto multiple branches"),
-        "expected ambiguous merge-target failure"
-    );
-
-    // Act
-    let result = pull_rebase(dir.path().to_path_buf()).await;
-
-    // Assert
-    assert!(
-        matches!(result, Ok(PullRebaseResult::Completed)),
-        "pull_rebase with local upstream should complete: {result:?}"
-    );
+    assert!(matches!(result, Ok(PullRebaseResult::Completed)));
 }
 
 #[tokio::test]
@@ -976,8 +924,14 @@ async fn test_push_current_branch_returns_error_without_remote() {
     let dir = tempdir().expect("failed to create temp dir");
     setup_test_git_repo(dir.path());
 
+    let missing = dir
+        .path()
+        .join("missing.git")
+        .to_string_lossy()
+        .into_owned();
+
     // Act
-    let result = push_current_branch(dir.path().to_path_buf()).await;
+    let result = push_current_branch(dir.path().to_path_buf(), vec![missing]).await;
 
     // Assert
     assert!(result.is_err());
@@ -994,7 +948,7 @@ async fn test_push_current_branch_returns_upstream_reference() {
     run_git_command(dir.path(), &["remote", "add", "origin", &remote_path]);
 
     // Act
-    let upstream_reference = push_current_branch(dir.path().to_path_buf())
+    let upstream_reference = push_current_branch(dir.path().to_path_buf(), vec![remote_path])
         .await
         .expect("push should set upstream");
 

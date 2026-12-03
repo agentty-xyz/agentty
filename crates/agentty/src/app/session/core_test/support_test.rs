@@ -219,9 +219,10 @@ pub(super) fn allow_detect_git_info_with_head_hash(
             .times(0..)
             .returning(|_| Box::pin(async { Ok("main-before".to_string()) }));
     }
+    crate::test_support::expect_test_origin(mock);
     mock.expect_fetch_remote()
         .times(0..)
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     mock.expect_branch_tracking_statuses()
         .times(0..)
         .returning(|_| Box::pin(async { Ok(HashMap::new()) }));
@@ -355,7 +356,7 @@ pub(super) fn setup_mock_worktree_expectations(mock: &mut git::MockGitClient, re
     mock.expect_prune_worktrees()
         .times(0..)
         .returning(|_| Box::pin(async { Ok(()) }));
-    mock.expect_pull_rebase().times(0..).returning(|_| {
+    mock.expect_pull_rebase().times(0..).returning(|_, _| {
         Box::pin(async {
             Err(git::GitError::OutputParse(
                 "No upstream branch configured for pull".to_string(),
@@ -364,10 +365,10 @@ pub(super) fn setup_mock_worktree_expectations(mock: &mut git::MockGitClient, re
     });
     mock.expect_push_current_branch()
         .times(0..)
-        .returning(|_| Box::pin(async { Ok("origin/main".to_string()) }));
+        .returning(|_, _| Box::pin(async { Ok("origin/main".to_string()) }));
     mock.expect_fetch_remote()
         .times(0..)
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     mock.expect_branch_tracking_statuses()
         .times(0..)
         .returning(|_| Box::pin(async { Ok(HashMap::new()) }));
@@ -383,9 +384,6 @@ pub(super) fn setup_mock_worktree_expectations(mock: &mut git::MockGitClient, re
     mock.expect_list_local_commit_titles()
         .times(0..)
         .returning(|_| Box::pin(async { Ok(Vec::new()) }));
-    mock.expect_repo_url()
-        .times(0..)
-        .returning(|_| Box::pin(async { Ok("https://example.invalid/repo.git".to_string()) }));
     expect_shared_repo_resolvers(mock, repo_root);
 }
 

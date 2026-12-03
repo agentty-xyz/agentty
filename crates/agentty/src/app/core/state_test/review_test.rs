@@ -135,13 +135,27 @@ async fn push_session_branch_succeeds_without_review_request_link_for_unsupporte
         .expect_detect_git_info()
         .once()
         .returning(|_| Box::pin(async { Some(session::session_branch("session-1")) }));
-    crate::test_support::expect_session_common_dir(&mut mock_git_client);
+    let unsupported = ag_git::RemoteAddresses {
+        fetch_url: "https://example.com/team/project.git".to_string(),
+        push_urls: vec!["https://example.com/team/project.git".to_string()],
+    };
+    mock_git_client
+        .expect_repository_common_dir()
+        .returning(|_| Box::pin(async { Ok(PathBuf::from("/tmp/project/.git")) }));
+    mock_git_client.expect_origin_addresses().returning({
+        let unsupported = unsupported.clone();
+        move |_| {
+            let unsupported = unsupported.clone();
+
+            Box::pin(async move { Ok(Some(unsupported)) })
+        }
+    });
     mock_git_client
         .expect_push_session_branch()
         .with(
             mockall::predicate::eq(PathBuf::from("/tmp/review-session")),
             mockall::predicate::always(),
-            mockall::predicate::eq(crate::test_support::test_origin()),
+            mockall::predicate::eq(unsupported),
             mockall::predicate::eq(session::session_branch("session-1")),
             mockall::predicate::eq(ag_git::SessionPushExpectation::Unknown),
         )
@@ -157,11 +171,6 @@ async fn push_session_branch_succeeds_without_review_request_link_for_unsupporte
                 })
             })
         });
-    mock_git_client
-        .expect_repo_url()
-        .with(mockall::predicate::eq(PathBuf::from("/tmp/review-session")))
-        .once()
-        .returning(|_| Box::pin(async { Ok("https://example.com/team/project.git".to_string()) }));
     let git_client: Arc<dyn ag_git::GitClient> = Arc::new(mock_git_client);
     let database = crate::infra::db::AppRepositories::in_memory()
         .await
@@ -1268,9 +1277,7 @@ async fn open_session_review_comments_requires_link_and_applies_background_snaps
         },
     });
     let mut mock_git_client = ag_git::MockGitClient::new();
-    mock_git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     install_mock_git_client(&mut app, mock_git_client);
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client

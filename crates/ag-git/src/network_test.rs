@@ -256,11 +256,8 @@ async fn an_address_naming_a_program_runs_nothing() {
         .remote_branch_head(repositories.git_dir(), url, BRANCH.into())
         .await;
 
-    // Assert
-    assert!(
-        matches!(read, Err(GitError::CommandFailed { .. })),
-        "{read:?}"
-    );
+    // Assert: refused before Git runs.
+    assert!(matches!(read, Err(GitError::OutputParse(_))));
     assert!(!mark.exists());
 }
 

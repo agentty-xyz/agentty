@@ -392,6 +392,78 @@ impl BuilderEnv {
         self.home_dir.join(".config")
     }
 
+    /// Names the SSH `address` as the `origin` of `project_dir`, and makes
+    /// the Git that Agentty's network commands run rewrite it to the local
+    /// bare repository `bare`, so nothing leaves the machine. Agentty refuses
+    /// an `origin` on this machine for a project's own branch, and reading
+    /// `origin` already applies a rewrite in the configuration it reads, so
+    /// the rewrite applies only in Agentty's host-owned network repository;
+    /// see [`Self::install_git_stub`], which this installs without a delay.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot write either setting or the stub.
+    pub(crate) fn route_origin_to(
+        &self,
+        project_dir: &Path,
+        address: &str,
+        bare: &Path,
+    ) -> std::io::Result<()> {
+        let rule = format!("url.{}.insteadOf", bare.to_string_lossy());
+        let routes = self.network_routes();
+        let routes = routes.to_string_lossy();
+        for arguments in [
+            vec!["config", "--file", &routes, "--add", &rule, address],
+            vec!["remote", "set-url", "origin", address],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(&arguments)
+                .current_dir(project_dir)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()?;
+            if !status.success() {
+                return Err(std::io::Error::other("git could not route the origin"));
+            }
+        }
+
+        self.install_git_stub("")
+    }
+
+    /// The configuration file holding the rewrites [`Self::route_origin_to`]
+    /// records.
+    fn network_routes(&self) -> PathBuf {
+        self.agentty_root.join("network-routes.gitconfig")
+    }
+
+    /// Installs a `git` in the stub directory that runs `before_exec`, a
+    /// shell fragment, and then the real Git, reading the rewrites of
+    /// [`Self::route_origin_to`] as its global configuration whenever it runs
+    /// in one of Agentty's host-owned network repositories.
+    ///
+    /// # Errors
+    /// Returns an error when Git is not on `PATH` or the stub cannot be
+    /// written.
+    pub(crate) fn install_git_stub(&self, before_exec: &str) -> std::io::Result<()> {
+        let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|path| path.join("git"))
+            .find(|path| path.is_file())
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "git not found"))?;
+        let quote = |path: &Path| path.to_string_lossy().replace('\'', "'\"'\"'");
+        let git_path = self.stub_bin.join("git");
+        std::fs::write(
+            &git_path,
+            format!(
+                "#!/bin/sh\ncase \"$GIT_DIR\" in\n  *agentty-network-*)\n    \
+                 GIT_CONFIG_GLOBAL='{routes}'\n    export GIT_CONFIG_GLOBAL\n    \
+                 ;;\nesac\n{before_exec}exec '{real_git}' \"$@\"\n",
+                routes = quote(&self.network_routes()),
+                real_git = quote(&real_git),
+            ),
+        )?;
+        std::fs::set_permissions(&git_path, std::fs::Permissions::from_mode(0o750))
+    }
+
     /// Build a `PATH` value with the stub bin directory prepended to the
     /// inherited system `PATH`.
     fn path_with_stub_bin(&self) -> String {

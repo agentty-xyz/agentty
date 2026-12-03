@@ -523,7 +523,20 @@ pub(super) async fn seed_review_ready_session_with_review_request(
         database
             .reviews()
             .update_session_review_request("review-shortcut-0001", Some(review_request.clone()))
+            .await?;
+        // As Agentty records it when it makes the session's worktree; the
+        // forge CLIs act on this repository.
+        database
+            .sessions()
+            .record_session_remote(
+                "review-shortcut-0001",
+                &agentty::infra::db::SessionRemote {
+                    fetch_url: "https://github.com/agentty-xyz/agentty.git".to_string(),
+                    push_urls: vec!["https://github.com/agentty-xyz/agentty.git".to_string()],
+                },
+            )
             .await
+            .map(|_| ())
     })
     .await?;
 

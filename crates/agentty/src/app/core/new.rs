@@ -159,7 +159,8 @@ impl App {
         );
 
         let sync_context = Self::sync_context_for(&projects, &services, &sessions);
-        let (sync_handle, sync_task) = sync::SyncHandle::unstarted(event_tx.clone(), sync_context);
+        let (sync_handle, sync_task) =
+            sync::SyncHandle::unstarted(event_tx.clone(), services.db().clone(), sync_context);
         Self::spawn_startup_background_tasks(auto_update, &event_tx, &services, &clients);
         let remote_control = Self::remote_control(&clients, &repositories);
         let platform = Self::platform(&clients);

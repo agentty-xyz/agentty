@@ -84,10 +84,11 @@ async fn test_spawn_session_task_auto_commits_changes() {
         .expect_diff_stats()
         .times(1)
         .returning(|_, _| Box::pin(async { Ok(git::DiffStats::default()) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_fetch_remote()
         .times(0..)
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     mock_git_client
         .expect_branch_tracking_statuses()
         .times(0..)
@@ -173,10 +174,11 @@ async fn test_spawn_session_task_skips_commit_when_nothing_to_commit() {
         .expect_diff_stats()
         .times(0..)
         .returning(|_, _| Box::pin(async { Ok(git::DiffStats::default()) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_fetch_remote()
         .times(0..)
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     mock_git_client
         .expect_branch_tracking_statuses()
         .times(0..)

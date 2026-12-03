@@ -1410,8 +1410,6 @@ fn real_git_with_range_and_hook(
     after_clean_read: Option<AfterCleanRead>,
 ) -> ag_git::MockGitClient {
     let mut git = ag_git::MockGitClient::new();
-    git.expect_repo_url()
-        .returning(|folder| RealGitClient.repo_url(folder));
     git.expect_remote_refusal()
         .returning(|folder, remote| RealGitClient.remote_refusal(folder, remote));
     git.expect_remote_url()

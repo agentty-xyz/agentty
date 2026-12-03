@@ -144,6 +144,7 @@ pub(super) async fn build_rebase_assist_input_for_test(
             id: "session-123".into(),
             run_client: test_run_client(),
             transcript: empty_transcript(),
+            rebase_onto: "main".to_string(),
             rebase_target: "main".to_string(),
             session_agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),
             session_update_versions: Arc::default(),
@@ -261,10 +262,11 @@ pub(super) fn successful_sync_conflict_git_client() -> git::MockGitClient {
         .expect_list_local_commit_titles()
         .times(1)
         .returning(|_| Box::pin(async { Ok(vec!["Refine sync conflict messaging".to_string()]) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_pull_rebase()
         .times(1)
-        .returning(|_| {
+        .returning(|_, _| {
             Box::pin(async {
                 Ok(git::PullRebaseResult::Conflict {
                     detail: "CONFLICT (content): Merge conflict in src/lib.rs".to_string(),
@@ -298,7 +300,7 @@ pub(super) fn successful_sync_conflict_git_client() -> git::MockGitClient {
     mock_git_client
         .expect_push_current_branch()
         .times(1)
-        .returning(|_| Box::pin(async { Ok("origin/main".to_string()) }));
+        .returning(|_, _| Box::pin(async { Ok("origin/main".to_string()) }));
     mock_git_client.expect_abort_rebase().times(0);
 
     mock_git_client
@@ -462,9 +464,6 @@ pub(super) fn metadata_sync_git_client() -> git::MockGitClient {
                 })
             })
         });
-    mock_git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
 
     mock_git_client
 }

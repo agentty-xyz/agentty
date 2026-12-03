@@ -221,16 +221,7 @@ async fn review_request_remote_uses_live_worktree_for_detected_remote() {
     let clock: Arc<dyn Clock> = fake_clock;
     let session_manager = session_manager_with_session(clock, session);
     let mut mock_git_client = git::MockGitClient::new();
-    mock_git_client
-        .expect_repo_url()
-        .once()
-        .withf({
-            let session_folder = session_folder.clone();
-            move |candidate_folder| candidate_folder == &session_folder
-        })
-        .returning(|_| {
-            Box::pin(async { Ok("https://github.com/agentty-xyz/agentty".to_string()) })
-        });
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -297,13 +288,20 @@ async fn review_request_remote_reports_unresolvable_remotes() {
         let session_manager = session_manager_with_session(clock, session);
         let mut mock_git_client = git::MockGitClient::new();
         mock_git_client
-            .expect_repo_url()
+            .expect_origin_addresses()
             .once()
             .returning(move |_| {
                 Box::pin(async move {
-                    live_repo_url.map(str::to_string).ok_or_else(|| {
-                        git::GitError::OutputParse("missing worktree remote".to_string())
-                    })
+                    live_repo_url
+                        .map(|url| {
+                            Some(git::RemoteAddresses {
+                                fetch_url: url.to_string(),
+                                push_urls: vec![url.to_string()],
+                            })
+                        })
+                        .ok_or_else(|| {
+                            git::GitError::OutputParse("missing worktree remote".to_string())
+                        })
                 })
             });
         let mut mock_review_request_client = forge::MockReviewRequestClient::new();
@@ -409,9 +407,7 @@ async fn refresh_review_request_reports_provider_refresh_failure() {
     let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(Instant::now(), SystemTime::UNIX_EPOCH));
     let mut session_manager = session_manager_with_session(clock, session);
     let mut mock_git_client = git::MockGitClient::new();
-    mock_git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -557,12 +553,8 @@ async fn missing_worktree_review_refresh_fixture() -> MissingWorktreeReviewRefre
     };
     let mut mock_git_client = git::MockGitClient::new();
     mock_git_client
-        .expect_repo_url()
+        .expect_origin_addresses()
         .times(1)
-        .withf({
-            let missing_folder = missing_folder.clone();
-            move |candidate_folder| candidate_folder == &missing_folder
-        })
         .returning(|_| {
             Box::pin(async {
                 Err(ag_git::GitError::Io(std::io::Error::new(

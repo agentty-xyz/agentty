@@ -19,12 +19,13 @@ use crate::repo::{
     AsyncGitCommand, AsyncGitCommandOutput, MockAsyncGitCommandRunner, ProcessAsyncGitCommandRunner,
 };
 use crate::sync::{
-    BranchTrackingStatus, PullRebaseResult, SingleCommitMessageStrategy, advertised_commit,
-    branch_tracking_statuses, commit_all_preserving_single_commit, current_branch_name,
-    current_branch_remote_name, current_upstream_reference, fetch_remote_branch_commits,
-    get_ref_ahead_behind, parse_ahead_behind_counts, parse_branch_tracking_statuses,
-    parse_current_branch_remote_output, primary_upstream_reference, pull_rebase,
-    pull_rebase_with_runner, push_current_branch, remote_branch_exists,
+    BranchTrackingStatus, PullRebaseResult, SingleCommitMessageStrategy, TrackingRef,
+    advertised_commit, branch_tracking_statuses, commit_all_preserving_single_commit,
+    current_branch_name, current_branch_remote_name, current_upstream_reference, fetch_remote,
+    fetch_remote_branch_commits, fetch_tracking_branch, get_ref_ahead_behind,
+    parse_ahead_behind_counts, parse_branch_tracking_statuses, parse_current_branch_remote_output,
+    primary_upstream_reference, pull_rebase, push_current_branch, rebase_onto_with_runner,
+    remote_branch_exists,
 };
 
 #[test]
@@ -257,14 +258,6 @@ async fn pull_rebase_retries_index_lock_through_async_runner() {
     let repo_path = PathBuf::from("test-repo");
     let mut command_runner = MockAsyncGitCommandRunner::new();
     let mut sequence = Sequence::new();
-    command_runner
-        .expect_run()
-        .with(function(|command: &AsyncGitCommand| {
-            command.arguments == ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]
-        }))
-        .times(1)
-        .in_sequence(&mut sequence)
-        .return_once(|_| Box::pin(async { Ok(async_git_output(0, "origin/main\n", Vec::new())) }));
     for output in [
         async_git_output(
             128,
@@ -276,7 +269,7 @@ async fn pull_rebase_retries_index_lock_through_async_runner() {
         command_runner
             .expect_run()
             .with(function(|command: &AsyncGitCommand| {
-                command.arguments == ["pull", "--rebase", "origin", "main"]
+                command.arguments == ["rebase", "abc123"]
                     && command.environment
                         == [
                             ("GIT_EDITOR".to_string(), ":".to_string()),
@@ -289,7 +282,13 @@ async fn pull_rebase_retries_index_lock_through_async_runner() {
     }
 
     // Act
-    let result = pull_rebase_with_runner(repo_path, &command_runner, Duration::ZERO).await;
+    let result = rebase_onto_with_runner(
+        repo_path,
+        "abc123".to_string(),
+        &command_runner,
+        Duration::ZERO,
+    )
+    .await;
 
     // Assert
     assert!(matches!(result, Ok(PullRebaseResult::Completed)));
@@ -300,84 +299,31 @@ async fn pull_rebase_preserves_non_conflict_command_failure() {
     // Arrange
     let repo_path = PathBuf::from("test-repo");
     let mut command_runner = MockAsyncGitCommandRunner::new();
-    let mut sequence = Sequence::new();
     command_runner
         .expect_run()
         .with(function(|command: &AsyncGitCommand| {
-            command.arguments == ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]
+            command.arguments == ["rebase", "abc123"]
         }))
         .times(1)
-        .in_sequence(&mut sequence)
-        .return_once(|_| Box::pin(async { Ok(async_git_output(0, "origin/main\n", Vec::new())) }));
-    command_runner
-        .expect_run()
-        .with(function(|command: &AsyncGitCommand| {
-            command.arguments == ["pull", "--rebase", "origin", "main"]
-        }))
-        .times(1)
-        .in_sequence(&mut sequence)
         .return_once(|_| {
-            Box::pin(async { Ok(async_git_output(128, Vec::new(), "fatal: transport failed")) })
+            Box::pin(async { Ok(async_git_output(128, Vec::new(), "fatal: invalid upstream")) })
         });
 
     // Act
-    let error = pull_rebase_with_runner(repo_path, &command_runner, Duration::ZERO)
-        .await
-        .expect_err("non-conflict pull failure should remain an error");
+    let error = rebase_onto_with_runner(
+        repo_path,
+        "abc123".to_string(),
+        &command_runner,
+        Duration::ZERO,
+    )
+    .await
+    .expect_err("non-conflict rebase failure should remain an error");
 
     // Assert
     assert!(matches!(
         error,
         GitError::CommandFailed { command, stderr }
-            if command == "git pull --rebase" && stderr == "fatal: transport failed"
-    ));
-}
-
-#[tokio::test]
-async fn pull_rebase_rejects_local_upstream_without_configured_remote() {
-    // Arrange
-    let repo_path = PathBuf::from("test-repo");
-    let mut command_runner = MockAsyncGitCommandRunner::new();
-    let mut sequence = Sequence::new();
-    let expectations = [
-        (
-            vec!["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-            async_git_output(0, "main\n", Vec::new()),
-        ),
-        (
-            vec!["rev-parse", "--abbrev-ref", "HEAD"],
-            async_git_output(0, "main\n", Vec::new()),
-        ),
-        (
-            vec!["config", "--get", "branch.main.remote"],
-            async_git_output(1, Vec::new(), Vec::new()),
-        ),
-    ];
-    for (arguments, output) in expectations {
-        let arguments = arguments
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
-        command_runner
-            .expect_run()
-            .with(function(move |command: &AsyncGitCommand| {
-                command.arguments == arguments
-            }))
-            .times(1)
-            .in_sequence(&mut sequence)
-            .return_once(move |_| Box::pin(async move { Ok(output) }));
-    }
-
-    // Act
-    let error = pull_rebase_with_runner(repo_path, &command_runner, Duration::ZERO)
-        .await
-        .expect_err("local upstream without a remote should fail");
-
-    // Assert
-    assert!(matches!(
-        error,
-        GitError::OutputParse(message)
-            if message == "Failed to resolve current branch remote: not configured"
+            if command == "git rebase" && stderr == "fatal: invalid upstream"
     ));
 }
 
@@ -386,22 +332,12 @@ async fn pull_rebase_returns_last_index_lock_failure_after_retry_exhaustion() {
     // Arrange
     let repo_path = PathBuf::from("test-repo");
     let mut command_runner = MockAsyncGitCommandRunner::new();
-    let mut sequence = Sequence::new();
     command_runner
         .expect_run()
         .with(function(|command: &AsyncGitCommand| {
-            command.arguments == ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]
-        }))
-        .times(1)
-        .in_sequence(&mut sequence)
-        .return_once(|_| Box::pin(async { Ok(async_git_output(0, "origin/main\n", Vec::new())) }));
-    command_runner
-        .expect_run()
-        .with(function(|command: &AsyncGitCommand| {
-            command.arguments == ["pull", "--rebase", "origin", "main"]
+            command.arguments == ["rebase", "abc123"]
         }))
         .times(GIT_INDEX_LOCK_RETRY_ATTEMPTS)
-        .in_sequence(&mut sequence)
         .returning(|_| {
             Box::pin(async {
                 Ok(async_git_output(
@@ -413,15 +349,20 @@ async fn pull_rebase_returns_last_index_lock_failure_after_retry_exhaustion() {
         });
 
     // Act
-    let error = pull_rebase_with_runner(repo_path, &command_runner, Duration::ZERO)
-        .await
-        .expect_err("exhausted index-lock retries should return the last failure");
+    let error = rebase_onto_with_runner(
+        repo_path,
+        "abc123".to_string(),
+        &command_runner,
+        Duration::ZERO,
+    )
+    .await
+    .expect_err("exhausted index-lock retries should return the last failure");
 
     // Assert
     assert!(matches!(
         error,
         GitError::CommandFailed { command, stderr }
-            if command == "git pull --rebase" && stderr.contains("index.lock")
+            if command == "git rebase" && stderr.contains("index.lock")
     ));
 }
 
@@ -450,32 +391,20 @@ async fn remote_branch_lookup_checks_isolated_local_remote() {
 }
 
 #[tokio::test]
-async fn push_without_upstream_reuses_configured_remote() {
-    // Arrange: the branch names its remote, but no upstream branch.
+async fn a_push_with_no_address_sends_nothing() {
+    // Arrange
     let temp_dir = tempdir().expect("failed to create temp dir");
-    let remote_dir = tempdir().expect("failed to create remote temp dir");
     setup_test_git_repo(temp_dir.path());
-    run_git_command(remote_dir.path(), &["init", "--bare"]);
-    let remote_path = remote_dir.path().to_string_lossy().to_string();
-    run_git_command(
-        temp_dir.path(),
-        &["remote", "add", "review-remote", &remote_path],
-    );
-    run_git_command(
-        temp_dir.path(),
-        &["config", "branch.main.remote", "review-remote"],
-    );
 
     // Act
-    let upstream_reference = push_current_branch(temp_dir.path().to_path_buf())
-        .await
-        .expect("configured remote push should succeed");
+    let result = push_current_branch(temp_dir.path().to_path_buf(), Vec::new()).await;
 
     // Assert
-    assert_eq!(upstream_reference, "review-remote/main");
-    assert_eq!(
-        git_command_stdout(remote_dir.path(), &["rev-parse", "main"]),
-        git_command_stdout(temp_dir.path(), &["rev-parse", "HEAD"])
+    assert!(
+        result
+            .expect_err("refused")
+            .to_string()
+            .contains("no push address")
     );
 }
 
@@ -580,7 +509,7 @@ async fn pull_rebase_returns_conflict_detail_for_conflicting_remote_change() {
     run_git_command(&contributor_clone_path, &["push", "origin", "main"]);
 
     // Act
-    let result = pull_rebase(temp_dir.path().to_path_buf()).await;
+    let result = pull_rebase(temp_dir.path().to_path_buf(), remote_path).await;
 
     // Assert
     assert!(matches!(
@@ -636,7 +565,7 @@ async fn push_current_branch_returns_rejected_error_for_non_fast_forward_push() 
     run_git_command(temp_dir.path(), &["commit", "-m", "Local change"]);
 
     // Act
-    let result = push_current_branch(temp_dir.path().to_path_buf()).await;
+    let result = push_current_branch(temp_dir.path().to_path_buf(), vec![remote_path]).await;
 
     // Assert
     let error = result
@@ -665,7 +594,7 @@ async fn push_current_branch_never_forces_rewritten_history() {
     .expect("failed to write first version");
     run_git_command(temp_dir.path(), &["add", "README.md"]);
     run_git_command(temp_dir.path(), &["commit", "-m", "Publish branch change"]);
-    push_current_branch(temp_dir.path().to_path_buf())
+    push_current_branch(temp_dir.path().to_path_buf(), vec![remote_path.clone()])
         .await
         .expect("initial push should succeed");
     fs::write(
@@ -682,7 +611,7 @@ async fn push_current_branch_never_forces_rewritten_history() {
     let published = git_command_stdout(remote_dir.path(), &["rev-parse", "refs/heads/main"]);
 
     // Act
-    let result = push_current_branch(temp_dir.path().to_path_buf()).await;
+    let result = push_current_branch(temp_dir.path().to_path_buf(), vec![remote_path]).await;
     let remote_head = git_command_stdout(remote_dir.path(), &["rev-parse", "refs/heads/main"]);
 
     // Assert
@@ -884,29 +813,60 @@ fn remote_head(directory: &Path, name: &str, branch: &str) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
+/// The absolute address of the bare remote `name` under `directory`.
+fn address(directory: &Path, name: &str) -> String {
+    directory
+        .join(format!("{name}.git"))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Commits `file` in a clone of the bare remote `name` and pushes it to its
+/// `main`, returning the pushed commit.
+fn commit_on_remote(directory: &Path, name: &str, file: &str) -> String {
+    let clone = directory.join(format!("{name}-clone"));
+    run_git_command(
+        directory,
+        &[
+            "clone",
+            "-q",
+            &address(directory, name),
+            &clone.to_string_lossy(),
+        ],
+    );
+    run_git_command(&clone, &["config", "user.name", "Contributor"]);
+    run_git_command(&clone, &["config", "user.email", "contributor@example.com"]);
+    fs::write(clone.join(file), "remote\n").expect("remote file");
+    run_git_command(&clone, &["add", file]);
+    run_git_command(&clone, &["commit", "-q", "-m", "Remote change"]);
+    run_git_command(&clone, &["push", "-q", "origin", "HEAD:main"]);
+
+    git_command_stdout(&clone, &["rev-parse", "HEAD"])
+}
+
 #[tokio::test]
-async fn a_push_goes_to_the_push_remote_then_the_push_default_then_the_upstream_remote() {
-    // Arrange
+async fn a_push_goes_only_to_the_addresses_the_host_passes() {
+    // Arrange: everything the configuration says points the push at
+    // `second`.
     let (directory, local, _) = checkout_with_two_remotes();
     let head = git_command_stdout(&local, &["rev-parse", "HEAD"]);
-
-    // Act: nothing configured, then a default, then the branch's own.
-    let to_origin = push_current_branch(local.clone()).await;
+    let second = address(directory.path(), "second");
+    run_git_command(&local, &["config", "remote.origin.pushurl", &second]);
     run_git_command(&local, &["config", "remote.pushDefault", "second"]);
-    run_git_command(&local, &["config", "branch.main.remote", "origin"]);
-    run_git_command(&local, &["branch", "-f", "other", "HEAD"]);
-    run_git_command(&local, &["checkout", "-q", "other"]);
-    let to_default = push_current_branch(local.clone()).await;
-    run_git_command(&local, &["config", "branch.other.pushRemote", "origin"]);
-    let to_push_remote = push_current_branch(local.clone()).await;
+    run_git_command(&local, &["config", "branch.main.pushRemote", "second"]);
+
+    // Act
+    let upstream =
+        push_current_branch(local.clone(), vec![address(directory.path(), "origin")]).await;
 
     // Assert
-    assert_eq!(to_origin.expect("origin"), "origin/main");
+    assert_eq!(upstream.expect("push"), "origin/main");
     assert_eq!(remote_head(directory.path(), "origin", "main"), head);
-    assert_eq!(to_default.expect("default"), "second/other");
-    assert_eq!(remote_head(directory.path(), "second", "other"), head);
-    assert_eq!(to_push_remote.expect("push remote"), "second/other");
-    assert_eq!(remote_head(directory.path(), "origin", "other"), head);
+    assert_eq!(remote_head(directory.path(), "second", "main"), "");
+    assert_eq!(
+        git_command_stdout(&local, &["rev-parse", "refs/remotes/origin/main"]),
+        head
+    );
 }
 
 #[tokio::test]
@@ -921,34 +881,35 @@ async fn a_branch_tracking_another_name_is_never_pushed_to_that_name() {
     let main = remote_head(directory.path(), "origin", "main");
 
     // Act
-    let result = push_current_branch(local).await;
+    let result = push_current_branch(local, vec![address(directory.path(), "origin")]).await;
 
     // Assert
     let error = result.expect_err("refused").to_string();
-    assert!(error.contains("a branch of another name"), "{error}");
+    assert!(error.contains("a branch of another name"));
     assert_eq!(remote_head(directory.path(), "origin", "main"), main);
     assert_eq!(remote_head(directory.path(), "origin", "feature"), "");
 }
 
 #[tokio::test]
-async fn a_remote_at_a_relative_path_is_reached_from_the_checkout_root() {
+async fn a_relative_push_address_sends_nothing() {
     // Arrange
     let directory = tempdir().expect("directory");
     let local = directory.path().join("local");
     fs::create_dir(&local).expect("local");
     setup_test_git_repo(&local);
     run_git_command(directory.path(), &["init", "-q", "--bare", "remote.git"]);
-    run_git_command(&local, &["remote", "add", "origin", "../remote.git"]);
 
     // Act
-    let upstream = push_current_branch(local.clone()).await;
+    let result = push_current_branch(local, vec!["../remote.git".to_string()]).await;
 
     // Assert
-    assert_eq!(upstream.expect("relative remote"), "origin/main");
-    assert_eq!(
-        remote_head(directory.path(), "remote", "main"),
-        git_command_stdout(&local, &["rev-parse", "HEAD"])
+    assert!(
+        result
+            .expect_err("refused")
+            .to_string()
+            .contains("sent nothing")
     );
+    assert_eq!(remote_head(directory.path(), "remote", "main"), "");
 }
 
 #[tokio::test]
@@ -986,24 +947,28 @@ async fn a_remote_branch_is_looked_up_where_the_remote_fetches_from() {
 }
 
 #[tokio::test]
-async fn a_push_to_a_fork_leaves_the_branch_tracking_its_own_upstream() {
-    // Arrange: `feature` tracks `origin/main` and pushes to `second`.
+async fn a_push_of_a_branch_tracking_another_remote_leaves_its_upstream_alone() {
+    // Arrange: `feature` tracks `main` on `second`.
     let (directory, local, _) = checkout_with_two_remotes();
-    run_git_command(&local, &["push", "-q", "origin", "main"]);
-    run_git_command(&local, &["checkout", "-q", "-b", "feature", "origin/main"]);
-    run_git_command(&local, &["config", "branch.feature.pushRemote", "second"]);
+    run_git_command(&local, &["push", "-q", "second", "main"]);
+    run_git_command(&local, &["checkout", "-q", "-b", "feature", "second/main"]);
     fs::write(local.join("feature.txt"), "feature\n").expect("file");
     run_git_command(&local, &["add", "feature.txt"]);
     run_git_command(&local, &["commit", "-q", "-m", "Feature"]);
 
     // Act
-    let upstream = push_current_branch(local.clone()).await;
+    let upstream =
+        push_current_branch(local.clone(), vec![address(directory.path(), "origin")]).await;
 
     // Assert
-    assert_eq!(upstream.expect("fork push"), "origin/main");
+    assert_eq!(upstream.expect("push"), "origin/feature");
     assert_eq!(
-        remote_head(directory.path(), "second", "feature"),
+        remote_head(directory.path(), "origin", "feature"),
         git_command_stdout(&local, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        git_command_stdout(&local, &["config", "branch.feature.remote"]),
+        "second"
     );
     assert_eq!(
         git_command_stdout(&local, &["config", "branch.feature.merge"]),
@@ -1015,19 +980,199 @@ async fn a_push_to_a_fork_leaves_the_branch_tracking_its_own_upstream() {
 async fn a_push_address_with_a_control_character_sends_nothing() {
     // Arrange
     let (directory, local, _) = checkout_with_two_remotes();
-    let address = format!(
-        "{}\tx",
-        directory.path().join("origin.git").to_string_lossy()
-    );
-    run_git_command(&local, &["config", "remote.origin.pushurl", &address]);
+    let address = format!("{}\tx", address(directory.path(), "origin"));
 
     // Act
-    let result = push_current_branch(local).await;
+    let result = push_current_branch(local, vec![address]).await;
 
     // Assert
     let error = result.expect_err("refused").to_string();
-    assert!(error.contains("not an HTTPS or SSH address"), "{error}");
+    assert!(error.contains("sent nothing"));
     assert_eq!(remote_head(directory.path(), "origin", "main"), "");
+}
+
+#[tokio::test]
+async fn a_pull_rebases_onto_the_address_the_host_passes_whatever_the_configuration_names() {
+    // Arrange: `origin` moved ahead; the configuration names `second`,
+    // which holds a commit of its own.
+    let (directory, local, _) = checkout_with_two_remotes();
+    run_git_command(&local, &["push", "-q", "origin", "main"]);
+    run_git_command(&local, &["push", "-q", "second", "main"]);
+    run_git_command(
+        &local,
+        &["branch", "-q", "--set-upstream-to", "origin/main"],
+    );
+    let origin_tip = commit_on_remote(directory.path(), "origin", "origin.txt");
+    let second_tip = commit_on_remote(directory.path(), "second", "second.txt");
+    run_git_command(
+        &local,
+        &[
+            "config",
+            "remote.origin.url",
+            &address(directory.path(), "second"),
+        ],
+    );
+
+    // Act
+    let result = pull_rebase(local.clone(), address(directory.path(), "origin")).await;
+
+    // Assert
+    assert!(matches!(result, Ok(PullRebaseResult::Completed)));
+    assert_eq!(
+        git_command_stdout(&local, &["rev-parse", "HEAD"]),
+        origin_tip
+    );
+    assert_eq!(
+        git_command_stdout(&local, &["rev-parse", "refs/remotes/origin/main"]),
+        origin_tip
+    );
+    assert!(
+        !git_command_output(
+            &local,
+            &["merge-base", "--is-ancestor", &second_tip, "HEAD"]
+        )
+        .status
+        .success()
+    );
+}
+
+#[tokio::test]
+async fn a_pull_of_a_branch_the_remote_lacks_is_an_error() {
+    // Arrange: `origin` holds no branch at all.
+    let (directory, local, _) = checkout_with_two_remotes();
+
+    // Act
+    let result = pull_rebase(local, address(directory.path(), "origin")).await;
+
+    // Assert
+    assert!(
+        result
+            .expect_err("missing branch")
+            .to_string()
+            .contains("has no branch `main`")
+    );
+}
+
+#[tokio::test]
+async fn a_fetch_moves_only_the_tracking_branches_whose_tips_changed() {
+    // Arrange: the configuration names `second`; `origin` gains a commit
+    // on `main` and a new `topic` branch.
+    let (directory, local, _) = checkout_with_two_remotes();
+    let origin = address(directory.path(), "origin");
+    run_git_command(&local, &["push", "-q", "origin", "main", "main:stale"]);
+    run_git_command(
+        &local,
+        &[
+            "config",
+            "remote.origin.url",
+            &address(directory.path(), "second"),
+        ],
+    );
+    let held_stale = git_command_stdout(&local, &["rev-parse", "refs/remotes/origin/stale"]);
+    let main_tip = commit_on_remote(directory.path(), "origin", "origin.txt");
+    let clone = directory.path().join("origin-clone");
+    run_git_command(&clone, &["push", "-q", "origin", "HEAD:refs/heads/topic"]);
+
+    // Act
+    let first = fetch_remote(local.clone(), origin.clone()).await;
+    let second = fetch_remote(local.clone(), origin).await;
+
+    // Assert
+    assert!(first.is_ok() && second.is_ok());
+    let tracking = |name: &str| {
+        git_command_stdout(
+            &local,
+            &["rev-parse", &format!("refs/remotes/origin/{name}")],
+        )
+    };
+    assert_eq!(tracking("main"), main_tip);
+    assert_eq!(tracking("topic"), main_tip);
+    assert_eq!(tracking("stale"), held_stale);
+    assert!(
+        git_command_output(&local, &["cat-file", "-e", &main_tip])
+            .status
+            .success()
+    );
+}
+
+#[tokio::test]
+async fn a_fetch_that_cannot_reach_or_receive_is_an_error_naming_the_address() {
+    // Arrange: `gone` holds no repository; `origin` advertises a branch
+    // whose commit it does not have.
+    let (directory, local, _) = checkout_with_two_remotes();
+    let gone = address(directory.path(), "gone");
+    let lacking = address(directory.path(), "origin");
+    fs::write(
+        directory.path().join("origin.git/refs/heads/main"),
+        format!("{}\n", "1".repeat(40)),
+    )
+    .expect("ref");
+
+    // Act
+    let unreachable = fetch_remote(local.clone(), gone).await;
+    let unreceivable = fetch_remote(local.clone(), lacking).await;
+    let relative = fetch_remote(local, "origin.git".to_string()).await;
+
+    // Assert
+    let message = |result: Result<(), GitError>| result.expect_err("fails").to_string();
+    assert!(message(unreachable).contains("Git could not reach"));
+    assert!(message(unreceivable).contains("Git could not reach"));
+    assert!(message(relative).contains("sent nothing"));
+}
+
+#[tokio::test]
+async fn a_tracking_ref_a_fetch_cannot_move_is_an_error() {
+    // Arrange: the fetched commit is not in the repository, so Git
+    // refuses to point the ref at it.
+    let (_directory, local, _) = checkout_with_two_remotes();
+    run_git_command(&local, &["push", "-q", "origin", "main"]);
+    let missing = "2".repeat(40);
+    let tracking = TrackingRef {
+        branch: "main".to_string(),
+        held: Some(git_command_stdout(
+            &local,
+            &["rev-parse", "refs/remotes/origin/main"],
+        )),
+        remote: "origin".to_string(),
+    };
+
+    // Act
+    let result = tracking.advance(&local, &missing).await;
+
+    // Assert
+    assert!(
+        result
+            .expect_err("refused")
+            .to_string()
+            .contains("could not move the remote-tracking branch")
+    );
+}
+
+#[tokio::test]
+async fn fetching_a_tracking_branch_moves_its_ref_to_the_remote_tip() {
+    // Arrange
+    let (directory, local, git_dir) = checkout_with_two_remotes();
+    run_git_command(&local, &["push", "-q", "origin", "main"]);
+    let tip = commit_on_remote(directory.path(), "origin", "origin.txt");
+    let origin = address(directory.path(), "origin");
+
+    // Act
+    let fetched = fetch_tracking_branch(
+        local.clone(),
+        git_dir.clone(),
+        origin.clone(),
+        "main".to_string(),
+    )
+    .await;
+    let missing = fetch_tracking_branch(local.clone(), git_dir, origin, "absent".to_string()).await;
+
+    // Assert
+    assert_eq!(fetched.expect("fetched"), Some(tip.clone()));
+    assert_eq!(
+        git_command_stdout(&local, &["rev-parse", "refs/remotes/origin/main"]),
+        tip
+    );
+    assert_eq!(missing.expect("lookup"), None);
 }
 
 #[tokio::test]

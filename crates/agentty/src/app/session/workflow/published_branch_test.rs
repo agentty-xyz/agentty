@@ -128,14 +128,16 @@ async fn task_push_propagates_metadata_failure_after_successful_publication() {
     let db = linked_review_request_db().await;
     let mut git_client = push_git_client();
     expect_successful_push(&mut git_client);
-    git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Err(GitError::OutputParse("missing metadata remote".into())) })
+    let mut forge_client = MockReviewRequestClient::new();
+    forge_client.expect_detect_remote().once().returning(|_| {
+        Err(forge::ReviewRequestError::OperationFailed {
+            forge_kind: forge::ForgeKind::GitHub,
+            message: "missing metadata remote".into(),
+        })
     });
     let (mut input, transcript) = metadata_sync_test_input(db, git_client);
-    input.review_request_metadata_sync = Some(metadata_sync_input(
-        Some("Generated title"),
-        MockReviewRequestClient::new(),
-    ));
+    input.review_request_metadata_sync =
+        Some(metadata_sync_input(Some("Generated title"), forge_client));
     let (events, mut receiver) = mpsc::unbounded_channel();
     input.app_event_tx = events;
 
@@ -303,9 +305,7 @@ async fn metadata_sync_returns_head_lookup_and_forge_errors_with_existing_warnin
                 });
             None
         } else {
-            git_client.expect_repo_url().once().returning(|_| {
-                Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".into()) })
-            });
+            crate::test_support::expect_test_origin(&mut git_client);
             if failure == "detect" {
                 forge_client
                     .expect_detect_remote()
@@ -372,9 +372,6 @@ async fn metadata_sync_reconciles_live_remote_metadata_without_persisted_baselin
     for is_sync_rejected in [false, true] {
         let db = linked_review_request_db().await;
         let mut git_client = MockGitClient::new();
-        git_client.expect_repo_url().once().returning(|_| {
-            Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-        });
         crate::test_support::expect_session_common_dir(&mut git_client);
         git_client
             .expect_fetch_remote_branch_commits()
@@ -572,7 +569,7 @@ async fn metadata_sync_reports_repository_remote_failure() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
+    git_client.expect_origin_addresses().once().returning(|_| {
         Box::pin(async { Err(GitError::OutputParse("missing remote".to_string())) })
     });
     let (input, transcript) = metadata_sync_test_input(db, git_client);
@@ -598,9 +595,7 @@ async fn review_comment_resolution_reports_reply_and_resolution_failures() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut git_client);
     let mut review_request_client = MockReviewRequestClient::new();
     review_request_client
         .expect_detect_remote()
@@ -665,9 +660,6 @@ async fn manual_push_retries_all_saved_replies_and_resolves_only_fixed() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = push_git_client();
-    git_client.expect_repo_url().times(2).returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
     expect_successful_push(&mut git_client);
     db.reviews()
         .prepare_session_review_comment_turn(
@@ -757,9 +749,7 @@ async fn review_comment_resolution_reuses_matching_reply_before_retrying_resolut
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut git_client);
     let mut live_snapshot = review_comment_snapshot(&["fixed"]);
     live_snapshot.threads[0]
         .comments
@@ -812,9 +802,7 @@ async fn review_comment_resolution_does_not_trust_matching_reply_while_pending()
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut git_client);
     let mut live_snapshot = review_comment_snapshot(&["fixed"]);
     live_snapshot.threads[0]
         .comments
@@ -863,9 +851,7 @@ async fn review_comment_resolution_reports_disappeared_live_thread() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut git_client);
     let mut review_request_client = MockReviewRequestClient::new();
     review_request_client
         .expect_detect_remote()
@@ -901,9 +887,7 @@ async fn review_comment_resolution_reports_live_snapshot_failure() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut git_client);
     let mut review_request_client = MockReviewRequestClient::new();
     review_request_client
         .expect_detect_remote()
@@ -946,9 +930,7 @@ async fn review_comment_resolution_does_not_reply_to_concurrently_resolved_threa
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut git_client);
     let mut live_snapshot = review_comment_snapshot(&["fixed"]);
     live_snapshot.threads[0].is_resolved = true;
     let mut review_request_client = MockReviewRequestClient::new();
@@ -986,7 +968,7 @@ async fn review_comment_resolution_reports_repository_remote_failure() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
+    git_client.expect_origin_addresses().once().returning(|_| {
         Box::pin(async {
             Err(GitError::CommandFailed {
                 command: "git remote get-url origin".to_string(),
@@ -1018,10 +1000,14 @@ async fn review_comment_resolution_reports_remote_detection_failure() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client
-        .expect_repo_url()
-        .once()
-        .returning(|_| Box::pin(async { Ok("ssh://example.com/owner/repo.git".to_string()) }));
+    git_client.expect_origin_addresses().once().returning(|_| {
+        Box::pin(async {
+            Ok(Some(ag_git::RemoteAddresses {
+                fetch_url: "ssh://example.com/owner/repo.git".to_string(),
+                push_urls: vec!["ssh://example.com/owner/repo.git".to_string()],
+            }))
+        })
+    });
     let mut review_request_client = MockReviewRequestClient::new();
     review_request_client
         .expect_detect_remote()
@@ -1052,7 +1038,7 @@ async fn review_comment_resolution_skips_sessions_without_open_linked_review() {
     let db = AppRepositories::in_memory().await.expect("db should open");
     insert_session(&db).await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().never();
+    git_client.expect_origin_addresses().never();
     let (input, transcript) = resolution_test_input(
         db,
         git_client,
@@ -1081,7 +1067,7 @@ async fn review_comment_resolution_reports_operation_load_failure() {
         .expect("db should open");
     insert_session(&db).await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().never();
+    git_client.expect_origin_addresses().never();
     let (input, transcript) = resolution_test_input(
         db,
         git_client,
@@ -1111,9 +1097,7 @@ async fn review_comment_resolution_reports_posting_progress_failure() {
     insert_session(&db).await;
     link_open_review_request(&db, "#42").await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut git_client);
     let mut review_request_client = MockReviewRequestClient::new();
     review_request_client
         .expect_detect_remote()
@@ -1159,9 +1143,7 @@ async fn review_comment_resolution_counts_replied_thread_resolved_during_retry()
     insert_session(&db).await;
     link_open_review_request(&db, "#42").await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-    });
+    crate::test_support::expect_test_origin(&mut git_client);
     let mut live_snapshot = review_comment_snapshot(&["fixed"]);
     live_snapshot.threads[0].is_resolved = true;
     live_snapshot.threads[0]
@@ -1236,7 +1218,7 @@ async fn review_comment_resolution_reports_link_load_failure() {
                 Ok((0, 0))
             })
         });
-    git_client.expect_repo_url().never();
+    git_client.expect_origin_addresses().never();
     let (input, transcript) =
         persisted_resolution_test_input(db, git_client, MockReviewRequestClient::new());
 
@@ -1256,7 +1238,7 @@ async fn review_comment_resolution_rejects_operations_for_an_old_review_request(
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().never();
+    git_client.expect_origin_addresses().never();
     let (input, transcript) = resolution_test_input(
         db.clone(),
         git_client,
@@ -1292,7 +1274,7 @@ async fn review_comment_resolution_retains_fix_commit_removed_by_rebase() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().never();
+    git_client.expect_origin_addresses().never();
     let (input, transcript) = resolution_test_input_with_commit_reachability(
         db.clone(),
         git_client,
@@ -1326,7 +1308,7 @@ async fn review_comment_resolution_retains_unbound_operation_for_fresh_retry() {
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
     git_client.expect_get_ref_ahead_behind().never();
-    git_client.expect_repo_url().never();
+    git_client.expect_origin_addresses().never();
     let (input, transcript) = resolution_test_input_with_commit_reachability(
         db.clone(),
         git_client,
@@ -1360,7 +1342,7 @@ async fn review_comment_resolution_retries_when_commit_check_fails() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = MockGitClient::new();
-    git_client.expect_repo_url().never();
+    git_client.expect_origin_addresses().never();
     let (input, transcript) = resolution_test_input_with_commit_reachability(
         db.clone(),
         git_client,

@@ -86,10 +86,10 @@ pub(crate) use sync::{
     branch_tracking_statuses, check_pre_commit_hook_ready, commit_all,
     commit_all_preserving_single_commit, commit_messages_since, current_upstream_reference,
     delete_branch, delete_branch_at, diff, diff_changed_files, diff_stats, fetch_remote,
-    get_ahead_behind, get_ref_ahead_behind, has_commits_since, head_commit_message, head_hash,
-    head_short_hash, is_worktree_clean, list_local_commit_titles, list_upstream_commit_titles,
-    pull_rebase, push_current_branch, push_session_branch, ref_hash, remote_branch_exists,
-    run_pre_commit_hook, stage_all, tracked_worktree_status, worktree_status,
+    fetch_tracking_branch, get_ahead_behind, get_ref_ahead_behind, has_commits_since,
+    head_commit_message, head_hash, head_short_hash, is_worktree_clean, list_local_commit_titles,
+    list_upstream_commit_titles, pull_rebase, push_current_branch, push_session_branch, ref_hash,
+    remote_branch_exists, run_pre_commit_hook, stage_all, tracked_worktree_status, worktree_status,
 };
 pub use worktree::{IgnoredClean, WorktreeLock};
 pub(crate) use worktree::{

@@ -1135,10 +1135,12 @@ async fn test_sync_main_pushes_local_commits_to_remote() {
         .expect_list_upstream_commit_titles()
         .times(1)
         .returning(|_| Box::pin(async { Ok(vec!["remote fix".to_string()]) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_pull_rebase()
         .times(1)
-        .returning(|_| Box::pin(async { Ok(git::PullRebaseResult::Completed) }));
+        .withf(|_, fetch_url| fetch_url == crate::test_support::TEST_ORIGIN)
+        .returning(|_, _| Box::pin(async { Ok(git::PullRebaseResult::Completed) }));
     mock_git_client
         .expect_list_local_commit_titles()
         .times(1)
@@ -1146,7 +1148,8 @@ async fn test_sync_main_pushes_local_commits_to_remote() {
     mock_git_client
         .expect_push_current_branch()
         .times(1)
-        .returning(|_| Box::pin(async { Ok("origin/main".to_string()) }));
+        .withf(|_, push_urls| push_urls == &[crate::test_support::TEST_ORIGIN.to_string()])
+        .returning(|_, _| Box::pin(async { Ok("origin/main".to_string()) }));
 
     // Act
     let result = SessionManager::sync_main_for_project(

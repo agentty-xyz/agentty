@@ -77,10 +77,11 @@ async fn test_switch_project_updates_active_git_upstream_reference() {
         .expect_find_git_repo_root()
         .times(0..)
         .returning(|path| Box::pin(async move { Some(path) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_fetch_remote()
         .times(0..)
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     mock_git_client
         .expect_branch_tracking_statuses()
         .times(0..)
@@ -611,10 +612,11 @@ async fn apply_app_events_refresh_git_status_requests_orchestrator_refresh() {
         .expect_find_git_repo_root()
         .times(1)
         .returning(|dir| Box::pin(async move { Some(dir) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_fetch_remote()
         .times(1)
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     mock_git_client
         .expect_branch_tracking_statuses()
         .times(1)
