@@ -29,8 +29,9 @@ use ag_protocol::{
 use ag_session::{
     AgentDefinitionSummary, DirectiveNodeRefusal, EnvId, ExecutionGraphProgress,
     ExecutionGraphStatus, GraphBlockedReason, GraphExecutionRef, GraphNodeProgress,
-    GraphNodeStatus, GraphProposalCandidate, GraphResultRef, GraphWorkspaceAccess,
-    SessionDocumentAuthor, SessionDocumentEntry, SessionError, TASK_WORKTREE_LIMIT,
+    GraphNodeStatus, GraphProposalCandidate, GraphResultRef, GraphWorkspaceAccess, NodePullRequest,
+    NodePullRequestLine, SessionDocumentAuthor, SessionDocumentEntry, SessionError,
+    TASK_WORKTREE_LIMIT,
 };
 use ag_worker::GraphWriterUse;
 use async_trait::async_trait;
@@ -502,6 +503,9 @@ pub(crate) struct BriefGraph {
     pub(crate) candidate: GraphProposalCandidate,
     /// Its nodes as the inspector projects them.
     pub(crate) progress: ExecutionGraphProgress,
+    /// The host's account of each node's pull request, by node id; a node
+    /// whose branch has none is not listed.
+    pub(crate) pull_requests: BTreeMap<String, String>,
 }
 
 impl BriefSources {
@@ -740,6 +744,11 @@ impl AppServices {
             .collect();
         // One conversion for every store read, which fail alike.
         let (graphs, entries, worktrees, directives, (events, unclaimed)) = async {
+            let records = self
+                .db()
+                .node_pull_requests()
+                .list_node_pull_requests(session_id)
+                .await?;
             let mut graphs = Vec::new();
             for (candidate, progress) in candidates {
                 let remaining = self
@@ -750,8 +759,9 @@ impl AppServices {
                 graphs.push(BriefGraph {
                     budget_ids: remaining.keys().cloned().collect(),
                     calls_left: remaining.values().map(|calls| as_count(*calls)).sum(),
-                    candidate,
                     progress,
+                    pull_requests: pull_request_texts(&records, &candidate.graph.id),
+                    candidate,
                 });
             }
             let directives = self.db().session_orchestration();
@@ -940,6 +950,7 @@ fn brief_graph(graph: BriefGraph) -> OrchestratorBriefGraph {
         calls_left,
         candidate,
         progress,
+        pull_requests,
     } = graph;
     // Matched by identity: a node the definition does not hold, as after
     // an expansion the snapshot read late, shows without its definition.
@@ -961,6 +972,7 @@ fn brief_graph(graph: BriefGraph) -> OrchestratorBriefGraph {
                 error: node.last_error.as_deref().map(redacted_error),
                 id: node.node_id.clone(),
                 parent: definition.and_then(|definition| definition.parent_id.clone()),
+                pull_request: pull_requests.get(&node.node_id).cloned(),
                 status: node_status_word(node.status).to_string(),
                 waiting: (!waits.is_empty()).then(|| waits.join("; ")),
             }
@@ -980,6 +992,32 @@ fn brief_graph(graph: BriefGraph) -> OrchestratorBriefGraph {
         revision: progress.revision.get(),
         status: graph_status_word(progress.status).to_string(),
     }
+}
+
+/// What the brief says of each node's pull request in `graph_id`, by node
+/// id: the line's own words, with what a node error may not carry into a
+/// prompt withheld from them. The forge's title is not part of it, and
+/// neither is what a remote said when it rejected a push, which follows the
+/// host's wording of the problem after a colon.
+fn pull_request_texts(records: &[NodePullRequest], graph_id: &str) -> BTreeMap<String, String> {
+    records
+        .iter()
+        .filter(|record| record.graph_id == graph_id)
+        .map(|record| {
+            let mut record = record.clone();
+            record.problem = record.problem.map(|problem| {
+                problem
+                    .split_once(": ")
+                    .map_or(problem.as_str(), |(wording, _)| wording)
+                    .to_string()
+            });
+
+            (
+                record.node_id.clone(),
+                redacted_error(&NodePullRequestLine::of(&record).text),
+            )
+        })
+        .collect()
 }
 
 /// Why `node` waits, as the inspector words it, except that a worktree

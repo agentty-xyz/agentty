@@ -107,6 +107,36 @@ impl App {
             .collect()
     }
 
+    /// The sentence a confirmation adds to say which open pull requests of
+    /// `session_id` stay open when it removes work: all of the session's, or
+    /// only the one of `node`, a graph and node id, when that alone is
+    /// removed. Empty when there is none. Unreadable records say nothing,
+    /// since the sentence is informational and removal never touches them.
+    pub(crate) async fn stay_open_clause(
+        &self,
+        session_id: &str,
+        node: Option<(&str, &str)>,
+    ) -> String {
+        let records = self
+            .services
+            .db()
+            .node_pull_requests()
+            .list_node_pull_requests(session_id)
+            .await
+            .unwrap_or_default();
+        let lines = records
+            .iter()
+            .filter(|record| {
+                node.is_none_or(|(graph_id, node_id)| {
+                    record.graph_id == graph_id && record.node_id == node_id
+                })
+            })
+            .map(NodePullRequestLine::of)
+            .collect::<Vec<_>>();
+
+        NodePullRequestLine::stay_open_clause(&lines)
+    }
+
     /// Opens the pull request of the selected node in the browser and says
     /// what it did. The stored address opens only when it is exactly the
     /// one this repository's remote composes for the pull request's number

@@ -39,6 +39,10 @@ pub(crate) fn render(
     view: &GraphView,
     markdown: &MarkdownRenderCache,
 ) {
+    let editor_label = view
+        .editor
+        .as_ref()
+        .map(|editor| (editor, editor_label(view, editor)));
     let panes = Layout::vertical([
         Constraint::Length(3),
         Constraint::Min(0),
@@ -52,8 +56,15 @@ pub(crate) fn render(
 
                 u16::try_from(listing + 9).unwrap_or(u16::MAX)
             }
-            Some(_) if view.notice.is_empty() => 9,
-            Some(_) => 13,
+            Some(_) => {
+                let label_rows = editor_label
+                    .as_ref()
+                    .map_or(0, |(_, label)| label_height(label, area.width));
+                // The label keeps three rows; a longer one grows the pane.
+                let extra_rows = label_rows.saturating_sub(EDITOR_LABEL_ROWS);
+
+                extra_rows.saturating_add(if view.notice.is_empty() { 9 } else { 13 })
+            }
             None => 7,
         }),
     ])
@@ -96,8 +107,8 @@ pub(crate) fn render(
         view,
         markdown,
     );
-    if let Some(editor) = &view.editor {
-        render_editor(frame, panes[2], view, editor);
+    if let Some((editor, label)) = &editor_label {
+        render_editor(frame, panes[2], view, editor, label);
     } else {
         let rows = control_rows(
             &actions(view),
@@ -264,11 +275,21 @@ fn render_details(frame: &mut Frame, area: Rect, view: &GraphView, markdown: &Ma
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &GraphEditor) {
-    let label = match editor.kind {
+/// Rows the label of an editor has at least.
+const EDITOR_LABEL_ROWS: u16 = 3;
+
+/// Rows `label` takes wrapped to `width` columns.
+fn label_height(label: &str, width: u16) -> u16 {
+    u16::try_from(wrap_lines_breaking_long_words(label, usize::from(width)).len())
+        .unwrap_or(u16::MAX)
+}
+
+/// What the editor asks of the user, in the words of its kind.
+fn editor_label(view: &GraphView, editor: &GraphEditor) -> String {
+    match editor.kind {
         GraphEditKind::Reply => "Reply to selected task (Enter sends; Esc cancels)".into(),
         GraphEditKind::Cancel => format!(
-            "Type cancel, then Enter to cancel this graph{}",
+            "Type cancel, then Enter to cancel this graph{}{}",
             if view.graph().is_some_and(|graph| {
                 graph.nodes.iter().any(|node| {
                     node.parent_id.is_none() && matches!(node.env_id, EnvId::TaskWorktree(_))
@@ -278,25 +299,30 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
                  committed, unless they hold commits"
             } else {
                 ""
-            }
+            },
+            following_sentence(&view.graph_stay_open_clause())
         ),
         GraphEditKind::CancelNode => format!(
             "Type cancel, then Enter to stop running node {}; the rest of the graph keeps \
              running{}",
             view.node().map_or_default(|node| node.node_id.as_str()),
             if view.action_target().owns_worktree() {
-                format!(". {OWNED_WORKTREE_CANCEL_DROPS}")
+                format!(
+                    ". {OWNED_WORKTREE_CANCEL_DROPS}{}",
+                    following_sentence(&view.node_stay_open_clause())
+                )
             } else {
                 String::new()
             }
         ),
         GraphEditKind::DiscardWorktree => format!(
             "Type discard, then Enter to delete the worktree of node {}, its branch {}, and the \
-             work in them that nothing else keeps: its commits and uncommitted changes",
+             work in them that nothing else keeps: its commits and uncommitted changes{}",
             view.node().map_or_default(|node| node.node_id.as_str()),
             view.kept_worktree
                 .as_ref()
-                .map_or_default(|kept| kept.id.branch())
+                .map_or_default(|kept| kept.id.branch()),
+            following_sentence(&view.node_stay_open_clause())
         ),
         GraphEditKind::ReclaimSpace => {
             let summary = view
@@ -319,14 +345,33 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
         GraphEditKind::Withdraw => view
             .withdrawal_preview()
             .map_or_default(|preview| preview.prompt()),
-    };
+    }
+}
+
+/// `clause` as a sentence that follows a label that ends without a period,
+/// or nothing when it is empty.
+fn following_sentence(clause: &str) -> String {
+    if clause.is_empty() {
+        String::new()
+    } else {
+        format!(". {clause}")
+    }
+}
+
+fn render_editor(
+    frame: &mut Frame,
+    area: Rect,
+    view: &GraphView,
+    editor: &GraphEditor,
+    label: &str,
+) {
     if editor.kind == GraphEditKind::ReclaimSpace {
-        render_reclaim_confirmation(frame, area, view, editor, &label);
+        render_reclaim_confirmation(frame, area, view, editor, label);
 
         return;
     }
     let editor_areas = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(label_height(label, area.width).max(EDITOR_LABEL_ROWS)),
         Constraint::Min(3),
         Constraint::Length(if view.notice.is_empty() { 1 } else { 5 }),
     ])
