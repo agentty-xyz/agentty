@@ -2371,6 +2371,42 @@ async fn discard_graph_worktree_confirms() -> E2eResult {
 /// Seeds the restored graph `hook-failure` of one standalone writer whose
 /// commit the repository's `pre-commit` hook rejects every time.
 async fn seed_rejected_commit_writer(env: &BuilderEnv) -> E2eResult {
+    seed_rejected_commit_graph(env).await?;
+
+    install_writer_stub(env, "*'Build api'*")
+}
+
+/// [`seed_rejected_commit_writer`] whose provider stub also appends a line
+/// to `turn_log` for every turn of `api`, which the commit assistance runs
+/// and the commit message do not count as.
+async fn seed_counted_rejected_commit_writer(
+    env: &BuilderEnv,
+    turn_log: &std::path::Path,
+) -> E2eResult {
+    seed_rejected_commit_graph(env).await?;
+    let log = turn_log.to_string_lossy().replace('\'', "'\"'\"'");
+
+    install_claude_stub(
+        env,
+        &format!(
+            r#"#!/bin/sh
+if [ "$1" = "update" ]; then exit 0; fi
+if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
+IFS= read -r prompt
+printf '%s\n' '{{"type":"system","subtype":"init"}}'
+case "$prompt" in
+  *'Repair a failed git commit'*|*'Generate the canonical session commit message'*) ;;
+  *'Build api'*) printf 'built\n' > built.txt; printf 'turn\n' >> '{log}' ;;
+esac
+printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"Built.\"}}","usage":{{"input_tokens":5,"output_tokens":9}}}}'
+"#
+        ),
+    )
+}
+
+/// Seeds the graph and the rejecting hook of [`seed_rejected_commit_writer`],
+/// without a provider stub.
+async fn seed_rejected_commit_graph(env: &BuilderEnv) -> E2eResult {
     let database = seed_claude_worktree_session(env).await?;
     let graph = standalone_graph("hook-failure", &["api"])?;
     // Room for the turn and every assistance run the commit may start.
@@ -2387,7 +2423,7 @@ async fn seed_rejected_commit_writer(env: &BuilderEnv) -> E2eResult {
     )?;
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))?;
 
-    install_writer_stub(env, "*'Build api'*")
+    Ok(())
 }
 
 /// A writer whose commit a hook rejects, whatever assistance tries, fails
@@ -2432,6 +2468,75 @@ async fn graph_node_commit_failure_leaves_one_outcome_line_in_the_chat() -> E2eR
             },
         )
         .await?;
+
+    Ok(())
+}
+
+/// A writer whose commit a hook rejects waits as uncommitted instead of
+/// failing the graph, and its retry runs only the commit: the provider gets
+/// no second turn.
+#[tokio::test]
+async fn graph_node_with_a_rejected_commit_waits_uncommitted_and_retries_only_its_commit()
+-> E2eResult {
+    // Arrange
+    let logs = std::sync::Arc::new(tempfile::tempdir()?);
+    let turn_log = logs.path().join("turns.log");
+    let seeded_log = turn_log.clone();
+    FeatureTest::new(
+        "graph_node_with_a_rejected_commit_waits_uncommitted_and_retries_only_its_commit",
+    )
+    .with_git()
+    .with_terminal_size(160, 40)
+    .setup(move |env| {
+        Box::pin(async move { seed_counted_rejected_commit_writer(env, &seeded_log).await })
+    })
+    .run(
+        |scenario| {
+            // Act: run the writer until its commit fails, then retry
+            // only the commit and let it fail again.
+            scenario
+                .compose(&common::wait_for_agentty_startup())
+                .wait_for_text("Graph controls", 5000)
+                .compose(&common::open_selected_session_view())
+                .press_key("w")
+                .wait_for_text("resume required", 5000)
+                .press_key("s")
+                .press_key("q")
+                .wait_for_text("could not be committed", 60000)
+                .press_key("w")
+                .wait_for_text("api: Uncommitted", 10000)
+                .capture_labeled("uncommitted", "The node waits with its work done")
+                .press_key("t")
+                .sleep_ms(5000)
+                .press_key("r")
+                .sleep_ms(5000)
+                .press_key("r")
+                .wait_for_text("Status: Uncommitted | Attempts: 2", 20000)
+                .capture_labeled("again", "Its commit failed again")
+        },
+        move |_, report| {
+            Box::pin(async move {
+                // Assert
+                let waiting = common::frame_from_capture(&report.captures[0]);
+                let full = Region::full(waiting.cols(), waiting.rows());
+                for expected in [
+                    "api: Uncommitted",
+                    "Work done, not committed",
+                    "t retry commit",
+                ] {
+                    assertion::assert_text_in_region(&waiting, expected, &full);
+                }
+                assertion::assert_not_visible(&waiting, "api: Failed");
+                let again = common::frame_from_capture(&report.captures[1]);
+                let full = Region::full(again.cols(), again.rows());
+                assertion::assert_text_in_region(&again, "t retry commit", &full);
+                let turns = std::fs::read_to_string(&turn_log).unwrap_or_default();
+                assert_eq!(turns.lines().count(), 1);
+            })
+        },
+    )
+    .await?;
+    drop(logs);
 
     Ok(())
 }
@@ -3379,6 +3484,7 @@ async fn seed_published_nodes_graph(env: &BuilderEnv) -> E2eResult {
             1,
             &NodePullRequestStatus {
                 is_draft: true,
+                pushed_commit: Some(commit.clone()),
                 refreshed_at: 9_000_000_000,
                 status_summary: Some("2 checks failed".into()),
             },

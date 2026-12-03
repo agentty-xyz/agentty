@@ -236,7 +236,7 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `Home`                           | Scroll to top                                                                             |
 | `a`                              | Accept the displayed output version                                                       |
 | `e`                              | Reply to or revise the selected task                                                      |
-| `t`                              | Retry selected failed node                                                                |
+| `t`                              | Retry selected failed node, or only the commit of an uncommitted one                      |
 | `d`                              | Withdraw unstarted node, or discard its worktree                                          |
 | `c`                              | Confirm stopping the selected running node                                                |
 | `s`                              | Resume paused graph dispatch                                                              |

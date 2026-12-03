@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use ag_protocol::parse_protocol_response_strict;
 use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, ExecutionGraph, GraphContext,
-    GraphControlRequest, GraphExecutionRef, GraphNodeContinuation,
+    GraphControlRequest, GraphExecutionRef, GraphNode, GraphNodeContinuation,
 };
 use sqlx::SqliteConnection;
 
@@ -250,6 +250,27 @@ impl SqliteGraphRepository {
         Ok(true)
     }
 
+    /// The prompt that commits the saved turn of a failed task execution
+    /// `id` of `node` with `status`, or why that is not possible.
+    async fn commit_retry_prompt(
+        connection: &mut SqliteConnection,
+        node: &GraphNode,
+        (id, status): (i64, &str),
+    ) -> Result<String, DbError> {
+        if !matches!(
+            node.execution.context,
+            GraphContext::TaskConversation { .. }
+        ) || status != "failed"
+            || Self::saved_turn_id(connection, id).await?.is_none()
+        {
+            return Err(Self::invalid(
+                "Committing again requires a failed task execution whose turn is saved",
+            ));
+        }
+
+        Ok("Commit the work this node already did, without running its turn again.".to_string())
+    }
+
     async fn continuation_prompt(
         connection: &mut SqliteConnection,
         graph: &ExecutionGraph,
@@ -276,6 +297,9 @@ impl SqliteGraphRepository {
 
                 "Explicitly retry this node's original request. Retain its exact bound inputs."
                     .to_string()
+            }
+            GraphNodeContinuation::RetryCommit => {
+                Self::commit_retry_prompt(connection, node, (id, &status)).await?
             }
             GraphNodeContinuation::Answer { answers } => {
                 if !matches!(
@@ -397,6 +421,51 @@ impl SqliteGraphRepository {
         .await?)
     }
 
+    /// The execution whose saved turn execution `id` stands on: itself when
+    /// it saved one, or, for a commit retry, the execution it retries.
+    /// `None` when its turn was never saved.
+    pub(super) async fn saved_turn_id(
+        connection: &mut SqliteConnection,
+        id: i64,
+    ) -> Result<Option<i64>, DbError> {
+        let mut current = id;
+        loop {
+            let saved: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM execution_graph_task_turn WHERE \
+                 execution_graph_execution_id = ?)",
+            )
+            .bind(current)
+            .fetch_one(&mut *connection)
+            .await?;
+            if saved {
+                return Ok(Some(current));
+            }
+            let retried: Option<(i64, String)> = sqlx::query_as(
+                "SELECT source_execution_graph_execution_id, request FROM \
+                 execution_graph_continuation WHERE execution_graph_execution_id = ?",
+            )
+            .bind(current)
+            .fetch_optional(&mut *connection)
+            .await?;
+            let Some((source, request)) = retried else {
+                return Ok(None);
+            };
+            if !Self::retries_commit(&request)? {
+                return Ok(None);
+            }
+            current = source;
+        }
+    }
+
+    /// Whether a stored continuation `request` runs only a node's follow-up
+    /// steps.
+    fn retries_commit(request: &str) -> Result<bool, DbError> {
+        let request: ContinueGraphNodeRequest =
+            serde_json::from_str(request).map_err(|error| Self::invalid(error.to_string()))?;
+
+        Ok(request.kind == GraphNodeContinuation::RetryCommit)
+    }
+
     pub(super) async fn execution_state(
         connection: &mut SqliteConnection,
         execution: &GraphExecutionRef,
@@ -438,21 +507,31 @@ impl SqliteGraphRepository {
         let mut history = String::new();
         let mut attachments = Vec::new();
         let mut continuation_prompt = None;
+        let mut retries_commit = false;
         for (id, prompt, request, body, metadata) in rows {
+            let mut commit_only = false;
             if let Some(request) = request {
                 let request: ContinueGraphNodeRequest = serde_json::from_str(&request)
                     .map_err(|error| Self::invalid(error.to_string()))?;
-                if let GraphNodeContinuation::Reply {
-                    attachments: reply_attachments,
-                    ..
-                } = request.kind
-                {
-                    attachments.extend(reply_attachments);
+                match request.kind {
+                    GraphNodeContinuation::Reply {
+                        attachments: reply_attachments,
+                        ..
+                    } => attachments.extend(reply_attachments),
+                    GraphNodeContinuation::RetryCommit => commit_only = true,
+                    _ => {}
                 }
             }
             if id == current_id {
                 continuation_prompt = prompt;
+                retries_commit = commit_only;
                 break;
+            }
+            // A commit retry spoke no turn, and its response only copies the
+            // saved one, so the node's conversation has nothing of it to
+            // replay.
+            if commit_only {
+                continue;
             }
             if let Some(prompt) = prompt {
                 let _ = writeln!(history, "User: {prompt}");
@@ -475,6 +554,7 @@ impl SqliteGraphRepository {
             (!history.is_empty() || continuation_prompt.is_some()).then_some(GraphNodeHistory {
                 attachments,
                 continuation_prompt,
+                retries_commit,
                 text: history,
             }),
         )

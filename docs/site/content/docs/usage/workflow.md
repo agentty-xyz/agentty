@@ -753,16 +753,17 @@ shows the proposal version and how many nodes are done in its title. Below the o
 status, a progress bar fills green for finished nodes and blue for working ones, with a
 highlight sweeping through active work. Status glyphs spin while a preview generates or
 nodes work. Nodes form a timeline: each node's status glyph leads its name, with the
-status (Waiting, Working, Needs your input, Done, Failed, or Canceled) on the right and
-its model and the reasoning effort it runs at, such as `claude-opus-5-5 [high]` (the
-session's current effort for task conversations, `high` for fresh nodes), then its
-objective wrapped underneath, up to 128 characters. The rail between nodes names what
-each one waits for, such as `after inspect` or `needs report accepted`, in a highlighted
-label; it is dotted (`┊`) while blocked and solid (`│`) once satisfied. When space runs
-out, objectives shrink to one row and are then hidden along with models; when the graph
-is still taller than the pane, a one-row-per-node summary prioritizes nodes needing
-attention, each parent with its children, and counts hidden nodes. Proposals are
-restored when you reopen the session or restart Agentty.
+status (Waiting, Working, Needs your input, Done, Failed, Uncommitted, or Canceled) on
+the right and its model and the reasoning effort it runs at, such as
+`claude-opus-5-5 [high]` (the session's current effort for task conversations, `high`
+for fresh nodes), then its objective wrapped underneath, up to 128 characters. The rail
+between nodes names what each one waits for, such as `after inspect` or
+`needs report accepted`, in a highlighted label; it is dotted (`┊`) while blocked and
+solid (`│`) once satisfied. When space runs out, objectives shrink to one row and are
+then hidden along with models; when the graph is still taller than the pane, a
+one-row-per-node summary prioritizes nodes needing attention, each parent with its
+children, and counts hidden nodes. Proposals are restored when you reopen the session or
+restart Agentty.
 
 A node can have children: steps of the same deliverable that share its workspace, such
 as tests for the change it makes. Children appear indented under their parent, in the
@@ -1102,6 +1103,14 @@ runs on top of them. Answer node questions in session chat. Retry and answers re
 intent; they do not resume a stopped graph, unlike a chat reply to an output awaiting
 approval. A rejected reply keeps its draft: press `Ctrl+r` to refresh and resubmit, or
 `Esc` to discard it.
+
+A node whose turn finished but whose commit failed does not fail its graph. It waits as
+`Uncommitted`, its work left in its worktree, and its details name the error. Fix the
+cause, such as a failing hook, then press `t` to commit again: only the commit runs, and
+the turn does not. A hook that cannot run because a tool is missing from the commit
+environment is reported as such at once, without commit assistance; install the tool,
+then retry. Press `e` to run the turn again with guidance instead. A retry that only
+commits adds none of the turn's session notes.
 
 Provider-call limits are fixed when a graph first launches, and resuming continues from
 the calls that remain; a node whose budget is spent stays blocked. To continue it, press

@@ -732,6 +732,7 @@ impl AppServices {
             AppEvent::SessionWorkflowNoticeWritten { .. } => "SessionWorkflowNoticeWritten",
             AppEvent::PublishedBranchSyncUpdated { .. } => "PublishedBranchSyncUpdated",
             AppEvent::ReviewRequestStatusUpdated { .. } => "ReviewRequestStatusUpdated",
+            AppEvent::NodePullRequestPolled { .. } => "NodePullRequestPolled",
             AppEvent::ReviewWatchRerunFinished { .. } => "ReviewWatchRerunFinished",
             AppEvent::ReviewRequestMergeCompleted { .. } => "ReviewRequestMergeCompleted",
         }

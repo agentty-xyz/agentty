@@ -21,7 +21,7 @@ use crate::app::assist::{
     run_agent_assist,
 };
 use crate::app::graph_activity::{GraphActivityRegistry, StatusChange};
-use crate::app::node_commit::{NodeCommitSteps, commit_failure_summary};
+use crate::app::node_commit::{HOOK_ENVIRONMENT_PROBLEM, NodeCommitSteps, commit_failure_summary};
 use crate::app::service::{AppServices, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
 use crate::app::{AppEvent, SessionManager, setting};
@@ -1030,6 +1030,16 @@ impl SessionTaskService {
                          Linked-worktree locks may be outside the session workspace. Agentty left \
                          the lock and your changes intact; commit assistance cannot repair this \
                          failure.\n\n{error}"
+                    )));
+                }
+                Err(SessionError::Git(error)) if error.is_pre_commit_tool_missing() => {
+                    // Edits to the files cannot give the hook its tool, so no
+                    // assistance attempt is spent on it.
+                    return Err(SessionError::Workflow(format!(
+                        "Auto-commit blocked: {HOOK_ENVIRONMENT_PROBLEM}. Install the tool the \
+                         hook runs, or put it on the `PATH` of the commit environment, then \
+                         retry. Agentty left your changes intact; commit assistance cannot repair \
+                         this failure.\n\n{error}"
                     )));
                 }
                 Err(commit_error) if is_input_size_error(&commit_error) => {

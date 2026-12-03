@@ -505,7 +505,17 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
         actions.push(QUESTION_REPLY_HINT);
     }
     if view.can_retry() {
-        actions.push("t retry node");
+        // An uncommitted node keeps its finished work, which `t` commits.
+        actions.push(
+            if view
+                .node()
+                .is_some_and(|node| node.status == GraphNodeStatus::Uncommitted)
+            {
+                "t retry commit"
+            } else {
+                "t retry node"
+            },
+        );
     }
     if view.can_withdraw() {
         actions.push("d withdraw node");
@@ -662,6 +672,12 @@ fn details(view: &GraphView) -> String {
             .map_or_default(NodeCommitProgress::detail_lines)
         {
             let _ = writeln!(text, "{line}");
+        }
+        if progress.status == GraphNodeStatus::Uncommitted {
+            let _ = writeln!(
+                text,
+                "Work done, not committed: `t` commits it again without running the turn"
+            );
         }
         if let Some(error) = &progress.last_error {
             let _ = writeln!(text, "Error: {error}");

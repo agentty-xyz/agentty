@@ -169,6 +169,11 @@ fn every_node_status_has_a_styled_label_and_matching_width() {
             palette::danger(),
         ),
         (
+            NodeStatus::Live(GraphNodeStatus::Uncommitted),
+            "◐ Uncommitted",
+            palette::warning(),
+        ),
+        (
             NodeStatus::Live(GraphNodeStatus::Cancelled),
             "⊘ Canceled",
             palette::text_subtle(),

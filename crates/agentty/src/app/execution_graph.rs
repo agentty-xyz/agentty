@@ -1968,11 +1968,13 @@ pub(super) fn project_unsettled_nodes_running(
     unsettled: &[GraphExecutionRef],
 ) {
     for node in &mut progress.nodes {
-        if node.status == GraphNodeStatus::Failed
-            && node
-                .executions
-                .last()
-                .is_some_and(|execution| unsettled.contains(execution))
+        if matches!(
+            node.status,
+            GraphNodeStatus::Failed | GraphNodeStatus::Uncommitted
+        ) && node
+            .executions
+            .last()
+            .is_some_and(|execution| unsettled.contains(execution))
         {
             node.status = GraphNodeStatus::Running;
             node.last_error = None;
@@ -2026,20 +2028,21 @@ fn ran_before_spending_ledger(
 /// Whether dispatch can still finish the graph soon without the user
 /// acting: the graph runs or waits at a gate, and no pending node is out of
 /// provider calls or waits for a worktree or disk space, which only the
-/// user freeing them may bring.
+/// user freeing them may bring, and no node waits uncommitted for a retry.
 fn can_still_finish(progress: &ExecutionGraphProgress) -> bool {
     matches!(
         progress.status,
         ExecutionGraphStatus::Running | ExecutionGraphStatus::Blocked
     ) && !progress.nodes.iter().any(|node| {
-        node.blocked.iter().any(|reason| {
-            matches!(
-                reason,
-                GraphBlockedReason::BudgetExhausted(_)
-                    | GraphBlockedReason::WorktreeLimit { .. }
-                    | GraphBlockedReason::DiskSpace { .. }
-            )
-        })
+        node.status == GraphNodeStatus::Uncommitted
+            || node.blocked.iter().any(|reason| {
+                matches!(
+                    reason,
+                    GraphBlockedReason::BudgetExhausted(_)
+                        | GraphBlockedReason::WorktreeLimit { .. }
+                        | GraphBlockedReason::DiskSpace { .. }
+                )
+            })
     })
 }
 

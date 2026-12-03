@@ -1176,6 +1176,7 @@ fn node_status_word(status: GraphNodeStatus) -> &'static str {
         GraphNodeStatus::AwaitingAnswers => "awaiting_answers",
         GraphNodeStatus::Succeeded => "succeeded",
         GraphNodeStatus::Failed => "failed",
+        GraphNodeStatus::Uncommitted => "uncommitted",
         GraphNodeStatus::Cancelled => "cancelled",
         GraphNodeStatus::Withdrawn => "withdrawn",
     }

@@ -666,6 +666,7 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
         "cancel",
         "reply",
         "retry",
+        "retry-uncommitted",
         "stale",
         "unavailable",
         "missing",
@@ -679,6 +680,9 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
         progress.nodes.truncate(1);
         if scenario == "retry" {
             progress.nodes[0].status = GraphNodeStatus::Failed;
+        }
+        if scenario == "retry-uncommitted" {
+            progress.nodes[0].status = GraphNodeStatus::Uncommitted;
         }
         if scenario == "unavailable" {
             progress.status = ag_session::ExecutionGraphStatus::Completed;
@@ -706,9 +710,9 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
                 .withf(|request| request.graph_id == "graph")
                 .return_once(|_| Ok(()));
         }
-        if matches!(scenario, "reply" | "retry") {
+        if matches!(scenario, "reply" | "retry" | "retry-uncommitted") {
             repository.expect_continue_node().once().withf(move |request| {
-                request.node_id == "first" && request.execution == graph_view().node().expect("node").executions[0] && if scenario == "retry" { request.kind == GraphNodeContinuation::Retry } else { matches!(&request.kind, GraphNodeContinuation::Reply { message, .. } if message == "Rework output") }
+                request.node_id == "first" && request.execution == graph_view().node().expect("node").executions[0] && if scenario == "retry" { request.kind == GraphNodeContinuation::Retry } else if scenario == "retry-uncommitted" { request.kind == GraphNodeContinuation::RetryCommit } else { matches!(&request.kind, GraphNodeContinuation::Reply { message, .. } if message == "Rework output") }
             }).return_once(|_| Ok(true));
         }
         app.services
@@ -718,7 +722,9 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
                 attachments: Vec::new(),
                 message: "Rework output".into(),
             }),
-            "retry" => GraphViewAction::Continue(GraphNodeContinuation::Retry),
+            "retry" | "retry-uncommitted" => {
+                GraphViewAction::Continue(GraphNodeContinuation::Retry)
+            }
             "unavailable" => GraphViewAction::Resume,
             _ => GraphViewAction::Cancel,
         };
@@ -733,7 +739,7 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
         // Assert
         assert_eq!(
             result.is_ok(),
-            matches!(scenario, "cancel" | "reply" | "retry"),
+            matches!(scenario, "cancel" | "reply" | "retry" | "retry-uncommitted"),
             "{scenario}: {result:?}"
         );
         if scenario == "progress-error" {

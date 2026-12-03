@@ -80,7 +80,7 @@ stateDiagram-v2
 | Item                                                                                           | Crate                  | Decides                                                                                              |
 | ---------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------- |
 | `ExecutionGraph::worktree_settled`                                                             | `ag-session`           | Whether the owner succeeded and no node of the worktree waits or runs                                |
-| `NodePublishCheck`                                                                             | `ag-session`           | The first wait or problem, in stages: the forge, the remote, consent, worktree, base                 |
+| `NodePublishCheck`                                                                             | `ag-session`           | The first wait or problem, in the stages below                                                       |
 | `NodePublishStep::next`, `NodePushNext::after_remote_read`                                     | `ag-session`           | The next step from the record, the local head, a push, and the remote's head                         |
 | `NodePullRequestChoice::choose`                                                                | `ag-session`           | Whether a lookup's pull requests are adopted, final, or leave a create to make                       |
 | `reword_plan`, `GitClient::reword_commits`                                                     | `ag-session`, `ag-git` | Which commits of a branch are rebuilt with cleaned messages, and the rebuild in one compare-and-set  |
@@ -238,6 +238,37 @@ Once the branch holds the head, the same hold takes the forge's part.
   display identifier, so it is written at most once: a later run never repeats it, and
   an exit before the reducer stores it loses it. A stored problem that changed says so
   once too.
+
+## Polling
+
+An open node pull request is polled beside the scheduled review-request pass, about once
+a minute, for the active page's sessions only, done ones included. A forced refresh, as
+after each turn, leaves it to the schedule, since the publisher reads its own pull
+request after each push.
+
+- Each pass reads its targets from the store, the latest generation of each worktree
+  that is open on a forge, and visits each once per round in a fixed order, at most four
+  forge reads per pass, so five open drafts are read four, then one.
+- A read takes the pull request's state and, while it is open on the commit the host
+  pushed last, its checks and conflicts for that commit; another head, or checks of a
+  commit pushed between the two reads, is said as such.
+- A target whose reading repeats three times is read every fifth pass unless its checks
+  are running, a failing one backs off exponentially, its third failure in a row is said
+  once, and a forge CLI that is missing or signed out, or a second failed read, ends the
+  pass.
+- The reducer drops a reading taken under an earlier sync context and stores the rest by
+  compare-and-set, dated when the read began: an open reading only while its generation
+  is the latest, open, on the commit the poll compared, and not older than what is
+  stored.
+- A merged or closed reading finishes the record and is said in one `[Pull Request]`
+  notice, as a draft when the record last showed one, whichever of the poll and the
+  publisher's own read saw it first.
+- The stored summary is the host's wording, the graph view's row text:
+  `ready for review` first when it is not a draft, then `conflicts with <base>`, failed
+  and held check counts, `checks running`, and otherwise `checks passed`,
+  `checks skipped`, or `no checks reported`. A conflict is said as
+  `<base> is not on the remote` or `its branch is not on the remote` when the remote
+  lacks one of them.
 
 ## Inspector Row
 

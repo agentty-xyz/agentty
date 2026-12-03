@@ -64,12 +64,34 @@ flowchart TD
 - **Expansion:** nodes appended as the next revision of a launched graph, idempotent by
   expansion ID and checked against the expected current revision.
 - **Withdrawal, cancellation, continuation, and replies:** recorded beside the
-  snapshots, so no revision changes. A continuation is a retry, complete clarification
-  answers, or a free-form reply to a settled task turn, against the exact source
-  execution under a new execution ID. A chat reply is saved with the exact proposal or
-  output version it answered.
+  snapshots, so no revision changes. A continuation is a retry, a retry of only the
+  commit, complete clarification answers, or a free-form reply to a settled task turn,
+  against the exact source execution under a new execution ID. A chat reply is saved
+  with the exact proposal or output version it answered.
 - **Budget ledger:** named provider-call limits fixed at first launch, every charge and
   refund, and explicit extensions.
+
+## Node States
+
+A node's state is projected from its latest execution and its saved response; nothing
+stores it apart from them.
+
+| State             | Meaning                                                                       |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `Pending`         | Not admitted; the blocked reasons say why                                     |
+| `Queued`          | Waiting for a worker                                                          |
+| `Running`         | A worker runs it or its ordered effects                                       |
+| `AwaitingAnswers` | A settled turn asks questions that need a complete reply                      |
+| `Succeeded`       | A settled response without questions                                          |
+| `Failed`          | The execution failed before its turn was saved, or settled without a response |
+| `Uncommitted`     | The turn was saved, but the steps after it, such as the commit, failed        |
+| `Cancelled`       | This execution or its graph was canceled                                      |
+| `Withdrawn`       | Withdrawn before it started, so it never runs                                 |
+
+`Uncommitted` fails no graph: the graph stays `Blocked` or `Paused`, and the node waits
+for a retry that runs only its follow-up steps on the saved turn, as the
+[graph executor](@/docs/core-components/execution-components/graph-executor.md#retrying-only-the-commit)
+describes. Remote clients see it as a failed node whose label says it is uncommitted.
 
 ## Guarantees
 

@@ -581,6 +581,7 @@ fn every_status_has_its_own_word() {
         GraphNodeStatus::AwaitingAnswers,
         GraphNodeStatus::Succeeded,
         GraphNodeStatus::Failed,
+        GraphNodeStatus::Uncommitted,
         GraphNodeStatus::Cancelled,
         GraphNodeStatus::Withdrawn,
     ];
@@ -610,6 +611,7 @@ fn every_status_has_its_own_word() {
             "awaiting_answers",
             "succeeded",
             "failed",
+            "uncommitted",
             "cancelled",
             "withdrawn"
         ]

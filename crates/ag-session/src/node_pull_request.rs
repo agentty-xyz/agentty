@@ -194,6 +194,7 @@ impl ExecutionGraph {
                             | GraphNodeStatus::AwaitingAnswers
                             | GraphNodeStatus::Queued
                             | GraphNodeStatus::Running
+                            | GraphNodeStatus::Uncommitted
                     )
                 )
             })

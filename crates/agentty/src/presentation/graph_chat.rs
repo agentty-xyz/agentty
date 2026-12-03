@@ -270,6 +270,7 @@ impl NodeStatus {
             Self::Live(GraphNodeStatus::AwaitingAnswers) => "Needs your input",
             Self::Live(GraphNodeStatus::Succeeded) => "Done",
             Self::Live(GraphNodeStatus::Failed) => "Failed",
+            Self::Live(GraphNodeStatus::Uncommitted) => "Uncommitted",
             Self::Live(GraphNodeStatus::Cancelled) => "Canceled",
             Self::Live(GraphNodeStatus::Withdrawn) => "Withdrawn",
         }
@@ -378,7 +379,12 @@ impl ChildrenProgress {
 
         Some(Self {
             done: count(|status| status == GraphNodeStatus::Succeeded),
-            failed: count(|status| status == GraphNodeStatus::Failed),
+            failed: count(|status| {
+                matches!(
+                    status,
+                    GraphNodeStatus::Failed | GraphNodeStatus::Uncommitted
+                )
+            }),
             total: statuses.len(),
             working: count(|status| {
                 matches!(status, GraphNodeStatus::Queued | GraphNodeStatus::Running)
