@@ -92,6 +92,10 @@ already has, or had, a task, and takes none of its own, but keeps that task's mi
   Press `t` to take the task over, which ends the other session's claim, or `n` to start
   this as separate work. Leave it, and the session stays unstarted with your prompt
   retained.
+- **No open milestone fits.** Every task belongs to a milestone, so when Sync finds no
+  open milestone close enough to file the work under, the session starts without a task
+  and its notice shows the platform's suggestion to create a milestone for the new
+  initiative. Create it in Sync, then start the work again.
 - **Anything else.** When the platform cannot be reached, is slow, or refuses, the
   session starts without a task and its notice says why. Sync never keeps you from
   working.
