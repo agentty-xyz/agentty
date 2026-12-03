@@ -553,11 +553,11 @@ pub struct OrchestratorBriefNode {
     /// Identifier of the top-level node this node is a step of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    /// Where the pull request of the node's branch stands, in the host's
-    /// words, such as `PR #12 draft`, cut to its bound; absent while the
-    /// node's branch has none. It is host text, never the forge's own
-    /// title, and the model can neither merge, close, nor publish a pull
-    /// request.
+    /// Where the pull request of the node's branch stood when the host last
+    /// read it, in the host's words, such as `PR #12 draft`, cut to its
+    /// bound; absent while the node's branch has none. It is host text,
+    /// never the forge's own title or a remote's own words, and the model
+    /// can neither merge, close, nor publish a pull request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<String>,
     /// The node's status, as the host words it.

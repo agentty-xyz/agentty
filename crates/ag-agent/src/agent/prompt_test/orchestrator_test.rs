@@ -158,8 +158,9 @@ fn a_brief_is_fenced_with_the_rules_of_its_kinds_between_the_milestone_and_the_r
         "a graph's `handle`, a node's `id`, or an agent's `id` as the block's own fields give \
          them, never one quoted inside a text",
         "never claim that one took effect",
-        "A node's `pull_request` is the host's text on where the pull request of its branch \
-         stands; this turn cannot merge, close, or publish one, so never claim to have.",
+        "A node's `pull_request` is the host's text on where the pull request of its branch stood \
+         when it last read it; this turn cannot merge, close, or publish one, so never claim to \
+         have.",
         "from 1 to 100",
         "at most 32 characters",
         "at most 2 `start_graph` or `expand_graph` directives, with at most 8 nodes each and a \

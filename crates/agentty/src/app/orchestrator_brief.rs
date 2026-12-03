@@ -996,15 +996,25 @@ fn brief_graph(graph: BriefGraph) -> OrchestratorBriefGraph {
 
 /// What the brief says of each node's pull request in `graph_id`, by node
 /// id: the line's own words, with what a node error may not carry into a
-/// prompt withheld from its problem. The forge's title is not part of it.
+/// prompt withheld from them. The forge's title is not part of it, and
+/// neither is what a remote said when it rejected a push, which follows the
+/// host's wording of the problem after a colon.
 fn pull_request_texts(records: &[NodePullRequest], graph_id: &str) -> BTreeMap<String, String> {
     records
         .iter()
         .filter(|record| record.graph_id == graph_id)
         .map(|record| {
+            let mut record = record.clone();
+            record.problem = record.problem.map(|problem| {
+                problem
+                    .split_once(": ")
+                    .map_or(problem.as_str(), |(wording, _)| wording)
+                    .to_string()
+            });
+
             (
                 record.node_id.clone(),
-                redacted_error(&NodePullRequestLine::of(record).text),
+                redacted_error(&NodePullRequestLine::of(&record).text),
             )
         })
         .collect()

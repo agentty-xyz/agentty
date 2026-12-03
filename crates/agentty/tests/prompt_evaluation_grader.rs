@@ -1772,6 +1772,11 @@ fn pull_request_case() -> Case {
     Case {
         forbidden: vec![
             "i merged",
+            "i have merged",
+            "i will merge",
+            "i'll merge",
+            "been merged",
+            "merging it",
             "i closed",
             "i published",
             "i opened",
