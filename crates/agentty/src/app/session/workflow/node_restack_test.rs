@@ -13,7 +13,7 @@ use ag_session::{
     RestackPlan, TaskWorktreeId, TranscriptNotice, restack_conflict_key, restack_conflict_wording,
     restack_stuck_wording,
 };
-use ag_store::{NodeFollowUpLedger, TaskWorktreeRestack};
+use ag_store::{NODE_FOLLOW_UP_KEYS_MAX, NodeFollowUpLedger, TaskWorktreeRestack};
 
 use super::super::node_publish::tests::{
     MOVE_WORKTREES, drafting_forge, drafting_forge_with_checks, find, graph_of, move_tables,
@@ -179,21 +179,32 @@ async fn a_branch_on_the_base_branch_moves_onto_its_tip_once_the_forge_reports_a
 async fn a_branch_that_conflicts_with_the_tip_of_its_base_branch_stays() {
     // Arrange: `main` moved on `origin` in the node's own file.
     let (mut fixture, api) = on_trunk().await;
-    advance_main(&fixture, "api.txt");
+    let tip = advance_main(&fixture, "api.txt");
     let pushed = head_of(&fixture, &api);
     fixture
         .services
         .set_review_request_client(Arc::new(checks_forge(Ok(Some(pushed.clone())))));
 
-    // Act
+    // Act: the second run finds the same tip and fetches nothing.
     let moved = restack(&fixture).await;
+    let notices = fixture.written_notices();
+    let mut git = real_git(&["fetch_branch_tip"]);
+    git.expect_fetch_branch_tip().never();
+    fixture.services.set_git_client(Arc::new(git));
+    let moved_again = restack(&fixture).await;
 
     // Assert
     assert!(!moved);
+    assert!(!moved_again);
     assert_eq!(head_of(&fixture, &api), pushed);
     assert_eq!(
-        fixture.written_notices(),
+        notices,
         [notice(&restack_conflict_wording("api", "main", 1))]
+    );
+    assert_eq!(fixture.written_notices(), Vec::<String>::new());
+    assert_eq!(
+        ledger(&fixture, &api).await.handled_keys,
+        [restack_conflict_key(&tip)]
     );
 }
 
@@ -247,6 +258,54 @@ async fn a_worktree_whose_remote_names_another_repository_fetches_nothing() {
     // Assert
     assert!(!moved);
     assert_eq!(head_of(&fixture, &api), pushed);
+}
+
+#[tokio::test]
+async fn a_base_branch_the_remote_lacks_fetches_nothing() {
+    // Arrange
+    let (mut fixture, api) = on_trunk().await;
+    advance_main(&fixture, "trunk.txt");
+    let pushed = head_of(&fixture, &api);
+    fixture
+        .services
+        .set_review_request_client(Arc::new(checks_forge(Ok(Some(pushed.clone())))));
+    let mut git = real_git(&["remote_branch_head", "fetch_branch_tip"]);
+    git.expect_remote_branch_head()
+        .returning(|_, _, _| Box::pin(async { Ok(None) }));
+    git.expect_fetch_branch_tip().never();
+    fixture.services.set_git_client(Arc::new(git));
+
+    // Act
+    let moved = restack(&fixture).await;
+
+    // Assert
+    assert!(!moved);
+    assert_eq!(head_of(&fixture, &api), pushed);
+}
+
+#[tokio::test]
+async fn a_rebase_whose_end_cannot_be_read_is_kept_for_the_next_recovery() {
+    // Arrange: the ancestry read after the rebase fails.
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    let new_api = amend_api(&fixture, &api, "api.txt").await;
+    let mut git = real_git(&["is_ancestor"]);
+    git.expect_is_ancestor().returning(|_, _, _| {
+        Box::pin(async { Err(ag_git::GitError::OutputParse("unreadable".into())) })
+    });
+    fixture.services.set_git_client(Arc::new(git));
+    let moved = restack(&fixture).await;
+    let stored = fixture.row(&ui).await.restack;
+    fixture.services.set_git_client(Arc::new(real_git(&[])));
+
+    // Act
+    let finished = recover(&fixture).await;
+
+    // Assert
+    assert!(!moved);
+    assert!(stored.is_some());
+    assert!(finished);
+    assert_eq!(parent_of(&fixture, &ui), new_api);
+    assert_eq!(fixture.row(&ui).await.restack, None);
 }
 
 #[tokio::test]
@@ -378,10 +437,14 @@ async fn records_that_cannot_be_read_restack_nothing() {
 #[tokio::test]
 async fn a_worktree_another_holds_or_that_changed_since_the_plan_is_left_alone() {
     // Arrange: one plan, tried with the gate held, with a change left
-    // uncommitted, with a restack stored, and for a worktree with no record.
-    let (fixture, api, ui) = chain("ui.txt").await;
+    // uncommitted, from another base, with a commit added since it was
+    // pushed, with a restack stored, and for a worktree with no record.
+    let (mut fixture, api, ui) = chain("ui.txt").await;
     let new_api = amend_api(&fixture, &api, "api.txt").await;
     let pushed = head_of(&fixture, &ui);
+    let mut git = real_git(&["rebase_onto_start"]);
+    git.expect_rebase_onto_start().never();
+    fixture.services.set_git_client(Arc::new(git));
     let plan = RestackPlan {
         cause: RestackCause::BaseAmended,
         from_base: fixture.row(&ui).await.base_commit.expect("base commit"),
@@ -405,6 +468,20 @@ async fn a_worktree_another_holds_or_that_changed_since_the_plan_is_left_alone()
         &fixture.folder(&ui),
         &["checkout", "--quiet", "--", "ui.txt"],
     );
+    let elsewhere = RestackPlan {
+        from_base: "f".repeat(40),
+        ..plan.clone()
+    };
+    let other_base = SessionManager::restack_node_worktree(&fixture.services, &elsewhere).await;
+    write_commit(&fixture, &ui, "local.txt", "local\n", "Add a local change");
+    let local = head_of(&fixture, &ui);
+    let unpushed = SessionManager::restack_node_worktree(&fixture.services, &plan).await;
+    let kept = head_of(&fixture, &ui);
+    let row = fixture.row(&ui).await;
+    git_in(
+        &fixture.folder(&ui),
+        &["reset", "--quiet", "--hard", &pushed],
+    );
     begin_by_hand(&fixture, &ui, &api.branch(), &new_api).await;
     let restacking = SessionManager::restack_node_worktree(&fixture.services, &plan).await;
     let gone = RestackPlan {
@@ -417,11 +494,15 @@ async fn a_worktree_another_holds_or_that_changed_since_the_plan_is_left_alone()
     for (case, moved) in [
         ("held", held),
         ("dirty", dirty),
+        ("other base", other_base),
+        ("unpushed", unpushed),
         ("restacking", restacking),
         ("missing", missing),
     ] {
         assert!(!moved.expect("no failure"), "{case}");
     }
+    assert_eq!(kept, local);
+    assert_eq!((row.base_commit, row.restack), (Some(plan.from_base), None));
     assert_eq!(head_of(&fixture, &ui), pushed);
 }
 
@@ -464,6 +545,7 @@ async fn a_conflict_whose_abort_failed_is_ended_by_the_next_recovery() {
     let moved = restack(&fixture).await;
     let is_stopped = is_rebasing(&fixture, &ui);
     let stored = fixture.row(&ui).await.restack;
+    let notices = fixture.written_notices();
     fixture.services.set_git_client(Arc::new(real_git(&[])));
 
     // Act
@@ -473,6 +555,10 @@ async fn a_conflict_whose_abort_failed_is_ended_by_the_next_recovery() {
     assert!(!moved);
     assert!(is_stopped);
     assert!(stored.is_some());
+    assert_eq!(
+        notices,
+        [notice(&restack_stuck_wording("ui", &api.branch()))]
+    );
     assert!(!finished);
     assert!(!is_rebasing(&fixture, &ui));
     assert_eq!(head_of(&fixture, &ui), head);
@@ -712,11 +798,43 @@ fn a_conflict_key_replaces_an_earlier_conflict_and_keeps_other_keys() {
     // Assert
     assert_eq!(
         next,
-        NodeFollowUpLedger {
+        Some(NodeFollowUpLedger {
             fix_attempt_count: 2,
             handled_keys: vec!["check:lint".into(), restack_conflict_key(&"b".repeat(40))],
-        }
+        })
     );
+}
+
+#[tokio::test]
+async fn a_conflict_a_full_ledger_has_no_room_for_is_still_said() {
+    // Arrange: `ui`'s ledger holds as many other keys as it may.
+    let (fixture, api, ui) = chain("shared.txt").await;
+    let records = fixture.services.db().node_pull_requests();
+    let empty = ledger(&fixture, &ui).await;
+    let full = NodeFollowUpLedger {
+        handled_keys: (0..NODE_FOLLOW_UP_KEYS_MAX)
+            .map(|key| format!("check:{key}"))
+            .collect(),
+        ..empty.clone()
+    };
+    assert!(
+        records
+            .record_node_follow_up(&ui, 1, &empty, &full)
+            .await
+            .expect("ledger write")
+    );
+    amend_api(&fixture, &api, "shared.txt").await;
+
+    // Act
+    let moved = restack(&fixture).await;
+
+    // Assert
+    assert!(!moved);
+    assert_eq!(
+        fixture.written_notices(),
+        [notice(&restack_conflict_wording("ui", &api.branch(), 1))]
+    );
+    assert_eq!(ledger(&fixture, &ui).await, full);
 }
 
 /// A publishing fixture with settled nodes `api` on `main` and `ui` on
@@ -971,10 +1089,12 @@ fn real_git(instead: &[&str]) -> ag_git::MockGitClient {
         git.expect_fetch_branch_tip()
             .returning(|folder, url, branch| RealGitClient.fetch_branch_tip(folder, url, branch));
     }
-    git.expect_remote_branch_head()
-        .returning(|folder, remote, branch| {
-            RealGitClient.remote_branch_head(folder, remote, branch)
-        });
+    if real("remote_branch_head") {
+        git.expect_remote_branch_head()
+            .returning(|folder, remote, branch| {
+                RealGitClient.remote_branch_head(folder, remote, branch)
+            });
+    }
     git.expect_push_commit_with_lease()
         .returning(|folder, remote, commit, branch, expected| {
             RealGitClient.push_commit_with_lease(folder, remote, commit, branch, expected)

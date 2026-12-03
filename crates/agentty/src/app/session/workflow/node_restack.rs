@@ -24,7 +24,10 @@ use ag_session::{
     plan_restacks, recover_restack, restack_conflict_key, restack_conflict_wording,
     restack_stuck_wording,
 };
-use ag_store::{NODE_PUBLISH_PROBLEM_MAX_CHARS, NodeFollowUpLedger, TaskWorktreeRestack};
+use ag_store::{
+    NODE_FOLLOW_UP_KEYS_MAX, NODE_PUBLISH_PROBLEM_MAX_CHARS, NodeFollowUpLedger,
+    TaskWorktreeRestack,
+};
 use tracing::warn;
 
 use super::node_forge::write_node_notice;
@@ -218,7 +221,8 @@ impl SessionManager {
                 });
                 let remote_tip = match candidate {
                     Some(record) => {
-                        Self::conflicting_tip(services, stage, (&folder, &branch), record).await?
+                        Self::conflicting_tip(services, stage, (&row.id, &folder, &branch), record)
+                            .await?
                     }
                     None => None,
                 };
@@ -259,14 +263,16 @@ impl SessionManager {
         Ok(Some((facts, record)))
     }
 
-    /// Returns the remote tip of `branch`, fetched from the session's
-    /// address, when the forge reports that `record`'s open pull request,
-    /// at the commit pushed last, conflicts with it; `None` otherwise. A
-    /// forge read that fails is logged and reports no conflict.
+    /// Returns the remote tip of `branch`, read from the session's address,
+    /// when the forge reports that `record`'s open pull request, at the
+    /// commit pushed last, conflicts with it; `None` otherwise. The tip is
+    /// fetched unless `id`'s follow-up ledger shows a rebase onto it already
+    /// stopped for conflicts. A forge read that fails is logged and reports
+    /// no conflict.
     async fn conflicting_tip(
         services: &AppServices,
         stage: &RestackStage,
-        (folder, branch): (&Path, &str),
+        (id, folder, branch): (&TaskWorktreeId, &Path, &str),
         record: &NodePullRequest,
     ) -> Result<Option<String>, SessionError> {
         let checks = services
@@ -300,6 +306,24 @@ impl SessionManager {
             .await?;
         if ag_git::normalize_repo_url(&url) != stage.repo_url {
             return Ok(None);
+        }
+
+        let Some(tip) = git_client
+            .remote_branch_head(stage.common_dir.clone(), url.clone(), branch.to_string())
+            .await?
+        else {
+            return Ok(None);
+        };
+        // A tip whose rebase already stopped for conflicts is not fetched
+        // again: the plan onto it is dropped.
+        let ledger = services
+            .db()
+            .node_pull_requests()
+            .load_node_follow_up(id, record.generation)
+            .await?
+            .unwrap_or_default();
+        if ledger.handled_keys.contains(&restack_conflict_key(&tip)) {
+            return Ok(Some(tip));
         }
 
         Ok(git_client
@@ -435,7 +459,11 @@ impl SessionManager {
         let onto = row.base_commit.clone().unwrap_or_default();
         let mut facts = recovery_facts(services, &folder, id, restack, &onto).await?;
         if facts.is_rebase_in_progress {
-            services.git_client().abort_rebase(folder.clone()).await?;
+            // An abort that fails leaves the rebase under way, which the
+            // read after it finds stuck and says so.
+            if let Err(error) = services.git_client().abort_rebase(folder.clone()).await {
+                warn!(%error, "Aborting a node's rebase failed");
+            }
             facts = recovery_facts(services, &folder, id, restack, &onto).await?;
         }
         let recovery = if facts.is_rebase_in_progress {
@@ -480,12 +508,15 @@ impl SessionManager {
                 .load_node_follow_up(&plan.worktree, record.generation)
                 .await?
         {
-            let next = with_conflict_key(&ledger, &plan.onto_commit);
-            // A ledger another write moved first leaves this conflict to be
-            // tried again, which only repeats the rebase.
-            let _stored = records
-                .record_node_follow_up(&plan.worktree, record.generation, &ledger, &next)
-                .await?;
+            // A full ledger, or one another write moved first, leaves this
+            // conflict to be tried again, which only repeats the rebase.
+            if let Some(next) = with_conflict_key(&ledger, &plan.onto_commit) {
+                let _stored = records
+                    .record_node_follow_up(&plan.worktree, record.generation, &ledger, &next)
+                    .await?;
+            } else {
+                warn!("A node's follow-up ledger is full; its conflict is not kept");
+            }
         }
 
         report_restack(
@@ -593,14 +624,19 @@ async fn report_restack(
 }
 
 /// `ledger` with the key of a conflict onto `onto_commit` in place of any
-/// earlier conflict's: only the latest base can be tried again.
-fn with_conflict_key(ledger: &NodeFollowUpLedger, onto_commit: &str) -> NodeFollowUpLedger {
+/// earlier conflict's, since only the latest base can be tried again; none
+/// when the other keys leave no room, as the ledger keeps every key it
+/// holds.
+fn with_conflict_key(ledger: &NodeFollowUpLedger, onto_commit: &str) -> Option<NodeFollowUpLedger> {
     let mut next = ledger.clone();
     next.handled_keys
         .retain(|key| !key.starts_with(RESTACK_CONFLICT_KEY_PREFIX));
+    if next.handled_keys.len() >= NODE_FOLLOW_UP_KEYS_MAX {
+        return None;
+    }
     next.handled_keys.push(restack_conflict_key(onto_commit));
 
-    next
+    Some(next)
 }
 
 /// Orders `facts` bottom up: each worktree after the node worktree its
