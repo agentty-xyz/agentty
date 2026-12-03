@@ -133,9 +133,23 @@ impl NodePullRequestTarget {
 /// One generation of one worktree's record.
 type TargetKey = (TaskWorktreeId, u32);
 
+/// The checks of an open node pull request, read for the commit the host
+/// pushed, which the checks follow-up plans from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct NodeChecksReading {
+    /// The forge's checks and conflict report for the pushed commit.
+    pub(crate) attention: ReviewRequestAttention,
+    /// Whether the node's branch and its base were both on the remote, as
+    /// far as a conflict made the poll look; `true` without a conflict.
+    pub(crate) branches_present: bool,
+}
+
 /// What one poll read of a node pull request.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NodePullRequestReading {
+    /// Its checks, when it is open and the forge's head is the commit the
+    /// host pushed.
+    pub(crate) checks: Option<NodeChecksReading>,
     /// Whether any check of its head is still queued or running, which
     /// keeps it on the full cadence.
     pub(crate) has_pending_checks: bool,
@@ -423,6 +437,7 @@ async fn poll(
         .await?;
     let state = NodePullRequestState::of_forge(head.state);
     let mut reading = NodePullRequestReading {
+        checks: None,
         has_pending_checks: false,
         is_draft: head.is_draft,
         state,
@@ -455,6 +470,10 @@ async fn poll(
         &check_facts(&checks, &target.base_branch, absent),
         head.is_draft,
     ));
+    reading.checks = Some(NodeChecksReading {
+        attention: checks,
+        branches_present: absent.is_none(),
+    });
 
     Ok(reading)
 }

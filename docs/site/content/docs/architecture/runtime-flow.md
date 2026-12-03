@@ -134,6 +134,10 @@ reads per pass, and sends each reading as `AppEvent::NodePullRequestPolled`; the
 stores the readings of the current context's generation and writes the notice of a merge
 or close it recorded, as
 [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md#polling)
+describes. It then follows up each reading's failed checks or conflict: it stores the
+follow-up ledger first, then appends a fixer node to the owner's graph and continues it,
+or sends a rerun to the forge from a detached task, as
+[Checks Follow-up](@/docs/core-components/durable-components/node-pull-request.md#checks-follow-up)
 describes.
 
 <a id="architecture-runtime-flow-remote-control"></a> The

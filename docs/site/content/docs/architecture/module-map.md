@@ -103,9 +103,11 @@ session and what it found in `app/node_pull_request.rs`, reads a session's remot
 decision, worktrees, and bases in `app/session/workflow/node_publish.rs`, pushes a
 worktree that may be published in `app/session/workflow/node_push.rs`, opens, adopts, or
 reads its pull request in `app/session/workflow/node_forge.rs`, polls its state, checks,
-and conflicts beside the review-request pass in `app/node_pull_request_sync.rs`, links
-chains of them into stacks in `app/session/workflow/node_stack.rs`, and decides through
-the stages and steps in `ag-session`.
+and conflicts beside the review-request pass in `app/node_pull_request_sync.rs`, plans
+what to do about failed checks in `app/node_follow_up.rs` and adds fixer nodes or asks
+for reruns in `app/node_check_follow_up.rs`, links chains of them into stacks in
+`app/session/workflow/node_stack.rs`, and decides through the stages and steps in
+`ag-session`.
 
 See [Testability Boundaries](@/docs/architecture/testability-boundaries.md) for external
 ports and [Change Recipes](@/docs/architecture/change-recipes.md) for contribution
