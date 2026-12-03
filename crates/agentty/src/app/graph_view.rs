@@ -7,8 +7,8 @@ use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
     ExecutionGraphProgress, ExtendGraphBudgetRequest, ForgeKind, GraphControlRequest, GraphNode,
     GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState, NodePullRequest,
-    NodePullRequestLine, NodePullRequestState, ResumeExecutionGraphRequest, STACK_LINK_KEY,
-    STACK_UNAVAILABLE_KEY_PREFIX, WithdrawGraphNodeRequest, node_stack_places,
+    NodePullRequestLine, NodePullRequestState, NodeStackPlace, ResumeExecutionGraphRequest,
+    STACK_LINK_KEY, STACK_UNAVAILABLE_KEY_PREFIX, WithdrawGraphNodeRequest, node_stack_places,
     records_in_graph_order,
 };
 use uuid::Uuid;
@@ -147,6 +147,38 @@ impl App {
                 )
             })
             .collect()
+    }
+
+    /// The sentence a confirmation adds to say which open pull requests of
+    /// `session_id` stay open when it removes work: all of the session's, or
+    /// only the one of `node`, a graph and node id, when that alone is
+    /// removed. Empty when there is none. Unreadable records say nothing,
+    /// since the sentence is informational and removal never touches them.
+    pub(crate) async fn stay_open_clause(
+        &self,
+        session_id: &str,
+        node: Option<(&str, &str)>,
+    ) -> String {
+        let records = self
+            .services
+            .db()
+            .node_pull_requests()
+            .list_node_pull_requests(session_id)
+            .await
+            .unwrap_or_default();
+        let lines = records
+            .iter()
+            .filter(|record| {
+                node.is_none_or(|(graph_id, node_id)| {
+                    record.graph_id == graph_id && record.node_id == node_id
+                })
+            })
+            // The clause names pull requests only, so their stack place is
+            // not read.
+            .map(|record| NodePullRequestLine::of(record, NodeStackPlace::Alone))
+            .collect::<Vec<_>>();
+
+        NodePullRequestLine::stay_open_clause(&lines)
     }
 
     /// Opens the pull request of the selected node in the browser and says

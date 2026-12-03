@@ -26,8 +26,9 @@ and launch your first session.
 - Prebuilt Linux binaries run on glibc 2.35 or newer. On older distributions and on musl
   systems such as Alpine, the installers pick the statically linked musl build.
 
-Global `npm`, Bun, and `pnpm` installs and shell installs update automatically; see
-[Auto-Update](@/docs/usage/workflow.md#auto-update). Shell installs of `v0.19.5` or
+Every method listed here updates automatically from the running binary, except `npx`,
+which Agentty leaves alone because `npx agentty` fetches the latest release on each run;
+see [Auto-Update](@/docs/usage/workflow.md#auto-update). Shell installs of `v0.19.5` or
 earlier need one manual update first. To update manually, use your original method:
 
 | Method         | Update command                        |

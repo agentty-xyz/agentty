@@ -4,6 +4,9 @@
 
 use crate::{ForgeKind, NodePullRequest, NodePullRequestState, NodeStackPlace};
 
+/// Pull requests a clause names one by one before it counts the rest.
+const LISTED_DISPLAY_IDS: usize = 5;
+
 /// One node's pull request as a view shows it: the identity and state the
 /// forge gave it, the host's account of it in `text`, and the address the
 /// host stored for it.
@@ -96,6 +99,84 @@ impl NodePullRequestLine {
             text,
             url: record.web_url.clone(),
         }
+    }
+
+    /// The sentence a confirmation adds when removing worktrees, nodes, or
+    /// sessions leaves the open pull requests of `lines` where they are,
+    /// with the branches pushed for them, or an empty string when no line
+    /// is an open pull request. Removing never touches a record, the forge,
+    /// or the remote, so the sentence is the same whatever is removed.
+    ///
+    /// It names each pull request as its forge does, such as `pull request
+    /// #12` on GitHub and `merge request !4` on GitLab, and calls a draft a
+    /// draft. A line without the identity of its pull request is not named.
+    #[must_use]
+    pub fn stay_open_clause<'a>(lines: impl IntoIterator<Item = &'a Self>) -> String {
+        // Groups of one forge and draft state, in the order first seen.
+        let mut groups: Vec<(ForgeKind, bool, Vec<String>)> = Vec::new();
+        for line in lines {
+            let (NodePullRequestState::Open, Some(forge), Some(display_id)) =
+                (line.state, line.forge, &line.display_id)
+            else {
+                continue;
+            };
+            let display_id = one_line(display_id);
+            match groups.iter_mut().find(|(group_forge, is_draft, _)| {
+                *group_forge == forge && *is_draft == line.is_draft
+            }) {
+                Some((_, _, display_ids)) => display_ids.push(display_id),
+                None => groups.push((forge, line.is_draft, vec![display_id])),
+            }
+        }
+        let count: usize = groups
+            .iter()
+            .map(|(_, _, display_ids)| display_ids.len())
+            .sum();
+        if count == 0 {
+            return String::new();
+        }
+        let named = groups
+            .iter()
+            .map(|(forge, is_draft, display_ids)| {
+                format!(
+                    "{}{}{} {}",
+                    if *is_draft { "draft " } else { "" },
+                    forge.review_request_name(),
+                    if display_ids.len() == 1 { "" } else { "s" },
+                    list_display_ids(display_ids),
+                )
+            })
+            .collect::<Vec<_>>();
+        let named = join_in_prose(&named, "the ");
+        let (verb, branches) = if count == 1 {
+            ("stays", "its remote branch is")
+        } else {
+            ("stay", "their remote branches are")
+        };
+
+        format!("The {named} {verb} open and {branches} not deleted.")
+    }
+}
+
+/// Identities listed in prose, such as `#1, #2 and #3`, at most
+/// [`LISTED_DISPLAY_IDS`] of them before the rest are counted.
+fn list_display_ids(display_ids: &[String]) -> String {
+    let (listed, hidden) = display_ids.split_at(display_ids.len().min(LISTED_DISPLAY_IDS));
+    if hidden.is_empty() {
+        join_in_prose(listed, "")
+    } else {
+        format!("{} and {} more", listed.join(", "), hidden.len())
+    }
+}
+
+/// `items` as prose, each led by `article`: `a, b and c`.
+fn join_in_prose(items: &[String], article: &str) -> String {
+    let separator = format!(", {article}");
+    let joined = items.join(&separator);
+
+    match joined.rsplit_once(&separator) {
+        Some((first, last)) => format!("{first} and {article}{last}"),
+        None => joined,
     }
 }
 

@@ -13,13 +13,15 @@ use tempfile::tempdir;
 #[cfg(unix)]
 use super::support::write_executable_hook;
 use super::support::{git_command_stdout, run_git_command, setup_test_git_repo};
+use crate::CommitIdentity;
 use crate::error::GitError;
 #[cfg(unix)]
 use crate::hook::{HookOutput, MockCommitHookRunner};
 use crate::hook_support::HostHooks;
 use crate::sync::{
     SingleCommitMessageStrategy, commit_all, commit_all_preserving_single_commit,
-    head_commit_message, parse_commit_count, parse_resolved_hash, stage_all,
+    commit_node_changes, global_commit_identity, head_commit_message, parse_commit_count,
+    parse_resolved_hash, stage_all,
 };
 use crate::telemetry_support::{CapturedTrace, SpanCapture, attribute};
 
@@ -587,4 +589,89 @@ fn hook_attempt_count(attempt_log: &Path) -> usize {
         .expect("hook attempt log should exist")
         .lines()
         .count()
+}
+
+#[tokio::test]
+async fn a_node_commit_is_written_and_committed_by_the_identity_alone() {
+    // Arrange: the repository names someone else; the branch already holds
+    // a commit that person wrote since its base.
+    let dir = tempdir().expect("failed to create temp dir");
+    setup_test_git_repo(dir.path());
+    let base = git_command_stdout(dir.path(), &["rev-parse", "HEAD"]);
+    fs::write(dir.path().join("first.txt"), "first").expect("write");
+    commit_all(
+        dir.path().to_path_buf(),
+        "First".into(),
+        HostHooks::shared(),
+    )
+    .await
+    .expect("first commit");
+    fs::write(dir.path().join("second.txt"), "second").expect("write");
+    let identity = CommitIdentity {
+        name: "Ann Writer".into(),
+        email: "ann@example.com".into(),
+    };
+
+    // Act
+    let committed = commit_node_changes(
+        dir.path().to_path_buf(),
+        base.clone(),
+        "Add the api".into(),
+        identity,
+        HostHooks::shared(),
+    )
+    .await;
+
+    // Assert
+    assert!(committed.is_ok(), "{committed:?}");
+    assert_eq!(
+        git_command_stdout(
+            dir.path(),
+            &["log", "-1", "--format=%an <%ae>|%cn <%ce>|%s"]
+        ),
+        "Ann Writer <ann@example.com>|Ann Writer <ann@example.com>|Add the api"
+    );
+    assert_eq!(
+        git_command_stdout(
+            dir.path(),
+            &["rev-list", "--count", &format!("{base}..HEAD")]
+        ),
+        "1"
+    );
+}
+
+#[tokio::test]
+async fn the_global_identity_needs_a_name_and_an_email_git_writes_as_given() {
+    // Arrange
+    let dir = tempdir().expect("failed to create temp dir");
+    let whole = dir.path().join("whole.gitconfig");
+    fs::write(
+        &whole,
+        "[user]\n\tname = Ann Writer\n\temail = ann@example.com\n",
+    )
+    .expect("write");
+    let nameless = dir.path().join("nameless.gitconfig");
+    fs::write(&nameless, "[user]\n\temail = ann@example.com\n").expect("write");
+    let rough = dir.path().join("rough.gitconfig");
+    fs::write(
+        &rough,
+        "[user]\n\tname = Ann Writer Jr.\n\temail = ann@example.com\n",
+    )
+    .expect("write");
+
+    // Act
+    let found = global_commit_identity(Some(whole)).await;
+    let missing = global_commit_identity(Some(nameless)).await;
+    let stripped = global_commit_identity(Some(rough)).await;
+
+    // Assert
+    assert_eq!(
+        found.expect("read"),
+        Some(CommitIdentity {
+            name: "Ann Writer".into(),
+            email: "ann@example.com".into(),
+        })
+    );
+    assert_eq!(missing.expect("read"), None);
+    assert_eq!(stripped.expect("read"), None);
 }

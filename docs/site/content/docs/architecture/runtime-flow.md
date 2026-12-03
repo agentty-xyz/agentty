@@ -71,6 +71,14 @@ its session through the session API. It treats a message as settled only when th
 status is Review or Question, no progress line or queued work remains, and no focused
 review is preparing or running.
 
+<a id="architecture-runtime-flow-auth-login"></a> `agentty auth login` builds no `App`:
+it takes the Agentty root and opens the database, then runs the device sign-in that the
+`Platform` tab runs, from `app/platform_sign_in.rs`, printing each step instead of
+projecting it into the tab. Both save the token through the same functions, so a sign-in
+either one saved is the other's. `agentty auth logout` likewise takes the root and runs
+the tab's sign-out from the same file: forgetting the saved sign-in, then removing the
+registration and revoking the token.
+
 ## Data Channels
 
 <a id="architecture-runtime-flow-channels"></a>
@@ -446,23 +454,24 @@ work; it does not submit an empty reply.
 | Node worktree publishing check      | Pass settling a graph with a standalone node; startup |
 
 <a id="architecture-runtime-flow-platform-sync"></a> While the account answer enables a
-platform's Sync, a session's first message records a `checking` row and sends its start
-request in the background, beside workspace preparation. Every start of a first turn,
-direct or through a prepared prompt, checks that row and holds the prompt until the
-`PlatformTaskUpdated` event resolves it: a held task or a failure starts the session, a
-conflict waits for the user, whether or not Sync is on by then. Forks reply instead of
-starting, so they take no task. An answer stores its claim only while the sign-in it was
-sent under lasts, even if an account check in between read Sync as off, and the session
-then starts from its workspace preparation, which takes over the kept prompt and keeps
-it with its images when the start fails. Turn start and end events report activity, and
-each session reload finishes or releases the claims this platform issued for sessions
-that reached `Merged`, `Done`, or `Canceled`, taking each claim from its row first so it
-is sent once. Startup marks unanswered starts `interrupted` instead of repeating them,
-and moves the kept prompt of an answered start that never ran into a failed workspace
-preparation. The row also keeps the milestone of the task the session holds, which a
-fork copies into a row of its own without the task or claim; each session, task-agent,
-and graph-node turn reads it into `TurnRequest::task_milestone`, and every channel
-prepends it, fenced as reference data, beside the response style.
+platform's Sync and the session's project names a Sync project, a session's first
+message records a `checking` row and sends its start request in the background, beside
+workspace preparation. Every start of a first turn, direct or through a prepared prompt,
+checks that row and holds the prompt until the `PlatformTaskUpdated` event resolves it:
+a held task or a failure starts the session, a conflict waits for the user, whether or
+not Sync is on by then. Forks reply instead of starting, so they take no task. An answer
+stores its claim only while the sign-in it was sent under lasts, even if an account
+check in between read Sync as off, and the session then starts from its workspace
+preparation, which takes over the kept prompt and keeps it with its images when the
+start fails. Turn start and end events report activity, and each session reload finishes
+or releases the claims this platform issued for sessions that reached `Merged`, `Done`,
+or `Canceled`, taking each claim from its row first so it is sent once. Startup marks
+unanswered starts `interrupted` instead of repeating them, and moves the kept prompt of
+an answered start that never ran into a failed workspace preparation. The row also keeps
+the milestone of the task the session holds, which a fork copies into a row of its own
+without the task or claim; each session, task-agent, and graph-node turn reads it into
+`TurnRequest::task_milestone`, and every channel prepends it, fenced as reference data,
+beside the response style.
 
 The node worktree publishing check runs once per session at a time; a request while it
 runs makes it go once more. A read it needs that fails is a wait saying so, never an

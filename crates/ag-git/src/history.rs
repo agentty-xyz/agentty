@@ -35,6 +35,30 @@ const BATCH_HEADER_BYTES: usize = 128;
 /// takes a few kilobytes.
 pub const MAX_COMMIT_BYTES: usize = 64 * 1024;
 
+/// The name and email Git records for who wrote or committed a commit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommitIdentity {
+    /// The name, as Git writes it before the email.
+    pub name: String,
+    /// The email, as Git writes it between `<` and `>`.
+    pub email: String,
+}
+
+/// One commit of a range, read and verified by the host.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RangeCommit {
+    /// Its object ID.
+    pub id: String,
+    /// Who wrote it, as its `author` header names them; `None` when that
+    /// header names no `name <email>`.
+    pub author: Option<CommitIdentity>,
+    /// Who committed it, as its `committer` header names them; `None` when
+    /// that header names no `name <email>`.
+    pub committer: Option<CommitIdentity>,
+    /// Its message.
+    pub message: CommitMessage,
+}
+
 /// One commit's message as its object holds it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CommitMessage {
@@ -51,9 +75,8 @@ pub enum CommitMessage {
 /// What a range of commits holds, read and verified by the host.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CommitRange {
-    /// The message of every commit from the base to the head, oldest first,
-    /// one per commit.
-    Commits(Vec<CommitMessage>),
+    /// Every commit from the base to the head, oldest first.
+    Commits(Vec<RangeCommit>),
     /// The range holds more than [`MAX_RANGE_COMMITS`] commits.
     TooManyCommits,
     /// A commit in it is larger than [`MAX_COMMIT_BYTES`].
@@ -320,16 +343,39 @@ fn judge_range(objects: &[(String, Vec<u8>)], (base, head): (&str, &str)) -> Com
     if !objects.is_empty() && !listed.contains(head) {
         return CommitRange::ReachesBelowBase;
     }
-    let mut messages = Vec::with_capacity(objects.len());
-    for (_, object) in objects {
+    let mut commits = Vec::with_capacity(objects.len());
+    for (id, object) in objects {
         if commit_parents(object).any(|parent| parent != base && !listed.contains(parent)) {
             return CommitRange::ReachesBelowBase;
         }
         let (headers, message) = split_commit(object);
-        messages.push(commit_message(headers, message));
+        commits.push(RangeCommit {
+            id: id.clone(),
+            author: header_identity(headers, b"author "),
+            committer: header_identity(headers, b"committer "),
+            message: commit_message(headers, message),
+        });
     }
 
-    CommitRange::Commits(messages)
+    CommitRange::Commits(commits)
+}
+
+/// The identity the first header of `headers` starting with `prefix`
+/// names, from `name <email> time zone`: the name before the last `<`,
+/// without the space Git writes after it, and the email up to the `>`
+/// after that.
+fn header_identity(headers: &[u8], prefix: &[u8]) -> Option<CommitIdentity> {
+    let value = headers
+        .split(|byte| *byte == b'\n')
+        .find_map(|line| line.strip_prefix(prefix))?;
+    let value = std::str::from_utf8(value).ok()?;
+    let (name, rest) = value.rsplit_once('<')?;
+    let (email, _) = rest.split_once('>')?;
+
+    Some(CommitIdentity {
+        name: name.strip_suffix(' ').unwrap_or(name).to_string(),
+        email: email.to_string(),
+    })
 }
 
 /// The parents a raw commit names in its headers.

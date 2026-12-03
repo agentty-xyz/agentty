@@ -130,17 +130,18 @@ address. `GitClient::tracks_lfs_files` tells, by the attributes of the commit pu
 whether such a push would leave file content behind. `NodePublishCheck` names the first
 condition missing, in stages that go in one order, each reached only through the one
 before: an admitted forge (GitHub only in this version), a remote Git pushes to, consent
-for that remote and repository, a settled, clean worktree on its own branch whose commit
-messages from its base commit on are all in their cleaned form, whoever made them, and a
-published base; a stacked one waits while the pull request below it is not open on its
-pushed commit. A host stops at the first stage that holds a worktree back, so on a
-remote Agentty cannot publish to it never reads or asks for consent.
-`NodePublishStep::next` and `NodePushNext::after_remote_read` decide each step from the
-record, the local head, the push, and the remote's head, never begin over an unresolved
-intent, and accept a finished predecessor's unresolved intent only until the new
-generation pushed. `clean_forge_title` and `clean_forge_markdown` break HTML, images,
-definitions, quick actions, mentions, and references in the text itself. The store keeps
-one `node_pull_request` record per generation, moved by compare-and-set, and reads the
+for that remote and repository and under a commit identity, a settled, clean worktree on
+its own branch whose commit messages from its base commit on are all in their cleaned
+form and whose commits that identity alone wrote and committed, and a published base; a
+stacked one waits while the pull request below it is not open on its pushed commit. A
+host stops at the first stage that holds a worktree back, so on a remote Agentty cannot
+publish to it never reads or asks for consent. `NodePublishStep::next` and
+`NodePushNext::after_remote_read` decide each step from the record, the local head, the
+push, and the remote's head, never begin over an unresolved intent, and accept a
+finished predecessor's unresolved intent only until the new generation pushed.
+`clean_forge_title` and `clean_forge_markdown` break HTML, images, definitions, quick
+actions, mentions, and references in the text itself. The store keeps one
+`node_pull_request` record per generation, moved by compare-and-set, and reads the
 latest generation or any earlier one. On the latest generation while it is open, it
 keeps what the host last read: draft or not, when, and a summary of its checks; an older
 read never replaces a newer one. Each open generation also keeps a follow-up ledger of
@@ -158,40 +159,47 @@ its ID, and requires every parent to be in the range or the base, so no commit-g
 those Git writes, or whose message is empty, holds a NUL byte, or is not UTF-8, is
 unclean; a range of more than `MAX_RANGE_COMMITS` commits, a commit larger than
 `MAX_COMMIT_BYTES`, or history reaching below the base another way waits with its own
-wording. A worktree found ready keeps the base and head it was read at, and a later run
-does not read that history again while both are the same. A worktree found publishable
-is pushed in that same hold of its gate, once the session's stages, read again, still
-allow it at the address the worktree was compared with. A record already on its head
-reaches no remote. Otherwise its head must store no file through LFS, and the branch its
-pull request targets must be on the remote with a tip that reaches its base commit
-through objects the host hashed: an absent branch or one too far ahead waits, and a tip
-that does not reach the base is a problem. Its intent is then recorded, resolved against
-the remote branch, and pushed by ID under the lease of the last push. A problem is
-stored on the latest unfinished generation, a rejection with the remote's lines, and the
-same head is not pushed again after a rejection or after its branch was found holding
-someone else's commit. Once the branch holds the head, the same hold takes the forge's
-part. A pushed record looks up the branch's pull requests in any state, and
-`NodePullRequestChoice::choose` adopts an open one into its base, records a merged or
-closed one as final, never opened again in that generation, and leaves out the finished
-ones of earlier generations. With none, the host opens the draft from
-`NodePullRequestText::compose` of the head commit's message, only while the record is
-still the pushed latest generation on the same commits and the worktree is ready; a
-create that fails is followed by exactly one more lookup, which adopts what it may have
-opened anyway. A new head of an open record first reads that pull request: still open,
-the head is pushed to it in place; merged or closed since, that is recorded and the next
-generation opens a new draft. The stored address is one the forge adapter composes from
-the remote and the number, `ForgeRemote::review_request_url` for a created draft, never
-an address the forge answered, and an adopted title is cleaned, or the host's own when
-nothing is left. Each record transition that applies then hands the reducer one
-`[Pull Request]` notice through `AppEvent::SessionWorkflowNoticeWritten`, worded with
-the forge's own noun and display identifier, so it is written at most once: a later run
-never repeats it, and an exit before the reducer stores it loses it. A stored problem
-that changed says so once too. The push and its reads name the worktree's own address,
-which must be the session's, run no hook, and fix their own options; what the push
-publishes, such as workflow files, can still run on the forge. These checks hold against
-an agent that can create any commit and file in its worktree. An agent that can write
-Git's own files or configuration can already run code as the user, so there they are
-defence in depth, not a guarantee.
+wording. The decision names the identity (`session_node_publish.commit_name` and
+`commit_email`); a decision without one allows nothing. Node commits are written and
+committed under it through `GitClient::commit_node_changes`, which an amend resets the
+author to, or, before the user decides, under the one the user's global Git
+configuration sets (`GitClient::global_commit_identity`), never the repository's, which
+an agent can write. A commit another identity wrote or committed waits with a wording
+that names it. A worktree found ready keeps the base, head, and identity it was read at,
+and a later run does not read that history again while all three are the same. A
+worktree found publishable is pushed in that same hold of its gate, once the session's
+stages, read again, still allow it at the address and under the identity the worktree
+was compared with. A record already on its head reaches no remote. Otherwise its head
+must store no file through LFS, and the branch its pull request targets must be on the
+remote with a tip that reaches its base commit through objects the host hashed: an
+absent branch or one too far ahead waits, and a tip that does not reach the base is a
+problem. Its intent is then recorded, resolved against the remote branch, and pushed by
+ID under the lease of the last push. A problem is stored on the latest unfinished
+generation, a rejection with the remote's lines, and the same head is not pushed again
+after a rejection or after its branch was found holding someone else's commit. Once the
+branch holds the head, the same hold takes the forge's part. A pushed record looks up
+the branch's pull requests in any state, and `NodePullRequestChoice::choose` adopts an
+open one into its base, records a merged or closed one as final, never opened again in
+that generation, and leaves out the finished ones of earlier generations. With none, the
+host opens the draft from `NodePullRequestText::compose` of the head commit's message,
+only while the record is still the pushed latest generation on the same commits and the
+worktree is ready; a create that fails is followed by exactly one more lookup, which
+adopts what it may have opened anyway. A new head of an open record first reads that
+pull request: still open, the head is pushed to it in place; merged or closed since,
+that is recorded and the next generation opens a new draft. The stored address is one
+the forge adapter composes from the remote and the number,
+`ForgeRemote::review_request_url` for a created draft, never an address the forge
+answered, and an adopted title is cleaned, or the host's own when nothing is left. Each
+record transition that applies then hands the reducer one `[Pull Request]` notice
+through `AppEvent::SessionWorkflowNoticeWritten`, worded with the forge's own noun and
+display identifier, so it is written at most once: a later run never repeats it, and an
+exit before the reducer stores it loses it. A stored problem that changed says so once
+too. The push and its reads name the worktree's own address, which must be the
+session's, run no hook, and fix their own options; what the push publishes, such as
+workflow files, can still run on the forge. These checks hold against an agent that can
+create any commit and file in its worktree. An agent that can write Git's own files or
+configuration can already run code as the user, so there they are defence in depth, not
+a guarantee.
 
 The graph inspector reads these records and draws each as a row under its node.
 `NodePullRequestLine::of` is a pure projection of one record and its place among the
@@ -252,6 +260,24 @@ a restack a crash interrupted: a rebase under way is abandoned, a branch whose h
 reaches the new base finishes, one still on its old head is abandoned, and anything else
 is stuck and left for the user.
 
+### Checks Follow-up
+
+`plan_node_follow_up` chooses what the host does about a node's pull request from the
+forge's report, the generation's follow-up ledger, and what the host knows of its own
+side. It acts only while the worktree branch, the pushed commit, and the forge's head
+are one commit, and never about review threads. Conflicts, failed checks, and reruns
+follow a watched review request: each result is attempted once per head commit, checks a
+fix left failing are rerun once if the forge can, and then left to the user, but not
+while a fixer of the node has not settled. A conflict is ignored while the node's branch
+or its base is missing from the remote, so it does not hold the checks back. Failed
+checks start a fix while fewer than three fixers ran, the worktree exists, and the graph
+is not canceled or paused and has room for a node; otherwise one notice says no fixer
+can be added. The returned ledger counts the fix and remembers the keys; the host stores
+it once the action started. `fixer_node` builds the fixer, a child of the node that owns
+the worktree, named `fix-<worktree>-<generation>-<attempt>`, which waits for its owner
+alone. It refuses a fixer the graph already holds, so one started before a crash is not
+added twice, and an identity another owner's node uses.
+
 ## Controlled Expansion
 
 Because no node changes, work addressed to an earlier revision that only expansions
@@ -283,6 +309,11 @@ action takes, after checking its target still holds. A cancel is never applied o
 model's word, because it can drop a running node's work; it waits for the user's
 confirmation. Events come from stored graph state, not from a driver's memory, so a
 restart, a failed pass, or a second process announces each settlement exactly once.
+
+A node whose branch has a recorded pull request shows it in the brief as the host's own
+line, such as `PR #12 draft`, cut to 120 characters, with what the host last read and
+the problem that holds it; it never carries the forge's title. The turn can say where
+the pull request stands but has no directive that merges, closes, or publishes one.
 
 A settlement may start a turn without the user once the session is quiescent, so settled
 work moves on while nobody watches. Such a turn can only direct graphs: it runs

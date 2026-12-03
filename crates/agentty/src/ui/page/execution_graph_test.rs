@@ -14,8 +14,8 @@ use ratatui::buffer::CellWidth;
 use ratatui::style::Modifier;
 
 use super::{
-    actions, control_rows, details, header_title, node_list, pull_request_rows_before, render,
-    render_details,
+    actions, control_rows, details, editor_label, header_title, node_list,
+    pull_request_rows_before, render, render_details,
 };
 use crate::domain::input::InputState;
 use crate::presentation::execution_graph::tests::{graph_view, parked_owner_view};
@@ -1065,4 +1065,161 @@ fn every_pull_request_row_above_a_node_scrolls_the_list() {
 
     // Assert
     assert_eq!(before, [0, 1, 2]);
+}
+
+/// `view` with an editor of `kind` open.
+fn editing(
+    mut view: crate::presentation::execution_graph::GraphView,
+    kind: GraphEditKind,
+) -> crate::presentation::execution_graph::GraphView {
+    view.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind,
+        needs_reconciliation: false,
+    });
+
+    view
+}
+
+/// The label of the editor `view` has open.
+fn label_of(view: &crate::presentation::execution_graph::GraphView) -> String {
+    editor_label(view, view.editor.as_ref().expect("editor"))
+}
+
+/// A running standalone owner whose node `first` published the pull request
+/// `line`.
+fn publishing_owner(
+    line: NodePullRequestLine,
+    kind: GraphEditKind,
+) -> crate::presentation::execution_graph::GraphView {
+    let mut view = parked_owner_view(true);
+    view.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    view.pull_requests.insert("first".into(), line);
+
+    editing(view, kind)
+}
+
+#[test]
+fn removing_confirmations_without_a_record_keep_their_words() {
+    // Arrange
+    let discarding = editing(parked_owner_view(true), GraphEditKind::DiscardWorktree);
+    let mut canceling = parked_owner_view(false);
+    canceling.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    let node = editing(canceling.clone(), GraphEditKind::CancelNode);
+    let graph = editing(canceling, GraphEditKind::Cancel);
+    let mut merged = pull_request_line("PR #12 merged");
+    merged.state = NodePullRequestState::Merged;
+    let finished = publishing_owner(merged, GraphEditKind::DiscardWorktree);
+
+    // Act
+    let labels = [&discarding, &node, &graph, &finished].map(label_of);
+
+    // Assert
+    assert_eq!(
+        labels,
+        [
+            discard_label_without_clause(&discarding),
+            "Type cancel, then Enter to stop running node first; the rest of the graph keeps \
+             running. Its worktree goes with the changes it has not committed, unless it holds \
+             commits"
+                .to_string(),
+            "Type cancel, then Enter to cancel this graph. The worktrees of its running \
+             standalone nodes go with the changes they have not committed, unless they hold \
+             commits"
+                .to_string(),
+            discard_label_without_clause(&finished),
+        ]
+    );
+}
+
+/// The discard label of `view` as it reads with no clause.
+fn discard_label_without_clause(view: &crate::presentation::execution_graph::GraphView) -> String {
+    format!(
+        "Type discard, then Enter to delete the worktree of node first, its branch {}, and the \
+         work in them that nothing else keeps: its commits and uncommitted changes",
+        view.kept_worktree.as_ref().expect("kept").id.branch()
+    )
+}
+
+#[test]
+fn removing_confirmations_say_which_open_pull_requests_stay() {
+    // Arrange
+    let draft = pull_request_line("PR #12 draft");
+    let mut merge_request = pull_request_line("MR !4 draft");
+    merge_request.display_id = Some("!4".into());
+    merge_request.forge = Some(ForgeKind::GitLab);
+    let discarding = publishing_owner(draft.clone(), GraphEditKind::DiscardWorktree);
+    let node = publishing_owner(merge_request, GraphEditKind::CancelNode);
+    let graph = publishing_owner(draft, GraphEditKind::Cancel);
+    let mut shared = graph.clone();
+    shared.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Running;
+    shared.graphs[0].nodes[0].env_id = ag_session::EnvId::SessionWorktree("sess".into());
+
+    // Act
+    let discard = label_of(&discarding);
+    let cancel_node = label_of(&node);
+    let cancel_graph = label_of(&graph);
+    let shared_cancel_node = label_of(&editing(shared, GraphEditKind::CancelNode));
+
+    // Assert
+    assert!(discard.ends_with(
+        "uncommitted changes. The draft pull request #12 stays open and its remote branch is not \
+         deleted."
+    ));
+    assert!(cancel_node.ends_with(
+        "unless it holds commits. The draft merge request !4 stays open and its remote branch is \
+         not deleted."
+    ));
+    assert!(cancel_graph.ends_with(
+        "unless they hold commits. The draft pull request #12 stays open and its remote branch is \
+         not deleted."
+    ));
+    assert!(
+        !shared_cancel_node.contains("stays open"),
+        "a node without a worktree of its own removes nothing"
+    );
+}
+
+#[test]
+fn a_graph_cancel_without_standalone_nodes_still_names_the_pull_requests_that_stay() {
+    // Arrange
+    let mut view = editing(graph_view(), GraphEditKind::Cancel);
+    view.pull_requests
+        .insert("first".into(), pull_request_line("PR #12 draft"));
+    view.pull_requests
+        .insert("second".into(), pull_request_line("PR #13 draft"));
+    view.pull_requests
+        .get_mut("second")
+        .expect("second")
+        .display_id = Some("#13".into());
+
+    // Act
+    let label = label_of(&view);
+
+    // Assert
+    assert_eq!(
+        label,
+        "Type cancel, then Enter to cancel this graph. The draft pull requests #12 and #13 stay \
+         open and their remote branches are not deleted."
+    );
+}
+
+#[test]
+fn a_long_clause_grows_the_confirmation_instead_of_being_cut_off() {
+    // Arrange
+    let view = publishing_owner(
+        pull_request_line("PR #12 draft"),
+        GraphEditKind::DiscardWorktree,
+    );
+
+    // Act
+    let wide = render_text_at(&view, 200, 30);
+    let narrow = [40, 60, 80, 120].map(|columns| render_text_at(&view, columns, 40));
+
+    // Assert
+    assert!(wide.contains("not deleted."));
+    for text in narrow {
+        assert!(text.contains("deleted."), "the last row of the label shows");
+        assert!(text.contains("Graph input"), "the input is still there");
+    }
 }

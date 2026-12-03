@@ -8,7 +8,8 @@ use crate::runtime::mode::remote_control;
 
 /// Handles the Platform tab keys that list mode does not share with the
 /// other tabs. While a sign-in waits, `o` and `c` open and copy its page.
-/// Once signed in, `l` signs out, `a` toggles keep on, and a registered
+/// Once signed in, `l` signs out, `a` toggles keep on, `p` opens the Sync
+/// project picker while Sync is on, and a registered
 /// Agentty takes the pairing, link, and device keys of remote control
 /// through the platform's relay.
 pub(crate) async fn handle(app: &mut App, key: KeyEvent) {
@@ -23,6 +24,9 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) {
         }
         PlatformState::SignedIn(_) if key.code == KeyCode::Char('a') => {
             app.toggle_platform_keep_on().await;
+        }
+        PlatformState::SignedIn(account) if account.sync && key.code == KeyCode::Char('p') => {
+            app.open_sync_project_picker();
         }
         PlatformState::SignedIn(_) if app.platform.view().is_registered() => {
             remote_control::handle(app, key).await;

@@ -2368,6 +2368,105 @@ async fn discard_graph_worktree_confirms() -> E2eResult {
     Ok(())
 }
 
+/// Seeds the restored graph `discard-worktrees` of two standalone writers
+/// like [`seed_discardable_writers`], and records an open draft pull request
+/// `#12` for the worktree of `api`.
+async fn seed_discardable_writer_with_draft(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let graph = standalone_graph("discard-worktrees", &["api", "ui"])?;
+    launch_restored_calls(&database, &graph).await?;
+    let worktree = TaskWorktreeId::for_node(&SESSION.into(), "discard-worktrees", "api");
+    let commit = "1".repeat(40);
+    let records = database.node_pull_requests();
+    records
+        .begin_node_publish(
+            &NodePublishIntent {
+                worktree: worktree.clone(),
+                generation: 1,
+                graph_id: "discard-worktrees".into(),
+                node_id: "api".into(),
+                remote_name: "origin".into(),
+                head_branch: worktree.branch(),
+                base_branch: "main".into(),
+                base_worktree: None,
+                intended_commit: commit.clone(),
+            },
+            None,
+        )
+        .await?;
+    records.record_node_pushed(&worktree, 1, &commit).await?;
+    records
+        .record_node_pull_request_found(
+            &worktree,
+            1,
+            &NodePullRequestFound {
+                display_id: "#12".into(),
+                forge_kind: ag_session::ForgeKind::GitHub,
+                web_url: "https://github.com/acme/repo/pull/12".into(),
+                title: "Add api".into(),
+                is_draft: true,
+            },
+            NodePullRequestState::Open,
+        )
+        .await?;
+
+    install_writer_stub(env, "*'Build api'*")
+}
+
+/// Discarding the worktree of a node whose branch has an open draft pull
+/// request says that the draft stays open and its remote branch stays, and
+/// the draft's row is still there once the worktree is gone.
+#[tokio::test]
+async fn discard_graph_worktree_says_its_draft_pull_request_stays_open() -> E2eResult {
+    // Arrange
+    FeatureTest::new("discard_graph_worktree_draft_stays_open")
+        .with_git()
+        .with_terminal_size(250, 36)
+        .setup(|env| Box::pin(seed_discardable_writer_with_draft(env)))
+        .run(
+            |scenario| {
+                // Act: run both writers, then ask to discard the one with work.
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .press_key("q")
+                    .wait_for_text("[Commit] committed node", 30000)
+                    .press_key("w")
+                    .wait_for_text("api: Succeeded", 30000)
+                    .wait_for_text("ui: Succeeded", 30000)
+                    .press_key("r")
+                    .wait_for_text("d discard worktree", 10000)
+                    .press_key("d")
+                    .wait_for_text("Type discard", 5000)
+                    .capture_labeled("asked", "The discard names the draft that stays open")
+                    .write_text("discard")
+                    .press_key("Enter")
+                    .wait_for_text("Worktrees 0/10", 10000)
+                    .capture_labeled("discarded", "The draft's row outlives the worktree")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let asked = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(asked.cols(), asked.rows());
+                    for expected in ["The draft pull request #12 stays open", "deleted."] {
+                        assertion::assert_text_in_region(&asked, expected, &full);
+                    }
+                    let discarded = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(discarded.cols(), discarded.rows());
+                    assertion::assert_text_in_region(&discarded, "PR #12 draft", &full);
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// Seeds a session that keeps as many task worktrees as it may and whose
 /// first graph proposal, one standalone writer `api`, the user approved, so
 /// the session orchestrates its graphs. Its chat turns answer from the
@@ -3376,6 +3475,10 @@ async fn seed_unlinkable_node_stack(env: &BuilderEnv) -> E2eResult {
             remote_name: "origin".into(),
             repository_url: "https://github.com/acme/repo".into(),
             is_enabled: true,
+            identity: Some(ag_session::CommitIdentity {
+                name: "Test".into(),
+                email: "test@test.com".into(),
+            }),
             decided_at: 1,
         })
         .await?;

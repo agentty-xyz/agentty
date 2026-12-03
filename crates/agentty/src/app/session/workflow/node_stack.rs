@@ -56,7 +56,7 @@ impl SessionManager {
         services: &AppServices,
         session_id: &str,
     ) -> Result<Option<StackChains>, SessionError> {
-        let Ok((_, _, remote)) = Self::session_publish_stage(services, session_id).await? else {
+        let Ok((_, _, remote, _)) = Self::session_publish_stage(services, session_id).await? else {
             return Ok(None);
         };
         let remote =

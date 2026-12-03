@@ -482,6 +482,7 @@ async fn nothing_is_linked_while_the_session_may_not_publish_or_its_graph_is_gon
             remote_name: "origin".into(),
             repository_url: "https://github.com/owner/repo".into(),
             is_enabled: false,
+            identity: None,
             decided_at: 2,
         })
         .await

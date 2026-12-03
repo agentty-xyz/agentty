@@ -117,6 +117,7 @@ fn brief_graph(id: &str, ordinal: usize, label: &str, status: ExecutionGraphStat
             status,
         },
         progress,
+        pull_requests: BTreeMap::new(),
     }
 }
 
@@ -129,6 +130,14 @@ fn entry(author: SessionDocumentAuthor, text: &str, version: u64) -> SessionDocu
         text: text.into(),
         version,
     }
+}
+
+/// `graph` whose second node's branch has a pull request the host words as
+/// `text`.
+fn with_pull_request(mut graph: BriefGraph, text: &str) -> BriefGraph {
+    graph.pull_requests.insert("second".into(), text.into());
+
+    graph
 }
 
 /// What the host reads for a session with a blocked research graph and a
@@ -184,8 +193,14 @@ fn sources() -> BriefSources {
             entry(SessionDocumentAuthor::User, "Keep it small.", 4),
         ],
         graphs: vec![
-            brief_graph("research", 1, "research", ExecutionGraphStatus::Blocked),
-            brief_graph("build", 2, "build", ExecutionGraphStatus::Completed),
+            with_pull_request(
+                brief_graph("research", 1, "research", ExecutionGraphStatus::Blocked),
+                "PR #12 draft · checks passing",
+            ),
+            with_pull_request(
+                brief_graph("build", 2, "build", ExecutionGraphStatus::Completed),
+                "PR #13 merged",
+            ),
         ],
         is_partial: false,
         omitted_graphs: 1,
@@ -278,6 +293,7 @@ fn a_brief_shows_each_graph_with_its_handle_name_nodes_and_waits() {
                 error: Some("Build failed".into()),
                 id: "first".into(),
                 parent: None,
+                pull_request: None,
                 status: "failed".into(),
                 waiting: None,
             },
@@ -287,6 +303,7 @@ fn a_brief_shows_each_graph_with_its_handle_name_nodes_and_waits() {
                 error: None,
                 id: "second".into(),
                 parent: Some("first".into()),
+                pull_request: Some("PR #12 draft · checks passing".into()),
                 status: "pending".into(),
                 waiting: Some(
                     "Waiting for a worktree (10 of 10 in use); Waiting for build capacity (2 of 2 \
@@ -296,11 +313,13 @@ fn a_brief_shows_each_graph_with_its_handle_name_nodes_and_waits() {
             },
         ]
     );
-    // A settled graph lists only its nodes' identifiers and statuses.
+    // A settled graph lists only its nodes' identifiers, statuses, and
+    // pull requests.
     assert_eq!(
         brief.graphs[1].nodes[1],
         OrchestratorBriefNode {
             id: "second".into(),
+            pull_request: Some("PR #13 merged".into()),
             status: "pending".into(),
             ..OrchestratorBriefNode::default()
         }

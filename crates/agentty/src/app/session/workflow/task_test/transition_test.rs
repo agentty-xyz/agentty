@@ -1430,6 +1430,7 @@ async fn a_node_commit_amends_its_one_commit_against_the_base_commit() {
         SessionCommitMode::Node {
             base_commit,
             worktree_id: "a1b2c3d4e5f6",
+            identity: None,
         },
         (
             model_fixture::codex_selection(),
