@@ -90,10 +90,24 @@ A token written into the remote's URL keeps working, and Agentty removes it from
 messages it writes, but Git itself shows the URL to the programs it starts, so a
 credential helper is the safer place for it.
 
-The remote's address, and each address it pushes to, must be HTTPS, SSH, or a local
-path, and a relative local path is read from the repository's root. A push goes to each
-push address in turn and stops at the first that fails, naming it and the addresses that
-already took it. A branch pushes to the branch of its own name on its `pushRemote`, the
-`remote.pushDefault`, or its upstream's remote; a branch tracking a branch of another
-name is not pushed. A push to a remote other than the upstream's leaves the upstream
-alone.
+A session's pushes, its node branches, the check for its remote branch, and the fetch of
+a review's branches reach `origin` only at the addresses Agentty recorded when it made
+the session's worktree, before any agent worked in it. Changing `origin`'s address or
+push address later does not move them, and node branches wait while the session's
+`origin` names another address. A local path inside the project or among the sessions'
+worktrees, where other sessions' agents write, is not recorded. A session with no record
+reads `origin` at its first push and refuses an address on your machine at that point, a
+local path or an SSH address on `localhost`, because a push to a repository on your
+machine runs its hooks there. A branch published to a remote other than `origin` is not
+pushed again.
+
+Every address must be HTTPS, SSH, or a local path, and a relative local path is read
+from the repository's root. A push goes to each push address in turn and stops at the
+first that fails, naming it and the addresses that already took it. The remote-tracking
+branch moves to the pushed commit only from the commit it held before the push, so a
+fetch that moved it meanwhile keeps its commit.
+
+When a session syncs your project's checked-out branch, that branch pushes to the branch
+of its own name on its `pushRemote`, the `remote.pushDefault`, or its upstream's remote,
+read from the repository's configuration; a branch tracking a branch of another name is
+not pushed. A push to a remote other than the upstream's leaves the upstream alone.

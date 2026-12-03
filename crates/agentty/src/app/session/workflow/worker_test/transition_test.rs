@@ -357,7 +357,7 @@ async fn test_apply_turn_result_reports_background_push_failures() {
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Err(ag_git::GitError::CommandFailed {
                     command: "git push origin wt/session-id".to_string(),

@@ -56,10 +56,11 @@ async fn push_session_branch_auth_failure_shows_git_guidance() {
         .with(
             mockall::predicate::eq(PathBuf::from("/tmp/review-session")),
             mockall::predicate::always(),
+            mockall::predicate::eq(crate::test_support::test_origin()),
             mockall::predicate::eq(session::session_branch("session-1")),
             mockall::predicate::eq(ag_git::SessionPushExpectation::Unknown),
         )
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Err(ag_git::GitError::OutputParse(
                     "Git push failed: fatal: could not read Username for 'https://github.com': \
@@ -214,11 +215,12 @@ async fn push_session_branch_uses_custom_remote_branch_name_when_provided() {
         .with(
             mockall::predicate::eq(PathBuf::from("/tmp/review-session")),
             mockall::predicate::always(),
+            mockall::predicate::eq(crate::test_support::test_origin()),
             mockall::predicate::eq("review/custom-branch".to_string()),
             mockall::predicate::eq(ag_git::SessionPushExpectation::Absent),
         )
         .once()
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: ag_git::BranchPushOutcome {

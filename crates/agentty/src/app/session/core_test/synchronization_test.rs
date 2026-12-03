@@ -330,6 +330,7 @@ async fn test_rebase_session_queues_while_branch_operation_is_busy() {
             let repo_root = repo_root.clone();
             Box::pin(async move { Some(repo_root) })
         });
+    crate::test_support::expect_no_origin(&mut mock_git_client);
     mock_git_client
         .expect_create_worktree()
         .times(1)
@@ -527,6 +528,7 @@ async fn test_rebase_session_auto_commits_uncommitted_changes() {
             let repo_root = repo_root.clone();
             Box::pin(async move { Some(repo_root) })
         });
+    crate::test_support::expect_no_origin(&mut mock_git_client);
     mock_git_client
         .expect_create_worktree()
         .times(1)

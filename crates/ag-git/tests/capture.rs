@@ -73,9 +73,8 @@ async fn remote_branch_commits_support_restricted_fetches_and_unfetched_targets(
     // Act
     let (base_commit, source_commit) = client
         .fetch_remote_branch_commits(
-            repository.clone(),
             fs::canonicalize(repository.join(".git"))?,
-            "origin".into(),
+            remote_path.into(),
             "release".into(),
             "review".into(),
         )

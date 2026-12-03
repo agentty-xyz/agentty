@@ -8,9 +8,11 @@ use std::process::Command;
 use tempfile::{TempDir, tempdir};
 
 use crate::error::GitError;
+use crate::remote::{RemoteAddresses, origin_addresses};
 use crate::repo::ProcessAsyncGitCommandRunner;
 use crate::sync::{
-    BranchPushOutcome, SessionBranchPush, SessionPushExpectation, once_held, push_session_branch,
+    BranchPushOutcome, SessionBranchPush, SessionPushExpectation, TrackingRef, once_held,
+    push_session_branch, write_upstream,
 };
 
 /// Branch the session publishes.
@@ -105,13 +107,34 @@ impl Remote {
         std::fs::canonicalize(self.local.join(".git")).expect("Git directory")
     }
 
+    /// The addresses of `origin` as the host records them now.
+    async fn record(&self) -> Result<RemoteAddresses, GitError> {
+        Ok(origin_addresses(self.local.clone())
+            .await?
+            .expect("origin is configured"))
+    }
+
+    /// Pushes to the addresses `origin` has now, as if the host recorded
+    /// them just before.
     async fn try_push(
         &self,
+        expectation: SessionPushExpectation,
+    ) -> Result<SessionBranchPush, GitError> {
+        let recorded = self.record().await?;
+
+        self.push_to(recorded, expectation).await
+    }
+
+    /// Pushes to the `recorded` addresses, whatever `origin` has now.
+    async fn push_to(
+        &self,
+        recorded: RemoteAddresses,
         expectation: SessionPushExpectation,
     ) -> Result<SessionBranchPush, GitError> {
         push_session_branch(
             self.local.clone(),
             self.git_dir(),
+            recorded,
             BRANCH.to_string(),
             expectation,
         )
@@ -707,6 +730,7 @@ async fn a_session_folder_leading_to_another_repository_is_not_pushed() {
     let pushed = push_session_branch(
         remote.local.clone(),
         other.git_dir(),
+        remote.record().await.expect("recorded"),
         BRANCH.to_string(),
         SessionPushExpectation::Absent,
     )
@@ -737,6 +761,7 @@ async fn an_expected_commit_or_branch_name_git_could_misread_is_refused() {
         let pushed = push_session_branch(
             PathBuf::from("repo"),
             PathBuf::from("repo/.git"),
+            web_address(),
             branch.to_string(),
             expectation,
         )
@@ -805,5 +830,140 @@ async fn a_push_with_no_record_to_several_addresses_never_forces() {
     assert_eq!(
         output(&second, &["rev-parse", &format!("refs/heads/{BRANCH}")]),
         ours
+    );
+}
+
+/// An HTTPS address nothing answers at, for checks that run before any
+/// network command.
+fn web_address() -> RemoteAddresses {
+    RemoteAddresses {
+        fetch_url: "https://example.com/repo.git".to_string(),
+        push_urls: vec!["https://example.com/repo.git".to_string()],
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_address_written_after_the_record_is_never_reached() {
+    // Arrange: after the host recorded `origin`, its address and push
+    // address both name a bare repository whose receive hook leaves a mark.
+    let remote = Remote::new();
+    let recorded = remote.record().await.expect("recorded");
+    let trap = remote.directory.path().join("trap.git");
+    git(
+        remote.directory.path(),
+        &["init", "-q", "--bare", "trap.git"],
+    );
+    let mark = remote.directory.path().join("hook-ran");
+    write_hook(
+        &trap.join("hooks/pre-receive"),
+        &format!("#!/bin/sh\ntouch '{}'\n", mark.display()),
+    );
+    git(&remote.local, &["remote", "set-url", "origin", path(&trap)]);
+    git(
+        &remote.local,
+        &["remote", "set-url", "--push", "origin", path(&trap)],
+    );
+    let ours = remote.commit("ours");
+
+    // Act
+    let pushed = remote
+        .push_to(recorded, SessionPushExpectation::Absent)
+        .await;
+
+    // Assert
+    assert_eq!(pushed.expect("pushed"), pushed_as(true, &ours));
+    assert!(!mark.exists(), "the hook of the written address ran");
+    let origin = remote.directory.path().join("origin.git");
+    let branch = format!("refs/heads/{BRANCH}");
+    assert_eq!(output(&origin, &["rev-parse", &branch]), ours);
+    assert_eq!(output(&trap, &["for-each-ref", &branch]), "");
+}
+
+#[tokio::test]
+async fn a_recorded_address_that_is_relative_or_missing_sends_nothing() {
+    // Arrange: one record names `origin` by a relative path, another names
+    // no push address.
+    let remote = Remote::new();
+    remote.commit("ours");
+    let relative = RemoteAddresses {
+        fetch_url: "../origin.git".to_string(),
+        push_urls: vec!["../origin.git".to_string()],
+    };
+    let without_push = RemoteAddresses {
+        push_urls: Vec::new(),
+        ..remote.record().await.expect("recorded")
+    };
+
+    // Act
+    let to_relative = remote
+        .push_to(relative, SessionPushExpectation::Absent)
+        .await;
+    let to_none = remote
+        .push_to(without_push, SessionPushExpectation::Absent)
+        .await;
+
+    // Assert
+    let refused = |pushed: Result<SessionBranchPush, GitError>| {
+        matches!(pushed, Err(GitError::OutputParse(_)))
+    };
+    assert!(refused(to_relative), "a relative address was pushed to");
+    assert!(refused(to_none), "a record without push address pushed");
+    assert_eq!(remote.remote_head(), "", "nothing was sent");
+}
+
+#[tokio::test]
+async fn a_tracking_ref_a_fetch_moved_during_the_push_keeps_the_fetched_commit() {
+    // Arrange: the tracking ref was absent when read; a fetch then set it.
+    let remote = Remote::new();
+    let base = output(&remote.local, &["rev-parse", "HEAD"]);
+    let ours = remote.commit("ours");
+    let tracking = TrackingRef::read(&remote.local, "origin", BRANCH)
+        .await
+        .expect("read");
+    let name = format!("refs/remotes/origin/{BRANCH}");
+    git(&remote.local, &["update-ref", &name, &base]);
+
+    // Act
+    let written = write_upstream(&remote.local, &tracking, (&ours, true)).await;
+
+    // Assert
+    assert!(written.is_ok(), "the moved ref was an error");
+    assert_eq!(output(&remote.local, &["rev-parse", &name]), base);
+    assert_eq!(
+        output(&remote.local, &["config", "branch.main.merge"]),
+        format!("refs/heads/{BRANCH}")
+    );
+}
+
+#[tokio::test]
+async fn a_tracking_ref_that_cannot_be_written_is_an_error() {
+    // Arrange: the ref is still where it was read, but locked.
+    let remote = Remote::new();
+    let ours = remote.commit("ours");
+    let tracking = TrackingRef::read(&remote.local, "origin", BRANCH)
+        .await
+        .expect("read");
+    let lock = remote
+        .local
+        .join(".git/refs/remotes/origin")
+        .join(format!("{BRANCH}.lock"));
+    std::fs::create_dir_all(lock.parent().expect("parent")).expect("directory");
+    std::fs::write(&lock, "").expect("lock");
+
+    // Act
+    let written = write_upstream(&remote.local, &tracking, (&ours, true)).await;
+
+    // Assert
+    assert!(
+        matches!(written, Err(GitError::CommandFailed { .. })),
+        "a locked ref was written"
+    );
+    assert_eq!(
+        output(
+            &remote.local,
+            &["for-each-ref", &format!("refs/remotes/origin/{BRANCH}")]
+        ),
+        ""
     );
 }

@@ -118,6 +118,16 @@ impl ContractRepository {
         fs::canonicalize(self.local.join(".git")).unwrap_or_default()
     }
 
+    /// The addresses of `origin`, as the host records them.
+    fn recorded(&self) -> ag_git::RemoteAddresses {
+        let origin = self.origin.to_string_lossy().into_owned();
+
+        ag_git::RemoteAddresses {
+            fetch_url: origin.clone(),
+            push_urls: vec![origin],
+        }
+    }
+
     /// Returns the path of a sibling entry of `local` and `origin`.
     fn path(&self, name: &str) -> PathBuf {
         self.root.join(name)
@@ -611,9 +621,8 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
             Box::pin(async move {
                 let tips = RealGitClient
                     .fetch_remote_branch_commits(
-                        repository.local.clone(),
                         repository.git_dir(),
-                        "origin".to_string(),
+                        repository.recorded().fetch_url,
                         "main".to_string(),
                         "main".to_string(),
                     )
@@ -1262,6 +1271,7 @@ const REMOTE_CASES: &[ContractCase] = &[
                     .push_session_branch(
                         repository.local.clone(),
                         repository.git_dir(),
+                        repository.recorded(),
                         "review/topic".to_string(),
                         ag_git::SessionPushExpectation::Unknown,
                     )
@@ -1288,15 +1298,15 @@ const REMOTE_CASES: &[ContractCase] = &[
             Box::pin(async move {
                 let main_exists = RealGitClient
                     .remote_branch_exists(
-                        repository.local.clone(),
                         repository.git_dir(),
+                        repository.recorded().fetch_url,
                         "main".to_string(),
                     )
                     .await;
                 let feature_exists = RealGitClient
                     .remote_branch_exists(
-                        repository.local.clone(),
                         repository.git_dir(),
+                        repository.recorded().fetch_url,
                         "feature".to_string(),
                     )
                     .await;
@@ -1305,6 +1315,23 @@ const REMOTE_CASES: &[ContractCase] = &[
             })
         },
         expected: "main=Ok(true) feature=Ok(false)",
+    },
+    ContractCase {
+        operation: "origin_addresses",
+        prepare: KEEP_STANDARD_LAYOUT,
+        observe: |repository| {
+            Box::pin(async move {
+                let addresses = RealGitClient
+                    .origin_addresses(repository.local.clone())
+                    .await;
+
+                format!(
+                    "{}",
+                    addresses.ok().flatten() == Some(repository.recorded())
+                )
+            })
+        },
+        expected: "true",
     },
     ContractCase {
         operation: "current_upstream_reference",

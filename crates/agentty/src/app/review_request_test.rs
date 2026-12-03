@@ -213,20 +213,19 @@ async fn generator_uses_published_review_target_and_applies_current_setting() {
         .await
         .expect("session");
     db.sessions()
-        .record_session_published_push("session", "fork/published", PUSHED_COMMIT)
+        .record_session_published_push("session", "origin/published", PUSHED_COMMIT)
         .await
         .expect("published branch");
     let mut git = MockGitClient::new();
     crate::test_support::expect_session_common_dir(&mut git);
     git.expect_fetch_remote_branch_commits()
         .times(3)
-        .withf(|folder, _, remote, base, source| {
-            folder == Path::new("project")
-                && remote == "fork"
+        .withf(|_, url, base, source| {
+            url == crate::test_support::TEST_ORIGIN
                 && base == "review/parent"
                 && source == "published"
         })
-        .returning(|_, _, _, _, _| Box::pin(async { Ok(("a".repeat(40), "b".repeat(40))) }));
+        .returning(|_, _, _, _| Box::pin(async { Ok(("a".repeat(40), "b".repeat(40))) }));
     git.expect_committed_diff()
         .times(3)
         .withf(|folder, base, source| {
@@ -367,6 +366,21 @@ async fn generator_requires_a_published_ref_with_a_remote_before_reading_evidenc
             .to_string()
             .contains("Published branch reference has no remote")
     );
+
+    // Arrange
+    db.sessions()
+        .record_session_published_push("missing-session", "fork/review/topic", PUSHED_COMMIT)
+        .await
+        .expect("published reference on another remote");
+
+    // Act
+    let error = generator
+        .generate(None, &commit, "main")
+        .await
+        .expect_err("another remote is not read");
+
+    // Assert
+    assert!(error.to_string().contains("published to `fork`"));
 }
 
 /// Verifies parsing keeps the first non-empty line as the title and trims

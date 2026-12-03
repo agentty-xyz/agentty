@@ -827,17 +827,27 @@ impl SessionManager {
     ///
     /// Regular sessions pass the local base branch as the start ref, and forks
     /// pass the source session branch so the new worktree preserves the source
-    /// branch state at fork time.
+    /// branch state at fork time. The addresses of the repository's `origin`
+    /// are recorded for `session_id` first, before any agent works in the
+    /// session; see [`crate::app::node_pull_request::record_session_remote`].
     ///
     /// # Errors
-    /// Returns an error if git worktree creation fails.
+    /// Returns an error if the remote's record cannot be written or git
+    /// worktree creation fails.
     pub(super) async fn create_session_worktree(
         services: &AppServices,
+        session_id: &str,
         folder: &Path,
         repo_root: &Path,
-        worktree_branch: &str,
-        start_ref: &str,
+        (worktree_branch, start_ref): (&str, &str),
     ) -> Result<(), SessionError> {
+        crate::app::node_pull_request::record_session_remote(
+            services.db(),
+            services.git_client().as_ref(),
+            session_id,
+            (repo_root.to_path_buf(), folder.parent().unwrap_or(folder)),
+        )
+        .await?;
         let span = ag_telemetry::Span::child("workspace.prepare");
         span.run(
             async {
@@ -926,10 +936,10 @@ impl SessionManager {
 
         Self::create_session_worktree(
             services,
+            &persisted_session_id,
             &folder,
             &repo_root,
-            &worktree_branch,
-            &base_branch,
+            (&worktree_branch, &base_branch),
         )
         .await?;
 

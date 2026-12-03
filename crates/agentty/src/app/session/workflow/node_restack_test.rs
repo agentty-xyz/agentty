@@ -1121,6 +1121,8 @@ pub(in crate::app::session::workflow) fn real_git(instead: &[&str]) -> ag_git::M
     }
     git.expect_repository_common_dir()
         .returning(|folder| RealGitClient.repository_common_dir(folder));
+    git.expect_origin_addresses()
+        .returning(|folder| RealGitClient.origin_addresses(folder));
     if real("read_commit_range") {
         git.expect_read_commit_range()
             .returning(|folder, base, head| RealGitClient.read_commit_range(folder, base, head));

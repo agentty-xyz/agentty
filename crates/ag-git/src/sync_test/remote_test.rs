@@ -52,8 +52,8 @@ fn advertised_commits_require_exact_refs_and_full_object_ids() {
 
 #[tokio::test]
 async fn remote_branch_commits_fetch_advertised_hashes_and_report_failures() {
-    // Arrange: `review-remote` advertises `release` and `review`; a second
-    // repository names a remote at an address the host does not speak.
+    // Arrange: `review-remote` advertises `release` and `review`; an
+    // `http://` address is one the host does not speak.
     let temp_dir = tempdir().expect("failed to create temp dir");
     let remote_dir = tempdir().expect("failed to create remote temp dir");
     setup_test_git_repo(temp_dir.path());
@@ -71,24 +71,19 @@ async fn remote_branch_commits_fetch_advertised_hashes_and_report_failures() {
     let base = git_command_stdout(remote_dir.path(), &["rev-parse", "release"]);
     let source = git_command_stdout(remote_dir.path(), &["rev-parse", "review"]);
     let git_dir = fs::canonicalize(temp_dir.path().join(".git")).expect("Git directory");
-    run_git_command(
-        temp_dir.path(),
-        &["remote", "add", "plain", "http://example.com/r.git"],
-    );
-    let fetch = |remote: &str, base: &str, source: &str| {
+    let fetch = |url: &str, base: &str, source: &str| {
         fetch_remote_branch_commits(
-            temp_dir.path().to_path_buf(),
             git_dir.clone(),
-            remote.to_string(),
+            url.to_string(),
             (base.to_string(), source.to_string()),
         )
     };
 
     // Act
-    let fetched = fetch("review-remote", "release", "review").await;
-    let no_base = fetch("review-remote", "missing", "review").await;
-    let no_source = fetch("review-remote", "release", "missing").await;
-    let unsafe_address = fetch("plain", "release", "review").await;
+    let fetched = fetch(&remote_path, "release", "review").await;
+    let no_base = fetch(&remote_path, "missing", "review").await;
+    let no_source = fetch(&remote_path, "release", "missing").await;
+    let unsafe_address = fetch("http://user:secret@example.com/r.git", "release", "review").await;
 
     // Assert
     assert_eq!(fetched.expect("fetched commits"), (base, source));
@@ -97,7 +92,9 @@ async fn remote_branch_commits_fetch_advertised_hashes_and_report_failures() {
     };
     assert!(error(no_base).contains("does not advertise review target branch `missing`"));
     assert!(error(no_source).contains("does not advertise published branch `missing`"));
-    assert!(error(unsafe_address).contains("not an HTTPS or SSH address"));
+    let unsafe_address = error(unsafe_address);
+    assert!(unsafe_address.contains("not one Agentty reaches"));
+    assert!(!unsafe_address.contains("secret"));
     assert!(!temp_dir.path().join(".git/FETCH_HEAD").exists());
 }
 
@@ -441,12 +438,15 @@ async fn remote_branch_lookup_checks_isolated_local_remote() {
 
     // Act
     let git_dir = fs::canonicalize(temp_dir.path().join(".git")).expect("Git directory");
-    let exists = remote_branch_exists(temp_dir.path().to_path_buf(), git_dir, "main".to_string())
+    let exists = remote_branch_exists(git_dir.clone(), remote_path.clone(), "main".to_string())
         .await
         .expect("local remote branch lookup should succeed");
+    let relative =
+        remote_branch_exists(git_dir, "origin.git".to_string(), "main".to_string()).await;
 
     // Assert
     assert!(exists);
+    assert!(matches!(relative, Err(GitError::OutputParse(_))));
 }
 
 #[tokio::test]
@@ -970,10 +970,19 @@ async fn a_remote_branch_is_looked_up_where_the_remote_fetches_from() {
     );
 
     // Act
-    let exists = remote_branch_exists(local, git_dir, "main".to_string()).await;
+    let recorded = crate::remote::origin_addresses(local)
+        .await
+        .expect("addresses")
+        .expect("origin");
+    let exists =
+        remote_branch_exists(git_dir, recorded.fetch_url.clone(), "main".to_string()).await;
 
     // Assert
     assert!(exists.expect("lookup"));
+    assert_eq!(
+        recorded.push_urls,
+        vec![fork.to_string_lossy().into_owned()]
+    );
 }
 
 #[tokio::test]
@@ -1025,9 +1034,8 @@ async fn a_push_address_with_a_control_character_sends_nothing() {
 async fn a_review_fetch_that_cannot_reach_or_receive_is_an_error_naming_the_address() {
     // Arrange: `gone` is a folder that holds no repository; `lacking`
     // advertises two branches whose commits it does not have.
-    let (directory, local, git_dir) = checkout_with_two_remotes();
+    let (directory, _local, git_dir) = checkout_with_two_remotes();
     let gone = directory.path().join("gone.git");
-    run_git_command(&local, &["remote", "add", "gone", &gone.to_string_lossy()]);
     let lacking = directory.path().join("origin.git");
     for (branch, hash) in [("release", "1"), ("review", "2")] {
         fs::write(
@@ -1036,18 +1044,17 @@ async fn a_review_fetch_that_cannot_reach_or_receive_is_an_error_naming_the_addr
         )
         .expect("ref");
     }
-    let fetch = |remote: &str| {
+    let fetch = |url: &Path| {
         fetch_remote_branch_commits(
-            local.clone(),
             git_dir.clone(),
-            remote.to_string(),
+            url.to_string_lossy().into_owned(),
             ("release".to_string(), "review".to_string()),
         )
     };
 
     // Act
-    let unreachable = fetch("gone").await;
-    let unreceivable = fetch("origin").await;
+    let unreachable = fetch(&gone).await;
+    let unreceivable = fetch(&lacking).await;
 
     // Assert
     let message =

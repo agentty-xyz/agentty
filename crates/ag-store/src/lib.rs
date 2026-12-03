@@ -68,7 +68,8 @@ pub use sandbox_escape::SandboxEscapeRepository;
 pub use session::{
     ForkSessionSnapshot, LEGACY_SESSION_AGENT_CLEAR_MARKER, PersistedSessionCreation,
     SessionAgentModelRow, SessionDetailRow, SessionFocusedReviewRow, SessionListRow,
-    SessionMessageRow, SessionRepository, SessionReviewAuditRow, SessionRow, SessionTurnMetadata,
+    SessionMessageRow, SessionRemote, SessionRepository, SessionReviewAuditRow, SessionRow,
+    SessionTurnMetadata,
 };
 pub use session_document::SessionDocumentRepository;
 #[cfg(any(test, feature = "test-utils"))]
