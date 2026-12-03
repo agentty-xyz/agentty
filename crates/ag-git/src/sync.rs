@@ -2209,7 +2209,7 @@ async fn commit_all_with_retry(
             }
             CommitAttemptResult::Failed => {
                 return Err(GitError::CommandFailed {
-                    command: "git commit".to_string(),
+                    command: attempt.command().to_string(),
                     stderr: output,
                 });
             }
@@ -2278,6 +2278,15 @@ impl CommitAttempt {
             Self::HookRejected(hook) if hook.modified_files() => CommitAttemptResult::HookModified,
             Self::HookRejected(_) => CommitAttemptResult::Failed,
             Self::Commit(output) => CommitAttemptResult::classify(output, amend_existing_commit),
+        }
+    }
+
+    /// Returns the command a failed attempt reports: the hook that rejected
+    /// the staged changes, or `git commit`.
+    fn command(&self) -> &'static str {
+        match self {
+            Self::HookRejected(_) => PRE_COMMIT_HOOK_LABEL,
+            Self::Commit(_) => "git commit",
         }
     }
 

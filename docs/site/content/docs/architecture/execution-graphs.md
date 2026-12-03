@@ -1,15 +1,15 @@
 +++
 title = "Execution Graphs"
-description = "Validated graph snapshots, durable results, and exact handoffs."
+description = "Why execution graphs are validated snapshots with atomic admission, exact handoffs, and explicit recovery."
 weight = 8
 +++
 
-`ag-session` provides pure contracts for static execution graphs. `ag-store` persists
-their revisions, execution links, and exact result versions. `ag-worker` provides a
-deterministic static executor with atomic storage admission. Agentty adapts writing task
-conversations to its serial session workers, read-only task conversations to a lane
-beside them, and fresh utilities to the concurrent utility worker. Focused review and
-approved `/graph` proposals both run on this executor.
+This page keeps the design reasons and invariants behind execution graphs, and the gate,
+handoff, and focused-review contracts that have no component page of their own. The
+other facts live on the component pages that
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) lists, the
+crate split in the [Module Map](@/docs/architecture/module-map.md), and what the user
+sees in [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals).
 
 ## Graph and Node Identity
 

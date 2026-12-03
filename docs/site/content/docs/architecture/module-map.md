@@ -79,7 +79,9 @@ copies from it into each sandboxed session's `CARGO_HOME`.
   and result bindings, `ag-store` versions, evidence, and atomic admission, and
   `ag-worker` dispatch and resource leases. Agentty owns proposal approval, explicit
   launch, wakeups, and adapters into session workers; focused review owns its own graph
-  construction.
+  construction. See
+  [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) for how the
+  pieces connect.
 - Runtime converts presentation state into typed app requests and applies returned
   navigation effects. `app/` does not import runtime handlers or mutate `AppMode`.
 - `App::view_snapshot()` supplies an immutable frontend view. UI projection cannot

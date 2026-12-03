@@ -89,3 +89,5 @@ See [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals) 
 the user sees, and
 [Execution Graphs](@/docs/architecture/execution-graphs.md#lifecycle-and-explicit-recovery)
 for the design reasons.
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components fit together.

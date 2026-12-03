@@ -2368,6 +2368,74 @@ async fn discard_graph_worktree_confirms() -> E2eResult {
     Ok(())
 }
 
+/// Seeds the restored graph `hook-failure` of one standalone writer whose
+/// commit the repository's `pre-commit` hook rejects every time.
+async fn seed_rejected_commit_writer(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let graph = standalone_graph("hook-failure", &["api"])?;
+    // Room for the turn and every assistance run the commit may start.
+    database
+        .graphs()
+        .launch_graph(&graph, &BTreeMap::from([("calls".into(), 40)]))
+        .await?;
+    let hook = env.workdir.join(".git").join("hooks").join("pre-commit");
+    std::fs::create_dir_all(hook.parent().ok_or("Hooks folder missing")?)?;
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho 'lint....Failed'\necho '- hook id: lint'\necho 'E501 line too \
+         long'\nexit 1\n",
+    )?;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))?;
+
+    install_writer_stub(env, "*'Build api'*")
+}
+
+/// A writer whose commit a hook rejects, whatever assistance tries, fails
+/// with one outcome line in the chat that names the hook and its first
+/// error line; the attempts stay on the node and the status line.
+#[tokio::test]
+async fn graph_node_commit_failure_leaves_one_outcome_line_in_the_chat() -> E2eResult {
+    // Arrange
+    FeatureTest::new("graph_node_commit_failure_leaves_one_outcome_line_in_the_chat")
+        .with_git()
+        .with_terminal_size(160, 40)
+        .setup(|env| Box::pin(seed_rejected_commit_writer(env)))
+        .run(
+            |scenario| {
+                // Act: run the writer, and read the chat once it fails.
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .press_key("q")
+                    .wait_for_text("could not be committed", 60000)
+                    .capture_labeled("outcome", "The chat holds only the outcome line")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let outcome = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(outcome.cols(), outcome.rows());
+                    assertion::assert_text_in_region(
+                        &outcome,
+                        "Node api could not be committed: the pre-commit hook failed: \
+                         lint....Failed",
+                        &full,
+                    );
+                    for hidden in ["Auto-commit assistance", "Commit attempt", "Attempt 1/"] {
+                        assertion::assert_not_visible(&outcome, hidden);
+                    }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// Seeds the restored graph `discard-worktrees` of two standalone writers
 /// like [`seed_discardable_writers`], and records an open draft pull request
 /// `#12` for the worktree of `api`.

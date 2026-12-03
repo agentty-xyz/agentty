@@ -1,39 +1,64 @@
 //! Text the host writes on a forge from commit messages it does not trust:
 //! pull request titles and bodies, and the commit messages of graph nodes,
-//! in which no mention or issue reference is left intact, and no markup can
-//! hide text.
+//! in which no mention or issue reference is left intact, no markup can
+//! hide text, and no marker makes a forge treat the work as a draft or skip
+//! its checks.
 //!
 //! GitHub notifies whoever an `@name` or `@org/team` mention names, links an
 //! `owner/repo#12` reference into that issue's timeline, and closes the
 //! issues a pull request targeting the default branch references after a
-//! closing keyword, such as `Fixes #12`; GitLab adds more keywords and runs a
-//! body line starting with `/` as a quick action. A forge reads them in the
-//! rendered text, where neither a code span nor a backslash escape is a
-//! guarantee, so the cleaners break the text itself, visibly, without
-//! looking for keywords: every `@ alice`, every `# 12` (`\# 12` at a line
-//! start, where `# 12` would be a heading), every `GH- 12`, and every issue
-//! or pull request URL without its scheme or `www.`. Each cleaner is
-//! idempotent: cleaning its output again changes nothing.
+//! closing keyword, such as `Fixes #12`; GitLab adds more keywords, links
+//! `!12`, `&12`, and `GL-12`, mentions `@_name` and `@.name`, resolves
+//! `[label:x]`, and runs a body line starting with `/` as a quick action. A
+//! forge reads them in the rendered text, where neither a code span nor a
+//! backslash escape is a guarantee, so the cleaners break the text itself,
+//! visibly, without looking for keywords: every `@ alice`, every `# 12`
+//! (`\# 12` at a line start, where `# 12` would be a heading), every `! 12`
+//! and `& 12`, every `GH- 12` and `GL- 12`, every `[ label:x]`, and every
+//! issue, pull request, merge request, work item, or epic URL without its
+//! scheme or `www.`. Each cleaner is idempotent: cleaning its output again
+//! changes nothing.
+//!
+//! Markers are broken the same way. A CI skip marker, `[skip ci]`,
+//! `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]` (with a space,
+//! `_`, or `-` between the words) or a `skip-checks:` trailer, in any case,
+//! would let a pull request or a merge request pass with no check run, so it
+//! reads `[ skip ci]` and `skip- checks:`. A title, which a squash merge
+//! turns into a commit subject, and the subject of a commit message lose
+//! every leading draft marker, `[Draft]`, `(Draft)`, `Draft:`, `[WIP]`,
+//! `(WIP)`, and `WIP:`, in any case, and every `fixup!` or `squash!` in
+//! either reads `fixup !`, so a forge does not take a commit for one to
+//! hold back and mark the request a draft. A body drops the info string of
+//! every code fence, since a forge renders a diagram, a map, a table, or a
+//! suggestion from it, and escapes a line-leading `/` as `\/`, as does the body
+//! of a commit message, which a forge can copy into a description.
 //!
 //! Every cleaner runs its steps in one order, and no step after the first
 //! two passes deletes a character between two it keeps, so none can join
 //! what a pass separated: hidden characters are removed first, the only
 //! deletion before the passes; then issue URLs lose their prefixes, a space
 //! standing in where neighbours would join; then a body's markup is broken
-//! and, last, mentions and references, both by inserting characters only.
-//! What follows removes only whitespace before a line break, repeated blank
-//! lines, a diagram's info word at the end of its line, and the tail past
-//! the bound.
+//! and, last, mentions, references, and skip markers, both by inserting
+//! characters only. A title removes its leading markers after that, which
+//! leaves a suffix of text already broken. What follows removes only
+//! whitespace before a line break, repeated blank lines, the info string of
+//! each fence at the end of its line, and the tail past the bound.
 //!
 //! The fence a body closes when it ends inside one is best effort, since
 //! Markdown containers close fences of their own; the host puts its own text
 //! before cleaned text, never after it.
+//!
+//! Not covered, since no rule can tell them from ordinary text: Jira-style
+//! keys such as `ABC-12`, commit IDs, and GitLab's `~label`, `%milestone`,
+//! and `$snippet` links.
 //!
 //! Must be verified against a real forge before first use:
 //! - that a broken mention, reference, or keyword notifies nobody and closes no
 //!   issue, in a body, in a title, and in the squash commit made of them;
 //! - that a URL without its scheme or `www.` links and closes nothing;
 //! - that an escaped line-leading `/` runs no GitLab quick action;
+//! - that a broken skip marker skips no check, and that a `fixup !` in a title
+//!   or subject marks no request a draft;
 //! - that a node's cleaned commit message, pushed with its branch, notifies
 //!   nobody, and that the messages of commits the host did not clean are
 //!   checked before a branch is published.
@@ -48,16 +73,30 @@ pub const FORGE_MARKDOWN_MAX_CHARS: usize = 4_000;
 /// input costs bounded work.
 const INPUT_PER_KEPT_CHAR: usize = 4;
 
-/// Fence info strings GitHub renders as diagrams or maps instead of code.
-const RENDERED_FENCES: [&str; 5] = ["mermaid", "geojson", "topojson", "stl", "math"];
+/// Prefixes that make a forge treat a pull request or a merge request as a
+/// draft, compared without regard to case.
+const DRAFT_MARKERS: [&str; 6] = ["[draft]", "(draft)", "draft:", "[wip]", "(wip)", "wip:"];
+
+/// Words that, before a `!`, make a forge take a commit for one to hold back.
+const AUTOSQUASH_WORDS: [&str; 2] = ["fixup", "squash"];
+
+/// The two words between the brackets of each CI skip marker.
+const SKIP_MARKER_WORDS: [(&str, &str); 5] = [
+    ("skip", "ci"),
+    ("ci", "skip"),
+    ("no", "ci"),
+    ("skip", "actions"),
+    ("actions", "skip"),
+];
 
 /// Returns `raw` as a one-line forge title of at most
 /// [`FORGE_TITLE_MAX_CHARS`] characters: hidden characters removed,
 /// whitespace collapsed, backticks turned into apostrophes, since a squash
 /// merge copies the title into a commit subject where they mean nothing,
-/// and mentions and issue references broken. A title is plain text, so its
-/// markup is kept as written. Returns `None` when nothing is left, and the
-/// caller supplies host text instead.
+/// mentions, issue references, and CI skip markers broken, and leading draft
+/// markers removed, with every `fixup!` or `squash!` broken. A title is
+/// plain text, so its markup is kept as written. Returns `None` when nothing
+/// is left, and the caller supplies host text instead.
 #[must_use]
 pub fn clean_forge_title(raw: &str) -> Option<String> {
     let flat = input(raw, FORGE_TITLE_MAX_CHARS)
@@ -73,7 +112,12 @@ pub fn clean_forge_title(raw: &str) -> Option<String> {
         .filter(|character| !ag_protocol::is_hidden_character(*character))
         .collect::<String>();
     let collapsed = flat.split_whitespace().collect::<Vec<_>>().join(" ");
-    let title = bounded(&neutralized(&collapsed, false), FORGE_TITLE_MAX_CHARS);
+    // Markers go after the references are broken, which can remove a URL
+    // prefix in front of one, and what they leave is a suffix of that text.
+    let title = bounded(
+        &without_draft_markers(&neutralized(&collapsed, false)),
+        FORGE_TITLE_MAX_CHARS,
+    );
 
     (!title.is_empty()).then_some(title)
 }
@@ -82,18 +126,20 @@ pub fn clean_forge_title(raw: &str) -> Option<String> {
 /// [`FORGE_MARKDOWN_MAX_CHARS`] characters: hidden characters removed, every
 /// `<` that could start an HTML tag or comment broken, character references
 /// broken so none spells a character, images and link reference definitions
-/// escaped, a line-leading `/` escaped, diagram fences turned into plain
-/// code and an open fence closed as best effort, trailing whitespace and
-/// repeated blank lines removed, and mentions and issue references broken.
-/// Returns `None` when nothing is left, and the caller supplies host text
-/// instead.
+/// escaped, a line-leading `/` escaped, every fence's info string dropped
+/// and an open fence closed as best effort, trailing whitespace and
+/// repeated blank lines removed, and mentions, issue references, and CI skip
+/// markers broken. Returns `None` when nothing is left, and the caller
+/// supplies host text instead.
 #[must_use]
 pub fn clean_forge_markdown(raw: &str) -> Option<String> {
     let visible = visible_lines(raw);
     // Issue URLs lose their prefixes before markup is broken, so an escape
     // the markup pass writes at a line start cannot be uncovered later.
     let lines = without_repeated_blank_lines(&broken_references(
-        &without_markup(&without_issue_url_prefixes(&visible)),
+        &without_markup(&without_quick_actions(&without_issue_url_prefixes(
+            &visible,
+        ))),
         true,
     ));
     let mut room = FORGE_MARKDOWN_MAX_CHARS;
@@ -119,12 +165,13 @@ pub fn clean_forge_markdown(raw: &str) -> Option<String> {
 /// through the title rules of [`clean_forge_title`], from its first line
 /// that is not blank, cut to [`FORGE_TITLE_MAX_CHARS`] with the rest of that
 /// line dropped; then a blank line and the body as plain text, tabs turned
-/// into spaces, hidden characters removed, mentions and issue references
-/// broken, trailing whitespace and repeated blank lines removed. Subject,
-/// blank line, and body together are at most [`FORGE_MARKDOWN_MAX_CHARS`]
-/// characters, cut mid-line when longer. Git does not render Markdown, so
-/// nothing else is changed. Returns `None` when nothing is left, and the
-/// caller supplies host text instead.
+/// into spaces, hidden characters removed, mentions, issue references, and
+/// CI skip markers broken, a line-leading `/` escaped, trailing whitespace
+/// and repeated blank lines removed. Subject, blank line, and body together
+/// are at most [`FORGE_MARKDOWN_MAX_CHARS`] characters, cut mid-line when
+/// longer. Git does not render Markdown, so nothing else is changed. Returns
+/// `None` when nothing is left, which includes a subject of draft markers
+/// alone, and the caller supplies host text instead.
 ///
 /// The output is a fixed point: cleaning it again returns it unchanged. A
 /// history check compares a stored message against this with the host's
@@ -140,8 +187,10 @@ pub fn clean_forge_commit_message(raw: &str) -> Option<String> {
     // The first line that is not blank holds a visible character once its
     // leading whitespace is gone, so it cleans to a subject.
     let subject = clean_forge_title(lines.next()?.trim_start())?;
-    let body =
-        without_repeated_blank_lines(&neutralized(&lines.collect::<Vec<_>>().join("\n"), false));
+    let body = without_repeated_blank_lines(&without_quick_actions(&neutralized(
+        &lines.collect::<Vec<_>>().join("\n"),
+        false,
+    )));
     let room = FORGE_MARKDOWN_MAX_CHARS.saturating_sub(subject.chars().count() + 2);
     let body = bounded(&body.join("\n"), room);
     if body.is_empty() {
@@ -199,17 +248,12 @@ fn starts_tag(character: char) -> bool {
 
 /// Breaks, in one pass, every `<` that could start an HTML tag or comment,
 /// which keeps the text that looks like one, such as `Vec<String>`, every
-/// character reference, every image, every link reference definition, and
-/// every line-leading `/`, which GitLab runs as a quick action.
+/// character reference, every image, and every link reference definition.
 fn without_markup(text: &str) -> String {
     let characters = text.chars().collect::<Vec<_>>();
     let mut kept = String::with_capacity(text.len() + text.len() / 8);
-    let mut line_start = true;
     for (index, character) in characters.iter().enumerate() {
         let next = characters.get(index + 1).copied();
-        if *character == '/' && line_start {
-            kept.push('\\');
-        }
         kept.push(*character);
         match character {
             '<' if next.is_some_and(starts_tag) => kept.push(' '),
@@ -220,17 +264,33 @@ fn without_markup(text: &str) -> String {
             ']' if next == Some(':') => kept.push('\\'),
             _ => {}
         }
-        line_start = *character == '\n' || (line_start && *character == ' ');
     }
 
     kept
 }
 
-/// Turns every diagram fence of `text` into a plain code fence, inside
-/// block quotes and list items too, and returns the fence that closes one a
-/// top-level fence left open, so cleaned text is less likely to swallow what
-/// follows it. A container closes its own fences, so only top-level ones
-/// are tracked.
+/// `text` with a `\` before each `/` that starts a line or follows only
+/// spaces there, which GitLab runs as a quick action.
+fn without_quick_actions(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            if line[indent..].starts_with('/') {
+                format!("{}\\{}", &line[..indent], &line[indent..])
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Drops the info string of every code fence of `text`, inside block quotes
+/// and list items too, since a forge renders a diagram, a map, a table, or a
+/// suggestion from it, and returns the fence that closes one a top-level
+/// fence left open, so cleaned text is less likely to swallow what follows
+/// it. A container closes its own fences, so only top-level ones are
+/// tracked.
 fn with_plain_fences(text: &str) -> (String, Option<String>) {
     let mut open: Option<String> = None;
     let mut kept = Vec::new();
@@ -255,15 +315,7 @@ fn with_plain_fences(text: &str) -> (String, Option<String>) {
             }
             Some(_) => kept.push(line.to_string()),
             None => {
-                let word = info.split_whitespace().next().unwrap_or_default();
-                let is_rendered = RENDERED_FENCES
-                    .iter()
-                    .any(|rendered| word.eq_ignore_ascii_case(rendered));
-                kept.push(if is_rendered {
-                    format!("{}{marker}", &line[..prefix])
-                } else {
-                    line.to_string()
-                });
+                kept.push(format!("{}{marker}", &line[..prefix]));
                 // An indented fence may sit in a list item, which closes it.
                 if prefix == 0 {
                     open = Some(marker);
@@ -320,20 +372,26 @@ fn fence_marker(line: &str) -> Option<String> {
     (marker.len() >= 3).then_some(marker)
 }
 
-/// Breaks every mention, every issue reference, `#12` and `GH-12` alike,
-/// whatever precedes it, and every issue or pull request URL, in two passes
+/// Breaks every mention, every issue reference, `#12`, `!12`, `&12`, `GH-12`,
+/// and `GL-12` alike, whatever precedes it, every issue, pull request, merge
+/// request, work item, or epic URL, and every CI skip marker, in two passes
 /// of one scan each: the first drops the scheme and `www.` of every issue
-/// URL, the second breaks mentions and references in what is left. Nothing
-/// the second pass writes starts a URL and nothing the first removes hides a
-/// reference from the second, so the result is a fixed point. In
+/// URL, the second breaks mentions, references, and markers in what is left.
+/// Nothing the second pass writes starts a URL and nothing the first removes
+/// hides a reference from the second, so the result is a fixed point. In
 /// `markdown`, a reference that starts a line, after any indentation or
 /// container markers, is written `\# 12`, since `# 12` there is a heading.
 fn neutralized(text: &str, markdown: bool) -> String {
     broken_references(&without_issue_url_prefixes(text), markdown)
 }
 
-/// `text` with every mention and issue reference broken, the second pass of
-/// [`neutralized`], for text whose issue URLs already lost their prefixes.
+/// `text` with every mention, issue reference, and CI skip marker broken,
+/// the second pass of [`neutralized`], for text whose issue URLs already lost
+/// their prefixes. It only inserts, one space after the `@`, `#`, `!`, `&`,
+/// `GH-`, or `GL-` of a reference, after the `[` of a bracketed reference or
+/// marker, and after the `skip-` of a trailer, and a `\` before a `#` that
+/// would start a heading. A space starts no match, so a second pass finds
+/// none.
 fn broken_references(text: &str, markdown: bool) -> String {
     let characters = text.chars().collect::<Vec<_>>();
     let mut kept = String::with_capacity(text.len() + text.len() / 4);
@@ -343,19 +401,30 @@ fn broken_references(text: &str, markdown: bool) -> String {
         let character = characters[index];
         let next = characters.get(index + 1).copied();
         let follows_word = index > 0 && characters[index - 1].is_ascii_alphanumeric();
-        if character == '@' && next.is_some_and(|next| next.is_ascii_alphanumeric()) {
+        if starts_mention(&characters, index) {
             kept.push_str("@ ");
         } else if character == '#' && next.is_some_and(|next| next.is_ascii_digit()) {
             kept.push_str(if markdown && line_start { "\\# " } else { "# " });
+        } else if matches!(character, '!' | '&') && next.is_some_and(|next| next.is_ascii_digit()) {
+            kept.push(character);
+            kept.push(' ');
         } else if !follows_word
-            && character.eq_ignore_ascii_case(&'g')
-            && next.is_some_and(|next| next.eq_ignore_ascii_case(&'h'))
+            && folded(character) == 'g'
+            && next.is_some_and(|next| matches!(folded(next), 'h' | 'l'))
             && characters.get(index + 2) == Some(&'-')
             && characters.get(index + 3).is_some_and(char::is_ascii_digit)
         {
             kept.extend(&characters[index..index + 3]);
             kept.push(' ');
             index += 3;
+            line_start = false;
+            continue;
+        } else if character == '[' && opens_bracketed_reference(&characters, index) {
+            kept.push_str("[ ");
+        } else if is_skip_checks_trailer(&characters, index) {
+            kept.extend(&characters[index..index + SKIP_CHECKS_HEAD]);
+            kept.push(' ');
+            index += SKIP_CHECKS_HEAD;
             line_start = false;
             continue;
         } else {
@@ -368,9 +437,134 @@ fn broken_references(text: &str, markdown: bool) -> String {
     kept
 }
 
-/// Path segments that make a URL an issue's, a pull request's, or a merge
-/// request's when a digit follows them.
-const ISSUE_URL_SEGMENTS: [&str; 4] = ["/issues/", "/pull/", "/pulls/", "/merge_requests/"];
+/// `character` for a comparison without regard to case: lowercase ASCII, and
+/// the two letters Unicode case folding makes of an ASCII `s` and `k`.
+fn folded(character: char) -> char {
+    match character {
+        '\u{17f}' => 's',
+        '\u{212a}' => 'k',
+        other => other.to_ascii_lowercase(),
+    }
+}
+
+/// Where `expected`, which is lowercase, ends in `characters` when it starts
+/// at `at`, without regard to case.
+fn word_at(characters: &[char], at: usize, expected: &str) -> Option<usize> {
+    let end = at + expected.chars().count();
+    let window = characters.get(at..end)?;
+
+    window
+        .iter()
+        .map(|character| folded(*character))
+        .eq(expected.chars())
+        .then_some(end)
+}
+
+/// Whether the `@` at `at` starts a mention: a name follows it that starts
+/// with a letter, a digit, an underscore, or dots and then one of those or a
+/// hyphen.
+fn starts_mention(characters: &[char], at: usize) -> bool {
+    if characters[at] != '@' {
+        return false;
+    }
+    let after = &characters[at + 1..];
+    let dots = after
+        .iter()
+        .take_while(|character| **character == '.')
+        .count();
+
+    after.get(dots).is_some_and(|name| {
+        name.is_ascii_alphanumeric() || *name == '_' || (dots > 0 && *name == '-')
+    })
+}
+
+/// Whether the `[` at `at` opens a label reference or a CI skip marker: the
+/// word `label` and a colon follow it, or two words of a skip marker with
+/// spaces, underscores, or hyphens between them and a `]` after them.
+fn opens_bracketed_reference(characters: &[char], at: usize) -> bool {
+    word_at(characters, at + 1, "label:").is_some()
+        || SKIP_MARKER_WORDS.iter().any(|(first, second)| {
+            let Some(after_first) = word_at(characters, at + 1, first) else {
+                return false;
+            };
+            let after_gap = after_first
+                + characters[after_first..]
+                    .iter()
+                    .take_while(|character| {
+                        character.is_whitespace() || matches!(**character, '_' | '-')
+                    })
+                    .count();
+
+            after_gap > after_first
+                && word_at(characters, after_gap, second)
+                    .is_some_and(|end| characters.get(end) == Some(&']'))
+        })
+}
+
+/// The length of `skip-`, after which a `skip-checks:` trailer is broken.
+const SKIP_CHECKS_HEAD: usize = 5;
+
+/// Whether `skip-checks`, which a forge reads before a colon as a trailer
+/// that skips checks, starts at `at`, with whitespace on its line allowed
+/// before the colon.
+fn is_skip_checks_trailer(characters: &[char], at: usize) -> bool {
+    word_at(characters, at, "skip-checks").is_some_and(|end| {
+        characters[end..]
+            .iter()
+            .find(|character| !character.is_whitespace() || **character == '\n')
+            == Some(&':')
+    })
+}
+
+/// `text` without its leading draft markers, which a forge reads as a request
+/// to hold the work back, and with the `!` of every `fixup!` and `squash!`
+/// set off by a space, which a forge reads anywhere in a title as a commit to
+/// hold back. Each marker is followed by whitespace that goes with it, so the
+/// rest starts at visible text.
+fn without_draft_markers(text: &str) -> String {
+    let characters = text.chars().collect::<Vec<_>>();
+    let mut start = 0;
+    while let Some(end) = DRAFT_MARKERS
+        .iter()
+        .find_map(|marker| word_at(&characters, start, marker))
+    {
+        start = end
+            + characters[end..]
+                .iter()
+                .take_while(|character| character.is_whitespace())
+                .count();
+    }
+    let rest = &characters[start..];
+    let mut kept = String::with_capacity(text.len() + 1);
+    let mut index = 0;
+    while index < rest.len() {
+        let marker_end = AUTOSQUASH_WORDS
+            .iter()
+            .find_map(|word| word_at(rest, index, word))
+            .filter(|end| rest.get(*end) == Some(&'!'));
+        if let Some(end) = marker_end {
+            kept.extend(&rest[index..end]);
+            kept.push(' ');
+            index = end;
+        } else {
+            kept.push(rest[index]);
+            index += 1;
+        }
+    }
+
+    kept
+}
+
+/// Path segments that make a URL an issue's, a pull request's, a merge
+/// request's, a work item's, or an epic's when a digit follows them.
+const ISSUE_URL_SEGMENTS: [&str; 6] = [
+    "/issues/",
+    "/pull/",
+    "/pulls/",
+    "/merge_requests/",
+    "/work_items/",
+    "/epics/",
+];
 
 /// Characters that end a URL.
 const URL_DELIMITERS: &str = "<>()[]|`\"'";

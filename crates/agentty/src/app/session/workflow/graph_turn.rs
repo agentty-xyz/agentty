@@ -23,6 +23,7 @@ use super::post_turn::{PostTurnContext, TurnFinalizerContext};
 use super::task::{SessionTaskService, TaskWorktreeCommit};
 use super::worker::{SessionWorkerContext, TurnMetadata};
 use super::{StatusTransition, isolation, post_turn, session_document, turn};
+use crate::app::node_commit::NodeCommitSteps;
 use crate::app::service::SessionRunFactory;
 use crate::app::session::SessionError;
 use crate::app::{platform_sync, spawn};
@@ -412,6 +413,22 @@ async fn apply_effects(
     transcript.append_message(SessionMessageKind::UserPrompt, &prompt.agent_text());
     transcript.append_message(SessionMessageKind::AssistantAnswer, &response.answer);
     post.transcript = Arc::new(Mutex::new(transcript));
+    // The node's commit steps belong to the node, not to the session chat,
+    // which gets only the outcome of a failure: the node's own transcript
+    // above is a throwaway.
+    post.node_commit = Some(NodeCommitSteps::new(
+        context.graph_activity.node_commits(),
+        (
+            context.session_id.as_str(),
+            &dispatch.record.graph_id,
+            &dispatch.node.id,
+        ),
+        (
+            context.app_event_tx.clone(),
+            context.session_update_versions.clone(),
+        ),
+        (context.db.clone(), Arc::clone(&context.transcript)),
+    ));
     let base_commit = match task.task_worktree() {
         Some(worktree) => {
             // The node's commit hooks run in its own runtime's sandbox, since
