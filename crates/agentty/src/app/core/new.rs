@@ -149,14 +149,7 @@ impl App {
             Self::load_settings(&repositories, &services, startup.active_project_id).await;
         let (sessions, review_cache, recoverable, review_watch) =
             Self::load_startup_sessions_and_reviews(&services, &clients, &startup).await?;
-        let projects = crate::app::project::ProjectManager::new(
-            startup.active_project_id,
-            startup.active_project_name,
-            startup.startup_git_branch,
-            startup.startup_git_upstream_ref,
-            startup.project_items,
-            startup.startup_working_dir,
-        );
+        let (projects, tabs) = Self::startup_projects_and_tabs(startup);
 
         let sync_context = Self::sync_context_for(&projects, &services, &sessions);
         let (sync_handle, sync_task) =
@@ -174,7 +167,7 @@ impl App {
             needs_redraw: true,
             settings,
             settings_presentation: SettingsPresentationState::default(),
-            tabs: crate::app::tab::TabManager::new(startup.initial_tab),
+            tabs,
             current_version_display_text,
             prompt_progress: std::collections::HashMap::new(),
             diff_comment_progress: std::collections::HashMap::new(),
@@ -224,6 +217,29 @@ impl App {
             tmux_client: clients.tmux_client,
         };
         Ok(app.complete_startup(recoverable, sync_task, sweep).await)
+    }
+
+    /// Splits the loaded startup project context into the project manager and
+    /// the tab manager opened on its initial tab.
+    fn startup_projects_and_tabs(
+        startup: StartupProjectContext,
+    ) -> (
+        crate::app::project::ProjectManager,
+        crate::app::tab::TabManager,
+    ) {
+        let projects = crate::app::project::ProjectManager::new(
+            startup.active_project_id,
+            startup.active_project_name,
+            startup.startup_git_branch,
+            startup.startup_git_upstream_ref,
+            startup.project_items,
+            startup.startup_working_dir,
+        );
+
+        (
+            projects,
+            crate::app::tab::TabManager::new(startup.initial_tab),
+        )
     }
 
     /// Builds a disabled platform sign-in that shares the browser and
