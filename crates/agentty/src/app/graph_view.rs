@@ -653,6 +653,21 @@ impl GraphViewAction {
         }))
     }
 
+    /// A retry of a node whose work is done and uncommitted runs only its
+    /// commit; guidance on it, like any other continuation, runs its turn
+    /// again.
+    fn retry_commit_when_uncommitted(
+        kind: GraphNodeContinuation,
+        status: GraphNodeStatus,
+    ) -> GraphNodeContinuation {
+        match kind {
+            GraphNodeContinuation::Retry if status == GraphNodeStatus::Uncommitted => {
+                GraphNodeContinuation::RetryCommit
+            }
+            kind => kind,
+        }
+    }
+
     /// Builds the mutation that applies this action to `target`, refusing
     /// an action `target` does not take. Every frontend admits the same
     /// mutation for the same action.
@@ -750,7 +765,7 @@ impl GraphViewAction {
                             .ok_or("No execution selected")?
                             .clone(),
                         graph_id: graph.id.clone(),
-                        kind,
+                        kind: Self::retry_commit_when_uncommitted(kind, node.status),
                         node_id: node.node_id.clone(),
                         revision: graph.revision,
                     }),

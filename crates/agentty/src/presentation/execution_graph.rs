@@ -597,7 +597,10 @@ impl<'a> GraphActionTarget<'a> {
         let parked = self.node_progress().is_some_and(|progress| {
             matches!(
                 progress.status,
-                GraphNodeStatus::Succeeded | GraphNodeStatus::Failed | GraphNodeStatus::Cancelled
+                GraphNodeStatus::Succeeded
+                    | GraphNodeStatus::Failed
+                    | GraphNodeStatus::Uncommitted
+                    | GraphNodeStatus::Cancelled
             ) && !progress.executions.is_empty()
         });
 
@@ -654,7 +657,10 @@ impl<'a> GraphActionTarget<'a> {
             && progress.status != ExecutionGraphStatus::Cancelled
             && matches!(
                 current.status,
-                GraphNodeStatus::Succeeded | GraphNodeStatus::Failed | GraphNodeStatus::Cancelled
+                GraphNodeStatus::Succeeded
+                    | GraphNodeStatus::Failed
+                    | GraphNodeStatus::Uncommitted
+                    | GraphNodeStatus::Cancelled
             )
             && !current.executions.is_empty()
             && takes_revision_guidance(&graph.nodes, progress, &node.id)
@@ -668,7 +674,9 @@ impl<'a> GraphActionTarget<'a> {
             && self.node_progress().is_some_and(|node| {
                 matches!(
                     node.status,
-                    GraphNodeStatus::Failed | GraphNodeStatus::Cancelled
+                    GraphNodeStatus::Failed
+                        | GraphNodeStatus::Uncommitted
+                        | GraphNodeStatus::Cancelled
                 ) && !node.executions.is_empty()
             })
     }

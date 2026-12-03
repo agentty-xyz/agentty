@@ -10,8 +10,8 @@ use ag_contracts::{
     TurnContinuation, TurnRequest,
 };
 use ag_session::{
-    EnvId, GraphExecutionRef, GraphPostProcessing, GraphWorkspaceAccess, SessionDocumentAuthor,
-    TaskWorktreeId, TranscriptNotice, node_question_notice,
+    AgentKind, EnvId, GraphExecutionRef, GraphPostProcessing, GraphWorkspaceAccess,
+    SessionDocumentAuthor, TaskWorktreeId, TranscriptNotice, node_question_notice,
 };
 use ag_worker::{GraphEnvLocation, GraphRunRequest, RunClient};
 use async_trait::async_trait;
@@ -241,6 +241,33 @@ impl GraphTaskEnvironment {
     }
 }
 
+/// Whether the execution `execution` only commits the saved turn of its
+/// node instead of running a turn.
+async fn retries_commit(
+    context: &SessionWorkerContext,
+    execution: &GraphExecutionRef,
+) -> Result<bool, SessionError> {
+    Ok(context
+        .db
+        .graphs()
+        .execution_history(execution)
+        .await?
+        .is_some_and(|history| history.retries_commit))
+}
+
+/// The provider conversation a turn of `kind` leaves for its instructions,
+/// for the agents that keep one.
+fn instruction_conversation_id(
+    kind: AgentKind,
+    provider_conversation_id: Option<&str>,
+) -> Option<String> {
+    if ag_worker::uses_persistent_session(kind) {
+        ag_contracts::normalize_instruction_conversation_id(provider_conversation_id)
+    } else {
+        None
+    }
+}
+
 async fn execute(
     context: &SessionWorkerContext,
     run_client: Arc<dyn RunClient>,
@@ -257,6 +284,10 @@ async fn execute(
         graph_id: dispatch.record.graph_id.clone(),
         node_id: dispatch.node.id.clone(),
     };
+    // A node whose turn is saved and whose commit failed runs no turn again.
+    if retries_commit(context, &dispatch.record.execution).await? {
+        return commit_saved_turn(context, run_client, (task, attempt_id)).await;
+    }
     let (prepared, effects_prompt) = tokio::select! {
         biased;
         () = task.cancellation.cancelled() => return Err(stopped()),
@@ -298,14 +329,10 @@ async fn execute(
     saved_response.notes.clear();
     saved_response.graph_directives.clear();
     let body = serde_json::json!(saved_response).to_string();
-    let instruction_conversation_id =
-        if ag_worker::uses_persistent_session(dispatch.node.agent.kind()) {
-            ag_contracts::normalize_instruction_conversation_id(
-                result.provider_conversation_id.as_deref(),
-            )
-        } else {
-            None
-        };
+    let instruction_conversation_id = instruction_conversation_id(
+        dispatch.node.agent.kind(),
+        result.provider_conversation_id.as_deref(),
+    );
     let recorded = context
         .db
         .graphs()
@@ -335,7 +362,7 @@ async fn execute(
             run_client,
             (task, attempt_id),
             &effects_prompt,
-            &result.assistant_message,
+            &result.assistant_message.answer,
         )
         .await?;
     }
@@ -350,6 +377,52 @@ async fn execute(
         .body
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(body);
+
+    Ok(())
+}
+
+/// Commits again the work of a node whose turn an earlier attempt saved and
+/// whose commit failed, without running the turn.
+///
+/// The saved response is the node's response: the commit message and the
+/// settlement read it as the turn itself would have. The turn's notes are
+/// not saved with it, so none are published.
+async fn commit_saved_turn(
+    context: &SessionWorkerContext,
+    run_client: Arc<dyn RunClient>,
+    (task, attempt_id): (&GraphTaskCommand, &str),
+) -> Result<(), SessionError> {
+    let dispatch = &task.request.dispatch;
+    let saved = context
+        .db
+        .graphs()
+        .load_task_turn(&dispatch.record.execution)
+        .await?
+        .ok_or(SessionError::Workflow(
+            "The node's saved turn is missing".into(),
+        ))?;
+    if dispatch.node.execution.post_processing == GraphPostProcessing::SessionWorkflow
+        && !task.request.permission_mode.is_read_only()
+    {
+        let answer = serde_json::from_str::<serde_json::Value>(&saved.assistant_message)
+            .ok()
+            .and_then(|response| response["answer"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        apply_effects(
+            context,
+            run_client,
+            (task, attempt_id),
+            &graph_prompt(&task.request, None, &[], None),
+            &answer,
+        )
+        .await?;
+    }
+    check_cancellation(&task.cancellation)?;
+    *task
+        .completion
+        .body
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(saved.assistant_message);
 
     Ok(())
 }
@@ -390,7 +463,7 @@ async fn apply_effects(
     run_client: Arc<dyn RunClient>,
     (task, attempt_id): (&GraphTaskCommand, &str),
     prompt: &TurnPrompt,
-    response: &ag_protocol::AgentResponse,
+    answer: &str,
 ) -> Result<(), SessionError> {
     let dispatch = &task.request.dispatch;
     let run_client = ag_worker::scoped_client(
@@ -411,7 +484,7 @@ async fn apply_effects(
         PostTurnContext::from_worker(context, run_client, task.cancellation.as_ref().clone());
     let mut transcript = SessionTranscript::ephemeral(Vec::<SessionMessage>::new());
     transcript.append_message(SessionMessageKind::UserPrompt, &prompt.agent_text());
-    transcript.append_message(SessionMessageKind::AssistantAnswer, &response.answer);
+    transcript.append_message(SessionMessageKind::AssistantAnswer, answer);
     post.transcript = Arc::new(Mutex::new(transcript));
     // The node's commit steps belong to the node, not to the session chat,
     // which gets only the outcome of a failure: the node's own transcript

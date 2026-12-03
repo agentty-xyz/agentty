@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use crate::hook::PRE_COMMIT_HOOK_LABEL;
 use crate::rebase;
 
 /// Typed error returned by git infrastructure operations.
@@ -140,6 +141,38 @@ impl GitError {
     pub fn is_index_locked(&self) -> bool {
         matches!(self, Self::CommandFailed { stderr, .. } if rebase::is_git_index_lock_error(stderr))
     }
+
+    /// Returns whether the `pre-commit` hook could not run at all because a
+    /// tool it starts is missing from the commit environment.
+    ///
+    /// The hook reports no change to repair, so editing the files cannot fix
+    /// it: the tool has to be installed, or put on the hook's `PATH`.
+    #[must_use]
+    pub fn is_pre_commit_tool_missing(&self) -> bool {
+        matches!(
+            self,
+            Self::CommandFailed { command, stderr }
+                if command == PRE_COMMIT_HOOK_LABEL && reports_missing_tool(stderr)
+        )
+    }
+}
+
+/// Lowercase fragments with which a shell reports a command it cannot find.
+const MISSING_TOOL_MARKERS: [&str; 3] = [
+    "command not found",
+    "executable file not found",
+    ": not found",
+];
+
+/// Returns whether `output` has a line that says a shell or `env` found no
+/// such command.
+fn reports_missing_tool(output: &str) -> bool {
+    output.to_lowercase().lines().any(|line| {
+        MISSING_TOOL_MARKERS
+            .iter()
+            .any(|marker| line.contains(marker))
+            || (line.trim_start().starts_with("env:") && line.contains("no such file or directory"))
+    })
 }
 
 #[cfg(test)]

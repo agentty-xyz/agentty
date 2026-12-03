@@ -987,6 +987,34 @@ fn a_node_that_is_committing_shows_its_step_on_its_row_and_its_attempts_in_its_d
 }
 
 #[test]
+fn an_uncommitted_node_says_its_work_is_done_and_offers_to_commit_it_again() {
+    // Arrange
+    let mut failed = graph_view();
+    failed.progress.as_mut().expect("progress").nodes[0].status = GraphNodeStatus::Failed;
+    let mut uncommitted = graph_view();
+    let node = &mut uncommitted.progress.as_mut().expect("progress").nodes[0];
+    node.status = GraphNodeStatus::Uncommitted;
+    node.last_error = Some("Node `first` could not be committed".into());
+
+    // Act
+    let shown = details(&uncommitted);
+    let controls = actions(&uncommitted);
+    let failed_shown = details(&failed);
+    let failed_controls = actions(&failed);
+
+    // Assert
+    assert!(shown.contains("Status: Uncommitted | Attempts: 1\n"));
+    assert!(shown.contains(
+        "Work done, not committed: `t` commits it again without running the turn\nError: Node \
+         `first` could not be committed\n"
+    ));
+    assert!(controls.contains(&"t retry commit"));
+    assert!(!controls.contains(&"t retry node"));
+    assert!(!failed_shown.contains("Work done"));
+    assert!(failed_controls.contains(&"t retry node"));
+}
+
+#[test]
 fn a_pull_request_without_an_address_shows_no_address_and_no_stack() {
     // Arrange
     let mut view = graph_view();

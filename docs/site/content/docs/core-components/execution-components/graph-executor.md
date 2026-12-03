@@ -74,6 +74,32 @@ cleaned like any other excerpt: hidden characters are removed, credentials are r
 and it is shortened. A commit that fails for another reason reports its own first line.
 The node's attempts are not written to any transcript.
 
+A hook that cannot run at all, because a tool it starts is missing from the commit
+environment, is reported as an environment problem on the first attempt: commit
+assistance edits files, which cannot install the tool, so it spends no attempt.
+
+### Retrying Only the Commit
+
+A node whose turn succeeded and whose follow-up steps then failed keeps its saved
+response. The node waits as `Uncommitted`, which says its work is done and uncommitted,
+instead of `Failed`:
+
+- Its graph stays `Blocked` or `Paused`, so it stays resumable, instead of failing.
+- Its dependents wait, as they do for a failed prerequisite.
+- A retry (`t` in the inspector, or `Retry` in the session API) runs only those steps on
+  the saved response: no turn, no provider call for it, and no second charge of its
+  usage. The attempt commits on top of the work in the node's worktree and settles the
+  node with the saved response.
+- A retry that fails again leaves the node `Uncommitted`, so it can be retried again.
+  Revision guidance on the node still runs its turn again.
+- The turn's notes were not saved with its response, so a retry that only commits adds
+  none to the session notes.
+- The orchestrator has no retry directive, so it cannot ask for this retry.
+
+The state is derived, not stored: a node is uncommitted while its latest execution
+failed after its turn was saved, which covers an interrupted application too. See the
+[execution graph](@/docs/core-components/durable-components/execution-graph.md#node-states).
+
 ## Contexts and Lanes
 
 `GraphContext::TaskConversation` gives each node its own task, whose attempts keep an

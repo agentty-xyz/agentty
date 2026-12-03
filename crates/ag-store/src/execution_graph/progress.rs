@@ -153,6 +153,10 @@ impl SqliteGraphRepository {
                         GraphNodeStatus::Failed
                     }
                 }
+                // A failure after the turn was saved left its work to commit.
+                "failed" if Self::saved_turn_id(connection, id).await?.is_some() => {
+                    GraphNodeStatus::Uncommitted
+                }
                 _ => GraphNodeStatus::Failed,
             };
             let results: Vec<(String, String, String)> = sqlx::query_as(

@@ -1968,11 +1968,13 @@ pub(super) fn project_unsettled_nodes_running(
     unsettled: &[GraphExecutionRef],
 ) {
     for node in &mut progress.nodes {
-        if node.status == GraphNodeStatus::Failed
-            && node
-                .executions
-                .last()
-                .is_some_and(|execution| unsettled.contains(execution))
+        if matches!(
+            node.status,
+            GraphNodeStatus::Failed | GraphNodeStatus::Uncommitted
+        ) && node
+            .executions
+            .last()
+            .is_some_and(|execution| unsettled.contains(execution))
         {
             node.status = GraphNodeStatus::Running;
             node.last_error = None;

@@ -16,7 +16,10 @@ use std::sync::Arc;
 use ag_contracts::test_support::token_usage;
 use ag_contracts::{PermissionMode, ProviderCallBudget};
 use ag_protocol::ProtocolRequestProfile;
-use ag_session::{AgentModel, GraphContext, GraphResultState, GraphWorkspaceAccess};
+use ag_session::{
+    AgentModel, ExecutionGraphStatus, GraphContext, GraphNodeContinuation, GraphNodeStatus,
+    GraphResultState, GraphWorkspaceAccess,
+};
 use ag_store::{Database, GraphEvidence, TaskAgentTurnMetadata};
 use ag_worker::{
     GraphAdmission, GraphExecutor, GraphResources, GraphUtilityRunner, HeartbeatClock, RunScope,
@@ -198,6 +201,378 @@ async fn graph_task_history_is_immutable_and_accounts_usage_before_effects()
     );
 
     Ok(())
+}
+
+#[tokio::test]
+async fn a_node_that_fails_after_saving_its_turn_is_uncommitted_and_retries_only_its_commit()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let TaskHistoryFixture {
+        database,
+        dispatch,
+        metadata,
+        ..
+    } = task_history_fixture().await?;
+    let first = fail_after_saving_turn(&database, &dispatch, &metadata).await?;
+
+    // Act
+    let progress = database.graphs().progress("graph").await?.ok_or("graph")?;
+
+    // Assert: the node keeps its failure words and does not fail its graph.
+    assert_eq!(progress.nodes[0].status, GraphNodeStatus::Uncommitted);
+    assert_eq!(
+        progress.nodes[0].last_error.as_deref(),
+        Some("effects failed")
+    );
+    assert_eq!(progress.status, ExecutionGraphStatus::Blocked);
+
+    // Act: the commit alone is retried, and fails again.
+    let second = retry_commit_and_claim(&database, &first).await?;
+    let waiting = database.graphs().progress("graph").await?.ok_or("graph")?;
+    let history = database
+        .graphs()
+        .execution_history(&second.record.execution)
+        .await?
+        .ok_or("history")?;
+    let reused = database
+        .graphs()
+        .load_task_turn(&second.record.execution)
+        .await?;
+    let again = fail_attempt(&database, &second).await?;
+
+    // Assert: the retry stands on the saved turn, with no turn of its own.
+    assert_eq!(waiting.nodes[0].status, GraphNodeStatus::Running);
+    assert!(history.retries_commit);
+    assert_eq!(reused, Some(metadata.clone()));
+    let own_turns: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_graph_task_turn")
+        .fetch_one(database.pool())
+        .await?;
+    assert_eq!(own_turns, 1);
+    assert_eq!(again.status, GraphNodeStatus::Uncommitted);
+    let usage: (i64, i64) = sqlx::query_as(
+        "SELECT input_tokens, output_tokens FROM session_usage WHERE session_id = 'session'",
+    )
+    .fetch_one(database.pool())
+    .await?;
+    assert_eq!(usage, (3, 7));
+
+    // Act: a retry of that retry stands on the same turn.
+    let third = retry_commit_and_claim(&database, &second).await?;
+    let chained = database
+        .graphs()
+        .load_task_turn(&third.record.execution)
+        .await?;
+
+    // Assert
+    assert_eq!(chained, Some(metadata));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreadable_commit_retry_request_fails_progress_instead_of_guessing()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let TaskHistoryFixture {
+        database,
+        dispatch,
+        metadata,
+        ..
+    } = task_history_fixture().await?;
+    let first = fail_after_saving_turn(&database, &dispatch, &metadata).await?;
+    let second = retry_commit_and_claim(&database, &first).await?;
+    fail_attempt(&database, &second).await?;
+    sqlx::query("UPDATE execution_graph_continuation SET request = 'invalid'")
+        .execute(database.pool())
+        .await?;
+
+    // Act
+    let progress = database.graphs().progress("graph").await;
+
+    // Assert
+    assert!(progress.is_err());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn running_the_turn_again_after_a_commit_retry_replays_no_commit_request()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let TaskHistoryFixture {
+        database,
+        dispatch,
+        metadata,
+        ..
+    } = task_history_fixture().await?;
+    let first = fail_after_saving_turn(&database, &dispatch, &metadata).await?;
+    let second = retry_commit_and_claim(&database, &first).await?;
+    fail_attempt(&database, &second).await?;
+
+    // Act: a full retry still runs the whole turn.
+    database
+        .graphs()
+        .continue_node(&continue_request(&second, GraphNodeContinuation::Retry))
+        .await?;
+    let GraphAdmission::Claimed(third) = database
+        .graph_dispatch()
+        .claim(
+            "graph",
+            NonZeroU64::MIN,
+            "first",
+            &uuid::Uuid::new_v4().to_string(),
+            &workspace(),
+        )
+        .await?
+    else {
+        return Err("retry was not admitted".into());
+    };
+    let history = database
+        .graphs()
+        .execution_history(&third.record.execution)
+        .await?
+        .ok_or("history")?;
+
+    // Assert
+    assert!(!history.retries_commit);
+    assert!(history.text.contains("observed before failed effects"));
+    assert!(!history.text.contains("Commit the work"));
+    assert_eq!(
+        database
+            .graphs()
+            .load_task_turn(&third.record.execution)
+            .await?,
+        None
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_retry_needs_a_failed_task_execution_with_a_saved_turn()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let TaskHistoryFixture {
+        database,
+        dispatch,
+        metadata,
+        ..
+    } = task_history_fixture().await?;
+    let ag_session::GraphExecutionRef::TaskAttempt { operation_id, .. } =
+        &dispatch.record.execution
+    else {
+        return Err("task execution expected".into());
+    };
+    database
+        .operations()
+        .mark_session_operation_running(operation_id)
+        .await?;
+    let retry_commit = |dispatch: &ag_worker::GraphDispatch| {
+        continue_request(dispatch, GraphNodeContinuation::RetryCommit)
+    };
+
+    // Act / Assert: a running execution has nothing to commit again.
+    assert_commit_refused(
+        database
+            .graphs()
+            .continue_node(&retry_commit(&dispatch))
+            .await,
+    );
+
+    // Act / Assert: a failure before the turn was saved leaves nothing to
+    // commit.
+    database
+        .graph_dispatch()
+        .fail(&dispatch.record, "provider failed")
+        .await?;
+    let before = database.graphs().progress("graph").await?.ok_or("graph")?;
+    assert_eq!(before.nodes[0].status, GraphNodeStatus::Failed);
+    assert_commit_refused(
+        database
+            .graphs()
+            .continue_node(&retry_commit(&dispatch))
+            .await,
+    );
+
+    // Act / Assert: a settled one stays final.
+    let settled = settled_task_fixture(&metadata).await?;
+    assert_commit_refused(
+        settled
+            .database
+            .graphs()
+            .continue_node(&retry_commit(&settled.dispatch))
+            .await,
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_retry_refuses_utility_runs() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let database = Database::in_memory().await?;
+    populate(&database).await?;
+    database.graphs().save_graph(&graph(), None).await?;
+    let GraphAdmission::Claimed(dispatch) = database
+        .graph_dispatch()
+        .claim("graph", NonZeroU64::MIN, "first", "utility", &workspace())
+        .await?
+    else {
+        return Err("utility was not admitted".into());
+    };
+    database
+        .graph_dispatch()
+        .fail(&dispatch.record, "provider failed")
+        .await?;
+
+    // Act
+    let result = database
+        .graphs()
+        .continue_node(&continue_request(
+            &dispatch,
+            GraphNodeContinuation::RetryCommit,
+        ))
+        .await;
+
+    // Assert
+    assert_commit_refused(result);
+
+    Ok(())
+}
+
+/// Saves the node's turn under a running claim, then fails its effects.
+async fn fail_after_saving_turn(
+    database: &Database,
+    dispatch: &ag_worker::GraphDispatch,
+    metadata: &TaskAgentTurnMetadata,
+) -> Result<ag_worker::GraphDispatch, Box<dyn Error>> {
+    let ag_session::GraphExecutionRef::TaskAttempt { operation_id, .. } =
+        &dispatch.record.execution
+    else {
+        return Err("task execution expected".into());
+    };
+    database
+        .operations()
+        .mark_session_operation_running(operation_id)
+        .await?;
+    assert!(
+        database
+            .graphs()
+            .record_task_turn(dispatch, metadata)
+            .await?
+    );
+    database
+        .graph_dispatch()
+        .fail(&dispatch.record, "effects failed")
+        .await?;
+
+    Ok(dispatch.clone())
+}
+
+/// Fails the running claim of `dispatch` and reads its node's progress.
+async fn fail_attempt(
+    database: &Database,
+    dispatch: &ag_worker::GraphDispatch,
+) -> Result<ag_session::GraphNodeProgress, Box<dyn Error>> {
+    database
+        .graph_dispatch()
+        .fail(&dispatch.record, "commit failed")
+        .await?;
+    let progress = database.graphs().progress("graph").await?.ok_or("graph")?;
+
+    Ok(progress.nodes.into_iter().next().ok_or("node")?)
+}
+
+/// Retries only the commit of `dispatch`'s execution, claims the retry, and
+/// marks it running.
+async fn retry_commit_and_claim(
+    database: &Database,
+    dispatch: &ag_worker::GraphDispatch,
+) -> Result<ag_worker::GraphDispatch, Box<dyn Error>> {
+    assert!(
+        database
+            .graphs()
+            .continue_node(&continue_request(
+                dispatch,
+                GraphNodeContinuation::RetryCommit,
+            ))
+            .await?
+    );
+    let GraphAdmission::Claimed(retry) = database
+        .graph_dispatch()
+        .claim(
+            "graph",
+            NonZeroU64::MIN,
+            "first",
+            &uuid::Uuid::new_v4().to_string(),
+            &workspace(),
+        )
+        .await?
+    else {
+        return Err("retry was not admitted".into());
+    };
+    let ag_session::GraphExecutionRef::TaskAttempt { operation_id, .. } = &retry.record.execution
+    else {
+        return Err("task execution expected".into());
+    };
+    database
+        .operations()
+        .mark_session_operation_running(operation_id)
+        .await?;
+
+    Ok(*retry)
+}
+
+fn continue_request(
+    dispatch: &ag_worker::GraphDispatch,
+    kind: GraphNodeContinuation,
+) -> ag_session::ContinueGraphNodeRequest {
+    ag_session::ContinueGraphNodeRequest {
+        action_id: uuid::Uuid::new_v4().to_string(),
+        execution: dispatch.record.execution.clone(),
+        graph_id: "graph".into(),
+        kind,
+        node_id: dispatch.node.id.clone(),
+        revision: NonZeroU64::MIN,
+    }
+}
+
+fn assert_commit_refused(result: Result<bool, ag_store::DbError>) {
+    let outcome = result.map_err(|error| error.to_string());
+
+    assert!(matches!(
+        &outcome,
+        Err(error) if error.contains("Committing again requires a failed task execution")
+    ));
+}
+
+/// A task node whose turn was saved and whose operation then completed.
+async fn settled_task_fixture(
+    metadata: &TaskAgentTurnMetadata,
+) -> Result<TaskHistoryFixture, Box<dyn Error>> {
+    let fixture = task_history_fixture().await?;
+    let ag_session::GraphExecutionRef::TaskAttempt { operation_id, .. } =
+        &fixture.dispatch.record.execution
+    else {
+        return Err("task execution expected".into());
+    };
+    fixture
+        .database
+        .operations()
+        .mark_session_operation_running(operation_id)
+        .await?;
+    fixture
+        .database
+        .graphs()
+        .record_task_turn(&fixture.dispatch, metadata)
+        .await?;
+    fixture
+        .database
+        .operations()
+        .mark_session_operation_done(operation_id)
+        .await?;
+
+    Ok(fixture)
 }
 
 struct TaskHistoryFixture {

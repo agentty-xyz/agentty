@@ -1434,7 +1434,9 @@ impl From<GraphNodeStatus> for RemoteGraphNodeStatus {
             // status, it travels as cancelled, and the host-worded `label`
             // and `blocked` say it was withdrawn.
             GraphNodeStatus::Cancelled | GraphNodeStatus::Withdrawn => Self::Cancelled,
-            GraphNodeStatus::Failed => Self::Failed,
+            // An uncommitted node waits for a retry like a failed one, and the
+            // host-worded `label` says its work is done and uncommitted.
+            GraphNodeStatus::Failed | GraphNodeStatus::Uncommitted => Self::Failed,
             GraphNodeStatus::Pending => Self::Pending,
             GraphNodeStatus::Queued => Self::Queued,
             GraphNodeStatus::Running => Self::Running,

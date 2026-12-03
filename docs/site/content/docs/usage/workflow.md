@@ -1085,6 +1085,14 @@ intent; they do not resume a stopped graph, unlike a chat reply to an output awa
 approval. A rejected reply keeps its draft: press `Ctrl+r` to refresh and resubmit, or
 `Esc` to discard it.
 
+A node whose turn finished but whose commit failed does not fail its graph. It waits as
+`Uncommitted`, its work left in its worktree, and its details name the error. Fix the
+cause, such as a failing hook, then press `t` to commit again: only the commit runs, and
+the turn does not. A hook that cannot run because a tool is missing from the commit
+environment is reported as such at once, without commit assistance; install the tool,
+then retry. Press `e` to run the turn again with guidance instead. A retry that only
+commits adds none of the turn's session notes.
+
 Provider-call limits are fixed when a graph first launches, and resuming continues from
 the calls that remain; a node whose budget is spent stays blocked. To continue it, press
 `b` and type how many calls to add, from 1 to 1000. Each increase is recorded and never

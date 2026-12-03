@@ -150,6 +150,10 @@ pub struct ContinueGraphNodeRequest {
 pub enum GraphNodeContinuation {
     /// Retry only a failed, canceled, or interrupted execution.
     Retry,
+    /// Run only the host's follow-up steps, such as the commit, on the turn
+    /// an [`GraphNodeStatus::Uncommitted`] node already saved, without
+    /// running the turn again.
+    RetryCommit,
     /// Answer the complete ordered question set from a settled task turn.
     Answer {
         /// Ordered answers paired with their exact question text.
@@ -257,6 +261,12 @@ pub enum GraphNodeStatus {
     Succeeded,
     /// Failed execution or incomplete settlement requires explicit retry.
     Failed,
+    /// The node's turn succeeded and is saved, but its follow-up steps, such
+    /// as the commit, did not finish, so its work is done and uncommitted.
+    /// Like a failed node it waits for an explicit retry, which runs only
+    /// those steps ([`GraphNodeContinuation::RetryCommit`]); unlike one, it
+    /// does not fail its graph.
+    Uncommitted,
     /// This execution or its graph was canceled.
     Cancelled,
     /// Withdrawn before it started, so it never runs; its blocked reasons

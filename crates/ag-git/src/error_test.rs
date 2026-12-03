@@ -3,6 +3,58 @@
 use std::time::Duration;
 
 use crate::error::GitError;
+use crate::hook::PRE_COMMIT_HOOK_LABEL;
+
+#[test]
+fn pre_commit_tool_missing_needs_a_hook_run_that_names_a_missing_tool() {
+    // Arrange
+    let cases = [
+        ("prek: command not found", true),
+        (
+            ".git/hooks/pre-commit: line 3: prek: command not found",
+            true,
+        ),
+        ("sh: 1: prek: not found", true),
+        ("env: prek: No such file or directory", true),
+        ("env: \u{2018}prek\u{2019}: No such file or directory", true),
+        ("exec: \"prek\": executable file not found in $PATH", true),
+        ("PRE_COMMIT=1\nPREK: COMMAND NOT FOUND", true),
+        (
+            "fmt..............Failed\n- hook id: fmt\n- files were modified",
+            false,
+        ),
+        (
+            "error: could not open src/lib.rs: No such file or directory",
+            false,
+        ),
+        ("env mentioned: file not here", false),
+        ("", false),
+    ];
+
+    for (output, expected) in cases {
+        let error = GitError::CommandFailed {
+            command: PRE_COMMIT_HOOK_LABEL.to_string(),
+            stderr: output.to_string(),
+        };
+
+        // Act / Assert
+        assert_eq!(error.is_pre_commit_tool_missing(), expected);
+    }
+}
+
+#[test]
+fn pre_commit_tool_missing_ignores_other_commands_and_errors() {
+    // Arrange
+    let other_command = GitError::CommandFailed {
+        command: "git add -A".to_string(),
+        stderr: "prek: command not found".to_string(),
+    };
+    let other_error = GitError::OutputParse("prek: command not found".to_string());
+
+    // Act / Assert
+    assert!(!other_command.is_pre_commit_tool_missing());
+    assert!(!other_error.is_pre_commit_tool_missing());
+}
 
 #[test]
 fn index_lock_classification_requires_a_matching_command_failure() {

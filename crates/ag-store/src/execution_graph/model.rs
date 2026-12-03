@@ -74,6 +74,9 @@ pub struct GraphNodeHistory {
     /// Explicit retry, clarification, or reply addressed to this execution.
     /// Deliver as current task input, not as historical replay.
     pub continuation_prompt: Option<String>,
+    /// Whether this execution only commits the work an earlier one saved,
+    /// without running its turn again.
+    pub retries_commit: bool,
     /// Replayed explicit replies and settled responses, as text data.
     pub text: String,
 }
