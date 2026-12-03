@@ -34,6 +34,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::MissedTickBehavior;
 
 use crate::app::core::SyncReviewRequestTaskResult;
+use crate::app::node_pull_request_sync::{NodePullRequestPoller, NodePullRequestSources};
 use crate::app::poll_schedule::{FailureBackoff, PollOutcome, PollPolicy, PollSchedule};
 use crate::app::review_watch_config::ReviewWatchConfig;
 use crate::app::session_state::SessionGitStatus;
@@ -352,6 +353,9 @@ pub(crate) struct SyncContext {
     pub(crate) fs_client: Arc<dyn FsClient>,
     /// Git boundary used for fetch, ahead/behind, and merge-conflict queries.
     pub(crate) git_client: Arc<dyn GitClient>,
+    /// Where the node pull requests of the active page's sessions are read
+    /// from, or `None` for a context that polls none.
+    pub(crate) node_pull_requests: Option<NodePullRequestSources>,
     /// Project branch, or `None` when the project has no git branch and
     /// polling should be skipped.
     pub(crate) project_branch_name: Option<String>,
@@ -385,6 +389,14 @@ impl SyncContext {
             && self.session_git_status_targets == other.session_git_status_targets
             && review_target_polling_keys(&self.review_request_sync_targets)
                 == review_target_polling_keys(&other.review_request_sync_targets)
+            && self.node_pull_request_sessions() == other.node_pull_request_sessions()
+    }
+
+    /// The sessions whose node pull requests this context polls.
+    fn node_pull_request_sessions(&self) -> Option<&[SessionId]> {
+        self.node_pull_requests
+            .as_ref()
+            .map(|sources| sources.session_ids.as_slice())
     }
 }
 
@@ -585,6 +597,9 @@ pub(crate) struct SyncOrchestrator {
     /// Index of the next refresh pass, counted once per pass for the fetch
     /// backoff of every project.
     fetch_pass_index: u64,
+    /// Polls of the active page's node pull requests, one pass beside each
+    /// review-request pass.
+    node_pull_requests: NodePullRequestPoller,
     review_pass_index: u64,
     review_schedule: PollSchedule<SessionId, ReviewPollFingerprint>,
     sync_main_tasks: SyncMainTasks,
@@ -610,6 +625,7 @@ impl SyncOrchestrator {
             context_rx,
             fetch_failures: HashMap::new(),
             fetch_pass_index: 0,
+            node_pull_requests: NodePullRequestPoller::default(),
             review_pass_index: 0,
             review_schedule: PollSchedule::new(REVIEW_POLL_POLICY),
             sync_main_tasks: SyncMainTasks::default(),
@@ -705,11 +721,24 @@ impl SyncOrchestrator {
             .with_context(trace.clone())
             .await;
         if review_pass != ReviewPass::Skip {
+            let is_forced = review_pass == ReviewPass::Forced;
             let review_outcome = self
-                .run_review_request_pass(&context, review_pass == ReviewPass::Forced)
-                .with_context(trace)
+                .run_review_request_pass(&context, is_forced)
+                .with_context(trace.clone())
                 .await;
             outcome = combined_outcome(outcome, review_outcome);
+            let context_rx = &self.context_rx;
+            let node_outcome = self
+                .node_pull_requests
+                .run_pass(
+                    &context,
+                    is_forced,
+                    || context_rx.borrow().generation != context.generation,
+                    &self.app_event_tx,
+                )
+                .with_context(trace)
+                .await;
+            outcome = combined_outcome(outcome, node_outcome);
         }
         refresh.finish(outcome);
     }
@@ -2018,9 +2047,21 @@ pub(crate) async fn review_request_remote(
 fn review_request_repo_url(
     review_request: &crate::domain::session::ReviewRequest,
 ) -> Option<String> {
-    let web_url = review_request.summary.web_url.trim_end_matches('/');
+    repository_url_of_review_request(
+        review_request.summary.forge_kind,
+        &review_request.summary.web_url,
+    )
+}
 
-    match review_request.summary.forge_kind {
+/// Derives the repository URL from `web_url`, the address of one review
+/// request on `forge_kind`, or `None` when it is not one.
+pub(crate) fn repository_url_of_review_request(
+    forge_kind: ag_forge::ForgeKind,
+    web_url: &str,
+) -> Option<String> {
+    let web_url = web_url.trim_end_matches('/');
+
+    match forge_kind {
         ag_forge::ForgeKind::GitHub => web_url
             .split_once("/pull/")
             .map(|(repo_url, _)| repo_url.to_string()),

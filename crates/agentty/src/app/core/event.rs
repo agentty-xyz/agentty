@@ -25,6 +25,7 @@ use tracing::warn;
 use super::state::{App, SyncReviewRequestTaskResult, UpdateStatus};
 use crate::analytics::{TurnOutcome, TurnSelection};
 use crate::app::chatgpt_sign_in::ChatGptSignInUpdate;
+use crate::app::node_pull_request_sync::{NodePullRequestPoll, store_poll};
 use crate::app::platform::PlatformUpdate;
 use crate::app::platform_sync::PlatformTaskUpdate;
 use crate::app::project::ProjectContext;
@@ -381,6 +382,13 @@ pub(crate) enum AppEvent {
         result: Result<SyncReviewRequestTaskResult, String>,
         session_id: SessionId,
     },
+    /// Carries what one background poll read of a node worktree's open pull
+    /// request, which the reducer stores.
+    NodePullRequestPolled {
+        /// Sync-context generation used to reject stale completions.
+        generation: u64,
+        poll: Box<NodePullRequestPoll>,
+    },
     /// Indicates that review watch finished sending one session's forge
     /// rerun requests, whether or not the forge accepted them.
     ReviewWatchRerunFinished { session_id: SessionId },
@@ -504,6 +512,9 @@ pub(super) struct AppEventBatch {
     /// Retains platform progress in arrival order, so a sign-in code
     /// precedes the finished sign-in.
     pub(super) platform_updates: Vec<PlatformUpdate>,
+    /// Node pull request readings in arrival order, each with the sync
+    /// generation it was polled under.
+    pub(super) node_pull_request_polls: Vec<(u64, NodePullRequestPoll)>,
     /// Sessions whose turns started or ended, in arrival order, so each
     /// reports its activity to the platform's Sync.
     pub(super) platform_task_activity: Vec<SessionId>,
@@ -632,6 +643,7 @@ impl AppEventBatch {
             || !self.published_branch_sync_updates.is_empty()
             || !self.review_request_merge_completions.is_empty()
             || !self.review_request_status_updates.is_empty()
+            || !self.node_pull_request_polls.is_empty()
             || !self.review_updates.is_empty()
             || !self.review_progress_updates.is_empty()
             || !self.session_model_updates.is_empty()
@@ -853,6 +865,7 @@ impl AppEventBatch {
             | AppEvent::SessionWorkflowNoticeUpdated { .. }
             | AppEvent::SessionWorkflowNoticeWritten { .. }
             | AppEvent::ReviewRequestStatusUpdated { .. }
+            | AppEvent::NodePullRequestPolled { .. }
             | AppEvent::ReviewWatchRerunFinished { .. }
             | AppEvent::ReviewRequestMergeCompleted { .. }) => self.collect_workflow_event(event),
             AppEvent::ImplementerAttemptSucceeded { .. }
@@ -1103,6 +1116,10 @@ impl AppEventBatch {
                 result,
                 session_id,
             } => self.collect_review_request_status_updated(generation, result, session_id),
+            AppEvent::NodePullRequestPolled { generation, poll } => {
+                self.session_ids.insert(poll.worktree.session_id.clone());
+                self.node_pull_request_polls.push((generation, *poll));
+            }
             AppEvent::ReviewWatchRerunFinished { session_id } => {
                 self.review_watch_reruns_finished.insert(session_id);
             }
@@ -1717,6 +1734,7 @@ impl App {
         if applied_review_request_status_update {
             self.publish_sync_context();
         }
+        self.apply_node_polls(event_batch, sync_generation).await;
 
         for completion in std::mem::take(&mut event_batch.sync_main_completions) {
             self.apply_sync_main_completion(completion).await;
@@ -2183,6 +2201,23 @@ impl App {
             })
             .cloned()
             .collect()
+    }
+
+    /// Stores what each node pull request poll of the current sync
+    /// generation read, and queues the notice of each merge or close it
+    /// recorded first, which the written-notice step stores and shows.
+    /// Readings polled under an earlier generation are dropped.
+    async fn apply_node_polls(&mut self, event_batch: &mut AppEventBatch, sync_generation: u64) {
+        for (generation, poll) in std::mem::take(&mut event_batch.node_pull_request_polls) {
+            if generation != sync_generation {
+                continue;
+            }
+            if let Some(notice) = store_poll(self.services.db(), &poll).await {
+                event_batch
+                    .session_workflow_notices_written
+                    .push((poll.worktree.session_id, notice));
+            }
+        }
     }
 
     /// Stores each lasting notice a background run wrote, and shows it in

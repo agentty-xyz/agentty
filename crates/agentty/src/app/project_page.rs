@@ -275,6 +275,7 @@ impl App {
             generation: 0,
             fs_client: self.services.fs_client(),
             git_client: self.services.git_client(),
+            node_pull_requests: None,
             project_branch_name: context.git_branch().map(str::to_string),
             project_id,
             project_name: context.name().to_string(),

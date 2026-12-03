@@ -35,6 +35,7 @@ mod link_copy;
 mod merge_queue;
 mod message_admission;
 mod node_pull_request;
+mod node_pull_request_sync;
 mod orchestration_event;
 mod orchestration_reconcile;
 pub(crate) mod orchestrator;

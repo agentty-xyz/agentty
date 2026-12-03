@@ -2119,6 +2119,121 @@ async fn a_written_workflow_notice_is_stored_and_shown_in_a_loaded_transcript_on
     }
 }
 
+/// The poll of node `api`'s open draft `#1` in `session-1`, under sync
+/// generation `generation`, read in `state` with `summary`.
+fn node_pull_request_polled(
+    generation: u64,
+    state: ag_session::NodePullRequestState,
+    summary: Option<&str>,
+) -> AppEvent {
+    AppEvent::NodePullRequestPolled {
+        generation,
+        poll: Box::new(crate::app::node_pull_request_sync::NodePullRequestPoll {
+            display_id: "#1".to_string(),
+            forge_kind: forge::ForgeKind::GitHub,
+            generation: 1,
+            node_id: "api".to_string(),
+            pushed_commit: Some("1".repeat(40)),
+            reading: crate::app::node_pull_request_sync::NodePullRequestReading {
+                has_pending_checks: false,
+                is_draft: true,
+                state,
+                status_summary: summary.map(str::to_string),
+            },
+            refreshed_at: 4_102_444_800,
+            worktree: node_worktree(),
+        }),
+    }
+}
+
+/// Node `api`'s worktree in `session-1`.
+fn node_worktree() -> ag_session::TaskWorktreeId {
+    ag_session::TaskWorktreeId {
+        session_id: "session-1".into(),
+        worktree_id: "api".to_string(),
+    }
+}
+
+#[tokio::test]
+/// Verifies the reducer stores what a node pull request poll of the current
+/// sync generation read, drops one polled under an earlier generation, and
+/// records a merge with one lasting notice.
+async fn node_pull_request_polls_are_stored_for_the_current_generation_only() {
+    // Arrange
+    let session_folder = tempdir().expect("failed to create temp dir");
+    let mut app = new_test_app_with_selected_session(
+        session_folder.path().to_path_buf(),
+        "",
+        Arc::new(MockTmuxClient::new()),
+    )
+    .await;
+    persist_selected_session(&app).await;
+    crate::app::node_pull_request_sync::test_support::seed_open_node_pull_request(
+        app.services.db(),
+        &node_worktree(),
+        1,
+        &"1".repeat(40),
+    )
+    .await;
+    let generation = app.sync_handle.current_generation();
+    let load = |app: &App| {
+        let db = app.services.db().clone();
+
+        async move {
+            db.node_pull_requests()
+                .load_node_pull_request(&node_worktree())
+                .await
+                .expect("load")
+                .expect("a record")
+        }
+    };
+
+    // Act
+    app.apply_app_events(node_pull_request_polled(
+        generation,
+        ag_session::NodePullRequestState::Open,
+        Some("checks running"),
+    ))
+    .await;
+    let running = load(&app).await;
+    app.apply_app_events(node_pull_request_polled(
+        generation + 1,
+        ag_session::NodePullRequestState::Merged,
+        None,
+    ))
+    .await;
+    let after_stale = load(&app).await;
+    app.apply_app_events(node_pull_request_polled(
+        generation,
+        ag_session::NodePullRequestState::Merged,
+        None,
+    ))
+    .await;
+    let merged = load(&app).await;
+
+    // Assert
+    assert_eq!(running.status_summary.as_deref(), Some("checks running"));
+    assert_eq!(after_stale.state, ag_session::NodePullRequestState::Open);
+    assert_eq!(merged.state, ag_session::NodePullRequestState::Merged);
+    let stored = app
+        .services
+        .db()
+        .sessions()
+        .load_session_messages("session-1")
+        .await
+        .expect("failed to load persisted session messages");
+    assert_eq!(
+        stored
+            .iter()
+            .map(|message| (message.kind.as_str(), message.content.trim()))
+            .collect::<Vec<_>>(),
+        [(
+            SessionMessageKind::WorkflowNotice.as_str(),
+            "[Pull Request] Draft #1 for node \"api\" was merged"
+        )]
+    );
+}
+
 #[tokio::test]
 /// Verifies terminal auto-push notices are persisted while their project
 /// snapshot is unloaded, so both outcomes survive a later reload.

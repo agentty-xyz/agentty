@@ -16,6 +16,7 @@ use app::branch_publish::{
 };
 use app::command_gateway::ReviewRequestCommand;
 use app::merge_queue::{MergeQueue, MergeQueueProgress, MergeQueueStart};
+use app::node_pull_request_sync::NodePullRequestSources;
 use app::project::ProjectManager;
 use app::review::{
     FocusedReviewPersistence, ReviewCacheEntry, mark_session_agent_review, review_failure_message,
@@ -2338,6 +2339,17 @@ impl App {
             generation: 0,
             fs_client: services.fs_client(),
             git_client: services.git_client(),
+            node_pull_requests: Some(NodePullRequestSources {
+                clock: services.clock(),
+                db: services.db().clone(),
+                session_ids: sessions
+                    .state()
+                    .active_page()
+                    .sessions()
+                    .iter()
+                    .map(|session| session.id.clone())
+                    .collect(),
+            }),
             project_branch_name: projects.git_branch().map(str::to_string),
             project_id: projects.active_project_id(),
             project_name: projects.project_name().to_string(),
