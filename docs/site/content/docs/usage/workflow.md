@@ -1318,10 +1318,10 @@ installed version.
 ### Update on Demand
 
 <a id="usage-self-update"></a> `agentty self update` updates without opening the
-terminal UI, for scripts and for installations launched with `--no-update`. It looks up
-the latest release and says so when this one is already the latest. Otherwise it updates
-through the same installer as the table above and prints the old and new versions, then
-asks you to restart Agentty:
+terminal UI, for scripts and for runs started with `--no-update`. It looks up the latest
+release and says so when this one is already the latest. Otherwise it updates through
+the same installer as the table above and prints the old and new versions, then asks you
+to restart Agentty:
 
 ```bash
 agentty self update

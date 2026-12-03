@@ -41,7 +41,11 @@ async fn update_with(
     err: &mut dyn Write,
 ) -> u8 {
     let Some(latest) = runner.latest_version_tag().await else {
-        let _ = writeln!(err, "Could not look up the latest Agentty version.");
+        let _ = writeln!(
+            err,
+            "Could not look up the latest Agentty version: it needs `npm`, or `curl`, on `PATH` \
+             and the npm registry reachable."
+        );
 
         return EXIT_LOOKUP_FAILED;
     };
@@ -93,7 +97,10 @@ fn report_failure(error: &VersionError, err: &mut dyn Write) -> u8 {
 
             EXIT_UPDATE_FAILED
         }
-        _ => EXIT_UPDATE_FAILED,
+        VersionError::CommandSpawn { .. }
+        | VersionError::CommandTimedOut { .. }
+        | VersionError::InstallerStaging { .. }
+        | VersionError::ResponseParse { .. } => EXIT_UPDATE_FAILED,
     }
 }
 

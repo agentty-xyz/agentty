@@ -84,7 +84,10 @@ async fn update_fails_when_the_latest_release_is_unknown() {
     // Assert
     assert_eq!(code, EXIT_LOOKUP_FAILED);
     assert_eq!(out, "");
-    assert_eq!(err, "Could not look up the latest Agentty version.\n");
+    assert!(
+        err.starts_with("Could not look up the latest Agentty version: "),
+        "{err}"
+    );
 }
 
 #[tokio::test]

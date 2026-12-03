@@ -30,7 +30,8 @@ struct Fixture {
     bin: PathBuf,
     home: PathBuf,
     installed: PathBuf,
-    root: TempDir,
+    /// Keeps the fixture's directories until the test ends.
+    _root: TempDir,
 }
 
 impl Fixture {
@@ -79,7 +80,7 @@ impl Fixture {
             bin,
             home,
             installed,
-            root,
+            _root: root,
         })
     }
 
@@ -87,7 +88,6 @@ impl Fixture {
     async fn update(&self) -> TestResult<Output> {
         let output = tokio::process::Command::new(cargo_bin("agentty"))
             .args(["self", "update"])
-            .env("AGENTTY_ROOT", self.root.path().join("agentty"))
             .env("HOME", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
             .env("PATH", &self.bin)
@@ -206,9 +206,10 @@ async fn reports_a_latest_release_that_cannot_be_looked_up() -> TestResult {
 
     // Assert
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
-    assert_eq!(
-        text(&output.stderr),
-        "Could not look up the latest Agentty version.\n"
+    assert!(
+        text(&output.stderr).starts_with("Could not look up the latest Agentty version: "),
+        "{}",
+        text(&output.stderr)
     );
     assert!(!fixture.installed());
 
