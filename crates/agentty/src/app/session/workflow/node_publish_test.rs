@@ -260,9 +260,31 @@ pub(in crate::app::session::workflow) fn github_forge() -> ag_forge::MockReviewR
 
 /// [`github_forge`] where no branch has a pull request until a draft is
 /// opened, each draft numbered from 1, and every pull request reads as
-/// open; a lookup of one of `unreachable` branches fails.
-fn drafting_forge(unreachable: Vec<String>) -> ag_forge::MockReviewRequestClient {
+/// open with no conflict; a lookup of one of `unreachable` branches fails.
+pub(in crate::app::session::workflow) fn drafting_forge(
+    unreachable: Vec<String>,
+) -> ag_forge::MockReviewRequestClient {
+    drafting_forge_with_checks(unreachable, || {
+        Ok(ag_forge::ReviewRequestAttention::default())
+    })
+}
+
+/// [`drafting_forge`] whose checks of an open pull request answer
+/// `checks`.
+pub(in crate::app::session::workflow) fn drafting_forge_with_checks(
+    unreachable: Vec<String>,
+    checks: impl Fn() -> Result<ag_forge::ReviewRequestAttention, ag_forge::ReviewRequestError>
+    + Send
+    + 'static,
+) -> ag_forge::MockReviewRequestClient {
     let mut forge = github_forge();
+    forge
+        .expect_fetch_review_request_checks()
+        .returning(move |_, _| {
+            let answer = checks();
+
+            Box::pin(async move { answer })
+        });
     forge
         .expect_find_all_by_source_branch()
         .returning(move |_, branch| {
@@ -1122,7 +1144,7 @@ pub(in crate::app::session::workflow) fn graph_of(nodes: Vec<GraphNode>) -> Exec
 }
 
 /// A writer in `env_id`.
-fn writer(node_id: &str, env_id: EnvId) -> GraphNode {
+pub(in crate::app::session::workflow) fn writer(node_id: &str, env_id: EnvId) -> GraphNode {
     let mut node = ag_session::test_support::graph_node(node_id, SESSION);
     node.definition.read_only = false;
     node.env_id = env_id;
