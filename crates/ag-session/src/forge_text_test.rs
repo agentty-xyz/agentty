@@ -1416,29 +1416,41 @@ fn every_combination_of_rule_tokens_cleans_to_a_fixed_point_without_a_hostile_ma
         }
     }
 
-    for raw in &inputs {
-        for (name, clean) in cleaners {
-            // Act
-            let once = clean(raw).unwrap_or_default();
-            let twice = clean(&once).unwrap_or_default();
+    // Checking every input takes seconds on one thread, so the inputs are
+    // split across the available cores.
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let chunk_len = inputs.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        for chunk in inputs.chunks(chunk_len) {
+            scope.spawn(move || {
+                for raw in chunk {
+                    for (name, clean) in cleaners {
+                        // Act
+                        let once = clean(raw).unwrap_or_default();
+                        let twice = clean(&once).unwrap_or_default();
 
-            // Assert
-            assert_eq!(twice, once, "{name}: {raw:?}");
-            assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
-            assert!(!holds_a_skip_marker(&once), "{name}: {raw:?} gave {once:?}");
-            let subject = once.lines().next().unwrap_or_default();
-            if name != "markdown" {
-                assert!(!starts_with_draft_marker(subject), "{name}: {raw:?}");
-            }
-            let quick_action = |line: &str| line.trim_start_matches(' ').starts_with('/');
-            // A title and a subject are no quick action; the body lines are.
-            let subject_lines = usize::from(name != "markdown");
-            assert!(
-                !once.lines().skip(subject_lines).any(quick_action),
-                "{name}: {raw:?} gave {once:?}"
-            );
+                        // Assert
+                        assert_eq!(twice, once, "{name}: {raw:?}");
+                        assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
+                        assert!(!holds_a_skip_marker(&once), "{name}: {raw:?} gave {once:?}");
+                        let subject = once.lines().next().unwrap_or_default();
+                        if name != "markdown" {
+                            assert!(!starts_with_draft_marker(subject), "{name}: {raw:?}");
+                        }
+                        let quick_action =
+                            |line: &str| line.trim_start_matches(' ').starts_with('/');
+                        // A title and a subject are no quick action; the body
+                        // lines are.
+                        let subject_lines = usize::from(name != "markdown");
+                        assert!(
+                            !once.lines().skip(subject_lines).any(quick_action),
+                            "{name}: {raw:?} gave {once:?}"
+                        );
+                    }
+                }
+            });
         }
-    }
+    });
 }
 
 #[test]
