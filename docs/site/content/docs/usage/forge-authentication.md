@@ -89,4 +89,5 @@ path, and a relative local path is read from the repository's root. A push goes 
 push address in turn and stops at the first that fails, naming it and the addresses that
 already took it. A branch pushes to the branch of its own name on its `pushRemote`, the
 `remote.pushDefault`, or its upstream's remote; a branch tracking a branch of another
-name is not pushed.
+name is not pushed. A push to a remote other than the upstream's leaves the upstream
+alone.

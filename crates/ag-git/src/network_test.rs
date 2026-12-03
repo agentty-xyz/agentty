@@ -615,3 +615,17 @@ async fn a_fetch_negotiates_with_the_repository_s_branches_and_receives_only_wha
     let received = object_count(&repositories.local) - before;
     assert!(received <= 5, "received {received} objects");
 }
+
+#[test]
+fn a_message_shows_no_control_character_and_is_cut() {
+    // Arrange
+    let long = "x".repeat(1000);
+
+    // Act
+    let shown = super::printable("a\u{1b}[31mb\nc\td");
+    let cut = super::printable(&long);
+
+    // Assert
+    assert_eq!(shown, "a[31mb cd");
+    assert_eq!(cut.chars().count(), crate::REMOTE_LINES_MAX_CHARS);
+}

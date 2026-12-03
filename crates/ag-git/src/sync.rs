@@ -635,7 +635,7 @@ fn spoken_address(repo_path: &Path, remote: &str, url: String) -> Result<String,
     {
         return Err(unsafe_address(remote, &url));
     }
-    if url.contains(':') || url.starts_with('/') {
+    if url.split('/').next().is_some_and(|head| head.contains(':')) {
         return Ok(url);
     }
 
@@ -674,20 +674,8 @@ fn unsafe_address(remote: &str, url: &str) -> GitError {
     GitError::OutputParse(format!(
         "Remote `{remote}` is at `{}`, which is not an HTTPS or SSH address, so Agentty sent \
          nothing",
-        printable(&crate::network::redacted_url(url))
+        crate::network::printable(&crate::network::redacted_url(url))
     ))
-}
-
-/// `text` without control characters and cut to
-/// [`crate::publish::REMOTE_LINES_MAX_CHARS`] characters: what a remote or
-/// the repository's configuration wrote is shown, never obeyed by a
-/// terminal.
-fn printable(text: &str) -> String {
-    text.chars()
-        .map(|character| if character == '\n' { ' ' } else { character })
-        .filter(|character| !character.is_control())
-        .take(crate::publish::REMOTE_LINES_MAX_CHARS)
-        .collect()
 }
 
 /// The error of a network `command` to `url` that failed with `stderr`.
@@ -696,8 +684,8 @@ fn network_failure(command: &str, url: &str, stderr: &str) -> GitError {
         command: command.to_string(),
         stderr: format!(
             "Git could not reach `{}`: {}",
-            printable(&crate::network::redacted_url(url)),
-            printable(stderr)
+            crate::network::printable(&crate::network::redacted_url(url)),
+            crate::network::printable(stderr)
         ),
     }
 }
@@ -1344,7 +1332,8 @@ async fn run_async_git_command_with_index_lock_retry(
 pub(crate) async fn push_current_branch(repo_path: PathBuf) -> Result<String, GitError> {
     let command_runner = ProcessAsyncGitCommandRunner;
     let local_branch = current_branch_name(&repo_path, &command_runner).await?;
-    let (remote, branch) = push_target(&repo_path, &local_branch, &command_runner).await?;
+    let (remote, branch, own_upstream) =
+        push_target(&repo_path, &local_branch, &command_runner).await?;
     let destination = format!("refs/heads/{branch}");
     let urls = push_urls(&repo_path, &remote).await?;
     let common_dir = crate::network::repository_common_dir(repo_path.clone()).await?;
@@ -1358,7 +1347,7 @@ pub(crate) async fn push_current_branch(repo_path: PathBuf) -> Result<String, Gi
         }
         took.push(crate::network::redacted_url(url));
     }
-    write_upstream(&repo_path, (&remote, &branch), &commit).await?;
+    write_upstream(&repo_path, (&remote, &branch), (&commit, own_upstream)).await?;
 
     primary_upstream_reference(&repo_path, &command_runner).await
 }
@@ -1367,12 +1356,14 @@ pub(crate) async fn push_current_branch(repo_path: PathBuf) -> Result<String, Gi
 /// push does: the branch of the same name on its `pushRemote`, the
 /// `remote.pushDefault`, its upstream's remote, or `origin`. A branch whose
 /// upstream on that remote has another name is refused, so a branch started
-/// from `origin/main` never lands on `main`.
+/// from `origin/main` never lands on `main`. The last value says whether the
+/// push may set the branch's upstream: false when the branch tracks another
+/// remote and this push goes to a fork, which leaves its upstream alone.
 async fn push_target(
     repo_path: &Path,
     local_branch: &str,
     command_runner: &dyn AsyncGitCommandRunner,
-) -> Result<(String, String), GitError> {
+) -> Result<(String, String, bool), GitError> {
     let upstream_remote = current_branch_remote_name(repo_path, command_runner).await?;
     let remote = match config_value(repo_path, &format!("branch.{local_branch}.pushRemote")).await?
     {
@@ -1396,7 +1387,9 @@ async fn push_target(
     }
     crate::publish::check_name("remote branch", local_branch)?;
 
-    Ok((remote, local_branch.to_string()))
+    let own_upstream = upstream_remote.is_none_or(|upstream| upstream == remote);
+
+    Ok((remote, local_branch.to_string(), own_upstream))
 }
 
 /// The commit `HEAD` of `repo_path` names.
@@ -1486,7 +1479,7 @@ fn partial_push_failure(
         .find(|line| line.starts_with('!'))
         .and_then(|line| line.split('\t').nth(2))
         .unwrap_or_default();
-    let detail = printable(format!("{status} {}", output.stderr).trim());
+    let detail = crate::network::printable(format!("{status} {}", output.stderr).trim());
 
     GitError::CommandFailed {
         command: "git push --porcelain".to_string(),
@@ -1500,11 +1493,13 @@ fn partial_push_failure(
 /// Makes `refs/heads/<branch>` on `remote` the upstream of the branch
 /// checked out at `repo_path`, as `git push --set-upstream` does, and moves
 /// `refs/remotes/<remote>/<branch>` to `commit`, which the push put there.
-/// A detached `HEAD` has no upstream to write.
+/// With `set_upstream` false, the branch keeps the upstream it has and only
+/// the remote-tracking ref moves, as a push to another remote does. A
+/// detached `HEAD` has no upstream to write.
 async fn write_upstream(
     repo_path: &Path,
     (remote, branch): (&str, &str),
-    commit: &str,
+    (commit, set_upstream): (&str, bool),
 ) -> Result<(), GitError> {
     let Ok(local_branch) = current_branch_name(repo_path, &ProcessAsyncGitCommandRunner).await
     else {
@@ -1517,22 +1512,24 @@ async fn write_upstream(
             "Git could not record the pushed branch's upstream".to_string(),
         )
     };
-    write(
-        ["config", &format!("branch.{local_branch}.remote"), remote]
+    if set_upstream {
+        write(
+            ["config", &format!("branch.{local_branch}.remote"), remote]
+                .map(String::from)
+                .to_vec(),
+        )
+        .await?;
+        write(
+            [
+                "config",
+                &format!("branch.{local_branch}.merge"),
+                &format!("refs/heads/{branch}"),
+            ]
             .map(String::from)
             .to_vec(),
-    )
-    .await?;
-    write(
-        [
-            "config",
-            &format!("branch.{local_branch}.merge"),
-            &format!("refs/heads/{branch}"),
-        ]
-        .map(String::from)
-        .to_vec(),
-    )
-    .await?;
+        )
+        .await?;
+    }
     write(
         [
             "update-ref",
@@ -1681,7 +1678,12 @@ pub(crate) async fn push_session_branch(
             _ => return Err(partial_push_failure(url, &took, &output)),
         }
     }
-    write_upstream(&repo_path, (&remote_name, &remote_branch_name), &commit).await?;
+    write_upstream(
+        &repo_path,
+        (&remote_name, &remote_branch_name),
+        (&commit, true),
+    )
+    .await?;
 
     Ok(SessionBranchPush::Pushed {
         outcome: BranchPushOutcome {

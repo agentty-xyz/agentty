@@ -905,7 +905,7 @@ async fn a_push_goes_to_the_push_remote_then_the_push_default_then_the_upstream_
     assert_eq!(remote_head(directory.path(), "origin", "main"), head);
     assert_eq!(to_default.expect("default"), "second/other");
     assert_eq!(remote_head(directory.path(), "second", "other"), head);
-    assert_eq!(to_push_remote.expect("push remote"), "origin/other");
+    assert_eq!(to_push_remote.expect("push remote"), "second/other");
     assert_eq!(remote_head(directory.path(), "origin", "other"), head);
 }
 
@@ -974,4 +974,49 @@ async fn a_remote_branch_is_looked_up_where_the_remote_fetches_from() {
 
     // Assert
     assert!(exists.expect("lookup"));
+}
+
+#[tokio::test]
+async fn a_push_to_a_fork_leaves_the_branch_tracking_its_own_upstream() {
+    // Arrange: `feature` tracks `origin/main` and pushes to `second`.
+    let (directory, local, _) = checkout_with_two_remotes();
+    run_git_command(&local, &["push", "-q", "origin", "main"]);
+    run_git_command(&local, &["checkout", "-q", "-b", "feature", "origin/main"]);
+    run_git_command(&local, &["config", "branch.feature.pushRemote", "second"]);
+    fs::write(local.join("feature.txt"), "feature\n").expect("file");
+    run_git_command(&local, &["add", "feature.txt"]);
+    run_git_command(&local, &["commit", "-q", "-m", "Feature"]);
+
+    // Act
+    let upstream = push_current_branch(local.clone()).await;
+
+    // Assert
+    assert_eq!(upstream.expect("fork push"), "origin/main");
+    assert_eq!(
+        remote_head(directory.path(), "second", "feature"),
+        git_command_stdout(&local, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        git_command_stdout(&local, &["config", "branch.feature.merge"]),
+        "refs/heads/main"
+    );
+}
+
+#[tokio::test]
+async fn a_push_address_with_a_control_character_sends_nothing() {
+    // Arrange
+    let (directory, local, _) = checkout_with_two_remotes();
+    let address = format!(
+        "{}\tx",
+        directory.path().join("origin.git").to_string_lossy()
+    );
+    run_git_command(&local, &["config", "remote.origin.pushurl", &address]);
+
+    // Act
+    let result = push_current_branch(local).await;
+
+    // Assert
+    let error = result.expect_err("refused").to_string();
+    assert!(error.contains("not an HTTPS or SSH address"), "{error}");
+    assert_eq!(remote_head(directory.path(), "origin", "main"), "");
 }

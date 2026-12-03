@@ -361,7 +361,7 @@ fn network_failure(command: &str, network: &NetworkRepository, stderr: &[u8]) ->
         command: command.to_string(),
         stderr: format!(
             "Git could not reach the remote: {}",
-            network.redact(String::from_utf8_lossy(stderr).trim())
+            crate::network::printable(&network.redact(String::from_utf8_lossy(stderr).trim()))
         ),
     }
 }

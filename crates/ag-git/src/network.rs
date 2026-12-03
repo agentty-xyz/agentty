@@ -330,6 +330,17 @@ pub(crate) async fn run_at(
         .await
 }
 
+/// `text` without control characters and cut to
+/// [`crate::REMOTE_LINES_MAX_CHARS`] characters: what a remote or the
+/// repository's configuration wrote is shown, never obeyed by a terminal.
+pub(crate) fn printable(text: &str) -> String {
+    text.chars()
+        .map(|character| if character == '\n' { ' ' } else { character })
+        .filter(|character| !character.is_control())
+        .take(crate::REMOTE_LINES_MAX_CHARS)
+        .collect()
+}
+
 /// `url` without the user name or token it carries, for a message.
 pub(crate) fn redacted_url(url: &str) -> String {
     secrets(url).iter().fold(url.to_string(), |url, secret| {
