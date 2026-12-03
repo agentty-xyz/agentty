@@ -217,6 +217,15 @@ and held check counts, `checks running`, and otherwise `checks passed`,
 `<base> is not on the remote` or `its branch is not on the remote` when the remote lacks
 one of them.
 
+The graph inspector reads these records and draws each as a row under its node.
+`NodePullRequestLine::of` is a pure projection of one record in the host's words: the
+forge's short noun and display identifier, its state, what the host last read of an open
+one, and the stored problem, never the forge's title. A worktree without a record, such
+as one that still waits for the user's decision, has no line. The row is not a node, so
+selection and the node list's scrolling treat it separately. `v` opens the stored
+address only when it equals `ForgeRemote::review_request_url` for the repository's
+`origin` remote and the stored display identifier; the record is not trusted on its own.
+
 ### Pull Request Stacks
 
 `node_stacks` reads which node pull requests form a stack from the graph's shape alone.

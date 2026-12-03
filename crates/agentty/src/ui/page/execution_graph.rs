@@ -2,9 +2,10 @@
 
 use std::fmt::Write as _;
 
-use ag_session::{EnvId, GraphNodePlacement, GraphNodeStatus};
+use ag_session::{EnvId, ForgeKind, GraphNodePlacement, GraphNodeStatus, NodePullRequestLine};
 use ag_tui_text::text_util::{
-    borrowed_paint_line, split_line_at_width, wrap_lines_breaking_long_words,
+    borrowed_paint_line, split_line_at_width, truncate_with_ellipsis,
+    wrap_lines_breaking_long_words,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -24,6 +25,10 @@ use crate::ui::Component;
 use crate::ui::component::chat_input::ChatInput;
 use crate::ui::markdown::MarkdownRenderCache;
 use crate::ui::style::palette;
+
+/// Indents the pull request line under the node that owns it, past the
+/// selection marker and the node's own name.
+const PULL_REQUEST_INDENT: &str = "    ";
 
 /// Why a running fresh utility node offers no single-node cancel.
 const UTILITY_CANCEL_NOTE: &str = "utility node: stops only with its graph (x)";
@@ -69,9 +74,10 @@ pub(crate) fn render(
         .iter()
         .position(|placement| placement.index == view.selected_node)
         .unwrap_or_default();
-    let node_scroll = u16::try_from(selected_row)
-        .unwrap_or(u16::MAX)
-        .saturating_sub(columns[0].height.saturating_sub(3));
+    let node_scroll =
+        u16::try_from(selected_row + pull_request_rows_before(view, &order, selected_row))
+            .unwrap_or(u16::MAX)
+            .saturating_sub(columns[0].height.saturating_sub(3));
     if view.selected_proposal().is_none() {
         frame.render_widget(
             Paragraph::new(nodes)
@@ -180,9 +186,37 @@ fn node_list(view: &GraphView, order: &[GraphNodePlacement], width: usize) -> St
         .filter(|children| row.width() + children.width() <= width)
         .unwrap_or_default();
         let _ = writeln!(text, "{row}{children}");
+        if let Some(line) = view.pull_request_of(&graph.nodes[placement.index].id) {
+            let _ = writeln!(
+                text,
+                "{PULL_REQUEST_INDENT}{}",
+                truncate_with_ellipsis(&line.text, width.saturating_sub(PULL_REQUEST_INDENT.len()))
+            );
+        }
 
         text
     })
+}
+
+/// Rows above the node at `position` in `order` that no node owns: the
+/// pull request lines of the nodes before it, which the node list scrolls
+/// past.
+fn pull_request_rows_before(
+    view: &GraphView,
+    order: &[GraphNodePlacement],
+    position: usize,
+) -> usize {
+    let Some(graph) = view.graph() else {
+        return 0;
+    };
+
+    order[..position]
+        .iter()
+        .filter(|placement| {
+            view.pull_request_of(&graph.nodes[placement.index].id)
+                .is_some()
+        })
+        .count()
 }
 
 fn render_details(frame: &mut Frame, area: Rect, view: &GraphView, markdown: &MarkdownRenderCache) {
@@ -449,6 +483,14 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
     if view.can_offer_reclaim() {
         actions.push("f free disk space");
     }
+    if view.can_open_pull_request() {
+        actions.push(
+            match view.selected_pull_request().and_then(|line| line.forge) {
+                Some(ForgeKind::GitLab) => "v open merge request",
+                _ => "v open pull request",
+            },
+        );
+    }
     push_orchestrator_hint(view, &mut actions);
 
     actions
@@ -462,6 +504,25 @@ fn push_orchestrator_hint(view: &GraphView, actions: &mut Vec<&'static str>) {
         Some(false) => actions.push("O switch orchestrator on"),
         None => {}
     }
+}
+
+/// The details lines of a node's pull request: what it is, its address,
+/// the branch it merges into, and its stack once it is in one.
+fn pull_request_details(line: &NodePullRequestLine) -> String {
+    let label = match line.forge {
+        Some(ForgeKind::GitLab) => "Merge request",
+        _ => "Pull request",
+    };
+    let mut text = format!("{label}: {}\n", line.text);
+    if let Some(url) = &line.url {
+        let _ = writeln!(text, "Address: {url}");
+    }
+    let _ = writeln!(text, "Base: {}", line.base);
+    if let Some(stack) = line.stack_number {
+        let _ = writeln!(text, "Stack: {stack}");
+    }
+
+    text
 }
 
 fn details(view: &GraphView) -> String {
@@ -494,6 +555,9 @@ fn details(view: &GraphView) -> String {
                 .size_of(worktree)
                 .map_or_else(|| "not measured yet".to_string(), MeasuredSize::label)
         );
+    }
+    if let Some(line) = view.pull_request_of(&node.id) {
+        text.push_str(&pull_request_details(line));
     }
     if let Some(progress) = ChildrenProgress::of(&graph.nodes, view.progress.as_ref(), &node.id) {
         let children = graph

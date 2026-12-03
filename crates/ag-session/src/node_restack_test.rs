@@ -2,8 +2,9 @@
 //! restack a crash interrupted finishes, is abandoned, or is stuck.
 
 use super::{
-    RestackBase, RestackCause, RestackFacts, RestackMerge, RestackPlan, RestackRecovery,
-    RestackRecoveryFacts, plan_restacks, recover_restack,
+    RESTACK_CONFLICT_KEY_PREFIX, RestackBase, RestackCause, RestackFacts, RestackMerge,
+    RestackPlan, RestackRecovery, RestackRecoveryFacts, plan_restacks, recover_restack,
+    restack_conflict_key, restack_conflict_wording, restack_stuck_wording,
 };
 use crate::TaskWorktreeId;
 
@@ -414,4 +415,42 @@ fn an_interrupted_restack_finishes_is_abandoned_or_is_stuck() {
         // Assert
         assert_eq!(outcome, expected, "{name}");
     }
+}
+
+#[test]
+fn a_conflict_key_names_its_onto_commit() {
+    // Arrange
+    let onto = "c".repeat(40);
+
+    // Act
+    let key = restack_conflict_key(&onto);
+
+    // Assert
+    assert_eq!(key, format!("restack-conflict:{onto}"));
+    assert!(key.starts_with(RESTACK_CONFLICT_KEY_PREFIX));
+}
+
+#[test]
+fn the_wordings_name_the_node_the_base_and_the_files() {
+    // Act
+    let one = restack_conflict_wording("ui", "main", 1);
+    let two = restack_conflict_wording("ui", "wt/api", 2);
+    let stuck = restack_stuck_wording("ui", "main");
+
+    // Assert
+    assert_eq!(
+        one,
+        "Could not rebase node \"ui\" onto main: it conflicts in 1 file. Its pull request is left \
+         as it is."
+    );
+    assert_eq!(
+        two,
+        "Could not rebase node \"ui\" onto wt/api: it conflicts in 2 files. Its pull request is \
+         left as it is."
+    );
+    assert_eq!(
+        stuck,
+        "Could not finish rebasing node \"ui\" onto main: its branch holds neither its old commit \
+         nor one on the new base. Its worktree is kept until the branch is back on one of them."
+    );
 }
