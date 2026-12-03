@@ -9,7 +9,9 @@ use mockall::Sequence;
 use mockall::predicate::function;
 use tempfile::tempdir;
 
-use super::support::{async_git_output, git_command_stdout, run_git_command, setup_test_git_repo};
+use super::support::{
+    async_git_output, git_command_output, git_command_stdout, run_git_command, setup_test_git_repo,
+};
 use crate::error::GitError;
 use crate::hook_support::HostHooks;
 use crate::rebase::GIT_INDEX_LOCK_RETRY_ATTEMPTS;
@@ -849,4 +851,127 @@ async fn test_empty_amend_resets_session_commit_and_returns_no_changes() {
     assert_eq!(commit_count, "1");
     assert_eq!(head_message, "Initial commit");
     assert_eq!(status, "");
+}
+
+/// A checkout on `main` with a bare `origin` and a bare `second`, both
+/// reached by absolute paths; returns the checkout, the remotes' parent
+/// directory, and the checkout's common Git directory.
+fn checkout_with_two_remotes() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let directory = tempdir().expect("directory");
+    let local = directory.path().join("local");
+    fs::create_dir(&local).expect("local");
+    setup_test_git_repo(&local);
+    for name in ["origin", "second"] {
+        run_git_command(
+            directory.path(),
+            &["init", "-q", "--bare", &format!("{name}.git")],
+        );
+        let address = directory.path().join(format!("{name}.git"));
+        run_git_command(&local, &["remote", "add", name, &address.to_string_lossy()]);
+    }
+    let git_dir = fs::canonicalize(local.join(".git")).expect("Git directory");
+
+    (directory, local, git_dir)
+}
+
+/// What `branch` holds in the bare remote `name`, empty when it is absent.
+fn remote_head(directory: &Path, name: &str, branch: &str) -> String {
+    let output = git_command_output(
+        &directory.join(format!("{name}.git")),
+        &["rev-parse", "--verify", "--quiet", branch],
+    );
+
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+#[tokio::test]
+async fn a_push_goes_to_the_push_remote_then_the_push_default_then_the_upstream_remote() {
+    // Arrange
+    let (directory, local, _) = checkout_with_two_remotes();
+    let head = git_command_stdout(&local, &["rev-parse", "HEAD"]);
+
+    // Act: nothing configured, then a default, then the branch's own.
+    let to_origin = push_current_branch(local.clone()).await;
+    run_git_command(&local, &["config", "remote.pushDefault", "second"]);
+    run_git_command(&local, &["config", "branch.main.remote", "origin"]);
+    run_git_command(&local, &["branch", "-f", "other", "HEAD"]);
+    run_git_command(&local, &["checkout", "-q", "other"]);
+    let to_default = push_current_branch(local.clone()).await;
+    run_git_command(&local, &["config", "branch.other.pushRemote", "origin"]);
+    let to_push_remote = push_current_branch(local.clone()).await;
+
+    // Assert
+    assert_eq!(to_origin.expect("origin"), "origin/main");
+    assert_eq!(remote_head(directory.path(), "origin", "main"), head);
+    assert_eq!(to_default.expect("default"), "second/other");
+    assert_eq!(remote_head(directory.path(), "second", "other"), head);
+    assert_eq!(to_push_remote.expect("push remote"), "origin/other");
+    assert_eq!(remote_head(directory.path(), "origin", "other"), head);
+}
+
+#[tokio::test]
+async fn a_branch_tracking_another_name_is_never_pushed_to_that_name() {
+    // Arrange: `feature` was started from `origin/main`.
+    let (directory, local, _) = checkout_with_two_remotes();
+    run_git_command(&local, &["push", "-q", "origin", "main"]);
+    run_git_command(&local, &["checkout", "-q", "-b", "feature", "origin/main"]);
+    fs::write(local.join("feature.txt"), "feature\n").expect("file");
+    run_git_command(&local, &["add", "feature.txt"]);
+    run_git_command(&local, &["commit", "-q", "-m", "Feature"]);
+    let main = remote_head(directory.path(), "origin", "main");
+
+    // Act
+    let result = push_current_branch(local).await;
+
+    // Assert
+    let error = result.expect_err("refused").to_string();
+    assert!(error.contains("a branch of another name"), "{error}");
+    assert_eq!(remote_head(directory.path(), "origin", "main"), main);
+    assert_eq!(remote_head(directory.path(), "origin", "feature"), "");
+}
+
+#[tokio::test]
+async fn a_remote_at_a_relative_path_is_reached_from_the_checkout_root() {
+    // Arrange
+    let directory = tempdir().expect("directory");
+    let local = directory.path().join("local");
+    fs::create_dir(&local).expect("local");
+    setup_test_git_repo(&local);
+    run_git_command(directory.path(), &["init", "-q", "--bare", "remote.git"]);
+    run_git_command(&local, &["remote", "add", "origin", "../remote.git"]);
+
+    // Act
+    let upstream = push_current_branch(local.clone()).await;
+
+    // Assert
+    assert_eq!(upstream.expect("relative remote"), "origin/main");
+    assert_eq!(
+        remote_head(directory.path(), "remote", "main"),
+        git_command_stdout(&local, &["rev-parse", "HEAD"])
+    );
+}
+
+#[tokio::test]
+async fn a_remote_branch_is_looked_up_where_the_remote_fetches_from() {
+    // Arrange: `origin` fetches from a repository holding `main` and pushes
+    // to a fork that does not.
+    let (directory, local, git_dir) = checkout_with_two_remotes();
+    run_git_command(&local, &["push", "-q", "origin", "main"]);
+    let fork = directory.path().join("second.git");
+    run_git_command(
+        &local,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            &fork.to_string_lossy(),
+        ],
+    );
+
+    // Act
+    let exists = remote_branch_exists(local, git_dir, "main".to_string()).await;
+
+    // Assert
+    assert!(exists.expect("lookup"));
 }

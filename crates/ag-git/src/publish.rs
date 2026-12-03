@@ -316,20 +316,13 @@ pub(crate) async fn fetch_branch_tip(
     let Some(tip) = advertised_head(&network, &remote_branch).await? else {
         return Ok(None);
     };
-    let output = ProcessAsyncGitCommandRunner
-        .run(network.command(&[
-            "fetch",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--no-recurse-submodules",
-            "--refmap=",
-            "--",
-            NETWORK_REMOTE,
-            &tip,
-        ]))
-        .await?;
-    if !output.success() {
-        return Err(network_failure("git fetch", &network, &output.stderr));
+    let output = network.fetch(&[&tip]).await?;
+    if !output.success {
+        return Err(network_failure(
+            "git fetch",
+            &network,
+            output.stderr.as_bytes(),
+        ));
     }
 
     Ok(Some(tip))

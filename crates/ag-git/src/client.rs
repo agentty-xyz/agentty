@@ -557,8 +557,9 @@ pub trait GitClient: Send + Sync {
         expectation: crate::SessionPushExpectation,
     ) -> GitFuture<Result<crate::SessionBranchPush, GitError>>;
 
-    /// Checks whether `remote_branch_name` already exists where a push from
-    /// `repo_path` goes, read with the repository's configuration ignored.
+    /// Checks whether `remote_branch_name` already exists on the remote of
+    /// `repo_path`'s branch at the address it fetches from, read with the
+    /// repository's configuration ignored.
     ///
     /// # Errors
     /// Returns an error when the address is not one the host speaks or the

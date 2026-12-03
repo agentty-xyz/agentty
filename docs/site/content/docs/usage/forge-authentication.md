@@ -76,9 +76,17 @@ Two settings still give one repository its own credentials:
 
   with the remote set to `git@github-work:owner/repo.git`.
 
-A token written into the remote's URL keeps working. Agentty removes it from every
-message it shows or logs.
+Other repository-level settings, such as `http.extraHeader`, `http.sslCAInfo`, and
+global settings keyed on the repository's folder (`includeIf "gitdir:..."` or
+`onbranch:`), do not apply either; set them globally for the remote's address instead.
+
+A token written into the remote's URL keeps working, and Agentty removes it from the
+messages it writes, but Git itself shows the URL to the programs it starts, so a
+credential helper is the safer place for it.
 
 The remote's address, and each address it pushes to, must be HTTPS, SSH, or a local
-path. A push goes to each push address in turn and stops at the first that fails, naming
-it and the addresses that already took it.
+path, and a relative local path is read from the repository's root. A push goes to each
+push address in turn and stops at the first that fails, naming it and the addresses that
+already took it. A branch pushes to the branch of its own name on its `pushRemote`, the
+`remote.pushDefault`, or its upstream's remote; a branch tracking a branch of another
+name is not pushed.
