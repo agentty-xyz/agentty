@@ -251,11 +251,11 @@ async fn each_stage_of_a_published_node_shows_in_its_row_and_details() {
             Some("PR #12 merged".to_string()),
         ]
     );
-    assert!(shown.contains("PR #12 merged"), "{shown}");
-    assert!(shown.contains(&format!("Address: {url}")), "{shown}");
-    assert!(shown.contains("Base: main"), "{shown}");
-    assert!(shown.contains("v open pull request"), "{shown}");
-    assert!(!shown.contains("Stack:"), "{shown}");
+    assert!(shown.contains("PR #12 merged"));
+    assert!(shown.contains(&format!("Address: {url}")));
+    assert!(shown.contains("Base: main"));
+    assert!(shown.contains("v open pull request"));
+    assert!(!shown.contains("Stack:"));
 }
 
 #[tokio::test]
@@ -275,8 +275,8 @@ async fn a_closed_gitlab_merge_request_is_worded_in_the_forges_own_terms() {
     let shown = render_inspector_of(&inspector(&app).await);
 
     // Assert
-    assert!(shown.contains("MR !4 closed"), "{shown}");
-    assert!(shown.contains("v open merge request"), "{shown}");
+    assert!(shown.contains("MR !4 closed"));
+    assert!(shown.contains("v open merge request"));
 }
 
 #[tokio::test]
@@ -434,5 +434,5 @@ async fn the_inspector_text_of_an_unpublished_session_is_unchanged() {
     let shown = render_inspector(&app);
 
     // Assert
-    assert!(!shown.contains("v open"), "{shown}");
+    assert!(!shown.contains("v open"));
 }

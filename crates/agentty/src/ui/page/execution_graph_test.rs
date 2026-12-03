@@ -941,14 +941,11 @@ fn details_name_the_pull_request_its_address_base_and_stack() {
     let other = details(&view);
 
     // Assert
-    assert!(
-        shown.contains(
-            "Pull request: PR #12 draft · checks running\nAddress: \
-             https://github.com/acme/repo/pull/12\nBase: main\nStack: 7\n"
-        ),
-        "{shown}"
-    );
-    assert!(!other.contains("Pull request:"), "{other}");
+    assert!(shown.contains(
+        "Pull request: PR #12 draft · checks running\nAddress: \
+         https://github.com/acme/repo/pull/12\nBase: main\nStack: 7\n"
+    ));
+    assert!(!other.contains("Pull request:"));
 }
 
 #[test]
@@ -965,10 +962,7 @@ fn a_pull_request_without_an_address_shows_no_address_and_no_stack() {
     let shown = details(&view);
 
     // Assert
-    assert!(
-        shown.contains("Pull request: pushed, no pull request yet\nBase: main\n"),
-        "{shown}"
-    );
+    assert!(shown.contains("Pull request: pushed, no pull request yet\nBase: main\n"));
     assert!(!shown.contains("Address:") && !shown.contains("Stack:"));
 }
 
@@ -1019,7 +1013,7 @@ fn a_gitlab_nodes_details_say_merge_request() {
     let shown = details(&view);
 
     // Assert
-    assert!(shown.contains("Merge request: MR !4 merged\n"), "{shown}");
+    assert!(shown.contains("Merge request: MR !4 merged\n"));
 }
 
 #[test]
