@@ -2060,6 +2060,66 @@ async fn record_externally_merged_session_reports_persistence_failures() {
 }
 
 #[tokio::test]
+/// Verifies a background run's lasting notice is stored, and shown in the
+/// session's transcript only once that transcript holds the stored history,
+/// which a later load reads it from.
+async fn a_written_workflow_notice_is_stored_and_shown_in_a_loaded_transcript_only() {
+    for (handles, shown) in [
+        (SessionHandles::new(Status::Review), true),
+        (SessionHandles::new_unloaded(Status::Review), false),
+    ] {
+        // Arrange
+        let session_folder = tempdir().expect("failed to create temp dir");
+        let mut app = new_test_app_with_selected_session(
+            session_folder.path().to_path_buf(),
+            "",
+            Arc::new(MockTmuxClient::new()),
+        )
+        .await;
+        persist_selected_session(&app).await;
+        app.sessions
+            .session_handles_mut()
+            .insert("session-1".into(), handles);
+        let notice = "\n[Pull Request] Opened draft #1 for node \"api\" into main: url\n";
+
+        // Act
+        app.apply_app_events(AppEvent::SessionWorkflowNoticeWritten {
+            notice: notice.to_string(),
+            session_id: "session-1".into(),
+        })
+        .await;
+
+        // Assert
+        let stored = app
+            .services
+            .db()
+            .sessions()
+            .load_session_messages("session-1")
+            .await
+            .expect("failed to load persisted session messages");
+        let live = app
+            .sessions
+            .session_handles()
+            .values()
+            .next()
+            .expect("the session's handles")
+            .transcript
+            .lock()
+            .expect("transcript")
+            .messages()
+            .len();
+        assert_eq!(
+            stored
+                .iter()
+                .map(|message| (message.kind.as_str(), message.content.trim()))
+                .collect::<Vec<_>>(),
+            [(SessionMessageKind::WorkflowNotice.as_str(), notice.trim())]
+        );
+        assert_eq!(live, usize::from(shown));
+    }
+}
+
+#[tokio::test]
 /// Verifies terminal auto-push notices are persisted while their project
 /// snapshot is unloaded, so both outcomes survive a later reload.
 async fn apply_published_branch_sync_persists_notices_for_unloaded_project() {

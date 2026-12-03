@@ -2,14 +2,17 @@
 //! against the local head, each push outcome, each remote head after a
 //! read, and the choice among a branch's pull requests.
 
-use ag_forge::{ReviewRequestHead, ReviewRequestState, ReviewRequestState as Found};
+use ag_forge::{
+    ReviewRequestError, ReviewRequestHead, ReviewRequestState, ReviewRequestState as Found,
+};
 
 use super::{
-    NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice, NodePushNext,
-    NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason,
+    NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice,
+    NodePullRequestNotice, NodePushNext, NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason,
 };
 use crate::{
-    NodePullRequest, NodePullRequestState, NodePullRequestState as Record, TaskWorktreeId,
+    ForgeKind, NodePullRequest, NodePullRequestState, NodePullRequestState as Record,
+    TaskWorktreeId,
 };
 
 const LOCAL: &str = "1111111111111111111111111111111111111111";
@@ -411,6 +414,7 @@ fn every_problem_is_worded_briefly_by_the_host_and_names_no_forge() {
         NodePublishProblem::SignInNeeded,
         NodePublishProblem::PushFailed,
         NodePublishProblem::ForgeCallFailed,
+        NodePublishProblem::ForgeCliMissing,
         NodePublishProblem::UsesGitLfs,
         NodePublishProblem::LostStoreRace,
     ];
@@ -439,6 +443,96 @@ fn every_problem_is_worded_briefly_by_the_host_and_names_no_forge() {
         wordings.len(),
         problems.len(),
         "each problem has its own wording"
+    );
+}
+
+#[test]
+fn a_forge_error_gives_its_problem_without_what_the_forge_said() {
+    // Arrange
+    let errors = [
+        ReviewRequestError::AuthenticationRequired {
+            detail: Some("HTTP 401".into()),
+            forge_kind: ForgeKind::GitHub,
+            host: "github.com".into(),
+        },
+        ReviewRequestError::CliNotInstalled {
+            forge_kind: ForgeKind::GitLab,
+        },
+        ReviewRequestError::HostResolutionFailed {
+            forge_kind: ForgeKind::GitHub,
+            host: "github.com".into(),
+        },
+        ReviewRequestError::UnsupportedRemote {
+            repo_url: "https://example.com/r.git".into(),
+        },
+        ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            message: "a pull request already exists".into(),
+        },
+    ];
+
+    // Act
+    let problems = errors.each_ref().map(NodePublishProblem::of_forge_error);
+
+    // Assert
+    assert_eq!(
+        problems,
+        [
+            NodePublishProblem::SignInNeeded,
+            NodePublishProblem::ForgeCliMissing,
+            NodePublishProblem::ForgeCallFailed,
+            NodePublishProblem::ForgeCallFailed,
+            NodePublishProblem::ForgeCallFailed,
+        ]
+    );
+}
+
+#[test]
+fn each_notice_prints_the_stored_display_id_with_its_forges_noun() {
+    // Arrange
+    let notice = |display_id, forge, is_draft| NodePullRequestNotice {
+        display_id,
+        forge,
+        is_draft,
+        node: "api",
+    };
+    let github = notice("#12", ForgeKind::GitHub, true);
+    let gitlab = notice("!12", ForgeKind::GitLab, true);
+    let ready_github = notice("#12", ForgeKind::GitHub, false);
+    let ready_gitlab = notice("!12", ForgeKind::GitLab, false);
+
+    // Act
+    let texts = [
+        github.opened("main", "https://github.com/o/r/pull/12"),
+        gitlab.opened("main", "https://gitlab.com/g/p/-/merge_requests/12"),
+        github.found("https://github.com/o/r/pull/12"),
+        gitlab.found("https://gitlab.com/g/p/-/merge_requests/12"),
+        github.pushed_again(),
+        ready_gitlab.pushed_again(),
+        github.finished(true),
+        github.finished(false),
+        ready_github.finished(true),
+        ready_gitlab.finished(false),
+        NodePullRequestNotice::not_published("api", "pushing its branch failed"),
+    ];
+
+    // Assert
+    assert_eq!(
+        texts,
+        [
+            "Opened draft #12 for node \"api\" into main: https://github.com/o/r/pull/12",
+            "Opened draft !12 for node \"api\" into main: \
+             https://gitlab.com/g/p/-/merge_requests/12",
+            "Found pull request #12 for node \"api\": https://github.com/o/r/pull/12",
+            "Found merge request !12 for node \"api\": https://gitlab.com/g/p/-/merge_requests/12",
+            "Pushed node \"api\" again to draft #12",
+            "Pushed node \"api\" again to merge request !12",
+            "Draft #12 for node \"api\" was merged",
+            "Draft #12 for node \"api\" was closed and will not be reopened",
+            "Pull request #12 for node \"api\" was merged",
+            "Merge request !12 for node \"api\" was closed and will not be reopened",
+            "Node \"api\" was not published: pushing its branch failed",
+        ]
     );
 }
 

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT generation, display_id AS \"display_id!\"\nFROM node_pull_request\nWHERE session_id = ? AND worktree_id = ? AND display_id IS NOT NULL\nORDER BY generation\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "generation",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "generation"
+          }
+        }
+      },
+      {
+        "name": "display_id!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "node_pull_request",
+            "name": "display_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "a6af9b4c45068ccc7d0eab28c0235ea65e191b74150ea4555b851a0b70df391f"
+}

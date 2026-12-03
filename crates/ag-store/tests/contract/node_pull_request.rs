@@ -404,6 +404,58 @@ async fn each_generation_reads_back_on_its_own() -> Result<(), DbError> {
 }
 
 #[tokio::test]
+async fn every_generations_pull_request_is_listed_for_its_own_worktree_only() -> Result<(), DbError>
+{
+    // Arrange: `api` closed #1, then opened #4 in generation 2, then began
+    // generation 3 after #4 merged; `ui` opened #2.
+    let database = closed_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    let ui = worktree("ui");
+    records
+        .begin_node_publish(&intent_at("api", SECOND, 2), None)
+        .await?;
+    records.record_node_pushed(&api, 2, SECOND).await?;
+    records
+        .record_node_pull_request_found(&api, 2, &found("#4"), NodePullRequestState::Open)
+        .await?;
+    records
+        .record_node_pull_request_finished(&api, 2, NodePullRequestState::Merged)
+        .await?;
+    records
+        .begin_node_publish(&intent_at("api", THIRD, 3), None)
+        .await?;
+    records
+        .begin_node_publish(&intent("ui", FIRST), None)
+        .await?;
+    records.record_node_pushed(&ui, 1, FIRST).await?;
+    records
+        .record_node_pull_request_found(&ui, 1, &found("#2"), NodePullRequestState::Open)
+        .await?;
+
+    // Act
+    let listed = [
+        records.list_node_pull_request_display_ids(&api).await?,
+        records.list_node_pull_request_display_ids(&ui).await?,
+        records
+            .list_node_pull_request_display_ids(&worktree("docs"))
+            .await?,
+    ];
+
+    // Assert
+    assert_eq!(
+        listed,
+        [
+            vec![(1, "#1".to_string()), (2, "#4".to_string())],
+            vec![(1, "#2".to_string())],
+            Vec::new(),
+        ]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_next_generation_pushes_against_the_commit_the_last_one_left() -> Result<(), DbError> {
     // Arrange: the host pushed SECOND under the carried lease, then stopped
     // before recording it; after the restart the lease on FIRST is refused.

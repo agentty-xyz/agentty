@@ -91,8 +91,9 @@ pub use model::{
     SessionStatus, SessionSummary, SpeedMode, activity_day_key_with_offset, session_branch,
 };
 pub use node_publish::{
-    NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice, NodePushNext,
-    NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason, NodeRemoteRefusal,
+    NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice,
+    NodePullRequestNotice, NodePushNext, NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason,
+    NodeRemoteRefusal,
 };
 pub use node_pull_request::{
     NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,

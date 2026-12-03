@@ -34,6 +34,7 @@ fn test_transcript_notice_prefixes_match_canonical_labels() {
         ),
         (TranscriptNotice::OutputIncomplete, "[Incomplete Answer]"),
         (TranscriptNotice::PasteImageError, "[Paste Image Error]"),
+        (TranscriptNotice::PullRequest, "[Pull Request]"),
         (TranscriptNotice::QueueError, "[Queue Error]"),
         (TranscriptNotice::Rebase, "[Sync]"),
         (TranscriptNotice::RebaseAssist, "[Sync Assist]"),

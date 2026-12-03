@@ -55,7 +55,7 @@ async fn a_run_pushes_the_head_and_records_it_pushed() {
 
     // Assert
     assert_eq!(found, ready_at(&fixture, &api).await);
-    assert_eq!(record(&fixture, &api).await, pushed(1, &head));
+    assert_eq!(record(&fixture, &api).await, opened(1, &head));
     assert_eq!(remote_head(&fixture, &api), Some(head));
 }
 
@@ -87,7 +87,7 @@ async fn a_stored_intent_whose_push_never_left_is_pushed() {
 
     // Assert
     assert_eq!(found, ready_at(&fixture, &api).await);
-    assert_eq!(record(&fixture, &api).await, pushed(1, &head));
+    assert_eq!(record(&fixture, &api).await, opened(1, &head));
     assert_eq!(remote_head(&fixture, &api), Some(head));
 }
 
@@ -112,7 +112,7 @@ async fn a_push_that_landed_unrecorded_is_recorded_without_pushing_again() {
 
     // Assert
     assert_eq!(found, ready_at(&fixture, &api).await);
-    assert_eq!(record(&fixture, &api).await, pushed(1, &head));
+    assert_eq!(record(&fixture, &api).await, opened(1, &head));
 }
 
 #[tokio::test]
@@ -130,7 +130,7 @@ async fn an_intent_amended_away_before_its_push_is_replaced_by_the_head() {
     // Assert
     assert_ne!(intended, head);
     assert_eq!(found, ready_at(&fixture, &api).await);
-    assert_eq!(record(&fixture, &api).await, pushed(1, &head));
+    assert_eq!(record(&fixture, &api).await, opened(1, &head));
     assert_eq!(remote_head(&fixture, &api), Some(head));
 }
 
@@ -147,7 +147,7 @@ async fn an_amended_head_replaces_the_branch_under_the_lease_of_the_last_push() 
 
     // Assert
     assert_eq!(found, ready_at(&fixture, &api).await);
-    assert_eq!(record(&fixture, &api).await, pushed(1, &amended));
+    assert_eq!(record(&fixture, &api).await, opened(1, &amended));
     assert_eq!(remote_head(&fixture, &api), Some(amended));
 }
 
@@ -166,7 +166,7 @@ async fn a_next_generation_pushes_under_the_lease_the_closed_one_left() {
 
     // Assert
     assert_eq!(found, ready_at(&fixture, &api).await);
-    assert_eq!(record(&fixture, &api).await, pushed(2, &next));
+    assert_eq!(record(&fixture, &api).await, opened(2, &next));
     assert_eq!(remote_head(&fixture, &api), Some(next));
 }
 
@@ -197,7 +197,7 @@ async fn a_next_generation_takes_over_the_push_its_predecessor_left_unrecorded()
 
     // Assert
     assert_eq!(found, ready_at(&fixture, &api).await);
-    assert_eq!(record(&fixture, &api).await, pushed(2, &next));
+    assert_eq!(record(&fixture, &api).await, opened(2, &next));
     assert_eq!(remote_head(&fixture, &api), Some(next));
 }
 
@@ -538,7 +538,7 @@ async fn a_push_that_times_out_after_landing_is_recorded() {
 
     // Assert
     assert_eq!(found, ready_at(&fixture, &api).await);
-    assert_eq!(record(&fixture, &api).await, pushed(1, &head));
+    assert_eq!(record(&fixture, &api).await, opened(1, &head));
 }
 
 #[tokio::test]
@@ -1136,14 +1136,15 @@ fn remote_head(fixture: &Fixture, id: &TaskWorktreeId) -> Option<String> {
     (!listed.is_empty()).then_some(listed)
 }
 
-/// A record of `generation` that pushed its intent `head`.
-fn pushed(
+/// A record of `generation` that pushed its intent `head` and opened its
+/// draft.
+fn opened(
     generation: u32,
     head: &str,
 ) -> (u32, NodePullRequestState, Option<String>, Option<String>) {
     (
         generation,
-        NodePullRequestState::Pushed,
+        NodePullRequestState::Open,
         Some(head.to_string()),
         Some(head.to_string()),
     )
@@ -1322,6 +1323,8 @@ fn real_git_except(instead: &[&str]) -> ag_git::MockGitClient {
         .returning(|folder| RealGitClient.repository_common_dir(folder));
     git.expect_read_commit_range()
         .returning(|folder, base, head| RealGitClient.read_commit_range(folder, base, head));
+    git.expect_head_commit_message()
+        .returning(|folder| RealGitClient.head_commit_message(folder));
     if real("commit_reaches") {
         git.expect_commit_reaches()
             .returning(|folder, base, head| RealGitClient.commit_reaches(folder, base, head));

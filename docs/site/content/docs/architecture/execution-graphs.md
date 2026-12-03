@@ -169,12 +169,28 @@ that does not reach the base is a problem. Its intent is then recorded, resolved
 the remote branch, and pushed by ID under the lease of the last push. A problem is
 stored on the latest unfinished generation, a rejection with the remote's lines, and the
 same head is not pushed again after a rejection or after its branch was found holding
-someone else's commit. The push and its reads name the worktree's own address, which
-must be the session's, run no hook, and fix their own options; what the push publishes,
-such as workflow files, can still run on the forge. These checks hold against an agent
-that can create any commit and file in its worktree. An agent that can write Git's own
-files or configuration can already run code as the user, so there they are defence in
-depth, not a guarantee.
+someone else's commit. Once the branch holds the head, the same hold takes the forge's
+part. A pushed record looks up the branch's pull requests in any state, and
+`NodePullRequestChoice::choose` adopts an open one into its base, records a merged or
+closed one as final, never opened again in that generation, and leaves out the finished
+ones of earlier generations. With none, the host opens the draft from
+`NodePullRequestText::compose` of the head commit's message, only while the record is
+still the pushed latest generation and the worktree is ready; a create that fails is
+followed by exactly one more lookup, which adopts what it may have opened anyway. A new
+head of an open record first reads that pull request: still open, the head is pushed to
+it in place; merged or closed since, that is recorded and the next generation opens a
+new draft. The stored address is one the forge adapter composes from the remote and the
+number, `ForgeRemote::review_request_url` for a created draft, never an address the
+forge answered, and an adopted title is cleaned and cut. Each record transition that
+applies hands the reducer one `[Pull Request]` notice through
+`AppEvent::SessionWorkflowNoticeWritten`, worded with the forge's own noun and display
+identifier, so a later run never repeats it; a stored problem that changed says so once
+too. The push and its reads name the worktree's own address, which must be the
+session's, run no hook, and fix their own options; what the push publishes, such as
+workflow files, can still run on the forge. These checks hold against an agent that can
+create any commit and file in its worktree. An agent that can write Git's own files or
+configuration can already run code as the user, so there they are defence in depth, not
+a guarantee.
 
 ### Pull Request Stacks
 
