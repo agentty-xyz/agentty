@@ -1,6 +1,8 @@
 //! Draft pull requests the host opens for the standalone worktrees of graph
 //! nodes: where one stands, and whether a worktree is ready to publish.
 
+use ag_forge::ReviewRequestState;
+
 use crate::{
     EnvId, ExecutionGraph, ExecutionGraphProgress, ForgeKind, GraphNodeStatus, NodePublishProblem,
     NodeRemoteRefusal, SessionId, TaskWorktreeId,
@@ -30,6 +32,16 @@ pub enum NodePullRequestState {
 }
 
 impl NodePullRequestState {
+    /// The state a pull request the forge reports in `state` is recorded in.
+    #[must_use]
+    pub fn of_forge(state: ReviewRequestState) -> Self {
+        match state {
+            ReviewRequestState::Open => Self::Open,
+            ReviewRequestState::Merged => Self::Merged,
+            ReviewRequestState::Closed => Self::Closed,
+        }
+    }
+
     /// Whether a record in this state may move to `next`. Staying in
     /// `Publishing`, `Pushed`, or `Open` records a new intended or pushed
     /// commit.

@@ -328,6 +328,54 @@ fn review_request_creation_url_returns_github_compare_link() {
 }
 
 #[test]
+fn review_request_url_composes_each_forges_address_from_its_own_sign_only() {
+    // Arrange
+    let remote = |forge_kind, web_url: &str| ForgeRemote {
+        command_working_directory: None,
+        forge_kind,
+        host: "example.com".to_string(),
+        namespace: "group".to_string(),
+        project: "project".to_string(),
+        repo_url: format!("{web_url}.git"),
+        web_url: web_url.to_string(),
+    };
+    let github = remote(ForgeKind::GitHub, "https://github.com/group/project");
+    let gitlab = remote(ForgeKind::GitLab, "https://gitlab.com/group/project");
+
+    // Act
+    let urls = [
+        github.review_request_url("#12"),
+        gitlab.review_request_url("!12"),
+        github.review_request_url("!12"),
+        gitlab.review_request_url("#12"),
+        github.review_request_url("#"),
+        github.review_request_url("#12/../1"),
+        github.review_request_url("12"),
+        github.review_request_url(&format!("#{}", "1".repeat(20))),
+        github.review_request_url(&format!("#{}", "1".repeat(21))),
+    ];
+
+    // Assert
+    assert_eq!(
+        urls,
+        [
+            Some("https://github.com/group/project/pull/12".to_string()),
+            Some("https://gitlab.com/group/project/-/merge_requests/12".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(format!(
+                "https://github.com/group/project/pull/{}",
+                "1".repeat(20)
+            )),
+            None,
+        ]
+    );
+}
+
+#[test]
 fn review_request_creation_url_rejects_invalid_web_url() {
     // Arrange
     let remote = ForgeRemote {

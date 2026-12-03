@@ -357,6 +357,13 @@ pub(crate) enum AppEvent {
         notice: String,
         session_id: SessionId,
     },
+    /// Carries a lasting workflow notice of one session from a background
+    /// run, which the reducer stores and shows in the session's loaded
+    /// transcript.
+    SessionWorkflowNoticeWritten {
+        notice: String,
+        session_id: SessionId,
+    },
     /// Indicates that one published session branch started or finished a
     /// background auto-push after a completed turn.
     PublishedBranchSyncUpdated {
@@ -548,6 +555,8 @@ pub(super) struct AppEventBatch {
     )>,
     pub(super) session_update_versions: HashMap<SessionId, u64>,
     pub(super) session_workflow_notice_updates: HashMap<SessionId, Vec<String>>,
+    /// Lasting notices in arrival order, so each is stored in order.
+    pub(super) session_workflow_notices_written: Vec<(SessionId, String)>,
     pub(super) should_refresh_git_status: bool,
     /// Whether this batch should reload project list snapshots from
     /// persistence.
@@ -641,6 +650,7 @@ impl AppEventBatch {
             || !self.session_diff_updates.is_empty()
             || !self.session_title_generation_finished.is_empty()
             || !self.session_workflow_notice_updates.is_empty()
+            || !self.session_workflow_notices_written.is_empty()
             || !self.sync_main_conflicts.is_empty()
             || !self.sync_main_completions.is_empty();
         let mut after_snapshot_effects = (!self.review_updates.is_empty())
@@ -803,9 +813,6 @@ impl AppEventBatch {
             | AppEvent::SessionProgressUpdated { .. }
             | AppEvent::SessionUsageUpdated { .. }
             | AppEvent::SessionUsageRecorded { .. }) => self.collect_activity_event(event),
-            AppEvent::SessionWorkflowNoticeUpdated { notice, session_id } => {
-                self.collect_session_workflow_notice_updated(session_id, notice);
-            }
             AppEvent::SessionReviewCommentSnapshotLoaded {
                 request_id,
                 result,
@@ -843,6 +850,8 @@ impl AppEventBatch {
             | AppEvent::SessionUpdated { .. }
             | AppEvent::AgentResponseReceived { .. }
             | AppEvent::PublishedBranchSyncUpdated { .. }
+            | AppEvent::SessionWorkflowNoticeUpdated { .. }
+            | AppEvent::SessionWorkflowNoticeWritten { .. }
             | AppEvent::ReviewRequestStatusUpdated { .. }
             | AppEvent::ReviewWatchRerunFinished { .. }
             | AppEvent::ReviewRequestMergeCompleted { .. }) => self.collect_workflow_event(event),
@@ -1081,6 +1090,14 @@ impl AppEventBatch {
                 sync_status,
                 persistent_notice,
             ),
+            AppEvent::SessionWorkflowNoticeUpdated { notice, session_id } => {
+                self.collect_session_workflow_notice_updated(session_id, notice);
+            }
+            AppEvent::SessionWorkflowNoticeWritten { notice, session_id } => {
+                self.session_ids.insert(session_id.clone());
+                self.session_workflow_notices_written
+                    .push((session_id, notice));
+            }
             AppEvent::ReviewRequestStatusUpdated {
                 generation,
                 result,
@@ -1484,6 +1501,7 @@ impl App {
         for (operation, conflicted_files) in std::mem::take(&mut event_batch.sync_main_conflicts) {
             self.apply_sync_main_conflict_resolution_started(&operation, &conflicted_files);
         }
+        self.apply_written_workflow_notices(&mut event_batch).await;
 
         self.sync_touched_sessions(&event_batch.session_ids);
         self.refresh_panels(&event_batch.session_ids).await;
@@ -2165,6 +2183,19 @@ impl App {
             })
             .cloned()
             .collect()
+    }
+
+    /// Stores each lasting notice a background run wrote, and shows it in
+    /// its session's transcript when that transcript is loaded.
+    async fn apply_written_workflow_notices(&mut self, event_batch: &mut AppEventBatch) {
+        for (session_id, notice) in
+            std::mem::take(&mut event_batch.session_workflow_notices_written)
+        {
+            self.sessions
+                .append_written_workflow_notice(&session_id, &notice);
+            SessionTaskService::persist_workflow_notice(self.services.db(), &session_id, &notice)
+                .await;
+        }
     }
 
     /// Updates non-modal sync progress for the matching live operation.

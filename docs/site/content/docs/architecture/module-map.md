@@ -98,7 +98,8 @@ the fenced milestone block of session turns in `ag-agent`. It is unrelated to pr
 sync in `app/sync.rs`. Node worktree publishing keeps its check per session and what it
 found in `app/node_pull_request.rs`, reads a session's remote, decision, worktrees, and
 bases in `app/session/workflow/node_publish.rs`, pushes a worktree that may be published
-in `app/session/workflow/node_push.rs`, and decides through the stages and steps in
+in `app/session/workflow/node_push.rs`, opens, adopts, or reads its pull request in
+`app/session/workflow/node_forge.rs`, and decides through the stages and steps in
 `ag-session`.
 
 See [Testability Boundaries](@/docs/architecture/testability-boundaries.md) for external

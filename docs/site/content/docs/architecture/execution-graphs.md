@@ -105,11 +105,11 @@ because nothing else records whether that work was wanted. See
 [Task Worktree](@/docs/core-components/durable-components/task-worktree.md) for the
 record, its base rule, and each removal reason.
 
-Publishing a settled worktree's branch as a draft pull request goes as far as its push;
-nothing records the user's decision yet, so no worktree reaches it, and the forge's part
-is not built. `GitClient::push_commit_with_lease` pushes one exact commit under an
-explicit expected value to an address it is given; a push the remote rejects keeps the
-remote's own lines. It, `GitClient::remote_branch_head`, and
+Publishing a settled worktree's branch as a draft pull request pushes it and then opens
+or adopts its pull request, on GitHub only; nothing records the user's decision yet, so
+no worktree reaches it. `GitClient::push_commit_with_lease` pushes one exact commit
+under an explicit expected value to an address it is given; a push the remote rejects
+keeps the remote's own lines. It, `GitClient::remote_branch_head`, and
 `GitClient::fetch_branch_tip` run in a host-owned empty bare repository that names the
 address literally and uses the repository's objects, so nothing the repository
 configures takes part, such as a credential helper, a proxy, an address rewrite, or a
@@ -169,12 +169,29 @@ that does not reach the base is a problem. Its intent is then recorded, resolved
 the remote branch, and pushed by ID under the lease of the last push. A problem is
 stored on the latest unfinished generation, a rejection with the remote's lines, and the
 same head is not pushed again after a rejection or after its branch was found holding
-someone else's commit. The push and its reads name the worktree's own address, which
-must be the session's, run no hook, and fix their own options; what the push publishes,
-such as workflow files, can still run on the forge. These checks hold against an agent
-that can create any commit and file in its worktree. An agent that can write Git's own
-files or configuration can already run code as the user, so there they are defence in
-depth, not a guarantee.
+someone else's commit. Once the branch holds the head, the same hold takes the forge's
+part. A pushed record looks up the branch's pull requests in any state, and
+`NodePullRequestChoice::choose` adopts an open one into its base, records a merged or
+closed one as final, never opened again in that generation, and leaves out the finished
+ones of earlier generations. With none, the host opens the draft from
+`NodePullRequestText::compose` of the head commit's message, only while the record is
+still the pushed latest generation on the same commits and the worktree is ready; a
+create that fails is followed by exactly one more lookup, which adopts what it may have
+opened anyway. A new head of an open record first reads that pull request: still open,
+the head is pushed to it in place; merged or closed since, that is recorded and the next
+generation opens a new draft. The stored address is one the forge adapter composes from
+the remote and the number, `ForgeRemote::review_request_url` for a created draft, never
+an address the forge answered, and an adopted title is cleaned, or the host's own when
+nothing is left. Each record transition that applies then hands the reducer one
+`[Pull Request]` notice through `AppEvent::SessionWorkflowNoticeWritten`, worded with
+the forge's own noun and display identifier, so it is written at most once: a later run
+never repeats it, and an exit before the reducer stores it loses it. A stored problem
+that changed says so once too. The push and its reads name the worktree's own address,
+which must be the session's, run no hook, and fix their own options; what the push
+publishes, such as workflow files, can still run on the forge. These checks hold against
+an agent that can create any commit and file in its worktree. An agent that can write
+Git's own files or configuration can already run code as the user, so there they are
+defence in depth, not a guarantee.
 
 ### Pull Request Stacks
 

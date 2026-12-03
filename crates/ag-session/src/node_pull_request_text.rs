@@ -81,7 +81,7 @@ impl NodePullRequestText {
     /// line that is not blank the title and its rest the body, with `base`
     /// as the second host line, cleaning model text with `cleaners`.
     ///
-    /// The title falls back to `Agentty node <worktree>` when the first line
+    /// The title falls back to [`Self::host_title`] when the first line
     /// cleans to nothing. The host lines name no forge, start with no `/`,
     /// and hold no `@`, `~`, `%`, `&`, or `$` before a word, whatever the
     /// base branch is called.
@@ -92,16 +92,12 @@ impl NodePullRequestText {
         base: &NodePullRequestBaseLine,
         cleaners: NodeTextCleaners,
     ) -> Self {
-        let short_id = worktree
-            .worktree_id
-            .chars()
-            .take(WORKTREE_ID_CHARS)
-            .collect::<String>();
+        let short_id = worktree_short_id(worktree);
         let message = commit_message
             .unwrap_or_default()
             .trim_start_matches(['\n', '\r', ' ']);
         let (subject, rest) = message.split_once('\n').unwrap_or((message, ""));
-        let title = (cleaners.title)(subject).unwrap_or_else(|| format!("Agentty node {short_id}"));
+        let title = (cleaners.title)(subject).unwrap_or_else(|| Self::host_title(worktree));
         let base_line = match &base.0 {
             BaseLine::Branch(name) => {
                 let name = (cleaners.title)(name).unwrap_or_else(|| "?".to_string());
@@ -122,11 +118,28 @@ impl NodePullRequestText {
 
         Self { title, body }
     }
+
+    /// The host's own title for the pull request of `worktree`, `Agentty
+    /// node <worktree>`, for when the model's or the forge's cleans to
+    /// nothing.
+    #[must_use]
+    pub fn host_title(worktree: &TaskWorktreeId) -> String {
+        format!("Agentty node {}", worktree_short_id(worktree))
+    }
 }
 
 /// `rest` cleaned to at most `room` characters, cleaning a shorter cut
 /// again when the cleaned text is too long, so the cleaner closes what the
 /// cut opened, and `None` once nothing is left to cut.
+/// The start of `worktree`'s id that host text names it by.
+fn worktree_short_id(worktree: &TaskWorktreeId) -> String {
+    worktree
+        .worktree_id
+        .chars()
+        .take(WORKTREE_ID_CHARS)
+        .collect()
+}
+
 fn model_body(rest: &str, room: usize, cleaners: NodeTextCleaners) -> Option<String> {
     let mut cleaned = (cleaners.body)(rest)?;
     let mut keep = room;

@@ -8,9 +8,9 @@
 //! these types: `ag-session` does not depend on `ag-git`. Every comparison
 //! of commits or display ids is of whole strings, never a prefix.
 
-use ag_forge::{ReviewRequestHead, ReviewRequestState};
+use ag_forge::{ReviewRequestError, ReviewRequestHead, ReviewRequestState};
 
-use crate::{NodePullRequest, NodePullRequestState};
+use crate::{ForgeKind, NodePullRequest, NodePullRequestState};
 
 /// What the publisher does next for one node worktree.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -362,6 +362,8 @@ pub enum NodePublishProblem {
     PushFailed,
     /// A forge call failed.
     ForgeCallFailed,
+    /// The forge's command-line tool is not installed.
+    ForgeCliMissing,
     /// The repository stores files with Git LFS, which a push of one commit
     /// does not upload.
     UsesGitLfs,
@@ -400,6 +402,7 @@ impl NodePublishProblem {
             Self::SignInNeeded => "Git or the forge asks you to sign in".to_string(),
             Self::PushFailed => "pushing its branch failed".to_string(),
             Self::ForgeCallFailed => "the forge did not answer as expected".to_string(),
+            Self::ForgeCliMissing => "the forge's command-line tool is not installed".to_string(),
             Self::UsesGitLfs => {
                 "the repository uses Git LFS, which Agentty does not publish".to_string()
             }
@@ -423,6 +426,21 @@ impl NodePublishProblem {
             .into_iter()
             .find(|problem| stored.starts_with(&problem.wording(&record.remote_name)))
     }
+
+    /// The problem a forge call that failed with `error` stands for: sign-in
+    /// when the forge's command-line tool is not signed in for the host, its
+    /// absence when it is not installed, and a failed call otherwise. What
+    /// the forge said is never part of it.
+    #[must_use]
+    pub fn of_forge_error(error: &ReviewRequestError) -> Self {
+        match error {
+            ReviewRequestError::AuthenticationRequired { .. } => Self::SignInNeeded,
+            ReviewRequestError::CliNotInstalled { .. } => Self::ForgeCliMissing,
+            ReviewRequestError::HostResolutionFailed { .. }
+            | ReviewRequestError::UnsupportedRemote { .. }
+            | ReviewRequestError::OperationFailed { .. } => Self::ForgeCallFailed,
+        }
+    }
 }
 
 impl From<NodeRemoteRefusal> for NodePublishProblem {
@@ -434,6 +452,103 @@ impl From<NodeRemoteRefusal> for NodePublishProblem {
             NodeRemoteRefusal::Mirror => Self::Mirror,
             NodeRemoteRefusal::RemoteHelper => Self::RemoteHelper,
             NodeRemoteRefusal::UnsafeAddress => Self::UnsafeAddress,
+        }
+    }
+}
+
+/// What the chat says about the pull request of a node, in the host's
+/// words: the display id as the record holds it (`#12`, `!12`) and the
+/// forge's own noun, never rebuilt from the other forge's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NodePullRequestNotice<'facts> {
+    /// The pull request's display id, as stored.
+    pub display_id: &'facts str,
+    /// The forge that hosts it.
+    pub forge: ForgeKind,
+    /// Whether the forge last showed it as a draft.
+    pub is_draft: bool,
+    /// The id of the node that owns its worktree.
+    pub node: &'facts str,
+}
+
+impl<'facts> NodePullRequestNotice<'facts> {
+    /// The notice of the pull request `record` holds, once it has one.
+    #[must_use]
+    pub fn of_record(record: &'facts NodePullRequest) -> Option<Self> {
+        Some(Self {
+            display_id: record.display_id.as_deref()?,
+            forge: record.forge_kind?,
+            is_draft: record.is_draft,
+            node: &record.node_id,
+        })
+    }
+
+    /// The host opened the draft into `base_branch` at `web_url`.
+    #[must_use]
+    pub fn opened(&self, base_branch: &str, web_url: &str) -> String {
+        format!(
+            "Opened draft {} for node \"{}\" into {base_branch}: {web_url}",
+            self.display_id, self.node
+        )
+    }
+
+    /// A lookup found the open pull request at `web_url`, which the host
+    /// adopted.
+    #[must_use]
+    pub fn found(&self, web_url: &str) -> String {
+        format!(
+            "Found {} {} for node \"{}\": {web_url}",
+            self.forge.review_request_name(),
+            self.display_id,
+            self.node
+        )
+    }
+
+    /// The host pushed a new commit of the node to its open pull request.
+    #[must_use]
+    pub fn pushed_again(&self) -> String {
+        format!(
+            "Pushed node \"{}\" again to {} {}",
+            self.node,
+            self.noun(),
+            self.display_id
+        )
+    }
+
+    /// The pull request was merged, or closed when `merged` is `false`,
+    /// which the host never reopens.
+    #[must_use]
+    pub fn finished(&self, merged: bool) -> String {
+        let capitalized = match (self.is_draft, self.forge) {
+            (true, _) => "Draft",
+            (false, ForgeKind::GitHub) => "Pull request",
+            (false, ForgeKind::GitLab) => "Merge request",
+        };
+        let outcome = if merged {
+            "was merged"
+        } else {
+            "was closed and will not be reopened"
+        };
+
+        format!(
+            "{capitalized} {} for node \"{}\" {outcome}",
+            self.display_id, self.node
+        )
+    }
+
+    /// The node `node` was not published, for the reason `problem` words.
+    #[must_use]
+    pub fn not_published(node: &str, problem: &str) -> String {
+        format!("Node \"{node}\" was not published: {problem}")
+    }
+
+    /// What the pull request is called: a draft while it is one, else the
+    /// forge's own noun.
+    fn noun(&self) -> &'static str {
+        if self.is_draft {
+            "draft"
+        } else {
+            self.forge.review_request_name()
         }
     }
 }

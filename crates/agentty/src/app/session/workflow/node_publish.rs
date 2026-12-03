@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use ag_forge::ForgeRemote;
 use ag_session::{
     EnvId, NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
     NodePublishProblem, NodePublishReadiness, NodePublishWait, NodePublishWorktree,
@@ -45,7 +46,7 @@ impl SessionManager {
             Ok(Err(held)) => Err(held),
             Err(error) => Err(read_failed(&error, session_id)),
         };
-        let (consented, repo_url) = match stage {
+        let (consented, repo_url, remote) = match stage {
             Ok(stage) => stage,
             Err(held) => {
                 found.status = SessionNodePublishStatus::Session(held);
@@ -82,6 +83,7 @@ impl SessionManager {
             let worktree = WorktreeRead {
                 consented,
                 read_range,
+                remote: &remote,
                 repo_url: &repo_url,
                 row,
             };
@@ -103,11 +105,12 @@ impl SessionManager {
 
     /// Goes through the session's stages: the remote must be configured,
     /// on an admitted forge, one Git pushes to, and allowed by the user.
-    /// Reads the remote's configuration first and the decision last.
+    /// Reads the remote's configuration first and the decision last, and
+    /// returns the remote's address and the forge repository it names.
     async fn session_publish_stage(
         services: &AppServices,
         session_id: &str,
-    ) -> Result<Result<(NodePublishConsented, String), NodePublishStatus>, SessionError> {
+    ) -> Result<Result<SessionStage, NodePublishStatus>, SessionError> {
         let folder = session_folder(services.base_path(), session_id);
         let git_client = services.git_client();
         let refusal = git_client
@@ -120,15 +123,18 @@ impl SessionManager {
             )));
         }
         let repo_url = git_client.repo_url(folder).await?;
-        let remote = services
+        let Ok(remote) = services
             .review_request_client()
             .detect_remote(repo_url.clone())
-            .ok();
-        let on_forge =
-            match NodePublishCheck::forge(remote.as_ref().map(|remote| remote.forge_kind)) {
-                Ok(on_forge) => on_forge,
-                Err(wait) => return Ok(Err(NodePublishStatus::Wait(wait))),
-            };
+        else {
+            return Ok(Err(NodePublishStatus::Wait(
+                NodePublishWait::ForgeNotSupported,
+            )));
+        };
+        let on_forge = match NodePublishCheck::forge(Some(remote.forge_kind)) {
+            Ok(on_forge) => on_forge,
+            Err(wait) => return Ok(Err(NodePublishStatus::Wait(wait))),
+        };
         let on_remote = match on_forge.remote(refusal) {
             Ok(on_remote) => on_remote,
             Err(problem) => return Ok(Err(NodePublishStatus::Problem(problem))),
@@ -138,13 +144,12 @@ impl SessionManager {
             .node_pull_requests()
             .load_session_node_publish(session_id)
             .await?;
-        let repository_url = remote.map_or_else(String::new, |remote| remote.web_url);
         let consent =
-            NodePublishConsent::of(decision.as_ref(), NODE_PUBLISH_REMOTE, &repository_url);
+            NodePublishConsent::of(decision.as_ref(), NODE_PUBLISH_REMOTE, &remote.web_url);
 
         Ok(on_remote
             .consent(consent)
-            .map(|consented| (consented, repo_url))
+            .map(|consented| (consented, repo_url, remote))
             .map_err(NodePublishStatus::Wait))
     }
 
@@ -210,7 +215,7 @@ impl SessionManager {
         // worktree's address was compared with the one read first.
         match Self::session_publish_stage(services, row.id.session_id.as_str()).await? {
             Err(stopped) => return Ok(Some(stopped)),
-            Ok((_, repo_url)) if repo_url != read.repo_url => {
+            Ok((_, repo_url, _)) if repo_url != read.repo_url => {
                 return waiting_on(NodePublishWorktree::OtherRemote);
             }
             Ok(_) => {}
@@ -218,6 +223,10 @@ impl SessionManager {
         let ready = ReadyWorktree {
             base,
             base_commit,
+            forge: read
+                .remote
+                .clone()
+                .with_command_working_directory(folder.clone()),
             folder,
             head,
             owner,
@@ -417,6 +426,10 @@ fn store_wait(refusal: ag_git::ObjectStoreRefusal, common_dir: &Path) -> NodePub
     }
 }
 
+/// What the session's stages found: the decision allows publishing to the
+/// remote at the address, on the forge repository.
+type SessionStage = (NodePublishConsented, String, ForgeRemote);
+
 /// One node worktree to read, with what the session's stages found.
 struct WorktreeRead<'run> {
     /// The session's decision allows publishing.
@@ -424,6 +437,8 @@ struct WorktreeRead<'run> {
     /// The base and head of the range the last run found ready, whose
     /// history needs no new read while the worktree is at both.
     read_range: Option<(&'run str, &'run str)>,
+    /// The forge repository `origin` names.
+    remote: &'run ForgeRemote,
     /// The address of `origin` in the session's folder.
     repo_url: &'run str,
     /// Its record.

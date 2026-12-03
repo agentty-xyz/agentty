@@ -219,18 +219,9 @@ pub(in crate::app::session::workflow) async fn publishing(is_enabled: Option<boo
     let origin = origin.to_str().expect("UTF-8 origin");
     fixture.git(&["clone", "--quiet", "--bare", ".", origin]);
     fixture.git(&["remote", "add", "origin", origin]);
-    let mut forge = ag_forge::MockReviewRequestClient::new();
-    // The bare `origin` on disk stands for the GitHub repository.
-    forge.expect_detect_remote().returning(|repo_url| {
-        let repo_url = if repo_url.starts_with("https://") {
-            repo_url
-        } else {
-            format!("{REPOSITORY}.git")
-        };
-
-        ag_forge::detect_remote(&repo_url)
-    });
-    fixture.services.set_review_request_client(Arc::new(forge));
+    fixture
+        .services
+        .set_review_request_client(Arc::new(drafting_forge(Vec::new())));
     if let Some(is_enabled) = is_enabled {
         fixture
             .services
@@ -248,6 +239,86 @@ pub(in crate::app::session::workflow) async fn publishing(is_enabled: Option<boo
     }
 
     fixture
+}
+
+/// A forge on which the bare `origin` on disk stands for the GitHub
+/// repository, and which answers nothing else unless a test adds it.
+pub(in crate::app::session::workflow) fn github_forge() -> ag_forge::MockReviewRequestClient {
+    let mut forge = ag_forge::MockReviewRequestClient::new();
+    forge.expect_detect_remote().returning(|repo_url| {
+        let repo_url = if repo_url.starts_with("https://") {
+            repo_url
+        } else {
+            format!("{REPOSITORY}.git")
+        };
+
+        ag_forge::detect_remote(&repo_url)
+    });
+
+    forge
+}
+
+/// [`github_forge`] where no branch has a pull request until a draft is
+/// opened, each draft numbered from 1, and every pull request reads as
+/// open; a lookup of one of `unreachable` branches fails.
+fn drafting_forge(unreachable: Vec<String>) -> ag_forge::MockReviewRequestClient {
+    let mut forge = github_forge();
+    forge
+        .expect_find_all_by_source_branch()
+        .returning(move |_, branch| {
+            let found = if unreachable.contains(&branch) {
+                Err(ag_forge::ReviewRequestError::OperationFailed {
+                    forge_kind: ag_session::ForgeKind::GitHub,
+                    message: "unavailable".into(),
+                })
+            } else {
+                Ok(Vec::new())
+            };
+
+            Box::pin(async move { found })
+        });
+    let opened = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    forge
+        .expect_create_review_request()
+        .returning(move |_, input| {
+            let number = opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+
+            Box::pin(async move { Ok(created(&format!("#{number}"), &input)) })
+        });
+    forge
+        .expect_review_request_head()
+        .returning(|remote, display_id| {
+            let head = ag_forge::ReviewRequestHead {
+                head_commit: "a".repeat(40),
+                is_draft: true,
+                state: ag_forge::ReviewRequestState::Open,
+                target_branch: "main".into(),
+                title: "Add the api".into(),
+                web_url: remote.review_request_url(&display_id).expect("an identity"),
+                display_id,
+            };
+
+            Box::pin(async move { Ok(head) })
+        });
+
+    forge
+}
+
+/// What a forge answers for a draft it opened as `display_id` from `input`.
+pub(in crate::app::session::workflow) fn created(
+    display_id: &str,
+    input: &ag_forge::CreateReviewRequestInput,
+) -> ag_forge::ReviewRequestSummary {
+    ag_forge::ReviewRequestSummary {
+        display_id: display_id.into(),
+        forge_kind: ag_session::ForgeKind::GitHub,
+        source_branch: input.source_branch.clone(),
+        state: ag_forge::ReviewRequestState::Open,
+        status_summary: None,
+        target_branch: input.target_branch.clone(),
+        title: input.title.clone(),
+        web_url: "https://forge.invalid/answered-by-the-forge".into(),
+    }
 }
 
 /// Git whose `origin` is at `repo_url` and refused as `refusal`, each read
@@ -554,6 +625,10 @@ async fn a_stacked_worktree_needs_the_pull_request_below_open_on_its_base() {
     );
     let api = committed_worktree(&fixture, "api", "main").await;
     let ui = committed_worktree(&fixture, "ui", &api.branch()).await;
+    // Only this test records the pull request of `api`.
+    fixture
+        .services
+        .set_review_request_client(Arc::new(drafting_forge(vec![api.branch()])));
     let api_head = git_in(&fixture.folder(&api), &["rev-parse", "HEAD"]);
     let without_record = api_status(&fixture, &ui).await;
     let records = fixture.services.db().node_pull_requests();

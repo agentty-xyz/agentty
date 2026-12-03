@@ -6,16 +6,20 @@
 //! worktree, so the commit pushed is the head that hold read, and takes no
 //! gate of its own. [`ag_session::NodePublishStep`] and
 //! [`ag_session::NodePushNext`] decide each step; this module reads Git and
-//! the store for them and writes what they decide.
+//! the store for them and writes what they decide, and hands the forge's
+//! steps to [`super::node_forge`].
 
 use std::path::PathBuf;
 
+use ag_forge::ForgeRemote;
 use ag_session::{
     NodePredecessor, NodePublishProblem, NodePublishStep, NodePublishWait, NodePullRequest,
-    NodePushNext, NodePushOutcome, NodeRemoteRead, NodeRemoteReadReason, TaskWorktreeBase,
+    NodePullRequestNotice, NodePullRequestState, NodePushNext, NodePushOutcome, NodeRemoteRead,
+    NodeRemoteReadReason, TaskWorktreeBase,
 };
 use ag_store::{NODE_PUBLISH_PROBLEM_MAX_CHARS, NodePublishIntent, NodePublishTransition};
 
+use super::node_forge::write_node_notice;
 use super::node_publish::NODE_PUBLISH_REMOTE;
 use crate::app::branch_publish::has_authentication_error_keywords;
 use crate::app::node_pull_request::NodePublishStatus;
@@ -31,6 +35,9 @@ pub(super) struct ReadyWorktree<'run> {
     pub(super) base_commit: &'run str,
     /// Its directory.
     pub(super) folder: PathBuf,
+    /// The forge repository its remote names, whose commands run in
+    /// `folder`.
+    pub(super) forge: ForgeRemote,
     /// The head commit whose history the hold read.
     pub(super) head: String,
     /// The node that owns it.
@@ -46,8 +53,9 @@ pub(super) struct ReadyWorktree<'run> {
     pub(super) common_dir: PathBuf,
 }
 
-/// How pushing one worktree ends before its record holds the head.
-enum Halt {
+/// How publishing one worktree ends before its record is open or finished
+/// on the head.
+pub(super) enum Halt {
     /// The worktree's status is this.
     Status(NodePublishStatus),
     /// A read or write failed.
@@ -91,38 +99,35 @@ impl SessionManager {
         }
     }
 
-    /// Takes the steps the record and the remote call for. The step is
-    /// decided before anything else is read, so a record already on the
-    /// head reaches no network. Each step that goes on has changed the
-    /// record, and none goes on once the record holds a push of the head.
+    /// Takes the steps the record, the remote, and the forge call for. The
+    /// step is decided before anything else is read, so a record already
+    /// open or finished on the head reaches no network, and what a push
+    /// needs is checked once, before the run's first push. Each step that
+    /// goes on has changed the record, and none goes on once the record is
+    /// open or finished on the head.
     async fn push_steps(services: &AppServices, ready: &ReadyWorktree<'_>) -> Result<(), Halt> {
         let records = services.db().node_pull_requests();
-        let mut record = records.load_node_pull_request(&ready.row.id).await?;
-        match (
-            NodePublishStep::next(record.as_ref(), &ready.head),
-            record.as_ref(),
-        ) {
-            (NodePublishStep::ResolveIntent { .. }, Some(record)) => {
-                if let Some(problem) = NodePublishProblem::holding_push(record, &ready.head) {
-                    return Err(Halt::Status(NodePublishStatus::Problem(problem)));
-                }
-            }
-            (NodePublishStep::Begin { .. }, _) => {}
-            (
-                NodePublishStep::ResolveIntent { .. }
-                | NodePublishStep::RefreshPullRequest
-                | NodePublishStep::FindPullRequest
-                | NodePublishStep::Nothing,
-                _,
-            ) => return Ok(()),
-        }
-        let target = Self::check_before_push(services, ready, record.as_ref()).await?;
+        let mut target = None;
         loop {
+            let record = records.load_node_pull_request(&ready.row.id).await?;
             match (
                 NodePublishStep::next(record.as_ref(), &ready.head),
                 record.as_ref(),
             ) {
+                (NodePublishStep::FindPullRequest, Some(record)) => {
+                    Self::open_node_pull_request(services, ready, record).await?;
+                }
+                (NodePublishStep::RefreshPullRequest, Some(record)) => {
+                    Self::refresh_node_pull_request(services, ready, record).await?;
+                }
                 (NodePublishStep::ResolveIntent { intended }, Some(record)) => {
+                    if let Some(problem) = NodePublishProblem::holding_push(record, &ready.head) {
+                        return Err(Halt::Status(NodePublishStatus::Problem(problem)));
+                    }
+                    if target.is_none() {
+                        target =
+                            Some(Self::check_before_push(services, ready, Some(record)).await?);
+                    }
                     Self::resolve_and_push(services, ready, record, &intended).await?;
                 }
                 (
@@ -130,22 +135,26 @@ impl SessionManager {
                         generation,
                         previous_intent,
                     },
-                    _,
+                    record,
                 ) => {
-                    let intent = node_intent(ready, generation, target.clone());
+                    let branch = match target.take() {
+                        Some(branch) => branch,
+                        None => Self::check_before_push(services, ready, record).await?,
+                    };
+                    let intent = node_intent(ready, generation, branch.clone());
+                    target = Some(branch);
                     applied(records.begin_node_publish(&intent, previous_intent).await?)?;
                 }
-                // The forge's part, which a later step takes; a record
-                // without an intent is never resolved.
+                // A record without an intent is never resolved, and only a
+                // record leads to anything else.
                 (
-                    NodePublishStep::ResolveIntent { .. }
-                    | NodePublishStep::RefreshPullRequest
+                    NodePublishStep::Nothing
                     | NodePublishStep::FindPullRequest
-                    | NodePublishStep::Nothing,
+                    | NodePublishStep::RefreshPullRequest
+                    | NodePublishStep::ResolveIntent { .. },
                     _,
                 ) => return Ok(()),
             }
-            record = records.load_node_pull_request(&ready.row.id).await?;
         }
     }
 
@@ -271,11 +280,17 @@ impl SessionManager {
                     );
                 }
                 NodePushNext::RecordPushed => {
-                    return applied(
-                        records
-                            .record_node_pushed(&ready.row.id, record.generation, intended)
-                            .await?,
-                    );
+                    let transition = records
+                        .record_node_pushed(&ready.row.id, record.generation, intended)
+                        .await?;
+                    if transition == NodePublishTransition::Applied
+                        && record.state == NodePullRequestState::Open
+                        && let Some(notice) = NodePullRequestNotice::of_record(record)
+                    {
+                        write_node_notice(services, &record.worktree, &notice.pushed_again());
+                    }
+
+                    return applied(transition);
                 }
                 NodePushNext::Stop(problem) => {
                     let detail = rejection
@@ -361,7 +376,7 @@ impl SessionManager {
 }
 
 /// The intent to push `ready`'s head in `generation` into `base_branch`.
-fn node_intent(
+pub(super) fn node_intent(
     ready: &ReadyWorktree<'_>,
     generation: u32,
     base_branch: String,
@@ -384,7 +399,7 @@ fn node_intent(
 
 /// Goes on after a transition that applied; one the store refused, because
 /// another write went first, stops this run, and the next decides again.
-fn applied(transition: NodePublishTransition) -> Result<(), Halt> {
+pub(super) fn applied(transition: NodePublishTransition) -> Result<(), Halt> {
     match transition {
         NodePublishTransition::Applied => Ok(()),
         NodePublishTransition::Refused(_) => Err(Halt::Status(NodePublishStatus::Problem(
@@ -394,15 +409,15 @@ fn applied(transition: NodePublishTransition) -> Result<(), Halt> {
 }
 
 /// The wait `wait` as a halt.
-fn waiting(wait: NodePublishWait) -> Halt {
+pub(super) fn waiting(wait: NodePublishWait) -> Halt {
     Halt::Status(NodePublishStatus::Wait(wait))
 }
 
 /// Stores `problem` on `record`, followed by `detail` when there is one,
 /// unless there is no record or it is a merged or closed generation, which
-/// a problem of the next one does not belong to. Returns it as the
-/// worktree's status.
-async fn stop(
+/// a problem of the next one does not belong to, and says so in the chat
+/// when the record held another. Returns it as the worktree's status.
+pub(super) async fn stop(
     services: &AppServices,
     record: Option<&NodePullRequest>,
     problem: NodePublishProblem,
@@ -418,14 +433,19 @@ async fn stop(
     let wording = wording
         .chars()
         .take(NODE_PUBLISH_PROBLEM_MAX_CHARS)
-        .collect();
+        .collect::<String>();
     let stored = services
         .db()
         .node_pull_requests()
-        .record_node_publish_problem(&record.worktree, record.generation, Some(wording))
+        .record_node_publish_problem(&record.worktree, record.generation, Some(wording.clone()))
         .await;
-    if let Err(error) = stored {
-        return error.into();
+    match stored {
+        Err(error) => return error.into(),
+        Ok(true) if record.problem.as_deref() != Some(wording.as_str()) => {
+            let notice = NodePullRequestNotice::not_published(&record.node_id, &wording);
+            write_node_notice(services, &record.worktree, &notice);
+        }
+        Ok(_) => {}
     }
 
     Halt::Status(NodePublishStatus::Problem(problem))

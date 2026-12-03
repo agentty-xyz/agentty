@@ -1314,7 +1314,7 @@ impl GitLabMergeRequestHeadResponse {
             state,
             target_branch: self.target_branch,
             title: self.title,
-            web_url: format!("{}/-/merge_requests/{iid}", remote.web_url),
+            web_url: remote.review_request_number_url(iid),
         })
     }
 }

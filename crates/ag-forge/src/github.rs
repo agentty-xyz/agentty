@@ -1538,7 +1538,7 @@ impl GitHubPullRequestHeadResponse {
             state,
             target_branch: self.base.name,
             title: self.title,
-            web_url: format!("{}/pull/{number}", remote.web_url),
+            web_url: remote.review_request_number_url(number),
         })
     }
 }

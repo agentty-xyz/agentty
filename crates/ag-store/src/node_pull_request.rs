@@ -133,6 +133,15 @@ pub trait NodePullRequestRepository: Send + Sync {
         generation: u32,
     ) -> Result<Option<NodePullRequest>, DbError>;
 
+    /// Lists the pull request of every generation of `worktree`'s record
+    /// that has one, as its generation and display id, oldest generation
+    /// first, so a lookup can tell an earlier generation's pull request from
+    /// the latest one's.
+    async fn list_node_pull_request_display_ids(
+        &self,
+        worktree: &TaskWorktreeId,
+    ) -> Result<Vec<(u32, String)>, DbError>;
+
     /// Lists the latest generation of each worktree's record of
     /// `session_id`, oldest first.
     async fn list_node_pull_requests(
@@ -600,6 +609,36 @@ WHERE session_id = ? AND worktree_id = ? AND generation = ?
         .await?;
 
         row.map(NodePullRequestRow::into_record).transpose()
+    }
+
+    async fn list_node_pull_request_display_ids(
+        &self,
+        worktree: &TaskWorktreeId,
+    ) -> Result<Vec<(u32, String)>, DbError> {
+        let session_id = worktree.session_id.as_str();
+        let rows = sqlx::query!(
+            r#"
+SELECT generation, display_id AS "display_id!"
+FROM node_pull_request
+WHERE session_id = ? AND worktree_id = ? AND display_id IS NOT NULL
+ORDER BY generation
+"#,
+            session_id,
+            worktree.worktree_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        // The table admits generations from 1.
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                (
+                    u32::try_from(row.generation).unwrap_or(u32::MAX),
+                    row.display_id,
+                )
+            })
+            .collect())
     }
 
     async fn list_node_pull_requests(
