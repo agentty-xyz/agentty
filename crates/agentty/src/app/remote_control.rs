@@ -25,7 +25,7 @@ use crate::app::spawn::spawn_detached;
 use crate::app::{App, AppEvent, review};
 use crate::domain::setting::SettingName;
 use crate::infra::browser::BrowserClient;
-use crate::infra::db::AppRepositories;
+use crate::infra::db::{AppRepositories, SettingRepository};
 use crate::infra::platform::RemoteControlService;
 use crate::infra::remote_control::{
     RemoteControlLauncher, RemoteControlServer, RepositoryDeviceStore,
@@ -391,13 +391,8 @@ impl App {
     /// first use. Devices pin its public half, so it must survive restarts.
     pub(crate) async fn remote_instance_key(&self) -> Result<StaticKeypair, String> {
         let settings = self.services.db().settings();
-        let stored = settings
-            .get_setting(SettingName::RemoteInstanceKey)
-            .await
-            .ok()
-            .ok_or(REMOTE_KEY_UNAVAILABLE)?;
-        if let Some(stored) = stored {
-            return parse_instance_key(&stored).ok_or(REMOTE_KEY_INVALID.to_string());
+        if let Some(instance_key) = load_instance_key(settings).await? {
+            return Ok(instance_key);
         }
         let instance_key = StaticKeypair::generate()
             .ok()
@@ -610,6 +605,34 @@ fn format_instance_key(instance_key: &StaticKeypair) -> String {
         hex::encode(instance_key.private_bytes()),
         instance_key.public().to_hex()
     )
+}
+
+/// Returns the identifier the platform knows this installation by, or
+/// `None` when no instance key was ever saved, so nothing was registered.
+/// Never creates a key.
+pub(crate) async fn saved_instance_id(settings: &dyn SettingRepository) -> Option<String> {
+    let instance_key = load_instance_key(settings).await.ok().flatten()?;
+
+    Some(instance_key.public().fingerprint())
+}
+
+/// Loads the saved instance key, or `None` when none was saved.
+///
+/// # Errors
+/// Returns a message when the settings cannot be read or hold a key that
+/// does not parse.
+async fn load_instance_key(
+    settings: &dyn SettingRepository,
+) -> Result<Option<StaticKeypair>, String> {
+    let stored = settings
+        .get_setting(SettingName::RemoteInstanceKey)
+        .await
+        .ok()
+        .ok_or(REMOTE_KEY_UNAVAILABLE)?;
+
+    stored
+        .map(|stored| parse_instance_key(&stored).ok_or(REMOTE_KEY_INVALID.to_string()))
+        .transpose()
 }
 
 /// Reads the stored form [`format_instance_key`] writes.

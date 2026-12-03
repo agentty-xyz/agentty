@@ -1,6 +1,7 @@
-//! The platform's device sign-in, shared by the Platform tab and
-//! `agentty auth login`: asking for a code, waiting for its approval, how
-//! a failure reads, and where the issued token is kept.
+//! The platform's device sign-in and sign-out, shared by the Platform tab
+//! and `agentty auth login` and `agentty auth logout`: asking for a code,
+//! waiting for its approval, how a failure reads, where the issued token is
+//! kept, and how it is forgotten and revoked.
 //!
 //! Neither caller has its own copy of any of it. The tab runs the flow in a
 //! background task and shows each step in the terminal UI; the command
@@ -9,6 +10,7 @@
 
 use std::time::Duration;
 
+use ag_store::PlatformTaskRepository;
 use serde::Deserialize;
 use tokio::time::{sleep, timeout};
 
@@ -157,15 +159,96 @@ pub(crate) async fn load_sign_in(
     (is_this_platform && !stored.access_token.is_empty()).then_some(stored)
 }
 
-/// Removes the saved sign-in: an empty value leaves no token, and no keep
-/// on, behind.
+/// Forgets the saved sign-in, with its keep on, and every Sync claim the
+/// platform at `platform_url` issued here.
+///
+/// The claims are forgotten without a request, since the token they would
+/// be sent with is gone; the platform then reads their tasks as stale.
 ///
 /// # Errors
-/// Returns an error when the database cannot be written.
-pub(crate) async fn clear_sign_in(settings: &dyn SettingRepository) -> Result<(), DbError> {
+/// Returns an error when the saved sign-in cannot be removed. The claims
+/// are forgotten as far as the database allows either way.
+pub(crate) async fn forget_sign_in(
+    settings: &dyn SettingRepository,
+    platform_tasks: &dyn PlatformTaskRepository,
+    platform_url: &str,
+) -> Result<(), DbError> {
+    let _ = platform_tasks
+        .forget_platform_task_claims(platform_url)
+        .await;
+
+    // An empty value leaves no token, and no keep on, behind.
     settings
         .upsert_setting(SettingName::PlatformSignIn, "")
         .await
+}
+
+/// What the platform answered to a sign-out.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct SignOutAnswer {
+    /// Whether this Agentty's registration was removed, which needs no
+    /// request when none was saved.
+    pub(crate) removed: Result<(), PlatformError>,
+    /// Whether the token was revoked.
+    pub(crate) revoked: Result<(), PlatformError>,
+}
+
+impl SignOutAnswer {
+    /// Returns the first answer that did not confirm the sign-out.
+    pub(crate) fn into_result(self) -> Result<(), PlatformError> {
+        self.removed.and(self.revoked)
+    }
+
+    /// Returns whether the token no longer works on the platform.
+    pub(crate) fn is_revoked(&self) -> bool {
+        is_token_revoked(&self.revoked)
+    }
+
+    /// Returns why the registration was not removed, unless it needed no
+    /// removal: an account on the waitlist has none, and a token the
+    /// platform no longer accepts cannot remove one.
+    pub(crate) fn registration_error(&self) -> Option<&PlatformError> {
+        self.removed.as_ref().err().filter(|error| {
+            !matches!(
+                error,
+                PlatformError::InvalidToken | PlatformError::Waitlisted
+            )
+        })
+    }
+}
+
+/// Returns whether `revoked` leaves no token that works. A token the
+/// platform no longer accepts counts as revoked.
+fn is_token_revoked(revoked: &Result<(), PlatformError>) -> bool {
+    matches!(revoked, Ok(()) | Err(PlatformError::InvalidToken))
+}
+
+/// Asks the platform to remove the registration `instance_id` names, when
+/// there is one, and to revoke `token`. The token is revoked even when the
+/// registration could not be removed.
+pub(crate) async fn sign_out_on_platform(
+    client: &dyn PlatformClient,
+    token: &AccessToken,
+    instance_id: Option<&str>,
+) -> SignOutAnswer {
+    let removed = match instance_id {
+        Some(instance_id) => client.remove_instance(token, instance_id).await,
+        None => Ok(()),
+    };
+    let revoked = client.revoke_token(token).await;
+
+    SignOutAnswer { removed, revoked }
+}
+
+/// Says in plain words what a sign-out did. A token the platform no longer
+/// accepts counts as revoked.
+pub(crate) fn sign_out_text(result: &Result<(), PlatformError>) -> String {
+    match result {
+        Err(error) if !is_token_revoked(result) => {
+            format!("Signed out on this computer, but the platform did not confirm it: {error}")
+        }
+        _ => "Signed out.".to_string(),
+    }
 }
 
 #[cfg(test)]
