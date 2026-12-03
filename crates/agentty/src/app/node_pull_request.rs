@@ -230,20 +230,114 @@ pub(crate) async fn session_common_dir(
     {
         return Ok(std::path::PathBuf::from(recorded));
     }
-    let project = match sessions.load_session_project_id(session_id).await? {
-        Some(project_id) => db.projects().get_project(project_id).await?,
-        None => None,
-    };
-    // A missing project names no path, which Git then fails to read.
-    let path = project.map_or_else(String::new, |project| project.path);
     let derived = git_client
-        .repository_common_dir(std::path::PathBuf::from(path))
+        .repository_common_dir(session_project_path(db, session_id).await?)
         .await?;
     let recorded = sessions
         .record_session_repository_common_dir(session_id, &derived.to_string_lossy())
         .await?;
 
     Ok(recorded.map_or(derived, std::path::PathBuf::from))
+}
+
+/// Returns the addresses of the `origin` remote the host recorded for
+/// `session_id`, the only ones its pushes and remote reads reach, whatever
+/// the repository's configuration names later: an agent can write that
+/// configuration. They are recorded when the session's worktree is made,
+/// before any agent works in it; see [`record_session_remote`]. A session
+/// without that record takes it from the project's path at its first use,
+/// and a local path is refused then, since an agent may already have named
+/// it and a push to it runs that repository's hooks on this machine.
+///
+/// # Errors
+/// Returns an error when the store cannot be read or written, the project's
+/// repository has no `origin` or Git cannot read its addresses, or, without
+/// a record, one of them is a local path.
+pub(crate) async fn session_remote(
+    db: &crate::infra::db::AppRepositories,
+    git_client: &dyn ag_git::GitClient,
+    session_id: &str,
+) -> Result<ag_git::RemoteAddresses, crate::app::SessionError> {
+    let sessions = db.sessions();
+    if let Some(recorded) = sessions.load_session_remote(session_id).await? {
+        return Ok(remote_addresses(recorded));
+    }
+    let Some(found) = git_client
+        .origin_addresses(session_project_path(db, session_id).await?)
+        .await?
+    else {
+        return Err(crate::app::SessionError::Workflow(
+            "The session's repository has no `origin` remote".to_string(),
+        ));
+    };
+    if found.names_local_path() {
+        return Err(crate::app::SessionError::Workflow(
+            "`origin` names a path on this machine that the session did not record when it \
+             started, so Agentty does not reach it"
+                .to_string(),
+        ));
+    }
+    let recorded = sessions
+        .record_session_remote(session_id, &stored_remote(&found))
+        .await?;
+
+    Ok(recorded.map_or(found, remote_addresses))
+}
+
+/// Records the addresses of `origin` in the repository at `repo_root` as
+/// the remote of `session_id`, as its worktree is made and before any agent
+/// works in it, so a local path the user's configuration names is kept. A
+/// repository without a readable `origin` records nothing; the session's
+/// first remote use records it then, as [`session_remote`] describes.
+///
+/// # Errors
+/// Returns an error when the store cannot be written.
+pub(crate) async fn record_session_remote(
+    db: &crate::infra::db::AppRepositories,
+    git_client: &dyn ag_git::GitClient,
+    session_id: &str,
+    repo_root: std::path::PathBuf,
+) -> Result<(), crate::app::SessionError> {
+    let Ok(Some(found)) = git_client.origin_addresses(repo_root).await else {
+        return Ok(());
+    };
+    db.sessions()
+        .record_session_remote(session_id, &stored_remote(&found))
+        .await?;
+
+    Ok(())
+}
+
+/// The path of the project of `session_id`, the user's own checkout, or an
+/// empty path, which Git then fails to read, when it has none.
+async fn session_project_path(
+    db: &crate::infra::db::AppRepositories,
+    session_id: &str,
+) -> Result<std::path::PathBuf, crate::app::SessionError> {
+    let project = match db.sessions().load_session_project_id(session_id).await? {
+        Some(project_id) => db.projects().get_project(project_id).await?,
+        None => None,
+    };
+
+    Ok(std::path::PathBuf::from(
+        project.map_or_else(String::new, |project| project.path),
+    ))
+}
+
+/// `remote` as the store keeps it.
+fn stored_remote(remote: &ag_git::RemoteAddresses) -> crate::infra::db::SessionRemote {
+    crate::infra::db::SessionRemote {
+        fetch_url: remote.fetch_url.clone(),
+        push_urls: remote.push_urls.clone(),
+    }
+}
+
+/// The addresses the store kept as `remote`.
+fn remote_addresses(remote: crate::infra::db::SessionRemote) -> ag_git::RemoteAddresses {
+    ag_git::RemoteAddresses {
+        fetch_url: remote.fetch_url,
+        push_urls: remote.push_urls,
+    }
 }
 
 #[cfg(test)]

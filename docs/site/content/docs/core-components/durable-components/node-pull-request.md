@@ -56,6 +56,12 @@ stateDiagram-v2
   recorded when the session makes its first node worktree, or, for an older session, the
   first time the check reads one, and then stands. A session folder leading to another
   repository makes no node worktree.
+- **Session's remote:** `session.remote_fetch_url` and `session.remote_push_urls`, the
+  addresses of `origin` read from the project's checkout when the session's worktree is
+  made, before any agent works in it, or at the first remote use of an older session,
+  which refuses a local path. The first record stands. The publish decision's repository
+  comes from it, every push and remote read names it, and a node folder whose `origin`
+  names another address is not published.
 
 ## Guarantees
 

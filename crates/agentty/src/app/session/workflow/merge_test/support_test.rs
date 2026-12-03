@@ -338,10 +338,10 @@ pub(super) fn blocking_auto_push_git_client(
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(|session_folder, _, remote_branch_name, _| {
+        .withf(|session_folder, _, _, remote_branch_name, _| {
             session_folder.ends_with("sess-rebase") && remote_branch_name == "wt/sess-rebase"
         })
-        .returning(move |_, _, _, _| {
+        .returning(move |_, _, _, _, _| {
             let push_started = Arc::clone(&push_started);
             let release_push = Arc::clone(&release_push);
 
@@ -420,7 +420,7 @@ pub(super) fn metadata_sync_git_client() -> git::MockGitClient {
     mock_git_client
         .expect_fetch_remote_branch_commits()
         .once()
-        .returning(|_, _, _, _, _| Box::pin(async { Ok(("1".repeat(40), "2".repeat(40))) }));
+        .returning(|_, _, _, _| Box::pin(async { Ok(("1".repeat(40), "2".repeat(40))) }));
     mock_git_client
         .expect_committed_diff()
         .once()
@@ -448,10 +448,10 @@ pub(super) fn metadata_sync_git_client() -> git::MockGitClient {
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(|session_folder, _, remote_branch_name, _| {
+        .withf(|session_folder, _, _, remote_branch_name, _| {
             session_folder.ends_with("sess-rebase") && remote_branch_name == "wt/sess-rebase"
         })
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {

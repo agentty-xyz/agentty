@@ -113,8 +113,8 @@ async fn test_process_queued_message_auto_pushes_after_last_published_branch_fol
     mock_git_client
         .expect_push_session_branch()
         .times(1)
-        .withf(|_folder, _, remote_branch_name, _| remote_branch_name == "wt/session-id")
-        .returning(|_, _, _, _| Box::pin(async { Ok(pushed_session_branch(true)) }));
+        .withf(|_folder, _, _, remote_branch_name, _| remote_branch_name == "wt/session-id")
+        .returning(|_, _, _, _, _| Box::pin(async { Ok(pushed_session_branch(true)) }));
     context.git_client = Arc::new(mock_git_client);
 
     // Act
@@ -181,10 +181,10 @@ async fn test_apply_turn_result_starts_background_push_for_published_branch() {
         mock_git_client
             .expect_push_session_branch()
             .once()
-            .withf(|folder, _, remote_branch_name, _| {
+            .withf(|folder, _, _, remote_branch_name, _| {
                 folder.ends_with("sess1") && remote_branch_name == "wt/session-id"
             })
-            .returning(move |_, _, _, _| {
+            .returning(move |_, _, _, _, _| {
                 Box::pin(async move { Ok(pushed_session_branch(updated)) })
             });
         let context = SessionWorkerContext {

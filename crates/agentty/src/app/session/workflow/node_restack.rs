@@ -305,9 +305,10 @@ impl SessionManager {
         let url = git_client
             .remote_url(folder.to_path_buf(), NODE_PUBLISH_REMOTE.to_string())
             .await?;
-        if ag_git::normalize_repo_url(&url) != stage.repo_url {
+        if url != stage.repo_url {
             return Ok(None);
         }
+        let url = stage.repo_url.clone();
 
         let Some(tip) = git_client
             .remote_branch_head(stage.common_dir.clone(), url.clone(), branch.to_string())
@@ -529,8 +530,8 @@ impl SessionManager {
     }
 }
 
-/// What planning restacks needs about the session: the forge repository
-/// and the address of `origin`, and the common Git directory the host
+/// What planning restacks needs about the session: the forge repository,
+/// and the address of `origin` and the common Git directory the host
 /// recorded.
 struct RestackStage {
     common_dir: PathBuf,

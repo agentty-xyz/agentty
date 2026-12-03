@@ -273,23 +273,34 @@ for argument in "$@"; do
   esac
 done"#;
 
-/// Records the common Git directory of the review session's folder, as the
-/// host does before it pushes from there: the folder's own repository, or
-/// the project's when the folder is a linked worktree. Call it once the
-/// folder holds its repository.
+/// Records the common Git directory of the review session's folder and the
+/// address of its `origin`, as the host does before it pushes from there:
+/// the folder's own repository, or the project's when the folder is a
+/// linked worktree. Call it once the folder holds its repository and
+/// `origin`.
 pub(super) async fn record_review_session_repository(
     env: &BuilderEnv,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let session_worktree = env.agentty_root.join("wt").join("review-s");
-    let output = std::process::Command::new("git")
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .current_dir(&session_worktree)
-        .output()?;
-    let git_dir = std::fs::canonicalize(String::from_utf8(output.stdout)?.trim())?;
+    let git_dir = std::fs::canonicalize(run_git_stdout(
+        &session_worktree,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?)?;
+    let origin = run_git_stdout(&session_worktree, &["remote", "get-url", "origin"])?;
     let database = common::open_database(env).await?;
     database
         .sessions()
         .record_session_repository_common_dir("review-shortcut-0001", &git_dir.to_string_lossy())
+        .await?;
+    database
+        .sessions()
+        .record_session_remote(
+            "review-shortcut-0001",
+            &agentty::infra::db::SessionRemote {
+                fetch_url: origin.clone(),
+                push_urls: vec![origin],
+            },
+        )
         .await?;
 
     Ok(())

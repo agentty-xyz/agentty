@@ -220,13 +220,12 @@ async fn generator_uses_published_review_target_and_applies_current_setting() {
     crate::test_support::expect_session_common_dir(&mut git);
     git.expect_fetch_remote_branch_commits()
         .times(3)
-        .withf(|folder, _, remote, base, source| {
-            folder == Path::new("project")
-                && remote == "fork"
+        .withf(|_, url, base, source| {
+            url == crate::test_support::TEST_ORIGIN
                 && base == "review/parent"
                 && source == "published"
         })
-        .returning(|_, _, _, _, _| Box::pin(async { Ok(("a".repeat(40), "b".repeat(40))) }));
+        .returning(|_, _, _, _| Box::pin(async { Ok(("a".repeat(40), "b".repeat(40))) }));
     git.expect_committed_diff()
         .times(3)
         .withf(|folder, base, source| {

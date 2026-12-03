@@ -203,12 +203,18 @@ async fn test_real_git_client_pushes_new_remote_branch() {
     let remote_path = remote_dir.path().to_string_lossy().to_string();
     run_git_command(repo_dir.path(), &["remote", "add", "origin", &remote_path]);
     let client = RealGitClient;
+    let recorded = client
+        .origin_addresses(repo_dir.path().to_path_buf())
+        .await
+        .expect("origin is readable")
+        .expect("origin is configured");
 
     // Act
     let pushed = client
         .push_session_branch(
             repo_dir.path().to_path_buf(),
             fs::canonicalize(repo_dir.path().join(".git")).expect("Git directory"),
+            recorded,
             "review/new-branch".to_string(),
             crate::SessionPushExpectation::Absent,
         )

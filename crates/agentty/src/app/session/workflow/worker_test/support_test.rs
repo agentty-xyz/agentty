@@ -754,7 +754,7 @@ pub(super) async fn assert_later_push_skips_review_operations(context: &SessionW
     git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -806,7 +806,7 @@ pub(super) async fn push_descendant_that_reverted_fix(context: &SessionWorkerCon
     git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -894,7 +894,7 @@ pub(super) fn auto_commit_git_client(
     mock_git_client
         .expect_fetch_remote_branch_commits()
         .once()
-        .returning(|_, _, _, _, _| Box::pin(async { Ok(("1".repeat(40), "2".repeat(40))) }));
+        .returning(|_, _, _, _| Box::pin(async { Ok(("1".repeat(40), "2".repeat(40))) }));
     mock_git_client
         .expect_committed_diff()
         .once()
@@ -904,11 +904,11 @@ pub(super) fn auto_commit_git_client(
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(|folder, _, remote_branch_name, _| {
+        .withf(|folder, _, _, remote_branch_name, _| {
             folder.ends_with("sess1") && remote_branch_name == "wt/session-id"
         })
         .in_sequence(sequence)
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -949,7 +949,7 @@ pub(super) fn review_resolution_git_client(sequence: &mut Sequence) -> MockGitCl
         .expect_push_session_branch()
         .once()
         .in_sequence(sequence)
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -1041,10 +1041,10 @@ pub(super) fn auto_commit_git_client_with_push_failure(commit_message: &str) -> 
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(|folder, _, remote_branch_name, _| {
+        .withf(|folder, _, _, remote_branch_name, _| {
             folder.ends_with("sess1") && remote_branch_name == "wt/session-id"
         })
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Err(ag_git::GitError::CommandFailed {
                     command: "git push origin wt/session-id".to_string(),

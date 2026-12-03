@@ -148,13 +148,13 @@ fn expect_published_commit_diff(
     client
         .expect_fetch_remote_branch_commits()
         .once()
-        .withf(move |_, common_dir, remote, base, source| {
+        .withf(move |common_dir, url, base, source| {
             common_dir == &PathBuf::from("/tmp/project/.git")
-                && remote == "origin"
+                && url == crate::test_support::TEST_ORIGIN
                 && base == base_branch
                 && source == source_branch
         })
-        .returning(|_, _, _, _, _| Box::pin(async { Ok(("1".repeat(40), "2".repeat(40))) }));
+        .returning(|_, _, _, _| Box::pin(async { Ok(("1".repeat(40), "2".repeat(40))) }));
     client
         .expect_committed_diff()
         .once()
@@ -282,7 +282,7 @@ async fn review_request_creation_propagates_generation_and_commit_failures() {
             git_client
                 .expect_fetch_remote_branch_commits()
                 .once()
-                .returning(move |_, _, _, _, _| {
+                .returning(move |_, _, _, _| {
                     Box::pin(async move {
                         if failure == "fetch" {
                             return Err(git::GitError::OutputParse(
@@ -643,19 +643,24 @@ async fn push_session_branch_to_remote_persists_upstream_reference() {
     mock_git_client
         .expect_remote_branch_exists()
         .once()
-        .withf(|_, common_dir, _| common_dir == &PathBuf::from("/tmp/project/.git"))
+        .withf(|common_dir, url, _| {
+            common_dir == &PathBuf::from("/tmp/project/.git")
+                && url == crate::test_support::TEST_ORIGIN
+        })
         .returning(|_, _, _| Box::pin(async { Ok(false) }));
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(move |folder, common_dir, remote_branch_name, expectation| {
-            folder == &expected_session_folder
-                && common_dir == &PathBuf::from("/tmp/project/.git")
-                && remote_branch_name == "wt/session-id"
-                && *expectation == ag_git::SessionPushExpectation::Absent
-        })
-        .returning(|_, _, _, _| {
+        .withf(
+            move |folder, common_dir, _, remote_branch_name, expectation| {
+                folder == &expected_session_folder
+                    && common_dir == &PathBuf::from("/tmp/project/.git")
+                    && remote_branch_name == "wt/session-id"
+                    && *expectation == ag_git::SessionPushExpectation::Absent
+            },
+        )
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: ag_git::BranchPushOutcome {
@@ -1060,8 +1065,8 @@ fn expect_review_topic_push(mock_git_client: &mut git::MockGitClient) {
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(|_, _, branch, _| branch == "review/topic")
-        .returning(|_, _, _, _| {
+        .withf(|_, _, _, branch, _| branch == "review/topic")
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -1441,12 +1446,12 @@ async fn push_to_a_branch_without_a_recorded_commit_expects_nothing_recorded() {
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(move |folder, _, branch, expectation| {
+        .withf(move |folder, _, _, branch, expectation| {
             folder == &expected_folder
                 && branch == "feature/existing"
                 && *expectation == SessionPushExpectation::Unknown
         })
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -1505,12 +1510,12 @@ async fn first_push_of_the_default_session_branch_expects_nothing_recorded() {
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(move |folder, _, branch, expectation| {
+        .withf(move |folder, _, _, branch, expectation| {
             folder == &expected_folder
                 && branch == &expected_branch
                 && *expectation == SessionPushExpectation::Unknown
         })
-        .returning(move |_, _, _, _| {
+        .returning(move |_, _, _, _, _| {
             let expected_upstream = expected_upstream.clone();
 
             Box::pin(async move {
@@ -1826,7 +1831,7 @@ async fn push_reports_remote_lookup_and_upstream_persistence_failures() {
         mock_git_client
             .expect_push_session_branch()
             .times(usize::from(failure == "persist"))
-            .returning(|_, _, _, _| {
+            .returning(|_, _, _, _, _| {
                 Box::pin(async {
                     Ok(ag_git::SessionBranchPush::Pushed {
                         outcome: ag_git::BranchPushOutcome {
@@ -1878,7 +1883,7 @@ async fn push_without_repository_remote_omits_review_request_creation_link() {
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -1948,12 +1953,12 @@ async fn push_shows_auth_guidance_when_push_returns_auth_error() {
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(move |folder, _, branch, expectation| {
+        .withf(move |folder, _, _, branch, expectation| {
             folder == &expected_folder
                 && branch == &expected_branch
                 && *expectation == SessionPushExpectation::Unknown
         })
-        .returning(move |_, _, _, _| {
+        .returning(move |_, _, _, _, _| {
             let expected_push_command = expected_push_command.clone();
 
             Box::pin(async {
@@ -2072,8 +2077,8 @@ fn session_push_client(
             .expect_push_session_branch()
             .once()
             .in_sequence(&mut sequence)
-            .withf(move |_, _, _, expectation| *expectation == expected)
-            .return_once(move |_, _, _, _| Box::pin(async move { Ok(answer) }));
+            .withf(move |_, _, _, _, expectation| *expectation == expected)
+            .return_once(move |_, _, _, _, _| Box::pin(async move { Ok(answer) }));
     }
 
     mock_git_client
@@ -2277,7 +2282,7 @@ async fn a_failed_push_after_a_refused_lease_reports_the_failure() {
         .expect_push_session_branch()
         .once()
         .in_sequence(&mut sequence)
-        .return_once(|_, _, _, _| {
+        .return_once(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(SessionBranchPush::Moved {
                     remote_head: Some(SOMEONE_ELSES.to_string()),
@@ -2288,8 +2293,8 @@ async fn a_failed_push_after_a_refused_lease_reports_the_failure() {
         .expect_push_session_branch()
         .once()
         .in_sequence(&mut sequence)
-        .withf(|_, _, _, expectation| *expectation == SessionPushExpectation::Unknown)
-        .return_once(|_, _, _, _| {
+        .withf(|_, _, _, _, expectation| *expectation == SessionPushExpectation::Unknown)
+        .return_once(|_, _, _, _, _| {
             Box::pin(async {
                 Err(git::GitError::CommandFailed {
                     command: "git push".to_string(),
@@ -2318,12 +2323,11 @@ async fn a_failed_push_after_a_refused_lease_reports_the_failure() {
 
 /// A mock Git client that names `/tmp/project/.git` as the common Git
 /// directory of any repository, the one a session's pushes and remote reads
-/// take their objects from.
+/// take their objects from, and [`crate::test_support::TEST_ORIGIN`] as its
+/// `origin`.
 fn git_client_with_common_dir() -> git::MockGitClient {
     let mut git_client = git::MockGitClient::new();
-    git_client
-        .expect_repository_common_dir()
-        .returning(|_| Box::pin(async { Ok(PathBuf::from("/tmp/project/.git")) }));
+    crate::test_support::expect_session_common_dir(&mut git_client);
 
     git_client
 }

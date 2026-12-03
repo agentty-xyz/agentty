@@ -568,22 +568,21 @@ pub(crate) async fn committed_diff(
 
 /// Acquires exact advertised remote commits without depending on, or updating,
 /// tracking refs or `FETCH_HEAD`: both branch tips are resolved in one
-/// advertisement at the address `remote` fetches from, then fetched by their
-/// immutable IDs into the objects of the common Git directory `common_dir`,
-/// with the repository's configuration ignored (see [`crate::network`]).
+/// advertisement at `url`, the address the host recorded for the remote,
+/// then fetched by their immutable IDs into the objects of the common Git
+/// directory `common_dir`, with the repository's configuration ignored (see
+/// [`crate::network`]).
 ///
 /// # Errors
-/// Returns an error when the address is not one the host speaks, either
+/// Returns an error when the address is not one the host reaches, either
 /// advertised branch is missing or malformed, or the commits cannot be
 /// fetched. No error holds a user name or token the address carries.
 pub(crate) async fn fetch_remote_branch_commits(
-    repo_path: PathBuf,
     common_dir: PathBuf,
-    remote: String,
+    url: String,
     (base_branch, source_branch): (String, String),
 ) -> Result<(String, String), GitError> {
-    crate::publish::check_name("remote", &remote)?;
-    let url = remote_fetch_url(&repo_path, &remote).await?;
+    crate::remote::check_recorded_address(&url)?;
     let base_ref = format!("refs/heads/{base_branch}");
     let source_ref = format!("refs/heads/{source_branch}");
     let network = crate::network::NetworkRepository::open(common_dir, &url).await?;
@@ -602,7 +601,7 @@ pub(crate) async fn fetch_remote_branch_commits(
     }
     let missing_branch = |role: &str, branch: &str| {
         GitError::OutputParse(format!(
-            "Remote `{remote}` does not advertise {role} branch `{branch}`"
+            "The remote does not advertise {role} branch `{branch}`"
         ))
     };
     let base = advertised_commit(&listed.stdout, &base_ref)
@@ -615,67 +614,6 @@ pub(crate) async fn fetch_remote_branch_commits(
     }
 
     Ok((base, source))
-}
-
-/// The address `remote` fetches from as Git reaches it from `repo_path`,
-/// refused unless the host speaks it.
-async fn remote_fetch_url(repo_path: &Path, remote: &str) -> Result<String, GitError> {
-    let url = crate::repo::remote_url(repo_path.to_path_buf(), remote.to_string()).await?;
-
-    spoken_address(repo_path, remote, url)
-}
-
-/// `url`, an address of `remote`, as the host reaches it: a local path
-/// relative to the checkout is made absolute, as Git resolves it from the
-/// checkout's root, and an address the host does not speak is refused.
-fn spoken_address(repo_path: &Path, remote: &str, url: String) -> Result<String, GitError> {
-    if url.is_empty()
-        || url.chars().any(char::is_control)
-        || !crate::publish::is_spoken_address(&url)
-    {
-        return Err(unsafe_address(remote, &url));
-    }
-    if url.split('/').next().is_some_and(|head| head.contains(':')) {
-        return Ok(url);
-    }
-
-    Ok(repo_path.join(url).to_string_lossy().into_owned())
-}
-
-/// The addresses a push to `remote` goes to, in order, as Git reaches them
-/// from `repo_path`: refused as a whole when the host does not speak any of
-/// them, so nothing is sent.
-///
-/// # Errors
-/// Returns an error when Git cannot name them or one is not HTTPS, SSH, or
-/// a local path.
-async fn push_urls(repo_path: &Path, remote: &str) -> Result<Vec<String>, GitError> {
-    crate::publish::check_name("remote", remote)?;
-    let listed = run_git_command(
-        repo_path.to_path_buf(),
-        ["remote", "get-url", "--push", "--all", remote]
-            .map(String::from)
-            .to_vec(),
-        format!("Git could not name where remote `{remote}` pushes to"),
-    )
-    .await?;
-    let urls = listed
-        .lines()
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-        .map(|url| spoken_address(repo_path, remote, url.to_string()))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(urls)
-}
-
-/// The refusal of `remote` at `url`, an address the host does not speak.
-fn unsafe_address(remote: &str, url: &str) -> GitError {
-    GitError::OutputParse(format!(
-        "Remote `{remote}` is at `{}`, which is not an HTTPS or SSH address, so Agentty sent \
-         nothing",
-        crate::network::printable(&crate::network::redacted_url(url))
-    ))
 }
 
 /// The error of a network `command` to `url` that failed with `stderr`.
@@ -1335,9 +1273,10 @@ pub(crate) async fn push_current_branch(repo_path: PathBuf) -> Result<String, Gi
     let (remote, branch, own_upstream) =
         push_target(&repo_path, &local_branch, &command_runner).await?;
     let destination = format!("refs/heads/{branch}");
-    let urls = push_urls(&repo_path, &remote).await?;
+    let urls = crate::remote::push_urls(&repo_path, &remote).await?;
     let common_dir = crate::network::repository_common_dir(repo_path.clone()).await?;
     let commit = head_commit(&repo_path, &command_runner).await?;
+    let tracking = TrackingRef::read(&repo_path, &remote, &branch).await?;
     let refspec = format!("{commit}:{destination}");
     let mut took = Vec::new();
     for url in &urls {
@@ -1347,7 +1286,7 @@ pub(crate) async fn push_current_branch(repo_path: PathBuf) -> Result<String, Gi
         }
         took.push(crate::network::redacted_url(url));
     }
-    write_upstream(&repo_path, (&remote, &branch), (&commit, own_upstream)).await?;
+    write_upstream(&repo_path, &tracking, (&commit, own_upstream)).await?;
 
     primary_upstream_reference(&repo_path, &command_runner).await
 }
@@ -1416,7 +1355,7 @@ async fn head_commit(
 }
 
 /// The value of the configuration `key` in `repo_path`, `None` when unset.
-async fn config_value(repo_path: &Path, key: &str) -> Result<Option<String>, GitError> {
+pub(crate) async fn config_value(repo_path: &Path, key: &str) -> Result<Option<String>, GitError> {
     let output = ProcessAsyncGitCommandRunner
         .run(AsyncGitCommand::new(
             repo_path.to_path_buf(),
@@ -1490,17 +1429,80 @@ fn partial_push_failure(
     }
 }
 
-/// Makes `refs/heads/<branch>` on `remote` the upstream of the branch
-/// checked out at `repo_path`, as `git push --set-upstream` does, and moves
-/// `refs/remotes/<remote>/<branch>` to `commit`, which the push put there.
-/// With `set_upstream` false, the branch keeps the upstream it has and only
-/// the remote-tracking ref moves, as a push to another remote does. Its
-/// callers refuse a detached `HEAD` before they send anything.
+/// A remote-tracking ref, `refs/remotes/<remote>/<branch>`, with the commit
+/// it held before a push, so the host moves it only from there.
+struct TrackingRef {
+    /// The branch on the remote.
+    branch: String,
+    /// The commit the ref held when read, `None` when it was absent.
+    held: Option<String>,
+    /// The remote's name.
+    remote: String,
+}
+
+impl TrackingRef {
+    /// Reads what `refs/remotes/<remote>/<branch>` holds in `repo_path`.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot list the ref.
+    async fn read(repo_path: &Path, remote: &str, branch: &str) -> Result<Self, GitError> {
+        let mut tracking = Self {
+            branch: branch.to_string(),
+            held: None,
+            remote: remote.to_string(),
+        };
+        tracking.held = tracking.value(repo_path).await?;
+
+        Ok(tracking)
+    }
+
+    /// The full name of the ref.
+    fn name(&self) -> String {
+        format!("refs/remotes/{}/{}", self.remote, self.branch)
+    }
+
+    /// The commit the ref holds now in `repo_path`, `None` when absent. Only
+    /// the ref of exactly this name counts, never one Git would find for a
+    /// shorter name.
+    async fn value(&self, repo_path: &Path) -> Result<Option<String>, GitError> {
+        let name = self.name();
+        let listed = run_git_command(
+            repo_path.to_path_buf(),
+            [
+                "for-each-ref",
+                "--format=%(objectname) %(refname)",
+                name.as_str(),
+            ]
+            .map(String::from)
+            .to_vec(),
+            "Git could not read the remote-tracking branch".to_string(),
+        )
+        .await?;
+
+        Ok(listed
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .find(|(_, refname)| *refname == name)
+            .map(|(commit, _)| commit.to_string()))
+    }
+}
+
+/// Makes `refs/heads/<branch>` on the remote of `tracking` the upstream of
+/// the branch checked out at `repo_path`, as `git push --set-upstream`
+/// does, and moves the remote-tracking ref to `commit`, which the push put
+/// there. With `set_upstream` false, the branch keeps the upstream it has
+/// and only the remote-tracking ref moves, as a push to another remote
+/// does. Its callers refuse a detached `HEAD` before they send anything.
+///
+/// The ref moves only from the commit it held before the push: a fetch
+/// that moved it meanwhile read the remote later than the push did, so its
+/// value stands.
 async fn write_upstream(
     repo_path: &Path,
-    (remote, branch): (&str, &str),
+    tracking: &TrackingRef,
     (commit, set_upstream): (&str, bool),
 ) -> Result<(), GitError> {
+    let (remote, branch) = (tracking.remote.as_str(), tracking.branch.as_str());
     let local_branch = current_branch_name(repo_path, &ProcessAsyncGitCommandRunner).await?;
     let write = |arguments: Vec<String>| {
         run_git_command(
@@ -1527,18 +1529,27 @@ async fn write_upstream(
         )
         .await?;
     }
-    write(
-        [
-            "update-ref",
-            &format!("refs/remotes/{remote}/{branch}"),
-            commit,
-        ]
-        .map(String::from)
-        .to_vec(),
-    )
-    .await?;
+    let name = tracking.name();
+    let held = tracking.held.as_deref().unwrap_or_default();
+    let moved = ProcessAsyncGitCommandRunner
+        .run(AsyncGitCommand::new(
+            repo_path.to_path_buf(),
+            ["update-ref", "--no-deref", name.as_str(), commit, held]
+                .map(String::from)
+                .to_vec(),
+        ))
+        .await?;
+    if moved.success() || tracking.value(repo_path).await? != tracking.held {
+        return Ok(());
+    }
 
-    Ok(())
+    Err(GitError::CommandFailed {
+        command: "git update-ref".to_string(),
+        stderr: format!(
+            "Git could not record the pushed branch's upstream: {}",
+            command_output_detail(&moved.stdout, &moved.stderr)
+        ),
+    })
 }
 
 /// What a session's push may expect its remote branch to hold.
@@ -1583,13 +1594,15 @@ pub enum SessionBranchPush {
     },
 }
 
-/// Pushes `HEAD` to `refs/heads/<remote_branch_name>` on the current
-/// branch's remote, or `origin`, at every address it pushes to, in turn,
-/// with the repository's configuration ignored and the objects of the
-/// session's recorded common Git directory `common_dir`, then makes it the
-/// upstream. Every forced push names its expectation explicitly, never a
-/// bare `--force-with-lease`, whose expectation is the remote-tracking ref
-/// that any background `git fetch` moves: `expectation` [`Absent`] leases
+/// Pushes `HEAD` to `refs/heads/<remote_branch_name>` on
+/// [`crate::SESSION_REMOTE`] at every address of `remote`, the push
+/// addresses the host recorded for it, in turn, with the repository's
+/// configuration ignored and the objects of the session's recorded common
+/// Git directory `common_dir`, then makes it the upstream. Nothing the
+/// repository's configuration says about the remote, its name, or its
+/// addresses takes part. Every forced push names its expectation explicitly,
+/// never a bare `--force-with-lease`, whose expectation is the remote-tracking
+/// ref that any background `git fetch` moves: `expectation` [`Absent`] leases
 /// on an absent branch, [`Commit`] on that commit, and [`Unknown`] leases on
 /// an absent branch when the remote has none, on the remote's head when the
 /// remote pushes to one address and the checked-out branch's reflog shows
@@ -1601,19 +1614,29 @@ pub enum SessionBranchPush {
 ///
 /// # Errors
 /// Returns a [`GitError`] when the session folder's repository is not the
-/// recorded one, an address is not one the host speaks, which sends
-/// nothing, `HEAD` or the remote cannot be read, and when a push fails for
-/// any reason other than the expectation at the first address, naming the
-/// address that failed and those that already took it.
+/// recorded one, `remote` has no push address or one the host does not
+/// reach, which sends nothing, `HEAD` or the remote cannot be read, and
+/// when a push fails for any reason other than the expectation at the first
+/// address, naming the address that failed and those that already took it.
 pub(crate) async fn push_session_branch(
     repo_path: PathBuf,
     common_dir: PathBuf,
+    remote: crate::RemoteAddresses,
     remote_branch_name: String,
     expectation: SessionPushExpectation,
 ) -> Result<SessionBranchPush, GitError> {
     crate::publish::check_name("remote branch", &remote_branch_name)?;
     if let SessionPushExpectation::Commit(expected) = &expectation {
         crate::publish::check_object_id(expected)?;
+    }
+    let urls = remote.push_urls;
+    if urls.is_empty() {
+        return Err(GitError::OutputParse(
+            "The session's remote has no push address, so Agentty sent nothing".to_string(),
+        ));
+    }
+    for url in &urls {
+        crate::remote::check_recorded_address(url)?;
     }
     if let Some(refusal) =
         crate::network::object_store_refusal(repo_path.clone(), common_dir.clone()).await?
@@ -1623,12 +1646,13 @@ pub(crate) async fn push_session_branch(
         )));
     }
     let command_runner = ProcessAsyncGitCommandRunner;
-    let remote_name = current_branch_remote_name(&repo_path, &command_runner)
-        .await?
-        .unwrap_or_else(|| "origin".to_string());
-    let urls = push_urls(&repo_path, &remote_name).await?;
+    // The upstream is written for the checked-out branch, so a detached
+    // `HEAD` is refused before anything is sent.
+    current_branch_name(&repo_path, &command_runner).await?;
+    let remote_name = crate::SESSION_REMOTE;
     let destination = format!("refs/heads/{remote_branch_name}");
     let commit = head_commit(&repo_path, &command_runner).await?;
+    let tracking = TrackingRef::read(&repo_path, remote_name, &remote_branch_name).await?;
     let remote_head = |url: &str| {
         crate::publish::remote_branch_head(
             common_dir.clone(),
@@ -1675,12 +1699,7 @@ pub(crate) async fn push_session_branch(
             _ => return Err(partial_push_failure(url, &took, &output)),
         }
     }
-    write_upstream(
-        &repo_path,
-        (&remote_name, &remote_branch_name),
-        (&commit, true),
-    )
-    .await?;
+    write_upstream(&repo_path, &tracking, (&commit, true)).await?;
 
     Ok(SessionBranchPush::Pushed {
         outcome: BranchPushOutcome {
@@ -1737,24 +1756,20 @@ async fn once_held(
             .any(|tip| tip == commit))
 }
 
-/// Checks whether `remote_branch_name` exists on the remote of the current
-/// branch, or `origin`, at the address it fetches from, read with the
-/// repository's configuration ignored and the objects of the common Git
-/// directory `common_dir`.
+/// Checks whether `remote_branch_name` exists at `url`, the address the host
+/// recorded for the remote to fetch from, read with the repository's
+/// configuration ignored and the objects of the common Git directory
+/// `common_dir`.
 ///
 /// # Errors
-/// Returns a [`GitError`] if the address is not one the host speaks or the
+/// Returns a [`GitError`] if the address is not one the host reaches or the
 /// remote cannot be read.
 pub(crate) async fn remote_branch_exists(
-    repo_path: PathBuf,
     common_dir: PathBuf,
+    url: String,
     remote_branch_name: String,
 ) -> Result<bool, GitError> {
-    let remote_name = current_branch_remote_name(&repo_path, &ProcessAsyncGitCommandRunner)
-        .await?
-        .unwrap_or_else(|| "origin".to_string());
-    crate::publish::check_name("remote", &remote_name)?;
-    let url = remote_fetch_url(&repo_path, &remote_name).await?;
+    crate::remote::check_recorded_address(&url)?;
 
     Ok(
         crate::publish::remote_branch_head(common_dir, url, remote_branch_name)

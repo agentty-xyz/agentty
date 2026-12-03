@@ -111,8 +111,11 @@ impl SessionManager {
     /// Goes through the session's stages: the remote must be configured,
     /// on an admitted forge, one Git pushes to, and allowed by the user.
     /// Reads the remote's configuration first and the decision last, and
-    /// returns the remote's address, the forge repository it names, and the
-    /// identity the decision allows.
+    /// returns the address the host recorded for the remote, which every
+    /// push and remote read names, the forge repository it names, and the
+    /// identity the decision allows. The forge repository, and so what the
+    /// decision covers, comes from the recorded address, never from the
+    /// configuration an agent can write.
     pub(super) async fn session_publish_stage(
         services: &AppServices,
         session_id: &str,
@@ -120,7 +123,7 @@ impl SessionManager {
         let folder = session_folder(services.base_path(), session_id);
         let git_client = services.git_client();
         let refusal = git_client
-            .remote_refusal(folder.clone(), NODE_PUBLISH_REMOTE.to_string())
+            .remote_refusal(folder, NODE_PUBLISH_REMOTE.to_string())
             .await?
             .map(node_refusal);
         if refusal == Some(NodeRemoteRefusal::NotConfigured) {
@@ -128,10 +131,16 @@ impl SessionManager {
                 NodePublishProblem::RemoteNotConfigured,
             )));
         }
-        let repo_url = git_client.repo_url(folder).await?;
+        let recorded = crate::app::node_pull_request::session_remote(
+            services.db(),
+            git_client.as_ref(),
+            session_id,
+        )
+        .await?;
+        let refusal = refusal.or_else(|| recorded_refusal(&recorded));
         let Ok(remote) = services
             .review_request_client()
-            .detect_remote(repo_url.clone())
+            .detect_remote(ag_git::normalize_repo_url(&recorded.fetch_url))
         else {
             return Ok(Err(NodePublishStatus::Wait(
                 NodePublishWait::ForgeNotSupported,
@@ -157,7 +166,7 @@ impl SessionManager {
 
         Ok(on_remote
             .consent(consent)
-            .map(|consented| (consented, repo_url, remote, identity))
+            .map(|consented| (consented, recorded.fetch_url, remote, identity))
             .map_err(NodePublishStatus::Wait))
     }
 
@@ -280,8 +289,10 @@ impl SessionManager {
 
     /// Reads the worktree in `folder` under its Env gate, in the order of
     /// [`NodePublishWorktree`], and returns what it found with, once
-    /// publishable, the head it read and the address its remote reaches,
-    /// which is the session's. The history is read by object IDs, from
+    /// publishable, the head it read and the address the host recorded for
+    /// the session's remote. A folder whose `origin` now names any other
+    /// address is another remote's, and the push never names what the
+    /// folder's configuration says. The history is read by object IDs, from
     /// `base_commit` to the branch's head, unless the last run found that
     /// range ready.
     async fn node_worktree_facts(
@@ -300,9 +311,10 @@ impl SessionManager {
         let url = git_client
             .remote_url(folder.clone(), NODE_PUBLISH_REMOTE.to_string())
             .await?;
-        if ag_git::normalize_repo_url(&url) != read.repo_url {
+        if url != read.repo_url {
             return Ok((NodePublishWorktree::OtherRemote, None));
         }
+        let url = read.repo_url.to_string();
         if !git_client.is_worktree_clean(folder.clone()).await? {
             return Ok((NodePublishWorktree::Uncommitted, None));
         }
@@ -461,7 +473,8 @@ fn store_wait(refusal: ag_git::ObjectStoreRefusal, common_dir: &Path) -> NodePub
 }
 
 /// What the session's stages found: the decision allows publishing to the
-/// remote at the address, on the forge repository, under an identity.
+/// remote at the address the host recorded for it, on the forge repository,
+/// under an identity.
 type SessionStage = (
     NodePublishConsented,
     String,
@@ -495,7 +508,7 @@ struct WorktreeRead<'run> {
     )>,
     /// The forge repository `origin` names.
     remote: &'run ForgeRemote,
-    /// The address of `origin` in the session's folder.
+    /// The address the host recorded for `origin`, which the push names.
     repo_url: &'run str,
     /// Its record.
     row: &'run TaskWorktreeRow,
@@ -506,6 +519,16 @@ fn read_failed(error: &SessionError, session_id: &str) -> NodePublishStatus {
     tracing::warn!(session_id, %error, "Reading what publishing a node worktree needs failed");
 
     NodePublishStatus::Wait(NodePublishWait::ReadFailed)
+}
+
+/// Why the host does not publish to the remote it `recorded`: a node branch
+/// goes to one address, so the record must push only where it fetches from.
+fn recorded_refusal(recorded: &ag_git::RemoteAddresses) -> Option<NodeRemoteRefusal> {
+    match recorded.push_urls.as_slice() {
+        [url] if *url == recorded.fetch_url => None,
+        [_] => Some(NodeRemoteRefusal::PushUrlDiffers),
+        _ => Some(NodeRemoteRefusal::SeveralUrls),
+    }
 }
 
 /// The publishing refusal `refusal` stands for.
