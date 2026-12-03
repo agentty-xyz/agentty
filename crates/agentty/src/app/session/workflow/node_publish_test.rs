@@ -1581,3 +1581,45 @@ async fn a_remote_that_changed_during_the_run_holds_the_push() {
     // Assert
     assert_eq!(statuses(found)[&api], waits(NodePublishWait::NotConsented));
 }
+
+#[tokio::test]
+async fn a_decision_declined_during_the_run_holds_the_push() {
+    // Arrange: `api` was found ready while publishing was allowed; the user
+    // declines before the worktree is about to be pushed.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = committed_worktree(&fixture, "api", "main").await;
+    let previous =
+        SessionNodePublishStatus::Worktrees([(api.clone(), ready_at(&fixture, &api).await)].into());
+    let db = fixture.services.db().clone();
+    let change: AfterCleanRead = Arc::new(move || {
+        let db = db.clone();
+
+        Box::pin(async move {
+            db.node_pull_requests()
+                .record_session_node_publish(&SessionNodePublish {
+                    session_id: SESSION.into(),
+                    remote_name: "origin".into(),
+                    repository_url: REPOSITORY.into(),
+                    is_enabled: false,
+                    identity: Some(allowed_identity()),
+                    decided_at: 2,
+                })
+                .await
+                .expect("a decision");
+        })
+    });
+    fixture
+        .services
+        .set_git_client(Arc::new(real_git_with_range_and_hook(None, Some(change))));
+
+    // Act
+    let found = find_after(&fixture, &previous).await.status;
+
+    // Assert
+    assert_eq!(statuses(found)[&api], waits(NodePublishWait::Declined));
+}
