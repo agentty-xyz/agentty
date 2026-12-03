@@ -1494,9 +1494,9 @@ impl TrackingRef {
 /// and only the remote-tracking ref moves, as a push to another remote
 /// does. Its callers refuse a detached `HEAD` before they send anything.
 ///
-/// The ref moves only from the commit it held before the push: a fetch
-/// that moved it meanwhile read the remote later than the push did, so its
-/// value stands.
+/// The ref moves only from the commit it held before the push: a value a
+/// fetch wrote meanwhile stands, even one read before the push landed, as
+/// the next fetch corrects it.
 async fn write_upstream(
     repo_path: &Path,
     tracking: &TrackingRef,

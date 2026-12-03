@@ -31,13 +31,46 @@ pub struct RemoteAddresses {
 }
 
 impl RemoteAddresses {
-    /// Whether one of the addresses is a path on this machine, whose
-    /// repository's hooks a push runs here.
+    /// Whether one of the addresses reaches a repository on this machine,
+    /// whose hooks a push runs here: a local path, or an SSH address on a
+    /// loopback host.
     #[must_use]
-    pub fn names_local_path(&self) -> bool {
+    pub fn reaches_this_machine(&self) -> bool {
+        self.local_paths().next().is_some()
+            || std::iter::once(&self.fetch_url)
+                .chain(&self.push_urls)
+                .any(|url| is_loopback_host(url))
+    }
+
+    /// Whether one of the addresses is a local path inside one of `roots`,
+    /// read both as written and as it resolves on disk, so neither `..` nor
+    /// a symbolic link leads out of the check.
+    #[must_use]
+    pub fn has_local_path_under(&self, roots: &[&Path]) -> bool {
+        let forms = |path: &Path| {
+            let normal = lexically_normal(path);
+            let resolved = resolved_on_disk(&normal);
+
+            [normal, resolved]
+        };
+        let roots = roots
+            .iter()
+            .flat_map(|root| forms(root))
+            .collect::<Vec<_>>();
+
+        self.local_paths().any(|path| {
+            forms(path)
+                .iter()
+                .any(|form| roots.iter().any(|root| form.starts_with(root)))
+        })
+    }
+
+    /// The addresses that are paths on this machine.
+    fn local_paths(&self) -> impl Iterator<Item = &Path> {
         std::iter::once(&self.fetch_url)
             .chain(&self.push_urls)
-            .any(|url| is_local_path(url))
+            .filter(|url| is_local_path(url))
+            .map(Path::new)
     }
 }
 
@@ -136,6 +169,62 @@ fn spoken_address(repo_path: &Path, remote: &str, url: String) -> Result<String,
 /// its first `/`, which would make it an SSH address.
 fn is_local_path(url: &str) -> bool {
     !url.contains("://") && !url.split('/').next().is_some_and(|head| head.contains(':'))
+}
+
+/// `path` with its `.` and `..` components folded away, without reading
+/// the filesystem.
+fn lexically_normal(path: &Path) -> PathBuf {
+    let mut normal = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normal.pop();
+            }
+            other => normal.push(other),
+        }
+    }
+
+    normal
+}
+
+/// `path` with its deepest existing ancestor resolved on disk and the rest
+/// appended, so a link leads where it points even to a path not made yet.
+fn resolved_on_disk(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|ancestor| {
+            let resolved = std::fs::canonicalize(ancestor).ok()?;
+            let rest = path.strip_prefix(ancestor).ok()?;
+
+            Some(resolved.join(rest))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Whether `url`, an address with a host, names this machine's loopback
+/// host.
+fn is_loopback_host(url: &str) -> bool {
+    if is_local_path(url) {
+        return false;
+    }
+    let authority = match url.split_once("://") {
+        Some((_, rest)) => rest.split('/').next().unwrap_or_default(),
+        None => url.split(':').next().unwrap_or_default(),
+    };
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match host.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    let host = host.to_ascii_lowercase();
+
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback() || address.is_unspecified())
 }
 
 #[cfg(test)]

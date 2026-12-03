@@ -644,6 +644,19 @@ async fn push_and_record_session_branch(
         session_id,
     )
     .await?;
+    if let Some((published_remote, _)) =
+        published_upstream_ref.and_then(|upstream| upstream.split_once('/'))
+        && published_remote != ag_git::SESSION_REMOTE
+    {
+        return Err(BranchPublishTaskFailure::blocked(
+            publish_branch_action,
+            format!(
+                "This session's branch was published to `{published_remote}`, but Agentty pushes \
+                 only to `{}` at the address recorded when the session started.",
+                ag_git::SESSION_REMOTE
+            ),
+        ));
+    }
     let (common_dir, remote) =
         recorded_target(db, git_client.as_ref(), session_id, publish_branch_action).await?;
 

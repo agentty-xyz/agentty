@@ -706,6 +706,32 @@ async fn push_session_branch_to_remote_persists_upstream_reference() {
 }
 
 #[tokio::test]
+async fn a_branch_published_to_another_remote_is_not_pushed_to_origin() {
+    // Arrange
+    let database = review_session_database().await;
+    let mut mock_git_client = git::MockGitClient::new();
+    expect_safe_session_branch_push(&mut mock_git_client, "session-id");
+    mock_git_client.expect_push_session_branch().times(0);
+
+    // Act
+    let result = push_session_branch_to_remote(
+        &database,
+        PathBuf::from("/tmp/session-worktree"),
+        Arc::new(mock_git_client),
+        PublishBranchAction::Push,
+        "session-id",
+        None,
+        Some("fork/wt/session-id"),
+    )
+    .await;
+
+    // Assert
+    let failure = result.expect_err("another remote is not pushed to");
+    assert!(failure.is_blocked);
+    assert!(failure.message.contains("published to `fork`"));
+}
+
+#[tokio::test]
 async fn a_push_stops_before_sending_when_the_sessions_repository_cannot_be_found() {
     // Arrange
     let database = review_session_database().await;

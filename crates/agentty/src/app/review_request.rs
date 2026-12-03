@@ -50,9 +50,16 @@ impl ReviewRequestGenerator<'_> {
             .ok_or_else(|| {
                 SessionError::Workflow("Published branch reference is unavailable".to_string())
             })?;
-        let (_, source_branch) = published_ref.split_once('/').ok_or_else(|| {
+        let (published_remote, source_branch) = published_ref.split_once('/').ok_or_else(|| {
             SessionError::Workflow("Published branch reference has no remote".to_string())
         })?;
+        if published_remote != ag_git::SESSION_REMOTE {
+            return Err(SessionError::Workflow(format!(
+                "The branch was published to `{published_remote}`, but Agentty reads only `{}` at \
+                 the address recorded when the session started",
+                ag_git::SESSION_REMOTE
+            )));
+        }
         let common_dir = crate::app::node_pull_request::session_common_dir(
             self.db,
             self.git_client.as_ref(),

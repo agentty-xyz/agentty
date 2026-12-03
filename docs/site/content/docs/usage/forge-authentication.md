@@ -88,9 +88,12 @@ A session's pushes, its node branches, the check for its remote branch, and the 
 a review's branches reach `origin` only at the addresses Agentty recorded when it made
 the session's worktree, before any agent worked in it. Changing `origin`'s address or
 push address later does not move them, and node branches wait while the session's
-`origin` names another address. A session whose repository had no `origin` then records
-it at its first push and refuses a local path at that point, because a push to a local
-repository runs that repository's hooks on your machine.
+`origin` names another address. A local path inside the project or among the sessions'
+worktrees, where other sessions' agents write, is not recorded. A session with no record
+reads `origin` at its first push and refuses an address on your machine at that point, a
+local path or an SSH address on `localhost`, because a push to a repository on your
+machine runs its hooks there. A branch published to a remote other than `origin` is not
+pushed again.
 
 Every address must be HTTPS, SSH, or a local path, and a relative local path is read
 from the repository's root. A push goes to each push address in turn and stops at the

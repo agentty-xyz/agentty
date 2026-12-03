@@ -81,7 +81,7 @@ async fn origin_addresses_are_read_with_a_relative_path_made_absolute() {
             push_urls: vec!["git@example.com:o/r.git".to_string(), absolute],
         }
     );
-    assert!(addresses.names_local_path());
+    assert!(addresses.reaches_this_machine());
 }
 
 #[tokio::test]
@@ -102,7 +102,7 @@ async fn an_origin_address_the_host_does_not_speak_is_an_error() {
 }
 
 #[test]
-fn only_paths_on_this_machine_are_local() {
+fn local_paths_and_loopback_hosts_reach_this_machine() {
     // Arrange
     let remote = |url: &str| RemoteAddresses {
         fetch_url: url.to_string(),
@@ -115,10 +115,31 @@ fn only_paths_on_this_machine_are_local() {
         "ssh://git@example.com/r.git",
         "git@example.com:o/r.git",
     ] {
-        assert!(!remote(url).names_local_path(), "{url} is remote");
+        assert!(!remote(url).reaches_this_machine(), "{url} is remote");
     }
-    assert!(remote("/srv/r.git").names_local_path());
-    assert!(remote("r.git").names_local_path());
+    assert!(remote("/srv/r.git").reaches_this_machine());
+    assert!(remote("r.git").reaches_this_machine());
+    for url in [
+        "ssh://localhost/r.git",
+        "ssh://git@LOCALHOST:22/r.git",
+        "git@127.0.0.1:o/r.git",
+        "ssh://[::1]/r.git",
+        "ssh://0.0.0.0/r.git",
+        "https://dev.localhost/r.git",
+    ] {
+        assert!(remote(url).reaches_this_machine(), "{url} is this machine");
+    }
+    let mixed = RemoteAddresses {
+        fetch_url: "https://example.com/r.git".to_string(),
+        push_urls: vec![
+            "/srv/r.git".to_string(),
+            "git@example.com:o/r.git".to_string(),
+        ],
+    };
+    assert_eq!(
+        mixed.local_paths().collect::<Vec<_>>(),
+        [std::path::Path::new("/srv/r.git")]
+    );
 }
 
 #[test]
@@ -151,4 +172,28 @@ fn recorded_addresses_must_be_spoken_and_absolute_when_local() {
             "a refusal showed a token"
         );
     }
+}
+
+#[test]
+fn a_local_path_under_a_root_is_found_through_parents_and_links() {
+    // Arrange
+    let directory = tempfile::tempdir().expect("directory");
+    let root = directory.path().join("project");
+    let outside = directory.path().join("outside");
+    std::fs::create_dir_all(&root).expect("root");
+    std::fs::create_dir_all(&outside).expect("outside");
+    let link = outside.join("into-project");
+    std::os::unix::fs::symlink(&root, &link).expect("link");
+    let remote = |url: &Path| RemoteAddresses {
+        fetch_url: "https://example.com/r.git".to_string(),
+        push_urls: vec![url.to_string_lossy().into_owned()],
+    };
+    let roots = [root.as_path()];
+
+    // Act, Assert
+    assert!(remote(&root.join(".git/planted.git")).has_local_path_under(&roots));
+    assert!(remote(&outside.join("../project/planted.git")).has_local_path_under(&roots));
+    assert!(remote(&link.join("planted.git")).has_local_path_under(&roots));
+    assert!(!remote(&outside.join("origin.git")).has_local_path_under(&roots));
+    assert!(!remote(Path::new("planted.git")).has_local_path_under(&roots));
 }

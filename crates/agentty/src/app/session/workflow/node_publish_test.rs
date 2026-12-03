@@ -247,7 +247,7 @@ pub(in crate::app::session::workflow) async fn publishing(is_enabled: Option<boo
         fixture.services.db(),
         &RealGitClient,
         SESSION,
-        fixture.repository.clone(),
+        (fixture.repository.clone(), &fixture.base),
     )
     .await
     .expect("remote record");

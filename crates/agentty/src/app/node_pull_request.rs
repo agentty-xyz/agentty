@@ -270,9 +270,9 @@ pub(crate) async fn session_remote(
             "The session's repository has no `origin` remote".to_string(),
         ));
     };
-    if found.names_local_path() {
+    if found.reaches_this_machine() {
         return Err(crate::app::SessionError::Workflow(
-            "`origin` names a path on this machine that the session did not record when it \
+            "`origin` names a repository on this machine that the session did not record when it \
              started, so Agentty does not reach it"
                 .to_string(),
         ));
@@ -287,8 +287,10 @@ pub(crate) async fn session_remote(
 /// Records the addresses of `origin` in the repository at `repo_root` as
 /// the remote of `session_id`, as its worktree is made and before any agent
 /// works in it, so a local path the user's configuration names is kept. A
-/// repository without a readable `origin` records nothing; the session's
-/// first remote use records it then, as [`session_remote`] describes.
+/// repository without a readable `origin` records nothing, and neither does
+/// one whose `origin` is a local path inside `repo_root` or under
+/// `worktrees`, where agents of other sessions write; the session's first
+/// remote use reads it then, as [`session_remote`] describes.
 ///
 /// # Errors
 /// Returns an error when the store cannot be written.
@@ -296,11 +298,15 @@ pub(crate) async fn record_session_remote(
     db: &crate::infra::db::AppRepositories,
     git_client: &dyn ag_git::GitClient,
     session_id: &str,
-    repo_root: std::path::PathBuf,
+    (repo_root, worktrees): (std::path::PathBuf, &std::path::Path),
 ) -> Result<(), crate::app::SessionError> {
-    let Ok(Some(found)) = git_client.origin_addresses(repo_root).await else {
+    let agent_writable = [repo_root.as_path(), worktrees];
+    let Ok(Some(found)) = git_client.origin_addresses(repo_root.clone()).await else {
         return Ok(());
     };
+    if found.has_local_path_under(&agent_writable) {
+        return Ok(());
+    }
     db.sessions()
         .record_session_remote(session_id, &stored_remote(&found))
         .await?;

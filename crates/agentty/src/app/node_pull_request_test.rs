@@ -142,9 +142,13 @@ async fn a_session_without_a_record_records_its_origin_at_first_use_and_keeps_it
 }
 
 #[tokio::test]
-async fn a_session_without_a_record_refuses_a_local_path_a_missing_origin_or_a_failed_read() {
+async fn a_session_without_a_record_refuses_this_machine_a_missing_origin_or_a_failed_read() {
     for (case, found) in [
         ("local path", Ok(Some(addresses("/srv/origin.git")))),
+        (
+            "loopback host",
+            Ok(Some(addresses("ssh://git@localhost/r.git"))),
+        ),
         ("no origin", Ok(None)),
         (
             "failed read",
@@ -182,7 +186,8 @@ async fn a_session_without_a_record_refuses_a_local_path_a_missing_origin_or_a_f
 }
 
 #[tokio::test]
-async fn a_new_worktree_records_a_local_origin_and_skips_a_missing_or_unreadable_one() {
+async fn a_new_worktree_records_a_local_origin_and_skips_a_missing_unreadable_or_agent_writable_one()
+ {
     for (case, found, expected) in [
         (
             "local path",
@@ -193,6 +198,21 @@ async fn a_new_worktree_records_a_local_origin_and_skips_a_missing_or_unreadable
         (
             "failed read",
             Err(ag_git::GitError::OutputParse("unreadable".to_string())),
+            None,
+        ),
+        (
+            "inside the project",
+            Ok(Some(addresses("/tmp/project/.git/planted.git"))),
+            None,
+        ),
+        (
+            "among the worktrees",
+            Ok(Some(addresses("/tmp/worktrees/other/planted.git"))),
+            None,
+        ),
+        (
+            "into the project through a parent",
+            Ok(Some(addresses("/srv/../tmp/project/planted.git"))),
             None,
         ),
     ] {
@@ -218,7 +238,10 @@ async fn a_new_worktree_records_a_local_origin_and_skips_a_missing_or_unreadable
             &db,
             &git_client,
             SESSION,
-            std::path::PathBuf::from("/tmp/project"),
+            (
+                std::path::PathBuf::from("/tmp/project"),
+                std::path::Path::new("/tmp/worktrees"),
+            ),
         )
         .await;
 

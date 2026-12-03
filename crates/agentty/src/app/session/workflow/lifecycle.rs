@@ -845,7 +845,7 @@ impl SessionManager {
             services.db(),
             services.git_client().as_ref(),
             session_id,
-            repo_root.to_path_buf(),
+            (repo_root.to_path_buf(), folder.parent().unwrap_or(folder)),
         )
         .await?;
         let span = ag_telemetry::Span::child("workspace.prepare");

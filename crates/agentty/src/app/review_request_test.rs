@@ -213,7 +213,7 @@ async fn generator_uses_published_review_target_and_applies_current_setting() {
         .await
         .expect("session");
     db.sessions()
-        .record_session_published_push("session", "fork/published", PUSHED_COMMIT)
+        .record_session_published_push("session", "origin/published", PUSHED_COMMIT)
         .await
         .expect("published branch");
     let mut git = MockGitClient::new();
@@ -366,6 +366,21 @@ async fn generator_requires_a_published_ref_with_a_remote_before_reading_evidenc
             .to_string()
             .contains("Published branch reference has no remote")
     );
+
+    // Arrange
+    db.sessions()
+        .record_session_published_push("missing-session", "fork/review/topic", PUSHED_COMMIT)
+        .await
+        .expect("published reference on another remote");
+
+    // Act
+    let error = generator
+        .generate(None, &commit, "main")
+        .await
+        .expect_err("another remote is not read");
+
+    // Assert
+    assert!(error.to_string().contains("published to `fork`"));
 }
 
 /// Verifies parsing keeps the first non-empty line as the title and trims
