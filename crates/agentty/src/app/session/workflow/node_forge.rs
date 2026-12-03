@@ -84,7 +84,7 @@ impl SessionManager {
         let display_id = record.display_id.clone().unwrap_or_default();
         let read = services
             .review_request_client()
-            .review_request_head(ready.forge.clone(), display_id)
+            .review_request_head(ready.forge.clone(), display_id.clone())
             .await;
         let head = match read {
             Ok(head) => head,
@@ -108,10 +108,15 @@ impl SessionManager {
                 .record_node_pull_request_finished(&record.worktree, record.generation, state)
                 .await?,
         )?;
-        if let Some(notice) = NodePullRequestNotice::of_record(record) {
-            let merged = state == NodePullRequestState::Merged;
-            write_node_notice(services, &record.worktree, &notice.finished(merged));
-        }
+        // An open record holds the display id it was read by.
+        let notice = NodePullRequestNotice {
+            display_id: &display_id,
+            forge: ready.forge.forge_kind,
+            is_draft: record.is_draft,
+            node: &record.node_id,
+        };
+        let merged = state == NodePullRequestState::Merged;
+        write_node_notice(services, &record.worktree, &notice.finished(merged));
 
         Ok(())
     }
@@ -218,10 +223,8 @@ impl SessionManager {
         let summary = match created {
             Ok(summary) => summary,
             Err(error) => {
-                tracing::warn!(
-                    error = error.detail_message(),
-                    "Opening a node's draft pull request failed"
-                );
+                let error_detail = error.detail_message();
+                tracing::warn!(error = error_detail, "Opening a node's draft failed");
 
                 return Ok(Err(NodePublishProblem::of_forge_error(&error)));
             }
@@ -309,10 +312,8 @@ async fn forge_stop(
     record: &NodePullRequest,
     error: &ReviewRequestError,
 ) -> Halt {
-    tracing::warn!(
-        error = error.detail_message(),
-        "A forge call for a node's pull request failed"
-    );
+    let error_detail = error.detail_message();
+    tracing::warn!(error = error_detail, "A node's forge call failed");
 
     stop(
         services,

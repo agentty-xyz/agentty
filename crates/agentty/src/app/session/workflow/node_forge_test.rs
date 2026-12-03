@@ -606,6 +606,33 @@ async fn a_record_another_run_moved_on_or_a_worktree_going_away_is_never_created
 }
 
 #[tokio::test]
+async fn a_record_another_write_moved_while_the_forge_answered_is_not_recorded_over() {
+    for race in [Race::Lookup, Race::Create, Race::Read] {
+        // Arrange: another write moves the record while the call runs.
+        let mut fixture = publishing(Some(true)).await;
+        let forge = racing_forge(race, &fixture.pool);
+        fixture.services.set_review_request_client(Arc::new(forge));
+        let api = settled(&mut fixture).await;
+        if race == Race::Read {
+            api_status(&fixture, &api).await;
+            commit(&fixture, &api, "Extend the api");
+            fixture.written_notices();
+        }
+
+        // Act
+        let found = api_status(&fixture, &api).await;
+
+        // Assert
+        assert_eq!(
+            found,
+            NodePublishStatus::Problem(NodePublishProblem::LostStoreRace),
+            "{race:?}"
+        );
+        assert_eq!(fixture.written_notices(), Vec::<String>::new(), "{race:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_gitlab_merge_request_is_opened_with_its_own_identity_and_address() {
     // Arrange
     let calls = Calls::default();
@@ -692,6 +719,14 @@ enum Call {
     Read(String),
 }
 
+/// The forge call during which another write moves the record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Race {
+    Create,
+    Lookup,
+    Read,
+}
+
 /// The calls the forge answered, in order.
 #[derive(Clone, Default)]
 struct Calls(Arc<Mutex<Vec<Call>>>);
@@ -775,6 +810,62 @@ fn scripted(script: Script, calls: &Calls) -> MockReviewRequestClient {
         });
 
     forge
+}
+
+/// A GitHub forge that finds no pull request and opens `#1`, except that
+/// during the call `race` names another write moves the record first: the
+/// lookup then finds `#4` open, and the read finds the draft merged.
+fn racing_forge(race: Race, pool: &sqlx::SqlitePool) -> MockReviewRequestClient {
+    let mut forge = github_forge();
+    let found_pool = pool.clone();
+    forge
+        .expect_find_all_by_source_branch()
+        .returning(move |_, _| {
+            let pool = found_pool.clone();
+
+            Box::pin(async move {
+                if race != Race::Lookup {
+                    return Ok(Vec::new());
+                }
+                change(&pool, "UPDATE node_pull_request SET state = 'publishing'").await;
+
+                Ok(vec![head("#4", ReviewRequestState::Open)])
+            })
+        });
+    let created_pool = pool.clone();
+    forge
+        .expect_create_review_request()
+        .returning(move |_, input| {
+            let pool = created_pool.clone();
+            let summary = created("#1", &input);
+
+            Box::pin(async move {
+                if race == Race::Create {
+                    change(&pool, "UPDATE node_pull_request SET state = 'publishing'").await;
+                }
+
+                Ok(summary)
+            })
+        });
+    let read_pool = pool.clone();
+    forge
+        .expect_review_request_head()
+        .returning(move |_, display_id| {
+            let pool = read_pool.clone();
+
+            Box::pin(async move {
+                change(&pool, "UPDATE node_pull_request SET state = 'closed'").await;
+
+                Ok(head(&display_id, ReviewRequestState::Merged))
+            })
+        });
+
+    forge
+}
+
+/// Runs `sql`, another write the run does not know of.
+async fn change(pool: &sqlx::SqlitePool, sql: &'static str) {
+    sqlx::query(sql).execute(pool).await.expect("change");
 }
 
 /// A pull request `display_id` of the node branch into `main`.

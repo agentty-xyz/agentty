@@ -280,18 +280,17 @@ impl SessionManager {
                     );
                 }
                 NodePushNext::RecordPushed => {
-                    applied(
-                        records
-                            .record_node_pushed(&ready.row.id, record.generation, intended)
-                            .await?,
-                    )?;
-                    if record.state == NodePullRequestState::Open
+                    let transition = records
+                        .record_node_pushed(&ready.row.id, record.generation, intended)
+                        .await?;
+                    if transition == NodePublishTransition::Applied
+                        && record.state == NodePullRequestState::Open
                         && let Some(notice) = NodePullRequestNotice::of_record(record)
                     {
                         write_node_notice(services, &record.worktree, &notice.pushed_again());
                     }
 
-                    return Ok(());
+                    return applied(transition);
                 }
                 NodePushNext::Stop(problem) => {
                     let detail = rejection

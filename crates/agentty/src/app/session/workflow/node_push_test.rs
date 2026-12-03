@@ -116,6 +116,31 @@ async fn a_push_that_landed_unrecorded_is_recorded_without_pushing_again() {
 }
 
 #[tokio::test]
+async fn a_landed_push_is_recorded_before_a_newer_head_goes_out_in_the_same_run() {
+    // Arrange: a run stopped after its push, and the node then went on.
+    let (fixture, api) = one_worktree().await;
+    let landed = head_of(&fixture, &api);
+    begin(&fixture, &intent(&api, &landed, 1), None).await;
+    fixture.git(&[
+        "push",
+        "--quiet",
+        "origin",
+        &format!("{landed}:refs/heads/{}", api.branch()),
+    ]);
+    commit(&fixture, &api, "Extend the api");
+    let head = head_of(&fixture, &api);
+
+    // Act
+    let found = api_status(&fixture).await;
+
+    // Assert
+    assert_ne!(landed, head);
+    assert_eq!(found, ready_at(&fixture, &api).await);
+    assert_eq!(record(&fixture, &api).await, opened(1, &head));
+    assert_eq!(remote_head(&fixture, &api), Some(head));
+}
+
+#[tokio::test]
 async fn an_intent_amended_away_before_its_push_is_replaced_by_the_head() {
     // Arrange: a run stored its intent; the node amended it before a push.
     let (fixture, api) = one_worktree().await;
