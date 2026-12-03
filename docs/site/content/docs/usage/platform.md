@@ -37,6 +37,42 @@ so the relay admits it, and the sign-in ends with remote control running through
 platform's relay. If the account check fails, the tab says why; press `Enter` to try
 again.
 
+## Sign In From the Command Line
+
+<a id="usage-platform-login"></a> `agentty auth login` runs the same sign-in without the
+terminal UI, for example over SSH or before the first launch. It prints the sign-in page
+and the code to approve, waits for your approval no faster than the platform allows
+until the code expires, and saves the sign-in where the terminal UI keeps its own, so
+the `Platform` tab is signed in the next time Agentty starts. It never prints the token.
+
+```bash
+agentty auth login            # print the page and code, then wait
+agentty auth login --open     # also open the page in this computer's browser
+agentty auth login --force    # sign in again over a saved sign-in
+```
+
+- **Already signed in.** A saved sign-in the platform still accepts is kept: the command
+  says so and exits `0`. A sign-in the platform no longer accepts is replaced. `--force`
+  signs in again regardless, and revokes the sign-in it replaces, as far as the platform
+  answers. A new sign-in starts with [keep on](#usage-platform-keep-on) off, as in the
+  tab.
+- **Waitlist.** The sign-in succeeds, and the command says the account is on the
+  [waitlist](#usage-platform-waitlist).
+- **One owner.** Like the terminal UI, the command needs the Agentty root to itself, so
+  close the terminal UI first. The next launch registers this Agentty with the platform
+  and checks the account, as it does for any saved sign-in.
+- **Another platform.** `--platform-url <URL>` works as in
+  [Use Another Platform](#usage-platform-url). A sign-in saved for another platform is
+  replaced, since Agentty keeps one.
+
+| Code | Meaning                                                           |
+| ---- | ----------------------------------------------------------------- |
+| `0`  | This computer is signed in, including an account on the waitlist. |
+| `1`  | The sign-in failed or could not be saved, or the root is in use.  |
+| `2`  | The arguments are invalid.                                        |
+| `3`  | The sign-in was denied in the browser.                            |
+| `4`  | The code expired before it was approved.                          |
+
 ## Use Remote Control Through the Platform
 
 <a id="usage-platform-remote-control"></a> Press `Enter` in the `Platform` tab to start

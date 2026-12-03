@@ -71,6 +71,12 @@ its session through the session API. It treats a message as settled only when th
 status is Review or Question, no progress line or queued work remains, and no focused
 review is preparing or running.
 
+<a id="architecture-runtime-flow-auth-login"></a> `agentty auth login` builds no `App`:
+it takes the Agentty root and opens the database, then runs the device sign-in that the
+`Platform` tab runs, from `app/platform_sign_in.rs`, printing each step instead of
+projecting it into the tab. Both save the token through the same functions, so a sign-in
+either one saved is the other's.
+
 ## Data Channels
 
 <a id="architecture-runtime-flow-channels"></a>

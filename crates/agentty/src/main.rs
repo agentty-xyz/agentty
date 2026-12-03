@@ -16,12 +16,14 @@ use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, platform_instance_name};
 use agentty::domain::agent::AgentKind;
 use agentty::domain::remote_url::parse_platform_url;
+use agentty::infra::browser::RealBrowserClient;
 use agentty::infra::db::{
     AppRepositories, DB_DIR, DB_FILE, Database, acquire_instance_lock,
     timestamp_source_from_environment as environment_timestamp_source,
 };
 use agentty::infra::home::agentty_home;
 use agentty::infra::platform::{DEFAULT_PLATFORM_URL, HttpPlatformClient};
+use agentty::runtime::auth::{self, LoginRequest};
 use agentty::runtime::headless::{self, HeadlessRequest, QuestionPolicy};
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand};
@@ -51,6 +53,7 @@ struct Cli {
     /// runs through. Plain `http://` is accepted only for this computer.
     #[arg(
         long,
+        global = true,
         value_name = "URL",
         default_value = DEFAULT_PLATFORM_URL,
         value_parser = parse_platform_url
@@ -64,7 +67,7 @@ impl Cli {
     fn headless_project(&self) -> Option<&Path> {
         match &self.command {
             Some(Command::Run(args)) => Some(&args.project),
-            None => None,
+            Some(Command::Auth(_)) | None => None,
         }
     }
 }
@@ -72,6 +75,8 @@ impl Cli {
 /// Commands that run instead of the terminal UI.
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Signs in to the Agentty Platform.
+    Auth(AuthArgs),
     /// Runs one session, on the native harness or an agent CLI, without the
     /// terminal UI and leaves it in review, for the terminal UI to open
     /// later.
@@ -80,6 +85,44 @@ enum Command {
     /// a turn was cut off before it finished, and 5 when the session asked a
     /// question the run did not answer.
     Run(RunArgs),
+}
+
+/// Options of `agentty auth`.
+#[derive(Debug, Args)]
+struct AuthArgs {
+    /// The sign-in action to run.
+    #[command(subcommand)]
+    command: AuthCommand,
+}
+
+/// Sign-in actions of `agentty auth`.
+#[derive(Debug, Subcommand)]
+enum AuthCommand {
+    /// Signs in to the platform with a code you approve in a browser, as the
+    /// `Platform` tab does, and saves the sign-in for the terminal UI.
+    ///
+    /// Prints the sign-in page and the code to approve, then waits for the
+    /// approval until the code expires. A saved sign-in the platform still
+    /// accepts is kept unless `--force` asks for a new one, which revokes
+    /// the one it replaces. Needs the Agentty root to itself, so close the
+    /// terminal UI first.
+    ///
+    /// Exits 0 when this computer is signed in, including an account on the
+    /// platform's waitlist, 1 when the sign-in failed or could not be
+    /// saved, 3 when it was denied in the browser, and 4 when its code
+    /// expired before it was approved.
+    Login(LoginArgs),
+}
+
+/// Options of `agentty auth login`.
+#[derive(Debug, Args)]
+struct LoginArgs {
+    /// Signs in again even when a saved sign-in is still accepted.
+    #[arg(long)]
+    force: bool,
+    /// Opens the sign-in page in this computer's browser.
+    #[arg(long)]
+    open: bool,
 }
 
 /// Options of `agentty run`.
@@ -169,6 +212,9 @@ async fn application() -> ExitCode {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = Cli::parse();
     let result = match &cli.command {
+        Some(Command::Auth(auth)) => match &auth.command {
+            AuthCommand::Login(args) => run_login(args, &cli.platform_url).await,
+        },
         Some(Command::Run(args)) => run_headless(args.request(), args.json_out.clone(), cli).await,
         None => run(cli, agentty::runtime::run)
             .await
@@ -212,6 +258,42 @@ async fn run_headless(
     }
 
     Ok(ExitCode::from(report.exit_code))
+}
+
+/// Signs in to the platform at `platform_url` for `agentty auth login`,
+/// printing its steps to standard output, and returns the exit code of its
+/// outcome.
+///
+/// The command holds the Agentty root while it runs, as the terminal UI
+/// does, since it writes the sign-in the terminal UI reads.
+///
+/// # Errors
+/// Returns an error when the Agentty root or its database cannot be
+/// opened, or the sign-in failed or could not be saved.
+async fn run_login(args: &LoginArgs, platform_url: &str) -> Result<ExitCode, AppError> {
+    let client = HttpPlatformClient::new(platform_url)?;
+    let home = agentty_home();
+    let _instance_lock = acquire_root(&home).await?;
+    let (db, _) = open_database(&home).await?;
+    let repositories = AppRepositories::from(db);
+    let client_name = platform_instance_name(&host_name());
+    let request = LoginRequest {
+        client_name: &client_name,
+        force: args.force,
+        open_browser: args.open,
+        platform_url,
+    };
+    let code = auth::login(
+        request,
+        &client,
+        &RealBrowserClient::new(),
+        repositories.settings(),
+        &mut io::stdout(),
+        &mut io::stderr(),
+    )
+    .await?;
+
+    Ok(ExitCode::from(code))
 }
 
 /// Builds startup dependencies, then launches the `agentty` runtime.
@@ -407,17 +489,7 @@ impl Launch {
     /// lock or database cannot be opened, or `project` does not exist.
     async fn open(project: Option<&Path>) -> Result<Self, AppError> {
         let home = agentty_home();
-        let instance_lock = acquire_instance_lock(&home).await.map_err(|error| {
-            let message = if error.kind() == io::ErrorKind::WouldBlock {
-                "Another Agentty instance is already using this Agentty root. Close it before \
-                 starting another instance."
-                    .to_string()
-            } else {
-                format!("Failed to acquire the Agentty instance lock: {error}")
-            };
-
-            AppError::Workflow(message)
-        })?;
+        let instance_lock = acquire_root(&home).await?;
         let working_dir = match project {
             Some(project) => project.canonicalize().map_err(|error| {
                 AppError::Workflow(format!(
@@ -434,11 +506,7 @@ impl Launch {
             .unwrap_or(working_dir);
         let git_branch = git_client.detect_git_info(working_dir.clone()).await;
 
-        let db_path = home.join(DB_DIR).join(DB_FILE);
-        let db_open_started = Instant::now();
-        let db =
-            Database::open_with_timestamp_source(&db_path, environment_timestamp_source()).await?;
-        let db_open = db_open_started.elapsed();
+        let (db, db_open) = open_database(&home).await?;
 
         Ok(Self {
             agentty_root: home,
@@ -449,6 +517,39 @@ impl Launch {
             working_dir,
         })
     }
+}
+
+/// Acquires the instance lock of the Agentty root `home`, held until the
+/// returned file is dropped.
+///
+/// # Errors
+/// Returns an error when another instance owns the root or the lock cannot
+/// be opened.
+async fn acquire_root(home: &Path) -> Result<File, AppError> {
+    acquire_instance_lock(home).await.map_err(|error| {
+        let message = if error.kind() == io::ErrorKind::WouldBlock {
+            "Another Agentty instance is already using this Agentty root. Close it before starting \
+             another instance."
+                .to_string()
+        } else {
+            format!("Failed to acquire the Agentty instance lock: {error}")
+        };
+
+        AppError::Workflow(message)
+    })
+}
+
+/// Opens the migrated database of the Agentty root `home` and returns it
+/// with the time the open took.
+///
+/// # Errors
+/// Returns an error when the database cannot be opened or migrated.
+async fn open_database(home: &Path) -> Result<(Database, Duration), AppError> {
+    let db_path = home.join(DB_DIR).join(DB_FILE);
+    let db_open_started = Instant::now();
+    let db = Database::open_with_timestamp_source(&db_path, environment_timestamp_source()).await?;
+
+    Ok((db, db_open_started.elapsed()))
 }
 
 #[cfg(test)]
