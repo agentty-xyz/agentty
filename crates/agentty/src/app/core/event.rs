@@ -2417,6 +2417,7 @@ impl App {
             | AppMode::PreCommitHookWarning { .. }
             | AppMode::ProjectCatalog { .. }
             | AppMode::ProjectSwitcher { .. }
+            | AppMode::SyncProjectPicker { .. }
             | AppMode::Confirmation { .. }
             | AppMode::SyncBlockedPopup { .. }
             | AppMode::Help { .. }
