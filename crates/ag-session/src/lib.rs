@@ -18,6 +18,7 @@ mod model;
 mod node_publish;
 mod node_pull_request;
 mod node_pull_request_text;
+mod node_restack;
 mod node_stack;
 mod orchestration;
 mod project;
@@ -102,6 +103,10 @@ pub use node_pull_request::{
     SessionNodePublish,
 };
 pub use node_pull_request_text::{NodePullRequestBaseLine, NodePullRequestText, NodeTextCleaners};
+pub use node_restack::{
+    RestackBase, RestackCause, RestackFacts, RestackMerge, RestackPlan, RestackRecovery,
+    RestackRecoveryFacts, plan_restacks, recover_restack,
+};
 pub use node_stack::{NodeStack, StackMember, node_stacks};
 pub use orchestration::{
     DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,
