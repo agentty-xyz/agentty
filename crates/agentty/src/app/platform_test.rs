@@ -10,8 +10,10 @@ use mockall::predicate::{always, eq};
 use tokio::sync::watch;
 
 use super::{
-    Access, Platform, PlatformUpdate, SIGNED_OUT_BY_PLATFORM, check_account,
-    platform_instance_name, wait_for_sign_in,
+    Access, Platform, PlatformUpdate, SIGNED_OUT_BY_PLATFORM, check_account, platform_instance_name,
+};
+use crate::app::platform_sign_in::test_support::{
+    PLATFORM_URL, TOKEN, authorization, signed_in, token,
 };
 use crate::app::remote_control::RemoteControl;
 use crate::app::{App, AppEvent, AppRuntimeEvent, Tab};
@@ -20,7 +22,7 @@ use crate::infra::browser::MockBrowserClient;
 use crate::infra::platform::{
     AccessToken, ClaimId, DeviceAuthorization, DeviceCode, MockPlatformClient, PlatformAccount,
     PlatformClient, PlatformError, RegisteredInstance, RemoteControlService, SignIn, SyncError,
-    SyncStart, SyncTaskRef, SyncWork,
+    SyncProjects, SyncStart, SyncTaskRef, SyncWork,
 };
 use crate::infra::remote_control::{MockRemoteControlLauncher, RemoteControlServer};
 use crate::infra::terminal_clipboard::MockTerminalClipboard;
@@ -29,40 +31,8 @@ use crate::presentation::platform::{
 };
 use crate::test_support;
 
-/// Platform origin the tests sign in to.
-const PLATFORM_URL: &str = "https://platform.example";
 /// Name this Agentty asks to be shown as.
 const INSTANCE_NAME: &str = "Agentty on box";
-/// Token the scripted platform issues.
-const TOKEN: &str = "agp_test-token";
-
-/// Builds a sign-in that the platform says to poll every `interval`
-/// seconds for `expires_in` seconds.
-fn authorization(interval: u64, expires_in: u64) -> DeviceAuthorization {
-    DeviceAuthorization {
-        device_code: DeviceCode::new("device-code".to_string()),
-        expires_in: Duration::from_secs(expires_in),
-        interval: Duration::from_secs(interval),
-        user_code: "BCDF-GHJK".to_string(),
-        verification_uri: "https://platform.example/device".to_string(),
-        verification_uri_complete: Some(
-            "https://platform.example/device?user_code=BCDF-GHJK".to_string(),
-        ),
-    }
-}
-
-/// Returns the token the scripted platform issues.
-fn token() -> AccessToken {
-    AccessToken::new(TOKEN.to_string())
-}
-
-/// Returns an approved sign-in.
-fn signed_in() -> SignIn {
-    SignIn {
-        access_token: token(),
-        login: "octocat".to_string(),
-    }
-}
 
 /// Returns the relay the scripted platform offers.
 fn service() -> RemoteControlService {
@@ -79,21 +49,6 @@ fn account(has_relay: bool) -> PlatformAccount {
         remote_control: has_relay.then(service),
         sync: false,
     }
-}
-
-/// Builds a client whose token polls answer `answers` in order.
-fn polling_client(answers: Vec<Result<SignIn, PlatformError>>) -> MockPlatformClient {
-    let answers = Mutex::new(VecDeque::from(answers));
-    let mut client = MockPlatformClient::new();
-    client.expect_poll_device_token().returning(move |_| {
-        answers
-            .lock()
-            .expect("answers lock")
-            .pop_front()
-            .expect("an answer for every poll")
-    });
-
-    client
 }
 
 /// Builds a client whose account offers the relay `account_checks` times,
@@ -346,91 +301,6 @@ fn instance_name_names_the_computer_without_control_characters_and_within_the_li
 
         // Assert
         assert_eq!(name, expected);
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn polling_waits_the_interval_and_adds_five_seconds_after_slow_down() {
-    // Arrange
-    let client = polling_client(vec![
-        Err(PlatformError::AuthorizationPending),
-        Err(PlatformError::SlowDown),
-        Err(PlatformError::Unreachable),
-        Ok(signed_in()),
-    ]);
-    let started = tokio::time::Instant::now();
-
-    // Act
-    let result = wait_for_sign_in(&client, &authorization(5, 600)).await;
-
-    // Assert: 5 s, 5 s, then 10 s twice after `slow_down`.
-    assert_eq!(result, Ok(signed_in()));
-    assert_eq!(started.elapsed(), Duration::from_secs(30));
-}
-
-#[tokio::test(start_paused = true)]
-async fn polling_honours_retry_after_and_the_code_lifetime() {
-    // Arrange
-    let answers = || {
-        vec![
-            Err(PlatformError::RateLimited {
-                retry_after: Some(Duration::from_secs(600)),
-            }),
-            Err(PlatformError::RateLimited { retry_after: None }),
-            Ok(signed_in()),
-        ]
-    };
-    let started = tokio::time::Instant::now();
-
-    // Act
-    let result = wait_for_sign_in(&polling_client(answers()), &authorization(5, 3600)).await;
-    let elapsed = started.elapsed();
-    let expired = wait_for_sign_in(&polling_client(answers()), &authorization(5, 600)).await;
-
-    // Assert: 5 s, the asked 600 s, then the grown 15 s interval; a wait
-    // past the code's lifetime ends the sign-in.
-    assert_eq!(result, Ok(signed_in()));
-    assert_eq!(elapsed, Duration::from_secs(620));
-    assert_eq!(expired, Err(PlatformError::ExpiredToken));
-}
-
-#[tokio::test(start_paused = true)]
-async fn polling_ends_on_denial_expiry_or_an_unexpected_error() {
-    // Arrange: the last code expires before its third poll.
-    let cases = [
-        (
-            vec![Err(PlatformError::AccessDenied)],
-            600,
-            PlatformError::AccessDenied,
-        ),
-        (
-            vec![Err(PlatformError::ExpiredToken)],
-            600,
-            PlatformError::ExpiredToken,
-        ),
-        (
-            vec![Err(PlatformError::InvalidResponse)],
-            600,
-            PlatformError::InvalidResponse,
-        ),
-        (
-            vec![
-                Err(PlatformError::AuthorizationPending),
-                Err(PlatformError::AuthorizationPending),
-            ],
-            12,
-            PlatformError::ExpiredToken,
-        ),
-    ];
-
-    for (answers, expires_in, expected) in cases {
-        let client = polling_client(answers);
-
-        // Act
-        let result = wait_for_sign_in(&client, &authorization(5, expires_in)).await;
-
-        // Assert
-        assert_eq!(result, Err(expected));
     }
 }
 
@@ -1316,6 +1186,10 @@ impl PlatformClient for RacingPlatform {
         self.record("revoke");
 
         Ok(())
+    }
+
+    async fn list_sync_projects(&self, _token: &AccessToken) -> Result<SyncProjects, SyncError> {
+        Err(SyncError::SyncDisabled)
     }
 
     async fn start_sync_work(

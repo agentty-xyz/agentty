@@ -100,3 +100,65 @@ async fn platform_keys_follow_the_sign_in_state() {
         PlatformState::SigningOut { notice: None }
     );
 }
+
+#[tokio::test]
+async fn p_opens_the_sync_project_picker_only_while_sync_is_on() {
+    // Arrange
+    let mut results = Vec::new();
+    for sync in [false, true] {
+        let mut client = MockPlatformClient::new();
+        client.expect_account().returning(move |_| {
+            Ok(crate::infra::platform::PlatformAccount {
+                login: "octocat".to_string(),
+                remote_control: None,
+                sync,
+            })
+        });
+        client
+            .expect_list_sync_projects()
+            .returning(|_| Ok(crate::infra::platform::SyncProjects::default()));
+        let (mut app, _base_dir) = test_support::new_test_app().await;
+        let stored = serde_json::json!({
+            "access_token": "agp_token",
+            "platform_url": "https://platform.example",
+        });
+        app.services
+            .db()
+            .settings()
+            .upsert_setting(
+                crate::domain::setting::SettingName::PlatformSignIn,
+                &stored.to_string(),
+            )
+            .await
+            .expect("sign-in should save");
+        app.enable_platform(
+            Arc::new(client),
+            "https://platform.example".to_string(),
+            "Agentty on box".to_string(),
+        )
+        .await;
+        while app
+            .platform
+            .view()
+            .account()
+            .is_none_or(|account| account.login.is_none())
+        {
+            match app.next_runtime_event().await {
+                crate::app::AppRuntimeEvent::App(event) => app.apply_app_events(*event).await,
+                crate::app::AppRuntimeEvent::Session(command) => {
+                    app.apply_session_runtime_command(*command).await;
+                }
+            }
+        }
+
+        // Act
+        handle(&mut app, key('p')).await;
+
+        // Assert
+        results.push(matches!(
+            app.mode,
+            crate::presentation::app_mode::AppMode::SyncProjectPicker { .. }
+        ));
+    }
+    assert_eq!(results, [false, true]);
+}

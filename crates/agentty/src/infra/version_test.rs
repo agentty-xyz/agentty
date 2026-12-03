@@ -1,6 +1,9 @@
 //! Version parsing, latest `npm` version lookup, and auto-update command
 //! tests.
 
+#[path = "version_test/installation_test.rs"]
+mod installation;
+
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::PermissionsExt;
@@ -12,7 +15,7 @@ use tempfile::{NamedTempFile, TempPath, tempdir};
 
 use super::{
     AGENTTY_NPM_PACKAGE, MockVersionCommandRunner, NPM_REGISTRY_LATEST_URL, PackageManager,
-    RealVersionCommandRunner, SHELL_INSTALLER_DOWNLOAD_TIMEOUT, SHELL_INSTALLER_URL,
+    RealVersionCommandRunner, SHELL_INSTALLER_DOWNLOAD_TIMEOUT, SHELL_INSTALLER_URL, UpdateOutcome,
     VERSION_LOOKUP_COMMAND_TIMEOUT, VERSION_UPDATE_COMMAND_TIMEOUT, VersionCommandOutput,
     VersionError, create_temp_file_in, fetch_latest_npm_version_tag, is_newer_than_current_version,
     latest_npm_version_tag, latest_npm_version_tag_with_runner, latest_version_from_result,
@@ -749,7 +752,10 @@ async fn updates_only_the_matching_global_manager() {
         .await;
 
         // Assert
-        assert_eq!(result.expect("selected installer should update"), "updated");
+        assert_eq!(
+            result.expect("selected installer should update"),
+            UpdateOutcome::Installed
+        );
     }
 }
 
@@ -773,9 +779,15 @@ async fn missing_executable_requires_manual_update_without_commands() {
     // Assert
     assert!(matches!(&missing, Err(VersionError::UnknownInstallation)));
     let hint = missing.expect_err("manual update required").to_string();
-    assert!(hint.contains("shell installer"), "{hint}");
-    assert!(hint.contains("cargo install agentty --locked"), "{hint}");
-    assert!(hint.contains("npx agentty@latest"), "{hint}");
+    for installation in [
+        "shell install",
+        "Cargo",
+        "cargo-binstall",
+        "Homebrew",
+        "npx",
+    ] {
+        assert!(hint.contains(installation), "{hint}");
+    }
     assert!(matches!(unresolved, Err(VersionError::UnknownInstallation)));
 }
 
@@ -806,11 +818,19 @@ async fn uncertain_installations_never_run_an_install_command() {
         });
         runner
             .expect_run_command()
-            .times(3)
+            // Three package-manager lookups, then Homebrew and the `npx` cache
+            // unless the managers were ambiguous.
+            .times(if case == "ambiguous" { 3 } else { 5 })
             .returning(move |program, args, _, timeout| {
                 assert_eq!(timeout, VERSION_LOOKUP_COMMAND_TIMEOUT);
-                assert!(args.iter().any(|arg| arg == "--global"));
                 assert!(!args.iter().any(|arg| arg == "agentty@latest"));
+                if program == "brew" || args.first().is_some_and(|arg| arg == "config") {
+                    return Err(VersionError::CommandSpawn {
+                        command: program.to_string(),
+                        message: "missing".to_string(),
+                    });
+                }
+                assert!(args.iter().any(|arg| arg == "--global"));
                 if case == "spawn" {
                     return Err(VersionError::CommandSpawn {
                         command: program.to_string(),
@@ -981,9 +1001,10 @@ fn shell_install_runner(receipt: Option<Vec<u8>>) -> MockVersionCommandRunner {
     runner
 }
 
-/// Returns whether `program` is a package manager whose discovery fails.
+/// Returns whether `program` is a package manager or Homebrew, whose lookup
+/// fails.
 fn is_unavailable_package_manager(program: &str) -> bool {
-    ["npm", "bun", "pnpm"].contains(&program)
+    ["npm", "bun", "pnpm", "brew"].contains(&program)
 }
 
 /// Downloads the installer to a temporary file, runs it with `sh` and the
@@ -1072,7 +1093,7 @@ async fn shell_install_reruns_downloaded_installer_and_removes_it() {
         assert!(!Path::new(&installer_path).exists(), "{case}");
         match (download, install) {
             (Step::Succeed, Step::Succeed) => {
-                assert_eq!(result.expect("shell update").as_str(), "sh done");
+                assert_eq!(result.expect("shell update"), UpdateOutcome::Installed);
             }
             (Step::Fail, _) => assert!(
                 matches!(result, Err(VersionError::NonZeroExit { command, stderr, .. })
@@ -1117,7 +1138,7 @@ async fn shell_update_requires_a_receipt_for_the_running_binary() {
         runner.expect_create_temp_file().times(0);
         runner
             .expect_run_command()
-            .times(3)
+            .times(5)
             .returning(|program, _, _, _| {
                 assert!(is_unavailable_package_manager(program), "{program} ran");
 
@@ -1186,7 +1207,7 @@ async fn shell_update_runs_for_a_receipt_newer_than_the_running_build() {
     .await;
 
     // Assert
-    assert_eq!(result.expect("shell update").as_str(), "sh done");
+    assert_eq!(result.expect("shell update"), UpdateOutcome::Installed);
 }
 
 /// Stops before downloading when the installer cannot be staged.
@@ -1247,7 +1268,7 @@ async fn shell_update_runs_downloaded_installer_with_real_commands() {
         let output = run_update().await;
 
         // Assert
-        assert_eq!(output.expect("shell update").as_str(), "installed");
+        assert_eq!(output.expect("shell update"), UpdateOutcome::Installed);
 
         return;
     }

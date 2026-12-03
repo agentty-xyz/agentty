@@ -26,9 +26,9 @@ use super::{
     main_repo_root, prune_worktrees, pull_rebase, push_commit_with_lease, push_current_branch,
     push_session_branch, read_commit_range, rebase, rebase_continue, rebase_onto_start,
     rebase_start, ref_hash, remote_branch_exists, remote_branch_head, remote_refusal, remote_url,
-    remove_worktree, repo_url, run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all,
-    sync, tracked_rule_ignored_directories, tracked_worktree_status, tracks_lfs_files,
-    unlock_worktree, worktree_lock, worktree_status,
+    remove_worktree, repo_url, reword_commits, run_pre_commit_hook, squash_merge,
+    squash_merge_diff, stage_all, sync, tracked_rule_ignored_directories, tracked_worktree_status,
+    tracks_lfs_files, unlock_worktree, worktree_lock, worktree_status,
 };
 
 /// Boxed async result used by [`GitClient`] trait methods.
@@ -307,6 +307,31 @@ pub trait GitClient: Send + Sync {
         message_strategy: SingleCommitMessageStrategy,
         hooks: Arc<dyn CommitHookRunner>,
     ) -> GitFuture<Result<(), GitError>>;
+
+    /// Commits all changes in the node worktree `repo_path` as its one
+    /// evolving commit since `base_commit`, with `message` and the
+    /// `pre-commit` hook as [`Self::commit_all_preserving_single_commit`]
+    /// runs them, written and committed by `identity` alone: an amend takes
+    /// `identity` as its author too, whatever Git's configuration names.
+    ///
+    /// # Errors
+    /// Returns an error when staging, the hook, or the commit fails.
+    fn commit_node_changes(
+        &self,
+        repo_path: PathBuf,
+        base_commit: String,
+        message: String,
+        identity: crate::CommitIdentity,
+        hooks: Arc<dyn CommitHookRunner>,
+    ) -> GitFuture<Result<(), GitError>>;
+
+    /// Returns the name and email the user's global Git configuration
+    /// sets, or `None` when it sets either not at all or one Git would not
+    /// write as given.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot be run.
+    fn global_commit_identity(&self) -> GitFuture<Result<Option<crate::CommitIdentity>, GitError>>;
 
     /// Stages all tracked and untracked changes in `repo_path`, except
     /// repositories embedded in it, untracked or tracked as gitlinks: staging
@@ -659,6 +684,32 @@ pub trait GitClient: Send + Sync {
         head: String,
     ) -> GitFuture<Result<crate::CommitRange, GitError>>;
 
+    /// Rewords the commits from `base` to `head`, which the branch
+    /// `branch_ref` (`refs/heads/<name>`) holds, so the commit at each
+    /// position of the range, in the order [`GitClient::read_commit_range`]
+    /// lists them, has the message at the same position of `messages`, and
+    /// moves the branch to the rebuilt head only while it still holds `head`.
+    ///
+    /// Each rebuilt commit keeps its tree, author, and committer and loses
+    /// any signature; a commit whose parent and message stay the same is
+    /// kept. The index and files of a worktree that has the branch checked
+    /// out are not touched, and stay clean. See [`crate::RewordOutcome`] for
+    /// what it can find; a crash leaves the old head or the new one.
+    ///
+    /// # Errors
+    /// Returns an error for a commit that is no full object ID, a branch that
+    /// is not under `refs/heads/`, a list of messages that does not have one
+    /// for each commit or holds a NUL byte, an object that does not hash to
+    /// its ID, and when Git fails otherwise than by the branch having moved.
+    fn reword_commits(
+        &self,
+        repo_path: PathBuf,
+        branch_ref: String,
+        base: String,
+        head: String,
+        messages: Vec<String>,
+    ) -> GitFuture<Result<crate::RewordOutcome, GitError>>;
+
     /// Returns whether `head` reaches `base` through its parents, read from
     /// commit objects the host hashed itself. See [`crate::CommitReach`].
     ///
@@ -982,6 +1033,23 @@ impl GitClient for RealGitClient {
         Box::pin(async move { commit_all(repo_path, message, hooks).await })
     }
 
+    fn commit_node_changes(
+        &self,
+        repo_path: PathBuf,
+        base_commit: String,
+        message: String,
+        identity: crate::CommitIdentity,
+        hooks: Arc<dyn CommitHookRunner>,
+    ) -> GitFuture<Result<(), GitError>> {
+        Box::pin(async move {
+            crate::sync::commit_node_changes(repo_path, base_commit, message, identity, hooks).await
+        })
+    }
+
+    fn global_commit_identity(&self) -> GitFuture<Result<Option<crate::CommitIdentity>, GitError>> {
+        Box::pin(async move { crate::sync::global_commit_identity(None).await })
+    }
+
     fn commit_all_preserving_single_commit(
         &self,
         repo_path: PathBuf,
@@ -1209,6 +1277,17 @@ impl GitClient for RealGitClient {
         head: String,
     ) -> GitFuture<Result<crate::CommitRange, GitError>> {
         Box::pin(async move { read_commit_range(repo_path, base, head).await })
+    }
+
+    fn reword_commits(
+        &self,
+        repo_path: PathBuf,
+        branch_ref: String,
+        base: String,
+        head: String,
+        messages: Vec<String>,
+    ) -> GitFuture<Result<crate::RewordOutcome, GitError>> {
+        Box::pin(async move { reword_commits(repo_path, branch_ref, base, head, messages).await })
     }
 
     fn is_shallow_repository(&self, repo_path: PathBuf) -> GitFuture<Result<bool, GitError>> {

@@ -953,6 +953,7 @@ async fn open_on_gitlab(fixture: &Fixture, api: &TaskWorktreeId, record: &NodePu
         row: &row,
         url: origin(fixture).display().to_string(),
         common_dir: PathBuf::new(),
+        identity: None,
     };
 
     SessionManager::open_node_pull_request(&fixture.services, &ready, record)

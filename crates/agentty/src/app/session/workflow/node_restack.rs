@@ -81,7 +81,7 @@ impl SessionManager {
         };
         let mut finished = false;
         for row in rows.iter().filter(|row| row.restack.is_some()) {
-            let Some(_lease) = restack_lease(services, &row.id) else {
+            let Some(_lease) = write_lease(services, &row.id) else {
                 continue;
             };
             match Self::settle_restack(services, &row.id).await {
@@ -101,7 +101,8 @@ impl SessionManager {
         services: &AppServices,
         session_id: &str,
     ) -> Result<Vec<RestackPlan>, SessionError> {
-        let Ok((_, repo_url, remote)) = Self::session_publish_stage(services, session_id).await?
+        let Ok((_, repo_url, remote, _)) =
+            Self::session_publish_stage(services, session_id).await?
         else {
             return Ok(Vec::new());
         };
@@ -339,7 +340,7 @@ impl SessionManager {
         services: &AppServices,
         plan: &RestackPlan,
     ) -> Result<bool, SessionError> {
-        let Some(_lease) = restack_lease(services, &plan.worktree) else {
+        let Some(_lease) = write_lease(services, &plan.worktree) else {
             return Ok(false);
         };
         let Some(node_id) = Self::begin_restack(services, plan).await? else {
@@ -538,11 +539,11 @@ struct RestackStage {
 }
 
 /// A graph's revision with its progress, as read for one worktree.
-type GraphRead = (ExecutionGraph, ExecutionGraphProgress);
+pub(super) type GraphRead = (ExecutionGraph, ExecutionGraphProgress);
 
 /// Reads the graph of `owner` at the revision of its progress, or `None`
 /// when it is gone.
-async fn read_graph(
+pub(super) async fn read_graph(
     services: &AppServices,
     owner: &TaskWorktreeOwner,
 ) -> Result<Option<GraphRead>, SessionError> {
@@ -558,8 +559,8 @@ async fn read_graph(
 }
 
 /// Takes the Env gate of the worktree `id` for writing, or `None` while
-/// another holds it.
-fn restack_lease(services: &AppServices, id: &TaskWorktreeId) -> Option<EnvironmentLease> {
+/// another holds it, for a host step that changes the worktree's branch.
+pub(super) fn write_lease(services: &AppServices, id: &TaskWorktreeId) -> Option<EnvironmentLease> {
     let writer = services
         .graph_resources
         .environment(&EnvId::TaskWorktree(id.clone()))
@@ -661,10 +662,10 @@ fn bottom_up(facts: impl Iterator<Item = RestackFacts>) -> Vec<RestackFacts> {
 }
 
 /// The full name of the branch of the worktree `id`.
-fn branch_ref(id: &TaskWorktreeId) -> String {
+pub(super) fn branch_ref(id: &TaskWorktreeId) -> String {
     format!("refs/heads/{}", id.branch())
 }
 
 #[cfg(test)]
 #[path = "node_restack_test.rs"]
-mod tests;
+pub(super) mod tests;

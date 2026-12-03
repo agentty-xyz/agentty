@@ -106,12 +106,13 @@ minutes is checked about every five minutes until it changes.
 
 New sessions open the composer while their workspace is prepared; submit right away and
 the prompt waits for setup. When the platform you are signed in to offers
-[Sync](@/docs/usage/platform.md#usage-platform-sync), the first message also waits for
-the platform's answer, which holds the session back while another session works on the
-same task. If setup fails, press `s` in session view to retry. Prompts and images whose
-turns never began survive restart; review the transcript before retrying a turn
-interrupted during dispatch. Startup restores interrupted rebases to **Review**; storage
-or Git cleanup failures must be resolved before startup finishes.
+[Sync](@/docs/usage/platform.md#usage-platform-sync) and the project names its
+[Sync project](@/docs/usage/platform.md#usage-platform-sync-project), the first message
+also waits for the platform's answer, which holds the session back while another session
+works on the same task. If setup fails, press `s` in session view to retry. Prompts and
+images whose turns never began survive restart; review the transcript before retrying a
+turn interrupted during dispatch. Startup restores interrupted rebases to **Review**;
+storage or Git cleanup failures must be resolved before startup finishes.
 
 ### Typical Transitions
 
@@ -817,6 +818,14 @@ opened. `v` reads the remote from the session's folder, so once the session has 
 or been canceled and that folder is gone, the row stays but `v` says it cannot read the
 remote. A node whose worktree Agentty has not decided to publish shows no row.
 
+Discarding a node's worktree, canceling a node, a graph, or the session, and a cancel
+the chat asks for never close a pull request or merge request, change its record, or
+delete or push a branch on the remote; they remove only what is on your machine. Each
+confirmation names the open ones of the work it removes, as
+`The draft pull request #12 stays open and its remote branch is not deleted.` or, on
+GitLab, with `merge request !4`. Close it on the forge yourself when you no longer want
+it.
+
 Agentty keeps the space these worktrees take in check:
 
 - A new worktree is created only while the disk keeps `Free Disk Floor` free, or twice
@@ -1289,16 +1298,25 @@ terminal and waits at most three seconds for the final flush.
 ## Auto-Update
 
 <a id="usage-auto-update"></a> Agentty checks the npm registry at startup and hourly.
-When a newer version exists, global `npm`, Bun, and `pnpm` installs update through the
-original package manager when exactly one manager's installation matches the running
-binary. Otherwise, a shell install updates when the shell installer's receipt names the
-running binary and its version or a newer one, such as after an earlier update that
-still awaits a restart: Agentty downloads the latest installer and reruns it for the
-recorded install directory without changing `PATH`. The status bar shows progress and
-asks you to restart. Otherwise, or if the update fails, rerun your original installation
-command. Homebrew, Cargo, `cargo-binstall`, local, and `npx` installs always update
-manually. Shell installs of `v0.19.5` or earlier used an older installer: rerun the
-shell installer once to enable automatic updates. See
+When a newer version exists, it updates through the installer that owns the running
+binary. Agentty finds that installer from where the binary lives and what the installer
+itself reports or records, never from the path name alone:
+
+| Installation                 | Update                                                          | Recognized when                                                                                                     |
+| ---------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Global `npm`, Bun, or `pnpm` | The same package manager installs `agentty@latest`.             | Exactly one manager's global installation is the running binary.                                                    |
+| Shell installer              | The latest installer reruns for the recorded install directory. | Its receipt names the running binary, with this version or a newer one.                                             |
+| `cargo install`              | `cargo install agentty --locked` into the same root.            | Cargo's install record in the root holding the binary lists Agentty from crates.io, at this version or a newer one. |
+| `cargo-binstall`             | `cargo-binstall` installs the latest release.                   | As for Cargo, and `cargo-binstall` lists Agentty too.                                                               |
+| Homebrew                     | `brew upgrade agentty-xyz/tap/agentty`.                         | The binary is in the cellar `brew` reports for that formula.                                                        |
+| `npx`                        | Nothing: `npx agentty` fetches the latest release on each run.  | The binary is in the `_npx` directory of the `npm` cache.                                                           |
+
+Updates never change `PATH`. The status bar shows progress and asks you to restart; a
+`cargo install` update compiles Agentty and can take a while. Any other binary, such as
+a local build or a Cargo install from a path, a Git repository, or another registry,
+updates manually, as does an update that fails: rerun your original installation
+command. Shell installs of `v0.19.5` or earlier used an older installer: rerun the shell
+installer once to enable automatic updates. See
 [Installation](@/docs/getting-started/installation.md) for update commands.
 
 ```bash

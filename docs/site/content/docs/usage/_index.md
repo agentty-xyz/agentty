@@ -15,7 +15,8 @@ sort_by = "weight"
   setup for branch publishing and review-request publishing.
 - [Remote Control](@/docs/usage/remote-control.md) - Follow and steer sessions from a
   phone or another computer's browser through an Agentty Platform.
-- [Agentty Platform](@/docs/usage/platform.md) - Sign in so paired devices reach Agentty
+- [Agentty Platform](@/docs/usage/platform.md) - Sign in and out in the terminal UI or
+  with `agentty auth login` and `agentty auth logout`, so paired devices reach Agentty
   through the platform's relay.
 - [Headless Runs](@/docs/usage/headless-runs.md) - Run one session from a script with
   `agentty run` and read its outcome.

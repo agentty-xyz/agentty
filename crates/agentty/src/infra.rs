@@ -8,6 +8,8 @@ pub mod browser;
 pub(crate) mod build_host;
 /// Trusted Cargo cache refreshes for native sandboxed sessions.
 pub(crate) mod cargo_cache;
+/// Cargo and cargo-binstall install records interpreted for updates.
+pub(crate) mod cargo_install;
 /// Clipboard image capture and persistence boundary for prompt attachments.
 pub(crate) mod clipboard_image;
 /// Wall-clock boundary used by app, runtime, and session orchestration.

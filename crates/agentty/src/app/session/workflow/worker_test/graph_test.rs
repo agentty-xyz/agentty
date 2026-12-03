@@ -671,15 +671,16 @@ async fn a_graph_node_stopped_after_its_response_is_saved_adds_no_notes() {
 #[tokio::test]
 async fn a_task_worktree_writer_commits_on_its_own_branch_beside_the_session() {
     // Act & Assert
-    for has_base in [true, false] {
-        assert_task_worktree_commit(has_base).await;
+    for (has_base, decided) in [(true, false), (false, false), (true, true)] {
+        assert_task_worktree_commit(has_base, decided).await;
     }
 }
 
 /// Runs a writer in its task worktree, which records a base commit when
-/// `has_base`, and checks its commit there; without a base commit the node
-/// fails before committing.
-async fn assert_task_worktree_commit(has_base: bool) {
+/// `has_base`, and checks its commit there, under the identity the user
+/// allowed publishing under when `decided`, and otherwise the global one;
+/// without a base commit the node fails before committing.
+async fn assert_task_worktree_commit(has_base: bool, decided: bool) {
     // Arrange: a chat question stays pending, as the session worker would
     // keep it while the node runs beside it.
     let mut context = graph_context("effects").await;
@@ -703,7 +704,15 @@ async fn assert_task_worktree_commit(has_base: bool) {
         })
     });
     context.session_commands = Arc::new(commands);
-    context.git_client = Arc::new(task_worktree_git(&worktree, &folder, usize::from(has_base)));
+    let identity = if decided { "Decided" } else { "Global" };
+    if decided {
+        allow_publishing_as_decided(&context).await;
+    }
+    context.git_client = Arc::new(task_worktree_git(
+        &worktree,
+        &folder,
+        (usize::from(has_base), identity),
+    ));
     let mut graph = single_node_graph();
     graph.nodes[0].definition.read_only = false;
     graph.nodes[0].env_id = EnvId::TaskWorktree(worktree.clone());
@@ -782,13 +791,35 @@ async fn assert_task_worktree_commit(has_base: bool) {
     assert!(notices.contains(&expected), "commit notice");
 }
 
+/// Records that the user allowed publishing the session's nodes under the
+/// identity named `Decided`.
+async fn allow_publishing_as_decided(context: &SessionWorkerContext) {
+    context
+        .db
+        .node_pull_requests()
+        .record_session_node_publish(&ag_session::SessionNodePublish {
+            session_id: "sess".into(),
+            remote_name: "origin".into(),
+            repository_url: "https://github.com/owner/repo".into(),
+            is_enabled: true,
+            identity: Some(ag_session::CommitIdentity {
+                name: "Decided".into(),
+                email: "decided@example.com".into(),
+            }),
+            decided_at: 1,
+        })
+        .await
+        .expect("decision");
+}
+
 /// Git of task worktree `worktree` at `folder`: on its own branch, with
 /// changes that `commits` evolving commits against `base-commit` record
-/// after running the commit hooks; nothing is pushed.
+/// after running the commit hooks, written by the person named `identity`;
+/// the user's global configuration names `Global`; nothing is pushed.
 fn task_worktree_git(
     worktree: &TaskWorktreeId,
     folder: &std::path::Path,
-    commits: usize,
+    (commits, identity): (usize, &'static str),
 ) -> MockGitClient {
     let mut git = MockGitClient::new();
     let branch = worktree.branch();
@@ -811,9 +842,20 @@ fn task_worktree_git(
         "Update node {}",
         worktree.worktree_id.chars().take(8).collect::<String>()
     );
-    git.expect_commit_all_preserving_single_commit()
-        .withf(move |path, base, message, _, _| {
-            *path == in_worktree && base == "base-commit" && message.starts_with(&fallback)
+    git.expect_global_commit_identity().returning(|| {
+        Box::pin(async {
+            Ok(Some(ag_git::CommitIdentity {
+                name: "Global".into(),
+                email: "global@example.com".into(),
+            }))
+        })
+    });
+    git.expect_commit_node_changes()
+        .withf(move |path, base, message, by, _| {
+            *path == in_worktree
+                && base == "base-commit"
+                && message.starts_with(&fallback)
+                && by.name == identity
         })
         .times(commits)
         .returning(|path, _, _, _, hooks| {
