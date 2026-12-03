@@ -85,7 +85,7 @@ flowchart TD
   X -->|slots and gates| GR[Graph Resources]
   X -->|reserves and creates| TW[(Task Worktree)]
   X -->|runs nodes on| L[Worker lanes]
-  L -->|notes| SD[(Session Document)]
+  L -->|read and add notes| SD[(Session Document)]
 ```
 
 A `/graph` request enters through the gateway, and an approved proposal publishes a
