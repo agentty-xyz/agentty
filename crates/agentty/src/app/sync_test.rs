@@ -3130,3 +3130,36 @@ async fn running_orchestrator_polls_a_newly_viewed_project_at_once_and_reruns_su
         )
     );
 }
+
+#[tokio::test]
+async fn review_request_sync_reports_a_recorded_remote_the_forge_does_not_accept() {
+    // Arrange
+    let repositories = repositories_with_recorded_remote().await;
+    let mock_git_client = MockGitClient::new();
+    let mut mock_review_request_client = MockReviewRequestClient::new();
+    mock_review_request_client
+        .expect_detect_remote()
+        .once()
+        .returning(|_| {
+            Err(ag_forge::ReviewRequestError::OperationFailed {
+                forge_kind: ForgeKind::GitHub,
+                message: "forge rejected remote".to_string(),
+            })
+        });
+    let target = review_request_sync_target("session-1", None);
+
+    // Act
+    let result = sync_review_request_status(
+        &target,
+        (&repositories, &mock_git_client),
+        &mock_review_request_client,
+        &Ok(ReviewWatchConfig::default()),
+    )
+    .await;
+
+    // Assert
+    assert!(
+        result.is_err_and(|error| error.contains("forge rejected remote")),
+        "the forge's refusal should be reported"
+    );
+}

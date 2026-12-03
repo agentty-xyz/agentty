@@ -12,12 +12,12 @@ use ag_telemetry::{Span, TraceContextExt as _};
 use super::super::session;
 use super::{
     BranchPublishTaskFailure, BranchPublishTaskSession, BranchPublishTaskSuccess,
-    ReviewRequestCreationInfo, branch_push_success_message, create_or_refresh_review_request,
-    detected_forge_kind_from_git_push_error, existing_review_request_display_id,
-    git_push_authentication_message, is_git_push_authentication_error,
-    load_review_request_create_input, publish_pull_request, push_session_branch,
-    push_session_branch_to_remote, review_request_created_notice, review_request_queued_label,
-    review_request_remote,
+    ReviewRequestCreationInfo, branch_push_success_message, branch_review_request_creation_info,
+    create_or_refresh_review_request, detected_forge_kind_from_git_push_error,
+    existing_review_request_display_id, git_push_authentication_message,
+    is_git_push_authentication_error, load_review_request_create_input, publish_pull_request,
+    push_session_branch, push_session_branch_to_remote, review_request_created_notice,
+    review_request_queued_label, review_request_remote,
 };
 use crate::app::review_request::ReviewRequestGenerator;
 use crate::domain::session::{PublishBranchAction, ReviewRequest, Status};
@@ -550,6 +550,45 @@ async fn review_request_remote_reports_repository_and_forge_detection_failures()
             failure_popup.message
         );
     }
+}
+
+#[tokio::test]
+async fn review_request_creation_info_is_absent_when_the_sessions_remote_cannot_be_read() {
+    // Arrange
+    let branch_publish_session = BranchPublishTaskSession {
+        base_branch: "main".to_string(),
+        folder: PathBuf::from("/tmp/session-worktree"),
+        id: "session-id".into(),
+        published_upstream_ref: None,
+        review_request: None,
+        status: Status::Review,
+    };
+    let mut mock_git_client = git::MockGitClient::new();
+    mock_git_client
+        .expect_origin_addresses()
+        .once()
+        .returning(|_| {
+            Box::pin(async {
+                Err(git::GitError::CommandFailed {
+                    command: "git remote get-url origin".into(),
+                    stderr: "no origin".into(),
+                })
+            })
+        });
+
+    // Act
+    let creation_info = branch_review_request_creation_info(
+        &branch_publish_session,
+        (
+            &AppRepositories::in_memory().await.expect("database"),
+            Arc::new(mock_git_client),
+        ),
+        "wt/session-id",
+    )
+    .await;
+
+    // Assert
+    assert_eq!(creation_info, None);
 }
 
 #[tokio::test]

@@ -2722,6 +2722,42 @@ async fn test_sync_main_for_project_reports_git_failures() {
     }
 }
 
+/// Verifies sync reports a pull that Git refuses before any rebase starts.
+#[tokio::test]
+async fn test_sync_main_for_project_reports_a_refused_pull() {
+    // Arrange
+    let mut mock_git_client = git::MockGitClient::new();
+    expect_sync_before_pull(&mut mock_git_client);
+    crate::test_support::expect_test_origin(&mut mock_git_client);
+    mock_git_client
+        .expect_pull_rebase()
+        .once()
+        .returning(|_, _| {
+            Box::pin(async { Err(GitError::OutputParse("pull refused".to_string())) })
+        });
+
+    // Act
+    let result = SessionManager::sync_main_for_project_with_assist_client(
+        Some("main".to_string()),
+        PathBuf::from("/tmp/project"),
+        None,
+        test_fs_client(),
+        (
+            Arc::new(mock_git_client),
+            Arc::new(git::MockCommitHookRunner::new()),
+        ),
+        test_session_agent(),
+        Arc::new(MockSyncAssistClient::new()),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        result.map_err(|error| error.detail_message()),
+        Err("pull refused".to_string())
+    );
+}
+
 /// Verifies sync falls back to the pre-pull ahead count when the post-pull
 /// ahead/behind lookup fails.
 #[tokio::test]
