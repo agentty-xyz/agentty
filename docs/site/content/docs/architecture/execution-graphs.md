@@ -194,13 +194,15 @@ Git's own files or configuration can already run code as the user, so there they
 defence in depth, not a guarantee.
 
 The graph inspector reads these records and draws each as a row under its node.
-`NodePullRequestLine::of` is a pure projection of one record in the host's words: the
-forge's short noun and display identifier, its state, what the host last read of an open
-one, and the stored problem, never the forge's title. A worktree without a record, such
-as one that still waits for the user's decision, has no line. The row is not a node, so
-selection and the node list's scrolling treat it separately. `v` opens the stored
-address only when it equals `ForgeRemote::review_request_url` for the repository's
-`origin` remote and the stored display identifier; the record is not trusted on its own.
+`NodePullRequestLine::of` is a pure projection of one record and its place among the
+graph's stacks, see [Pull Request Stacks](#pull-request-stacks), in the host's words:
+the forge's short noun and display identifier, its state, what the host last read of an
+open one, its stack, and the stored problem, never the forge's title. A worktree without
+a record, such as one that still waits for the user's decision, has no line. The row is
+not a node, so selection and the node list's scrolling treat it separately. `v` opens
+the stored address only when it equals `ForgeRemote::review_request_url` for the
+repository's `origin` remote and the stored display identifier; the record is not
+trusted on its own.
 
 ### Pull Request Stacks
 
@@ -222,12 +224,17 @@ a member already holds, is stored on each member through
 `record_node_pull_request_stack`, which writes only the open latest generation. A link
 without a number, or one the forge did not make, puts the `stack-link` key in each
 member's ledger instead, so the chain is offered again only once it gains a member. A
-link not made also stores `stack_unavailable_key` of its reason, and the chat gets the
-`stack_unavailable_notice` only after one such ledger write applied and only while no
-record of the session keeps that key, so it says so once per session and kind of reason.
-A chain of merge requests on GitLab is never offered. `node_stack_places` gives each
-record its `NodeStackPlace`, a pure function of the graph's records: its stored stack,
-`base set by hand`, left out of a line, or a forge without stacks.
+link not made also stores `stack_unavailable_key` of its reason in each ledger, and the
+chat gets the `stack_unavailable_notice` only after one such ledger write applied and
+only while no latest record of the session kept that key before, so it says so once per
+session and kind of reason. The notice names the pull requests by the addresses the
+remote composes, and leaves the command out when the branch or an address holds a
+character a shell could misread. A chain of merge requests on GitLab is never offered. A
+failed call, such as one without authentication, is offered again by the next run.
+`node_stack_places` gives each record its `NodeStackPlace` from the graph's records and
+the worktrees whose ledger keeps the link key without a reason: its stored stack, in a
+stack without a number, `base set by hand` for an open one, left out of a line, or a
+forge without stacks.
 
 ### Restacking
 

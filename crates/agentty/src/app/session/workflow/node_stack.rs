@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use ag_forge::{ForgeRemote, LinkStackInput, StackLinkOutcome, StackUnavailable};
+use ag_forge::{ForgeRemote, LinkStackInput, StackLinkOutcome};
 use ag_session::{
     ExecutionGraph, ForgeKind, NodePullRequest, STACK_LINK_KEY, StackMember, TaskWorktreeId,
     node_stacks, records_in_graph_order, stack_unavailable_key, stack_unavailable_notice,
@@ -186,18 +186,21 @@ async fn link_node_stack(
         }
         StackLinkOutcome::Unavailable(reason) => Some(reason),
     };
-    let notice = match &reason {
-        Some(reason) => untold(services, session_records, reason).await?,
-        None => None,
+    let unavailable_key = reason.as_ref().map(stack_unavailable_key);
+    let notice_due = match &unavailable_key {
+        Some(key) => !is_told(services, session_records, key).await?,
+        None => false,
     };
-    let kept_notice = mark_offered(services, chain, &ledgers, notice.as_deref()).await?;
-    if let (Some(reason), true) = (&reason, kept_notice) {
+    let kept_key = mark_offered(services, chain, &ledgers, unavailable_key.as_deref()).await?;
+    if let (Some(reason), true) = (&reason, notice_due && kept_key) {
         // Told only after a ledger that keeps it was stored, so a later run
-        // never repeats it.
+        // never repeats it. The addresses are the ones the remote composes,
+        // never ones the forge answered.
         let urls = chain
             .iter()
-            .filter_map(|record| record.web_url.as_deref())
+            .filter_map(|record| remote.review_request_url(record.display_id.as_deref()?))
             .collect::<Vec<_>>();
+        let urls = urls.iter().map(String::as_str).collect::<Vec<_>>();
         let detail = stack_unavailable_notice(reason, &bottom.base_branch, &urls);
         write_node_notice(services, &bottom.worktree, &detail);
     }
@@ -222,53 +225,64 @@ async fn record_stack(
     Ok(())
 }
 
-/// The key of `reason` when no record of the session keeps it yet, so the
-/// chat has not been told; `None` once it has.
-async fn untold(
+/// Whether a latest record of the session keeps `key`, so the chat was told
+/// of its reason. Only latest generations are read: once every record that
+/// kept it moved to a later generation, the chat may be told again.
+async fn is_told(
     services: &AppServices,
     session_records: &[NodePullRequest],
-    reason: &StackUnavailable,
-) -> Result<Option<String>, SessionError> {
-    let key = stack_unavailable_key(reason);
+    key: &str,
+) -> Result<bool, SessionError> {
     for record in session_records {
-        if holds(&ledger_of(services, record).await?, &key) {
-            return Ok(None);
+        if holds(&ledger_of(services, record).await?, key) {
+            return Ok(true);
         }
     }
 
-    Ok(Some(key))
+    Ok(false)
 }
 
-/// Adds the link key, and `notice_key` when given, to the ledger of every
-/// member of `chain`, each moved from the ledger read before the link, and
-/// returns whether a ledger that now keeps `notice_key` was stored. A ledger
-/// another caller moved meanwhile, or one without room, is left as it is:
-/// its member is offered again by a later run.
+/// Adds the link key, and `unavailable_key` when given and there is room
+/// for both, to the ledger of every member of `chain`, each moved from the
+/// ledger read before the link, and returns whether a ledger that now keeps
+/// `unavailable_key` was stored. A ledger another caller moved meanwhile,
+/// or one without room even for the link key, is left as it is: its member
+/// is offered again by a later run.
 async fn mark_offered(
     services: &AppServices,
     chain: &[NodePullRequest],
     ledgers: &[NodeFollowUpLedger],
-    notice_key: Option<&str>,
+    unavailable_key: Option<&str>,
 ) -> Result<bool, SessionError> {
     let records = services.db().node_pull_requests();
-    let mut kept_notice = false;
+    let mut kept_key = false;
     for (record, ledger) in chain.iter().zip(ledgers) {
-        let mut next = ledger.clone();
-        for key in std::iter::once(STACK_LINK_KEY).chain(notice_key) {
-            if !holds(&next, key) {
-                next.handled_keys.push(key.to_string());
-            }
-        }
+        let with_link = with_key(ledger, STACK_LINK_KEY);
+        let with_both = unavailable_key
+            .map(|key| with_key(&with_link, key))
+            .filter(|next| next.handled_keys.len() <= NODE_FOLLOW_UP_KEYS_MAX);
+        let keeps_key = with_both.is_some();
+        let next = with_both.unwrap_or(with_link);
         if next == *ledger || next.handled_keys.len() > NODE_FOLLOW_UP_KEYS_MAX {
             continue;
         }
         let stored = records
             .record_node_follow_up(&record.worktree, record.generation, ledger, &next)
             .await?;
-        kept_notice |= stored && notice_key.is_some();
+        kept_key |= stored && keeps_key;
     }
 
-    Ok(kept_notice)
+    Ok(kept_key)
+}
+
+/// `ledger` with `key` added unless it holds it already.
+fn with_key(ledger: &NodeFollowUpLedger, key: &str) -> NodeFollowUpLedger {
+    let mut next = ledger.clone();
+    if !holds(&next, key) {
+        next.handled_keys.push(key.to_string());
+    }
+
+    next
 }
 
 /// The follow-up ledger of `record`'s generation, empty when it has none.

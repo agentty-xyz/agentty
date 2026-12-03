@@ -4,14 +4,15 @@
 //! says when the forge does not link one.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use ag_forge::StackUnavailable;
 
 use crate::{ExecutionGraph, ForgeKind, NodePullRequest, NodePullRequestState, TaskWorktreeId};
 
 /// The follow-up ledger key of a pull request that was offered to a stack
-/// link the forge answered without a stack number, so the host does not
-/// offer the same chain again.
+/// link the forge made without a stack number, or did not make, so the host
+/// does not offer the same chain again until it gains a member.
 pub const STACK_LINK_KEY: &str = "stack-link";
 
 /// What every key [`stack_unavailable_key`] makes starts with.
@@ -136,11 +137,14 @@ pub enum NodeStackPlace {
     Alone,
     /// The forge linked it into this stack.
     Stack(u64),
-    /// It targets another node's branch, which the host set when it opened
-    /// it, and no stack links them.
+    /// The forge linked it into a stack without naming its number.
+    Unnumbered,
+    /// It is open and targets another node's branch, which the host set when
+    /// it opened it, and no stack links them.
     HandSet,
-    /// It targets another node's branch whose first dependent took the
-    /// stack: a GitHub stack is one line, so a second dependent stays out.
+    /// It is open and targets an open node's branch, but no stack holds it:
+    /// a GitHub stack is one line, so a second dependent of a node, and what
+    /// builds on that dependent, stay out.
     LeftOut,
     /// It targets another node's branch on a forge without stacks.
     NoStacks,
@@ -153,6 +157,7 @@ impl NodeStackPlace {
         let fixed = match self {
             Self::Alone => return None,
             Self::Stack(number) => return Some(format!("stack {number}")),
+            Self::Unnumbered => "in a stack",
             Self::HandSet => "base set by hand",
             Self::LeftOut => "not in a stack: GitHub stacks are a line",
             Self::NoStacks => {
@@ -168,13 +173,17 @@ impl NodeStackPlace {
 /// the order [`records_in_graph_order`] gives, by worktree.
 ///
 /// A stored stack number is the stack. A record on a forge without stacks
-/// that targets another node's branch has none. Otherwise a record that
-/// targets another node's branch was set by hand, unless it is open and its
-/// base heads or continues a chain [`node_stacks`] linked another dependent
-/// into: then it was left out of a line.
+/// that targets another node's branch has none. An open record in a chain
+/// of [`node_stacks`] that `linked_unnumbered` names, the worktrees whose
+/// last offered link the forge made without a number, is in a stack. Any
+/// other open record that targets another node's branch was set by hand,
+/// unless both it and that branch's pull request could be linked and no
+/// chain holds it: then a line left it out. A record that is not open and
+/// has no stack number has nothing to say.
 #[must_use]
-pub fn node_stack_places(
+pub fn node_stack_places<S: BuildHasher>(
     records_in_graph_order: &[&NodePullRequest],
+    linked_unnumbered: &HashSet<TaskWorktreeId, S>,
 ) -> HashMap<TaskWorktreeId, NodeStackPlace> {
     let members = records_in_graph_order
         .iter()
@@ -193,14 +202,20 @@ pub fn node_stack_places(
     records_in_graph_order
         .iter()
         .map(|record| {
+            let is_open = record.state == NodePullRequestState::Open;
+            let in_stack = stacked.contains(&record.worktree);
             let place = match (&record.base_worktree, record.stack_number) {
                 (Some(_), _) if record.forge_kind == Some(ForgeKind::GitLab) => {
                     NodeStackPlace::NoStacks
                 }
                 (_, Some(number)) => NodeStackPlace::Stack(number),
+                _ if is_open && in_stack && linked_unnumbered.contains(&record.worktree) => {
+                    NodeStackPlace::Unnumbered
+                }
                 (None, None) => NodeStackPlace::Alone,
+                (Some(_), None) if !is_open => NodeStackPlace::Alone,
                 (Some(base), None)
-                    if !stacked.contains(&record.worktree)
+                    if !in_stack
                         && linkable.contains(&record.worktree)
                         && linkable.contains(base) =>
                 {
@@ -233,7 +248,9 @@ pub fn stack_unavailable_key(reason: &StackUnavailable) -> String {
 /// `urls`, bottom to top on `base_branch`, for `reason`: that their bases
 /// stay as the host set them, and the command that links them by hand. The
 /// command names pull requests by address only, never by a bare number,
-/// which the extension could read as a stack number.
+/// which the extension could read as a stack number, and is left out when
+/// the branch or an address holds a character a shell or the code span
+/// could read as more than text.
 #[must_use]
 pub fn stack_unavailable_notice(
     reason: &StackUnavailable,
@@ -253,11 +270,29 @@ pub fn stack_unavailable_notice(
         }
     };
 
-    format!(
+    let notice = format!(
         "Could not link the pull requests into a GitHub stack ({reason}). Their bases are set by \
-         hand. To link them yourself: `gh stack link --base {base_branch} {}`.",
+         hand."
+    );
+    if !is_plain_argument(base_branch) || !urls.iter().all(|url| is_plain_argument(url)) {
+        return notice;
+    }
+
+    format!(
+        "{notice} To link them yourself: `gh stack link --base {base_branch} {}`.",
         urls.join(" ")
     )
+}
+
+/// Whether `argument` is safe to paste into a shell command unquoted:
+/// nonempty, not an option, and made only of ASCII letters, digits, and
+/// `.`, `_`, `/`, `:`, and `-`.
+fn is_plain_argument(argument: &str) -> bool {
+    !argument.is_empty()
+        && !argument.starts_with('-')
+        && argument.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '/' | ':' | '-')
+        })
 }
 
 /// The position of each worktree's first entry in `members_in_graph_order`.

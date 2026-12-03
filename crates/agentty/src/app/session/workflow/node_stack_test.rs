@@ -84,7 +84,8 @@ async fn open(fixture: &Fixture, node: &str, base: Option<&str>, number: u32, fo
     let found = NodePullRequestFound {
         display_id: format!("#{number}"),
         forge_kind: forge,
-        web_url: format!("https://github.com/owner/repo/pull/{number}"),
+        // The forge's answered address, which the notice never uses.
+        web_url: format!("https://forge.invalid/answered/{number}"),
         title: format!("Add {node}"),
         is_draft: true,
     };
@@ -256,17 +257,56 @@ async fn a_link_the_forge_does_not_make_is_said_once_across_runs() {
         [None, None, None]
     );
     let told = stack_unavailable_key(&StackUnavailable::ExtensionMissing);
-    for node in ["api", "ui"] {
+    for node in ["api", "ui", "docs"] {
         assert_eq!(
             ledger(&fixture, &worktree(node)).await.handled_keys,
             [STACK_LINK_KEY.to_string(), told.clone()],
             "{node}"
         );
     }
-    assert_eq!(
-        ledger(&fixture, &worktree("docs")).await.handled_keys,
-        [STACK_LINK_KEY]
-    );
+}
+
+#[tokio::test]
+async fn a_ledger_with_room_for_one_key_keeps_the_link_and_says_nothing() {
+    // Arrange: every ledger of the chain has room for one more key.
+    let (fixture, links) = linking(
+        &[("api", &[]), ("ui", &["api"])],
+        || Ok(extension_missing()),
+    )
+    .await;
+    open_on_github(&fixture, "api", None, 1).await;
+    open_on_github(&fixture, "ui", Some("api"), 2).await;
+    let nearly_full = NodeFollowUpLedger {
+        fix_attempt_count: 0,
+        handled_keys: (1..NODE_FOLLOW_UP_KEYS_MAX)
+            .map(|key| format!("ci:{key}"))
+            .collect(),
+    };
+    for node in ["api", "ui"] {
+        fixture
+            .services
+            .db()
+            .node_pull_requests()
+            .record_node_follow_up(
+                &worktree(node),
+                1,
+                &NodeFollowUpLedger::default(),
+                &nearly_full,
+            )
+            .await
+            .expect("nearly full ledger");
+    }
+
+    // Act
+    link(&fixture).await;
+    link(&fixture).await;
+
+    // Assert
+    assert_eq!(asked(&links).len(), 1);
+    assert_eq!(fixture.written_notices(), Vec::<String>::new());
+    let keys = ledger(&fixture, &worktree("api")).await.handled_keys;
+    assert_eq!(keys.len(), NODE_FOLLOW_UP_KEYS_MAX);
+    assert_eq!(keys.last().map(String::as_str), Some(STACK_LINK_KEY));
 }
 
 #[tokio::test]

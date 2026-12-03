@@ -6,8 +6,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
     ExecutionGraphProgress, ExtendGraphBudgetRequest, ForgeKind, GraphControlRequest, GraphNode,
-    GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState,
-    NodePullRequestLine, ResumeExecutionGraphRequest, WithdrawGraphNodeRequest, node_stack_places,
+    GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState, NodePullRequest,
+    NodePullRequestLine, NodePullRequestState, ResumeExecutionGraphRequest, STACK_LINK_KEY,
+    STACK_UNAVAILABLE_KEY_PREFIX, WithdrawGraphNodeRequest, node_stack_places,
     records_in_graph_order,
 };
 use uuid::Uuid;
@@ -85,6 +86,28 @@ impl App {
         Ok(())
     }
 
+    /// Whether the forge linked `record`'s pull request into a stack without
+    /// a number: its ledger keeps the link key and no unavailable reason. An
+    /// unreadable ledger counts as not linked, since the lines are
+    /// informational.
+    async fn is_linked_unnumbered(&self, record: &NodePullRequest) -> bool {
+        let ledger = self
+            .services
+            .db()
+            .node_pull_requests()
+            .load_node_follow_up(&record.worktree, record.generation)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+
+        ledger.handled_keys.iter().any(|key| key == STACK_LINK_KEY)
+            && !ledger
+                .handled_keys
+                .iter()
+                .any(|key| key.starts_with(STACK_UNAVAILABLE_KEY_PREFIX))
+    }
+
     /// The pull requests of the selected graph's standalone nodes, by node
     /// id, as the host stored them, each in its place among the graph's
     /// stacks. A worktree the host has not decided to publish has no record,
@@ -102,7 +125,16 @@ impl App {
             .await
             .unwrap_or_default();
         let ordered = records_in_graph_order(graph, &records);
-        let places = node_stack_places(&ordered);
+        let mut linked_unnumbered = HashSet::new();
+        for record in &ordered {
+            if record.state == NodePullRequestState::Open
+                && record.stack_number.is_none()
+                && self.is_linked_unnumbered(record).await
+            {
+                linked_unnumbered.insert(record.worktree.clone());
+            }
+        }
+        let places = node_stack_places(&ordered, &linked_unnumbered);
 
         ordered
             .into_iter()

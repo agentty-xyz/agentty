@@ -817,7 +817,8 @@ whose worktree Agentty has not decided to publish shows no row.
 node's work targets that node's branch. Once both are open, Agentty links the line they
 form into a GitHub stack with `gh stack link`, and again whenever another node's pull
 request joins the line; publishing never waits for it. The row and the details then say
-`stack 7`. When the link cannot be made, such as without the
+`stack 7`, or `in a stack` when `gh stack` names no number. When the link cannot be
+made, such as without the
 [`gh-stack` extension](@/docs/usage/forge-authentication.md#usage-forge-authentication-gh-stack),
 the pull requests keep the bases Agentty set when it opened them and say
 `base set by hand`, and the chat says once per session and reason why, with the
