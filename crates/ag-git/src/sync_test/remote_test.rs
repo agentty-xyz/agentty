@@ -830,6 +830,8 @@ fn commit_on_remote(directory: &Path, name: &str, file: &str) -> String {
         &[
             "clone",
             "-q",
+            "--branch",
+            "main",
             &address(directory, name),
             &clone.to_string_lossy(),
         ],
