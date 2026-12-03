@@ -50,7 +50,7 @@ fn first_error_line(error: &str) -> String {
 pub(crate) fn commit_failure_summary(error: &str) -> String {
     // A rejected hook's error is its label, then the hook's output.
     match error.split_once(&format!("{PRE_COMMIT_HOOK_LABEL}: ")) {
-        Some((_, output)) if error.contains(HOOK_ENVIRONMENT_PROBLEM) => {
+        Some((before, output)) if before.contains(HOOK_ENVIRONMENT_PROBLEM) => {
             format!("{HOOK_ENVIRONMENT_PROBLEM}: {}", first_error_line(output))
         }
         Some((_, output)) => {

@@ -527,9 +527,13 @@ impl SqliteGraphRepository {
                 retries_commit = commit_only;
                 break;
             }
-            // A commit retry spoke no turn, so the node's conversation has
-            // nothing of it to replay.
-            if let Some(prompt) = prompt.filter(|_| !commit_only) {
+            // A commit retry spoke no turn, and its response only copies the
+            // saved one, so the node's conversation has nothing of it to
+            // replay.
+            if commit_only {
+                continue;
+            }
+            if let Some(prompt) = prompt {
                 let _ = writeln!(history, "User: {prompt}");
             }
             if let Some(body) = body {

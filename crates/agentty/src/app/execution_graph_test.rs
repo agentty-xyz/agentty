@@ -16,8 +16,8 @@ use ag_session::{
     AgentDefinition, AgentKind, AgentModel, AgentSelection, EnvId, ExecutionGraph,
     ExecutionGraphStatus, GraphBlockedReason, GraphCompletionGate, GraphContext,
     GraphControlRequest, GraphDependency, GraphExecutionProfile, GraphInputBinding, GraphNode,
-    GraphOutput, GraphPostProcessing, GraphResultState, GraphWorkspaceAccess, SessionId,
-    StartExecutionGraphRequest,
+    GraphNodeStatus, GraphOutput, GraphPostProcessing, GraphResultState, GraphWorkspaceAccess,
+    SessionId, StartExecutionGraphRequest,
 };
 use ag_worker::SessionRunClient;
 use tokio::sync::{Notify, mpsc, watch};
@@ -228,12 +228,18 @@ fn graph_can_still_finish_only_while_it_runs_or_waits_with_budget_and_room_left(
             needed: 2,
             unmeasured: 0,
         }),
+        {
+            let mut progress = gated.clone();
+            progress.nodes[1].status = GraphNodeStatus::Uncommitted;
+
+            progress
+        },
     ]
     .map(|progress| can_still_finish(&progress));
 
     // Assert
     assert_eq!(finishable, [true; 2]);
-    assert_eq!(stuck, [false; 7]);
+    assert_eq!(stuck, [false; 8]);
 }
 
 #[tokio::test]

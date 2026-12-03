@@ -349,6 +349,69 @@ async fn running_the_turn_again_after_a_commit_retry_replays_no_commit_request()
 }
 
 #[tokio::test]
+async fn guidance_after_a_completed_commit_retry_replays_the_turn_once()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let TaskHistoryFixture {
+        database,
+        dispatch,
+        metadata,
+        ..
+    } = task_history_fixture().await?;
+    let first = fail_after_saving_turn(&database, &dispatch, &metadata).await?;
+    let second = retry_commit_and_claim(&database, &first).await?;
+    let ag_session::GraphExecutionRef::TaskAttempt { operation_id, .. } = &second.record.execution
+    else {
+        return Err("task execution expected".into());
+    };
+    database
+        .operations()
+        .mark_session_operation_done(operation_id)
+        .await?;
+    database
+        .graph_dispatch()
+        .finish(&second, &metadata.assistant_message)
+        .await?;
+
+    // Act
+    database
+        .graphs()
+        .continue_node(&continue_request(
+            &second,
+            GraphNodeContinuation::Reply {
+                attachments: Vec::new(),
+                message: "Use a shorter name".into(),
+            },
+        ))
+        .await?;
+    let GraphAdmission::Claimed(third) = database
+        .graph_dispatch()
+        .claim(
+            "graph",
+            NonZeroU64::MIN,
+            "first",
+            &uuid::Uuid::new_v4().to_string(),
+            &workspace(),
+        )
+        .await?
+    else {
+        return Err("reply was not admitted".into());
+    };
+    let history = database
+        .graphs()
+        .execution_history(&third.record.execution)
+        .await?
+        .ok_or("history")?;
+
+    // Assert: the commit retry copies the saved response, which is not said
+    // a second time.
+    assert_eq!(history.text.matches("Assistant (").count(), 1);
+    assert!(!history.text.contains("Commit the work"));
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_commit_retry_needs_a_failed_task_execution_with_a_saved_turn()
 -> Result<(), Box<dyn Error>> {
     // Arrange

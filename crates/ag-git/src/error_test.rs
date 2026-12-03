@@ -28,6 +28,9 @@ fn pre_commit_tool_missing_needs_a_hook_run_that_names_a_missing_tool() {
             false,
         ),
         ("env mentioned: file not here", false),
+        ("src/lib.rs: not found", false),
+        ("error: cargo-foo: not found in the registry", false),
+        ("sh: 1: cannot open lint.toml", false),
         ("", false),
     ];
 

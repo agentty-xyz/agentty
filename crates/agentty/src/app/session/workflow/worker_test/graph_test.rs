@@ -999,6 +999,91 @@ async fn a_node_whose_commit_failed_commits_again_without_running_its_turn() {
     assert!(notices.contains(&expected));
 }
 
+/// Runs the commit-only retry of an effects node whose saved response is
+/// `saved`, in a context named `scenario`, with git that expects no call.
+async fn run_commit_retry_of(
+    scenario: &'static str,
+    saved: String,
+) -> (
+    Result<(), crate::app::session::SessionError>,
+    oneshot::Receiver<Result<String, ag_contracts::OneShotError>>,
+) {
+    let mut context = graph_context(scenario).await;
+    // The retry runs no turn, so the fixture's factory takes no call.
+    let (task, receiver) = graph_task_fixture(&context, "wait-canceled").await;
+    let mut graphs = MockGraphRepository::new();
+    graphs.expect_execution_history().returning(|_| {
+        Ok(Some(ag_store::GraphNodeHistory {
+            attachments: Vec::new(),
+            continuation_prompt: None,
+            retries_commit: true,
+            text: String::new(),
+        }))
+    });
+    graphs.expect_load_task_turn().returning(move |_| {
+        Ok(Some(TaskAgentTurnMetadata {
+            assistant_message: saved.clone(),
+            harness_turn_report: None,
+            instruction_conversation_id: None,
+            provider_conversation_id: None,
+            usage: ag_contracts::TurnUsage::default(),
+        }))
+    });
+    context.db = context.db.with_graph_repository(Arc::new(graphs));
+
+    let result = SessionWorkerService::process_session_command(
+        &context,
+        &(Arc::new(MockRunClient::new()) as Arc<dyn ag_worker::RunClient>),
+        SessionCommand::RunGraphTask(Box::new(task)),
+    )
+    .await
+    .expect("selected");
+
+    (result, receiver)
+}
+
+#[tokio::test]
+async fn a_commit_retry_of_an_unreadable_saved_response_fails_without_committing() {
+    // Arrange
+    let saved = "not a response".to_string();
+
+    // Act
+    let (result, receiver) = run_commit_retry_of("effects", saved).await;
+
+    // Assert
+    assert!(result.is_err());
+    assert!(receiver.await.expect("worker completion").is_err());
+}
+
+#[tokio::test]
+async fn a_commit_retry_of_a_saved_response_with_questions_commits_nothing() {
+    // Arrange
+    let mut response = successful_turn_result("task response").assistant_message;
+    response.questions.push(QuestionItem::new("Task question?"));
+    let saved = serde_json::json!(response).to_string();
+
+    // Act
+    let (result, receiver) = run_commit_retry_of("effects", saved.clone()).await;
+
+    // Assert
+    assert!(result.is_ok());
+    assert_eq!(receiver.await.expect("worker completion"), Ok(saved));
+}
+
+#[tokio::test]
+async fn a_commit_retry_of_a_node_whose_worktree_is_gone_fails_without_committing() {
+    // Arrange
+    let saved =
+        serde_json::json!(successful_turn_result("task response").assistant_message).to_string();
+
+    // Act
+    let (result, receiver) = run_commit_retry_of("isolation", saved).await;
+
+    // Assert
+    assert!(result.is_err());
+    assert!(receiver.await.expect("worker completion").is_err());
+}
+
 /// A task-worktree node whose turn ran and was saved and whose commit the
 /// repository's hook rejected, so its execution failed.
 struct UncommittedNode {

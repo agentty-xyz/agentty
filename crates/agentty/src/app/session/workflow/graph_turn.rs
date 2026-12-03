@@ -9,8 +9,9 @@ use ag_contracts::{
     AgentDefinitionPrompt, AgentRequestKind, OneShotError, SandboxEscapes, ToolEnvironment,
     TurnContinuation, TurnRequest,
 };
+use ag_protocol::parse_protocol_response_strict;
 use ag_session::{
-    AgentKind, EnvId, GraphExecutionRef, GraphPostProcessing, GraphWorkspaceAccess,
+    AgentKind, EnvId, GraphExecutionRef, GraphPostProcessing, GraphWorkspaceAccess, ResolvedEnv,
     SessionDocumentAuthor, TaskWorktreeId, TranscriptNotice, node_question_notice,
 };
 use ag_worker::{GraphEnvLocation, GraphRunRequest, RunClient};
@@ -401,19 +402,23 @@ async fn commit_saved_turn(
         .ok_or(SessionError::Workflow(
             "The node's saved turn is missing".into(),
         ))?;
+    let response = parse_protocol_response_strict(
+        &saved.assistant_message,
+        dispatch.node.execution.response_profile,
+    )
+    .map_err(|error| SessionError::Workflow(error.to_string()))?;
+    // As after a turn, a response that asks questions has no effects yet.
     if dispatch.node.execution.post_processing == GraphPostProcessing::SessionWorkflow
+        && response.questions.is_empty()
         && !task.request.permission_mode.is_read_only()
     {
-        let answer = serde_json::from_str::<serde_json::Value>(&saved.assistant_message)
-            .ok()
-            .and_then(|response| response["answer"].as_str().map(str::to_string))
-            .unwrap_or_default();
+        validate_worktree(context, task).await?;
         apply_effects(
             context,
             run_client,
             (task, attempt_id),
             &graph_prompt(&task.request, None, &[], None),
-            &answer,
+            &response.answer,
         )
         .await?;
     }
@@ -649,14 +654,15 @@ async fn warn_unreadable_document(context: &SessionWorkerContext, graph_id: &str
 ///
 /// A document that cannot be read fails no node: the node runs without the
 /// document section, and session chat says so once per graph.
-async fn prepare(
+/// Waits out any branch operation of the session, then checks that the
+/// node's worktree is still the linked worktree it was given, and resolves
+/// it.
+async fn validate_worktree(
     context: &SessionWorkerContext,
     task: &GraphTaskCommand,
-    author: &SessionDocumentAuthor,
-) -> Result<(TurnRequest, TurnPrompt), SessionError> {
-    let request = &task.request;
+) -> Result<ResolvedEnv, SessionError> {
     drop(context.branch_operation_lock.lock().await);
-    let env = match task.task_worktree() {
+    match task.task_worktree() {
         Some(worktree) => {
             isolation::validate_task_worktree(
                 context.fs_client.as_ref(),
@@ -664,7 +670,7 @@ async fn prepare(
                 task.folder(),
                 worktree,
             )
-            .await?
+            .await
         }
         None => {
             isolation::validate_session_worktree(
@@ -673,9 +679,18 @@ async fn prepare(
                 &context.folder,
                 &context.session_id,
             )
-            .await?
+            .await
         }
-    };
+    }
+}
+
+async fn prepare(
+    context: &SessionWorkerContext,
+    task: &GraphTaskCommand,
+    author: &SessionDocumentAuthor,
+) -> Result<(TurnRequest, TurnPrompt), SessionError> {
+    let request = &task.request;
+    let env = validate_worktree(context, task).await?;
     let node = &request.dispatch.node;
     let history = context
         .db

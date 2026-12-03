@@ -157,21 +157,21 @@ impl GitError {
     }
 }
 
-/// Lowercase fragments with which a shell reports a command it cannot find.
-const MISSING_TOOL_MARKERS: [&str; 3] = [
-    "command not found",
-    "executable file not found",
-    ": not found",
-];
+/// Shells whose `<shell>: <n>: <tool>: not found` lines report a missing tool.
+const SHELL_PREFIXES: [&str; 5] = ["sh: ", "ash: ", "bash: ", "dash: ", "zsh: "];
 
-/// Returns whether `output` has a line that says a shell or `env` found no
-/// such command.
+/// Returns whether `output` has a line in which a shell, `env`, or an
+/// executable lookup says a command does not exist.
+///
+/// A hook prints the output of every tool it runs, so a line that merely
+/// ends in `not found`, such as a lint finding, does not count.
 fn reports_missing_tool(output: &str) -> bool {
-    output.to_lowercase().lines().any(|line| {
-        MISSING_TOOL_MARKERS
-            .iter()
-            .any(|marker| line.contains(marker))
-            || (line.trim_start().starts_with("env:") && line.contains("no such file or directory"))
+    output.to_lowercase().lines().map(str::trim).any(|line| {
+        line.ends_with("command not found")
+            || line.contains("executable file not found")
+            || (line.ends_with(": not found")
+                && SHELL_PREFIXES.iter().any(|shell| line.starts_with(shell)))
+            || (line.starts_with("env:") && line.contains("no such file or directory"))
     })
 }
 

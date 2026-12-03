@@ -2028,20 +2028,21 @@ fn ran_before_spending_ledger(
 /// Whether dispatch can still finish the graph soon without the user
 /// acting: the graph runs or waits at a gate, and no pending node is out of
 /// provider calls or waits for a worktree or disk space, which only the
-/// user freeing them may bring.
+/// user freeing them may bring, and no node waits uncommitted for a retry.
 fn can_still_finish(progress: &ExecutionGraphProgress) -> bool {
     matches!(
         progress.status,
         ExecutionGraphStatus::Running | ExecutionGraphStatus::Blocked
     ) && !progress.nodes.iter().any(|node| {
-        node.blocked.iter().any(|reason| {
-            matches!(
-                reason,
-                GraphBlockedReason::BudgetExhausted(_)
-                    | GraphBlockedReason::WorktreeLimit { .. }
-                    | GraphBlockedReason::DiskSpace { .. }
-            )
-        })
+        node.status == GraphNodeStatus::Uncommitted
+            || node.blocked.iter().any(|reason| {
+                matches!(
+                    reason,
+                    GraphBlockedReason::BudgetExhausted(_)
+                        | GraphBlockedReason::WorktreeLimit { .. }
+                        | GraphBlockedReason::DiskSpace { .. }
+                )
+            })
     })
 }
 
