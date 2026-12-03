@@ -25,6 +25,7 @@ use agentty::infra::home::agentty_home;
 use agentty::infra::platform::{DEFAULT_PLATFORM_URL, HttpPlatformClient};
 use agentty::runtime::auth::{self, LoginRequest};
 use agentty::runtime::headless::{self, HeadlessRequest, QuestionPolicy};
+use agentty::runtime::self_update;
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand};
 
@@ -67,7 +68,7 @@ impl Cli {
     fn headless_project(&self) -> Option<&Path> {
         match &self.command {
             Some(Command::Run(args)) => Some(&args.project),
-            Some(Command::Auth(_)) | None => None,
+            Some(Command::Auth(_) | Command::Itself(_)) | None => None,
         }
     }
 }
@@ -85,6 +86,35 @@ enum Command {
     /// a turn was cut off before it finished, and 5 when the session asked a
     /// question the run did not answer.
     Run(RunArgs),
+    /// Manages this installation of Agentty.
+    #[command(name = "self")]
+    Itself(ItselfArgs),
+}
+
+/// Options of `agentty self`.
+#[derive(Debug, Args)]
+struct ItselfArgs {
+    /// The action to run on this installation.
+    #[command(subcommand)]
+    command: ItselfCommand,
+}
+
+/// Actions of `agentty self`.
+#[derive(Debug, Subcommand)]
+enum ItselfCommand {
+    /// Updates Agentty to the latest release through the installer that
+    /// installed it, as the terminal UI does in the background.
+    ///
+    /// Says so when this release is already the latest; otherwise prints
+    /// the old and new versions. Supports global `npm`, `bun`, and `pnpm`
+    /// installs, the shell installer, `cargo` and `cargo-binstall`, Homebrew,
+    /// and `npx`, which always runs the latest release.
+    ///
+    /// Exits 0 when Agentty was updated, is already the latest, or needs no
+    /// install, 1 when the latest release could not be looked up, 2 when the
+    /// arguments are invalid, 3 when this installation cannot be updated in
+    /// place and needs a manual update, and 4 when its installer failed.
+    Update,
 }
 
 /// Options of `agentty auth`.
@@ -235,6 +265,11 @@ async fn application() -> ExitCode {
             AuthCommand::Logout => run_logout(&cli.platform_url).await,
         },
         Some(Command::Run(args)) => run_headless(args.request(), args.json_out.clone(), cli).await,
+        Some(Command::Itself(args)) => match args.command {
+            ItselfCommand::Update => Ok(ExitCode::from(
+                self_update::update(&mut io::stdout(), &mut io::stderr()).await,
+            )),
+        },
         None => run(cli, agentty::runtime::run)
             .await
             .and(Ok(ExitCode::SUCCESS)),

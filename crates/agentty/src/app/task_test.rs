@@ -35,6 +35,7 @@ use crate::domain::agent::{AgentCliInfo, AgentKind, AgentModel, AgentSelection, 
 use crate::domain::file_description::FILE_DESCRIPTION_PREFIX_BYTES;
 use crate::domain::file_entry::FileEntry;
 use crate::infra::fs::{FsError, MockFsClient};
+use crate::infra::version::{UpdateOutcome, VersionError};
 use crate::test_support::enable_tracing_log_fallback;
 
 /// Generates review text through the production graph with a fresh session.
@@ -929,7 +930,7 @@ async fn version_check_task_does_not_repeat_successful_update() {
     version_task_runner
         .expect_run_update()
         .times(1)
-        .return_const(true);
+        .returning(|| Ok(UpdateOutcome::Installed));
 
     // Act
     let _task = TaskService::spawn_version_check_task_with_interval(
@@ -984,7 +985,7 @@ async fn version_check_task_retries_failed_update() {
     version_task_runner
         .expect_run_update()
         .times(2)
-        .return_const(false);
+        .returning(|| Err(VersionError::UnknownInstallation));
 
     // Act
     let _task = TaskService::spawn_version_check_task_with_interval(
@@ -1030,15 +1031,15 @@ async fn version_task_runner_uses_injected_results() {
     version_task_runner
         .expect_run_update()
         .once()
-        .returning(|| false);
+        .returning(|| Ok(UpdateOutcome::AlwaysLatest));
 
     // Act
     let latest_version_tag = version_task_runner.latest_version_tag().await;
-    let update_completed = version_task_runner.run_update().await;
+    let update = version_task_runner.run_update().await;
 
     // Assert
     assert_eq!(latest_version_tag, None);
-    assert!(!update_completed);
+    assert!(matches!(update, Ok(UpdateOutcome::AlwaysLatest)));
 }
 
 #[tokio::test]
@@ -1051,11 +1052,11 @@ async fn real_version_task_runner_uses_external_commands_when_enabled() {
 
         // Act
         let latest_version_tag = version_task_runner.latest_version_tag().await;
-        let update_completed = version_task_runner.run_update().await;
+        let update = version_task_runner.run_update().await;
 
         // Assert
         assert_eq!(latest_version_tag.as_deref(), Some("v999.0.0"));
-        assert!(update_completed);
+        assert!(matches!(update, Ok(UpdateOutcome::Installed)));
 
         return;
     }

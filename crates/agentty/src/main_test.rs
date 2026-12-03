@@ -24,7 +24,9 @@ use prost::Message as _;
 use uuid::Uuid;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use super::{AuthCommand, Cli, Command, RunArgs, host_name, run, run_with_analytics};
+use super::{
+    AuthCommand, Cli, Command, ItselfCommand, RunArgs, host_name, run, run_with_analytics,
+};
 
 const LOCK_FAILURE_CHILD_ENV: &str = "AGENTTY_LOCK_FAILURE_CHILD";
 const TRACED_STARTUP_CHILD_ENV: &str = "AGENTTY_TRACED_STARTUP_CHILD";
@@ -72,7 +74,41 @@ async fn traced_closed_runtime(app: &mut App) -> Result<(), AppError> {
 fn run_args(cli: &Cli) -> Option<&RunArgs> {
     match &cli.command {
         Some(Command::Run(args)) => Some(args),
-        Some(Command::Auth(_)) | None => None,
+        Some(Command::Auth(_) | Command::Itself(_)) | None => None,
+    }
+}
+
+#[test]
+fn cli_parses_self_update_without_a_headless_project() {
+    // Arrange / Act
+    let update = Cli::try_parse_from(["agentty", "self", "update"]).expect("self update");
+    let with_flag = Cli::try_parse_from(["agentty", "self", "update", "--disable-telemetry"])
+        .expect("a global flag after the command");
+    let unknown = Cli::try_parse_from(["agentty", "self", "update", "--force"])
+        .expect_err("an update takes no options");
+    let missing = Cli::try_parse_from(["agentty", "self"]).expect_err("a self action is required");
+    let help = Cli::try_parse_from(["agentty", "self", "update", "--help"])
+        .expect_err("help is shown as an error");
+
+    // Assert
+    assert!(matches!(
+        &update.command,
+        Some(Command::Itself(args)) if matches!(args.command, ItselfCommand::Update)
+    ));
+    assert!(with_flag.disable_telemetry);
+    assert!(update.headless_project().is_none());
+    assert_eq!(unknown.kind(), ErrorKind::UnknownArgument);
+    assert_eq!(
+        missing.kind(),
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
+    let help = help.to_string();
+    for exit_code in [
+        "Exits 0 when Agentty was updated",
+        "3 when this installation cannot be updated in place",
+        "4 when its installer failed",
+    ] {
+        assert!(help.contains(exit_code), "{help}");
     }
 }
 
@@ -110,7 +146,7 @@ fn cli_parses_auth_login_with_its_options_and_a_platform_after_it() {
             AuthCommand::Login(args) => Some((args.force, args.open)),
             AuthCommand::Logout => None,
         },
-        Some(Command::Run(_)) | None => None,
+        Some(Command::Run(_) | Command::Itself(_)) | None => None,
     };
     assert_eq!(login_of(&plain), Some((false, false)));
     assert_eq!(login_of(&full), Some((true, true)));

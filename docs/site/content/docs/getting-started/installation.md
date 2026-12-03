@@ -29,7 +29,9 @@ and launch your first session.
 Every method listed here updates automatically from the running binary, except `npx`,
 which Agentty leaves alone because `npx agentty` fetches the latest release on each run;
 see [Auto-Update](@/docs/usage/workflow.md#auto-update). Shell installs of `v0.19.5` or
-earlier need one manual update first. To update manually, use your original method:
+earlier need one manual update first. `agentty self update` runs the same update on
+demand; see [Update on Demand](@/docs/usage/workflow.md#update-on-demand). To update
+manually, use your original method:
 
 | Method         | Update command                        |
 | -------------- | ------------------------------------- |
