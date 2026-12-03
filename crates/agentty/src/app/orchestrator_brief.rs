@@ -30,7 +30,7 @@ use ag_session::{
     AgentDefinitionSummary, DirectiveNodeRefusal, EnvId, ExecutionGraphProgress,
     ExecutionGraphStatus, GraphBlockedReason, GraphExecutionRef, GraphNodeProgress,
     GraphNodeStatus, GraphProposalCandidate, GraphResultRef, GraphWorkspaceAccess, NodePullRequest,
-    NodePullRequestLine, SessionDocumentAuthor, SessionDocumentEntry, SessionError,
+    NodePullRequestLine, NodeStackPlace, SessionDocumentAuthor, SessionDocumentEntry, SessionError,
     TASK_WORKTREE_LIMIT,
 };
 use ag_worker::GraphWriterUse;
@@ -1014,7 +1014,7 @@ fn pull_request_texts(records: &[NodePullRequest], graph_id: &str) -> BTreeMap<S
 
             (
                 record.node_id.clone(),
-                redacted_error(&NodePullRequestLine::of(&record).text),
+                redacted_error(&NodePullRequestLine::of(&record, NodeStackPlace::Alone).text),
             )
         })
         .collect()

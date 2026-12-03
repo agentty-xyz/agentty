@@ -482,7 +482,11 @@ worktree whose commit messages are not in their cleaned form is first
 [reworded](@/docs/core-components/durable-components/node-pull-request.md#rewording)
 under the gate for writing, and read once more.
 
-After a check of a session that may publish, the same run restacks its node branches, as
+After a check of a session that may publish, the same run links each chain of open node
+pull requests that gained a member into a GitHub stack, as
+[Pull Request Stacks](@/docs/core-components/durable-components/node-pull-request.md#pull-request-stacks)
+describes; a link the forge does not make leaves the bases as they were opened. It then
+restacks its node branches, as
 [Restacking](@/docs/core-components/durable-components/node-pull-request.md#restacking)
 plans them: a branch built on a node that pushed a new commit, and a branch on the base
 branch whose open pull request the forge reports conflicting with it, onto that branch's
