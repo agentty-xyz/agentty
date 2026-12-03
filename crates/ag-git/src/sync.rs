@@ -26,7 +26,7 @@ use super::repo::{
     run_git_command_output_with_env_sync, run_git_command_sync, run_git_command_with_runner,
     run_history_git_command, spawn_blocking_in_context,
 };
-use crate::ThreadSleeper;
+use crate::{CommitIdentity, ThreadSleeper};
 
 /// Map of local branch names to their tip commit and tracked-upstream status.
 pub type BranchTrackingMap = HashMap<String, BranchTrackingStatus>;
@@ -155,8 +155,7 @@ pub(crate) async fn commit_all(
     commit_all_with_retry(
         repo_path,
         commit_message,
-        SingleCommitMessageStrategy::Replace,
-        false,
+        (SingleCommitMessageStrategy::Replace, false, None),
         hooks,
     )
     .await
@@ -193,11 +192,89 @@ pub(crate) async fn commit_all_preserving_single_commit(
     commit_all_with_retry(
         repo_path,
         commit_message,
-        message_strategy,
-        amend_existing_commit,
+        (message_strategy, amend_existing_commit, None),
         hooks,
     )
     .await
+}
+
+/// Commits all changes of a node worktree as its one evolving commit since
+/// `base_commit`, as [`commit_all_preserving_single_commit`] does with a
+/// replaced message, written and committed by `identity` alone: Git's
+/// configuration names no one, and an amended commit takes `identity` as
+/// its author too.
+///
+/// # Errors
+/// Returns a [`GitError`] if staging, commit lookup, the hook, or committing
+/// changes fails.
+pub(crate) async fn commit_node_changes(
+    repo_path: PathBuf,
+    base_commit: String,
+    commit_message: String,
+    identity: CommitIdentity,
+    hooks: Arc<dyn CommitHookRunner>,
+) -> Result<(), GitError> {
+    let amend_existing_commit = has_commits_since(repo_path.clone(), base_commit).await?;
+
+    commit_all_with_retry(
+        repo_path,
+        commit_message,
+        (
+            SingleCommitMessageStrategy::Replace,
+            amend_existing_commit,
+            Some(identity),
+        ),
+        hooks,
+    )
+    .await
+}
+
+/// Whether Git strips `character` from the ends of a name or an email, so
+/// that a value with such an end is not written as given.
+fn is_git_crud(character: char) -> bool {
+    character <= ' ' || ".,:;<>\"\\'".contains(character)
+}
+
+/// Returns the name and email the user's global Git configuration sets,
+/// or `None` when it sets either not at all or one Git would not write as
+/// given, such as a name ending in a full stop; `global_config` reads another
+/// file as the global one.
+///
+/// # Errors
+/// Returns an error when Git cannot be run.
+pub(crate) async fn global_commit_identity(
+    global_config: Option<PathBuf>,
+) -> Result<Option<CommitIdentity>, GitError> {
+    let read = |key: &str| {
+        let mut command = AsyncGitCommand::new(
+            std::env::temp_dir(),
+            ["config", "--global", "--includes", "--get", key]
+                .map(String::from)
+                .to_vec(),
+        );
+        if let Some(global_config) = &global_config {
+            command = command.with_environment(vec![(
+                "GIT_CONFIG_GLOBAL".to_string(),
+                global_config.to_string_lossy().into_owned(),
+            )]);
+        }
+        ProcessAsyncGitCommandRunner.run(command)
+    };
+    let (name, email) = (read("user.name").await?, read("user.email").await?);
+    let value = |output: &AsyncGitCommandOutput| {
+        output
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+            .filter(|value| {
+                !value.is_empty()
+                    && !value.starts_with(is_git_crud)
+                    && !value.ends_with(is_git_crud)
+            })
+    };
+
+    Ok(value(&name)
+        .zip(value(&email))
+        .map(|(name, email)| CommitIdentity { name, email }))
 }
 
 /// Stages all changes in the repository or worktree.
@@ -2015,8 +2092,11 @@ fn last_leading_applied_commit(cherry_output: &str) -> Option<&str> {
 async fn commit_all_with_retry(
     repo_path: PathBuf,
     commit_message: String,
-    message_strategy: SingleCommitMessageStrategy,
-    amend_existing_commit: bool,
+    (message_strategy, amend_existing_commit, identity): (
+        SingleCommitMessageStrategy,
+        bool,
+        Option<CommitIdentity>,
+    ),
     hooks: Arc<dyn CommitHookRunner>,
 ) -> Result<(), GitError> {
     stage_all(repo_path.clone()).await?;
@@ -2031,8 +2111,7 @@ async fn commit_all_with_retry(
         let result = CommitAttempt::run(
             &repo_path,
             &commit_message,
-            message_strategy,
-            amend_existing_commit,
+            (message_strategy, amend_existing_commit, identity.clone()),
             hooks.as_ref(),
         )
         .with_context(phase.context())
@@ -2098,8 +2177,11 @@ impl CommitAttempt {
     async fn run(
         repo_path: &Path,
         commit_message: &str,
-        message_strategy: SingleCommitMessageStrategy,
-        amend_existing_commit: bool,
+        (message_strategy, amend_existing_commit, identity): (
+            SingleCommitMessageStrategy,
+            bool,
+            Option<CommitIdentity>,
+        ),
         hooks: &dyn CommitHookRunner,
     ) -> Result<Self, GitError> {
         let hook = run_effective_pre_commit_hook(repo_path, hooks).await?;
@@ -2113,8 +2195,8 @@ impl CommitAttempt {
             run_commit_command(
                 &repo_path,
                 &commit_message,
-                message_strategy,
-                amend_existing_commit,
+                (message_strategy, amend_existing_commit),
+                identity.as_ref(),
             )
         })
         .await??;
@@ -2577,12 +2659,15 @@ fn has_head_commit_sync(repo_path: &Path) -> Result<bool, GitError> {
 fn run_commit_command(
     repo_path: &Path,
     commit_message: &str,
-    message_strategy: SingleCommitMessageStrategy,
-    amend_existing_commit: bool,
+    (message_strategy, amend_existing_commit): (SingleCommitMessageStrategy, bool),
+    identity: Option<&CommitIdentity>,
 ) -> Result<Output, GitError> {
     let mut args = vec!["commit", "--no-verify"];
     if amend_existing_commit {
         args.push("--amend");
+        if identity.is_some() {
+            args.push("--reset-author");
+        }
         match message_strategy {
             SingleCommitMessageStrategy::Replace => {
                 args.push("-m");
@@ -2597,7 +2682,16 @@ fn run_commit_command(
         args.push(commit_message);
     }
 
-    run_git_command_with_index_lock_retry(repo_path, &args, &[])
+    let environment = identity.map_or_else(Vec::new, |identity| {
+        vec![
+            ("GIT_AUTHOR_NAME", identity.name.as_str()),
+            ("GIT_AUTHOR_EMAIL", identity.email.as_str()),
+            ("GIT_COMMITTER_NAME", identity.name.as_str()),
+            ("GIT_COMMITTER_EMAIL", identity.email.as_str()),
+        ]
+    });
+
+    run_git_command_with_index_lock_retry(repo_path, &args, &environment)
 }
 
 /// Returns whether git push output indicates a missing upstream branch.

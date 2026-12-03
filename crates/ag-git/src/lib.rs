@@ -46,7 +46,8 @@ pub use diff::{DiffFile, hunk_starts};
 /// Re-exported typed error for git infrastructure operations.
 pub use error::GitError;
 pub use history::{
-    CommitMessage, CommitRange, CommitReach, MAX_COMMIT_BYTES, MAX_RANGE_COMMITS, MAX_REACH_COMMITS,
+    CommitIdentity, CommitMessage, CommitRange, CommitReach, MAX_COMMIT_BYTES, MAX_RANGE_COMMITS,
+    MAX_REACH_COMMITS, RangeCommit,
 };
 pub(crate) use history::{commit_reaches, read_commit_range};
 #[cfg(any(test, feature = "test-utils"))]
