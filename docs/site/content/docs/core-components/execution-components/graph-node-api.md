@@ -2,6 +2,9 @@
 title = "Graph Node API"
 description = "Reference for what an execution graph node receives in its prompt and settings, and which fields of its response the host reads."
 weight = 9
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-protocol/src/model.rs", "crates/ag-session/src/session_document.rs", "crates/agentty/src/app/session/workflow/session_document.rs"]
 +++
 
 This page is the field-level reference for a graph node's inputs and outputs. The
@@ -40,15 +43,17 @@ producer's complete saved response, and `reference` is the `GraphResolvedInput`
 | `Reply`             | "Explicit user reply (JSON data):" then `{"message"}`                                  |
 | `OrchestratorReply` | "Answer from the session's orchestrator, not the user (JSON data):" then `{"message"}` |
 
-The session document section states the document's version, how many of its 32 KiB it
-uses or that it is full, and how many entries it left out, then lists the entries since
-the newest replacement, oldest first, as one fenced JSON array within 16 KiB, each entry
-counted as its text plus 256 bytes. Each entry is `{version, author, kind, text}`:
-`author` is `{"kind": "graph_node", execution_id, graph_id, node_id}`,
-`{"kind": "user"}`, or `{"kind": "main_chat"}`, and `kind` is `note` or `replace`. Only
-`text` is the author's, escaped. The section ends by inviting up to 5 notes of at most
-2048 bytes. From `crates/agentty/src/app/session/workflow/session_document_test.rs`,
-text shortened:
+The session document section states the document's version, how many of its
+32<!--=SESSION_DOCUMENT_BODY_MAX_BYTES:KiB--> KiB it uses or that it is full, and how
+many entries it left out, then lists the entries since the newest replacement, oldest
+first, as one fenced JSON array within 16<!--=PROMPT_DOCUMENT_MAX_BYTES:KiB--> KiB, each
+entry counted as its text plus 256<!--=PROMPT_ENTRY_OVERHEAD_BYTES--> bytes. Each entry
+is `{version, author, kind, text}`: `author` is
+`{"kind": "graph_node", execution_id, graph_id, node_id}`, `{"kind": "user"}`, or
+`{"kind": "main_chat"}`, and `kind` is `note` or `replace`. Only `text` is the author's,
+escaped. The section ends by inviting up to 5<!--=SESSION_DOCUMENT_NOTES_PER_RESPONSE-->
+notes of at most 2048<!--=SESSION_DOCUMENT_NOTE_MAX_BYTES--> bytes. From
+`crates/agentty/src/app/session/workflow/session_document_test.rs`, text shortened:
 
 ```json
 {"version":1,"author":{"kind":"graph_node","execution_id":"attempt-1","graph_id":"graph","node_id":"plan"},"kind":"note","text":"Done."}
@@ -82,15 +87,30 @@ at `ReasoningLevel::High`, and answers under its response profile: `UtilityPromp
 
 ## Response
 
-A task-conversation node answers with the session turn's `AgentResponse`:
+A task-conversation node answers with the session turn's `AgentResponse`, whose schema
+is `crates/ag-protocol/schema/session_turn.all_properties.json`:
 
-| Field                     | Type                       | Bounds                                          | What the host does                                                                                                                            |
-| ------------------------- | -------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `answer`                  | string                     | None                                            | Kept in the saved body                                                                                                                        |
-| `questions`               | array of `{text, options}` | None enforced; the prompt asks for at most 5    | All are read; the node waits for answers, and effects and notes are skipped                                                                   |
-| `notes`                   | array of string            | 5 per response, each 2 KiB; the document 32 KiB | Blank ones skipped; the rest appended after effects, once per execution; a refused note gives one warning notice; removed from the saved body |
-| `graph_directives`        | array                      | None                                            | Dropped                                                                                                                                       |
-| `review_comment_outcomes` | array                      | None                                            | Kept in the saved body; no forge effect                                                                                                       |
+<!-- api-docs:begin fields crates/ag-protocol/schema/session_turn.all_properties.json (generated: edit the source, not this table) -->
+
+| Field                     | Type                            | Required | Description                                                                                                                                                                                                                                                                                                       |
+| ------------------------- | ------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `answer`                  | string                          | yes      | Markdown reply for the user: delivered work or its status. Put requests for input in `questions` instead.                                                                                                                                                                                                         |
+| `graph_directives`        | array of `GraphDirective`       | yes      | Up to 8 graph actions; empty unless the prompt holds an `orchestrator-status` block.                                                                                                                                                                                                                              |
+| `notes`                   | array of string                 | yes      | Short notes for the session's shared document; empty unless the prompt invites them.                                                                                                                                                                                                                              |
+| `questions`               | array of `QuestionItem`         | yes      | At most 5 questions for the user; empty when no input is needed. Ask only to resolve an ambiguous requirement or a blocking design decision, never for permission to do agreed work ("Should I proceed?"), for sign-off ("Does this look good?"), or to confirm status: do agreed work and report it in `answer`. |
+| `review_comment_outcomes` | array of `ReviewCommentOutcome` | yes      | At most one outcome per forge thread ID the prompt supplies; empty when it supplies none or the turn asks `questions`.                                                                                                                                                                                            |
+
+<!-- api-docs:end -->
+
+The table above is the schema; this one is what the host does with a node's response:
+
+| Field                     | Bounds                                                                                                                                                                           | What the host does                                                                                                                            |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `answer`                  | None                                                                                                                                                                             | Kept in the saved body                                                                                                                        |
+| `questions`               | None enforced; the prompt asks for at most 5<!--=MAX_QUESTIONS-->                                                                                                                | All are read; the node waits for answers, and effects and notes are skipped                                                                   |
+| `notes`                   | 5<!--=SESSION_DOCUMENT_NOTES_PER_RESPONSE--> per response, each 2<!--=SESSION_DOCUMENT_NOTE_MAX_BYTES:KiB--> KiB; the document 32<!--=SESSION_DOCUMENT_BODY_MAX_BYTES:KiB--> KiB | Blank ones skipped; the rest appended after effects, once per execution; a refused note gives one warning notice; removed from the saved body |
+| `graph_directives`        | None; not applied for a node                                                                                                                                                     | Dropped                                                                                                                                       |
+| `review_comment_outcomes` | None                                                                                                                                                                             | Kept in the saved body; no forge effect                                                                                                       |
 
 The saved body, the response without `notes` and `graph_directives`, is the node's
 output: one immutable result version per declared output, such as `result` for a
