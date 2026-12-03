@@ -1394,14 +1394,17 @@ fn ci_skip_markers_are_broken_in_any_case_and_through_escapes() {
 /// Checks that `clean`, the cleaner `name` names, brings every sequence of
 /// four tokens the rules of GitLab references, skip markers, draft markers,
 /// and quick actions are made of to a fixed point holding no hostile marker.
-fn assert_every_combination_cleans(name: &str, clean: Cleaner) {
+/// Only the sequences whose first token is in `firsts` are checked, so that
+/// the sequences are split among tests that each stay well under the
+/// slow-test limit.
+fn assert_every_combination_cleans(name: &str, clean: Cleaner, firsts: std::ops::Range<usize>) {
     // Arrange
     const TOKENS: [&str; 18] = [
         "!", "&", "GL-", "@", "_", ".", "1", "[", "]", "skip", "ci", "-checks", ":", " ", "\n",
         "Draft:", "fixup", "/",
     ];
     let mut inputs = Vec::new();
-    for first in TOKENS {
+    for first in &TOKENS[firsts] {
         for second in TOKENS {
             for third in TOKENS {
                 for fourth in TOKENS {
@@ -1446,21 +1449,57 @@ fn assert_every_combination_cleans(name: &str, clean: Cleaner) {
 }
 
 #[test]
-fn every_combination_of_rule_tokens_cleans_to_a_fixed_point_without_a_hostile_marker_in_a_title() {
+fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_title_part_1() {
     // Arrange, Act & Assert
-    assert_every_combination_cleans("title", clean_forge_title);
+    assert_every_combination_cleans("title", clean_forge_title, 0..6);
 }
 
 #[test]
-fn every_combination_of_rule_tokens_cleans_to_a_fixed_point_without_a_hostile_marker_in_markdown() {
+fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_title_part_2() {
     // Arrange, Act & Assert
-    assert_every_combination_cleans("markdown", clean_forge_markdown);
+    assert_every_combination_cleans("title", clean_forge_title, 6..12);
 }
 
 #[test]
-fn every_combination_of_rule_tokens_cleans_to_a_fixed_point_without_a_hostile_marker_in_a_commit() {
+fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_title_part_3() {
     // Arrange, Act & Assert
-    assert_every_combination_cleans("commit", clean_forge_commit_message);
+    assert_every_combination_cleans("title", clean_forge_title, 12..18);
+}
+
+#[test]
+fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_markdown_part_1() {
+    // Arrange, Act & Assert
+    assert_every_combination_cleans("markdown", clean_forge_markdown, 0..6);
+}
+
+#[test]
+fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_markdown_part_2() {
+    // Arrange, Act & Assert
+    assert_every_combination_cleans("markdown", clean_forge_markdown, 6..12);
+}
+
+#[test]
+fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_markdown_part_3() {
+    // Arrange, Act & Assert
+    assert_every_combination_cleans("markdown", clean_forge_markdown, 12..18);
+}
+
+#[test]
+fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_commit_part_1() {
+    // Arrange, Act & Assert
+    assert_every_combination_cleans("commit", clean_forge_commit_message, 0..6);
+}
+
+#[test]
+fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_commit_part_2() {
+    // Arrange, Act & Assert
+    assert_every_combination_cleans("commit", clean_forge_commit_message, 6..12);
+}
+
+#[test]
+fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_commit_part_3() {
+    // Arrange, Act & Assert
+    assert_every_combination_cleans("commit", clean_forge_commit_message, 12..18);
 }
 
 #[test]
