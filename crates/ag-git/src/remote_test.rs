@@ -196,4 +196,7 @@ fn a_local_path_under_a_root_is_found_through_parents_and_links() {
     assert!(remote(&link.join("planted.git")).has_local_path_under(&roots));
     assert!(!remote(&outside.join("origin.git")).has_local_path_under(&roots));
     assert!(!remote(Path::new("planted.git")).has_local_path_under(&roots));
+    assert!(
+        remote(Path::new("project/planted.git")).has_local_path_under(&[Path::new("./project")])
+    );
 }

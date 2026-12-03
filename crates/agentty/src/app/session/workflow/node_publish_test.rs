@@ -1543,3 +1543,41 @@ async fn a_decision_whose_identity_changed_during_the_run_holds_the_push() {
     // Assert
     assert_eq!(statuses(found)[&api], waits(NodePublishWait::NotConsented));
 }
+
+#[tokio::test]
+async fn a_remote_that_changed_during_the_run_holds_the_push() {
+    // Arrange: `api` was found ready under the address the session recorded
+    // at the start of the run; the record names another by the time the
+    // worktree is about to be pushed.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = committed_worktree(&fixture, "api", "main").await;
+    let previous =
+        SessionNodePublishStatus::Worktrees([(api.clone(), ready_at(&fixture, &api).await)].into());
+    let pool = fixture.pool.clone();
+    let change: AfterCleanRead = Arc::new(move || {
+        let pool = pool.clone();
+
+        Box::pin(async move {
+            sqlx::query("UPDATE session SET remote_fetch_url = ?, remote_push_urls = ?")
+                .bind(format!("{REPOSITORY}.git"))
+                .bind(format!("{REPOSITORY}.git"))
+                .execute(&pool)
+                .await
+                .expect("remote recorded");
+        })
+    });
+    fixture
+        .services
+        .set_git_client(Arc::new(real_git_with_range_and_hook(None, Some(change))));
+
+    // Act
+    let found = find_after(&fixture, &previous).await.status;
+
+    // Assert
+    assert_eq!(statuses(found)[&api], waits(NodePublishWait::NotConsented));
+}

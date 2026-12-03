@@ -204,9 +204,6 @@ fn resolved_on_disk(path: &Path) -> PathBuf {
 /// Whether `url`, an address with a host, names this machine's loopback
 /// host.
 fn is_loopback_host(url: &str) -> bool {
-    if is_local_path(url) {
-        return false;
-    }
     let authority = match url.split_once("://") {
         Some((_, rest)) => rest.split('/').next().unwrap_or_default(),
         None => url.split(':').next().unwrap_or_default(),
