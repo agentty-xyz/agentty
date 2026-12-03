@@ -24,6 +24,7 @@ mod node_forge;
 mod node_publish;
 mod node_push;
 mod node_restack;
+mod node_reword;
 pub(super) mod post_turn;
 pub(super) mod preparation;
 mod prompt_context;
