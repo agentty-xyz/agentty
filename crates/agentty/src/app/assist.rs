@@ -9,6 +9,7 @@ use ag_worker::RunClient;
 use tokio::sync::mpsc;
 
 use crate::app::AppEvent;
+use crate::app::node_commit::NodeCommitSteps;
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
 use crate::app::session::{RunAgentAssistTaskInput, SessionError, SessionTaskService};
 use crate::domain::agent::{AgentKind, AgentSelection};
@@ -46,6 +47,9 @@ pub(super) struct AssistContext {
     pub(super) harness_models: HarnessModels,
     /// Session identifier receiving assist output updates.
     pub(super) id: String,
+    /// Where a graph node's commit reports its steps instead of the session
+    /// transcript; `None` for the session's own work.
+    pub(super) node_commit: Option<NodeCommitSteps>,
     /// Provider-neutral boundary for isolated structured assist prompts.
     pub(super) run_client: Arc<dyn RunClient>,
     /// Agent/model selection used when invoking agent-assisted recovery.
@@ -210,7 +214,7 @@ pub(super) async fn run_agent_assist(
     prompt: &str,
     purpose: UsagePurpose,
 ) -> Result<(), SessionError> {
-    SessionTaskService::run_agent_assist_task(RunAgentAssistTaskInput {
+    let input = RunAgentAssistTaskInput {
         app_event_tx: context.app_event_tx.clone(),
         child_pid: Arc::clone(&context.child_pid),
         db: context.db.clone(),
@@ -222,8 +226,14 @@ pub(super) async fn run_agent_assist(
         session_agent: context.session_agent,
         session_update_versions: context.session_update_versions.clone(),
         transcript: Arc::clone(&context.transcript),
-    })
-    .await
+    };
+    // A graph node's run leaves the session transcript alone: its attempts
+    // are the node's own.
+    if context.node_commit.is_some() {
+        return SessionTaskService::run_quiet_agent_assist_task(input).await;
+    }
+
+    SessionTaskService::run_agent_assist_task(input).await
 }
 
 #[cfg(test)]

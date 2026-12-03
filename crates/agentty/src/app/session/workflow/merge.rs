@@ -2808,6 +2808,7 @@ impl SessionManager {
             git_client: Arc::clone(&input.git_client),
             harness_models: input.harness_models.clone(),
             id: input.id.to_string(),
+            node_commit: None,
             run_client: Arc::clone(&input.run_client),
             session_agent: input.session_agent,
             session_update_versions: input.session_update_versions.clone(),

@@ -17,9 +17,9 @@ use tokio_util::sync::CancellationToken;
 use super::super::activity::TurnActivity;
 use super::super::worker::TurnMetadata;
 use super::{
-    PostTurnContext, TURN_ERROR_NOTICE_MAX_CHARS, TurnEffectPolicy, persist_failed_turn_usage,
-    prepare_review_comment_resolutions, run_auto_commit, start_published_branch_auto_push,
-    truncate_turn_error_notice, validate_review_comment_outcomes,
+    AutoCommitEffects, PostTurnContext, TURN_ERROR_NOTICE_MAX_CHARS, TurnEffectPolicy,
+    persist_failed_turn_usage, prepare_review_comment_resolutions, run_auto_commit,
+    start_published_branch_auto_push, truncate_turn_error_notice, validate_review_comment_outcomes,
 };
 use crate::app::service::HarnessModels;
 use crate::app::session::SessionError;
@@ -158,6 +158,7 @@ fn review_operation_test_context(
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         harness_models: HarnessModels::default(),
+        node_commit: None,
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: CancellationToken::new(),
         child_pid: Arc::new(Mutex::new(None)),
@@ -457,7 +458,13 @@ async fn ordinary_commit_failures_do_not_emit_review_comment_warnings() {
         .expect("commit failure should be rendered");
 
     // Assert
-    assert_eq!(result, (false, None));
+    assert_eq!(
+        result,
+        AutoCommitEffects {
+            failure: Some("commit failed".to_string()),
+            message: None,
+        }
+    );
     assert!(transcript.contains("[Commit Error] commit failed"));
     assert!(!transcript.contains("[Review Comments Warning]"));
 }
@@ -473,6 +480,7 @@ async fn test_unfinished_rebase_check_fails_closed_when_operation_query_fails() 
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         harness_models: HarnessModels::default(),
+        node_commit: None,
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: CancellationToken::new(),
         child_pid: Arc::new(Mutex::new(None)),
@@ -529,6 +537,7 @@ async fn test_auto_push_rechecks_queued_work_after_waiting_for_branch_lock() {
             app_event_tx,
             available_agent_kinds: Arc::from(AgentKind::ALL),
             harness_models: HarnessModels::default(),
+            node_commit: None,
             branch_operation_lock,
             cancel_token: CancellationToken::new(),
             child_pid: Arc::new(Mutex::new(None)),

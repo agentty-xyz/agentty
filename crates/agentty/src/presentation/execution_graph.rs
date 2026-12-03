@@ -17,11 +17,16 @@ use super::graph_names::GraphNames;
 use crate::domain::agent::ReasoningLevel;
 use crate::domain::graph_resource::{ReclaimOffer, TaskWorktreeUsage, format_gib};
 use crate::domain::input::InputState;
+use crate::domain::node_commit::NodeCommitProgress;
 
 /// A session's graph inspector. Editing retains the snapshot that owns the
 /// action.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphView {
+    /// The commits the selected graph's nodes are making, by node id, as
+    /// last read. Unlike the snapshot, they follow the commit as it goes, so
+    /// no action is checked against them.
+    pub(crate) commits: BTreeMap<String, NodeCommitProgress>,
     /// Current editor, if any.
     pub(crate) editor: Option<GraphEditor>,
     /// Current persisted graph definitions in creation order.
@@ -87,6 +92,7 @@ impl GraphView {
 
     pub(crate) fn new(restore: ConfirmationViewMode) -> Self {
         Self {
+            commits: BTreeMap::new(),
             editor: None,
             graphs: Vec::new(),
             is_orchestrating: None,
@@ -192,6 +198,11 @@ impl GraphView {
 
     pub(crate) fn node(&self) -> Option<&GraphNodeProgress> {
         self.progress.as_ref()?.nodes.get(self.selected_node)
+    }
+
+    /// The commit node `node_id` is making, while it makes one.
+    pub(crate) fn commit_of(&self, node_id: &str) -> Option<&NodeCommitProgress> {
+        self.commits.get(node_id)
     }
 
     /// The pull request of node `node_id`, once the host published it.

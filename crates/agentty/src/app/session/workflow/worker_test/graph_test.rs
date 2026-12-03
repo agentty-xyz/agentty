@@ -159,7 +159,8 @@ async fn graph_gate_waits_cancel_and_release_partial_leases_without_provider_wor
 }
 
 #[tokio::test]
-async fn graph_task_failures_and_cancellation_stay_out_of_chat_while_questions_ask_there() {
+async fn graph_task_failures_and_cancellation_stay_out_of_chat_but_for_a_commit_outcome_while_questions_ask_there()
+ {
     for scenario in [
         "factory",
         "provider",
@@ -240,7 +241,7 @@ async fn graph_task_failures_and_cancellation_stay_out_of_chat_while_questions_a
                 TaskAttemptStatus::Failed
             }
         );
-        assert_only_questions_reach_chat(&context, scenario).await;
+        assert_only_questions_and_commit_outcomes_reach_chat(&context, scenario).await;
     }
 }
 
@@ -311,12 +312,19 @@ async fn assert_notes_stay_with_complete_turns(
 }
 
 /// Asserts persisted and live chat hold the question notice for the
-/// `questions` scenario and nothing otherwise.
-async fn assert_only_questions_reach_chat(context: &SessionWorkerContext, scenario: &str) {
-    let expected_chat: &[&str] = if scenario == "questions" {
-        &["task response\n\n`first` needs your input:\n1. Task question?"]
-    } else {
-        &[]
+/// `questions` scenario, the commit outcome for the scenarios whose effects
+/// fail, and nothing otherwise.
+async fn assert_only_questions_and_commit_outcomes_reach_chat(
+    context: &SessionWorkerContext,
+    scenario: &str,
+) {
+    // A node whose commit fails says so once, the only line a failure adds.
+    let expected_chat: &[&str] = match scenario {
+        "questions" => &["task response\n\n`first` needs your input:\n1. Task question?"],
+        "effects" | "unbudgeted-effects" => {
+            &["\n[Commit Error] Node `first` could not be committed: repair failed\n"]
+        }
+        _ => &[],
     };
     let persisted: Vec<(String, String)> = context
         .db
@@ -789,6 +797,152 @@ async fn assert_task_worktree_commit(has_base: bool, decided: bool) {
         })
         .collect::<Vec<_>>();
     assert!(notices.contains(&expected), "commit notice");
+}
+
+#[tokio::test]
+async fn a_node_whose_commit_hook_fails_leaves_the_chat_one_outcome_line() {
+    // Act & Assert
+    for in_task_worktree in [false, true] {
+        assert_failed_node_commit(in_task_worktree).await;
+    }
+}
+
+/// Runs a writer, in a task worktree when `in_task_worktree` and otherwise
+/// in the session's worktree, whose `pre-commit` hook rejects every commit
+/// attempt, and checks that the session chat and status line hold only the
+/// outcome line, which names the hook and its first error line, and that
+/// the node fails with the same words.
+async fn assert_failed_node_commit(in_task_worktree: bool) {
+    // Arrange
+    let mut context = graph_context("effects").await;
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
+    context.app_event_tx = events_tx;
+    let worktree = TaskWorktreeId::for_node(&"sess".into(), "graph", "first");
+    let folder = std::path::PathBuf::from("/worktrees").join(worktree.directory_name());
+    let branch = if in_task_worktree {
+        worktree.branch()
+    } else {
+        "wt/sess".to_string()
+    };
+    let git = git_rejecting_every_commit(branch);
+    context.git_client = Arc::new(git);
+    let mut graph = single_node_graph();
+    graph.nodes[0].definition.read_only = false;
+    graph.nodes[0].execution.workspace_access = GraphWorkspaceAccess::ExclusiveWrite;
+    graph.nodes[0].execution.post_processing = GraphPostProcessing::SessionWorkflow;
+    if in_task_worktree {
+        graph.nodes[0].env_id = EnvId::TaskWorktree(worktree.clone());
+    }
+    let graph_id = graph.id.clone();
+    let (mut task, receiver) = graph_task_command(&context, "effects", graph).await;
+    if in_task_worktree {
+        task.request.location = GraphEnvLocation::Folder(folder);
+        let worktrees = context.db.task_worktrees();
+        worktrees
+            .fix_task_worktree_base(&worktree, "base-commit")
+            .await
+            .expect("base commit");
+        worktrees
+            .mark_task_worktree_ready(&worktree)
+            .await
+            .expect("ready");
+    }
+    let mut run_client = MockRunClient::new();
+    run_client.expect_submit().returning(|_| {
+        Ok(ag_contracts::OneShotSubmission {
+            response: ag_protocol::AgentResponse::plain("Fix the build"),
+            usage: ag_contracts::TurnUsage::default(),
+        })
+    });
+
+    // Act
+    let result = SessionWorkerService::process_session_command(
+        &context,
+        &(Arc::new(run_client) as Arc<dyn ag_worker::RunClient>),
+        SessionCommand::RunGraphTask(Box::new(task)),
+    )
+    .await
+    .expect("selected");
+
+    // Assert
+    let outcome =
+        "Node `first` could not be committed: the `pre-commit` hook failed: ruff....Failed";
+    assert_eq!(
+        result.expect_err("commit fails the node").to_string(),
+        outcome
+    );
+    assert!(receiver.await.expect("worker completion").is_err());
+    let expected = format!("\n[Commit Error] {outcome}\n");
+    let persisted: Vec<String> = context
+        .db
+        .sessions()
+        .load_session_messages("sess")
+        .await
+        .expect("chat")
+        .into_iter()
+        .map(|message| message.content)
+        .collect();
+    let live: Vec<String> = context
+        .transcript
+        .lock()
+        .expect("transcript")
+        .messages()
+        .iter()
+        .map(|message| message.content.clone())
+        .collect();
+    let events = std::iter::from_fn(|| events_rx.try_recv().ok()).collect::<Vec<_>>();
+    assert_eq!(persisted, std::slice::from_ref(&expected));
+    assert_eq!(live, [expected]);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, AppEvent::SessionProgressUpdated { .. }))
+    );
+    assert!(
+        context
+            .graph_activity
+            .node_commits()
+            .of_graph("sess", &graph_id)
+            .is_empty()
+    );
+}
+
+/// Git of a worktree on `branch` with changes to commit, whose `pre-commit`
+/// hook rejects every commit attempt.
+fn git_rejecting_every_commit(branch: String) -> MockGitClient {
+    let mut git = MockGitClient::new();
+    git.expect_detect_git_info()
+        .returning(move |_| Box::pin(std::future::ready(Some(branch.clone()))));
+    git.expect_main_checkout_working_tree()
+        .returning(|_| Box::pin(async { Ok(None) }));
+    git.expect_diff_stats()
+        .returning(|_, _| Box::pin(async { Ok(DiffStats::default()) }));
+    git.expect_is_worktree_clean()
+        .returning(|_| Box::pin(async { Ok(false) }));
+    git.expect_diff()
+        .returning(|_, _| Box::pin(async { Ok("diff --git a/api.rs b/api.rs".into()) }));
+    git.expect_has_commits_since()
+        .returning(|_, _| Box::pin(async { Ok(false) }));
+    git.expect_global_commit_identity().returning(|| {
+        Box::pin(async {
+            Ok(Some(ag_git::CommitIdentity {
+                name: "Global".into(),
+                email: "global@example.com".into(),
+            }))
+        })
+    });
+    let rejected = || GitError::CommandFailed {
+        command: ag_git::PRE_COMMIT_HOOK_LABEL.into(),
+        stderr: "ruff....Failed\n- hook id: ruff\nE501 line too long".into(),
+    };
+    git.expect_commit_node_changes()
+        .returning(move |_, _, _, _, _| Box::pin(async move { Err(rejected()) }));
+    git.expect_commit_all_preserving_single_commit()
+        .returning(move |_, _, _, _, _| Box::pin(async move { Err(rejected()) }));
+    git.expect_head_commit_message()
+        .returning(|_| Box::pin(async { Ok(None) }));
+
+    git
 }
 
 /// Records that the user allowed publishing the session's nodes under the
