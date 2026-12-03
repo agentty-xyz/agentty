@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use ag_git::WorktreeLock;
 use ag_session::{
-    EnvId, ExecutionGraph, ExecutionGraphProgress, GraphExecutionRef, GraphNodeStatus,
-    TASK_WORKTREE_LIMIT, TaskWorktreeId, TranscriptNotice,
+    EnvId, ExecutionGraph, ExecutionGraphProgress, GraphExecutionRef, GraphNodeProgress,
+    GraphNodeStatus, TASK_WORKTREE_LIMIT, TaskWorktreeId, TranscriptNotice,
 };
 use tracing::warn;
 
@@ -39,7 +39,7 @@ use crate::infra::db::{
 const ENV_SETTLE_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Why a task worktree goes, which decides what its removal may discard.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum TaskWorktreeRemovalReason {
     /// Its removal began earlier and was cut off. Nothing records what
     /// allowed it, so a worktree that still holds work is put back.
@@ -60,6 +60,16 @@ pub(crate) enum TaskWorktreeRemovalReason {
     /// Its session merged or was archived. Only a worktree holding nothing
     /// goes.
     SessionEnded,
+    /// Its pull request merged, and the forge's head of it was
+    /// `merged_head`. The worktree goes, with its branch, only while that
+    /// branch still points at `merged_head`, its checkout is on the branch,
+    /// and its folder holds no uncommitted change: then nothing in it is
+    /// missing from what merged.
+    Integrated {
+        /// The commit the forge showed at the head of the merged pull
+        /// request.
+        merged_head: String,
+    },
     /// The user asked to discard it with `d`.
     Discarded {
         /// Whether the user typed `discard` for what it holds.
@@ -69,7 +79,7 @@ pub(crate) enum TaskWorktreeRemovalReason {
 
 impl TaskWorktreeRemovalReason {
     /// Whether removal may drop changes not committed on the branch.
-    fn discards_uncommitted(self) -> bool {
+    fn discards_uncommitted(&self) -> bool {
         matches!(
             self,
             Self::Interrupted | Self::OwnerCanceled | Self::Discarded { confirmed: true }
@@ -77,21 +87,25 @@ impl TaskWorktreeRemovalReason {
     }
 
     /// Whether removal may delete a branch holding commits since its base.
-    fn discards_commits(self) -> bool {
+    /// The commits of an integrated worktree are the ones that merged,
+    /// which its inspection checks instead.
+    fn discards_commits(&self) -> bool {
         matches!(self, Self::Discarded { confirmed: true })
     }
 
     /// Whether this reason still applies to a record in `state`: each was
     /// decided from the record's state, which may have changed since, and
     /// a reason applied to another state could drop work it never saw.
-    fn fits(self, state: TaskWorktreeState) -> bool {
+    fn fits(&self, state: TaskWorktreeState) -> bool {
         match self {
             Self::Unfinished => state == TaskWorktreeState::Removing,
             Self::Interrupted => state == TaskWorktreeState::Creating,
             Self::Discarded { .. } => state != TaskWorktreeState::Creating,
-            Self::Ownerless | Self::OwnerCanceled | Self::OwnerStopped | Self::SessionEnded => {
-                state == TaskWorktreeState::Ready
-            }
+            Self::Ownerless
+            | Self::OwnerCanceled
+            | Self::OwnerStopped
+            | Self::SessionEnded
+            | Self::Integrated { .. } => state == TaskWorktreeState::Ready,
         }
     }
 }
@@ -129,6 +143,21 @@ impl TaskWorktreeRemoval {
     /// Whether the worktree no longer counts toward its session's limit.
     pub(crate) fn frees_place(&self) -> bool {
         matches!(self, Self::Removed | Self::Released(_))
+    }
+
+    /// Why a worktree that stays, because of what it holds or what still
+    /// uses it, stays, in the words the graph view shows; `None` for any
+    /// other outcome.
+    pub(super) fn why_kept(&self) -> Option<String> {
+        match self {
+            Self::Kept(work) => Some(work.clone()),
+            Self::Busy => Some("a node is still working in it".to_string()),
+            Self::Changed => Some("its node or record changed while it was checked".to_string()),
+            Self::Needed(nodes) => {
+                Some(format!("nodes still to run need it ({})", nodes.join(", ")))
+            }
+            Self::Removed | Self::Released(_) | Self::Restored { .. } | Self::Missing => None,
+        }
     }
 }
 
@@ -219,6 +248,8 @@ impl TaskWorktreeLedger {
 struct TaskWorktreeInspection {
     /// Head of the worktree's branch, when it exists.
     branch_head: Option<String>,
+    /// Whether its checkout is on a commit its branch does not point at.
+    detached: bool,
     /// What occupies the worktree's path.
     folder: FolderKind,
     /// Whether Git's record of the worktree is locked by Agentty itself:
@@ -252,7 +283,7 @@ enum FolderKind {
 impl TaskWorktreeInspection {
     /// The work `reason` may not discard, or `None` when the worktree may
     /// go. A lock someone placed keeps everything.
-    fn work_kept_by(&self, reason: TaskWorktreeRemovalReason, branch: &str) -> Option<String> {
+    fn work_kept_by(&self, reason: &TaskWorktreeRemovalReason, branch: &str) -> Option<String> {
         if self.checked_out_elsewhere {
             return Some(format!(
                 "its branch `{branch}` is checked out at another path"
@@ -268,7 +299,18 @@ impl TaskWorktreeInspection {
                 }
             ));
         }
-        if self.work.commits && !reason.discards_commits() {
+        if let TaskWorktreeRemovalReason::Integrated { merged_head } = reason {
+            // Its commits are the merged ones only while the branch is at
+            // the merged head and the checkout is on the branch.
+            if self.branch_head.as_deref() != Some(merged_head.as_str()) {
+                return Some(format!(
+                    "its branch `{branch}` is not at the commit that merged"
+                ));
+            }
+            if self.detached {
+                return Some(format!("its checkout is not on its branch `{branch}`"));
+            }
+        } else if self.work.commits && !reason.discards_commits() {
             return Some(format!("its branch `{branch}` holds commits"));
         }
         if self.work.uncommitted && !reason.discards_uncommitted() {
@@ -349,32 +391,57 @@ impl SessionManager {
             .collect::<Vec<_>>();
         let mut freed = 0;
         for row in rows {
-            let Some((reason, check)) = removal_reason(&row, &graphs, session_ended, ledger) else {
+            // A merged pull request proves a node's worktree integrated, or
+            // says why it stays; without one, the ordinary reasons apply.
+            let mut merged = Self::merged_node(services, &row, &graphs, session_ended).await;
+            let planned = merged.as_ref().and_then(|merged| merged.plan.clone());
+            let Some((reason, check)) =
+                planned.or_else(|| removal_reason(&row, &graphs, session_ended, ledger))
+            else {
                 continue;
             };
             // A stopped owner's worktree that unstarted nodes still need
             // stays, decided from the store before its Env gates are taken,
             // so no node waits for them; retirement checks it again.
-            if matches!(check, TaskWorktreeRetirementCheck::OwnerParked { .. })
-                && graphs.iter().any(|(graph, progress)| {
-                    !graph
-                        .worktree_dependents(progress, &row.id, &ready)
-                        .is_empty()
-                })
-            {
+            let dependents = if matches!(check, TaskWorktreeRetirementCheck::OwnerParked { .. }) {
+                graphs
+                    .iter()
+                    .flat_map(|(graph, progress)| {
+                        graph.worktree_dependents(progress, &row.id, &ready)
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            // A confirmed cancel covers one attempt only, also when a merge's
+            // proof took the attempt's place, so it never outlives it.
+            let spends_cancel = matches!(
+                reason,
+                TaskWorktreeRemovalReason::OwnerCanceled
+                    | TaskWorktreeRemovalReason::Integrated { .. }
+            );
+            if !dependents.is_empty() {
                 // As when retirement finds it needed, a confirmed cancel
                 // covers this attempt only.
-                if reason == TaskWorktreeRemovalReason::OwnerCanceled {
+                if spends_cancel {
                     ledger.forget_cancel(&row.id);
+                }
+                if let Some(merged) = &mut merged {
+                    let needed = Ok(TaskWorktreeRemoval::Needed(dependents));
+                    Self::settle_merged_node(services, merged, &reason, &needed).await;
                 }
                 continue;
             }
             let branch = row.id.branch();
-            let removal = Self::remove_task_worktree(services, &row.id, reason, &check).await;
+            let removal =
+                Self::remove_task_worktree(services, &row.id, reason.clone(), &check).await;
             // A confirmed cancel covers one attempt only, a busy one too: a
             // node still working there keeps its changes for `d`.
-            if reason == TaskWorktreeRemovalReason::OwnerCanceled {
+            if spends_cancel {
                 ledger.forget_cancel(&row.id);
+            }
+            if let Some(merged) = &mut merged {
+                Self::settle_merged_node(services, merged, &reason, &removal).await;
             }
             let report = match &removal {
                 Ok(TaskWorktreeRemoval::Released(work)) => Some(format!(
@@ -667,7 +734,7 @@ impl SessionManager {
             return Ok(TaskWorktreeRemoval::Changed);
         }
         let inspection = Self::inspect_task_worktree(services, &resources, &row).await?;
-        if let Some(work) = inspection.work_kept_by(reason, &resources.branch) {
+        if let Some(work) = inspection.work_kept_by(&reason, &resources.branch) {
             return Self::keep_task_worktree(services, &row, &inspection, (reason, check), work)
                 .await;
         }
@@ -887,12 +954,13 @@ impl SessionManager {
                     .await
                     .unwrap_or(false));
         // A checkout on a commit its branch does not point at, such as a
-        // detached `HEAD`, holds commits removal would orphan.
+        // detached `HEAD`, holds commits removal would orphan; a `HEAD` that
+        // cannot be read counts as one.
         let detached = checkout
-            && git_client
+            && !git_client
                 .head_hash(resources.folder.clone())
                 .await
-                .is_ok_and(|head| branch_head.as_deref() != Some(head.as_str()));
+                .is_ok_and(|head| branch_head.as_deref() == Some(head.as_str()));
 
         Ok(TaskWorktreeInspection {
             work: TaskWorktreeWork {
@@ -904,6 +972,7 @@ impl SessionManager {
             },
             branch_head,
             checked_out_elsewhere,
+            detached,
             folder,
             foreign_lock,
             own_lock,
@@ -986,6 +1055,24 @@ pub(super) fn checked_resources(
     Ok(resources)
 }
 
+/// The progress of the node that owns the worktree of `row` in the
+/// session's `graphs`, or `None` for a worktree without an owner or whose
+/// owner is in none of them.
+pub(super) fn owner_progress<'a>(
+    row: &TaskWorktreeRow,
+    graphs: &'a [(ExecutionGraph, ExecutionGraphProgress)],
+) -> Option<&'a GraphNodeProgress> {
+    let owner = row.owner.as_ref()?;
+    let (_, progress) = graphs
+        .iter()
+        .find(|(graph, _)| graph.id == owner.graph_id)?;
+
+    progress
+        .nodes
+        .iter()
+        .find(|node| node.node_id == owner.node_id)
+}
+
 /// Why reconciliation removes the recorded worktree `row`, given the
 /// session's `graphs` and the confirmations in `ledger`, with what its
 /// retirement must still find, or `None` when it stays. Whether unstarted
@@ -1007,16 +1094,7 @@ fn removal_reason(
         }
         TaskWorktreeState::Ready => {}
     }
-    let Some(owner) = row.owner.as_ref().and_then(|owner| {
-        let (_, progress) = graphs
-            .iter()
-            .find(|(graph, _)| graph.id == owner.graph_id)?;
-
-        progress
-            .nodes
-            .iter()
-            .find(|node| node.node_id == owner.node_id)
-    }) else {
+    let Some(owner) = owner_progress(row, graphs) else {
         return unconditional(TaskWorktreeRemovalReason::Ownerless);
     };
     let execution = owner.executions.last();

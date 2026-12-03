@@ -545,6 +545,8 @@ fn each_notice_prints_the_stored_display_id_with_its_forges_noun() {
         github.finished(false),
         ready_github.finished(true),
         ready_gitlab.finished(false),
+        github.worktree_removed(),
+        ready_gitlab.worktree_removed(),
         NodePullRequestNotice::not_published("api", "pushing its branch failed"),
     ];
 
@@ -563,6 +565,8 @@ fn each_notice_prints_the_stored_display_id_with_its_forges_noun() {
             "Draft #12 for node \"api\" was closed and will not be reopened",
             "Pull request #12 for node \"api\" was merged",
             "Merge request !12 for node \"api\" was closed and will not be reopened",
+            "Removed the worktree of node \"api\": draft #12 was merged",
+            "Removed the worktree of node \"api\": merge request !12 was merged",
             "Node \"api\" was not published: pushing its branch failed",
         ]
     );

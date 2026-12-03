@@ -138,6 +138,10 @@ describes. It then follows up each reading's failed checks or conflict: it store
 follow-up ledger first, then appends a fixer node to the owner's graph and continues it,
 or sends a rerun to the forge from a detached task, as
 [Checks Follow-up](@/docs/core-components/durable-components/node-pull-request.md#checks-follow-up)
+describes. After it records a merge, it starts a reconcile of the session in a tracked
+task, which frees the merged node's worktree when the merge proves nothing in it is
+missing, as
+[Freeing a Merged Worktree](@/docs/core-components/durable-components/node-pull-request.md#freeing-a-merged-worktree)
 describes.
 
 <a id="architecture-runtime-flow-remote-control"></a> The

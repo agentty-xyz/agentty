@@ -811,13 +811,14 @@ most 10 worktrees; the inspector header shows the use and the space they take, s
 Once Agentty has recorded a pull request for a standalone node's branch, the inspector
 shows it in a row under the node, in the forge's words: `PR #12 draft` or `MR !12`, then
 `merged` or `closed` when it ended, what Agentty last read about an open one, and, after
-`problem:`, the reason publishing is stuck. The row is not a node, so `j` and `k` skip
-it. The node's details give the address and the branch it merges into, and `v` opens the
-address in your browser, but only when it is the one your repository's `origin` remote
-gives that number on that forge; otherwise a notice says it was not opened. `v` reads
-the remote from the session's folder, so once the session has merged or been canceled
-and that folder is gone, the row stays but `v` says it cannot read the remote. A node
-whose worktree Agentty has not decided to publish shows no row.
+`problem:`, the reason publishing is stuck, or, after `worktree kept:` on a merged one,
+why its worktree was not removed. The row is not a node, so `j` and `k` skip it. The
+node's details give the address and the branch it merges into, and `v` opens the address
+in your browser, but only when it is the one your repository's `origin` remote gives
+that number on that forge; otherwise a notice says it was not opened. `v` reads the
+remote from the session's folder, so once the session has merged or been canceled and
+that folder is gone, the row stays but `v` says it cannot read the remote. A node whose
+worktree Agentty has not decided to publish shows no row.
 
 <a id="usage-node-pull-request-fixers"></a> When the checks of a node's pull request
 fail on the commit Agentty pushed, Agentty adds a fixer node under it, such as
@@ -907,6 +908,14 @@ said so. A worktree gives its place back when:
   included, or waits for answers; withdrawing those nodes or canceling their graph frees
   it;
 - the session merges, for each worktree that holds nothing;
+- the pull request of its node merged, and Agentty finds the forge showing it merged at
+  the commit Agentty pushed last, its node stopped, its branch still at that commit, its
+  checkout on the branch, and no uncommitted change. The worktree and its branch go, the
+  chat says `Removed the worktree of node "api": draft #12 was merged`, and
+  `Worktrees 1/10` becomes `Worktrees 0/10`. Otherwise the worktree stays and the pull
+  request's row says why after `worktree kept:`, for example
+  `draft #12 merged from a commit Agentty did not push`, and Agentty tries again after
+  nodes settle and at startup;
 - Agentty restarts after a crash cut its creation short.
 
 So a session sits at 10 of 10 only while its worktrees hold work you have not discarded.

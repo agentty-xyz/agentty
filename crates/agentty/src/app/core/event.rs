@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::Poll;
 
+use ag_session::NodePullRequestState;
 use app::branch_publish::{
     BranchPublishActionUpdate, BranchPublishTaskResult, BranchPublishTaskSuccess,
     branch_publish_loading_label as branch_publish_loading_label_text,
@@ -2214,6 +2215,10 @@ impl App {
                 continue;
             }
             let finished = store_poll(self.services.db(), &poll).await;
+            if finished.is_some() && poll.reading.state == NodePullRequestState::Merged {
+                self.services
+                    .free_merged_node_worktrees(&poll.worktree.session_id);
+            }
             let follow_up = self.follow_up_node_checks(&poll).await;
             for notice in finished.into_iter().chain(follow_up) {
                 event_batch

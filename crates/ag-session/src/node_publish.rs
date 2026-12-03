@@ -536,6 +536,18 @@ impl<'facts> NodePullRequestNotice<'facts> {
         )
     }
 
+    /// The worktree of the node was removed because the pull request was
+    /// merged: nothing of it was left that the merge did not take.
+    #[must_use]
+    pub fn worktree_removed(&self) -> String {
+        format!(
+            "Removed the worktree of node \"{}\": {} {} was merged",
+            self.node,
+            self.noun(),
+            self.display_id
+        )
+    }
+
     /// The node `node` was not published, for the reason `problem` words.
     #[must_use]
     pub fn not_published(node: &str, problem: &str) -> String {
