@@ -232,6 +232,17 @@ records none. The notice names the graph by its display name, the event by its h
 | An output awaits approval | The output approval notice                                                           |
 | A graph completed         | `` [Graph] `<graph>` completed. ``                                                   |
 
+A node that writes also commits when its turn ends. The commit's steps and attempts stay
+on the node (see
+[Node Commits](@/docs/core-components/execution-components/graph-executor.md#node-commits)),
+and the chat gets one persisted line, on failure:
+`` [Commit Error] Node `<node>` could not be committed: <summary> ``. The summary is
+`` the `pre-commit` hook failed: <first line of its output> ``, or the first line of any
+other failure, cleaned and shortened like any other excerpt. The node fails with the
+same words, so its `[Graph]` failure notice and settled event repeat them. A commit that
+succeeds or finds no changes shows only a transient `[Commit]` notice in the output
+panel, and the transcript keeps neither.
+
 ## `/graph` Requests and Other Routes In
 
 | Route                          | How it reaches graphs                                                                                         |
