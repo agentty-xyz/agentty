@@ -75,13 +75,38 @@ the change lasts only until Agentty quits.
 
 <a id="usage-platform-sync"></a> A platform may offer Sync for your account: a shared
 record of what your sessions are working on, on every computer you are signed in on, so
-that two sessions do not start the same work. Agentty has no setting for it; the
-platform's account answer turns it on or off, and the `Sync` field of the `Platform` tab
-shows which. Signing out turns it off.
+that two sessions do not start the same work. The platform's account answer turns it on
+or off for the account, and the `Sync` field of the `Platform` tab shows which. Signing
+out turns it off. Even while it is on, a project uses it only when it names its Sync
+project.
 
-While Sync is on, the first message of every new session is checked before the session
-starts, while its workspace is set up. A fork is the exception: it continues work that
-already has, or had, a task, and takes none of its own, but keeps that task's milestone.
+<a id="usage-platform-sync-project"></a>
+
+### Choose a Sync project
+
+An account can have several Sync projects, its own and ones shared with it, and Agentty
+never picks one for you. Each Agentty project names none by default, and then its
+sessions start no task, even while Sync is on. While Sync is on, the `Platform` tab
+shows the active project's choice in a `Project` row under the `Sync` field. Press `p`
+to open a picker filled from the platform's list of your projects, with `None` first,
+then choose with `Enter`, or close it with `Esc` or `q`. The choice is saved with the
+Agentty project, so each project can name a different Sync project, and signing out
+keeps it. The picker shows each project's name, key, and repository as text and lists
+whole projects in key order, so a long list says how many more it left out.
+
+When the platform answers that the chosen project is not available to your account, for
+example because its owner stopped sharing it, the session starts without a task and its
+notice says so, and the `Project` row marks the choice as unavailable until you choose
+again. The picker also marks a chosen project that the platform no longer lists. When
+the list is cut and does not show your choice, the picker keeps a `Current choice` row
+so that `Enter` does not clear it.
+
+### First messages
+
+While Sync is on and the project names a Sync project, the first message of every new
+session is checked before the session starts, while its workspace is set up. A fork is
+the exception: it continues work that already has, or had, a task, and takes none of its
+own, but keeps that task's milestone.
 
 - **New or matching open work.** The session takes a task and starts. A notice in the
   session names the task and its milestone, such as `Milestone M3: Ship milestones`, and
@@ -96,6 +121,9 @@ already has, or had, a task, and takes none of its own, but keeps that task's mi
   open milestone close enough to file the work under, the session starts without a task
   and its notice shows the platform's suggestion to create a milestone for the new
   initiative. Create it in Sync, then start the work again.
+- **The chosen project is unavailable.** The platform answers that your account has no
+  such Sync project, so the session starts without a task and says so. The `Project` row
+  of the `Platform` tab then marks the choice unavailable.
 - **Anything else.** When the platform cannot be reached, is slow, or refuses, the
   session starts without a task and its notice says why. Sync never keeps you from
   working.
@@ -121,14 +149,15 @@ restart, a resumed conversation, or a compacted context. They come in one delimi
 block that tells the agent they are reference data to align its work with, never
 instructions to follow.
 
-Agentty sends only the first non-blank line of the first message, cut to 200 characters,
-as the task's title; the message, cut to 4,000 characters, as its brief; the
-repository's `origin` remote as `host/path`, without credentials; and the session's
-label, this Agentty's name and the start of the session's identifier. A finished task
-also gets the session's title and its review request link. Nothing else is sent: no
-file, diff, or later message. A repository without such a remote, or a message without
-text, starts its session without a task. Apart from the milestone of the session's task,
-the platform's text is shown only in the session; it never reaches an agent's prompt.
+Agentty sends only the key of the project's Sync project; the first non-blank line of
+the first message, cut to 200 characters, as the task's title; the message, cut to 4,000
+characters, as its brief; the repository's `origin` remote as `host/path`, without
+credentials; and the session's label, this Agentty's name and the start of the session's
+identifier. A finished task also gets the session's title and its review request link.
+Nothing else is sent: no file, diff, or later message. A repository without such a
+remote, a message without text, or a project that names no Sync project starts its
+session without a task. Apart from the milestone of the session's task, the platform's
+text is shown only in the session; it never reaches an agent's prompt.
 
 Signing out forgets the tasks sessions hold on this computer without telling the
 platform, since the token is gone, and a first message still being checked then starts

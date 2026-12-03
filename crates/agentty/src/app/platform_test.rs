@@ -20,7 +20,7 @@ use crate::infra::browser::MockBrowserClient;
 use crate::infra::platform::{
     AccessToken, ClaimId, DeviceAuthorization, DeviceCode, MockPlatformClient, PlatformAccount,
     PlatformClient, PlatformError, RegisteredInstance, RemoteControlService, SignIn, SyncError,
-    SyncStart, SyncTaskRef, SyncWork,
+    SyncProjects, SyncStart, SyncTaskRef, SyncWork,
 };
 use crate::infra::remote_control::{MockRemoteControlLauncher, RemoteControlServer};
 use crate::infra::terminal_clipboard::MockTerminalClipboard;
@@ -1316,6 +1316,10 @@ impl PlatformClient for RacingPlatform {
         self.record("revoke");
 
         Ok(())
+    }
+
+    async fn list_sync_projects(&self, _token: &AccessToken) -> Result<SyncProjects, SyncError> {
+        Err(SyncError::SyncDisabled)
     }
 
     async fn start_sync_work(
