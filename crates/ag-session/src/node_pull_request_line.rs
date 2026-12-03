@@ -42,7 +42,6 @@ impl NodePullRequestLine {
     /// The line of the pull request `record` holds.
     #[must_use]
     pub fn of(record: &NodePullRequest) -> Self {
-        let name = |forge: ForgeKind| forge.review_request_short_name();
         let mut text = match (record.state, &record.display_id, record.forge_kind) {
             (NodePullRequestState::Publishing, ..) => "publishing".to_string(),
             (NodePullRequestState::Pushed, ..) => "pushed, no pull request yet".to_string(),
@@ -54,7 +53,11 @@ impl NodePullRequestLine {
                     _ => "",
                 };
 
-                format!("{} {display_id}{outcome}", name(forge))
+                format!(
+                    "{} {}{outcome}",
+                    forge.review_request_short_name(),
+                    one_line(display_id)
+                )
             }
             // A found pull request always stores its identity and forge
             // together, so a bare open, merged, or closed record is one
@@ -65,25 +68,34 @@ impl NodePullRequestLine {
             && let Some(summary) = &record.status_summary
         {
             text.push_str(" · ");
-            text.push_str(summary);
+            text.push_str(&one_line(summary));
         }
         if let Some(problem) = &record.problem {
             text.push_str(" · problem: ");
-            text.push_str(problem);
+            text.push_str(&one_line(problem));
         }
 
         Self {
-            base: record.base_branch.clone(),
+            base: one_line(&record.base_branch),
             display_id: record.display_id.clone(),
             forge: record.forge_kind,
             is_draft: record.is_draft,
-            problem: record.problem.clone(),
+            problem: record.problem.as_deref().map(one_line),
             stack_number: record.stack_number,
             state: record.state,
             text,
             url: record.web_url.clone(),
         }
     }
+}
+
+/// `text` on one line, its control characters and runs of whitespace
+/// collapsed to single spaces, so a stored value never adds a row to a view.
+fn one_line(text: &str) -> String {
+    text.split(|character: char| character.is_control() || character.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]

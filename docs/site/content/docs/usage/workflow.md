@@ -809,7 +809,9 @@ shows it in a row under the node, in the forge's words: `PR #12 draft` or `MR !1
 it. The node's details give the address, the branch it merges into, and its stack, and
 `v` opens the address in your browser, but only when it is the one your repository's
 `origin` remote gives that number on that forge; otherwise a notice says it was not
-opened. A node whose worktree Agentty has not decided to publish shows no row.
+opened. `v` reads the remote from the session's folder, so once the session has merged
+or been canceled and that folder is gone, the row stays but `v` says it cannot read the
+remote. A node whose worktree Agentty has not decided to publish shows no row.
 
 Agentty keeps the space these worktrees take in check:
 

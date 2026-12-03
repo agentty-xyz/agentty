@@ -143,3 +143,27 @@ fn a_stuck_publish_says_its_problem_in_every_state() {
         assert_eq!(line.problem.as_deref(), Some(problem));
     }
 }
+
+#[test]
+fn stored_text_never_adds_a_row_to_a_view() {
+    // Arrange
+    let mut stored = record(
+        NodePullRequestState::Open,
+        Some(("#12\n", ForgeKind::GitHub)),
+        true,
+    );
+    stored.status_summary = Some("2 checks\nfailed\x1b[0m".into());
+    stored.problem = Some("Sign in\r\n  first".into());
+    stored.base_branch = "ma\nin".into();
+
+    // Act
+    let line = NodePullRequestLine::of(&stored);
+
+    // Assert
+    assert_eq!(
+        line.text,
+        "PR #12 draft · 2 checks failed [0m · problem: Sign in first"
+    );
+    assert_eq!(line.problem.as_deref(), Some("Sign in first"));
+    assert_eq!(line.base, "ma in");
+}

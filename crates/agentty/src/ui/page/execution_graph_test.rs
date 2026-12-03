@@ -3,8 +3,9 @@
 
 use ag_protocol::{ProtocolRequestProfile, QuestionItem};
 use ag_session::{
-    ExecutionGraphStatus, GraphBlockedReason, GraphCompletionGate, GraphDependency,
-    GraphNodeStatus, GraphNodeWithdrawal, GraphWorkspaceAccess,
+    ExecutionGraphStatus, ForgeKind, GraphBlockedReason, GraphCompletionGate, GraphDependency,
+    GraphNodeStatus, GraphNodeWithdrawal, GraphWorkspaceAccess, NodePullRequestLine,
+    NodePullRequestState,
 };
 use ag_tui_text::text_util::wrap_lines_breaking_long_words;
 use ratatui::Terminal;
@@ -12,7 +13,10 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::CellWidth;
 use ratatui::style::Modifier;
 
-use super::{actions, control_rows, details, header_title, node_list, render, render_details};
+use super::{
+    actions, control_rows, details, header_title, node_list, pull_request_rows_before, render,
+    render_details,
+};
 use crate::domain::input::InputState;
 use crate::presentation::execution_graph::tests::{graph_view, parked_owner_view};
 use crate::presentation::execution_graph::{GraphEditKind, GraphEditor, GraphViewOutput};
@@ -871,15 +875,15 @@ fn the_controls_offer_switching_the_orchestrator_the_other_way_and_the_header_sh
 
 /// The line of an open GitHub pull request `#12` into `main`, as the host
 /// stored it.
-fn pull_request_line(text: &str) -> ag_session::NodePullRequestLine {
-    ag_session::NodePullRequestLine {
+fn pull_request_line(text: &str) -> NodePullRequestLine {
+    NodePullRequestLine {
         base: "main".into(),
         display_id: Some("#12".into()),
-        forge: Some(ag_session::ForgeKind::GitHub),
+        forge: Some(ForgeKind::GitHub),
         is_draft: true,
         problem: None,
         stack_number: None,
-        state: ag_session::NodePullRequestState::Open,
+        state: NodePullRequestState::Open,
         text: text.into(),
         url: Some("https://github.com/acme/repo/pull/12".into()),
     }
@@ -973,7 +977,7 @@ fn v_is_offered_only_for_a_pull_request_with_an_address_worded_per_forge() {
     // Arrange
     let mut view = graph_view();
     let mut gitlab = pull_request_line("MR !12 draft");
-    gitlab.forge = Some(ag_session::ForgeKind::GitLab);
+    gitlab.forge = Some(ForgeKind::GitLab);
     let mut unknown = pull_request_line("open");
     unknown.forge = None;
     let mut unaddressed = pull_request_line("publishing");
@@ -1001,4 +1005,36 @@ fn v_is_offered_only_for_a_pull_request_with_an_address_worded_per_forge() {
             .iter()
             .any(|action| action.starts_with("v "))
     );
+}
+
+#[test]
+fn a_gitlab_nodes_details_say_merge_request() {
+    // Arrange
+    let mut view = graph_view();
+    let mut line = pull_request_line("MR !4 merged");
+    line.forge = Some(ForgeKind::GitLab);
+    view.pull_requests.insert("first".into(), line);
+
+    // Act
+    let shown = details(&view);
+
+    // Assert
+    assert!(shown.contains("Merge request: MR !4 merged\n"), "{shown}");
+}
+
+#[test]
+fn every_pull_request_row_above_a_node_scrolls_the_list() {
+    // Arrange
+    let mut view = graph_view();
+    for node in ["first", "second"] {
+        view.pull_requests
+            .insert(node.into(), pull_request_line("PR #12 draft"));
+    }
+    let order = view.node_order();
+
+    // Act
+    let before = [0, 1, 2].map(|position| pull_request_rows_before(&view, &order, position));
+
+    // Assert
+    assert_eq!(before, [0, 1, 2]);
 }

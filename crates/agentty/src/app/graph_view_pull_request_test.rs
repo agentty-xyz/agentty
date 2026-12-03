@@ -9,12 +9,17 @@ use ag_git::{GitError, MockGitClient};
 use ag_session::{ForgeKind, NodePullRequestState, TaskWorktreeId};
 use ag_store::{NodePublishIntent, NodePullRequestFound, NodePullRequestStatus};
 use crossterm::event::KeyCode;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::buffer::Cell;
 
 use super::{inspector, press, render_inspector, seed_parked_owner};
 use crate::infra::browser::MockBrowserClient;
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::execution_graph::GraphView;
 use crate::test_support::{new_test_app_with_clients, test_app_clients};
+use crate::ui::markdown::MarkdownRenderCache;
+use crate::ui::page::execution_graph::render;
 
 const COMMIT: &str = "1111111111111111111111111111111111111111";
 const GITHUB: &str = "https://github.com/acme/repo";
@@ -154,13 +159,10 @@ async fn a_node_without_a_record_has_no_pull_request_row() {
 
 /// Draws `view` as the terminal would, returning its text.
 fn render_inspector_of(view: &GraphView) -> String {
-    let markdown = crate::ui::markdown::MarkdownRenderCache::default();
-    let mut terminal =
-        ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40)).expect("terminal");
+    let markdown = MarkdownRenderCache::default();
+    let mut terminal = Terminal::new(TestBackend::new(200, 40)).expect("terminal");
     terminal
-        .draw(|frame| {
-            crate::ui::page::execution_graph::render(frame, frame.area(), view, &markdown);
-        })
+        .draw(|frame| render(frame, frame.area(), view, &markdown))
         .expect("render");
 
     terminal
@@ -168,7 +170,7 @@ fn render_inspector_of(view: &GraphView) -> String {
         .buffer()
         .content
         .iter()
-        .map(ratatui::buffer::Cell::symbol)
+        .map(Cell::symbol)
         .collect()
 }
 
@@ -391,10 +393,13 @@ async fn v_refuses_a_remote_it_cannot_read_or_that_is_on_no_forge() {
     .await;
 
     // Assert
-    let refusal = "Not opened: this repository's remote is not on a supported forge";
     assert_eq!(
-        (unreadable.as_str(), unsupported.as_str()),
-        (refusal, refusal)
+        unreadable,
+        "Not opened: this session's repository remote cannot be read; its folder may be gone"
+    );
+    assert_eq!(
+        unsupported,
+        "Not opened: this repository's remote is not on a supported forge"
     );
     assert!(opened.lock().expect("opened").is_empty());
 }

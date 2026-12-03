@@ -5,7 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
-    ExecutionGraphProgress, ExtendGraphBudgetRequest, GraphControlRequest, GraphNode,
+    ExecutionGraphProgress, ExtendGraphBudgetRequest, ForgeKind, GraphControlRequest, GraphNode,
     GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState,
     NodePullRequestLine, ResumeExecutionGraphRequest, WithdrawGraphNodeRequest,
 };
@@ -26,9 +26,13 @@ use crate::presentation::execution_graph::{
 };
 use crate::presentation::graph_names::GraphNames;
 
-/// What `v` says when the repository's remote is unreadable or on no
-/// supported forge.
-const NO_REMOTE: &str = "Not opened: this repository's remote is not on a supported forge";
+/// What `v` says when the remote cannot be read, as after the session's
+/// folder went with its merge or cancellation.
+const UNREADABLE_REMOTE: &str =
+    "Not opened: this session's repository remote cannot be read; its folder may be gone";
+
+/// What `v` says when the repository's remote is on no supported forge.
+const NO_FORGE: &str = "Not opened: this repository's remote is not on a supported forge";
 
 impl App {
     pub(crate) async fn open_graph_view(&mut self, restore: ConfirmationViewMode) {
@@ -112,18 +116,22 @@ impl App {
             return "This node has no pull request yet".into();
         };
         let (Some(display_id), Some(url)) = (&line.display_id, &line.url) else {
-            return "Its pull request has no address to open yet".into();
+            return format!(
+                "Its {} has no address to open yet",
+                line.forge
+                    .map_or("pull request", ForgeKind::review_request_name)
+            );
         };
         let folder = session_folder(self.services.base_path(), &view.restore.session_id);
-        let remote = match self.services.git_client().repo_url(folder).await {
-            Ok(repo_url) => self
-                .services
-                .review_request_client()
-                .detect_remote(repo_url),
-            Err(_) => return NO_REMOTE.into(),
+        let Ok(repo_url) = self.services.git_client().repo_url(folder).await else {
+            return UNREADABLE_REMOTE.into();
         };
-        let Ok(remote) = remote else {
-            return NO_REMOTE.into();
+        let Ok(remote) = self
+            .services
+            .review_request_client()
+            .detect_remote(repo_url)
+        else {
+            return NO_FORGE.into();
         };
         if remote.review_request_url(display_id).as_deref() != Some(url.as_str()) {
             return format!(

@@ -509,7 +509,11 @@ fn push_orchestrator_hint(view: &GraphView, actions: &mut Vec<&'static str>) {
 /// The details lines of a node's pull request: what it is, its address,
 /// the branch it merges into, and its stack once it is in one.
 fn pull_request_details(line: &NodePullRequestLine) -> String {
-    let mut text = format!("Pull request: {}\n", line.text);
+    let label = match line.forge {
+        Some(ForgeKind::GitLab) => "Merge request",
+        _ => "Pull request",
+    };
+    let mut text = format!("{label}: {}\n", line.text);
     if let Some(url) = &line.url {
         let _ = writeln!(text, "Address: {url}");
     }

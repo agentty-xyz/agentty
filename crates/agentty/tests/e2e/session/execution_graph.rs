@@ -3273,7 +3273,7 @@ async fn graph_nodes_show_their_pull_requests_and_open_only_the_remotes_own() ->
                     let full = Region::full(refused.cols(), refused.rows());
                     assertion::assert_text_in_region(
                         &refused,
-                        "Not opened: this repository's remote is not on a supported forge",
+                        "Not opened: this session's repository remote cannot be read",
                         &full,
                     );
                     let ui = common::frame_from_capture(&report.captures[2]);
