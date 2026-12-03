@@ -451,7 +451,7 @@ fn push_branch_to_origin(
             .current_dir(directory)
             .output()
             .expect("git runs");
-        assert!(output.status.success(), "git {arguments:?}: {output:?}");
+        assert!(output.status.success(), "git failed with {}", output.status);
 
         String::from_utf8(output.stdout).expect("UTF-8")
     };
