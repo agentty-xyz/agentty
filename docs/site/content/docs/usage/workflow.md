@@ -796,10 +796,14 @@ it starts from the branch of the work its node depends on, or from your base bra
 node commits there, on its own branch, which is never pushed and does not reach the
 session's branch; the chat names the node and branch of each such commit. When a node
 works in its own worktree, Agentty writes each mention and issue reference in that
-commit's message with a space after its sign, such as `@ alice` and `# 12`, so the
-message is meant to notify nobody and close nothing once the branch is published. A
-session keeps at most 10 worktrees; the inspector header shows the use and the space
-they take, such as `Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
+commit's message with a space after its sign, such as `@ alice`, `# 12`, `! 12`, and
+`GL- 12`, so the message is meant to notify nobody and close nothing once the branch is
+published. The message also loses leading draft markers such as `Draft:` and `[WIP]`
+from its subject, reads `fixup !` for a `fixup!` or `squash!` there, shows a CI skip
+marker such as `[skip ci]` as `[ skip ci]`, and escapes a body line that starts with
+`/`, such as `\/usr/bin`, so a forge runs no quick action from it. A session keeps at
+most 10 worktrees; the inspector header shows the use and the space they take, such as
+`Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
 `Waiting for a worktree (10 of 10 in use)`.
 
 Once Agentty has recorded a pull request for a standalone node's branch, the inspector

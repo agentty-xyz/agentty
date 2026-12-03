@@ -139,7 +139,9 @@ remote Agentty cannot publish to it never reads or asks for consent.
 record, the local head, the push, and the remote's head, never begin over an unresolved
 intent, and accept a finished predecessor's unresolved intent only until the new
 generation pushed. `clean_forge_title` and `clean_forge_markdown` break HTML, images,
-definitions, quick actions, mentions, and references in the text itself. The store keeps
+definitions, quick actions, mentions, references, and CI skip markers in the text
+itself, and drop a title's leading draft markers and every code fence's info string. The
+`forge_text.rs` header lists the rules and what they leave uncovered. The store keeps
 one `node_pull_request` record per generation, moved by compare-and-set, and reads the
 latest generation or any earlier one. On the latest generation while it is open, it
 keeps what the host last read: draft or not, when, and a summary of its checks; an older
