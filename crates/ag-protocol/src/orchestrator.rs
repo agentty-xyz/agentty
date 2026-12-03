@@ -313,6 +313,8 @@ impl OrchestratorBrief {
     pub const MAX_WAITING: usize = 8;
     /// Longest node error, in characters.
     pub const NODE_ERROR_MAX_CHARS: usize = 200;
+    /// Longest account of a node's pull request, in characters.
+    pub const NODE_PULL_REQUEST_MAX_CHARS: usize = 120;
     /// Longest account of why a node waits, in characters.
     pub const NODE_WAITING_MAX_CHARS: usize = 300;
     /// Most bytes of note text the brief carries.
@@ -325,16 +327,16 @@ impl OrchestratorBrief {
     /// Returns the brief within its bounds.
     ///
     /// Each field is cut to its own bound first: identifiers, note authors,
-    /// node errors and waits, and agent descriptions. Each list is then cut
-    /// to its bound, counting what it leaves out where the brief has a
-    /// field for it: the oldest graphs and notes go first, waiting items
+    /// node errors, pull requests, and waits, and agent descriptions. Each list
+    /// is then cut to its bound, counting what it leaves out where the brief
+    /// has a field for it: the oldest graphs and notes go first, waiting items
     /// past the bound are counted, and texts are shortened. Events past
     /// their bound are counted, and each excerpt is cut, as escaped bytes,
     /// to an equal share of [`Self::EVENT_EXCERPTS_MAX_BYTES`], at most
     /// [`Self::EVENT_EXCERPT_MAX_BYTES`]. A settled graph lists only its
-    /// nodes' identifiers and statuses. When the escaped object is still
-    /// longer than [`Self::MAX_BYTES`], the brief halves its event excerpts
-    /// down to a short start of each; then drops, in order, its notes,
+    /// nodes' identifiers, statuses, and pull requests. When the escaped object
+    /// is still longer than [`Self::MAX_BYTES`], the brief halves its event
+    /// excerpts down to a short start of each; then drops, in order, its notes,
     /// oldest first; agent descriptions; the nodes of settled graphs; and its
     /// oldest graphs; then it shortens waiting texts. Limits, waiting items,
     /// events, and outcomes are never dropped, and every event listed keeps
@@ -360,6 +362,7 @@ impl OrchestratorBrief {
                 if graph.is_settled {
                     *node = OrchestratorBriefNode {
                         id: std::mem::take(&mut node.id),
+                        pull_request: node.pull_request.take(),
                         status: std::mem::take(&mut node.status),
                         ..OrchestratorBriefNode::default()
                     };
@@ -377,6 +380,9 @@ impl OrchestratorBrief {
                     .error
                     .as_deref()
                     .map(|error| first_chars(error, Self::NODE_ERROR_MAX_CHARS));
+                node.pull_request = node.pull_request.as_deref().map(|pull_request| {
+                    first_chars(pull_request, Self::NODE_PULL_REQUEST_MAX_CHARS)
+                });
                 node.waiting = node
                     .waiting
                     .as_deref()
@@ -513,8 +519,8 @@ pub struct OrchestratorBriefGraph {
     /// Handle a directive names in `graph`, such as `graph-2`.
     pub handle: String,
     /// Whether every node of the graph settled, so its nodes show only
-    /// their identifiers and statuses. Host policy, left out of the fenced
-    /// object.
+    /// their identifiers, statuses, and pull requests. Host policy, left out of
+    /// the fenced object.
     #[serde(skip)]
     pub is_settled: bool,
     /// Name the user sees for the graph.
@@ -547,6 +553,13 @@ pub struct OrchestratorBriefNode {
     /// Identifier of the top-level node this node is a step of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// Where the pull request of the node's branch stands, in the host's
+    /// words, such as `PR #12 draft`, cut to its bound; absent while the
+    /// node's branch has none. It is host text, never the forge's own
+    /// title, and the model can neither merge, close, nor publish a pull
+    /// request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<String>,
     /// The node's status, as the host words it.
     pub status: String,
     /// What the node waits for, as the host words it, if it waits.
