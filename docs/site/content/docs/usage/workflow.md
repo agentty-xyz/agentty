@@ -1315,6 +1315,26 @@ This disables automatic installation but keeps update checks and hints. See
 refresh. Use `agentty --help` for launch options and `agentty --version` for the
 installed version.
 
+### Update on Demand
+
+<a id="usage-self-update"></a> `agentty self update` updates without opening the
+terminal UI, for scripts and for installations launched with `--no-update`. It looks up
+the latest release and says so when this one is already the latest. Otherwise it updates
+through the same installer as the table above and prints the old and new versions, then
+asks you to restart Agentty:
+
+```bash
+agentty self update
+```
+
+| Code | Meaning                                                                                    |
+| ---- | ------------------------------------------------------------------------------------------ |
+| `0`  | Agentty was updated, is already the latest, or runs through `npx`, which needs no install. |
+| `1`  | The latest release could not be looked up.                                                 |
+| `2`  | The arguments are invalid.                                                                 |
+| `3`  | This installation cannot be updated in place: rerun your original installation command.    |
+| `4`  | The installer failed or did not finish; the end of its error output is printed.            |
+
 ## Data Location
 
 <a id="usage-data-location"></a> Agentty keeps its database, logs, and worktrees in its

@@ -114,6 +114,7 @@ Launch Agentty from the repository you want to work in:
 ```sh
 agentty                      # Launch with auto-update enabled (default)
 agentty --no-update          # Launch without automatic updates
+agentty self update          # Update to the latest release without the terminal UI
 agentty --disable-telemetry  # Launch without PostHog usage telemetry
 agentty --otlp-endpoint http://localhost:4318/v1/traces  # Export session traces
 agentty --help               # Show supported command-line options

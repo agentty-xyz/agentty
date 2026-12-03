@@ -11,6 +11,7 @@ mod latency;
 pub mod mode;
 mod presentation;
 mod screen_selection;
+pub mod self_update;
 mod synchronized_writer;
 mod terminal;
 mod timing;

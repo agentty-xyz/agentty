@@ -66,8 +66,8 @@ static NEXT_REVIEW_COMMENT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 /// Monotonic counter used to distinguish stale session-diff loads.
 static NEXT_SESSION_DIFF_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
-/// External version lookup and self-update boundary used by the periodic
-/// update task.
+/// External version lookup and self-update boundary shared by the periodic
+/// update task and `agentty self update`.
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub(crate) trait VersionTaskRunner: Send + Sync {
@@ -75,10 +75,9 @@ pub(crate) trait VersionTaskRunner: Send + Sync {
     async fn latest_version_tag(&self) -> Option<String>;
 
     /// Installs the latest Agentty release through the running binary's
-    /// original installer and reports whether it installed a release. An
-    /// `npx` run installs nothing, so it reports `false` and keeps the manual
-    /// update hint.
-    async fn run_update(&self) -> bool;
+    /// original installer and reports what happened. An `npx` run installs
+    /// nothing and reports [`version::UpdateOutcome::AlwaysLatest`].
+    async fn run_update(&self) -> Result<version::UpdateOutcome, version::VersionError>;
 }
 
 /// Production version task runner backed by registry and installer
@@ -91,11 +90,8 @@ impl VersionTaskRunner for RealVersionTaskRunner {
         version::latest_npm_version_tag().await
     }
 
-    async fn run_update(&self) -> bool {
-        matches!(
-            version::run_update().await,
-            Ok(version::UpdateOutcome::Installed)
-        )
+    async fn run_update(&self) -> Result<version::UpdateOutcome, version::VersionError> {
+        version::run_update().await
     }
 }
 
@@ -607,7 +603,11 @@ impl TaskService {
             },
         });
 
-        let update_completed = version_task_runner.run_update().await;
+        // An `npx` run installs nothing, so it keeps the manual update hint.
+        let update_completed = matches!(
+            version_task_runner.run_update().await,
+            Ok(version::UpdateOutcome::Installed)
+        );
         let update_status = if update_completed {
             UpdateStatus::Complete {
                 version: newer_version.to_string(),
