@@ -135,15 +135,17 @@ async fn push_session_branch_succeeds_without_review_request_link_for_unsupporte
         .expect_detect_git_info()
         .once()
         .returning(|_| Box::pin(async { Some(session::session_branch("session-1")) }));
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_push_session_branch()
         .with(
             mockall::predicate::eq(PathBuf::from("/tmp/review-session")),
+            mockall::predicate::always(),
             mockall::predicate::eq(session::session_branch("session-1")),
             mockall::predicate::eq(ag_git::SessionPushExpectation::Unknown),
         )
         .once()
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {

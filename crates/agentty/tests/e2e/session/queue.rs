@@ -14,8 +14,9 @@ use testty::proof::report::ProofReport;
 use testty::region::Region;
 
 use super::fixture::{
-    E2eResult, run_git, seed_project_settings, seed_rebase_transcript_session_with_delay,
-    seed_review_description_provider, seed_running_stop_session,
+    E2eResult, GIT_STUB_SUBCOMMAND, run_git, seed_project_settings,
+    seed_rebase_transcript_session_with_delay, seed_review_description_provider,
+    seed_running_stop_session,
 };
 use crate::common;
 use crate::common::{BuilderEnv, FeatureTest, ReleaseGate, SessionSeed};
@@ -310,10 +311,11 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"{Q
     let git_script = format!(
         r#"#!/bin/sh
 # Options are matched anywhere: host Git inserts its own before them.
-if [ "$1" = "ls-remote" ]; then
+{GIT_STUB_SUBCOMMAND}
+if [ "$cmd" = "ls-remote" ]; then
   case " $* " in
     *" --refs "*)
-      published_hash=$('{}' rev-parse HEAD)
+      published_hash=$(GIT_DIR="$(dirname "$GIT_OBJECT_DIRECTORY")" '{}' rev-parse HEAD)
       for reference in "$@"; do
         case "$reference" in
           refs/heads/*) printf '%s\t%s\n' "$published_hash" "$reference" ;;
@@ -321,21 +323,21 @@ if [ "$1" = "ls-remote" ]; then
       done
       exit 0
       ;;
-    *" --heads "*" main ") printf 'main\trefs/heads/main\n'; exit 0 ;;
+    *" --heads "*" refs/heads/main ") printf '%s\trefs/heads/main\n' "$(GIT_DIR="$(dirname "$GIT_OBJECT_DIRECTORY")" '{}' rev-parse HEAD)"; exit 0 ;;
     *" --heads "*) exit 0 ;;
   esac
 fi
-if [ "$1" = "fetch" ]; then
+if [ "$cmd" = "fetch" ]; then
   case " $* " in *" --no-tags "*) exit 0 ;; esac
 fi
-if [ "$1" = "push" ]; then
+if [ "$cmd" = "push" ]; then
   sleep 2
   case " $* " in
     *" --porcelain "*)
       for push_argument in "$@"; do
         case "$push_argument" in
-          HEAD:*)
-            printf '*\tHEAD:%s\t[new branch]\n' "${{push_argument#HEAD:}}"
+          *:refs/heads/*)
+            printf '*\tHEAD:%s\t[new branch]\n' "${{push_argument#*:}}"
             ;;
         esac
       done
@@ -345,6 +347,7 @@ if [ "$1" = "push" ]; then
 fi
 exec '{}' "$@"
 "#,
+        real_git.display(),
         real_git.display(),
         real_git.display()
     );

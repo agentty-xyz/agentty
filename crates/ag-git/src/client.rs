@@ -422,14 +422,18 @@ pub trait GitClient: Send + Sync {
     /// Resolves remote branch tips and acquires their objects independently of
     /// configured fetch refspecs. Returns `(base_commit, source_commit)` as
     /// immutable hashes; local branches, tracking refs, index, worktree, and
-    /// `FETCH_HEAD` are unchanged.
+    /// `FETCH_HEAD` are unchanged. The address `remote` fetches from is read
+    /// with the repository's configuration ignored, into the objects of the
+    /// common Git directory `common_dir` the host recorded.
     ///
     /// # Errors
-    /// Returns an error when either advertised branch is missing or malformed,
-    /// remote lookup fails, or the exact advertised commits cannot be fetched.
+    /// Returns an error when the address is not HTTPS, SSH, or a local path,
+    /// either advertised branch is missing or malformed, remote lookup
+    /// fails, or the exact advertised commits cannot be fetched.
     fn fetch_remote_branch_commits(
         &self,
         repo_path: PathBuf,
+        common_dir: PathBuf,
         remote: String,
         base_branch: String,
         source_branch: String,
@@ -521,36 +525,49 @@ pub trait GitClient: Send + Sync {
     /// Pushes the currently checked out branch for `repo_path` without force
     /// and returns the configured upstream reference after the successful
     /// push. A remote branch holding commits the branch does not contain
-    /// refuses it.
+    /// refuses it. Each address the remote pushes to takes the push in turn,
+    /// with the repository's configuration ignored, and the host writes the
+    /// upstream itself.
     ///
     /// # Errors
-    /// Returns an error when remote push fails.
+    /// Returns an error when an address is not HTTPS, SSH, or a local path,
+    /// which sends nothing, and when a push fails, naming the address that
+    /// failed and those that already took it.
     fn push_current_branch(&self, repo_path: PathBuf) -> GitFuture<Result<String, GitError>>;
 
     /// Pushes `HEAD` of `repo_path` to `refs/heads/<remote_branch_name>` on
     /// the branch's remote, or `origin`, and makes it the upstream, under
     /// `expectation`: never a bare `--force-with-lease`, whose expectation a
     /// background fetch moves. A remote branch already holding `HEAD` is a
-    /// success that changed nothing.
+    /// success that changed nothing. Each address the remote pushes to takes
+    /// the push in turn, with the repository's configuration ignored and the
+    /// objects of the session's recorded common Git directory `common_dir`.
     ///
     /// # Errors
-    /// Returns an error when `HEAD` or the remote cannot be read and when the
-    /// push fails for any reason other than the expectation.
+    /// Returns an error when the session folder's repository is not the
+    /// recorded one, an address is not HTTPS, SSH, or a local path, which
+    /// sends nothing, `HEAD` or the remote cannot be read, and when the push
+    /// fails for any reason other than the expectation, naming the address
+    /// that failed and those that already took it.
     fn push_session_branch(
         &self,
         repo_path: PathBuf,
+        common_dir: PathBuf,
         remote_branch_name: String,
         expectation: crate::SessionPushExpectation,
     ) -> GitFuture<Result<crate::SessionBranchPush, GitError>>;
 
-    /// Checks whether `remote_branch_name` already exists on the remote for
-    /// the repository at `repo_path`.
+    /// Checks whether `remote_branch_name` already exists on the remote of
+    /// `repo_path`'s branch at the address it fetches from, read with the
+    /// repository's configuration ignored.
     ///
     /// # Errors
-    /// Returns an error when the remote lookup command fails.
+    /// Returns an error when the address is not one the host speaks or the
+    /// remote lookup fails.
     fn remote_branch_exists(
         &self,
         repo_path: PathBuf,
+        common_dir: PathBuf,
         remote_branch_name: String,
     ) -> GitFuture<Result<bool, GitError>>;
 
@@ -1130,12 +1147,19 @@ impl GitClient for RealGitClient {
     fn fetch_remote_branch_commits(
         &self,
         repo_path: PathBuf,
+        common_dir: PathBuf,
         remote: String,
         base_branch: String,
         source_branch: String,
     ) -> GitFuture<Result<(String, String), GitError>> {
         Box::pin(async move {
-            sync::fetch_remote_branch_commits(repo_path, remote, base_branch, source_branch).await
+            sync::fetch_remote_branch_commits(
+                repo_path,
+                common_dir,
+                remote,
+                (base_branch, source_branch),
+            )
+            .await
         })
     }
 
@@ -1202,12 +1226,13 @@ impl GitClient for RealGitClient {
     fn push_session_branch(
         &self,
         repo_path: PathBuf,
+        common_dir: PathBuf,
         remote_branch_name: String,
         expectation: crate::SessionPushExpectation,
     ) -> GitFuture<Result<crate::SessionBranchPush, GitError>> {
-        Box::pin(
-            async move { push_session_branch(repo_path, remote_branch_name, expectation).await },
-        )
+        Box::pin(async move {
+            push_session_branch(repo_path, common_dir, remote_branch_name, expectation).await
+        })
     }
 
     fn push_commit_with_lease(
@@ -1322,9 +1347,12 @@ impl GitClient for RealGitClient {
     fn remote_branch_exists(
         &self,
         repo_path: PathBuf,
+        common_dir: PathBuf,
         remote_branch_name: String,
     ) -> GitFuture<Result<bool, GitError>> {
-        Box::pin(async move { remote_branch_exists(repo_path, remote_branch_name).await })
+        Box::pin(
+            async move { remote_branch_exists(repo_path, common_dir, remote_branch_name).await },
+        )
     }
 
     fn current_upstream_reference(

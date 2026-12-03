@@ -13,10 +13,10 @@ use testty::region::Region;
 use testty::scenario::Scenario;
 
 use super::fixture::{
-    E2eResult, RESOLVED_DECISION_REVIEW_TEXT, run_git, run_git_stdout,
-    seed_review_description_provider, seed_review_ready_session,
-    seed_review_ready_session_with_review_request, seed_review_with_resolved_decision,
-    seed_review_worktree_with_diff, seed_sessions_tab,
+    E2eResult, GIT_STUB_SUBCOMMAND, RESOLVED_DECISION_REVIEW_TEXT,
+    record_review_session_repository, run_git, run_git_stdout, seed_review_description_provider,
+    seed_review_ready_session, seed_review_ready_session_with_review_request,
+    seed_review_with_resolved_decision, seed_review_worktree_with_diff, seed_sessions_tab,
 };
 use crate::common;
 use crate::common::{
@@ -43,6 +43,7 @@ async fn seed_gated_review_request_publish(
 ) -> Result<(), Box<dyn std::error::Error>> {
     seed_review_ready_session(env).await?;
     seed_review_worktree_with_diff(env)?;
+    record_review_session_repository(env).await?;
 
     seed_successful_review_request_publish(env, hold_push, hold_create, "wt/review-s", false)?;
 
@@ -75,6 +76,7 @@ async fn seed_review_request_publish_with_deleted_remote_branch(
 ) -> Result<(), Box<dyn std::error::Error>> {
     seed_review_ready_session(env).await?;
     seed_review_worktree_with_diff(env)?;
+    record_review_session_repository(env).await?;
 
     seed_successful_review_request_publish(env, ":", ":", "review/deleted", true)
 }
@@ -116,7 +118,7 @@ fn seed_successful_review_request_publish(
     let push_lease_guard = if remote_branch_was_deleted {
         format!(
             r#"  case "$*" in
-    *"--force-with-lease=refs/heads/{review_branch_name}: --set-upstream"*) ;;
+    *"--force-with-lease=refs/heads/{review_branch_name}: -- "*) ;;
     *) printf '%s\n' 'missing empty lease for deleted remote branch' >&2; exit 1 ;;
   esac
 "#
@@ -127,27 +129,27 @@ fn seed_successful_review_request_publish(
     let script = format!(
         r#"#!/bin/sh
 # Options are matched anywhere: host Git inserts its own before them.
+{GIT_STUB_SUBCOMMAND}
 # Branch-existence lookups see only the published `main` review target.
-if [ "$1" = "ls-remote" ]; then
+if [ "$cmd" = "ls-remote" ]; then
   case " $* " in
     *" --refs "*)
-      published_hash=$('{}' rev-parse HEAD)
+      published_hash=$(GIT_DIR="$(dirname "$GIT_OBJECT_DIRECTORY")" '{}' rev-parse HEAD)
       printf '%s\trefs/heads/main\n%s\trefs/heads/{review_branch_name}\n' "$published_hash" "$published_hash"
       exit 0
       ;;
-    *" --heads "*" main ") printf 'main\trefs/heads/main\n'; exit 0 ;;
+    *" --heads "*" refs/heads/main ") printf '%s\trefs/heads/main\n' "$(GIT_DIR="$(dirname "$GIT_OBJECT_DIRECTORY")" '{}' rev-parse HEAD)"; exit 0 ;;
     *" --heads "*) exit 0 ;;
   esac
 fi
-if [ "$1" = "fetch" ]; then
+if [ "$cmd" = "fetch" ]; then
   case " $* " in *" --no-tags "*) exit 0 ;; esac
 fi
-if [ "$1" = "push" ]; then
+if [ "$cmd" = "push" ]; then
 {push_lease_guard}  {hold_push}
   case " $* " in
     *" --porcelain "*) printf '*\tHEAD:refs/heads/{review_branch_name}\t[new branch]\n' ;;
   esac
-  '{}' update-ref 'refs/remotes/origin/{review_branch_name}' HEAD
   exit 0
 fi
 exec '{}' "$@"
@@ -1211,6 +1213,7 @@ async fn seed_watched_review_request_publish(
 ) -> Result<(), Box<dyn std::error::Error>> {
     seed_review_ready_session(env).await?;
     seed_review_worktree_with_diff(env)?;
+    record_review_session_repository(env).await?;
     seed_successful_review_request_publish(env, ":", ":", "wt/review-s", false)?;
 
     let gh_path = env.stub_bin.join("gh");
@@ -1237,6 +1240,7 @@ async fn seed_pushed_branch_review_request_publish(
 ) -> Result<(), Box<dyn std::error::Error>> {
     seed_review_ready_session(env).await?;
     seed_review_worktree_with_diff(env)?;
+    record_review_session_repository(env).await?;
     seed_successful_review_request_publish(env, ":", ":", "wt/review-s", false)?;
 
     let database = common::open_database(env).await?;

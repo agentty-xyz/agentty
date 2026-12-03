@@ -17,7 +17,7 @@ use testty::region::Region;
 use tokio::sync::oneshot;
 
 use super::fixture::{
-    E2eResult, run_git, seed_rebase_transcript_session_with_delay,
+    E2eResult, GIT_STUB_SUBCOMMAND, run_git, seed_rebase_transcript_session_with_delay,
     seed_session_title_candidate_project,
 };
 use crate::common::{BuilderEnv, FeatureTest, SessionSeed};
@@ -238,7 +238,8 @@ async fn seed_published_session_output_chronology(
     let git_path = env.stub_bin.join("git");
     let script = format!(
         r#"#!/bin/sh
-case "$1" in
+{GIT_STUB_SUBCOMMAND}
+case "$cmd" in
   push)
     if [ -n "${{AGENTTY_TEST_PUSH_GATE:-}}" ]; then
       while [ ! -f "$AGENTTY_TEST_PUSH_GATE/release" ]; do sleep 0.01; done
