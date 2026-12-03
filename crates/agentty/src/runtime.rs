@@ -3,6 +3,7 @@
 //! This parent module intentionally exposes child modules and re-exports
 //! runtime entry APIs.
 
+pub mod auth;
 mod core;
 mod event;
 pub mod headless;

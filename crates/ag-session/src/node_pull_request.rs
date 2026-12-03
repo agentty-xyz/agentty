@@ -120,6 +120,16 @@ pub struct NodePullRequest {
     pub updated_at: i64,
 }
 
+/// The name and email node commits are written and committed under, as
+/// the user saw and allowed them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommitIdentity {
+    /// The name.
+    pub name: String,
+    /// The email.
+    pub email: String,
+}
+
 /// What one session's user decided about publishing its node worktrees.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionNodePublish {
@@ -132,6 +142,9 @@ pub struct SessionNodePublish {
     pub repository_url: String,
     /// Whether the user allowed publishing.
     pub is_enabled: bool,
+    /// The identity node commits are published under, as the user saw it;
+    /// a decision without one allows nothing.
+    pub identity: Option<CommitIdentity>,
     /// When the user decided, in Unix seconds.
     pub decided_at: i64,
 }
@@ -181,6 +194,7 @@ impl ExecutionGraph {
                             | GraphNodeStatus::AwaitingAnswers
                             | GraphNodeStatus::Queued
                             | GraphNodeStatus::Running
+                            | GraphNodeStatus::Uncommitted
                     )
                 )
             })
@@ -239,6 +253,8 @@ impl NodePublishConsent {
         match decision {
             None => Self::Undecided,
             Some(decision) if !decision.is_enabled => Self::Declined,
+            // Allowing publishing names who the commits are published as.
+            Some(decision) if decision.identity.is_none() => Self::Undecided,
             Some(decision)
                 if decision.remote_name == remote_name
                     && decision.repository_url == repository_url =>
@@ -312,6 +328,12 @@ pub enum NodePublishWorktree {
     /// A commit message since its base commit is not in its cleaned form,
     /// and uncleaned history is never published.
     UncleanCommitMessage,
+    /// A commit since its base commit, `commit`, is not written and
+    /// committed by the identity the user allowed.
+    OtherIdentity {
+        /// The commit's ID.
+        commit: String,
+    },
 }
 
 /// Why a node worktree is not published yet.
@@ -347,8 +369,21 @@ pub enum NodePublishWait {
     /// The pull request it stacks on was closed.
     BaseClosed,
     /// A commit message on its branch could mention someone or close an
-    /// issue.
+    /// issue, and the host did not reword it: the branch changed while it
+    /// did, or its pull request is finished.
     UncleanCommitMessage,
+    /// A commit message on its branch could mention someone or close an
+    /// issue, and the host cannot reword it without rewriting a commit it
+    /// did not write.
+    ForeignUncleanCommit,
+    /// A commit message on its branch could mention someone or close an
+    /// issue, and its history holds a commit the host does not rebuild, such
+    /// as a merge.
+    UnrewordableCommitHistory,
+    /// A commit message on its branch could mention someone or close an
+    /// issue, and another worktree without a pull request yet is built on
+    /// its commits, which rewording would leave behind.
+    UncleanCommitUnderDependents,
     /// The worktree it stacks on was pushed again, or its pull request
     /// merged, since this one started: it needs a rebase.
     NeedsRestack,
@@ -391,6 +426,12 @@ pub enum NodePublishWait {
     /// The branch its pull request targets is too far ahead of the commit
     /// it started from for Agentty to check that the remote holds it.
     BaseTooFar,
+    /// A commit on its branch, `commit`, is not written and committed by the
+    /// identity the user allowed publishing under.
+    OtherIdentity {
+        /// The commit's ID.
+        commit: String,
+    },
 }
 
 impl NodePublishWait {
@@ -402,6 +443,12 @@ impl NodePublishWait {
                 return format!(
                     "its Git directory `{found}` is not `{expected}`, the repository Agentty \
                      recorded for this session"
+                );
+            }
+            Self::OtherIdentity { commit } => {
+                return format!(
+                    "its commit `{commit}` is not written and committed by the identity you \
+                     allowed publishing under"
                 );
             }
             Self::LinkedObjects => {
@@ -433,6 +480,18 @@ impl NodePublishWait {
             Self::BaseClosed => "the pull request it builds on was closed",
             Self::UncleanCommitMessage => {
                 "a commit message on its branch is not safe to publish as written"
+            }
+            Self::ForeignUncleanCommit => {
+                "a commit message on its branch is not safe to publish as written, and Agentty \
+                 does not reword commits it did not write"
+            }
+            Self::UnrewordableCommitHistory => {
+                "a commit message on its branch is not safe to publish as written, and its history \
+                 holds a commit Agentty does not rebuild, such as a merge"
+            }
+            Self::UncleanCommitUnderDependents => {
+                "a commit message on its branch is not safe to publish as written, and work built \
+                 on its commits has no pull request to move to the reworded ones"
             }
             Self::NeedsRestack => "needs to be rebased onto the work it builds on",
             Self::ReadFailed => {
@@ -585,6 +644,9 @@ impl NodePublishConsented {
                 NodePublishWait::OtherRepository { found, expected }
             }
             NodePublishWorktree::LinkedObjects => NodePublishWait::LinkedObjects,
+            NodePublishWorktree::OtherIdentity { commit } => {
+                NodePublishWait::OtherIdentity { commit }
+            }
             NodePublishWorktree::LinkedObjectsInfo => NodePublishWait::LinkedObjectsInfo,
             NodePublishWorktree::ObjectAlternates => NodePublishWait::ObjectAlternates,
             NodePublishWorktree::HttpObjectAlternates => NodePublishWait::HttpObjectAlternates,

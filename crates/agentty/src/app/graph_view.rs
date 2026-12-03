@@ -6,8 +6,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
     ExecutionGraphProgress, ExtendGraphBudgetRequest, ForgeKind, GraphControlRequest, GraphNode,
-    GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState,
-    NodePullRequestLine, ResumeExecutionGraphRequest, WithdrawGraphNodeRequest,
+    GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState, NodePullRequest,
+    NodePullRequestLine, NodePullRequestState, NodeStackPlace, ResumeExecutionGraphRequest,
+    STACK_LINK_KEY, STACK_UNAVAILABLE_KEY_PREFIX, WithdrawGraphNodeRequest, node_stack_places,
+    records_in_graph_order,
 };
 use uuid::Uuid;
 
@@ -16,8 +18,10 @@ use super::command_gateway::{
     SessionCallPoolExtension, SessionCommand, SessionMutation,
 };
 use super::{App, SessionManager};
+use crate::app::service::AppServices;
 use crate::app::session::{RECLAIM_MIN_BYTES, session_folder};
 use crate::domain::graph_resource::{ReclaimOffer, format_size};
+use crate::domain::node_commit::NodeCommitProgress;
 use crate::domain::session::SessionId;
 use crate::infra::db::{AppRepositories, TaskWorktreeState};
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
@@ -80,14 +84,51 @@ impl App {
         view.outputs = snapshot.outputs;
         view.kept_worktree = self.selected_kept_worktree(view).await;
         view.pull_requests = self.graph_pull_requests(view).await;
+        view.commits = Self::graph_commits(&self.services, view);
 
         Ok(())
     }
 
+    /// Whether the forge linked `record`'s pull request into a stack without
+    /// a number: its ledger keeps the link key and no unavailable reason. An
+    /// unreadable ledger counts as not linked, since the lines are
+    /// informational.
+    async fn is_linked_unnumbered(&self, record: &NodePullRequest) -> bool {
+        let ledger = self
+            .services
+            .db()
+            .node_pull_requests()
+            .load_node_follow_up(&record.worktree, record.generation)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+
+        ledger.handled_keys.iter().any(|key| key == STACK_LINK_KEY)
+            && !ledger
+                .handled_keys
+                .iter()
+                .any(|key| key.starts_with(STACK_UNAVAILABLE_KEY_PREFIX))
+    }
+
+    /// The commits the selected graph's nodes are making, by node id.
+    fn graph_commits(
+        services: &AppServices,
+        view: &GraphView,
+    ) -> BTreeMap<String, NodeCommitProgress> {
+        view.graph().map_or_default(|graph| {
+            services
+                .graph_activity
+                .node_commits()
+                .of_graph(&view.restore.session_id, &graph.id)
+        })
+    }
+
     /// The pull requests of the selected graph's standalone nodes, by node
-    /// id, as the host stored them. A worktree the host has not decided to
-    /// publish has no record, so its node has none; unreadable records show
-    /// none, since the lines are informational.
+    /// id, as the host stored them, each in its place among the graph's
+    /// stacks. A worktree the host has not decided to publish has no record,
+    /// so its node has none; unreadable records show none, since the lines
+    /// are informational.
     async fn graph_pull_requests(&self, view: &GraphView) -> BTreeMap<String, NodePullRequestLine> {
         let Some(graph) = view.graph() else {
             return BTreeMap::new();
@@ -99,12 +140,61 @@ impl App {
             .list_node_pull_requests(&view.restore.session_id)
             .await
             .unwrap_or_default();
+        let ordered = records_in_graph_order(graph, &records);
+        let mut linked_unnumbered = HashSet::new();
+        for record in &ordered {
+            if record.state == NodePullRequestState::Open
+                && record.stack_number.is_none()
+                && self.is_linked_unnumbered(record).await
+            {
+                linked_unnumbered.insert(record.worktree.clone());
+            }
+        }
+        let places = node_stack_places(&ordered, &linked_unnumbered);
 
-        records
-            .iter()
-            .filter(|record| record.graph_id == graph.id)
-            .map(|record| (record.node_id.clone(), NodePullRequestLine::of(record)))
+        ordered
+            .into_iter()
+            .map(|record| {
+                let place = places.get(&record.worktree).copied().unwrap_or_default();
+
+                (
+                    record.node_id.clone(),
+                    NodePullRequestLine::of(record, place),
+                )
+            })
             .collect()
+    }
+
+    /// The sentence a confirmation adds to say which open pull requests of
+    /// `session_id` stay open when it removes work: all of the session's, or
+    /// only the one of `node`, a graph and node id, when that alone is
+    /// removed. Empty when there is none. Unreadable records say nothing,
+    /// since the sentence is informational and removal never touches them.
+    pub(crate) async fn stay_open_clause(
+        &self,
+        session_id: &str,
+        node: Option<(&str, &str)>,
+    ) -> String {
+        let records = self
+            .services
+            .db()
+            .node_pull_requests()
+            .list_node_pull_requests(session_id)
+            .await
+            .unwrap_or_default();
+        let lines = records
+            .iter()
+            .filter(|record| {
+                node.is_none_or(|(graph_id, node_id)| {
+                    record.graph_id == graph_id && record.node_id == node_id
+                })
+            })
+            // The clause names pull requests only, so their stack place is
+            // not read.
+            .map(|record| NodePullRequestLine::of(record, NodeStackPlace::Alone))
+            .collect::<Vec<_>>();
+
+        NodePullRequestLine::stay_open_clause(&lines)
     }
 
     /// Opens the pull request of the selected node in the browser and says
@@ -182,16 +272,17 @@ impl App {
         self.refresh_graph_worktree_use(session_ids).await;
     }
 
-    /// Updates the open inspector's worktree use when one of `session_ids`
-    /// is its session, as a worktree notice or removal reports it. The rest
-    /// of the snapshot stays as the user inspected it, since actions target
-    /// it.
+    /// Updates the open inspector's worktree use and node commits when one
+    /// of `session_ids` is its session, as a worktree notice or removal, or
+    /// a commit step, reports it. The rest of the snapshot stays as the user
+    /// inspected it, since actions target it.
     pub(crate) async fn refresh_graph_worktree_use(&mut self, session_ids: &HashSet<SessionId>) {
         if let AppMode::ExecutionGraph(view) = &mut self.mode
             && session_ids.contains(view.restore.session_id.as_str())
         {
             view.task_worktrees =
                 SessionManager::task_worktree_usage(&self.services, &view.restore.session_id).await;
+            view.commits = Self::graph_commits(&self.services, view);
         }
     }
 
@@ -606,6 +697,21 @@ impl GraphViewAction {
         }))
     }
 
+    /// A retry of a node whose work is done and uncommitted runs only its
+    /// commit; guidance on it, like any other continuation, runs its turn
+    /// again.
+    fn retry_commit_when_uncommitted(
+        kind: GraphNodeContinuation,
+        status: GraphNodeStatus,
+    ) -> GraphNodeContinuation {
+        match kind {
+            GraphNodeContinuation::Retry if status == GraphNodeStatus::Uncommitted => {
+                GraphNodeContinuation::RetryCommit
+            }
+            kind => kind,
+        }
+    }
+
     /// Builds the mutation that applies this action to `target`, refusing
     /// an action `target` does not take. Every frontend admits the same
     /// mutation for the same action.
@@ -703,7 +809,7 @@ impl GraphViewAction {
                             .ok_or("No execution selected")?
                             .clone(),
                         graph_id: graph.id.clone(),
-                        kind,
+                        kind: Self::retry_commit_when_uncommitted(kind, node.status),
                         node_id: node.node_id.clone(),
                         revision: graph.revision,
                     }),

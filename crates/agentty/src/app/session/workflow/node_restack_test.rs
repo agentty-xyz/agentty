@@ -939,7 +939,13 @@ fn advance_main(fixture: &Fixture, file: &str) -> String {
 }
 
 /// Writes `content` to `file` in the worktree `id` and commits it.
-fn write_commit(fixture: &Fixture, id: &TaskWorktreeId, file: &str, content: &str, message: &str) {
+pub(in crate::app::session::workflow) fn write_commit(
+    fixture: &Fixture,
+    id: &TaskWorktreeId,
+    file: &str,
+    content: &str,
+    message: &str,
+) {
     let folder = fixture.folder(id);
     std::fs::write(folder.join(file), content).expect("file");
     git_in(&folder, &["add", file]);
@@ -993,7 +999,10 @@ async fn finish(fixture: &Fixture, id: &TaskWorktreeId, state: NodePullRequestSt
         .expect("finished");
 }
 
-async fn latest(fixture: &Fixture, id: &TaskWorktreeId) -> ag_session::NodePullRequest {
+pub(in crate::app::session::workflow) async fn latest(
+    fixture: &Fixture,
+    id: &TaskWorktreeId,
+) -> ag_session::NodePullRequest {
     fixture
         .services
         .db()
@@ -1016,7 +1025,7 @@ async fn ledger(fixture: &Fixture, id: &TaskWorktreeId) -> NodeFollowUpLedger {
         .expect("ledger")
 }
 
-fn head_of(fixture: &Fixture, id: &TaskWorktreeId) -> String {
+pub(in crate::app::session::workflow) fn head_of(fixture: &Fixture, id: &TaskWorktreeId) -> String {
     git_in(&fixture.folder(id), &["rev-parse", "HEAD"])
 }
 
@@ -1032,7 +1041,10 @@ fn is_rebasing(fixture: &Fixture, id: &TaskWorktreeId) -> bool {
 }
 
 /// The commit the node's branch holds on `origin`, if it is there.
-fn remote_head(fixture: &Fixture, id: &TaskWorktreeId) -> Option<String> {
+pub(in crate::app::session::workflow) fn remote_head(
+    fixture: &Fixture,
+    id: &TaskWorktreeId,
+) -> Option<String> {
     let origin = fixture.base.with_file_name("origin.git");
     let reference = format!("refs/heads/{}", id.branch());
     let listed = git_in(
@@ -1056,7 +1068,7 @@ fn git_may_fail(folder: &Path, args: &[&str]) -> bool {
 }
 
 /// The lasting chat notice `detail`.
-fn notice(detail: &str) -> String {
+pub(in crate::app::session::workflow) fn notice(detail: &str) -> String {
     TranscriptNotice::PullRequest.format(detail)
 }
 
@@ -1079,9 +1091,10 @@ fn checks_forge(conflict: Result<Option<String>, ()>) -> ag_forge::MockReviewReq
     })
 }
 
-/// Git that runs real Git for every call a publishing run and a restack
-/// make, except those in `instead`, whose expectations the test sets.
-fn real_git(instead: &[&str]) -> ag_git::MockGitClient {
+/// Git that runs real Git for every call a publishing run, a reword, and a
+/// restack make, except those in `instead`, whose expectations the test
+/// sets.
+pub(in crate::app::session::workflow) fn real_git(instead: &[&str]) -> ag_git::MockGitClient {
     let mut git = ag_git::MockGitClient::new();
     let real = |name: &str| !instead.contains(&name);
     git.expect_repo_url()
@@ -1102,12 +1115,24 @@ fn real_git(instead: &[&str]) -> ag_git::MockGitClient {
     }
     git.expect_is_shallow_repository()
         .returning(|folder| RealGitClient.is_shallow_repository(folder));
-    git.expect_object_store_refusal()
-        .returning(|folder, common_dir| RealGitClient.object_store_refusal(folder, common_dir));
+    if real("object_store_refusal") {
+        git.expect_object_store_refusal()
+            .returning(|folder, common_dir| RealGitClient.object_store_refusal(folder, common_dir));
+    }
     git.expect_repository_common_dir()
         .returning(|folder| RealGitClient.repository_common_dir(folder));
-    git.expect_read_commit_range()
-        .returning(|folder, base, head| RealGitClient.read_commit_range(folder, base, head));
+    git.expect_origin_addresses()
+        .returning(|folder| RealGitClient.origin_addresses(folder));
+    if real("read_commit_range") {
+        git.expect_read_commit_range()
+            .returning(|folder, base, head| RealGitClient.read_commit_range(folder, base, head));
+    }
+    if real("reword_commits") {
+        git.expect_reword_commits()
+            .returning(|folder, branch, base, head, messages| {
+                RealGitClient.reword_commits(folder, branch, base, head, messages)
+            });
+    }
     git.expect_head_commit_message()
         .returning(|folder| RealGitClient.head_commit_message(folder));
     git.expect_commit_reaches()

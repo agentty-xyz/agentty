@@ -343,6 +343,39 @@ impl SessionFixtureBuilder {
     }
 }
 
+/// Makes `git_client` name `/tmp/project/.git` as the common Git directory of
+/// any repository, the one a session's pushes and remote reads take their
+/// objects from, and [`TEST_ORIGIN`] as the address its `origin` fetches
+/// from and pushes to, the one they reach.
+pub(crate) fn expect_session_common_dir(git_client: &mut git::MockGitClient) {
+    git_client
+        .expect_repository_common_dir()
+        .returning(|_| Box::pin(async { Ok(PathBuf::from("/tmp/project/.git")) }));
+    git_client
+        .expect_origin_addresses()
+        .returning(|_| Box::pin(async { Ok(Some(test_origin())) }));
+}
+
+/// Makes `git_client` find no `origin` in any repository, so making a
+/// session's worktree records no remote.
+pub(crate) fn expect_no_origin(git_client: &mut git::MockGitClient) {
+    git_client
+        .expect_origin_addresses()
+        .returning(|_| Box::pin(async { Ok(None) }));
+}
+
+/// The address the `origin` of a test repository names.
+pub(crate) const TEST_ORIGIN: &str = "https://github.com/agentty-xyz/agentty.git";
+
+/// The addresses of an `origin` at [`TEST_ORIGIN`], as the host records
+/// them.
+pub(crate) fn test_origin() -> git::RemoteAddresses {
+    git::RemoteAddresses {
+        fetch_url: TEST_ORIGIN.to_string(),
+        push_urls: vec![TEST_ORIGIN.to_string()],
+    }
+}
+
 /// Starts an in-process relay on a free loopback port, for remote control
 /// to register with.
 pub(crate) async fn start_relay() -> ag_relay::RelayHandle {

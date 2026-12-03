@@ -23,10 +23,13 @@ async fn explicit_push_reports_updates_and_already_current_remote() -> Result<()
     run_git(remote.path(), &["init", "--bare"])?;
     run_git(
         local.path(),
-        &["remote", "add", "review", &remote.path().to_string_lossy()],
+        &["remote", "add", "origin", &remote.path().to_string_lossy()],
     )?;
-    run_git(local.path(), &["config", "branch.main.remote", "review"])?;
     let client = RealGitClient;
+    let recorded = client
+        .origin_addresses(local.path().to_path_buf())
+        .await?
+        .ok_or("origin is configured")?;
 
     let mut last_pushed: Option<String> = None;
     for (content, expected_update) in [
@@ -48,6 +51,8 @@ async fn explicit_push_reports_updates_and_already_current_remote() -> Result<()
         let pushed = client
             .push_session_branch(
                 local.path().to_path_buf(),
+                fs::canonicalize(local.path().join(".git"))?,
+                recorded.clone(),
                 "review/topic".to_string(),
                 expectation,
             )
@@ -60,7 +65,7 @@ async fn explicit_push_reports_updates_and_already_current_remote() -> Result<()
             SessionBranchPush::Pushed {
                 outcome: ag_git::BranchPushOutcome {
                     updated: expected_update,
-                    upstream_reference: "review/review/topic".to_string(),
+                    upstream_reference: "origin/review/topic".to_string(),
                 },
                 commit: head.clone(),
             }
@@ -107,12 +112,18 @@ async fn push_runs_no_pre_push_hook_wherever_it_is_installed() -> Result<(), Box
         fs::set_permissions(&path, permissions)?;
     }
     let client = RealGitClient;
+    let recorded = client
+        .origin_addresses(local.clone())
+        .await?
+        .ok_or("origin is configured")?;
 
     // Act
     run_git(&local, &["config", "core.hooksPath", ".githooks"])?;
     client
         .push_session_branch(
             local.clone(),
+            fs::canonicalize(local.join(".git"))?,
+            recorded.clone(),
             "worktree-hooks".to_string(),
             SessionPushExpectation::Absent,
         )
@@ -125,6 +136,8 @@ async fn push_runs_no_pre_push_hook_wherever_it_is_installed() -> Result<(), Box
     client
         .push_session_branch(
             local.clone(),
+            fs::canonicalize(local.join(".git"))?,
+            recorded,
             "trusted-hooks".to_string(),
             SessionPushExpectation::Unknown,
         )

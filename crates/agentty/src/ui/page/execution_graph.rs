@@ -2,7 +2,9 @@
 
 use std::fmt::Write as _;
 
-use ag_session::{EnvId, ForgeKind, GraphNodePlacement, GraphNodeStatus, NodePullRequestLine};
+use ag_session::{
+    EnvId, ForgeKind, GraphNode, GraphNodePlacement, GraphNodeStatus, NodePullRequestLine,
+};
 use ag_tui_text::text_util::{
     borrowed_paint_line, split_line_at_width, truncate_with_ellipsis,
     wrap_lines_breaking_long_words,
@@ -14,6 +16,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::domain::graph_resource::{MeasuredSize, ReclaimOffer};
+use crate::domain::node_commit::NodeCommitProgress;
 use crate::presentation::execution_graph::{
     FOCUSED_REVIEW_NOTE, GraphEditKind, GraphEditor, GraphView, OWNED_WORKTREE_CANCEL_DROPS,
     PROPOSAL_REPLY_HINT, QUESTION_REPLY_HINT, UNAVAILABLE_STATUS_LABEL, blocked_reason_labels,
@@ -39,6 +42,10 @@ pub(crate) fn render(
     view: &GraphView,
     markdown: &MarkdownRenderCache,
 ) {
+    let editor_label = view
+        .editor
+        .as_ref()
+        .map(|editor| (editor, editor_label(view, editor)));
     let panes = Layout::vertical([
         Constraint::Length(3),
         Constraint::Min(0),
@@ -52,8 +59,15 @@ pub(crate) fn render(
 
                 u16::try_from(listing + 9).unwrap_or(u16::MAX)
             }
-            Some(_) if view.notice.is_empty() => 9,
-            Some(_) => 13,
+            Some(_) => {
+                let label_rows = editor_label
+                    .as_ref()
+                    .map_or(0, |(_, label)| label_height(label, area.width));
+                // The label keeps three rows; a longer one grows the pane.
+                let extra_rows = label_rows.saturating_sub(EDITOR_LABEL_ROWS);
+
+                extra_rows.saturating_add(if view.notice.is_empty() { 9 } else { 13 })
+            }
             None => 7,
         }),
     ])
@@ -96,8 +110,8 @@ pub(crate) fn render(
         view,
         markdown,
     );
-    if let Some(editor) = &view.editor {
-        render_editor(frame, panes[2], view, editor);
+    if let Some((editor, label)) = &editor_label {
+        render_editor(frame, panes[2], view, editor, label);
     } else {
         let rows = control_rows(
             &actions(view),
@@ -167,7 +181,7 @@ fn node_list(view: &GraphView, order: &[GraphNodePlacement], width: usize) -> St
     order.iter().fold(String::new(), |mut text, placement| {
         let node = &progress.nodes[placement.index];
         let row = format!(
-            "{} {}{}: {:?}",
+            "{} {}{}: {:?}{}",
             if placement.index == view.selected_node {
                 ">"
             } else {
@@ -175,7 +189,9 @@ fn node_list(view: &GraphView, order: &[GraphNodePlacement], width: usize) -> St
             },
             if placement.is_child { CHILD_INDENT } else { "" },
             node.node_id,
-            node.status
+            node.status,
+            view.commit_of(&node.node_id)
+                .map_or_default(|commit| format!(", {}", commit.label()))
         );
         let children = ChildrenProgress::of(
             &graph.nodes,
@@ -264,11 +280,21 @@ fn render_details(frame: &mut Frame, area: Rect, view: &GraphView, markdown: &Ma
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &GraphEditor) {
-    let label = match editor.kind {
+/// Rows the label of an editor has at least.
+const EDITOR_LABEL_ROWS: u16 = 3;
+
+/// Rows `label` takes wrapped to `width` columns.
+fn label_height(label: &str, width: u16) -> u16 {
+    u16::try_from(wrap_lines_breaking_long_words(label, usize::from(width)).len())
+        .unwrap_or(u16::MAX)
+}
+
+/// What the editor asks of the user, in the words of its kind.
+fn editor_label(view: &GraphView, editor: &GraphEditor) -> String {
+    match editor.kind {
         GraphEditKind::Reply => "Reply to selected task (Enter sends; Esc cancels)".into(),
         GraphEditKind::Cancel => format!(
-            "Type cancel, then Enter to cancel this graph{}",
+            "Type cancel, then Enter to cancel this graph{}{}",
             if view.graph().is_some_and(|graph| {
                 graph.nodes.iter().any(|node| {
                     node.parent_id.is_none() && matches!(node.env_id, EnvId::TaskWorktree(_))
@@ -278,25 +304,30 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
                  committed, unless they hold commits"
             } else {
                 ""
-            }
+            },
+            following_sentence(&view.graph_stay_open_clause())
         ),
         GraphEditKind::CancelNode => format!(
             "Type cancel, then Enter to stop running node {}; the rest of the graph keeps \
              running{}",
             view.node().map_or_default(|node| node.node_id.as_str()),
             if view.action_target().owns_worktree() {
-                format!(". {OWNED_WORKTREE_CANCEL_DROPS}")
+                format!(
+                    ". {OWNED_WORKTREE_CANCEL_DROPS}{}",
+                    following_sentence(&view.node_stay_open_clause())
+                )
             } else {
                 String::new()
             }
         ),
         GraphEditKind::DiscardWorktree => format!(
             "Type discard, then Enter to delete the worktree of node {}, its branch {}, and the \
-             work in them that nothing else keeps: its commits and uncommitted changes",
+             work in them that nothing else keeps: its commits and uncommitted changes{}",
             view.node().map_or_default(|node| node.node_id.as_str()),
             view.kept_worktree
                 .as_ref()
-                .map_or_default(|kept| kept.id.branch())
+                .map_or_default(|kept| kept.id.branch()),
+            following_sentence(&view.node_stay_open_clause())
         ),
         GraphEditKind::ReclaimSpace => {
             let summary = view
@@ -319,14 +350,33 @@ fn render_editor(frame: &mut Frame, area: Rect, view: &GraphView, editor: &Graph
         GraphEditKind::Withdraw => view
             .withdrawal_preview()
             .map_or_default(|preview| preview.prompt()),
-    };
+    }
+}
+
+/// `clause` as a sentence that follows a label that ends without a period,
+/// or nothing when it is empty.
+fn following_sentence(clause: &str) -> String {
+    if clause.is_empty() {
+        String::new()
+    } else {
+        format!(". {clause}")
+    }
+}
+
+fn render_editor(
+    frame: &mut Frame,
+    area: Rect,
+    view: &GraphView,
+    editor: &GraphEditor,
+    label: &str,
+) {
     if editor.kind == GraphEditKind::ReclaimSpace {
-        render_reclaim_confirmation(frame, area, view, editor, &label);
+        render_reclaim_confirmation(frame, area, view, editor, label);
 
         return;
     }
     let editor_areas = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(label_height(label, area.width).max(EDITOR_LABEL_ROWS)),
         Constraint::Min(3),
         Constraint::Length(if view.notice.is_empty() { 1 } else { 5 }),
     ])
@@ -455,7 +505,17 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
         actions.push(QUESTION_REPLY_HINT);
     }
     if view.can_retry() {
-        actions.push("t retry node");
+        // An uncommitted node keeps its finished work, which `t` commits.
+        actions.push(
+            if view
+                .node()
+                .is_some_and(|node| node.status == GraphNodeStatus::Uncommitted)
+            {
+                "t retry commit"
+            } else {
+                "t retry node"
+            },
+        );
     }
     if view.can_withdraw() {
         actions.push("d withdraw node");
@@ -507,7 +567,7 @@ fn push_orchestrator_hint(view: &GraphView, actions: &mut Vec<&'static str>) {
 }
 
 /// The details lines of a node's pull request: what it is, its address,
-/// the branch it merges into, and its stack once it is in one.
+/// and the branch it merges into with its place among the graph's stacks.
 fn pull_request_details(line: &NodePullRequestLine) -> String {
     let label = match line.forge {
         Some(ForgeKind::GitLab) => "Merge request",
@@ -517,12 +577,31 @@ fn pull_request_details(line: &NodePullRequestLine) -> String {
     if let Some(url) = &line.url {
         let _ = writeln!(text, "Address: {url}");
     }
-    let _ = writeln!(text, "Base: {}", line.base);
-    if let Some(stack) = line.stack_number {
-        let _ = writeln!(text, "Stack: {stack}");
+    match line.stack.wording() {
+        Some(place) => {
+            let _ = writeln!(text, "Base: {} ({place})", line.base);
+        }
+        None => {
+            let _ = writeln!(text, "Base: {}", line.base);
+        }
     }
 
     text
+}
+
+/// The `Children:` line of node `node_id` with its progress, or nothing for a
+/// node without children.
+fn children_details(view: &GraphView, nodes: &[GraphNode], node_id: &str) -> String {
+    let Some(progress) = ChildrenProgress::of(nodes, view.progress.as_ref(), node_id) else {
+        return String::new();
+    };
+    let children = nodes
+        .iter()
+        .filter(|child| child.parent_id.as_deref() == Some(node_id))
+        .map(|child| child.id.as_str())
+        .collect::<Vec<_>>();
+
+    format!("Children: {} ({})\n", children.join(", "), progress.label())
 }
 
 fn details(view: &GraphView) -> String {
@@ -559,20 +638,7 @@ fn details(view: &GraphView) -> String {
     if let Some(line) = view.pull_request_of(&node.id) {
         text.push_str(&pull_request_details(line));
     }
-    if let Some(progress) = ChildrenProgress::of(&graph.nodes, view.progress.as_ref(), &node.id) {
-        let children = graph
-            .nodes
-            .iter()
-            .filter(|child| child.parent_id.as_deref() == Some(node.id.as_str()))
-            .map(|child| child.id.as_str())
-            .collect::<Vec<_>>();
-        let _ = writeln!(
-            text,
-            "Children: {} ({})",
-            children.join(", "),
-            progress.label()
-        );
-    }
+    text.push_str(&children_details(view, &graph.nodes, &node.id));
     if view.is_focused_review() {
         text.push_str(FOCUSED_REVIEW_NOTE);
         text.push('\n');
@@ -600,6 +666,18 @@ fn details(view: &GraphView) -> String {
         };
         for reason in blocked_reason_labels(progress) {
             let _ = writeln!(text, "{prefix}{reason}");
+        }
+        for line in view
+            .commit_of(&progress.node_id)
+            .map_or_default(NodeCommitProgress::detail_lines)
+        {
+            let _ = writeln!(text, "{line}");
+        }
+        if progress.status == GraphNodeStatus::Uncommitted {
+            let _ = writeln!(
+                text,
+                "Work done, not committed: `t` commits it again without running the turn"
+            );
         }
         if let Some(error) = &progress.last_error {
             let _ = writeln!(text, "Error: {error}");

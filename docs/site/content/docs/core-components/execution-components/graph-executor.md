@@ -54,6 +54,52 @@ again when one of its nodes settles, a resource it waited for frees, or the host
 `rescan`, and reloads the graph each time. With `with_wave_limit`, each wave settles
 first.
 
+## Node Commits
+
+A writer's turn ends through the session's post-turn effects, whose commit steps belong
+to the node, not to the session chat, in the session worktree and in a task worktree
+alike:
+
+| Where             | What it shows                                                                  |
+| ----------------- | ------------------------------------------------------------------------------ |
+| Graph row         | The step: `committing`, or `fixing a commit failure, attempt N/M`              |
+| Node details      | The step and each failed attempt with its first error line                     |
+| Session status    | Nothing: no `Committing...` label, and no attempt headers in the transcript    |
+| Chat, on success  | One `[Commit]` notice that names the node (and its branch in a task worktree)  |
+| Chat, on failure  | One `[Commit Error]` notice that names the node, the hook, and its first error |
+| Orchestrator, too | The node's settled event, whose failure carries the same words                 |
+
+The failure line names the failed `pre-commit` hook and the first line of its output,
+cleaned like any other excerpt: hidden characters are removed, credentials are redacted,
+and it is shortened. A commit that fails for another reason reports its own first line.
+The node's attempts are not written to any transcript.
+
+A hook that cannot run at all, because a tool it starts is missing from the commit
+environment, is reported as an environment problem on the first attempt: commit
+assistance edits files, which cannot install the tool, so it spends no attempt.
+
+### Retrying Only the Commit
+
+A node whose turn succeeded and whose follow-up steps then failed keeps its saved
+response. The node waits as `Uncommitted`, which says its work is done and uncommitted,
+instead of `Failed`:
+
+- Its graph stays `Blocked` or `Paused`, so it stays resumable, instead of failing.
+- Its dependents wait, as they do for a failed prerequisite.
+- A retry (`t` in the inspector, or `Retry` in the session API) runs only those steps on
+  the saved response: no turn, no provider call for it, and no second charge of its
+  usage. The attempt commits on top of the work in the node's worktree and settles the
+  node with the saved response.
+- A retry that fails again leaves the node `Uncommitted`, so it can be retried again.
+  Revision guidance on the node still runs its turn again.
+- The turn's notes were not saved with its response, so a retry that only commits adds
+  none to the session notes.
+- The orchestrator has no retry directive, so it cannot ask for this retry.
+
+The state is derived, not stored: a node is uncommitted while its latest execution
+failed after its turn was saved, which covers an interrupted application too. See the
+[execution graph](@/docs/core-components/durable-components/execution-graph.md#node-states).
+
 ## Contexts and Lanes
 
 `GraphContext::TaskConversation` gives each node its own task, whose attempts keep an
@@ -109,6 +155,10 @@ A run turns terminal before settlement stores its response, so hosts sample
 running. A finished run without a response that no live executor owns, such as after a
 restart or a failed store, stays failed until an explicit retry.
 
-See [Run Worker](@/docs/core-components/execution-components/run-worker.md) for budgets
-and [Execution Graphs](@/docs/architecture/execution-graphs.md#static-dispatch) for the
+See [Run Worker](@/docs/core-components/execution-components/run-worker.md) for budgets,
+[Graph Node API](@/docs/core-components/execution-components/graph-node-api.md) for what
+a node receives and returns, and
+[Execution Graphs](@/docs/architecture/execution-graphs.md#static-dispatch) for the
 design reasons.
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components fit together.

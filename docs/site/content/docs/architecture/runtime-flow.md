@@ -71,6 +71,14 @@ its session through the session API. It treats a message as settled only when th
 status is Review or Question, no progress line or queued work remains, and no focused
 review is preparing or running.
 
+<a id="architecture-runtime-flow-auth-login"></a> `agentty auth login` builds no `App`:
+it takes the Agentty root and opens the database, then runs the device sign-in that the
+`Platform` tab runs, from `app/platform_sign_in.rs`, printing each step instead of
+projecting it into the tab. Both save the token through the same functions, so a sign-in
+either one saved is the other's. `agentty auth logout` likewise takes the root and runs
+the tab's sign-out from the same file: forgetting the saved sign-in, then removing the
+registration and revoking the token.
+
 ## Data Channels
 
 <a id="architecture-runtime-flow-channels"></a>
@@ -120,7 +128,17 @@ from the project's role before a terminal switch is discarded; a switch clears b
 pages' git statuses until the poll of their new role reports. The background
 review-request refresh still covers the active project only, so a viewed page's linked
 review requests and watched sessions wait for their project to become active, or for its
-sync, which refreshes them.
+sync, which refreshes them. Beside each scheduled review-request pass, the orchestrator
+also polls the open node pull requests of the active page's sessions, at most four forge
+reads per pass, and sends each reading as `AppEvent::NodePullRequestPolled`; the reducer
+stores the readings of the current context's generation and writes the notice of a merge
+or close it recorded, as
+[Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md#polling)
+describes. It then follows up each reading's failed checks or conflict: it stores the
+follow-up ledger first, then appends a fixer node to the owner's graph and continues it,
+or sends a rerun to the forge from a detached task, as
+[Checks Follow-up](@/docs/core-components/durable-components/node-pull-request.md#checks-follow-up)
+describes.
 
 <a id="architecture-runtime-flow-remote-control"></a> The
 [remote-control](@/docs/usage/remote-control.md) server, which serves devices over the
@@ -446,42 +464,51 @@ work; it does not submit an empty reply.
 | Node worktree publishing check      | Pass settling a graph with a standalone node; startup |
 
 <a id="architecture-runtime-flow-platform-sync"></a> While the account answer enables a
-platform's Sync, a session's first message records a `checking` row and sends its start
-request in the background, beside workspace preparation. Every start of a first turn,
-direct or through a prepared prompt, checks that row and holds the prompt until the
-`PlatformTaskUpdated` event resolves it: a held task or a failure starts the session, a
-conflict waits for the user, whether or not Sync is on by then. Forks reply instead of
-starting, so they take no task. An answer stores its claim only while the sign-in it was
-sent under lasts, even if an account check in between read Sync as off, and the session
-then starts from its workspace preparation, which takes over the kept prompt and keeps
-it with its images when the start fails. Turn start and end events report activity, and
-each session reload finishes or releases the claims this platform issued for sessions
-that reached `Merged`, `Done`, or `Canceled`, taking each claim from its row first so it
-is sent once. Startup marks unanswered starts `interrupted` instead of repeating them,
-and moves the kept prompt of an answered start that never ran into a failed workspace
-preparation. The row also keeps the milestone of the task the session holds, which a
-fork copies into a row of its own without the task or claim; each session, task-agent,
-and graph-node turn reads it into `TurnRequest::task_milestone`, and every channel
-prepends it, fenced as reference data, beside the response style.
+platform's Sync and the session's project names a Sync project, a session's first
+message records a `checking` row and sends its start request in the background, beside
+workspace preparation. Every start of a first turn, direct or through a prepared prompt,
+checks that row and holds the prompt until the `PlatformTaskUpdated` event resolves it:
+a held task or a failure starts the session, a conflict waits for the user, whether or
+not Sync is on by then. Forks reply instead of starting, so they take no task. An answer
+stores its claim only while the sign-in it was sent under lasts, even if an account
+check in between read Sync as off, and the session then starts from its workspace
+preparation, which takes over the kept prompt and keeps it with its images when the
+start fails. Turn start and end events report activity, and each session reload finishes
+or releases the claims this platform issued for sessions that reached `Merged`, `Done`,
+or `Canceled`, taking each claim from its row first so it is sent once. Startup marks
+unanswered starts `interrupted` instead of repeating them, and moves the kept prompt of
+an answered start that never ran into a failed workspace preparation. The row also keeps
+the milestone of the task the session holds, which a fork copies into a row of its own
+without the task or claim; each session, task-agent, and graph-node turn reads it into
+`TurnRequest::task_milestone`, and every channel prepends it, fenced as reference data,
+beside the response style.
 
 The node worktree publishing check runs once per session at a time; a request while it
 runs makes it go once more. A read it needs that fails is a wait saying so, never an
 earlier status. A worktree whose Env gate a host step holds waits, and a separate task
 checks the session again once the step lets go. It keeps what it found in memory and
-pushes each worktree that may be published in the hold of its gate that read it.
+pushes each worktree that may be published in the hold of its gate that read it. A
+worktree whose commit messages are not in their cleaned form is first
+[reworded](@/docs/core-components/durable-components/node-pull-request.md#rewording)
+under the gate for writing, and read once more.
 
-After a check of a session that may publish, the same run restacks its node branches, as
-[Restacking](@/docs/architecture/execution-graphs.md#restacking) plans them: a branch
-built on a node that pushed a new commit, and a branch on the base branch whose open
-pull request the forge reports conflicting with it, onto that branch's fetched tip. Each
-restack holds the worktree's Env gate for writing, reads the worktree again, stores the
-restack, rebases with `rebase_onto_start`, and ends it at once: a finished rebase makes
-the run go once more, which pushes the branch under the lease of the commit pushed
-before, so its pull request stays. A rebase that stops for conflicts is aborted, the
-base is put back, and the onto commit goes into the pull request's follow-up ledger, so
-the same move is not tried again; the chat and the record say so once. Startup ends a
-restack a crash left before it reconciles the worktrees, as `recover_restack` decides; a
-stuck one stays stored, which keeps its worktree, and says so once.
+After a check of a session that may publish, the same run links each chain of open node
+pull requests that gained a member into a GitHub stack, as
+[Pull Request Stacks](@/docs/core-components/durable-components/node-pull-request.md#pull-request-stacks)
+describes; a link the forge does not make leaves the bases as they were opened. It then
+restacks its node branches, as
+[Restacking](@/docs/core-components/durable-components/node-pull-request.md#restacking)
+plans them: a branch built on a node that pushed a new commit, and a branch on the base
+branch whose open pull request the forge reports conflicting with it, onto that branch's
+fetched tip. Each restack holds the worktree's Env gate for writing, reads the worktree
+again, stores the restack, rebases with `rebase_onto_start`, and ends it at once: a
+finished rebase makes the run go once more, which pushes the branch under the lease of
+the commit pushed before, so its pull request stays. A rebase that stops for conflicts
+is aborted, the base is put back, and the onto commit goes into the pull request's
+follow-up ledger, so the same move is not tried again; the chat and the record say so
+once. Startup ends a restack a crash left before it reconciles the worktrees, as
+`recover_restack` decides; a stuck one stays stored, which keeps its worktree, and says
+so once.
 
 All model-backed tasks use `RunClient` or `SessionRunClient`. Commit hooks, which need
 no model, run through `SessionCommandClient` from `RuntimeConfig::session_commands`
@@ -646,18 +673,19 @@ Host work outside turns has its own roots. Export starts after the database open
 as `agentty.db.open_ms`, and ends once the `App` is assembled, before the runtime loop;
 its phases are `project.load`, `agents.detect`, `runs.recover`, `sessions.load`, and
 `review_watch.resume`. Each sync orchestrator pass is one `sync.refresh` with
-`git.fetch`, `sync.branch_status`, and `sync.review_requests` phases, and each viewed
-project's pass is its own `sync.refresh`, marked `agentty.sync.viewed_project`, without
-review requests; failed fetches and tracking queries fail their phase while the
-best-effort snapshot is still emitted, and superseded passes end canceled. A failed
-`git.fetch` records a content-free `error.type` of `auth`, `network`, `timeout`, or
-`other` with its consecutive failure count, and further fetches for that project back
-off exponentially; a pass that skips its fetch records `agentty.sync.fetch_backed_off`,
-or `agentty.sync.fetch_deferred_for_sync` or `agentty.sync.fetch_deferred_for_pass`
-while the project's sync or another pass of it runs, instead of a `git.fetch` phase.
-`sync.branch_status` reuses a session's ahead/behind and conflict comparison while its
-branch and base tips are unchanged. Manual sync runs under `project.sync_main`, which
-parents its review refresh and conflict-assistance utilities. The foreground loop
-measures busy time from each wake-up through the following draw with the injected clock
-and exports `ui.slow_cycle` only when it reaches 50 ms, recording per-phase
-milliseconds, the handled event count, and the dominant `agentty.ui.phase`.
+`git.fetch`, `sync.branch_status`, `sync.review_requests`, and `sync.node_pull_requests`
+phases, and each viewed project's pass is its own `sync.refresh`, marked
+`agentty.sync.viewed_project`, without review requests; failed fetches and tracking
+queries fail their phase while the best-effort snapshot is still emitted, and superseded
+passes end canceled. A failed `git.fetch` records a content-free `error.type` of `auth`,
+`network`, `timeout`, or `other` with its consecutive failure count, and further fetches
+for that project back off exponentially; a pass that skips its fetch records
+`agentty.sync.fetch_backed_off`, or `agentty.sync.fetch_deferred_for_sync` or
+`agentty.sync.fetch_deferred_for_pass` while the project's sync or another pass of it
+runs, instead of a `git.fetch` phase. `sync.branch_status` reuses a session's
+ahead/behind and conflict comparison while its branch and base tips are unchanged.
+Manual sync runs under `project.sync_main`, which parents its review refresh and
+conflict-assistance utilities. The foreground loop measures busy time from each wake-up
+through the following draw with the injected clock and exports `ui.slow_cycle` only when
+it reaches 50 ms, recording per-phase milliseconds, the handled event count, and the
+dominant `agentty.ui.phase`.

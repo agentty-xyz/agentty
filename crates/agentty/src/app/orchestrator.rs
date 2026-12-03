@@ -644,7 +644,7 @@ struct Publication {
 /// How many nodes of `snapshot`'s graphs still have to run or settle: those
 /// pending, queued, running, or waiting for answers, in graphs neither
 /// completed nor canceled.
-fn unsettled_nodes(snapshot: &SessionGraphSnapshot) -> usize {
+pub(crate) fn unsettled_nodes(snapshot: &SessionGraphSnapshot) -> usize {
     snapshot
         .graphs
         .iter()
@@ -1635,7 +1635,18 @@ impl App {
                 continue;
             }
             let worktree = if *in_own_worktree {
-                format!(" {OWNED_WORKTREE_CANCEL_DROPS}.")
+                let open_pull_requests = self
+                    .stay_open_clause(session_id.as_str(), Some((graph_id, node_id)))
+                    .await;
+
+                format!(
+                    " {OWNED_WORKTREE_CANCEL_DROPS}.{}",
+                    if open_pull_requests.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {open_pull_requests}")
+                    }
+                )
             } else {
                 String::new()
             };

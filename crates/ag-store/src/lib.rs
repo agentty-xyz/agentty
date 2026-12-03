@@ -44,11 +44,11 @@ pub use execution_graph::{MockGraphProposalRepository, MockGraphRepository};
 #[cfg(any(test, feature = "test-utils"))]
 pub use node_pull_request::MockNodePullRequestRepository;
 pub use node_pull_request::{
-    NODE_FOLLOW_UP_KEY_MAX_CHARS, NODE_FOLLOW_UP_KEYS_MAX, NODE_PUBLISH_PROBLEM_MAX_CHARS,
-    NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS, NODE_PULL_REQUEST_STATUS_MAX_CHARS,
-    NODE_PULL_REQUEST_TITLE_MAX_CHARS, NODE_PULL_REQUEST_URL_MAX_CHARS, NodeFollowUpLedger,
-    NodePublishIntent, NodePublishTransition, NodePullRequestFound, NodePullRequestRepository,
-    NodePullRequestStatus,
+    COMMIT_IDENTITY_MAX_CHARS, NODE_FOLLOW_UP_KEY_MAX_CHARS, NODE_FOLLOW_UP_KEYS_MAX,
+    NODE_PUBLISH_PROBLEM_MAX_CHARS, NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS,
+    NODE_PULL_REQUEST_STATUS_MAX_CHARS, NODE_PULL_REQUEST_TITLE_MAX_CHARS,
+    NODE_PULL_REQUEST_URL_MAX_CHARS, NodeFollowUpLedger, NodePublishIntent, NodePublishTransition,
+    NodePullRequestFound, NodePullRequestRepository, NodePullRequestStatus,
 };
 pub use operation::{OperationRepository, SessionOperationRow};
 pub use platform_task::{
@@ -68,7 +68,8 @@ pub use sandbox_escape::SandboxEscapeRepository;
 pub use session::{
     ForkSessionSnapshot, LEGACY_SESSION_AGENT_CLEAR_MARKER, PersistedSessionCreation,
     SessionAgentModelRow, SessionDetailRow, SessionFocusedReviewRow, SessionListRow,
-    SessionMessageRow, SessionRepository, SessionReviewAuditRow, SessionRow, SessionTurnMetadata,
+    SessionMessageRow, SessionRemote, SessionRepository, SessionReviewAuditRow, SessionRow,
+    SessionTurnMetadata,
 };
 pub use session_document::SessionDocumentRepository;
 #[cfg(any(test, feature = "test-utils"))]

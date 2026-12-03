@@ -19,6 +19,7 @@ fn node(id: &str, error_chars: usize) -> OrchestratorBriefNode {
         error: Some("e".repeat(error_chars)),
         id: id.into(),
         parent: Some("parent".into()),
+        pull_request: Some("PR #12 draft".into()),
         status: "pending".into(),
         waiting: Some("Waiting for a worktree (10 of 10 in use)".into()),
     }
@@ -158,10 +159,11 @@ fn agents_waiting_items_and_notes_are_cut_to_their_bounds() {
 }
 
 #[test]
-fn errors_are_cut_and_settled_graphs_show_only_ids_and_statuses() {
+fn errors_and_pull_requests_are_cut_and_settled_graphs_show_only_ids_statuses_and_pull_requests() {
     // Arrange
     let mut running = graph(1, 1, false);
     running.nodes[0].error = Some("e".repeat(300));
+    running.nodes[0].pull_request = Some("p".repeat(300));
     let brief = OrchestratorBrief {
         graphs: vec![running, graph(2, 2, true)],
         limits: limits(),
@@ -180,15 +182,24 @@ fn errors_are_cut_and_settled_graphs_show_only_ids_and_statuses() {
         Some(OrchestratorBrief::NODE_ERROR_MAX_CHARS)
     );
     assert_eq!(
+        bounded.graphs[0].nodes[0]
+            .pull_request
+            .as_deref()
+            .map(|pull_request| pull_request.chars().count()),
+        Some(OrchestratorBrief::NODE_PULL_REQUEST_MAX_CHARS)
+    );
+    assert_eq!(
         bounded.graphs[1].nodes,
         [
             OrchestratorBriefNode {
                 id: "n0".into(),
+                pull_request: Some("PR #12 draft".into()),
                 status: "pending".into(),
                 ..OrchestratorBriefNode::default()
             },
             OrchestratorBriefNode {
                 id: "n1".into(),
+                pull_request: Some("PR #12 draft".into()),
                 status: "pending".into(),
                 ..OrchestratorBriefNode::default()
             },
@@ -196,7 +207,7 @@ fn errors_are_cut_and_settled_graphs_show_only_ids_and_statuses() {
     );
     assert_eq!(
         json!(bounded.graphs[1].nodes[0]),
-        json!({"id": "n0", "status": "pending"})
+        json!({"id": "n0", "pull_request": "PR #12 draft", "status": "pending"})
     );
 }
 

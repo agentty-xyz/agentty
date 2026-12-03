@@ -670,6 +670,12 @@ fn reconciliation_drops_a_canceled_owners_changes_only_for_a_confirmed_cancel() 
         (GraphNodeStatus::AwaitingAnswers, true),
         (GraphNodeStatus::Pending, false),
     ]);
+    // The work of an uncommitted node waits in its worktree for a retry.
+    let uncommitted = progress([
+        (GraphNodeStatus::Uncommitted, true),
+        (GraphNodeStatus::Uncommitted, true),
+        (GraphNodeStatus::Uncommitted, true),
+    ]);
     let in_state = |state| TaskWorktreeRow {
         state,
         ..ready_row("api", true)
@@ -705,6 +711,7 @@ fn reconciliation_drops_a_canceled_owners_changes_only_for_a_confirmed_cancel() 
         removal_reason(&ready_row("docs", true), &stopped, false, &unconfirmed),
         removal_reason(&ready_row("api", true), &running, false, &confirmed),
         removal_reason(&ready_row("ui", true), &running, false, &unconfirmed),
+        removal_reason(&ready_row("api", true), &uncommitted, false, &confirmed),
     ];
     let reasons = decisions
         .iter()
@@ -723,6 +730,7 @@ fn reconciliation_drops_a_canceled_owners_changes_only_for_a_confirmed_cancel() 
             Some(TaskWorktreeRemovalReason::OwnerCanceled),
             Some(TaskWorktreeRemovalReason::OwnerStopped),
             Some(TaskWorktreeRemovalReason::OwnerStopped),
+            None,
             None,
             None,
         ]

@@ -444,6 +444,8 @@ fn every_graph_state_has_a_snake_case_name() {
         (GraphNodeStatus::Queued, "queued"),
         (GraphNodeStatus::Running, "running"),
         (GraphNodeStatus::Succeeded, "succeeded"),
+        // An uncommitted node waits for a retry as a failed one does.
+        (GraphNodeStatus::Uncommitted, "failed"),
         // No wire status names a withdrawal yet; the node never runs.
         (GraphNodeStatus::Withdrawn, "cancelled"),
     ];

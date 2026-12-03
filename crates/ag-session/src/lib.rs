@@ -20,6 +20,7 @@ mod node_pull_request;
 mod node_pull_request_line;
 mod node_pull_request_text;
 mod node_restack;
+mod node_reword;
 mod node_stack;
 mod orchestration;
 mod project;
@@ -98,7 +99,7 @@ pub use node_publish::{
     NodeRemoteRefusal,
 };
 pub use node_pull_request::{
-    NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
+    CommitIdentity, NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
     NodePublishOnForge, NodePublishOnRemote, NodePublishReadiness, NodePublishWait,
     NodePublishWorktree, NodePublishWorktreeChecked, NodePullRequest, NodePullRequestState,
     SessionNodePublish,
@@ -110,7 +111,14 @@ pub use node_restack::{
     RestackPlan, RestackRecovery, RestackRecoveryFacts, plan_restacks, recover_restack,
     restack_conflict_key, restack_conflict_wording, restack_stuck_wording,
 };
-pub use node_stack::{NodeStack, StackMember, node_stacks};
+pub use node_reword::{
+    RewordCommit, RewordPlan, is_clean_node_commit_message, reword_plan, reworded_wording,
+};
+pub use node_stack::{
+    NodeStack, NodeStackPlace, STACK_LINK_KEY, STACK_UNAVAILABLE_KEY_PREFIX, StackMember,
+    node_stack_places, node_stacks, records_in_graph_order, stack_unavailable_key,
+    stack_unavailable_notice,
+};
 pub use orchestration::{
     DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,
     DirectiveTarget, MAX_UNSETTLED_SESSION_NODES, ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE,

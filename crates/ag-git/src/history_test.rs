@@ -11,8 +11,9 @@ use sha1::{Digest, Sha1};
 use tempfile::{TempDir, tempdir};
 
 use super::{
-    CommitMessage, CommitRange, CommitReach, MAX_COMMIT_BYTES, MAX_RANGE_COMMITS, commit_reaches,
-    hex, history_read, judge_range, parse_commit_batch, parse_commit_sizes, read_commit_range,
+    CommitIdentity, CommitMessage, CommitRange, CommitReach, MAX_COMMIT_BYTES, MAX_RANGE_COMMITS,
+    commit_reaches, hex, history_read, judge_range, parse_commit_batch, parse_commit_sizes,
+    read_commit_range,
 };
 use crate::GitError;
 
@@ -140,11 +141,26 @@ fn output(repo: &Path, arguments: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
+/// The messages of a range's commits, `None` for a range not read.
+fn messages_of(range: &CommitRange) -> Option<Vec<CommitMessage>> {
+    match range {
+        CommitRange::Commits(commits) => Some(
+            commits
+                .iter()
+                .map(|commit| commit.message.clone())
+                .collect(),
+        ),
+        CommitRange::TooManyCommits
+        | CommitRange::CommitTooLarge
+        | CommitRange::ReachesBelowBase => None,
+    }
+}
+
 fn texts(range: CommitRange) -> Vec<String> {
     match range {
-        CommitRange::Commits(messages) => messages
+        CommitRange::Commits(commits) => commits
             .into_iter()
-            .map(|message| match message {
+            .map(|commit| match commit.message {
                 CommitMessage::Text(text) => text,
                 CommitMessage::Opaque => "opaque".to_string(),
             })
@@ -219,8 +235,8 @@ async fn a_commit_a_forge_could_show_otherwise_is_opaque_and_an_empty_one_is_tex
     // Assert
     let text = |message: &[u8]| CommitMessage::Text(String::from_utf8_lossy(message).into_owned());
     assert_eq!(
-        range,
-        CommitRange::Commits(
+        messages_of(&range),
+        Some(
             cases
                 .map(|(_, message, plain)| if plain {
                     text(message)
@@ -264,8 +280,8 @@ async fn a_header_out_of_place_or_an_encoding_git_wrote_is_opaque() {
 
     // Assert
     assert_eq!(
-        range,
-        CommitRange::Commits(vec![CommitMessage::Opaque, CommitMessage::Opaque])
+        messages_of(&range),
+        Some(vec![CommitMessage::Opaque, CommitMessage::Opaque])
     );
 }
 
@@ -711,7 +727,7 @@ async fn a_nul_among_the_headers_or_a_tag_for_head_is_never_plain() {
     let with_tag = repository.read(&tag).await.expect("range read");
 
     // Assert
-    assert_eq!(with_nul, CommitRange::Commits(vec![CommitMessage::Opaque]));
+    assert_eq!(messages_of(&with_nul), Some(vec![CommitMessage::Opaque]));
     assert_eq!(with_tag, CommitRange::ReachesBelowBase);
 }
 
@@ -758,4 +774,61 @@ fn every_history_read_uses_no_commit_graph() {
 
     // Assert
     assert_eq!(command.arguments[..2], ["-c", "core.commitGraph=false"]);
+}
+
+#[tokio::test]
+async fn each_commit_names_its_id_author_and_committer_as_its_headers_hold_them() {
+    // Arrange: a commit written and committed by two people, and above it
+    // one whose author header names no `name <email>`.
+    let repository = Repository::new();
+    let tree = output(&repository.path, &["rev-parse", "HEAD^{tree}"]);
+    let named = repository.write_commit(
+        format!(
+            "tree {tree}\nparent {}\nauthor Ann Writer <ann@example.com> 1 +0000\ncommitter Cy \
+             <cy@example.com> 2 +0100\n\nAdd the api",
+            repository.base
+        )
+        .as_bytes(),
+    );
+    let unnamed = repository.write_commit(
+        format!(
+            "tree {tree}\nparent {named}\nauthor nobody 1 +0000\ncommitter Cy <cy@example.com> 2 \
+             +0100\n\nAdd the ui"
+        )
+        .as_bytes(),
+    );
+
+    // Act
+    let range = repository.read(&unnamed).await.expect("range read");
+
+    // Assert
+    let identity = |name: &str, email: &str| {
+        Some(CommitIdentity {
+            name: name.to_string(),
+            email: email.to_string(),
+        })
+    };
+    let commits = if let CommitRange::Commits(commits) = range {
+        commits
+    } else {
+        Vec::new()
+    };
+    assert_eq!(
+        commits
+            .iter()
+            .map(|commit| (
+                commit.id.as_str(),
+                commit.author.clone(),
+                commit.committer.clone()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                named.as_str(),
+                identity("Ann Writer", "ann@example.com"),
+                identity("Cy", "cy@example.com")
+            ),
+            (unnamed.as_str(), None, identity("Cy", "cy@example.com")),
+        ]
+    );
 }

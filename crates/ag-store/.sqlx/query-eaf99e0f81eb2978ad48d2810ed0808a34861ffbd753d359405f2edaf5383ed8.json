@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT remote_fetch_url, remote_push_urls FROM session WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "remote_fetch_url",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session",
+            "name": "remote_fetch_url"
+          }
+        }
+      },
+      {
+        "name": "remote_push_urls",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session",
+            "name": "remote_push_urls"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "eaf99e0f81eb2978ad48d2810ed0808a34861ffbd753d359405f2edaf5383ed8"
+}

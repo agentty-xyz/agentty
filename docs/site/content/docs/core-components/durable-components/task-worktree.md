@@ -67,10 +67,14 @@ dependencies:
 Two bases left is `GraphContractError::MultipleBases`, and a writer outside the worktree
 that a dependency names must commit its work
 (`GraphContractError::UncommittedDependency`). Nodes amend the branch's one commit with
-commit hooks in their own runtime sandbox; the branch is never pushed. The commit
-message still goes through `clean_forge_commit_message` before Agentty's trailer, so the
-branch can later be published as the node's pull request; one that cleans to nothing
-reads `Update node` and the start of the worktree's id.
+commit hooks in their own runtime sandbox. The commit message goes through
+`clean_forge_commit_message` before Agentty's trailer, and one that cleans to nothing
+reads `Update node` and the start of the worktree's id. Commits made before the cleaner
+last changed are
+[reworded](@/docs/core-components/durable-components/node-pull-request.md#rewording)
+before the branch is published. Only the publishing that
+[Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md)
+describes pushes the branch, and nothing records the user's decision for it yet.
 
 ### Restack
 
@@ -123,3 +127,5 @@ of superseded attempts go. Freeing space always asks the user; see
 `f`, and
 [Graph Resources](@/docs/core-components/execution-components/graph-resources.md) for
 the limit and disk waits.
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components fit together.

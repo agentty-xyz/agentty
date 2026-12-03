@@ -5,15 +5,16 @@
 use std::sync::Arc;
 
 use ag_session::{
-    ForgeKind, NodePublishProblem, NodePullRequest, NodePullRequestState, NodePushNext,
-    NodeRemoteRead, NodeRemoteReadReason, SessionId, SessionNodePublish, TaskWorktreeId,
+    CommitIdentity, ForgeKind, NodePublishProblem, NodePullRequest, NodePullRequestState,
+    NodePushNext, NodeRemoteRead, NodeRemoteReadReason, SessionId, SessionNodePublish,
+    TaskWorktreeId,
 };
 use ag_store::{
-    Database, DbError, NODE_FOLLOW_UP_KEY_MAX_CHARS, NODE_FOLLOW_UP_KEYS_MAX,
-    NODE_PUBLISH_PROBLEM_MAX_CHARS, NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS,
-    NODE_PULL_REQUEST_STATUS_MAX_CHARS, NODE_PULL_REQUEST_TITLE_MAX_CHARS,
-    NODE_PULL_REQUEST_URL_MAX_CHARS, NodeFollowUpLedger, NodePublishIntent, NodePublishTransition,
-    NodePullRequestFound, NodePullRequestStatus,
+    COMMIT_IDENTITY_MAX_CHARS, Database, DbError, NODE_FOLLOW_UP_KEY_MAX_CHARS,
+    NODE_FOLLOW_UP_KEYS_MAX, NODE_PUBLISH_PROBLEM_MAX_CHARS,
+    NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS, NODE_PULL_REQUEST_STATUS_MAX_CHARS,
+    NODE_PULL_REQUEST_TITLE_MAX_CHARS, NODE_PULL_REQUEST_URL_MAX_CHARS, NodeFollowUpLedger,
+    NodePublishIntent, NodePublishTransition, NodePullRequestFound, NodePullRequestStatus,
 };
 
 const FIRST: &str = "1111111111111111111111111111111111111111";
@@ -867,6 +868,10 @@ async fn a_sessions_publish_decision_is_stored_replaced_and_dropped_with_it() ->
         remote_name: "origin".into(),
         repository_url: "https://github.com/owner/repo".into(),
         is_enabled,
+        identity: is_enabled.then(|| CommitIdentity {
+            name: "Ann Writer".into(),
+            email: "ann@example.com".into(),
+        }),
         decided_at,
     };
 
@@ -937,6 +942,7 @@ async fn open_first_generation() -> Result<Database, DbError> {
 fn status(summary: &str) -> NodePullRequestStatus {
     NodePullRequestStatus {
         is_draft: false,
+        pushed_commit: Some(FIRST.into()),
         refreshed_at: 456,
         status_summary: Some(summary.into()),
     }
@@ -992,6 +998,132 @@ async fn a_status_is_stored_only_on_the_latest_generation_while_open() -> Result
         Some("2 checks failed")
     );
     assert_eq!(latest(&database, "web").await?.status_summary, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_status_read_of_another_commit_is_refused() -> Result<(), DbError> {
+    // Arrange: `api` is open at `FIRST`, and a read describes `SECOND`.
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let other_commit = NodePullRequestStatus {
+        pushed_commit: Some(SECOND.into()),
+        ..status("checks passed")
+    };
+
+    // Act
+    let stored = records
+        .record_node_pull_request_status(&worktree("api"), 1, &other_commit)
+        .await?;
+
+    // Assert
+    assert!(!stored);
+    assert_eq!(latest(&database, "api").await?.status_summary, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stack_number_is_stored_only_on_the_latest_generation_while_open() -> Result<(), DbError>
+{
+    // Arrange: `web` is only pushed and `api` is open.
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    let web = worktree("web");
+    records
+        .begin_node_publish(&intent("web", FIRST), None)
+        .await?;
+    records.record_node_pushed(&web, 1, FIRST).await?;
+
+    // Act
+    let on_open = records
+        .record_node_pull_request_stack(&api, 1, Some(7))
+        .await?;
+    let stacked = latest(&database, "api").await?.stack_number;
+    let cleared = records
+        .record_node_pull_request_stack(&api, 1, None)
+        .await?;
+    let after_clear = latest(&database, "api").await?.stack_number;
+    let on_pushed = records
+        .record_node_pull_request_stack(&web, 1, Some(7))
+        .await?;
+    let on_missing = records
+        .record_node_pull_request_stack(&api, 2, Some(7))
+        .await?;
+    records
+        .record_node_pull_request_stack(&api, 1, Some(8))
+        .await?;
+    records
+        .record_node_pull_request_finished(&api, 1, NodePullRequestState::Closed)
+        .await?;
+    let on_closed = records
+        .record_node_pull_request_stack(&api, 1, Some(9))
+        .await?;
+
+    // Assert
+    assert!(on_open);
+    assert_eq!(stacked, Some(7));
+    assert!(cleared);
+    assert_eq!(after_clear, None);
+    assert!(!on_pushed);
+    assert!(!on_missing);
+    assert!(!on_closed);
+    assert_eq!(latest(&database, "api").await?.stack_number, Some(8));
+    assert_eq!(latest(&database, "web").await?.stack_number, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_stack_link_of_an_earlier_generation_leaves_the_next_alone() -> Result<(), DbError> {
+    // Arrange: generation 1 closed and generation 2 is open.
+    let database = closed_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    records
+        .begin_node_publish(&intent_at("api", SECOND, 2), None)
+        .await?;
+    open_generation(&database, "api", 2, SECOND).await?;
+
+    // Act
+    let late = records
+        .record_node_pull_request_stack(&api, 1, Some(7))
+        .await?;
+
+    // Assert
+    assert!(!late);
+    assert_eq!(latest(&database, "api").await?.stack_number, None);
+    let first = records
+        .load_node_pull_request_generation(&api, 1)
+        .await?
+        .map(|record| record.stack_number);
+    assert_eq!(first, Some(None));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stack_number_of_zero_or_past_signed_64_bits_is_invalid() -> Result<(), DbError> {
+    // Arrange
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+
+    for number in [0, u64::MAX] {
+        // Act
+        let stored = records
+            .record_node_pull_request_stack(&api, 1, Some(number))
+            .await;
+
+        // Assert
+        assert!(
+            matches!(stored, Err(DbError::InvalidData { .. })),
+            "{number}: {stored:?}"
+        );
+    }
+    assert_eq!(latest(&database, "api").await?.stack_number, None);
 
     Ok(())
 }
@@ -1201,11 +1333,13 @@ async fn an_older_read_never_replaces_a_newer_status() -> Result<(), DbError> {
         .await?;
     let late = NodePullRequestStatus {
         is_draft: true,
+        pushed_commit: Some(FIRST.into()),
         refreshed_at: 400,
         status_summary: Some("pending".into()),
     };
     let same_time = NodePullRequestStatus {
         is_draft: false,
+        pushed_commit: Some(FIRST.into()),
         refreshed_at: 456,
         status_summary: Some("passed again".into()),
     };
@@ -1275,6 +1409,51 @@ async fn bounds_count_characters_not_bytes() -> Result<(), DbError> {
         records.load_node_follow_up(&api, 1).await?,
         Some(ledger(1, &[longest_key.as_str()]))
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_identity_git_would_not_write_as_given_is_refused() -> Result<(), DbError> {
+    // Arrange
+    let database = session_database().await?;
+    let records = database.node_pull_requests();
+    let decision = |name: &str, email: &str| SessionNodePublish {
+        session_id: SessionId::from("session"),
+        remote_name: "origin".into(),
+        repository_url: "https://github.com/owner/repo".into(),
+        is_enabled: true,
+        identity: Some(CommitIdentity {
+            name: name.into(),
+            email: email.into(),
+        }),
+        decided_at: 1,
+    };
+    let long = "a".repeat(COMMIT_IDENTITY_MAX_CHARS + 1);
+    let cases = [
+        decision("", "ann@example.com"),
+        decision(" Ann", "ann@example.com"),
+        decision("Ann <ann@evil.example>", "ann@example.com"),
+        decision("Ann", "ann@example.com>"),
+        decision("Ann Writer Jr.", "ann@example.com"),
+        decision("Ann", ".ann@example.com"),
+        decision("'Ann", "ann@example.com"),
+        decision("Ann\nWriter", "ann@example.com"),
+        decision(&long, "ann@example.com"),
+    ];
+
+    for case in cases {
+        // Act
+        let recorded = records.record_session_node_publish(&case).await;
+
+        // Assert
+        assert!(
+            matches!(recorded, Err(DbError::InvalidData { .. })),
+            "{:?}",
+            case.identity
+        );
+    }
+    assert_eq!(records.load_session_node_publish("session").await?, None);
 
     Ok(())
 }

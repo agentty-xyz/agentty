@@ -24,7 +24,9 @@ use prost::Message as _;
 use uuid::Uuid;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use super::{Cli, Command, ItselfCommand, RunArgs, host_name, run, run_with_analytics};
+use super::{
+    AuthCommand, Cli, Command, ItselfCommand, RunArgs, host_name, run, run_with_analytics,
+};
 
 const LOCK_FAILURE_CHILD_ENV: &str = "AGENTTY_LOCK_FAILURE_CHILD";
 const TRACED_STARTUP_CHILD_ENV: &str = "AGENTTY_TRACED_STARTUP_CHILD";
@@ -72,7 +74,7 @@ async fn traced_closed_runtime(app: &mut App) -> Result<(), AppError> {
 fn run_args(cli: &Cli) -> Option<&RunArgs> {
     match &cli.command {
         Some(Command::Run(args)) => Some(args),
-        Some(Command::Itself(_)) | None => None,
+        Some(Command::Auth(_) | Command::Itself(_)) | None => None,
     }
 }
 
@@ -118,6 +120,73 @@ fn cli_defaults_to_automatic_updates() {
     // Assert
     assert!(!cli.no_update);
     assert!(!cli.otlp_capture_content);
+}
+
+#[test]
+fn cli_parses_auth_login_with_its_options_and_a_platform_after_it() {
+    // Arrange / Act
+    let plain = Cli::try_parse_from(["agentty", "auth", "login"]).expect("a plain login");
+    let full = Cli::try_parse_from([
+        "agentty",
+        "auth",
+        "login",
+        "--force",
+        "--open",
+        "--platform-url",
+        "http://127.0.0.1:8080",
+    ])
+    .expect("a login with every option");
+    let unknown = Cli::try_parse_from(["agentty", "auth", "login", "--token", "x"])
+        .expect_err("a login takes no token");
+    let missing = Cli::try_parse_from(["agentty", "auth"]).expect_err("an auth action is required");
+
+    // Assert
+    let login_of = |cli: &Cli| match &cli.command {
+        Some(Command::Auth(auth)) => match &auth.command {
+            AuthCommand::Login(args) => Some((args.force, args.open)),
+            AuthCommand::Logout => None,
+        },
+        Some(Command::Run(_) | Command::Itself(_)) | None => None,
+    };
+    assert_eq!(login_of(&plain), Some((false, false)));
+    assert_eq!(login_of(&full), Some((true, true)));
+    assert_eq!(full.platform_url, "http://127.0.0.1:8080");
+    assert_eq!(plain.platform_url, DEFAULT_PLATFORM_URL);
+    assert!(plain.headless_project().is_none());
+    assert_eq!(unknown.kind(), ErrorKind::UnknownArgument);
+    assert_eq!(
+        missing.kind(),
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
+}
+
+#[test]
+fn cli_parses_auth_logout_with_a_platform_after_it_and_no_other_option() {
+    // Arrange / Act
+    let plain = Cli::try_parse_from(["agentty", "auth", "logout"]).expect("a plain logout");
+    let platform = Cli::try_parse_from([
+        "agentty",
+        "auth",
+        "logout",
+        "--platform-url",
+        "http://127.0.0.1:8080",
+    ])
+    .expect("a logout of another platform");
+    let unknown = Cli::try_parse_from(["agentty", "auth", "logout", "--force"])
+        .expect_err("a logout takes no options of its own");
+
+    // Assert
+    let is_logout = |cli: &Cli| {
+        matches!(
+            &cli.command,
+            Some(Command::Auth(auth)) if matches!(auth.command, AuthCommand::Logout)
+        )
+    };
+    assert!(is_logout(&plain));
+    assert!(is_logout(&platform));
+    assert_eq!(platform.platform_url, "http://127.0.0.1:8080");
+    assert!(plain.headless_project().is_none());
+    assert_eq!(unknown.kind(), ErrorKind::UnknownArgument);
 }
 
 #[test]

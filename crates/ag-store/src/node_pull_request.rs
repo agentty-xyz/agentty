@@ -12,12 +12,16 @@
 use std::sync::Arc;
 
 use ag_session::{
-    ForgeKind, NodePullRequest, NodePullRequestState, SessionId, SessionNodePublish, TaskWorktreeId,
+    CommitIdentity, ForgeKind, NodePullRequest, NodePullRequestState, SessionId,
+    SessionNodePublish, TaskWorktreeId,
 };
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 
 use crate::{DbError, TimestampSource};
+
+/// Characters of a commit identity's name or email the store keeps at most.
+pub const COMMIT_IDENTITY_MAX_CHARS: usize = 256;
 
 /// Characters a stored problem keeps at most.
 pub const NODE_PUBLISH_PROBLEM_MAX_CHARS: usize = 300;
@@ -85,6 +89,9 @@ pub struct NodePullRequestFound {
 pub struct NodePullRequestStatus {
     /// Whether the forge shows it as a draft.
     pub is_draft: bool,
+    /// The pushed commit the reading describes; the status is stored only
+    /// while the record still holds it.
+    pub pushed_commit: Option<String>,
     /// When the host read it, in seconds since the Unix epoch.
     pub refreshed_at: i64,
     /// The host's summary of its checks, at most
@@ -219,9 +226,10 @@ pub trait NodePullRequestRepository: Send + Sync {
     ) -> Result<bool, DbError>;
 
     /// Stores `status` on `generation` of `worktree` while it is the latest
-    /// and open, and no later read was stored, so a slow poll never
-    /// replaces what a newer one or a mark-ready wrote. Returns whether it
-    /// was stored.
+    /// and open, still holds the status's pushed commit, and no later read
+    /// was stored, so a slow poll never replaces what a newer one or a
+    /// mark-ready wrote, nor describes a commit pushed since. Returns
+    /// whether it was stored.
     ///
     /// # Errors
     /// Returns [`DbError::InvalidData`] for a summary longer than
@@ -231,6 +239,22 @@ pub trait NodePullRequestRepository: Send + Sync {
         worktree: &TaskWorktreeId,
         generation: u32,
         status: &NodePullRequestStatus,
+    ) -> Result<bool, DbError>;
+
+    /// Stores the forge stack `stack_number` that the pull request of
+    /// `generation` of `worktree` was linked into, or clears it with `None`,
+    /// while that generation is the latest and open, so a link answered
+    /// after the pull request merged, closed, or gave way to a later
+    /// generation changes nothing. Returns whether it was stored.
+    ///
+    /// # Errors
+    /// Returns [`DbError::InvalidData`] for a stack number that is 0 or does
+    /// not fit a signed 64-bit integer.
+    async fn record_node_pull_request_stack(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        stack_number: Option<u64>,
     ) -> Result<bool, DbError>;
 
     /// Loads the follow-up ledger of `generation` of `worktree`, if that
@@ -388,6 +412,33 @@ fn check_intent(intent: &NodePublishIntent) -> Result<(), DbError> {
         return Err(invalid(
             "a pull request stacks only on its own session's work",
         ));
+    }
+
+    Ok(())
+}
+
+/// Whether Git strips `character` from the ends of a name or an email.
+fn is_git_crud(character: char) -> bool {
+    character <= ' ' || ".,:;<>\"\\'".contains(character)
+}
+
+/// Refuses an identity Git would not write as given: an empty part, a
+/// part longer than [`COMMIT_IDENTITY_MAX_CHARS`] characters, a control
+/// character, or an angle bracket, which ends a name or an email, or an
+/// end Git strips, such as a trailing full stop.
+fn check_identity(identity: &CommitIdentity) -> Result<(), DbError> {
+    for part in [&identity.name, &identity.email] {
+        let plain = !part.trim().is_empty()
+            && part.trim() == part
+            && !part.starts_with(is_git_crud)
+            && !part.ends_with(is_git_crud)
+            && part.chars().count() <= COMMIT_IDENTITY_MAX_CHARS
+            && !part
+                .chars()
+                .any(|character| character.is_control() || "<>".contains(character));
+        if !plain {
+            return Err(invalid("a commit identity is a plain name and email"));
+        }
     }
 
     Ok(())
@@ -895,6 +946,7 @@ WHERE session_id = ? AND worktree_id = ?
 UPDATE node_pull_request
 SET is_draft = ?, last_refreshed_at = ?, status_summary = ?, updated_at = ?
 WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
+    AND pushed_commit IS ?
     AND (last_refreshed_at IS NULL OR last_refreshed_at <= ?)
     AND generation = (
         SELECT MAX(generation) FROM node_pull_request
@@ -908,7 +960,50 @@ WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
             session_id,
             worktree.worktree_id,
             generation,
+            status.pushed_commit,
             status.refreshed_at,
+            session_id,
+            worktree.worktree_id
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        Ok(rows == 1)
+    }
+
+    async fn record_node_pull_request_stack(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        stack_number: Option<u64>,
+    ) -> Result<bool, DbError> {
+        let stack_number = stack_number
+            .map(|number| {
+                i64::try_from(number)
+                    .ok()
+                    .filter(|number| *number > 0)
+                    .ok_or_else(|| invalid("a stack number is positive and fits 64 signed bits"))
+            })
+            .transpose()?;
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = worktree.session_id.as_str();
+        let generation = i64::from(generation);
+        let rows = sqlx::query!(
+            r"
+UPDATE node_pull_request
+SET stack_number = ?, updated_at = ?
+WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
+    AND generation = (
+        SELECT MAX(generation) FROM node_pull_request
+        WHERE session_id = ? AND worktree_id = ?
+    )
+",
+            stack_number,
+            now,
+            session_id,
+            worktree.worktree_id,
+            generation,
             session_id,
             worktree.worktree_id
         )
@@ -989,7 +1084,7 @@ WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
             r#"
 SELECT
     remote_name, repository_url, is_enabled AS "is_enabled!: bool",
-    decided_at AS "decided_at!: i64"
+    commit_name, commit_email, decided_at AS "decided_at!: i64"
 FROM session_node_publish
 WHERE session_id = ?
 "#,
@@ -1003,6 +1098,10 @@ WHERE session_id = ?
             remote_name: row.remote_name,
             repository_url: row.repository_url,
             is_enabled: row.is_enabled,
+            identity: row
+                .commit_name
+                .zip(row.commit_email)
+                .map(|(name, email)| CommitIdentity { name, email }),
             decided_at: row.decided_at,
         }))
     }
@@ -1011,23 +1110,39 @@ WHERE session_id = ?
         &self,
         decision: &SessionNodePublish,
     ) -> Result<(), DbError> {
+        if let Some(identity) = &decision.identity {
+            check_identity(identity)?;
+        }
         let session_id = decision.session_id.as_str();
+        let commit_name = decision
+            .identity
+            .as_ref()
+            .map(|identity| identity.name.as_str());
+        let commit_email = decision
+            .identity
+            .as_ref()
+            .map(|identity| identity.email.as_str());
         sqlx::query!(
             r"
 INSERT INTO session_node_publish (
-    session_id, remote_name, repository_url, is_enabled, decided_at
+    session_id, remote_name, repository_url, is_enabled, commit_name, commit_email,
+    decided_at
 )
-VALUES (?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (session_id) DO UPDATE SET
     remote_name = excluded.remote_name,
     repository_url = excluded.repository_url,
     is_enabled = excluded.is_enabled,
+    commit_name = excluded.commit_name,
+    commit_email = excluded.commit_email,
     decided_at = excluded.decided_at
 ",
             session_id,
             decision.remote_name,
             decision.repository_url,
             decision.is_enabled,
+            commit_name,
+            commit_email,
             decision.decided_at
         )
         .execute(&self.pool)

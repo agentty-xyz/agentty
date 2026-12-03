@@ -49,15 +49,18 @@ async fn push_session_branch_auth_failure_shows_git_guidance() {
         .expect_detect_git_info()
         .once()
         .returning(|_| Box::pin(async { Some(session::session_branch("session-1")) }));
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_push_session_branch()
         .once()
         .with(
             mockall::predicate::eq(PathBuf::from("/tmp/review-session")),
+            mockall::predicate::always(),
+            mockall::predicate::eq(crate::test_support::test_origin()),
             mockall::predicate::eq(session::session_branch("session-1")),
             mockall::predicate::eq(ag_git::SessionPushExpectation::Unknown),
         )
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Err(ag_git::GitError::OutputParse(
                     "Git push failed: fatal: could not read Username for 'https://github.com': \
@@ -109,10 +112,11 @@ async fn push_session_branch_preserves_blocked_when_remote_branch_exists() {
         .expect_detect_git_info()
         .once()
         .returning(|_| Box::pin(async { Some(session::session_branch("session-1")) }));
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_remote_branch_exists()
         .once()
-        .returning(|_, _| Box::pin(async { Ok(true) }));
+        .returning(|_, _, _| Box::pin(async { Ok(true) }));
     let git_client: Arc<dyn ag_git::GitClient> = Arc::new(mock_git_client);
     let database = crate::infra::db::AppRepositories::in_memory()
         .await
@@ -149,10 +153,11 @@ async fn push_session_branch_shows_auth_guidance_when_ls_remote_fails_with_auth_
         .expect_detect_git_info()
         .once()
         .returning(|_| Box::pin(async { Some(session::session_branch("session-1")) }));
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_remote_branch_exists()
         .once()
-        .returning(|_, _| {
+        .returning(|_, _, _| {
             Box::pin(async {
                 Err(ag_git::GitError::CommandFailed {
                     command: "git ls-remote".to_string(),
@@ -191,10 +196,11 @@ async fn push_session_branch_uses_custom_remote_branch_name_when_provided() {
         &crate::test_support::session_fixture_with_folder(PathBuf::from("/tmp/review-session")),
     );
     let mut mock_git_client = ag_git::MockGitClient::new();
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_remote_branch_exists()
         .once()
-        .returning(|_, _| Box::pin(async { Ok(false) }));
+        .returning(|_, _, _| Box::pin(async { Ok(false) }));
     mock_git_client
         .expect_in_progress_operation()
         .once()
@@ -203,15 +209,18 @@ async fn push_session_branch_uses_custom_remote_branch_name_when_provided() {
         .expect_detect_git_info()
         .once()
         .returning(|_| Box::pin(async { Some(session::session_branch("session-1")) }));
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_push_session_branch()
         .with(
             mockall::predicate::eq(PathBuf::from("/tmp/review-session")),
+            mockall::predicate::always(),
+            mockall::predicate::eq(crate::test_support::test_origin()),
             mockall::predicate::eq("review/custom-branch".to_string()),
             mockall::predicate::eq(ag_git::SessionPushExpectation::Absent),
         )
         .once()
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: ag_git::BranchPushOutcome {

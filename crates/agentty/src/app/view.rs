@@ -125,6 +125,7 @@ impl App {
             platform: self.platform.is_enabled().then(|| PlatformTabView {
                 platform: self.platform.view(),
                 remote_control: self.remote_control.view(),
+                sync_project: self.sync_project_row(),
             }),
             process_resources: sessions.process_resources,
             project_selected_index: project.selected_index,
@@ -184,6 +185,7 @@ pub(super) fn visible_review_session_id(mode: &AppMode) -> Option<&str> {
         | AppMode::PreCommitHookWarning { .. }
         | AppMode::ProjectCatalog { .. }
         | AppMode::ProjectSwitcher { .. }
+        | AppMode::SyncProjectPicker { .. }
         | AppMode::Confirmation { .. }
         | AppMode::SyncBlockedPopup { .. }
         | AppMode::Help { .. } => None,

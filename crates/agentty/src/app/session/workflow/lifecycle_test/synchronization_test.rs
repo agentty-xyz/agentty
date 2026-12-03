@@ -67,6 +67,7 @@ async fn synchronous_fork_checkout_failure_removes_reservation_and_replay() {
     git.expect_ref_hash()
         .times(2)
         .returning(|_, _| Box::pin(async { Ok("source-commit".to_string()) }));
+    crate::test_support::expect_no_origin(&mut git);
     git.expect_create_worktree()
         .times(2)
         .returning(|_, _, _, _| {

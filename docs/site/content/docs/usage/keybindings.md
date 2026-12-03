@@ -94,6 +94,7 @@ See [Agentty Platform](@/docs/usage/platform.md) and
 | `o`                 | Open the sign-in page or the pairing link in this browser               |
 | `c`                 | Copy the sign-in page link or the pairing link                          |
 | `a`                 | Turn keep on on or off once the account check has answered              |
+| `p`                 | Choose the active project's Sync project while Sync is on               |
 | `l`                 | Sign out                                                                |
 | `y`                 | Approve the oldest pairing request                                      |
 | `x`                 | Deny the oldest pairing request                                         |
@@ -109,6 +110,10 @@ and `x` answer pairing requests, `j` / `k` or the arrow keys and `d` act on the 
 devices, and, while remote control runs, `n`, `o`, and `c` act on its pairing link. With
 keep on, remote control through the platform starts whenever Agentty starts; see
 [Keep Remote Control On](@/docs/usage/platform.md#usage-platform-keep-on).
+
+In the Sync project picker that `p` opens, `j` / `k` or the arrow keys move, `Enter`
+chooses the highlighted row, and `Esc` or `q` closes it; see
+[Choose a Sync project](@/docs/usage/platform.md#usage-platform-sync-project).
 
 ## Session View
 
@@ -231,7 +236,7 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `Home`                           | Scroll to top                                                                             |
 | `a`                              | Accept the displayed output version                                                       |
 | `e`                              | Reply to or revise the selected task                                                      |
-| `t`                              | Retry selected failed node                                                                |
+| `t`                              | Retry selected failed node, or only the commit of an uncommitted one                      |
 | `d`                              | Withdraw unstarted node, or discard its worktree                                          |
 | `c`                              | Confirm stopping the selected running node                                                |
 | `s`                              | Resume paused graph dispatch                                                              |

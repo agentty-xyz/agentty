@@ -1,7 +1,7 @@
 //! Graph inspector read, action, and navigation unit tests.
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ag_session::{GraphNodeContinuation, GraphNodeStatus};
 use ag_store::{DbError, MockGraphRepository, StoredGraphResult};
@@ -9,6 +9,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{GraphNodeChoice, GraphViewAction};
 use crate::app::graph_node_reply::tests::with_graph_defaults;
+use crate::app::node_commit::NodeCommitSteps;
+use crate::domain::session_message::SessionTranscript;
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::execution_graph::tests::{budget_exhausted_view, graph_view};
 use crate::runtime::mode::execution_graph;
@@ -59,6 +61,50 @@ async fn the_open_inspector_follows_its_sessions_worktree_use() {
     assert_eq!(other_session, Some(0));
     assert_eq!(own_session, Some(1));
     assert!(matches!(app.mode, AppMode::List));
+}
+
+#[tokio::test]
+async fn the_open_inspector_follows_the_commits_of_its_graphs_nodes() {
+    // Arrange
+    let (mut app, _directory) = new_test_app().await;
+    app.mode = AppMode::ExecutionGraph(Box::new(graph_view()));
+    let registry = app.services.graph_activity.node_commits();
+    let commit_of = |graph_id: &str| {
+        NodeCommitSteps::new(
+            registry.clone(),
+            ("sess", graph_id, "first"),
+            (app.services.event_sender(), Arc::default()),
+            (
+                app.services.db().clone(),
+                Arc::new(Mutex::new(SessionTranscript::default())),
+            ),
+        )
+    };
+    let commits = |app: &crate::app::App| match &app.mode {
+        AppMode::ExecutionGraph(view) => view.commits.keys().cloned().collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let own = commit_of("graph");
+    let other_graph = commit_of("other-graph");
+
+    // Act
+    own.committing();
+    other_graph.committing();
+    app.refresh_graph_worktree_use(&HashSet::from(["other".into()]))
+        .await;
+    let before_its_session_updates = commits(&app);
+    app.refresh_graph_worktree_use(&HashSet::from(["sess".into()]))
+        .await;
+    let while_committing = commits(&app);
+    drop(own.settle_on_drop());
+    app.refresh_graph_worktree_use(&HashSet::from(["sess".into()]))
+        .await;
+    let settled = commits(&app);
+
+    // Assert
+    assert_eq!(before_its_session_updates, Vec::<String>::new());
+    assert_eq!(while_committing, ["first"]);
+    assert_eq!(settled, Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -620,6 +666,7 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
         "cancel",
         "reply",
         "retry",
+        "retry-uncommitted",
         "stale",
         "unavailable",
         "missing",
@@ -633,6 +680,9 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
         progress.nodes.truncate(1);
         if scenario == "retry" {
             progress.nodes[0].status = GraphNodeStatus::Failed;
+        }
+        if scenario == "retry-uncommitted" {
+            progress.nodes[0].status = GraphNodeStatus::Uncommitted;
         }
         if scenario == "unavailable" {
             progress.status = ag_session::ExecutionGraphStatus::Completed;
@@ -660,9 +710,9 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
                 .withf(|request| request.graph_id == "graph")
                 .return_once(|_| Ok(()));
         }
-        if matches!(scenario, "reply" | "retry") {
+        if matches!(scenario, "reply" | "retry" | "retry-uncommitted") {
             repository.expect_continue_node().once().withf(move |request| {
-                request.node_id == "first" && request.execution == graph_view().node().expect("node").executions[0] && if scenario == "retry" { request.kind == GraphNodeContinuation::Retry } else { matches!(&request.kind, GraphNodeContinuation::Reply { message, .. } if message == "Rework output") }
+                request.node_id == "first" && request.execution == graph_view().node().expect("node").executions[0] && if scenario == "retry" { request.kind == GraphNodeContinuation::Retry } else if scenario == "retry-uncommitted" { request.kind == GraphNodeContinuation::RetryCommit } else { matches!(&request.kind, GraphNodeContinuation::Reply { message, .. } if message == "Rework output") }
             }).return_once(|_| Ok(true));
         }
         app.services
@@ -672,7 +722,9 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
                 attachments: Vec::new(),
                 message: "Rework output".into(),
             }),
-            "retry" => GraphViewAction::Continue(GraphNodeContinuation::Retry),
+            "retry" | "retry-uncommitted" => {
+                GraphViewAction::Continue(GraphNodeContinuation::Retry)
+            }
             "unavailable" => GraphViewAction::Resume,
             _ => GraphViewAction::Cancel,
         };
@@ -687,7 +739,7 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
         // Assert
         assert_eq!(
             result.is_ok(),
-            matches!(scenario, "cancel" | "reply" | "retry"),
+            matches!(scenario, "cancel" | "reply" | "retry" | "retry-uncommitted"),
             "{scenario}: {result:?}"
         );
         if scenario == "progress-error" {

@@ -810,10 +810,11 @@ async fn test_finalize_rebase_task_warns_when_commit_message_lookup_fails() {
         .expect_detect_git_info()
         .once()
         .returning(|_| Box::pin(async { Some("wt/sess-reb".to_string()) }));
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {

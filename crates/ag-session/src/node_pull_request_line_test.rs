@@ -2,7 +2,7 @@
 //! terms, per forge, and carries the stored address and stack unchanged.
 
 use super::NodePullRequestLine;
-use crate::{ForgeKind, NodePullRequest, NodePullRequestState, TaskWorktreeId};
+use crate::{ForgeKind, NodePullRequest, NodePullRequestState, NodeStackPlace, TaskWorktreeId};
 
 /// A record in `state`, with the pull request `display_id` of `forge` when
 /// both are given.
@@ -66,7 +66,7 @@ fn each_state_is_worded_per_forge() {
 
     for (state, found, is_draft, expected) in cases {
         // Act
-        let line = NodePullRequestLine::of(&record(state, found, is_draft));
+        let line = NodePullRequestLine::of(&record(state, found, is_draft), NodeStackPlace::Alone);
 
         // Assert
         assert_eq!(line.text, expected, "{state:?} {found:?} {is_draft}");
@@ -86,16 +86,48 @@ fn the_line_carries_the_stored_base_address_and_stack() {
         true,
     );
     stored.base_branch = "wt/s-base".into();
-    stored.stack_number = Some(3);
 
     // Act
-    let line = NodePullRequestLine::of(&stored);
+    let line = NodePullRequestLine::of(&stored, NodeStackPlace::Stack(3));
 
     // Assert
     assert_eq!(line.base, "wt/s-base");
     assert_eq!(line.url.as_deref(), Some("https://forge.test/#7"));
-    assert_eq!(line.stack_number, Some(3));
+    assert_eq!(line.stack, NodeStackPlace::Stack(3));
     assert_eq!(line.problem, None);
+}
+
+#[test]
+fn the_row_says_the_stack_place_on_a_forge_with_stacks() {
+    // Arrange
+    let github = Some(("#7", ForgeKind::GitHub));
+    let gitlab = Some(("!7", ForgeKind::GitLab));
+    let cases = [
+        (github, NodeStackPlace::Alone, "PR #7"),
+        (github, NodeStackPlace::Stack(3), "PR #7 · stack 3"),
+        (github, NodeStackPlace::HandSet, "PR #7 · base set by hand"),
+        (
+            github,
+            NodeStackPlace::LeftOut,
+            "PR #7 · not in a stack: GitHub stacks are a line",
+        ),
+        (gitlab, NodeStackPlace::NoStacks, "MR !7"),
+    ];
+
+    for (found, place, expected) in cases {
+        let mut stored = record(NodePullRequestState::Open, found, false);
+        stored.problem = Some("stuck".into());
+
+        // Act
+        let line = NodePullRequestLine::of(&stored, place);
+
+        // Assert
+        assert_eq!(
+            line.text,
+            format!("{expected} · problem: stuck"),
+            "{place:?}"
+        );
+    }
 }
 
 #[test]
@@ -108,8 +140,8 @@ fn what_the_host_read_follows_only_an_open_pull_request() {
     merged.status_summary = Some("checks running".into());
 
     // Act
-    let open = NodePullRequestLine::of(&open);
-    let merged = NodePullRequestLine::of(&merged);
+    let open = NodePullRequestLine::of(&open, NodeStackPlace::Alone);
+    let merged = NodePullRequestLine::of(&merged, NodeStackPlace::Alone);
 
     // Assert
     assert_eq!(open.text, "PR #12 draft · 2 checks failed");
@@ -136,7 +168,7 @@ fn a_stuck_publish_says_its_problem_in_every_state() {
         stuck.problem = Some(problem.into());
 
         // Act
-        let line = NodePullRequestLine::of(&stuck);
+        let line = NodePullRequestLine::of(&stuck, NodeStackPlace::Alone);
 
         // Assert
         assert_eq!(line.text, format!("{expected} · problem: {problem}"));
@@ -157,7 +189,7 @@ fn stored_text_never_adds_a_row_to_a_view() {
     stored.base_branch = "ma\nin".into();
 
     // Act
-    let line = NodePullRequestLine::of(&stored);
+    let line = NodePullRequestLine::of(&stored, NodeStackPlace::Alone);
 
     // Assert
     assert_eq!(
@@ -166,4 +198,114 @@ fn stored_text_never_adds_a_row_to_a_view() {
     );
     assert_eq!(line.problem.as_deref(), Some("Sign in first"));
     assert_eq!(line.base, "ma in");
+}
+
+/// The line of an open pull request `display_id` on `forge`.
+fn open_line(display_id: &str, forge: ForgeKind, is_draft: bool) -> NodePullRequestLine {
+    NodePullRequestLine::of(
+        &record(
+            NodePullRequestState::Open,
+            Some((display_id, forge)),
+            is_draft,
+        ),
+        NodeStackPlace::Alone,
+    )
+}
+
+#[test]
+fn no_open_pull_request_adds_no_clause() {
+    // Arrange
+    let found = Some(("#12", ForgeKind::GitHub));
+    let lines = [
+        NodePullRequestState::Publishing,
+        NodePullRequestState::Pushed,
+        NodePullRequestState::Merged,
+        NodePullRequestState::Closed,
+    ]
+    .map(|state| NodePullRequestLine::of(&record(state, found, true), NodeStackPlace::Alone));
+    let identityless = NodePullRequestLine::of(
+        &record(NodePullRequestState::Open, None, true),
+        NodeStackPlace::Alone,
+    );
+
+    // Act
+    let none = NodePullRequestLine::stay_open_clause([]);
+    let finished = NodePullRequestLine::stay_open_clause(&lines);
+    let unnamed = NodePullRequestLine::stay_open_clause([&identityless]);
+
+    // Assert
+    assert_eq!(none, "");
+    assert_eq!(finished, "");
+    assert_eq!(unnamed, "");
+}
+
+#[test]
+fn the_clause_names_the_open_pull_requests_per_forge() {
+    // Arrange
+    let one = |display_id, forge, is_draft| {
+        NodePullRequestLine::stay_open_clause([&open_line(display_id, forge, is_draft)])
+    };
+    let many = |lines: &[NodePullRequestLine]| NodePullRequestLine::stay_open_clause(lines);
+    let drafts = [
+        open_line("#12", ForgeKind::GitHub, true),
+        open_line("#13", ForgeKind::GitHub, true),
+    ];
+    let three = [
+        open_line("!1", ForgeKind::GitLab, true),
+        open_line("!2", ForgeKind::GitLab, true),
+        open_line("!3", ForgeKind::GitLab, true),
+    ];
+    let mixed = [
+        open_line("#12", ForgeKind::GitHub, true),
+        open_line("!4", ForgeKind::GitLab, false),
+        open_line("#13", ForgeKind::GitHub, true),
+        open_line("#14", ForgeKind::GitHub, false),
+    ];
+    let long = (1..=8)
+        .map(|number| open_line(&format!("#{number}"), ForgeKind::GitHub, true))
+        .collect::<Vec<_>>();
+
+    // Act
+    let texts = [
+        one("#12", ForgeKind::GitHub, true),
+        one("!12", ForgeKind::GitLab, true),
+        one("#12", ForgeKind::GitHub, false),
+        many(&drafts),
+        many(&three),
+        many(&mixed),
+        many(&long),
+    ];
+
+    // Assert
+    assert_eq!(
+        texts,
+        [
+            "The draft pull request #12 stays open and its remote branch is not deleted.",
+            "The draft merge request !12 stays open and its remote branch is not deleted.",
+            "The pull request #12 stays open and its remote branch is not deleted.",
+            "The draft pull requests #12 and #13 stay open and their remote branches are not \
+             deleted.",
+            "The draft merge requests !1, !2 and !3 stay open and their remote branches are not \
+             deleted.",
+            "The draft pull requests #12 and #13, the merge request !4 and the pull request #14 \
+             stay open and their remote branches are not deleted.",
+            "The draft pull requests #1, #2, #3, #4, #5 and 3 more stay open and their remote \
+             branches are not deleted.",
+        ]
+    );
+}
+
+#[test]
+fn a_stored_identity_never_adds_a_row_to_the_clause() {
+    // Arrange
+    let line = open_line("#1\n\t2", ForgeKind::GitHub, true);
+
+    // Act
+    let clause = NodePullRequestLine::stay_open_clause([&line]);
+
+    // Assert
+    assert_eq!(
+        clause,
+        "The draft pull request #1 2 stays open and its remote branch is not deleted."
+    );
 }

@@ -107,6 +107,7 @@ fn draft_workspace_boundaries(
         git.expect_find_git_repo_root()
             .once()
             .returning(|_| Box::pin(async { Some(PathBuf::from("/tmp/project")) }));
+        crate::test_support::expect_no_origin(&mut git);
         git.expect_create_worktree()
             .once()
             .returning(|_, _, _, _| Box::pin(async { Ok(()) }));

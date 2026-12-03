@@ -19,7 +19,7 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 
 use super::super::node_publish::tests::{
     MOVE_RECORDS, REPOSITORY, commit, committed_worktree, find, graph_of, move_tables, publishing,
-    ready_at, standalone, use_graph, waits,
+    ready_at, record_remote_at, standalone, use_graph, waits,
 };
 use super::super::task_worktree::tests::{Fixture, SESSION, git_in, worktree};
 use super::push_outcome;
@@ -595,15 +595,13 @@ async fn the_gate_stays_held_for_reading_while_the_push_runs() {
 }
 
 #[tokio::test]
-async fn a_remote_repointed_before_the_push_pushes_nothing() {
-    // Arrange: the second read of the session's address, beside the push,
-    // finds a repository the user did not allow.
+async fn a_folder_whose_origin_was_repointed_pushes_nothing() {
+    // Arrange: the node folder's `origin` names a repository the user did
+    // not allow, while the session's recorded address is unchanged.
     let (mut fixture, api) = one_worktree().await;
-    fixture
-        .services
-        .set_git_client(Arc::new(repointed_at_second_read(
-            "https://github.com/other/repo.git",
-        )));
+    fixture.services.set_git_client(Arc::new(folder_origin_at(
+        "https://github.com/other/repo.git",
+    )));
 
     // Act
     let found = api_status(&fixture).await;
@@ -614,16 +612,13 @@ async fn a_remote_repointed_before_the_push_pushes_nothing() {
 }
 
 #[tokio::test]
-async fn a_remote_respelled_before_the_push_pushes_nothing() {
-    // Arrange: the second read of the session's address finds the allowed
-    // repository at an address other than the one the worktree was
-    // compared with.
+async fn a_folder_whose_origin_names_the_allowed_repository_otherwise_pushes_nothing() {
+    // Arrange: the node folder's `origin` names the allowed repository, but
+    // at an address other than the one the host recorded.
     let (mut fixture, api) = one_worktree().await;
     fixture
         .services
-        .set_git_client(Arc::new(repointed_at_second_read(&format!(
-            "{REPOSITORY}.git"
-        ))));
+        .set_git_client(Arc::new(folder_origin_at(&format!("{REPOSITORY}.git"))));
 
     // Act
     let found = api_status(&fixture).await;
@@ -925,10 +920,11 @@ async fn a_remote_at_an_address_the_host_does_not_speak_is_a_problem() {
 
 #[tokio::test]
 async fn a_token_in_the_remote_address_reaches_no_problem_or_log_line() {
-    // Arrange: `origin` carries credentials where nothing listens; a stored
-    // intent makes the run keep its problem.
+    // Arrange: `origin` carries credentials where nothing listens, as the
+    // host recorded it; a stored intent makes the run keep its problem.
     let (mut fixture, api) = one_worktree().await;
     fixture.git(&["remote", "set-url", "origin", TOKEN_URL]);
+    record_remote_at(&fixture, TOKEN_URL).await;
     let mut forge = ag_forge::MockReviewRequestClient::new();
     forge
         .expect_detect_remote()
@@ -1006,7 +1002,7 @@ fn each_push_answer_maps_to_its_outcome_and_a_rejection_keeps_its_lines() {
 
 /// Keeps every field of every event logged, as text.
 #[derive(Clone)]
-struct LogCapture(Arc<Mutex<Vec<String>>>);
+pub(crate) struct LogCapture(pub(crate) Arc<Mutex<Vec<String>>>);
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCapture {
     fn on_event(&self, event: &tracing::Event<'_>, _context: Context<'_, S>) {
@@ -1299,21 +1295,17 @@ fn offline_git(mut git: ag_git::MockGitClient) -> ag_git::MockGitClient {
     git
 }
 
-/// Real Git that reaches no remote, whose address reads answer `repo_url`
-/// from the second on.
-fn repointed_at_second_read(repo_url: &str) -> ag_git::MockGitClient {
-    let repo_url = repo_url.to_string();
-    let reads = AtomicUsize::new(0);
+/// Real Git that reaches no remote, whose node folders' `origin` reads
+/// answer `url` while the session's recorded address stays as it was.
+fn folder_origin_at(url: &str) -> ag_git::MockGitClient {
+    let url = url.to_string();
     let mut instead = OFFLINE.to_vec();
-    instead.push("repo_url");
+    instead.push("remote_url");
     let mut git = offline_git(real_git_except(&instead));
-    git.expect_repo_url().returning(move |folder| {
-        if reads.fetch_add(1, Ordering::SeqCst) < 1 {
-            return RealGitClient.repo_url(folder);
-        }
-        let repo_url = repo_url.clone();
+    git.expect_remote_url().returning(move |_, _| {
+        let url = url.clone();
 
-        Box::pin(async move { Ok(repo_url) })
+        Box::pin(async move { Ok(url) })
     });
 
     git
@@ -1346,6 +1338,8 @@ fn real_git_except(instead: &[&str]) -> ag_git::MockGitClient {
         .returning(|folder, common_dir| RealGitClient.object_store_refusal(folder, common_dir));
     git.expect_repository_common_dir()
         .returning(|folder| RealGitClient.repository_common_dir(folder));
+    git.expect_origin_addresses()
+        .returning(|folder| RealGitClient.origin_addresses(folder));
     git.expect_read_commit_range()
         .returning(|folder, base, head| RealGitClient.read_commit_range(folder, base, head));
     git.expect_head_commit_message()

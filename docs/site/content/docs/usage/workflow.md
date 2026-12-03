@@ -106,12 +106,13 @@ minutes is checked about every five minutes until it changes.
 
 New sessions open the composer while their workspace is prepared; submit right away and
 the prompt waits for setup. When the platform you are signed in to offers
-[Sync](@/docs/usage/platform.md#usage-platform-sync), the first message also waits for
-the platform's answer, which holds the session back while another session works on the
-same task. If setup fails, press `s` in session view to retry. Prompts and images whose
-turns never began survive restart; review the transcript before retrying a turn
-interrupted during dispatch. Startup restores interrupted rebases to **Review**; storage
-or Git cleanup failures must be resolved before startup finishes.
+[Sync](@/docs/usage/platform.md#usage-platform-sync) and the project names its
+[Sync project](@/docs/usage/platform.md#usage-platform-sync-project), the first message
+also waits for the platform's answer, which holds the session back while another session
+works on the same task. If setup fails, press `s` in session view to retry. Prompts and
+images whose turns never began survive restart; review the transcript before retrying a
+turn interrupted during dispatch. Startup restores interrupted rebases to **Review**;
+storage or Git cleanup failures must be resolved before startup finishes.
 
 ### Typical Transitions
 
@@ -749,16 +750,17 @@ shows the proposal version and how many nodes are done in its title. Below the o
 status, a progress bar fills green for finished nodes and blue for working ones, with a
 highlight sweeping through active work. Status glyphs spin while a preview generates or
 nodes work. Nodes form a timeline: each node's status glyph leads its name, with the
-status (Waiting, Working, Needs your input, Done, Failed, or Canceled) on the right and
-its model and the reasoning effort it runs at, such as `claude-opus-5-5 [high]` (the
-session's current effort for task conversations, `high` for fresh nodes), then its
-objective wrapped underneath, up to 128 characters. The rail between nodes names what
-each one waits for, such as `after inspect` or `needs report accepted`, in a highlighted
-label; it is dotted (`┊`) while blocked and solid (`│`) once satisfied. When space runs
-out, objectives shrink to one row and are then hidden along with models; when the graph
-is still taller than the pane, a one-row-per-node summary prioritizes nodes needing
-attention, each parent with its children, and counts hidden nodes. Proposals are
-restored when you reopen the session or restart Agentty.
+status (Waiting, Working, Needs your input, Done, Failed, Uncommitted, or Canceled) on
+the right and its model and the reasoning effort it runs at, such as
+`claude-opus-5-5 [high]` (the session's current effort for task conversations, `high`
+for fresh nodes), then its objective wrapped underneath, up to 128 characters. The rail
+between nodes names what each one waits for, such as `after inspect` or
+`needs report accepted`, in a highlighted label; it is dotted (`┊`) while blocked and
+solid (`│`) once satisfied. When space runs out, objectives shrink to one row and are
+then hidden along with models; when the graph is still taller than the pane, a
+one-row-per-node summary prioritizes nodes needing attention, each parent with its
+children, and counts hidden nodes. Proposals are restored when you reopen the session or
+restart Agentty.
 
 A node can have children: steps of the same deliverable that share its workspace, such
 as tests for the change it makes. Children appear indented under their parent, in the
@@ -796,22 +798,65 @@ it starts from the branch of the work its node depends on, or from your base bra
 node commits there, on its own branch, which is never pushed and does not reach the
 session's branch; the chat names the node and branch of each such commit. When a node
 works in its own worktree, Agentty writes each mention and issue reference in that
-commit's message with a space after its sign, such as `@ alice` and `# 12`, so the
-message is meant to notify nobody and close nothing once the branch is published. A
-session keeps at most 10 worktrees; the inspector header shows the use and the space
-they take, such as `Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
+commit's message with a space after its sign, such as `@ alice`, `# 12`, `! 12`, and
+`GL- 12`, so the message is meant to notify nobody and close nothing once the branch is
+published. The message also loses leading draft markers such as `Draft:` and `[WIP]`
+from its subject, reads `fixup !` for a `fixup!` or `squash!` there, shows a CI skip
+marker such as `[skip ci]` as `[ skip ci]`, and escapes a body line that starts with
+`/`, such as `\/usr/bin`, so a forge runs no quick action from it. A session keeps at
+most 10 worktrees; the inspector header shows the use and the space they take, such as
+`Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
 `Waiting for a worktree (10 of 10 in use)`.
 
 Once Agentty has recorded a pull request for a standalone node's branch, the inspector
 shows it in a row under the node, in the forge's words: `PR #12 draft` or `MR !12`, then
 `merged` or `closed` when it ended, what Agentty last read about an open one, and, after
 `problem:`, the reason publishing is stuck. The row is not a node, so `j` and `k` skip
-it. The node's details give the address, the branch it merges into, and its stack, and
-`v` opens the address in your browser, but only when it is the one your repository's
-`origin` remote gives that number on that forge; otherwise a notice says it was not
-opened. `v` reads the remote from the session's folder, so once the session has merged
-or been canceled and that folder is gone, the row stays but `v` says it cannot read the
-remote. A node whose worktree Agentty has not decided to publish shows no row.
+it. The node's details give the address and the branch it merges into, and `v` opens the
+address in your browser, but only when it is the one your repository's `origin` remote
+gives that number on that forge; otherwise a notice says it was not opened. `v` reads
+the remote from the session's folder, so once the session has merged or been canceled
+and that folder is gone, the row stays but `v` says it cannot read the remote. A node
+whose worktree Agentty has not decided to publish shows no row.
+
+<a id="usage-node-pull-request-fixers"></a> When the checks of a node's pull request
+fail on the commit Agentty pushed, Agentty adds a fixer node under it, such as
+`fix-1a2b3c4d-1-1`, which works in the same worktree once the node is done. Its changes
+are committed there and pushed to the same pull request, and its checks are read again.
+The fixer gets the failed checks as data, and its request tells it not to commit, push,
+merge, or run `gh` or `glab`; Agentty commits and pushes its changes. Each step is one
+line in the chat, in the forge's words, such as
+`Fixing 1 failing check: test of draft #12 for node "api" with node "fix-1a2b3c4d-1-1"`.
+At most three fixers run per pull request. Checks a fix left failing are rerun once when
+the forge can rerun them, and then left to you with one line naming them. While the
+graph is paused, one line asks you to resume it, and the fix starts once it runs. When
+the fixer is added but its graph cannot run it, the line says so and asks you to resume
+the graph. When the graph was canceled, its worktree is gone, or the session's graphs
+already hold 32 nodes still to run, one line says no fixer is added. A conflict with the
+base branch is said once per commit.
+
+<a id="usage-node-pull-request-stacks"></a> A pull request of a node built on another
+node's work targets that node's branch. Once both are open, Agentty links the line they
+form into a GitHub stack with `gh stack link`, and again whenever another node's pull
+request joins the line; publishing never waits for it. The row and the details then say
+`stack 7`, or `in a stack` when `gh stack` names no number. When the link cannot be
+made, such as without the
+[`gh-stack` extension](@/docs/usage/forge-authentication.md#usage-forge-authentication-gh-stack),
+the pull requests keep the bases Agentty set when it opened them and say
+`base set by hand`, and the chat says once per session and reason why, with the
+`gh stack link` command that links them yourself. A GitHub stack is one line, so when
+two nodes build on the same node, the second one's says
+`not in a stack: GitHub stacks are a line` and keeps its base. GitLab has no stacks: the
+details say the merge request targets the branch it builds on, and the chat says
+nothing. Checks may not run on a pull request whose base is not your base branch.
+
+Discarding a node's worktree, canceling a node, a graph, or the session, and a cancel
+the chat asks for never close a pull request or merge request, change its record, or
+delete or push a branch on the remote; they remove only what is on your machine. Each
+confirmation names the open ones of the work it removes, as
+`The draft pull request #12 stays open and its remote branch is not deleted.` or, on
+GitLab, with `merge request !4`. Close it on the forge yourself when you no longer want
+it.
 
 Agentty keeps the space these worktrees take in check:
 
@@ -1071,6 +1116,14 @@ runs on top of them. Answer node questions in session chat. Retry and answers re
 intent; they do not resume a stopped graph, unlike a chat reply to an output awaiting
 approval. A rejected reply keeps its draft: press `Ctrl+r` to refresh and resubmit, or
 `Esc` to discard it.
+
+A node whose turn finished but whose commit failed does not fail its graph. It waits as
+`Uncommitted`, its work left in its worktree, and its details name the error. Fix the
+cause, such as a failing hook, then press `t` to commit again: only the commit runs, and
+the turn does not. A hook that cannot run because a tool is missing from the commit
+environment is reported as such at once, without commit assistance; install the tool,
+then retry. Press `e` to run the turn again with guidance instead. A retry that only
+commits adds none of the turn's session notes.
 
 Provider-call limits are fixed when a graph first launches, and resuming continues from
 the calls that remain; a node whose budget is spent stays blocked. To continue it, press

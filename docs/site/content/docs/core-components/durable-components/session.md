@@ -22,6 +22,7 @@ flowchart LR
   S -->|workspace identity| E[Env]
   S -->|standalone node workspaces| TW[Task Worktree]
   S -->|orchestrated chat| SO[Session Orchestration]
+  S -->|node pull requests| NP[Node Pull Request]
   S -->|one serial queue| W[Run Worker]
 ```
 
@@ -32,8 +33,9 @@ flowchart LR
 [operations](@/docs/core-components/durable-components/operation.md),
 [tasks](@/docs/core-components/durable-components/task.md),
 [execution graphs](@/docs/core-components/durable-components/execution-graph.md),
-[session document](@/docs/core-components/durable-components/session-document.md), and
-[session orchestration](@/docs/core-components/durable-components/session-orchestration.md)
+[session document](@/docs/core-components/durable-components/session-document.md),
+[session orchestration](@/docs/core-components/durable-components/session-orchestration.md),
+and [node pull request](@/docs/core-components/durable-components/node-pull-request.md)
 records; deleting the session deletes them. It also owns the
 [Env](@/docs/core-components/durable-components/env.md) its turns execute in and its
 [task worktrees](@/docs/core-components/durable-components/task-worktree.md), including

@@ -23,6 +23,7 @@ use super::{
     sync_task_result_from_summary,
 };
 use crate::app::core::SyncReviewRequestTaskResult;
+use crate::app::node_pull_request_sync::test_support::seed_open_node_pull_request;
 use crate::app::poll_schedule::FailureBackoff;
 use crate::app::review_watch_config::ReviewWatchConfig;
 use crate::app::service::test_support::accepting_session_commands;
@@ -120,6 +121,7 @@ fn sync_context_fixture(
         generation,
         fs_client: Arc::new(MockFsClient::new()),
         git_client: Arc::new(MockGitClient::new()),
+        node_pull_requests: None,
         project_branch_name: Some("main".to_string()),
         project_id: 1,
         project_name: "agentty".to_string(),
@@ -975,6 +977,86 @@ async fn record_review_sync_outcome_success_resets_backoff() {
     // Assert
     assert!(!orchestrator.is_target_backed_off(&target.session_id, 5));
     assert!(!orchestrator.is_target_backed_off(&target.session_id, 0));
+}
+
+#[tokio::test]
+/// A scheduled review pass also reads the active page's open node pull
+/// requests and sends each reading with the context's generation; a forced
+/// one leaves them to the schedule.
+async fn scheduled_refresh_pass_polls_the_active_page_node_pull_requests() {
+    // Arrange: a pass traces its phases, which span-counting tests read.
+    let _provider_guard = TRACER_PROVIDER_LOCK.lock().await;
+    let db = crate::infra::db::AppRepositories::in_memory()
+        .await
+        .expect("store");
+    let project = db
+        .projects()
+        .upsert_project("/tmp/project", None)
+        .await
+        .expect("project");
+    db.sessions()
+        .insert_session("session-1", "gpt-5.6-sol", "main", "Review", project)
+        .await
+        .expect("session");
+    let worktree = ag_session::TaskWorktreeId {
+        session_id: "session-1".into(),
+        worktree_id: "api".to_string(),
+    };
+    seed_open_node_pull_request(&db, &worktree, 1, &"1".repeat(40)).await;
+    let mut review_request_client = MockReviewRequestClient::new();
+    review_request_client
+        .expect_detect_remote()
+        .returning(|url| ag_forge::detect_remote(&url));
+    review_request_client
+        .expect_review_request_head()
+        .once()
+        .returning(move |_, display_id| {
+            let head = ag_forge::ReviewRequestHead {
+                display_id,
+                head_commit: "1".repeat(40),
+                is_draft: false,
+                state: ag_forge::ReviewRequestState::Merged,
+                target_branch: "main".to_string(),
+                title: "Add api".to_string(),
+                web_url: String::new(),
+            };
+
+            Box::pin(async move { Ok(head) })
+        });
+    let context = SyncContext {
+        git_client: Arc::new(quiet_git_client(2, 2)),
+        node_pull_requests: Some(crate::app::node_pull_request_sync::NodePullRequestSources {
+            clock: crate::infra::clock::from_environment(),
+            db,
+            session_ids: vec!["session-1".into()],
+        }),
+        review_request_client: Arc::new(review_request_client),
+        ..sync_context_fixture(4, Vec::new())
+    };
+    let (_context_tx, context_rx) = watch::channel(context);
+    let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx);
+
+    // Act
+    orchestrator.run_refresh_pass(ReviewPass::Forced).await;
+    orchestrator.run_refresh_pass(ReviewPass::Scheduled).await;
+
+    // Assert: the head mock answers once, so only one pass read it.
+    let polls = std::iter::from_fn(|| app_event_rx.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::NodePullRequestPolled { generation, poll } => {
+                Some((generation, poll.display_id, poll.reading.state))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        polls,
+        [(
+            4,
+            "#1".to_string(),
+            ag_session::NodePullRequestState::Merged
+        )]
+    );
 }
 
 #[test]

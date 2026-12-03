@@ -20,7 +20,7 @@ use std::{env, fs};
 
 use ag_git::{
     CommitHookRunner, GitClient, GitError, GitFuture, HookOutput, RealGitClient, RebaseStepResult,
-    SessionPushExpectation, SquashMergeOutcome,
+    RemoteAddresses, SessionPushExpectation, SquashMergeOutcome,
 };
 use tempfile::{TempDir, tempdir};
 
@@ -404,6 +404,8 @@ async fn hook_operations(client: &RealGitClient, fixture: &Fixture) -> TestResul
     client
         .push_session_branch(
             fixture.worktree(),
+            fixture.git_dir(),
+            fixture.recorded(),
             "wt/sess".to_string(),
             SessionPushExpectation::Absent,
         )
@@ -459,12 +461,18 @@ async fn diff_operations(client: &RealGitClient, fixture: &Fixture) -> TestResul
 async fn transport_operations(client: &RealGitClient, fixture: &Fixture) -> TestResult<()> {
     client.fetch_remote(fixture.local()).await?;
     let exists = client
-        .remote_branch_exists(fixture.worktree(), "wt/sess".to_string())
+        .remote_branch_exists(
+            fixture.git_dir(),
+            fixture.recorded().fetch_url,
+            "wt/sess".to_string(),
+        )
         .await?;
     assert!(!exists);
     client
         .push_session_branch(
             fixture.worktree(),
+            fixture.git_dir(),
+            fixture.recorded(),
             "wt/sess".to_string(),
             SessionPushExpectation::Absent,
         )
@@ -632,6 +640,21 @@ impl Fixture {
 
     fn partial(&self) -> PathBuf {
         self.root.join("partial")
+    }
+
+    /// The common Git directory of `local`, as the host records it.
+    fn git_dir(&self) -> PathBuf {
+        self.local().join(".git")
+    }
+
+    /// The addresses of `origin` as the host records them.
+    fn recorded(&self) -> RemoteAddresses {
+        let origin = self.origin().to_string_lossy().into_owned();
+
+        RemoteAddresses {
+            fetch_url: origin.clone(),
+            push_urls: vec![origin],
+        }
     }
 
     fn worktree(&self) -> PathBuf {

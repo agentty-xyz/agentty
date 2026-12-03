@@ -2,7 +2,7 @@
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -16,7 +16,8 @@ use testty::scenario::Scenario;
 use testty::step::Step;
 
 use super::fixture::{
-    E2eResult, run_git, seed_review_ready_session_with_review_request, seed_sessions_startup_tab,
+    E2eResult, GIT_STUB_SUBCOMMAND, run_git, seed_review_ready_session_with_review_request,
+    seed_sessions_startup_tab,
 };
 use crate::common;
 use crate::common::{BuilderEnv, FeatureTest, ReleaseGate};
@@ -43,6 +44,11 @@ const TURN_COMMITTED_TEXT: &str = "[Commit] committed with hash";
 /// Loader labels the session view renders while a turn or its auto-commit is
 /// still running.
 const ACTIVE_TURN_LOADER_LABELS: [&str; 2] = ["Working...", "Committing..."];
+
+/// Longest a queued review turn may wait for the earlier turn's post-turn work
+/// before the stub agent starts it.
+const REVIEW_TURN_START_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Seeds one unresolved thread whose latest comment is a prior Agentty reply.
 async fn seed_addressed_review_comment(env: &BuilderEnv) -> Result<(), Box<dyn std::error::Error>> {
     seed_review_ready_session_with_review_request(env).await?;
@@ -689,25 +695,30 @@ async fn seed_review_publication_spies(env: &BuilderEnv) -> E2eResult {
         .find(|path| path.is_file())
         .ok_or("git not found")?;
     let git_script = r#"#!/bin/sh
-if [ "$1" = "push" ]; then
+GIT_STUB_SUBCOMMAND_PLACEHOLDER
+if [ "$cmd" = "push" ]; then
   printf '%s\n' push >> "$AGENTTY_TEST_REVIEW_EVENTS"
-  REAL_GIT log --format=%s -2 HEAD > "${AGENTTY_TEST_REVIEW_EVENTS}.pushed"
+  pushed=
+  for argument in "$@"; do
+    case "$argument" in *:refs/heads/*) pushed=${argument%%:*} ;; esac
+  done
+  GIT_DIR="$(dirname "$GIT_OBJECT_DIRECTORY")" REAL_GIT log --format=%s -2 "$pushed" > "${AGENTTY_TEST_REVIEW_EVENTS}.pushed"
   printf '*\tHEAD:refs/heads/wt/review-s\t[new branch]\n'
-  REAL_GIT update-ref refs/remotes/origin/wt/review-s HEAD
   exit 0
 fi
-if [ "$1" = "ls-remote" ]; then
-  published_hash=$(REAL_GIT rev-parse HEAD)
+if [ "$cmd" = "ls-remote" ]; then
+  published_hash=$(GIT_DIR="$(dirname "$GIT_OBJECT_DIRECTORY")" REAL_GIT rev-parse HEAD)
   printf '%s\trefs/heads/main\n%s\trefs/heads/wt/review-s\n' "$published_hash" "$published_hash"
   exit 0
 fi
-if [ "$1" = "fetch" ]; then exit 0; fi
+if [ "$cmd" = "fetch" ]; then exit 0; fi
 exec REAL_GIT "$@"
 "#
     .replace(
         "REAL_GIT",
         &format!("'{}'", real_git.to_string_lossy().replace('\'', "'\"'\"'")),
-    );
+    )
+    .replace("GIT_STUB_SUBCOMMAND_PLACEHOLDER", GIT_STUB_SUBCOMMAND);
     let git_path = env.stub_bin.join("git");
     std::fs::write(&git_path, git_script)?;
     let gh_path = env.stub_bin.join("gh");
@@ -743,6 +754,7 @@ async fn review_comments_queue_behind_running_turn_and_chat() -> E2eResult {
     let events_directory = tempfile::tempdir()?;
     let events_path = events_directory.path().join("events");
     let waiting_events = events_path.clone();
+    let start_events = events_path.clone();
     let (setup_slow_turn, setup_review_turn) = (slow_turn.clone(), review_turn.clone());
     let setup_later_turn = later_turn.clone();
     FeatureTest::new("review_comments_queue")
@@ -762,7 +774,7 @@ async fn review_comments_queue_behind_running_turn_and_chat() -> E2eResult {
         })
         .run(
             move |scenario| {
-                start_queued_review_batch(scenario, &slow_turn)
+                start_queued_review_batch(scenario, &slow_turn, start_events.clone())
                     .press_key("Enter")
                     .wait_for_text("Type your message", 5000)
                     .write_text("Later queued edit")
@@ -837,7 +849,11 @@ async fn review_comments_queue_behind_running_turn_and_chat() -> E2eResult {
 }
 
 /// Starts selected review work after an active turn and an earlier queued chat.
-fn start_queued_review_batch(scenario: Scenario, slow_turn: &ReleaseGate) -> Scenario {
+fn start_queued_review_batch(
+    scenario: Scenario,
+    slow_turn: &ReleaseGate,
+    events_path: PathBuf,
+) -> Scenario {
     scenario
         .compose(&common::wait_for_agentty_startup())
         .compose(&common::switch_to_tab("Sessions"))
@@ -868,11 +884,39 @@ fn start_queued_review_batch(scenario: Scenario, slow_turn: &ReleaseGate) -> Sce
         )
         .compose(&slow_turn.release())
         .wait_for_text("Earlier queued chat completed", 10000)
+        .step(wait_for_review_turn_start(events_path))
         .wait_for_text("Resolving 1 review comment...", 5000)
         .capture_labeled(
             "running_review_comments",
             "Review comments start after earlier chat",
         )
+}
+
+/// Wait until the stub agent logs that the selected review turn began.
+///
+/// The review turn starts only after the earlier chat turn and its post-turn
+/// work finish, which takes as long as the host's Git and database calls do.
+/// The stub's own log is the signal that the turn began, so the loader wait
+/// that follows no longer depends on how long that work took, and a failure
+/// names whether the turn never began or began without showing its loader.
+fn wait_for_review_turn_start(events_path: PathBuf) -> Step {
+    Step::eventually(
+        REVIEW_TURN_START_TIMEOUT,
+        Duration::from_millis(50),
+        move |frame| {
+            let has_started = review_publication_events(&events_path)
+                .is_ok_and(|events| events.iter().any(|event| event == "review-started"));
+            if has_started {
+                return Ok(());
+            }
+
+            assertion::match_text_in_region(
+                frame,
+                "The selected review turn started",
+                &Region::full(frame.cols(), frame.rows()),
+            )
+        },
+    )
 }
 
 /// Wait until `marker` renders and no active-turn loader remains, proving the

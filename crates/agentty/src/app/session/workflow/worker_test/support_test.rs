@@ -750,10 +750,11 @@ pub(super) fn expect_pre_commit_hook_ready(mock_git_client: &mut MockGitClient) 
 pub(super) async fn assert_later_push_skips_review_operations(context: &SessionWorkerContext) {
     let mut git_client = MockGitClient::new();
     expect_safe_auto_push_state(&mut git_client);
+    crate::test_support::expect_session_common_dir(&mut git_client);
     git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -801,10 +802,11 @@ pub(super) async fn assert_later_push_skips_review_operations(context: &SessionW
 pub(super) async fn push_descendant_that_reverted_fix(context: &SessionWorkerContext) {
     let mut git_client = MockGitClient::new();
     expect_safe_auto_push_state(&mut git_client);
+    crate::test_support::expect_session_common_dir(&mut git_client);
     git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -888,6 +890,7 @@ pub(super) fn auto_commit_git_client(
     sequence: &mut Sequence,
 ) -> MockGitClient {
     let mut mock_git_client = dirty_auto_commit_git_client(commit_message);
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_fetch_remote_branch_commits()
         .once()
@@ -897,14 +900,15 @@ pub(super) fn auto_commit_git_client(
         .once()
         .returning(|_, _, _| Box::pin(async { Ok("diff --git a/a.rs b/a.rs".to_string()) }));
     expect_safe_auto_push_state(&mut mock_git_client);
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(|folder, remote_branch_name, _| {
+        .withf(|folder, _, _, remote_branch_name, _| {
             folder.ends_with("sess1") && remote_branch_name == "wt/session-id"
         })
         .in_sequence(sequence)
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -940,11 +944,12 @@ pub(super) fn review_resolution_git_client(sequence: &mut Sequence) -> MockGitCl
         .in_sequence(sequence)
         .returning(|_| Box::pin(async { Ok("commit-1".to_string()) }));
     expect_safe_auto_push_state(&mut mock_git_client);
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_push_session_branch()
         .once()
         .in_sequence(sequence)
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -1032,13 +1037,14 @@ pub(super) fn review_resolution_client(
 pub(super) fn auto_commit_git_client_with_push_failure(commit_message: &str) -> MockGitClient {
     let mut mock_git_client = dirty_auto_commit_git_client(commit_message);
     expect_safe_auto_push_state(&mut mock_git_client);
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .withf(|folder, remote_branch_name, _| {
+        .withf(|folder, _, _, remote_branch_name, _| {
             folder.ends_with("sess1") && remote_branch_name == "wt/session-id"
         })
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Err(ag_git::GitError::CommandFailed {
                     command: "git push origin wt/session-id".to_string(),

@@ -234,7 +234,9 @@ impl AppServices {
                 }
                 None => String::new(),
             },
-            GraphNodeStatus::Failed => node.last_error.clone().unwrap_or_default(),
+            GraphNodeStatus::Failed | GraphNodeStatus::Uncommitted => {
+                node.last_error.clone().unwrap_or_default()
+            }
             _ => node
                 .questions
                 .iter()
@@ -253,7 +255,9 @@ impl AppServices {
 fn node_settlement(graph_id: &str, node: &GraphNodeProgress) -> Option<NewOrchestrationEvent> {
     let kind = match node.status {
         GraphNodeStatus::Succeeded => OrchestrationEventKind::NodeSucceeded,
-        GraphNodeStatus::Failed => OrchestrationEventKind::NodeFailed,
+        GraphNodeStatus::Failed | GraphNodeStatus::Uncommitted => {
+            OrchestrationEventKind::NodeFailed
+        }
         GraphNodeStatus::AwaitingAnswers => OrchestrationEventKind::NodeAsked,
         _ => return None,
     };
@@ -278,7 +282,7 @@ fn node_notice(node: &GraphNodeProgress, name: &str, awaiting: &[String]) -> Opt
         GraphNodeStatus::Succeeded => {
             (!awaiting.contains(&node.node_id)).then(|| format!("{target} succeeded."))
         }
-        GraphNodeStatus::Failed => {
+        GraphNodeStatus::Failed | GraphNodeStatus::Uncommitted => {
             let error = node
                 .last_error
                 .as_deref()
@@ -342,7 +346,7 @@ pub(crate) fn settlement_label(record: &OrchestrationEventRecord, name: &str) ->
 /// without hidden characters, redacted as node errors are, and cut to at
 /// most `max_bytes` bytes at a character boundary. Folding comes first, so
 /// a credential on its own line stays a word of its own for redaction.
-fn cleaned_excerpt(text: &str, max_bytes: usize) -> String {
+pub(super) fn cleaned_excerpt(text: &str, max_bytes: usize) -> String {
     let visible = text
         .replace("\r\n", "\n")
         .chars()

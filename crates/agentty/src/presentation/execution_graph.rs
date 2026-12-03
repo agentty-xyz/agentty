@@ -17,11 +17,16 @@ use super::graph_names::GraphNames;
 use crate::domain::agent::ReasoningLevel;
 use crate::domain::graph_resource::{ReclaimOffer, TaskWorktreeUsage, format_gib};
 use crate::domain::input::InputState;
+use crate::domain::node_commit::NodeCommitProgress;
 
 /// A session's graph inspector. Editing retains the snapshot that owns the
 /// action.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphView {
+    /// The commits the selected graph's nodes are making, by node id, as
+    /// last read. Unlike the snapshot, they follow the commit as it goes, so
+    /// no action is checked against them.
+    pub(crate) commits: BTreeMap<String, NodeCommitProgress>,
     /// Current editor, if any.
     pub(crate) editor: Option<GraphEditor>,
     /// Current persisted graph definitions in creation order.
@@ -87,6 +92,7 @@ impl GraphView {
 
     pub(crate) fn new(restore: ConfirmationViewMode) -> Self {
         Self {
+            commits: BTreeMap::new(),
             editor: None,
             graphs: Vec::new(),
             is_orchestrating: None,
@@ -194,6 +200,11 @@ impl GraphView {
         self.progress.as_ref()?.nodes.get(self.selected_node)
     }
 
+    /// The commit node `node_id` is making, while it makes one.
+    pub(crate) fn commit_of(&self, node_id: &str) -> Option<&NodeCommitProgress> {
+        self.commits.get(node_id)
+    }
+
     /// The pull request of node `node_id`, once the host published it.
     pub(crate) fn pull_request_of(&self, node_id: &str) -> Option<&NodePullRequestLine> {
         self.pull_requests.get(node_id)
@@ -204,6 +215,18 @@ impl GraphView {
         let node = self.graph()?.nodes.get(self.selected_node)?;
 
         self.pull_request_of(&node.id)
+    }
+
+    /// The sentence saying which open pull requests stay where they are
+    /// when the selected node's worktree goes, empty when it has none.
+    pub(crate) fn node_stay_open_clause(&self) -> String {
+        NodePullRequestLine::stay_open_clause(self.selected_pull_request())
+    }
+
+    /// The sentence saying which open pull requests stay where they are
+    /// when the selected graph is canceled, empty when it has none.
+    pub(crate) fn graph_stay_open_clause(&self) -> String {
+        NodePullRequestLine::stay_open_clause(self.pull_requests.values())
     }
 
     /// Whether `v` has an address to open: the selected node's pull request
@@ -574,7 +597,10 @@ impl<'a> GraphActionTarget<'a> {
         let parked = self.node_progress().is_some_and(|progress| {
             matches!(
                 progress.status,
-                GraphNodeStatus::Succeeded | GraphNodeStatus::Failed | GraphNodeStatus::Cancelled
+                GraphNodeStatus::Succeeded
+                    | GraphNodeStatus::Failed
+                    | GraphNodeStatus::Uncommitted
+                    | GraphNodeStatus::Cancelled
             ) && !progress.executions.is_empty()
         });
 
@@ -631,7 +657,10 @@ impl<'a> GraphActionTarget<'a> {
             && progress.status != ExecutionGraphStatus::Cancelled
             && matches!(
                 current.status,
-                GraphNodeStatus::Succeeded | GraphNodeStatus::Failed | GraphNodeStatus::Cancelled
+                GraphNodeStatus::Succeeded
+                    | GraphNodeStatus::Failed
+                    | GraphNodeStatus::Uncommitted
+                    | GraphNodeStatus::Cancelled
             )
             && !current.executions.is_empty()
             && takes_revision_guidance(&graph.nodes, progress, &node.id)
@@ -645,7 +674,9 @@ impl<'a> GraphActionTarget<'a> {
             && self.node_progress().is_some_and(|node| {
                 matches!(
                     node.status,
-                    GraphNodeStatus::Failed | GraphNodeStatus::Cancelled
+                    GraphNodeStatus::Failed
+                        | GraphNodeStatus::Uncommitted
+                        | GraphNodeStatus::Cancelled
                 ) && !node.executions.is_empty()
             })
     }

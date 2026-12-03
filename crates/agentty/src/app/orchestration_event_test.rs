@@ -74,6 +74,13 @@ fn each_settlement_kind_is_recorded_and_announced_unless_another_notice_covers_i
         &node(GraphNodeStatus::Failed, Some("Build failed\n  at step 2")),
         &[],
     );
+    let uncommitted = settle(
+        &node(
+            GraphNodeStatus::Uncommitted,
+            Some("Node `api` could not be committed: the hook failed"),
+        ),
+        &[],
+    );
     let asked = settle(&node(GraphNodeStatus::AwaitingAnswers, None), &[]);
     let canceled = settle(&node(GraphNodeStatus::Cancelled, None), &[]);
     let withdrawn = settle(&node(GraphNodeStatus::Withdrawn, None), &[]);
@@ -118,6 +125,14 @@ fn each_settlement_kind_is_recorded_and_announced_unless_another_notice_covers_i
     let asked = asked.expect("asked");
     assert_eq!(asked.kind, OrchestrationEventKind::NodeAsked);
     assert_eq!(asked.notice, None);
+    // Work done and not committed waits for a retry as a failure does, with
+    // the same words.
+    let uncommitted = uncommitted.expect("uncommitted");
+    assert_eq!(uncommitted.kind, OrchestrationEventKind::NodeFailed);
+    assert_eq!(
+        uncommitted.notice.as_deref(),
+        Some("`api` of `writers` failed: Node 'api' could not be committed: the hook failed")
+    );
     assert!(canceled.is_none());
     assert!(withdrawn.is_none());
     assert!(unrun.is_none());

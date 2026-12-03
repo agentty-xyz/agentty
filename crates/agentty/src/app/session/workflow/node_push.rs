@@ -51,6 +51,9 @@ pub(super) struct ReadyWorktree<'run> {
     /// The common Git directory the host recorded for its repository, whose
     /// objects the push and its reads use.
     pub(super) common_dir: PathBuf,
+    /// The identity its commits were found written and committed by, the
+    /// one the decision allows.
+    pub(super) identity: Option<ag_session::CommitIdentity>,
 }
 
 /// How publishing one worktree ends before its record is open or finished
@@ -93,6 +96,7 @@ impl SessionManager {
             Ok(()) => Ok(NodePublishStatus::Ready {
                 base: ready.base_commit.to_string(),
                 head: ready.head.clone(),
+                identity: ready.identity.clone(),
             }),
             Err(Halt::Status(status)) => Ok(status),
             Err(Halt::Failed(error)) => Err(error),
@@ -500,4 +504,4 @@ fn push_outcome(
 
 #[cfg(test)]
 #[path = "node_push_test.rs"]
-mod tests;
+pub(super) mod tests;

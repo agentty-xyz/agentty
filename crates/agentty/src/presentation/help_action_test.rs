@@ -15,7 +15,7 @@ use crate::domain::session::{
 };
 use crate::presentation::platform::{
     PlatformAccess, PlatformAccountView, PlatformSignInView, PlatformState, PlatformTabView,
-    PlatformView,
+    PlatformView, SyncProjectRow,
 };
 use crate::presentation::remote_control::{
     RemoteControlView, RemoteDeviceView, RemotePairingRequestView, RemoteRelayView,
@@ -81,6 +81,7 @@ fn test_registered_platform_actions_follow_remote_control_pairings_and_devices()
         platform_actions(PlatformTabView {
             platform: &platform,
             remote_control,
+            sync_project: SyncProjectRow::default(),
         })
         .into_iter()
         .map(|action| action.key)
@@ -89,6 +90,7 @@ fn test_registered_platform_actions_follow_remote_control_pairings_and_devices()
     let stopped_actions = platform_tab_actions(PlatformTabView {
         platform: &platform,
         remote_control: &stopped,
+        sync_project: SyncProjectRow::default(),
     });
 
     // Act
@@ -159,6 +161,14 @@ fn test_platform_actions_follow_the_sign_in_state() {
             }),
             vec!["Enter", "a", "l"],
         ),
+        (
+            PlatformState::SignedIn(PlatformAccountView {
+                access: PlatformAccess::Waitlisted,
+                sync: true,
+                ..PlatformAccountView::checking(None)
+            }),
+            vec!["Enter", "a", "p", "l"],
+        ),
     ];
 
     for (state, expected) in cases {
@@ -169,6 +179,7 @@ fn test_platform_actions_follow_the_sign_in_state() {
         let view = PlatformTabView {
             platform: &platform,
             remote_control: &remote_control,
+            sync_project: SyncProjectRow::default(),
         };
 
         // Act
