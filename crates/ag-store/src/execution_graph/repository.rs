@@ -84,7 +84,9 @@ pub trait GraphRepository: Send + Sync {
     ) -> Result<bool, DbError>;
 
     /// Reads an observed task turn, including a response whose effects failed.
-    /// The immutable graph receipt retains its request, inputs and assignment.
+    /// An execution that only commits the work an earlier one saved reads
+    /// that earlier turn. The immutable graph receipt retains its request,
+    /// inputs and assignment.
     async fn load_task_turn(
         &self,
         execution: &GraphExecutionRef,
@@ -414,15 +416,15 @@ impl GraphRepository for SqliteGraphRepository {
         let Some((id, record)) = Self::execution(&mut connection, execution).await? else {
             return Ok(None);
         };
-        let metadata: Option<String> = sqlx::query_scalar(
-            "SELECT metadata FROM execution_graph_task_turn WHERE execution_graph_execution_id = ?",
-        )
-        .bind(id)
-        .fetch_optional(&mut *connection)
-        .await?;
-        let Some(metadata) = metadata else {
+        let Some(saved) = Self::saved_turn_id(&mut connection, id).await? else {
             return Ok(None);
         };
+        let metadata: String = sqlx::query_scalar(
+            "SELECT metadata FROM execution_graph_task_turn WHERE execution_graph_execution_id = ?",
+        )
+        .bind(saved)
+        .fetch_one(&mut *connection)
+        .await?;
         let (
             assistant_message,
             harness_turn_report,

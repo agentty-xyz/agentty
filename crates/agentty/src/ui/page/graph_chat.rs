@@ -1004,6 +1004,7 @@ fn status_glyph(status: NodeStatus, spinner_frame: usize) -> (&'static str, Colo
         NodeStatus::Live(GraphNodeStatus::AwaitingAnswers) => ("?", palette::question()),
         NodeStatus::Live(GraphNodeStatus::Succeeded) => ("✓", palette::success()),
         NodeStatus::Live(GraphNodeStatus::Failed) => ("✗", palette::danger()),
+        NodeStatus::Live(GraphNodeStatus::Uncommitted) => ("◐", palette::warning()),
         NodeStatus::Live(GraphNodeStatus::Cancelled) => ("⊘", palette::text_subtle()),
         NodeStatus::Live(GraphNodeStatus::Withdrawn) => ("–", palette::text_subtle()),
     }
@@ -1021,6 +1022,7 @@ fn name_style(status: NodeStatus) -> Style {
                     | GraphNodeStatus::Running
                     | GraphNodeStatus::AwaitingAnswers
                     | GraphNodeStatus::Failed
+                    | GraphNodeStatus::Uncommitted
             )
     );
     if needs_attention {
@@ -1043,7 +1045,9 @@ fn node_priority(
         Some(node)
             if matches!(
                 node.status,
-                GraphNodeStatus::AwaitingAnswers | GraphNodeStatus::Failed
+                GraphNodeStatus::AwaitingAnswers
+                    | GraphNodeStatus::Failed
+                    | GraphNodeStatus::Uncommitted
             ) =>
         {
             0

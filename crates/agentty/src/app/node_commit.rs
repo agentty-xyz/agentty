@@ -20,6 +20,11 @@ use crate::domain::session_message::SessionTranscript;
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::infra::db::AppRepositories;
 
+/// What a commit's failure says when the `pre-commit` hook cannot run for
+/// want of a tool, which only the environment can fix.
+pub(crate) const HOOK_ENVIRONMENT_PROBLEM: &str =
+    "the `pre-commit` hook cannot run here, which is an environment problem";
+
 /// Longest first error line a node's commit lists or reports, in bytes.
 const ERROR_LINE_MAX_BYTES: usize = 200;
 
@@ -45,6 +50,9 @@ fn first_error_line(error: &str) -> String {
 pub(crate) fn commit_failure_summary(error: &str) -> String {
     // A rejected hook's error is its label, then the hook's output.
     match error.split_once(&format!("{PRE_COMMIT_HOOK_LABEL}: ")) {
+        Some((before, output)) if before.contains(HOOK_ENVIRONMENT_PROBLEM) => {
+            format!("{HOOK_ENVIRONMENT_PROBLEM}: {}", first_error_line(output))
+        }
         Some((_, output)) => {
             format!("the `pre-commit` hook failed: {}", first_error_line(output))
         }

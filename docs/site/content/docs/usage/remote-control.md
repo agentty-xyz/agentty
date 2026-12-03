@@ -238,14 +238,15 @@ gesture or `Graphs` returns to the chat.
 When this Agentty also lets devices act on graphs, the panel offers the inspector's
 actions where they apply, as its keys do in the terminal: `Accept` on the selected
 output, `Retry` and `Reply` on the selected node, and `Resume`, `Add provider calls`,
-and `Cancel graph` on the graph. `Reply` opens a box for guidance that revises the
-node's output, and `Add provider calls` asks for a whole number of calls to add to the
-spent budget it names: the selected node's, or else the first one. Cancelling a graph is
-permanent, so the page asks first. Each action applies to the graph as the panel last
-showed it; if the graph changed meanwhile, Agentty refuses the action, the panel shows
-why and reloads, and a typed reply or number stays while the panel still shows the node
-or budget it was typed for. A proposal stays a chat reply: approve, revise, or cancel it
-by replying in chat. Questions a proposal or a node asks open the question panel, as
+and `Cancel graph` on the graph. On a node whose work is done but not committed, `Retry`
+only commits it again. `Reply` opens a box for guidance that revises the node's output,
+and `Add provider calls` asks for a whole number of calls to add to the spent budget it
+names: the selected node's, or else the first one. Cancelling a graph is permanent, so
+the page asks first. Each action applies to the graph as the panel last showed it; if
+the graph changed meanwhile, Agentty refuses the action, the panel shows why and
+reloads, and a typed reply or number stays while the panel still shows the node or
+budget it was typed for. A proposal stays a chat reply: approve, revise, or cancel it by
+replying in chat. Questions a proposal or a node asks open the question panel, as
 described above.
 
 The sidebar footer shows this device and its connection. Its `green` / `dark` switch

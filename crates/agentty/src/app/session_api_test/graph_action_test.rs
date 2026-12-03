@@ -71,6 +71,7 @@ fn graph_variant(variant: &str) -> (ExecutionGraph, ExecutionGraphProgress) {
     let (mut graph, mut progress) = gated_graph();
     match variant {
         "failed" => progress.nodes[0].status = GraphNodeStatus::Failed,
+        "uncommitted" => progress.nodes[0].status = GraphNodeStatus::Uncommitted,
         "budget" => progress.nodes[1]
             .blocked
             .push(GraphBlockedReason::BudgetExhausted("calls".into())),
@@ -112,6 +113,7 @@ async fn graph_reads_offer_what_the_terminal_inspector_offers_with_each_node_sel
     for variant in [
         "gated",
         "failed",
+        "uncommitted",
         "budget",
         "budgets",
         "cancelled",
@@ -216,12 +218,14 @@ async fn each_offered_action_admits_the_mutation_the_terminal_inspector_admits()
         "reply",
         "resume",
         "retry",
+        "retry_commit",
     ] {
         // Arrange
         let (mut app, _directory) = new_test_app().await;
         let (graph, progress) = graph_variant(match name {
             "extend_budget" => "budget",
             "retry" => "failed",
+            "retry_commit" => "uncommitted",
             _ => "gated",
         });
         serve(&mut app, graph, progress, |repository| match name {
@@ -266,6 +270,7 @@ async fn each_offered_action_admits_the_mutation_the_terminal_inspector_admits()
                         request.node_id == "first"
                             && match &request.kind {
                                 GraphNodeContinuation::Retry => name == "retry",
+                                GraphNodeContinuation::RetryCommit => name == "retry_commit",
                                 GraphNodeContinuation::Reply { message, .. } => {
                                     name == "reply" && message == "Shorter, please"
                                 }

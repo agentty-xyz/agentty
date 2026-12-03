@@ -1485,3 +1485,85 @@ fn a_node_commit_message_is_clean_only_in_the_form_the_host_commits() {
         assert_eq!(judged, clean, "{:?}", &message[..message.len().min(40)]);
     }
 }
+
+#[tokio::test]
+/// Verifies a hook that cannot run for want of a tool ends auto-commit at
+/// once as an environment problem, without spending an assistance attempt.
+async fn test_handle_auto_commit_reports_a_missing_hook_tool_at_once() {
+    // Arrange
+    let mut mock_git_client = MockGitClient::new();
+    mock_git_client
+        .expect_is_worktree_clean()
+        .times(1)
+        .returning(|_| Box::pin(async { Ok(false) }));
+    mock_git_client
+        .expect_diff()
+        .times(1)
+        .returning(|_, _| Box::pin(async { Ok("+pending change".to_string()) }));
+    mock_git_client
+        .expect_has_commits_since()
+        .times(1)
+        .returning(|_, _| Box::pin(async { Ok(false) }));
+    mock_git_client
+        .expect_commit_all_preserving_single_commit()
+        .times(1)
+        .returning(|_, _, _, _, _| {
+            Box::pin(async {
+                Err(GitError::CommandFailed {
+                    command: ag_git::PRE_COMMIT_HOOK_LABEL.to_string(),
+                    stderr: "sh: 1: prek: not found\nsecond line".to_string(),
+                })
+            })
+        });
+    let mut run_client = MockRunClient::new();
+    // Only the commit message is generated: no assistance run follows.
+    run_client.expect_submit().times(1).returning(|request| {
+        assert!(
+            request
+                .prompt
+                .contains("Generate the canonical session commit message")
+        );
+
+        Ok(one_shot_submission("Preserve pending changes", 0, 0))
+    });
+    let database = AppRepositories::in_memory().await.expect("db should open");
+    insert_review_session(&database, model_fixture::CODEX_MODEL.as_str()).await;
+    let (app_event_tx, _app_event_rx) = mpsc::unbounded_channel();
+    let context = AssistContext {
+        app_event_tx,
+        available_agent_kinds: Arc::from(AgentKind::ALL),
+        commit_hooks: Arc::new(MockCommitHookRunner::new()),
+        harness_models: HarnessModels::default(),
+        child_pid: Arc::new(Mutex::new(None)),
+        db: database.clone(),
+        folder: PathBuf::from("project"),
+        git_client: Arc::new(mock_git_client),
+        id: "session-id".to_string(),
+        node_commit: None,
+        run_client: Arc::new(run_client),
+        session_agent: model_fixture::codex_selection(),
+        session_update_versions: Arc::default(),
+        transcript: Arc::new(Mutex::new(SessionTranscript::default())),
+    };
+
+    // Act
+    let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
+
+    // Assert
+    assert!(matches!(
+        outcome,
+        AutoCommitOutcome::Failed { summary }
+            if summary == "the `pre-commit` hook cannot run here, which is an environment \
+                problem: sh: 1: prek: not found"
+    ));
+    let messages = database
+        .sessions()
+        .load_session_messages("session-id")
+        .await
+        .expect("persisted messages should load");
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].content.contains(
+        "[Commit Error] Auto-commit blocked: the `pre-commit` hook cannot run here, which is an \
+         environment problem. Install the tool the hook runs"
+    ));
+}
