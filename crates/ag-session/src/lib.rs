@@ -104,8 +104,9 @@ pub use node_pull_request::{
 };
 pub use node_pull_request_text::{NodePullRequestBaseLine, NodePullRequestText, NodeTextCleaners};
 pub use node_restack::{
-    RestackBase, RestackCause, RestackFacts, RestackMerge, RestackPlan, RestackRecovery,
-    RestackRecoveryFacts, plan_restacks, recover_restack,
+    RESTACK_CONFLICT_KEY_PREFIX, RestackBase, RestackCause, RestackFacts, RestackMerge,
+    RestackPlan, RestackRecovery, RestackRecoveryFacts, plan_restacks, recover_restack,
+    restack_conflict_key, restack_conflict_wording, restack_stuck_wording,
 };
 pub use node_stack::{NodeStack, StackMember, node_stacks};
 pub use orchestration::{

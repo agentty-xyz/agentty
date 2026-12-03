@@ -107,7 +107,7 @@ impl SessionManager {
     /// on an admitted forge, one Git pushes to, and allowed by the user.
     /// Reads the remote's configuration first and the decision last, and
     /// returns the remote's address and the forge repository it names.
-    async fn session_publish_stage(
+    pub(super) async fn session_publish_stage(
         services: &AppServices,
         session_id: &str,
     ) -> Result<Result<SessionStage, NodePublishStatus>, SessionError> {

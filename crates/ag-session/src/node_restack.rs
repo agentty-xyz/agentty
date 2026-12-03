@@ -190,6 +190,47 @@ pub fn recover_restack(facts: &RestackRecoveryFacts) -> RestackRecovery {
     RestackRecovery::Stuck
 }
 
+/// What every key [`restack_conflict_key`] makes starts with.
+pub const RESTACK_CONFLICT_KEY_PREFIX: &str = "restack-conflict:";
+
+/// The key a node pull request's follow-up ledger keeps once a rebase onto
+/// `onto_commit` stopped for conflicts, so the host does not try the same
+/// move again; another onto commit is another try.
+#[must_use]
+pub fn restack_conflict_key(onto_commit: &str) -> String {
+    format!("{RESTACK_CONFLICT_KEY_PREFIX}{onto_commit}")
+}
+
+/// What the chat and the node's record say once the rebase of node `node`
+/// onto `onto_ref` stopped for conflicts in `files` files, and the branch
+/// stayed where it was.
+#[must_use]
+pub fn restack_conflict_wording(node: &str, onto_ref: &str, files: usize) -> String {
+    let files = if files == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{files} files")
+    };
+
+    format!(
+        "Could not rebase node \"{node}\" onto {onto_ref}: it conflicts in {files}. Its pull \
+         request is left as it is."
+    )
+}
+
+/// What the chat and the node's record say about a restack of node `node`
+/// onto `onto_ref` that [`recover_restack`] found stuck: the host leaves
+/// the branch and its worktree alone until the branch is back on its old
+/// commit or on the new base.
+#[must_use]
+pub fn restack_stuck_wording(node: &str, onto_ref: &str) -> String {
+    format!(
+        "Could not finish rebasing node \"{node}\" onto {onto_ref}: its branch holds neither its \
+         old commit nor one on the new base. Its worktree is kept until the branch is back on one \
+         of them."
+    )
+}
+
 /// The restack of `facts`, if it moves, given `seen`, the worktrees before
 /// it. The caller has already held back a worktree with a stored restack or
 /// built on a held one.
