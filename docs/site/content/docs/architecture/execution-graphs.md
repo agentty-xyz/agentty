@@ -105,196 +105,34 @@ because nothing else records whether that work was wanted. See
 [Task Worktree](@/docs/core-components/durable-components/task-worktree.md) for the
 record, its base rule, and each removal reason.
 
-Publishing a settled worktree's branch as a draft pull request pushes it and then opens
-or adopts its pull request, on GitHub only; nothing records the user's decision yet, so
-no worktree reaches it. `GitClient::push_commit_with_lease` pushes one exact commit
-under an explicit expected value to an address it is given; a push the remote rejects
-keeps the remote's own lines. It, `GitClient::remote_branch_head`, and
-`GitClient::fetch_branch_tip` run in a host-owned empty bare repository that names the
-address literally and uses the repository's objects, so nothing the repository
-configures takes part, such as a credential helper, a proxy, an address rewrite, or a
-remote helper; the user's global and system configuration still apply. They speak only
-HTTPS, SSH, and local paths, and no user name or token the address carries reaches an
-error. Their objects come from the common Git directory the host recorded for the
-session (`session.repository_common_dir`) from the project's stored path, never from the
-session folder, whose `.git` pointer an agent can redirect: when it makes the first node
-worktree, or, for an older session, the first time it checks one, after which the record
-stands. A session folder leading to another repository makes no node worktree. Git still
-follows a link at `objects` or `objects/info` and reads alternate object directories,
-and the host trusts none of them, so they refuse a store with any of those, and
-`GitClient::object_store_refusal` names it, or a worktree whose common Git directory is
-not the recorded one, for the publishing check. No alternate directory from the host's
-environment reaches them. `GitClient::remote_refusal` refuses a remote that is a mirror,
-has several addresses, pushes elsewhere, names a remote helper, or is at another kind of
-address. `GitClient::tracks_lfs_files` tells, by the attributes of the commit pushed,
-whether such a push would leave file content behind. `NodePublishCheck` names the first
-condition missing, in stages that go in one order, each reached only through the one
-before: an admitted forge (GitHub only in this version), a remote Git pushes to, consent
-for that remote and repository and under a commit identity, a settled, clean worktree on
-its own branch whose commit messages from its base commit on are all in their cleaned
-form and whose commits that identity alone wrote and committed, and a published base; a
-stacked one waits while the pull request below it is not open on its pushed commit. A
-host stops at the first stage that holds a worktree back, so on a remote Agentty cannot
-publish to it never reads or asks for consent. `NodePublishStep::next` and
-`NodePushNext::after_remote_read` decide each step from the record, the local head, the
-push, and the remote's head, never begin over an unresolved intent, and accept a
-finished predecessor's unresolved intent only until the new generation pushed.
-`clean_forge_title` and `clean_forge_markdown` break HTML, images, definitions, quick
-actions, mentions, references, and CI skip markers in the text itself, and drop a
-title's leading draft markers and every code fence's info string. The `forge_text.rs`
-header lists the rules and what they leave uncovered. The store keeps one
-`node_pull_request` record per generation, moved by compare-and-set, and reads the
-latest generation or any earlier one. On the latest generation while it is open, it
-keeps what the host last read: draft or not, when, and a summary of its checks; an older
-read never replaces a newer one. Each open generation also keeps a follow-up ledger of
-fixes started and findings handled, replaced only from the ledger its caller read, so of
-two callers only one raises the count. `NodePullRequestText::compose` puts host lines
-before the cleaned commit message. After a dispatch pass settles nodes of a graph with a
-worktree of its own, and at startup, `AppServices::check_node_publishing` goes through
-these stages for the session in a background run and keeps what it found in memory: the
-remote's configuration first, then the decision, then each worktree under its Env gate
-for reading, in its own folder. A worktree's history is read with
-`GitClient::read_commit_range`, from its base commit to its branch's head by their IDs,
-as the objects a push would send: the host hashes each commit and requires it to match
-its ID, and requires every parent to be in the range or the base, so no commit-graph,
-`shallow` file, graft, or replacement can hide a commit. A commit whose headers are not
-those Git writes, or whose message is empty, holds a NUL byte, or is not UTF-8, is
-unclean; a range of more than `MAX_RANGE_COMMITS` commits, a commit larger than
-`MAX_COMMIT_BYTES`, or history reaching below the base another way waits with its own
-wording. The decision names the identity (`session_node_publish.commit_name` and
-`commit_email`); a decision without one allows nothing. Node commits are written and
-committed under it through `GitClient::commit_node_changes`, which an amend resets the
-author to, or, before the user decides, under the one the user's global Git
-configuration sets (`GitClient::global_commit_identity`), never the repository's, which
-an agent can write. A commit another identity wrote or committed waits with a wording
-that names it. A worktree found ready keeps the base, head, and identity it was read at,
-and a later run does not read that history again while all three are the same. A
-worktree found publishable is pushed in that same hold of its gate, once the session's
-stages, read again, still allow it at the address and under the identity the worktree
-was compared with. A record already on its head reaches no remote. Otherwise its head
-must store no file through LFS, and the branch its pull request targets must be on the
-remote with a tip that reaches its base commit through objects the host hashed: an
-absent branch or one too far ahead waits, and a tip that does not reach the base is a
-problem. Its intent is then recorded, resolved against the remote branch, and pushed by
-ID under the lease of the last push. A problem is stored on the latest unfinished
-generation, a rejection with the remote's lines, and the same head is not pushed again
-after a rejection or after its branch was found holding someone else's commit. Once the
-branch holds the head, the same hold takes the forge's part. A pushed record looks up
-the branch's pull requests in any state, and `NodePullRequestChoice::choose` adopts an
-open one into its base, records a merged or closed one as final, never opened again in
-that generation, and leaves out the finished ones of earlier generations. With none, the
-host opens the draft from `NodePullRequestText::compose` of the head commit's message,
-only while the record is still the pushed latest generation on the same commits and the
-worktree is ready; a create that fails is followed by exactly one more lookup, which
-adopts what it may have opened anyway. A new head of an open record first reads that
-pull request: still open, the head is pushed to it in place; merged or closed since,
-that is recorded and the next generation opens a new draft. The stored address is one
-the forge adapter composes from the remote and the number,
-`ForgeRemote::review_request_url` for a created draft, never an address the forge
-answered, and an adopted title is cleaned, or the host's own when nothing is left. Each
-record transition that applies then hands the reducer one `[Pull Request]` notice
-through `AppEvent::SessionWorkflowNoticeWritten`, worded with the forge's own noun and
-display identifier, so it is written at most once: a later run never repeats it, and an
-exit before the reducer stores it loses it. A stored problem that changed says so once
-too. The push and its reads name the worktree's own address, which must be the
-session's, run no hook, and fix their own options; what the push publishes, such as
-workflow files, can still run on the forge. These checks hold against an agent that can
-create any commit and file in its worktree. An agent that can write Git's own files or
-configuration can already run code as the user, so there they are defence in depth, not
-a guarantee.
+Publishing a settled worktree's branch as a draft pull request is the host's work, not a
+model's: it pushes the branch, opens or adopts the pull request, restacks the branches
+of a stack when one moves, and follows up on the checks. A push names the exact remote
+value it expects rather than a bare `--force-with-lease`, whose expectation is the
+remote-tracking ref a background `git fetch` moves, so a push never overwrites work it
+did not see. Pushes and their remote reads run outside the repository's own
+configuration, because an agent can write it: a credential helper, proxy, address
+rewrite, or remote helper it set would otherwise run as the user or send the push
+elsewhere. For the same reason the host reads objects only from the Git directory it
+recorded for the session, never through the session folder's `.git` pointer, hashes
+every commit it would publish itself instead of trusting a commit-graph, `shallow` file,
+graft, or replacement, and publishes only commits that the identity the user allowed
+wrote and committed, since an agent can write the repository's own identity. These
+checks hold against an agent that can create any commit and file in its worktree. An
+agent that can write Git's own files or configuration can already run code as the user,
+so there they are defence in depth, not a guarantee.
 
-The graph inspector reads these records and draws each as a row under its node.
-`NodePullRequestLine::of` is a pure projection of one record in the host's words: the
-forge's short noun and display identifier, its state, what the host last read of an open
-one, and the stored problem, never the forge's title. A worktree without a record, such
-as one that still waits for the user's decision, has no line. The row is not a node, so
-selection and the node list's scrolling treat it separately. `v` opens the stored
-address only when it equals `ForgeRemote::review_request_url` for the repository's
-`origin` remote and the stored display identifier; the record is not trusted on its own.
-
-### Pull Request Stacks
-
-`node_stacks` reads which node pull requests form a stack from the graph's shape alone.
-It takes a session's members in graph order, each with its base worktree, its pull
-request's display identifier, and whether that pull request is open; a worktree listed
-again counts only once. A chain starts at a member that is open and has an identifier
-whose base is not such a member, and follows the first such dependent in graph order.
-Another dependent of the same base keeps the base its pull request opened with. A member
-that merged, closed, or has no identifier yet ends the chain below it, and the member
-above it starts a new chain. A chain of one is no stack. The same members always give
-the same chains, so linking one again repeats the same call.
-
-### Rewording
-
-A cleaner that changed since a node's commits were made leaves messages a forge could
-show as a mention or an issue reference. When the publishing check finds one, and only
-then, `reword_plan` decides from the messages of the range, oldest first, what to do. A
-commit is the host's own when its message ends with Agentty's trailer after a blank
-line. From the first unclean commit up, every commit is rebuilt, so every one must be
-the host's own: the unclean messages are cleaned, a message that cleans to nothing
-becomes `Update node` with the start of the worktree's id, and the rest keep their
-messages. An unclean commit that is not the host's own, or one that is not above the
-first unclean commit, makes the plan foreign and the worktree waits with
-`ForeignUncleanCommit`.
-
-`GitClient::reword_commits` rebuilds the commits from objects the host hashed, copying
-each tree, author, and committer line, changing only the parent and the message, and
-dropping a signature; commits below the first change keep their IDs. It moves the branch
-with one compare-and-set `update-ref`, so a crash or a concurrent writer leaves the old
-head or the new one, and a branch that moved since the head was read stays as it is. A
-merge commit, a root commit, odd headers, a head the base already holds, or a range
-larger than the host reads are refused, and the worktree waits with
-`UnrewordableCommitHistory`; the whole range is checked, so a merge below the first
-unclean commit refuses too. The checkout keeps the same trees, so a worktree on the
-branch stays clean.
-
-The host takes the worktree's Env gate for writing, reads again that the worktree is
-settled, clean, and on its own branch with no restack stored, and that its object store
-is still the one recorded. It rewords only when the pull request is not merged or
-closed, which would begin another generation for finished work, and no other worktree
-built on the branch lacks a pull request, since a restack moves only branches that have
-one; the worktree waits with `UncleanCommitMessage` or `UncleanCommitUnderDependents`.
-Then it rewords, writes one notice for the new head, and gives the gate up; the check
-then reads the worktree once more and goes on from the new head. A branch already pushed
-goes out as it does after any new head, under the lease of the commit pushed before, so
-its pull request stays, and a branch built on it restacks onto the new head. A second
-run finds every message clean and changes nothing. A commit written while the project
-leaves out the trailer is not the host's own, so an unclean message in it waits with
-`ForeignUncleanCommit`.
-
-### Restacking
-
-`plan_restacks` decides which node branches move onto a new base, from facts the host
-reads in bottom-up order. A branch moves only while it is settled: no node runs there,
-nothing is uncommitted, no restack of it is stored, its pull request has not merged, and
-it holds exactly the commit last pushed, so a commit the user added locally is never
-rebased. A branch built on a node moves onto that node's pushed commit once it differs
-from its base commit, or, once that node's pull request merged, onto the fetched tip of
-the branch it merged into. A branch built on a repository branch moves onto its remote
-tip only while the forge reports a conflict, never when it is only behind, and never
-while that branch is not on the remote. Restacks go bottom up: a node that moves or has
-a stored restack holds everything built on it until a later plan. `recover_restack` ends
-a restack a crash interrupted: a rebase under way is abandoned, a branch whose history
-reaches the new base finishes, one still on its old head is abandoned, and anything else
-is stuck and left for the user.
-
-### Checks Follow-up
-
-`plan_node_follow_up` chooses what the host does about a node's pull request from the
-forge's report, the generation's follow-up ledger, and what the host knows of its own
-side. It acts only while the worktree branch, the pushed commit, and the forge's head
-are one commit, and never about review threads. Conflicts, failed checks, and reruns
-follow a watched review request: each result is attempted once per head commit, checks a
-fix left failing are rerun once if the forge can, and then left to the user, but not
-while a fixer of the node has not settled. A conflict is ignored while the node's branch
-or its base is missing from the remote, so it does not hold the checks back. Failed
-checks start a fix while fewer than three fixers ran, the worktree exists, and the graph
-is not canceled or paused and has room for a node; otherwise one notice says no fixer
-can be added. The returned ledger counts the fix and remembers the keys; the host stores
-it once the action started. `fixer_node` builds the fixer, a child of the node that owns
-the worktree, named `fix-<worktree>-<generation>-<attempt>`, which waits for its owner
-alone. It refuses a fixer the graph already holds, so one started before a crash is not
-added twice, and an identity another owner's node uses.
+A branch is restacked only while it is settled and holds exactly the commit last pushed,
+so work the user added is never rebased, and bottom up, so each branch moves onto a base
+that has already moved. Only commits the host wrote are reworded, from objects it hashed
+itself and moved in one compare-and-set, so rewording never rewrites work the user or an
+agent added. A rebase that conflicts is abandoned and not tried again onto the same
+commit, because another try meets the same conflict. The host follows up on a pull
+request's checks only while its branch, its pushed commit, and the forge's head are one
+commit, attempts each result once per head commit, and caps the fixers it starts for
+each generation of a pull request, so unattended fixing stays bounded. See
+[Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md) for
+the records, checks, push, stacks, restacks, and follow-up that rest on it.
 
 ## Controlled Expansion
 

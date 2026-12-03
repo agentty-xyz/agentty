@@ -353,10 +353,11 @@ async fn test_apply_turn_result_reports_background_push_failures() {
         .times(1)
         .returning(|_| Box::pin(async { Ok(true) }));
     expect_safe_auto_push_state(&mut mock_git_client);
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _| {
             Box::pin(async {
                 Err(ag_git::GitError::CommandFailed {
                     command: "git push origin wt/session-id".to_string(),

@@ -343,6 +343,15 @@ impl SessionFixtureBuilder {
     }
 }
 
+/// Makes `git_client` name `/tmp/project/.git` as the common Git directory of
+/// any repository, the one a session's pushes and remote reads take their
+/// objects from.
+pub(crate) fn expect_session_common_dir(git_client: &mut git::MockGitClient) {
+    git_client
+        .expect_repository_common_dir()
+        .returning(|_| Box::pin(async { Ok(PathBuf::from("/tmp/project/.git")) }));
+}
+
 /// Starts an in-process relay on a free loopback port, for remote control
 /// to register with.
 pub(crate) async fn start_relay() -> ag_relay::RelayHandle {

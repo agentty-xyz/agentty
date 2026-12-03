@@ -217,15 +217,16 @@ async fn generator_uses_published_review_target_and_applies_current_setting() {
         .await
         .expect("published branch");
     let mut git = MockGitClient::new();
+    crate::test_support::expect_session_common_dir(&mut git);
     git.expect_fetch_remote_branch_commits()
         .times(3)
-        .withf(|folder, remote, base, source| {
+        .withf(|folder, _, remote, base, source| {
             folder == Path::new("project")
                 && remote == "fork"
                 && base == "review/parent"
                 && source == "published"
         })
-        .returning(|_, _, _, _| Box::pin(async { Ok(("a".repeat(40), "b".repeat(40))) }));
+        .returning(|_, _, _, _, _| Box::pin(async { Ok(("a".repeat(40), "b".repeat(40))) }));
     git.expect_committed_diff()
         .times(3)
         .withf(|folder, base, source| {

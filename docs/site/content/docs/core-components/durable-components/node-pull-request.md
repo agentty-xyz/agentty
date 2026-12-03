@@ -1,0 +1,314 @@
++++
+title = "Node Pull Request"
+description = "Stored records, pure decisions, and the background check behind the draft pull request of a task worktree's branch, from its push to its restack and its checks."
+weight = 13
++++
+
+Node pull request records and the decisions around them hold the draft pull request of
+one generation of a
+[task worktree's](@/docs/core-components/durable-components/task-worktree.md) branch,
+and a session's decision to publish. `ag-store` keeps the records, `ag-session` the pure
+decisions, `ag-git` the history read and the lease push, and `ag-forge` the pull
+request. A background check decides for each session whether its node worktrees may be
+published, pushes those that may, opens or adopts their draft pull requests, restacks
+their branches, and follows up on their checks. Nothing records the user's decision yet,
+so no worktree gets that far, and the host does not link pull requests into forge stacks
+yet.
+
+## Lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> publishing: intent recorded
+  publishing --> pushed: remote holds it
+  pushed --> open: found
+  pushed --> merged: found finished
+  pushed --> closed: found finished
+  open --> merged
+  open --> closed
+  merged --> [*]
+  closed --> [*]
+```
+
+`merged` and `closed` are final; a later attempt starts the next generation.
+
+## Records
+
+- **Node pull request:** keyed by session, worktree, and generation from 1, with the
+  graph node, its state, the remote, head, and base branches, the base worktree when it
+  stacks on one, the intended and pushed commits, the forge's identifier, kind, address,
+  title (at most 256 characters), and draft flag, and a problem of at most 300
+  characters that says why publishing is stuck. A forge stack number is stored, but no
+  step writes it yet. The store reads the latest generation or any earlier one. It
+  outlives its worktree and is deleted with its session.
+- **What the host last read:** while the latest generation is open, whether the forge
+  shows it as a draft, when, and a summary of its checks of at most 300 characters. An
+  older read never replaces a newer one.
+- **Follow-up ledger:** each open generation keeps the fixes started and the findings
+  handled, replaced only from the ledger its caller read, so of two callers only one
+  raises the count.
+- **Publish decision:** one per session, naming the remote, the normalized repository
+  URL, and the commit identity (`commit_name` and `commit_email`) the user's
+  confirmation named, and whether they allowed it. Consent covers only that remote and
+  repository, and a decision without an identity allows nothing.
+- **Session's Git directory:** `session.repository_common_dir`, the common Git directory
+  the host resolved from the project's stored path, never from the session folder. It is
+  recorded when the session makes its first node worktree, or, for an older session, the
+  first time the check reads one, and then stands. A session folder leading to another
+  repository makes no node worktree.
+
+## Guarantees
+
+- Every transition names the generation the caller read and is a compare-and-set on its
+  stored state and commits: a push is recorded only for the commit the host intended, a
+  lookup only after the push, and a new intent replaces only the intent it read, so a
+  restart repeats no step and a late answer about an earlier generation changes nothing.
+- A merged or closed generation is never opened again; the next generation expects the
+  remote branch to hold the commit the last one pushed. An intent that builds on another
+  session's work is refused.
+- A finished generation's unresolved intent is accepted only until the next generation
+  has pushed.
+
+## Decisions Around the Records
+
+| Item                                                                                           | Crate                  | Decides                                                                                              |
+| ---------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| `ExecutionGraph::worktree_settled`                                                             | `ag-session`           | Whether the owner succeeded and no node of the worktree waits or runs                                |
+| `NodePublishCheck`                                                                             | `ag-session`           | The first wait or problem, in stages: the forge, the remote, consent, worktree, base                 |
+| `NodePublishStep::next`, `NodePushNext::after_remote_read`                                     | `ag-session`           | The next step from the record, the local head, a push, and the remote's head                         |
+| `NodePullRequestChoice::choose`                                                                | `ag-session`           | Whether a lookup's pull requests are adopted, final, or leave a create to make                       |
+| `reword_plan`, `GitClient::reword_commits`                                                     | `ag-session`, `ag-git` | Which commits of a branch are rebuilt with cleaned messages, and the rebuild in one compare-and-set  |
+| `NodePullRequestText::compose`                                                                 | `ag-session`           | The title and body: host lines, then the cleaned commit message                                      |
+| `node_stacks`, `plan_restacks`, `recover_restack`                                              | `ag-session`           | Which pull requests form a stack, which branches move onto a new base, and how a crash ends one      |
+| `plan_node_follow_up`, `fixer_node`                                                            | `agentty`              | What the host does about a pull request's checks, and the fixer node it starts                       |
+| `GitClient::push_commit_with_lease`, `remote_refusal`, `remote_branch_head`                    | `ag-git`               | One exact commit pushed against an explicit expected value, and which remotes qualify                |
+| `GitClient::is_ancestor`                                                                       | `ag-git`               | Whether a restacked branch's history reaches its new base, for restack recovery                      |
+| `GitClient::read_commit_range`, `fetch_branch_tip`, `object_store_refusal`, `tracks_lfs_files` | `ag-git`               | A worktree's history as a push would send it, the target branch's tip, the object store, and LFS use |
+| `GitClient::commit_node_changes`, `global_commit_identity`                                     | `ag-git`               | The identity node commits are written and committed under                                            |
+| `AppServices::check_node_publishing`                                                           | `agentty`              | Runs the stages for one session in the background, keeps what it found in memory, and acts           |
+
+`NodePublishCheck` goes through its stages in one order, each reached only through the
+one before: an admitted forge (GitHub only in this version), a remote Git pushes to,
+consent for that remote and repository and under a commit identity, the worktree, and
+its base. A host stops at the first stage that holds a worktree back, so on a remote
+Agentty cannot publish to it never reads or asks for consent.
+`AppServices::check_node_publishing` runs after a dispatch pass settles nodes of a graph
+with a worktree of its own, and at startup, reading the remote's configuration first,
+then the decision, then each worktree under its Env gate for reading, in its own folder.
+A worktree found ready keeps the base, head, and identity it was read at, and a later
+run does not read that history again while all three are the same.
+
+The worktree is publishable once it is ready and settled, clean, on its own branch, and
+holds commits whose messages, from its base commit on, are all in their cleaned form
+(the host [rewords](#rewording) its own unclean ones first) and that the decision's
+identity alone wrote and committed. A worktree waits instead while another host step
+holds its Env gate, while its repository is shallow, or while its folder pushes to a
+remote the decision does not cover. Its base must be the session's base branch, the
+published session branch holding its base commit, or a worktree whose pull request is
+open on its pushed commit; one closed, merged, or pushed again stops it, and a stacked
+one waits while the pull request below it is not open on its pushed commit. A new intent
+is never begun over one not yet resolved against the remote, so a push the host made but
+did not record is never read as someone else's.
+
+`GitClient::read_commit_range` reads a worktree's history from its base commit to its
+branch's head by their IDs, as the objects a push would send: the host hashes each
+commit and requires it to match its ID, and every parent to be in the range or the base.
+A commit whose headers are not those Git writes, or whose message is empty, holds a NUL
+byte, or is not UTF-8, is unclean. A range of more than `MAX_RANGE_COMMITS` (1,000)
+commits, a commit larger than `MAX_COMMIT_BYTES` (64 KiB), or history reaching below the
+base another way waits with its own wording. A commit another identity wrote or
+committed waits with a wording that names it.
+
+Node commits are written and committed under the decision's identity through
+`GitClient::commit_node_changes`, which an amend resets the author to. Before the user
+decides, they go under the identity the user's global Git configuration sets, when it
+names one (`GitClient::global_commit_identity`), never the repository's, which an agent
+can write; a commit made without one waits at the check.
+
+`clean_forge_title` removes hidden characters and breaks mentions, issue references, and
+CI skip markers, keeping a title's markup as plain text, within 120 characters; it also
+drops leading draft markers such as `Draft:` and `[WIP]`. `clean_forge_markdown` also
+breaks or escapes markup that could hide text, within 4,000: HTML, images, definitions,
+and quick actions, with the info string of every code fence dropped. The header of
+`forge_text.rs` lists every rule and what they leave uncovered.
+
+## Rewording
+
+A cleaner that changed since a node's commits were made leaves messages a forge could
+show as a mention or an issue reference. When the publishing check finds one, and only
+then, `reword_plan` decides from the messages of the range, oldest first, what to do. A
+commit is the host's own when its message ends with Agentty's trailer after a blank
+line. From the first unclean commit up, every commit is rebuilt, so every one must be
+the host's own: the unclean messages are cleaned, a message that cleans to nothing
+becomes `Update node` with the start of the worktree's id, and the rest keep their
+messages. An unclean commit that is not the host's own, or one that is not above the
+first unclean commit, makes the plan foreign and the worktree waits with
+`ForeignUncleanCommit`.
+
+`GitClient::reword_commits` rebuilds the commits from objects the host hashed, copying
+each tree, author, and committer line, changing only the parent and the message, and
+dropping a signature; commits below the first change keep their IDs. It moves the branch
+with one compare-and-set `update-ref`, so a crash or a concurrent writer leaves the old
+head or the new one, and a branch that moved since the head was read stays as it is. A
+merge commit, a root commit, odd headers, a head the base already holds, or a range
+larger than the host reads are refused, and the worktree waits with
+`UnrewordableCommitHistory`; the whole range is checked, so a merge below the first
+unclean commit refuses too. The checkout keeps the same trees, so a worktree on the
+branch stays clean.
+
+The host takes the worktree's Env gate for writing, reads again that the worktree is
+settled, clean, and on its own branch with no restack stored, and that its object store
+is still the one recorded. It rewords only when the pull request is not merged or
+closed, which would begin another generation for finished work, and no other worktree
+built on the branch lacks a pull request, since a restack moves only branches that have
+one; the worktree waits with `UncleanCommitMessage` or `UncleanCommitUnderDependents`.
+Then it rewords, writes one notice for the new head, and gives the gate up; the check
+then reads the worktree once more and goes on from the new head. A branch already pushed
+goes out as it does after any new head, under the lease of the commit pushed before, so
+its pull request stays, and a branch built on it restacks onto the new head. A second
+run finds every message clean and changes nothing. A commit written while the project
+leaves out the trailer is not the host's own, so an unclean message in it waits with
+`ForeignUncleanCommit`.
+
+## Push
+
+A worktree found publishable is pushed in the same hold of its gate, once the session's
+stages, read again, still allow it at the address and under the identity the worktree
+was compared with.
+
+- A record already on the worktree's head reaches no remote.
+- Otherwise its head must store no file through LFS (`tracks_lfs_files`, by the
+  attributes of the commit pushed), and the branch its pull request targets must be on
+  the remote with a tip that reaches its base commit through objects the host hashed: an
+  absent branch or one too far ahead waits, and a tip that does not reach the base is a
+  problem.
+- Its intent is then recorded, resolved against the remote branch, and pushed by ID
+  under the lease of the last push.
+- A problem is stored on the latest unfinished generation, a rejection with the remote's
+  own lines (at most 400 characters), and the same head is not pushed again after a
+  rejection or after its branch was found holding someone else's commit.
+- The push and its reads name the worktree's own address, which must be the session's,
+  run no hook, and fix their own options; what the push publishes, such as workflow
+  files, can still run on the forge.
+
+## Isolated Git
+
+`push_commit_with_lease`, `remote_branch_head`, and `fetch_branch_tip` run in a
+host-owned empty bare repository that names the address literally and uses the
+repository's objects, so nothing the repository configures takes part, such as a
+credential helper, a proxy, an address rewrite, or a remote helper; the user's global
+and system configuration still apply.
+
+- They speak only HTTPS, SSH, and local paths, and no user name or token the address
+  carries reaches an error. A push the remote rejects keeps the remote's own lines.
+- Their objects come from the session's recorded Git directory. Git still follows a link
+  at `objects` or `objects/info` and reads alternate object directories, which the host
+  trusts none of, so they refuse a store with any of those, and `object_store_refusal`
+  names it for the check, as it does a worktree whose common Git directory is not the
+  recorded one. No alternate directory from the host's environment reaches them.
+- `remote_refusal` refuses a remote that is missing, a mirror, has several addresses,
+  pushes elsewhere, names a remote helper, or is at another kind of address.
+
+## Pull Request
+
+Once the branch holds the head, the same hold takes the forge's part.
+
+- A pushed record looks up the branch's pull requests in any state, and
+  `NodePullRequestChoice::choose` adopts an open one into its base, records a merged or
+  closed one as final, never opened again in that generation, and leaves out the
+  finished ones of earlier generations.
+- With none, the host opens the draft from `NodePullRequestText::compose` of the head
+  commit's message, only while the record is still the pushed latest generation on the
+  same commits and the worktree is ready. A create that fails is followed by exactly one
+  more lookup, which adopts what it may have opened anyway.
+- A new head of an open record first reads that pull request: still open, the head is
+  pushed to it in place; merged or closed since, that is recorded and the next
+  generation opens a new draft.
+- The stored address is one the forge adapter composes from the remote and the number
+  (`ForgeRemote::review_request_url`), never an address the forge answered, and an
+  adopted title is cleaned, or the host's own when nothing is left.
+- Each record transition that applies hands the reducer one `[Pull Request]` notice
+  through `AppEvent::SessionWorkflowNoticeWritten`, worded with the forge's own noun and
+  display identifier, so it is written at most once: a later run never repeats it, and
+  an exit before the reducer stores it loses it. A stored problem that changed says so
+  once too.
+
+## Inspector Row
+
+The graph inspector draws each record as a row under its node. `NodePullRequestLine::of`
+is a pure projection of one record in the host's words: the forge's short noun and
+display identifier, its state, what the host last read of an open one, and the stored
+problem, never the forge's title. A worktree without a record has no line. The row is
+not a node, so selection and the node list's scrolling treat it separately. `v` opens
+the stored address only when it equals `ForgeRemote::review_request_url` for the
+repository's `origin` remote and the stored display identifier; the record is not
+trusted on its own. Discarding a worktree or canceling a node leaves its open pull
+request open; see
+[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
+
+## Pull Request Stacks
+
+`node_stacks` reads which node pull requests form a stack from the graph's shape alone.
+It takes a session's members in graph order, each with its base worktree, its pull
+request's display identifier, and whether that pull request is open; a worktree listed
+again counts only once.
+
+- A chain starts at a member that is open and has an identifier whose base is not such a
+  member, and follows the first such dependent in graph order. Another dependent of the
+  same base keeps the base its pull request opened with.
+- A member that merged, closed, or has no identifier yet ends the chain below it, and
+  the member above it starts a new chain. A chain of one is no stack.
+- The same members always give the same chains, so linking one again repeats the same
+  call. The host does not link stacks yet, so no stack number is recorded.
+
+## Restacking
+
+`plan_restacks` decides which node branches move onto a new base, from facts the host
+reads in bottom-up order. A branch moves only while it is settled: no node runs there,
+nothing is uncommitted, no restack of it is stored, its pull request has not merged, and
+it holds exactly the commit last pushed, so a commit the user added locally is never
+rebased.
+
+- A branch built on a node moves onto that node's pushed commit once it differs from its
+  base commit, or, once that node's pull request merged, onto the fetched tip of the
+  branch it merged into.
+- A branch built on a repository branch moves onto its remote tip only while the forge
+  reports a conflict, never when it is only behind, and never while that branch is not
+  on the remote.
+- Restacks go bottom up: a node that moves or has a stored restack holds everything
+  built on it until a later plan.
+- `recover_restack` ends a restack a crash interrupted: a rebase under way is abandoned,
+  a branch whose history reaches the new base finishes, one still on its old head is
+  abandoned, and anything else is stuck and left for the user.
+
+The run that follows a check applies the plans; see
+[Runtime Flow](@/docs/architecture/runtime-flow.md#architecture-runtime-flow-background-tasks)
+for the rebase, the lease push after it, a rebase that stops for conflicts, and a
+restack a crash left. A stored restack is described by
+[Task Worktree](@/docs/core-components/durable-components/task-worktree.md#restack).
+
+## Checks Follow-up
+
+`plan_node_follow_up` chooses what the host does about a node's pull request from the
+forge's report, the generation's follow-up ledger, and what the host knows of its own
+side. It acts only while the worktree branch, the pushed commit, and the forge's head
+are one commit, and never about review threads.
+
+- Conflicts, failed checks, and reruns follow a watched review request: each result is
+  attempted once per head commit, checks a fix left failing are rerun once if the forge
+  can, and then left to the user, but not while a fixer of the node has not settled.
+- A conflict the forge reports is a notice, once per head commit; the plan does not
+  restack. It is ignored while the node's branch or its base is missing from the remote,
+  so it does not hold the checks back.
+- Failed checks start a fix while fewer than three fixers ran for the generation, the
+  worktree exists, and the graph is not canceled or paused and has room for a node;
+  otherwise one notice says no fixer can be added. The returned ledger counts the fix
+  and remembers the keys; the host stores it once the action started.
+- `fixer_node` builds the fixer, a child of the node that owns the worktree, named
+  `fix-<worktree>-<generation>-<attempt>`, with the worktree cut to its first 8
+  characters, which waits for its owner alone. It refuses a fixer the graph already
+  holds, so one started before a crash is not added twice, and an identity another
+  owner's node uses.
+
+See [Execution Graphs](@/docs/architecture/execution-graphs.md#standalone-worktrees) for
+why the host pushes, restacks, and follows up the way it does.
