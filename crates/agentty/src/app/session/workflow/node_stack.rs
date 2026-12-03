@@ -167,10 +167,7 @@ async fn link_node_stack(
         Ok(outcome) => outcome,
         Err(error) => {
             let error_detail = error.detail_message();
-            warn!(
-                error = error_detail,
-                "Linking node pull requests into a stack failed"
-            );
+            warn!(error = error_detail, "Linking a node stack failed");
 
             return Ok(());
         }
