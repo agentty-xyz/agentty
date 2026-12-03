@@ -109,7 +109,8 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
                         .list_task_worktrees(session.id.as_str())
                         .await
                         .map_or(0, |rows| rows.len());
-                    cancel_confirmation_mode(session, task_worktrees)
+                    let open_pull_requests = app.stay_open_clause(session.id.as_str(), None).await;
+                    cancel_confirmation_mode(session, task_worktrees, &open_pull_requests)
                 }
                 None => None,
             };
@@ -164,8 +165,13 @@ fn settings_input_for_key(key: KeyEvent) -> Option<SettingsInput> {
 
 /// Projects a cancelable session into its confirmation without starting a
 /// workflow; it says what canceling deletes of the `task_worktrees`
-/// standalone worktrees the session keeps.
-fn cancel_confirmation_mode(session: &Session, task_worktrees: usize) -> Option<AppMode> {
+/// standalone worktrees the session keeps, and, when `open_pull_requests`
+/// is not empty, which pull requests stay open.
+fn cancel_confirmation_mode(
+    session: &Session,
+    task_worktrees: usize,
+    open_pull_requests: &str,
+) -> Option<AppMode> {
     if !session.allows_cancel_action() {
         return None;
     }
@@ -181,9 +187,17 @@ fn cancel_confirmation_mode(session: &Session, task_worktrees: usize) -> Option<
         ),
     };
 
+    let open_pull_requests = if open_pull_requests.is_empty() {
+        String::new()
+    } else {
+        format!(" {open_pull_requests}")
+    };
+
     Some(AppMode::Confirmation {
         confirmation_intent: ConfirmationIntent::CancelSession,
-        confirmation_message: format!("Cancel session \"{session_title}\"?{worktrees}"),
+        confirmation_message: format!(
+            "Cancel session \"{session_title}\"?{worktrees}{open_pull_requests}"
+        ),
         confirmation_title: "Confirm Cancel".to_string(),
         restore_view: None,
         session_id: Some(session.id.clone()),
