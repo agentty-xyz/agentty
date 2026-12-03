@@ -814,6 +814,14 @@ opened. `v` reads the remote from the session's folder, so once the session has 
 or been canceled and that folder is gone, the row stays but `v` says it cannot read the
 remote. A node whose worktree Agentty has not decided to publish shows no row.
 
+Discarding a node's worktree, canceling a node, a graph, or the session, and a cancel
+the chat asks for never close a pull request or merge request, change its record, or
+delete or push a branch on the remote; they remove only what is on your machine. Each
+confirmation names the open ones of the work it removes, as
+`The draft pull request #12 stays open and its remote branch is not deleted.` or, on
+GitLab, with `merge request !4`. Close it on the forge yourself when you no longer want
+it.
+
 Agentty keeps the space these worktrees take in check:
 
 - A new worktree is created only while the disk keeps `Free Disk Floor` free, or twice

@@ -58,9 +58,10 @@ flowchart TD
 
 The brief reads only this session's state, projecting each graph's progress once and
 saying it is partial when a graph changed meanwhile. It lists the graphs a new graph
-request may extend, each node's agent, status, parent, environment, error, and waits,
-the items waiting for a reply, the session document's newest entries, the agent catalog,
-outcomes of earlier directives, unclaimed events, and pool, worktree, and writer use.
+request may extend, each node's agent, status, parent, environment, error, waits, and
+pull request, the items waiting for a reply, the session document's newest entries, the
+agent catalog, outcomes of earlier directives, unclaimed events, and pool, worktree, and
+writer use.
 
 | Part          | Bound                            |
 | ------------- | -------------------------------- |
@@ -71,14 +72,15 @@ outcomes of earlier directives, unclaimed events, and pool, worktree, and writer
 | Whole brief   | 12 KiB                           |
 
 Over the whole bound it drops notes, then agent descriptions, then nodes of settled
-graphs, then the oldest graphs; limits and waiting items stay. Each event's excerpt gets
-an equal share of 4 KiB, halved for the brief's size but never below a short start.
-Every string is cleaned, bounded, and escaped; a node error has home-directory paths
-shortened and credential-like words withheld, and a worktree conflict is worded without
-internal graph identities. `limits.calls_allotted_by_chat` counts the calls the chat
-allotted to graphs it started or extended, not calls graphs spend from budgets the user
-approved. The turn's `OrchestratorScope` keeps exactly the handles and identifiers the
-bounded brief lists, so a directive can name nothing the turn was not shown.
+graphs, with their pull requests, then the oldest graphs; limits and waiting items stay.
+Each event's excerpt gets an equal share of 4 KiB, halved for the brief's size but never
+below a short start. Every string is cleaned, bounded, and escaped; a node error and a
+pull request line have home-directory paths shortened and credential-like words
+withheld, and a worktree conflict is worded without internal graph identities.
+`limits.calls_allotted_by_chat` counts the calls the chat allotted to graphs it started
+or extended, not calls graphs spend from budgets the user approved. The turn's
+`OrchestratorScope` keeps exactly the handles and identifiers the bounded brief lists,
+so a directive can name nothing the turn was not shown.
 
 ## Directives
 

@@ -1,11 +1,13 @@
-//! `agentty auth login`: the device sign-in without the terminal UI against
-//! a fake platform, its printed steps, exit codes, the sign-in it saves for
-//! the terminal UI, and the browser it opens on request.
+//! `agentty auth login` and `agentty auth logout`: the device sign-in and
+//! sign-out without the terminal UI against a fake platform, their printed
+//! steps, exit codes, the sign-in login saves for the terminal UI and logout
+//! removes, and the browser login opens on request.
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::Output;
 
+use ag_remote::StaticKeypair;
 use ag_session::SettingName;
 use agentty::infra::db::{AppRepositories, DB_DIR, DB_FILE, Database, acquire_instance_lock};
 use assert_cmd::cargo::cargo_bin;
@@ -65,9 +67,30 @@ impl Fixture {
 
     /// Runs `agentty auth login` against `server` with `arguments` after it.
     async fn login(&self, server: &MockServer, arguments: &[&str]) -> TestResult<Output> {
+        self.run_auth("login", &server.uri(), arguments).await
+    }
+
+    /// Runs `agentty auth logout` against `server`.
+    async fn logout(&self, server: &MockServer) -> TestResult<Output> {
+        self.logout_at(&server.uri()).await
+    }
+
+    /// Runs `agentty auth logout` against the platform at `platform_url`.
+    async fn logout_at(&self, platform_url: &str) -> TestResult<Output> {
+        self.run_auth("logout", platform_url, &[]).await
+    }
+
+    /// Runs `agentty auth <action>` against the platform at `platform_url`
+    /// with `arguments` after it.
+    async fn run_auth(
+        &self,
+        action: &str,
+        platform_url: &str,
+        arguments: &[&str],
+    ) -> TestResult<Output> {
         let bin = self.root.path().canonicalize()?.join("bin");
         let output = tokio::process::Command::new(cargo_bin("agentty"))
-            .args(["auth", "login", "--platform-url", &server.uri()])
+            .args(["auth", action, "--platform-url", platform_url])
             .args(arguments)
             .env("AGENTTY_ROOT", &self.agentty_root)
             .env("HOME", &self.home)
@@ -97,11 +120,16 @@ impl Fixture {
 
     /// Saves `token` as the sign-in for `server`, as the terminal UI does.
     async fn save_sign_in(&self, server: &MockServer, token: &str) -> TestResult {
+        self.save_sign_in_at(&server.uri(), token).await
+    }
+
+    /// Saves `token` as the sign-in for the platform at `platform_url`.
+    async fn save_sign_in_at(&self, platform_url: &str, token: &str) -> TestResult {
         let database = Database::open(&self.agentty_root.join(DB_DIR).join(DB_FILE)).await?;
         let saved = json!({
             "access_token": token,
             "keep_on": true,
-            "platform_url": server.uri(),
+            "platform_url": platform_url,
         });
         AppRepositories::from(database)
             .settings()
@@ -109,6 +137,24 @@ impl Fixture {
             .await?;
 
         Ok(())
+    }
+
+    /// Saves an instance key as the terminal UI does and returns the
+    /// identifier the platform knows it by.
+    async fn save_instance_key(&self) -> TestResult<String> {
+        let database = Database::open(&self.agentty_root.join(DB_DIR).join(DB_FILE)).await?;
+        let instance_key = StaticKeypair::generate()?;
+        let stored = format!(
+            "{}:{}",
+            hex::encode(instance_key.private_bytes()),
+            instance_key.public().to_hex()
+        );
+        AppRepositories::from(database)
+            .settings()
+            .upsert_setting(SettingName::RemoteInstanceKey, &stored)
+            .await?;
+
+        Ok(instance_key.public().fingerprint())
     }
 
     /// Returns the pages the stub opener was asked to open.
@@ -396,6 +442,254 @@ async fn login_needs_the_agentty_root_to_itself() -> TestResult {
         stderr(&output)
     );
     assert_eq!(stdout(&output), "");
+
+    Ok(())
+}
+
+/// Starts a fake platform that revokes `token` exactly once, which the
+/// server verifies when it drops.
+async fn revoking_platform(token: &str) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v1/token"))
+        .and(header("authorization", format!("Bearer {token}").as_str()))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    server
+}
+
+#[tokio::test]
+async fn logout_revokes_the_token_removes_the_sign_in_and_prints_no_token() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let server = revoking_platform(OLD_TOKEN).await;
+    fixture.save_sign_in(&server, OLD_TOKEN).await?;
+
+    // Act
+    let output = fixture.logout(&server).await?;
+
+    // Assert: the server verifies the revocation when it drops.
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Signed out.\n");
+    assert_eq!(stderr(&output), "");
+    assert!(fixture.saved_sign_in().await?.is_none());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_removes_this_agenttys_registration_before_revoking() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let server = revoking_platform(OLD_TOKEN).await;
+    fixture.save_sign_in(&server, OLD_TOKEN).await?;
+    let instance_id = fixture.save_instance_key().await?;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/api/v1/instances/{instance_id}")))
+        .and(header(
+            "authorization",
+            format!("Bearer {OLD_TOKEN}").as_str(),
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // Act
+    let output = fixture.logout(&server).await?;
+
+    // Assert: the server verifies both requests when it drops.
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Signed out.\n");
+    assert!(fixture.saved_sign_in().await?.is_none());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_when_not_signed_in_says_so_exits_0_and_contacts_no_platform() -> TestResult {
+    // Arrange: the server fails when it drops if anything reached it.
+    let fixture = Fixture::new()?;
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    // Act
+    let output = fixture.logout(&server).await?;
+
+    // Assert
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!("Not signed in to {}.\n", server.uri())
+    );
+    assert_eq!(stderr(&output), "");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_logout_finds_nothing_to_sign_out_of() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let server = revoking_platform(OLD_TOKEN).await;
+    fixture.save_sign_in(&server, OLD_TOKEN).await?;
+    let first = fixture.logout(&server).await?;
+
+    // Act
+    let second = fixture.logout(&server).await?;
+
+    // Assert
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(second.status.code(), Some(0));
+    assert!(stdout(&second).starts_with("Not signed in to"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_signs_out_here_when_the_platform_is_offline_and_exits_3() -> TestResult {
+    // Arrange: nothing listens on the platform's address.
+    let fixture = Fixture::new()?;
+    let address = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let platform_url = format!("http://{address}");
+    fixture.save_sign_in_at(&platform_url, OLD_TOKEN).await?;
+
+    // Act
+    let output = fixture.logout_at(&platform_url).await?;
+
+    // Assert
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert!(fixture.saved_sign_in().await?.is_none());
+    assert!(
+        stderr(&output).starts_with(
+            "Signed out on this computer, but the platform did not confirm it: Could not reach \
+             the platform."
+        ),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        stderr(&output).contains("The token may stay valid on the platform until you revoke it"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!stdout(&output).contains(OLD_TOKEN) && !stderr(&output).contains(OLD_TOKEN));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_signs_out_here_when_the_platform_refuses_and_exits_3() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v1/token"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    fixture.save_sign_in(&server, OLD_TOKEN).await?;
+
+    // Act
+    let output = fixture.logout(&server).await?;
+
+    // Assert
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert!(fixture.saved_sign_in().await?.is_none());
+    assert!(
+        stderr(&output).contains("may stay valid"),
+        "{}",
+        stderr(&output)
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_treats_a_token_the_platform_no_longer_accepts_as_signed_out() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v1/token"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({ "error": "invalid_token" })))
+        .mount(&server)
+        .await;
+    fixture.save_sign_in(&server, OLD_TOKEN).await?;
+
+    // Act
+    let output = fixture.logout(&server).await?;
+
+    // Assert
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Signed out.\n");
+    assert!(fixture.saved_sign_in().await?.is_none());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_needs_the_agentty_root_to_itself() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let _terminal_ui = acquire_instance_lock(&fixture.agentty_root).await?;
+
+    // Act
+    let output = fixture.logout(&server).await?;
+
+    // Assert
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("Another Agentty instance is already using this Agentty root"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(stdout(&output), "");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_exits_3_when_the_platform_keeps_the_registration_it_could_not_remove() -> TestResult
+{
+    // Arrange
+    let fixture = Fixture::new()?;
+    let server = revoking_platform(OLD_TOKEN).await;
+    fixture.save_sign_in(&server, OLD_TOKEN).await?;
+    let instance_id = fixture.save_instance_key().await?;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/api/v1/instances/{instance_id}")))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // Act
+    let output = fixture.logout(&server).await?;
+
+    // Assert: the token is revoked and the sign-in gone, but the account
+    // keeps the registration.
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert_eq!(stdout(&output), "Signed out.\n");
+    assert!(
+        stderr(&output).contains("did not confirm removing this computer's registration"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(fixture.saved_sign_in().await?.is_none());
 
     Ok(())
 }

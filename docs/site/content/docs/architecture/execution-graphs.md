@@ -312,6 +312,11 @@ model's word, because it can drop a running node's work; it waits for the user's
 confirmation. Events come from stored graph state, not from a driver's memory, so a
 restart, a failed pass, or a second process announces each settlement exactly once.
 
+A node whose branch has a recorded pull request shows it in the brief as the host's own
+line, such as `PR #12 draft`, cut to 120 characters, with what the host last read and
+the problem that holds it; it never carries the forge's title. The turn can say where
+the pull request stands but has no directive that merges, closes, or publishes one.
+
 A settlement may start a turn without the user once the session is quiescent, so settled
 work moves on while nobody watches. Such a turn can only direct graphs: it runs
 read-only and offline, and its prompt is host text, so node output reaches it only as

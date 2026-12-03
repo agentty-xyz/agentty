@@ -57,7 +57,7 @@ mod project_catalog;
 mod project_page;
 pub(crate) mod prompt_intent;
 mod reducer;
-mod remote_control;
+pub(crate) mod remote_control;
 mod review;
 mod review_diff;
 mod review_follow_up;

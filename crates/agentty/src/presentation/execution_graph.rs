@@ -206,6 +206,18 @@ impl GraphView {
         self.pull_request_of(&node.id)
     }
 
+    /// The sentence saying which open pull requests stay where they are
+    /// when the selected node's worktree goes, empty when it has none.
+    pub(crate) fn node_stay_open_clause(&self) -> String {
+        NodePullRequestLine::stay_open_clause(self.selected_pull_request())
+    }
+
+    /// The sentence saying which open pull requests stay where they are
+    /// when the selected graph is canceled, empty when it has none.
+    pub(crate) fn graph_stay_open_clause(&self) -> String {
+        NodePullRequestLine::stay_open_clause(self.pull_requests.values())
+    }
+
     /// Whether `v` has an address to open: the selected node's pull request
     /// has one, which the app checks against the remote before opening it.
     pub(crate) fn can_open_pull_request(&self) -> bool {

@@ -14,6 +14,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
 
 use super::{inspector, press, render_inspector, seed_parked_owner};
+use crate::app::graph_view::GraphViewAction;
 use crate::infra::browser::MockBrowserClient;
 use crate::presentation::app_mode::AppMode;
 use crate::presentation::execution_graph::GraphView;
@@ -436,4 +437,242 @@ async fn the_inspector_text_of_an_unpublished_session_is_unchanged() {
 
     // Assert
     assert!(!shown.contains("v open"));
+}
+
+/// Gives the repository of `sess` a bare `origin` that already holds the
+/// branch of `worktree`, and returns where that branch points there.
+fn push_branch_to_origin(
+    repository: &std::path::Path,
+    origin: &std::path::Path,
+    worktree: &TaskWorktreeId,
+) -> String {
+    let git = |directory: &std::path::Path, arguments: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(arguments)
+            .current_dir(directory)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git failed with {}", output.status);
+
+        String::from_utf8(output.stdout).expect("UTF-8")
+    };
+    std::fs::create_dir_all(origin).expect("origin folder");
+    git(origin, &["init", "--bare", "--initial-branch=main"]);
+    git(
+        repository,
+        &["remote", "add", "origin", origin.to_str().expect("UTF-8")],
+    );
+    git(repository, &["push", "origin", &worktree.branch()]);
+
+    remote_branch(origin, worktree)
+}
+
+/// Where the branch of `worktree` points in the bare repository `origin`,
+/// or nothing when it is gone.
+fn remote_branch(origin: &std::path::Path, worktree: &TaskWorktreeId) -> String {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--verify", "--quiet", &worktree.branch()])
+        .current_dir(origin)
+        .output()
+        .expect("git runs");
+
+    String::from_utf8(output.stdout).expect("UTF-8")
+}
+
+#[tokio::test]
+async fn discarding_a_worktree_leaves_its_open_pull_request_and_pushed_branch() {
+    // Arrange: nothing needs `first`'s worktree, whose branch holds work and
+    // is pushed, with an open draft pull request on it. The forge client
+    // has no expectations, so any call to the forge fails the test.
+    let (mut app, directory, worktree, _opened) = seeded().await;
+    let repository = directory.path().join("repository");
+    let origin = directory.path().join("origin.git");
+    super::withdraw_second(
+        app.services.db(),
+        &crate::app::execution_graph::tests::graph(),
+    )
+    .await;
+    super::branch_with_work(&repository, &worktree);
+    let pushed = push_branch_to_origin(&repository, &origin, &worktree);
+    publish(
+        &app,
+        &worktree,
+        NodePullRequestState::Open,
+        Some((
+            "#12",
+            ForgeKind::GitHub,
+            "https://github.com/acme/repo/pull/12",
+        )),
+    )
+    .await;
+    app.services
+        .set_review_request_client(Arc::new(ag_forge::MockReviewRequestClient::new()));
+    let view = inspector(&app).await;
+    let before = app
+        .services
+        .db()
+        .node_pull_requests()
+        .load_node_pull_request(&worktree)
+        .await
+        .expect("read");
+
+    // Act
+    let admitted = app
+        .apply_graph_view_action(&view, GraphViewAction::DiscardWorktree { confirmed: true })
+        .await;
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert!(admitted.is_ok(), "admitted");
+    assert!(
+        app.services
+            .db()
+            .task_worktrees()
+            .load_task_worktree(&worktree)
+            .await
+            .expect("read")
+            .is_none(),
+        "the worktree is gone"
+    );
+    assert_eq!(
+        app.services
+            .db()
+            .node_pull_requests()
+            .load_node_pull_request(&worktree)
+            .await
+            .expect("read"),
+        before,
+        "the record is untouched"
+    );
+    assert!(before.is_some_and(|record| record.state == NodePullRequestState::Open));
+    assert_eq!(
+        remote_branch(&origin, &worktree),
+        pushed,
+        "the remote branch is neither deleted nor moved"
+    );
+}
+
+#[tokio::test]
+async fn canceling_a_session_leaves_its_open_pull_request_and_pushed_branch() {
+    // Arrange
+    let (mut app, directory, worktree, _opened) = seeded().await;
+    let repository = directory.path().join("repository");
+    let origin = directory.path().join("origin.git");
+    super::branch_with_work(&repository, &worktree);
+    let pushed = push_branch_to_origin(&repository, &origin, &worktree);
+    publish(
+        &app,
+        &worktree,
+        NodePullRequestState::Open,
+        Some((
+            "#12",
+            ForgeKind::GitHub,
+            "https://github.com/acme/repo/pull/12",
+        )),
+    )
+    .await;
+    app.services
+        .set_review_request_client(Arc::new(ag_forge::MockReviewRequestClient::new()));
+    let before = app
+        .services
+        .db()
+        .node_pull_requests()
+        .load_node_pull_request(&worktree)
+        .await
+        .expect("read");
+
+    // Act
+    // The confirmation named the worktree this cancel deletes.
+    app.services
+        .task_worktree_ledger
+        .confirm_session_cancel("sess");
+    let service = app.session_view_service();
+    let session_id = "sess".into();
+    let request = service.cancel_session(&session_id);
+    let canceled = app.drive_session_request(request).await;
+    app.services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    assert!(canceled.is_ok(), "{canceled:?}");
+    assert!(
+        app.services
+            .db()
+            .task_worktrees()
+            .load_task_worktree(&worktree)
+            .await
+            .expect("read")
+            .is_none(),
+        "the worktree went with the session"
+    );
+    assert_eq!(
+        app.services
+            .db()
+            .node_pull_requests()
+            .load_node_pull_request(&worktree)
+            .await
+            .expect("read"),
+        before,
+        "the record is untouched"
+    );
+    assert!(before.is_some_and(|record| record.state == NodePullRequestState::Open));
+    assert_eq!(remote_branch(&origin, &worktree), pushed);
+}
+
+#[tokio::test]
+async fn the_clause_names_the_open_pull_requests_of_a_session_or_of_one_node() {
+    // Arrange
+    let (app, _directory, worktree, _opened) = seeded().await;
+    let unpublished = app.stay_open_clause("sess", None).await;
+    publish(
+        &app,
+        &worktree,
+        NodePullRequestState::Open,
+        Some((
+            "#12",
+            ForgeKind::GitHub,
+            "https://github.com/acme/repo/pull/12",
+        )),
+    )
+    .await;
+
+    // Act
+    let session = app.stay_open_clause("sess", None).await;
+    let node = app.stay_open_clause("sess", Some(("graph", "first"))).await;
+    let other_node = app
+        .stay_open_clause("sess", Some(("graph", "second")))
+        .await;
+    let other_graph = app.stay_open_clause("sess", Some(("other", "first"))).await;
+    let other_session = app.stay_open_clause("other", None).await;
+
+    // Assert
+    let clause = "The draft pull request #12 stays open and its remote branch is not deleted.";
+    assert_eq!(unpublished, "");
+    assert_eq!(session, clause);
+    assert_eq!(node, clause);
+    assert_eq!(other_node, "");
+    assert_eq!(other_graph, "");
+    assert_eq!(other_session, "");
+}
+
+#[tokio::test]
+async fn a_finished_pull_request_stays_out_of_the_clause() {
+    // Arrange
+    let (app, _directory, worktree, _opened) = seeded().await;
+    publish(
+        &app,
+        &worktree,
+        NodePullRequestState::Merged,
+        Some((
+            "#12",
+            ForgeKind::GitHub,
+            "https://github.com/acme/repo/pull/12",
+        )),
+    )
+    .await;
+
+    // Act
+    let clause = app.stay_open_clause("sess", None).await;
+
+    // Assert
+    assert_eq!(clause, "");
 }

@@ -19,8 +19,8 @@ use tokio::task::JoinHandle;
 
 use crate::app::link_copy::LinkCopy;
 use crate::app::platform_sign_in::{
-    clear_sign_in, load_sign_in, save_sign_in, sign_in_failure_text, sign_in_link,
-    sign_in_with_device_code,
+    forget_sign_in, load_sign_in, save_sign_in, sign_in_failure_text, sign_in_link,
+    sign_in_with_device_code, sign_out_on_platform, sign_out_text,
 };
 use crate::app::platform_sync::{SyncAccess, SyncTicket};
 use crate::app::sync_project::{SyncProjectChoices, load_saved_sync_projects};
@@ -526,15 +526,12 @@ impl App {
             if let Some(previous) = previous {
                 let _ = previous.await;
             }
-            let removed = match instance_id {
-                Some(instance_id) => client.remove_instance(&token, &instance_id).await,
-                None => Ok(()),
-            };
-            let revoked = client.revoke_token(&token).await;
+            let answer =
+                sign_out_on_platform(client.as_ref(), &token, instance_id.as_deref()).await;
             let _ = event_tx.send(AppEvent::PlatformUpdated {
                 update: PlatformUpdate::SignedOut {
                     request_id,
-                    result: removed.and(revoked),
+                    result: answer.into_result(),
                 },
             });
         });
@@ -613,15 +610,11 @@ impl App {
                 let is_waiting =
                     matches!(self.platform.view.state, PlatformState::SigningOut { .. });
                 if request_id == self.platform.request_id && is_waiting {
-                    let notice = match result {
-                        Ok(()) | Err(PlatformError::InvalidToken) => "Signed out.".to_string(),
-                        Err(error) => format!(
-                            "Signed out on this computer, but the platform did not confirm it: \
-                             {error}"
-                        ),
-                    };
                     self.platform.view.state = PlatformState::SignedOut {
-                        notice: Some(self.platform.with_kept_sign_in_warning(notice)),
+                        notice: Some(
+                            self.platform
+                                .with_kept_sign_in_warning(sign_out_text(&result)),
+                        ),
                     };
                 }
             }
@@ -741,13 +734,12 @@ impl App {
         self.platform.sync.is_on = false;
         self.platform.sync.sign_ins += 1;
         self.platform.sync.projects.clear_stale();
-        let _ = self
-            .services
-            .db()
-            .platform_tasks()
-            .forget_platform_task_claims(&self.platform.view.platform_url)
-            .await;
-        let cleared = clear_sign_in(self.services.db().settings()).await;
+        let cleared = forget_sign_in(
+            self.services.db().settings(),
+            self.services.db().platform_tasks(),
+            &self.platform.view.platform_url,
+        )
+        .await;
         self.platform.is_saved_sign_in_kept = cleared.is_err();
         self.platform.view.state = PlatformState::SignedOut {
             notice: notice.map(|notice| self.platform.with_kept_sign_in_warning(notice)),
