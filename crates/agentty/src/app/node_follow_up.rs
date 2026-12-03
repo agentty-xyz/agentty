@@ -11,7 +11,7 @@
 //! the planner reuses [`ReviewFollowUp::plan`] with the review threads
 //! cleared: a node's pull request has no reviewer to answer.
 
-use ag_forge::{ReviewCheckFailure, ReviewRequestAttention};
+use ag_forge::{ReviewCheckFailure, ReviewCheckHold, ReviewRequestAttention};
 use ag_protocol::{ProtocolRequestProfile, TurnPrompt};
 use ag_session::{
     AgentDefinition, EnvId, ExecutionGraphStatus, GraphCompletionGate, GraphContext,
@@ -72,11 +72,37 @@ pub(crate) enum NodeFollowUp {
         /// Commit the checks ran against.
         head_commit: String,
     },
+    /// Marks the draft ready for review: its head commit passed its checks.
+    /// The host goes no further; merging stays with the user.
+    MarkReady {
+        /// Commit the checks ran against.
+        head_commit: String,
+    },
     /// Reports that the forge shows the pull request conflicting with its
     /// base. The planner does not know whether a restack is about to resolve
     /// it, so the caller decides whether to say so.
     ReportConflict {
         /// Conflicting source-branch head commit.
+        head_commit: String,
+    },
+    /// Reports that checks of a draft's head commit were cancelled or wait
+    /// for a person, so the draft stays a draft.
+    ReportHeld {
+        /// Commit the checks ran against.
+        head_commit: String,
+        /// Completed checks that neither succeeded nor failed.
+        held_checks: Vec<ReviewCheckHold>,
+    },
+    /// Reports that no check ran on a draft's head commit, so the draft
+    /// stays a draft.
+    ReportNoChecks {
+        /// Commit that has no checks.
+        head_commit: String,
+    },
+    /// Reports that every check of a draft's head commit was skipped, so the
+    /// draft stays a draft.
+    ReportOnlySkipped {
+        /// Commit whose checks were all skipped.
         head_commit: String,
     },
     /// Asks the forge to rerun checks that still fail after a fix left the
@@ -111,6 +137,27 @@ pub(crate) enum FixerHold {
     Paused,
 }
 
+/// Whether the forge shows a node's pull request as a draft.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReviewStage {
+    /// A draft: not yet offered to reviewers.
+    Draft,
+    /// Ready for review, which the host never undoes.
+    Published,
+}
+
+impl ReviewStage {
+    /// The stage of a pull request the forge shows as a draft when
+    /// `is_draft`.
+    pub(crate) fn of_draft_flag(is_draft: bool) -> Self {
+        if is_draft {
+            Self::Draft
+        } else {
+            Self::Published
+        }
+    }
+}
+
 /// What the host knows about its own side of a node's pull request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct NodeFollowUpFacts<'a> {
@@ -128,6 +175,8 @@ pub(crate) struct NodeFollowUpFacts<'a> {
     pub local_head: &'a str,
     /// Head commit the host last pushed for the node.
     pub pushed_head: &'a str,
+    /// Whether the forge shows the pull request as a draft.
+    pub review_stage: ReviewStage,
     /// Nodes of the session's graphs still to run or settle.
     pub unsettled_nodes: usize,
     /// Whether the node's worktree still exists.
@@ -198,12 +247,17 @@ pub(crate) struct NodeFollowUpPlan {
 /// - Checks still failing at a head a fix left unchanged are rerun once if the
 ///   forge can, and then left to the user, but not while a fixer of the node
 ///   has not settled.
+/// - A draft whose checks all finished without a failure or a conflict is
+///   marked ready for review when a check succeeded and none is held, and is
+///   otherwise reported once as held, skipped, or without checks; see
+///   [`NodeFollowUp::MarkReady`]. A pull request that is not a draft is left
+///   alone.
 ///
 /// A ledger or action whose keys the store would refuse, such as those of a
 /// head commit of unusual length, is never returned: nothing happens.
 ///
-/// Callers do not plan while rerun requests are being sent, because the
-/// report applied then may predate the rerun.
+/// Callers do not plan while rerun or ready requests are being sent, because
+/// the report applied then may predate them.
 pub(crate) fn plan_node_follow_up(
     attention: &ReviewRequestAttention,
     ledger: &NodeFollowUpLedger,
@@ -226,9 +280,12 @@ pub(crate) fn plan_node_follow_up(
         handled_keys: retain_current_node_keys(&ledger.handled_keys, &checks_only),
     };
     record_rerun_progress(&mut next.handled_keys, &checks_only);
-    let action = ReviewFollowUp::plan(&checks_only, &next.handled_keys)
-        .filter(|follow_up| !(facts.fixer_unsettled && follow_up.follows_up_attempted_checks()))
-        .and_then(|follow_up| start_follow_up(follow_up, facts, &mut next));
+    let action = match ReviewFollowUp::plan(&checks_only, &next.handled_keys) {
+        Some(follow_up) => (!(facts.fixer_unsettled && follow_up.follows_up_attempted_checks()))
+            .then_some(follow_up)
+            .and_then(|follow_up| start_follow_up(follow_up, facts, &mut next)),
+        None => plan_draft_outcome(&checks_only, facts, &mut next),
+    };
     if !fits_ledger(&next) {
         return NodeFollowUpPlan {
             action: None,
@@ -240,6 +297,66 @@ pub(crate) fn plan_node_follow_up(
         action,
         ledger: next,
     }
+}
+
+/// Chooses what a draft's checks at its head commit say, once the failures
+/// and conflicts were dealt with, and records it in `next`.
+///
+/// Only a draft at a settled head is acted on: no check failed, none is
+/// running, no fixer of the node is still to commit, and the forge reports no
+/// conflict the planner heeds. Then, in this order:
+///
+/// - held checks, cancelled or waiting for a person, are reported;
+/// - a succeeded check marks the draft ready for review, which is green by the
+///   forge's own facts: skipped and neutral checks beside it change nothing;
+/// - checks that were all skipped, or the lack of any check, are reported.
+///
+/// Each result is attempted once per head commit.
+fn plan_draft_outcome(
+    attention: &ReviewRequestAttention,
+    facts: &NodeFollowUpFacts<'_>,
+    next: &mut NodeFollowUpLedger,
+) -> Option<NodeFollowUp> {
+    if facts.review_stage != ReviewStage::Draft
+        || facts.fixer_unsettled
+        || attention.has_merge_conflict
+        || attention.has_pending_checks
+        || !attention.failed_checks.is_empty()
+    {
+        return None;
+    }
+
+    let head_commit = attention.head_commit.clone();
+    let (key, action) = if !attention.held_checks.is_empty() {
+        (
+            held_key(&head_commit),
+            NodeFollowUp::ReportHeld {
+                head_commit,
+                held_checks: attention.held_checks.clone(),
+            },
+        )
+    } else if attention.succeeded_check_count > 0 {
+        (
+            ready_key(&head_commit),
+            NodeFollowUp::MarkReady { head_commit },
+        )
+    } else if attention.has_only_skipped_checks {
+        (
+            skipped_key(&head_commit),
+            NodeFollowUp::ReportOnlySkipped { head_commit },
+        )
+    } else {
+        (
+            no_checks_key(&head_commit),
+            NodeFollowUp::ReportNoChecks { head_commit },
+        )
+    };
+    if next.handled_keys.contains(&key) {
+        return None;
+    }
+    next.handled_keys.push(key);
+
+    Some(action)
 }
 
 /// Turns the planned review follow-up into a node action and records it in
@@ -328,6 +445,27 @@ pub(crate) fn resume_key(head_commit: &str) -> String {
     format!("fix-resume:{head_commit}")
 }
 
+/// Key of the one request to mark the draft at `head_commit` ready for review.
+fn ready_key(head_commit: &str) -> String {
+    format!("ready:{head_commit}")
+}
+
+/// Key of the one notice that checks of the draft at `head_commit` are held.
+fn held_key(head_commit: &str) -> String {
+    format!("held:{head_commit}")
+}
+
+/// Key of the one notice that every check of the draft at `head_commit` was
+/// skipped.
+fn skipped_key(head_commit: &str) -> String {
+    format!("skipped:{head_commit}")
+}
+
+/// Key of the one notice that the draft at `head_commit` has no checks.
+fn no_checks_key(head_commit: &str) -> String {
+    format!("no-checks:{head_commit}")
+}
+
 /// Returns the keys of `handled_keys` that still describe `attention`, and
 /// the restack's conflict key, which the restack owns and replaces itself.
 fn retain_current_node_keys(
@@ -335,12 +473,21 @@ fn retain_current_node_keys(
     attention: &ReviewRequestAttention,
 ) -> Vec<String> {
     let current = retain_current_keys(handled_keys, attention);
-    let resume = resume_key(&attention.head_commit);
+    let head_commit = &attention.head_commit;
+    let node_keys = [
+        resume_key(head_commit),
+        ready_key(head_commit),
+        held_key(head_commit),
+        skipped_key(head_commit),
+        no_checks_key(head_commit),
+    ];
 
     handled_keys
         .iter()
         .filter(|key| {
-            key.starts_with(RESTACK_CONFLICT_KEY_PREFIX) || current.contains(key) || **key == resume
+            key.starts_with(RESTACK_CONFLICT_KEY_PREFIX)
+                || current.contains(key)
+                || node_keys.contains(key)
         })
         .cloned()
         .collect()

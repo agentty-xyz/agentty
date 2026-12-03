@@ -37,6 +37,7 @@ mod message_admission;
 mod node_check_follow_up;
 mod node_commit;
 mod node_follow_up;
+mod node_mark_ready;
 mod node_pull_request;
 mod node_pull_request_sync;
 mod orchestration_event;
