@@ -182,9 +182,9 @@ finds, starts no turn nobody asked for.
 
 The user can switch a session's orchestrator off and on again, because once a chat
 orchestrates nothing else would take that back. Off means nothing the model asked for
-acts later, and what settles while it is off is never recorded, so switching it on
-follows up only events already recorded, work that settles after it came back on, and
-work still running then, never what settled while it was off. See
+acts later and what settles meanwhile is never recorded, so switching it on again
+follows up what was recorded before and what settles afterwards, never what settled
+while it was off. See
 [automatic turns](@/docs/core-components/execution-components/orchestrator.md#automatic-turns),
 [Orchestrator](@/docs/core-components/execution-components/orchestrator.md), and
 [Session Orchestration](@/docs/core-components/durable-components/session-orchestration.md).

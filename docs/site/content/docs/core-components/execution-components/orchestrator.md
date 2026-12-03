@@ -106,9 +106,8 @@ after a withdrawal, which may complete a graph no driver runs. A success, a fail
 a completed graph each get a `[Graph]` notice in chat; a question or an output awaiting
 approval keeps its own notice. When the last reconcile in flight for a session ends and
 any of them recorded events, the session is reported updated once. The next user turn's
-brief lists the unclaimed events, oldest first, and that turn claims them when it
-persists. A user turn also shows and claims the events of an automatic turn that ended
-before it finished. See
+brief lists the unclaimed events, oldest first. A user turn shows and claims the events
+of an automatic turn that ended before it finished. See
 [Session Orchestration](@/docs/core-components/durable-components/session-orchestration.md)
 for the records,
 [Graph Chat API](@/docs/core-components/execution-components/graph-chat-api.md) for

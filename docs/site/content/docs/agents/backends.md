@@ -46,7 +46,6 @@ account, plan, and usage pattern.
   `Grep`, `WebSearch`, and `WebFetch`. Antigravity denies shell commands and file
   writes.
 - **Automatic orchestrator turns**: a turn Agentty starts on graph events, without the
-- **Automatic orchestrator turns**: a turn Agentty starts on graph events, without the
   user, runs read-only and keeps its own tools off the web and the network. A protocol
   repair of the turn runs in the same mode.
   - Codex runs it with web search disabled and without shell network access. When the
