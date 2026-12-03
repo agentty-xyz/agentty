@@ -205,6 +205,22 @@ that merged, closed, or has no identifier yet ends the chain below it, and the m
 above it starts a new chain. A chain of one is no stack. The same members always give
 the same chains, so linking one again repeats the same call.
 
+### Restacking
+
+`plan_restacks` decides which node branches move onto a new base, from facts the host
+reads in bottom-up order. A branch moves only while it is settled: no node runs there,
+nothing is uncommitted, no restack of it is stored, its pull request has not merged, and
+it holds exactly the commit last pushed, so a commit the user added locally is never
+rebased. A branch built on a node moves onto that node's pushed commit once it differs
+from its base commit, or, once that node's pull request merged, onto the fetched tip of
+the branch it merged into. A branch built on a repository branch moves onto its remote
+tip only while the forge reports a conflict, never when it is only behind, and never
+while that branch is not on the remote. Restacks go bottom up: a node that moves or has
+a stored restack holds everything built on it until a later plan. `recover_restack` ends
+a restack a crash interrupted: a rebase under way is abandoned, a branch whose history
+reaches the new base finishes, one still on its old head is abandoned, and anything else
+is stuck and left for the user.
+
 ## Controlled Expansion
 
 Because no node changes, work addressed to an earlier revision that only expansions
