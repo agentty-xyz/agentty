@@ -48,6 +48,7 @@ async fn explicit_push_reports_updates_and_already_current_remote() -> Result<()
         let pushed = client
             .push_session_branch(
                 local.path().to_path_buf(),
+                fs::canonicalize(local.path().join(".git"))?,
                 "review/topic".to_string(),
                 expectation,
             )
@@ -113,6 +114,7 @@ async fn push_runs_no_pre_push_hook_wherever_it_is_installed() -> Result<(), Box
     client
         .push_session_branch(
             local.clone(),
+            fs::canonicalize(local.join(".git"))?,
             "worktree-hooks".to_string(),
             SessionPushExpectation::Absent,
         )
@@ -125,6 +127,7 @@ async fn push_runs_no_pre_push_hook_wherever_it_is_installed() -> Result<(), Box
     client
         .push_session_branch(
             local.clone(),
+            fs::canonicalize(local.join(".git"))?,
             "trusted-hooks".to_string(),
             SessionPushExpectation::Unknown,
         )

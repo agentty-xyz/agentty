@@ -53,10 +53,17 @@ impl ReviewRequestGenerator<'_> {
         let (remote, source_branch) = published_ref.split_once('/').ok_or_else(|| {
             SessionError::Workflow("Published branch reference has no remote".to_string())
         })?;
+        let common_dir = crate::app::node_pull_request::session_common_dir(
+            self.db,
+            self.git_client.as_ref(),
+            self.session_id,
+        )
+        .await?;
         let (base_commit, source_commit) = self
             .git_client
             .fetch_remote_branch_commits(
                 self.folder.to_path_buf(),
+                common_dir,
                 remote.to_string(),
                 target_branch.to_string(),
                 source_branch.to_string(),

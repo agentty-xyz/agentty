@@ -166,6 +166,7 @@ pub(super) async fn seed_review_with_resolved_decision(
 ) -> Result<(), Box<dyn std::error::Error>> {
     seed_review_ready_session(env).await?;
     seed_review_worktree_with_diff(env)?;
+    record_review_session_repository(env).await?;
 
     (async {
         let database = common::open_database(env).await?;
@@ -255,6 +256,41 @@ pub(super) async fn seed_review_ready_session(
 
     run_git(&env.workdir, &["branch", "wt/review-s"])?;
     std::fs::create_dir_all(env.agentty_root.join("wt").join("review-s"))?;
+
+    Ok(())
+}
+
+/// Shell lines for a Git stand-in that set `cmd` to the subcommand, found
+/// after the leading `-c name=value` options host Git passes first.
+pub(super) const GIT_STUB_SUBCOMMAND: &str = r#"cmd=
+skip=0
+for argument in "$@"; do
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case "$argument" in
+    -c) skip=1 ;;
+    -*) ;;
+    *) cmd=$argument; break ;;
+  esac
+done"#;
+
+/// Records the common Git directory of the review session's folder, as the
+/// host does before it pushes from there: the folder's own repository, or
+/// the project's when the folder is a linked worktree. Call it once the
+/// folder holds its repository.
+pub(super) async fn record_review_session_repository(
+    env: &BuilderEnv,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let session_worktree = env.agentty_root.join("wt").join("review-s");
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .current_dir(&session_worktree)
+        .output()?;
+    let git_dir = std::fs::canonicalize(String::from_utf8(output.stdout)?.trim())?;
+    let database = common::open_database(env).await?;
+    database
+        .sessions()
+        .record_session_repository_common_dir("review-shortcut-0001", &git_dir.to_string_lossy())
+        .await?;
 
     Ok(())
 }

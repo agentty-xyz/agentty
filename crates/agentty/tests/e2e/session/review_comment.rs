@@ -16,7 +16,8 @@ use testty::scenario::Scenario;
 use testty::step::Step;
 
 use super::fixture::{
-    E2eResult, run_git, seed_review_ready_session_with_review_request, seed_sessions_startup_tab,
+    E2eResult, GIT_STUB_SUBCOMMAND, run_git, seed_review_ready_session_with_review_request,
+    seed_sessions_startup_tab,
 };
 use crate::common;
 use crate::common::{BuilderEnv, FeatureTest, ReleaseGate};
@@ -689,25 +690,30 @@ async fn seed_review_publication_spies(env: &BuilderEnv) -> E2eResult {
         .find(|path| path.is_file())
         .ok_or("git not found")?;
     let git_script = r#"#!/bin/sh
-if [ "$1" = "push" ]; then
+GIT_STUB_SUBCOMMAND_PLACEHOLDER
+if [ "$cmd" = "push" ]; then
   printf '%s\n' push >> "$AGENTTY_TEST_REVIEW_EVENTS"
-  REAL_GIT log --format=%s -2 HEAD > "${AGENTTY_TEST_REVIEW_EVENTS}.pushed"
+  pushed=
+  for argument in "$@"; do
+    case "$argument" in *:refs/heads/*) pushed=${argument%%:*} ;; esac
+  done
+  GIT_DIR="$(dirname "$GIT_OBJECT_DIRECTORY")" REAL_GIT log --format=%s -2 "$pushed" > "${AGENTTY_TEST_REVIEW_EVENTS}.pushed"
   printf '*\tHEAD:refs/heads/wt/review-s\t[new branch]\n'
-  REAL_GIT update-ref refs/remotes/origin/wt/review-s HEAD
   exit 0
 fi
-if [ "$1" = "ls-remote" ]; then
-  published_hash=$(REAL_GIT rev-parse HEAD)
+if [ "$cmd" = "ls-remote" ]; then
+  published_hash=$(GIT_DIR="$(dirname "$GIT_OBJECT_DIRECTORY")" REAL_GIT rev-parse HEAD)
   printf '%s\trefs/heads/main\n%s\trefs/heads/wt/review-s\n' "$published_hash" "$published_hash"
   exit 0
 fi
-if [ "$1" = "fetch" ]; then exit 0; fi
+if [ "$cmd" = "fetch" ]; then exit 0; fi
 exec REAL_GIT "$@"
 "#
     .replace(
         "REAL_GIT",
         &format!("'{}'", real_git.to_string_lossy().replace('\'', "'\"'\"'")),
-    );
+    )
+    .replace("GIT_STUB_SUBCOMMAND_PLACEHOLDER", GIT_STUB_SUBCOMMAND);
     let git_path = env.stub_bin.join("git");
     std::fs::write(&git_path, git_script)?;
     let gh_path = env.stub_bin.join("gh");
