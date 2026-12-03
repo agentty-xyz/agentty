@@ -806,12 +806,26 @@ Once Agentty has recorded a pull request for a standalone node's branch, the ins
 shows it in a row under the node, in the forge's words: `PR #12 draft` or `MR !12`, then
 `merged` or `closed` when it ended, what Agentty last read about an open one, and, after
 `problem:`, the reason publishing is stuck. The row is not a node, so `j` and `k` skip
-it. The node's details give the address, the branch it merges into, and its stack, and
-`v` opens the address in your browser, but only when it is the one your repository's
-`origin` remote gives that number on that forge; otherwise a notice says it was not
-opened. `v` reads the remote from the session's folder, so once the session has merged
-or been canceled and that folder is gone, the row stays but `v` says it cannot read the
-remote. A node whose worktree Agentty has not decided to publish shows no row.
+it. The node's details give the address and the branch it merges into, and `v` opens the
+address in your browser, but only when it is the one your repository's `origin` remote
+gives that number on that forge; otherwise a notice says it was not opened. `v` reads
+the remote from the session's folder, so once the session has merged or been canceled
+and that folder is gone, the row stays but `v` says it cannot read the remote. A node
+whose worktree Agentty has not decided to publish shows no row.
+
+<a id="usage-node-pull-request-stacks"></a> A pull request of a node built on another
+node's work targets that node's branch. Once both are open, Agentty links the line they
+form into a GitHub stack with `gh stack link`, and again whenever another node's pull
+request joins the line; publishing never waits for it. The row and the details then say
+`stack 7`. When the link cannot be made, such as without the
+[`gh-stack` extension](@/docs/usage/forge-authentication.md#usage-forge-authentication-gh-stack),
+the pull requests keep the bases Agentty set when it opened them and say
+`base set by hand`, and the chat says once per session and reason why, with the
+`gh stack link` command that links them yourself. A GitHub stack is one line, so when
+two nodes build on the same node, the second one's says
+`not in a stack: GitHub stacks are a line` and keeps its base. GitLab has no stacks: the
+details say the merge request targets the branch it builds on, and the chat says
+nothing. Checks may not run on a pull request whose base is not your base branch.
 
 Agentty keeps the space these worktrees take in check:
 

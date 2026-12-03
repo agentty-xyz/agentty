@@ -7,7 +7,8 @@ use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
     ExecutionGraphProgress, ExtendGraphBudgetRequest, ForgeKind, GraphControlRequest, GraphNode,
     GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState,
-    NodePullRequestLine, ResumeExecutionGraphRequest, WithdrawGraphNodeRequest,
+    NodePullRequestLine, ResumeExecutionGraphRequest, WithdrawGraphNodeRequest, node_stack_places,
+    records_in_graph_order,
 };
 use uuid::Uuid;
 
@@ -85,9 +86,10 @@ impl App {
     }
 
     /// The pull requests of the selected graph's standalone nodes, by node
-    /// id, as the host stored them. A worktree the host has not decided to
-    /// publish has no record, so its node has none; unreadable records show
-    /// none, since the lines are informational.
+    /// id, as the host stored them, each in its place among the graph's
+    /// stacks. A worktree the host has not decided to publish has no record,
+    /// so its node has none; unreadable records show none, since the lines
+    /// are informational.
     async fn graph_pull_requests(&self, view: &GraphView) -> BTreeMap<String, NodePullRequestLine> {
         let Some(graph) = view.graph() else {
             return BTreeMap::new();
@@ -99,11 +101,19 @@ impl App {
             .list_node_pull_requests(&view.restore.session_id)
             .await
             .unwrap_or_default();
+        let ordered = records_in_graph_order(graph, &records);
+        let places = node_stack_places(&ordered);
 
-        records
-            .iter()
-            .filter(|record| record.graph_id == graph.id)
-            .map(|record| (record.node_id.clone(), NodePullRequestLine::of(record)))
+        ordered
+            .into_iter()
+            .map(|record| {
+                let place = places.get(&record.worktree).copied().unwrap_or_default();
+
+                (
+                    record.node_id.clone(),
+                    NodePullRequestLine::of(record, place),
+                )
+            })
             .collect()
     }
 

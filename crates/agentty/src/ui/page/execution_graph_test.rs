@@ -5,7 +5,7 @@ use ag_protocol::{ProtocolRequestProfile, QuestionItem};
 use ag_session::{
     ExecutionGraphStatus, ForgeKind, GraphBlockedReason, GraphCompletionGate, GraphDependency,
     GraphNodeStatus, GraphNodeWithdrawal, GraphWorkspaceAccess, NodePullRequestLine,
-    NodePullRequestState,
+    NodePullRequestState, NodeStackPlace,
 };
 use ag_tui_text::text_util::wrap_lines_breaking_long_words;
 use ratatui::Terminal;
@@ -882,7 +882,7 @@ fn pull_request_line(text: &str) -> NodePullRequestLine {
         forge: Some(ForgeKind::GitHub),
         is_draft: true,
         problem: None,
-        stack_number: None,
+        stack: NodeStackPlace::Alone,
         state: NodePullRequestState::Open,
         text: text.into(),
         url: Some("https://github.com/acme/repo/pull/12".into()),
@@ -931,8 +931,8 @@ fn the_selected_node_stays_in_view_below_pull_request_rows() {
 fn details_name_the_pull_request_its_address_base_and_stack() {
     // Arrange
     let mut view = graph_view();
-    let mut line = pull_request_line("PR #12 draft · checks running");
-    line.stack_number = Some(7);
+    let mut line = pull_request_line("PR #12 draft · checks running · stack 7");
+    line.stack = NodeStackPlace::Stack(7);
     view.pull_requests.insert("first".into(), line);
 
     // Act
@@ -942,10 +942,44 @@ fn details_name_the_pull_request_its_address_base_and_stack() {
 
     // Assert
     assert!(shown.contains(
-        "Pull request: PR #12 draft · checks running\nAddress: \
-         https://github.com/acme/repo/pull/12\nBase: main\nStack: 7\n"
+        "Pull request: PR #12 draft · checks running · stack 7\nAddress: \
+         https://github.com/acme/repo/pull/12\nBase: main (stack 7)\n"
     ));
     assert!(!other.contains("Pull request:"));
+}
+
+#[test]
+fn details_name_a_base_outside_a_stack_and_a_forge_without_stacks() {
+    // Arrange
+    let cases = [
+        (
+            NodeStackPlace::HandSet,
+            "Base: wt/s-api (base set by hand)\n",
+        ),
+        (
+            NodeStackPlace::LeftOut,
+            "Base: wt/s-api (not in a stack: GitHub stacks are a line)\n",
+        ),
+        (
+            NodeStackPlace::NoStacks,
+            "Base: wt/s-api (GitLab has no stacks; the merge request targets the branch it builds \
+             on)\n",
+        ),
+    ];
+
+    for (place, expected) in cases {
+        let mut view = graph_view();
+        let mut line = pull_request_line("PR #12 draft");
+        line.base = "wt/s-api".into();
+        line.stack = place;
+        view.pull_requests.insert("first".into(), line);
+
+        // Act
+        let shown = details(&view);
+
+        // Assert
+        assert!(shown.contains(expected), "{place:?}: {shown}");
+    }
 }
 
 #[test]
@@ -963,7 +997,7 @@ fn a_pull_request_without_an_address_shows_no_address_and_no_stack() {
 
     // Assert
     assert!(shown.contains("Pull request: pushed, no pull request yet\nBase: main\n"));
-    assert!(!shown.contains("Address:") && !shown.contains("Stack:"));
+    assert!(!shown.contains("Address:") && !shown.contains("Base: main ("));
 }
 
 #[test]

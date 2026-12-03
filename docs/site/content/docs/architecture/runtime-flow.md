@@ -470,7 +470,11 @@ earlier status. A worktree whose Env gate a host step holds waits, and a separat
 checks the session again once the step lets go. It keeps what it found in memory and
 pushes each worktree that may be published in the hold of its gate that read it.
 
-After a check of a session that may publish, the same run restacks its node branches, as
+After a check of a session that may publish, the same run links each chain of open node
+pull requests that gained a member into a GitHub stack, as
+[Pull Request Stacks](@/docs/architecture/execution-graphs.md#pull-request-stacks)
+describes; a link the forge does not make leaves the bases as they were opened. It then
+restacks its node branches, as
 [Restacking](@/docs/architecture/execution-graphs.md#restacking) plans them: a branch
 built on a node that pushed a new commit, and a branch on the base branch whose open
 pull request the forge reports conflicting with it, onto that branch's fetched tip. Each

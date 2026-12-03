@@ -150,13 +150,15 @@ impl AppServices {
                 for env in busy {
                     services.check_node_publishing_once_free(&session_id, env);
                 }
-                // A session that may publish restacks its node branches
-                // whose base moved; a branch that moved goes out in one
-                // more run.
-                if matches!(found, SessionNodePublishStatus::Worktrees(_))
-                    && SessionManager::restack_node_worktrees(&services, &session_id).await
-                {
-                    services.check_node_publishing(&session_id);
+                // A session that may publish links the chains its pull
+                // requests opened into stacks, and restacks its node
+                // branches whose base moved; a branch that moved goes out in
+                // one more run.
+                if matches!(found, SessionNodePublishStatus::Worktrees(_)) {
+                    SessionManager::link_node_stacks(&services, &session_id).await;
+                    if SessionManager::restack_node_worktrees(&services, &session_id).await {
+                        services.check_node_publishing(&session_id);
+                    }
                 }
                 if found != previous {
                     SessionTaskService::emit_session_updated(

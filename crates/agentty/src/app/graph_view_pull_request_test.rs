@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use ag_forge::RealReviewRequestClient;
 use ag_git::{GitError, MockGitClient};
-use ag_session::{ForgeKind, NodePullRequestState, TaskWorktreeId};
+use ag_session::{ForgeKind, NodePullRequestState, NodeStackPlace, TaskWorktreeId};
 use ag_store::{NodePublishIntent, NodePullRequestFound, NodePullRequestStatus};
 use crossterm::event::KeyCode;
 use ratatui::Terminal;
@@ -277,6 +277,38 @@ async fn a_closed_gitlab_merge_request_is_worded_in_the_forges_own_terms() {
     // Assert
     assert!(shown.contains("MR !4 closed"));
     assert!(shown.contains("v open merge request"));
+}
+
+#[tokio::test]
+async fn a_linked_pull_request_shows_its_stack_in_its_row_and_details() {
+    // Arrange
+    let (app, _directory, worktree, _opened) = seeded().await;
+    let url = format!("{GITHUB}/pull/12");
+    publish(
+        &app,
+        &worktree,
+        NodePullRequestState::Open,
+        Some(("#12", ForgeKind::GitHub, &url)),
+    )
+    .await;
+    app.services
+        .db()
+        .node_pull_requests()
+        .record_node_pull_request_stack(&worktree, 1, Some(7))
+        .await
+        .expect("stack");
+
+    // Act
+    let view = inspector(&app).await;
+    let shown = render_inspector_of(&view);
+
+    // Assert
+    assert_eq!(
+        view.pull_requests.get("first").map(|line| line.stack),
+        Some(NodeStackPlace::Stack(7))
+    );
+    assert!(shown.contains("PR #12 draft · stack 7"), "{shown}");
+    assert!(shown.contains("Base: main (stack 7)"), "{shown}");
 }
 
 #[tokio::test]

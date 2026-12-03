@@ -214,6 +214,21 @@ that merged, closed, or has no identifier yet ends the chain below it, and the m
 above it starts a new chain. A chain of one is no stack. The same members always give
 the same chains, so linking one again repeats the same call.
 
+The host reads each graph's records in the order `records_in_graph_order` gives and
+links a chain with `ReviewRequestClient::link_stack`, on the branch its bottom targets,
+once a member holds neither a stack number nor the `stack-link` key in its follow-up
+ledger: when a dependent's pull request opened on it. A number the forge answers, or one
+a member already holds, is stored on each member through
+`record_node_pull_request_stack`, which writes only the open latest generation. A link
+without a number, or one the forge did not make, puts the `stack-link` key in each
+member's ledger instead, so the chain is offered again only once it gains a member. A
+link not made also stores `stack_unavailable_key` of its reason, and the chat gets the
+`stack_unavailable_notice` only after one such ledger write applied and only while no
+record of the session keeps that key, so it says so once per session and kind of reason.
+A chain of merge requests on GitLab is never offered. `node_stack_places` gives each
+record its `NodeStackPlace`, a pure function of the graph's records: its stored stack,
+`base set by hand`, left out of a line, or a forge without stacks.
+
 ### Restacking
 
 `plan_restacks` decides which node branches move onto a new base, from facts the host

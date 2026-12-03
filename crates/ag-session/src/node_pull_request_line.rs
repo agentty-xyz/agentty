@@ -1,7 +1,8 @@
 //! What one node's pull request shows in a view: a pure projection of its
-//! stored record, in the host's words.
+//! stored record and its place among its graph's stacks, in the host's
+//! words.
 
-use crate::{ForgeKind, NodePullRequest, NodePullRequestState};
+use crate::{ForgeKind, NodePullRequest, NodePullRequestState, NodeStackPlace};
 
 /// One node's pull request as a view shows it: the identity and state the
 /// forge gave it, the host's account of it in `text`, and the address the
@@ -24,14 +25,14 @@ pub struct NodePullRequestLine {
     pub is_draft: bool,
     /// The host's reason publishing is stuck, if it is.
     pub problem: Option<String>,
-    /// Forge stack it is linked into, if any.
-    pub stack_number: Option<u64>,
+    /// Where it stands against its graph's stacks.
+    pub stack: NodeStackPlace,
     /// Where the pull request stands.
     pub state: NodePullRequestState,
     /// The line's account in the host's words, such as `PR #12 draft`,
     /// `MR !12 merged`, or `pushed, no pull request yet`, followed by what
-    /// the host last read of an open one and the problem that holds it, if
-    /// any.
+    /// the host last read of an open one, its stack on a forge with stacks,
+    /// and the problem that holds it, if any.
     pub text: String,
     /// Address of the pull request as the host stored it, to be checked
     /// against the remote before it is opened.
@@ -39,9 +40,10 @@ pub struct NodePullRequestLine {
 }
 
 impl NodePullRequestLine {
-    /// The line of the pull request `record` holds.
+    /// The line of the pull request `record` holds, in `stack` among its
+    /// graph's stacks, as [`crate::node_stack_places`] finds it.
     #[must_use]
-    pub fn of(record: &NodePullRequest) -> Self {
+    pub fn of(record: &NodePullRequest, stack: NodeStackPlace) -> Self {
         let mut text = match (record.state, &record.display_id, record.forge_kind) {
             (NodePullRequestState::Publishing, ..) => "publishing".to_string(),
             (NodePullRequestState::Pushed, ..) => "pushed, no pull request yet".to_string(),
@@ -70,6 +72,14 @@ impl NodePullRequestLine {
             text.push_str(" · ");
             text.push_str(&one_line(summary));
         }
+        // A forge without stacks says so only in the details, which name
+        // the branch the request targets.
+        if stack != NodeStackPlace::NoStacks
+            && let Some(wording) = stack.wording()
+        {
+            text.push_str(" · ");
+            text.push_str(&wording);
+        }
         if let Some(problem) = &record.problem {
             text.push_str(" · problem: ");
             text.push_str(&one_line(problem));
@@ -81,7 +91,7 @@ impl NodePullRequestLine {
             forge: record.forge_kind,
             is_draft: record.is_draft,
             problem: record.problem.as_deref().map(one_line),
-            stack_number: record.stack_number,
+            stack,
             state: record.state,
             text,
             url: record.web_url.clone(),
