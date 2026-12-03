@@ -356,12 +356,16 @@ fn an_unknown_object_format_is_refused() {
 #[test]
 fn only_what_an_https_address_carries_before_its_host_is_secret() {
     // Arrange
-    let cases: [(&str, &[&str]); 8] = [
+    let cases: [(&str, &[&str]); 9] = [
         (
             "https://user:token@github.com/o/r.git",
             &["user:token", "token"],
         ),
         ("https://token@github.com/o/r.git", &["token"]),
+        (
+            "http://user:token@example.com/r.git",
+            &["user:token", "token"],
+        ),
         ("https://user:@github.com/o/r.git", &["user:"]),
         ("https://@github.com/o/r.git", &[]),
         ("https://github.com/o/r.git", &[]),

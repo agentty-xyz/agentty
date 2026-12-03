@@ -511,7 +511,7 @@ fn parse_shallow_answer(answer: &str) -> Result<bool, GitError> {
 /// Whether `url` is an address the host speaks: HTTPS, SSH, either as a
 /// URL or in the `user@host:path` form, or a local path, which a remote
 /// the user consented to on a forge never is.
-fn is_spoken_address(url: &str) -> bool {
+pub(crate) fn is_spoken_address(url: &str) -> bool {
     match url.split_once("://") {
         Some((scheme, _)) => matches!(scheme, "https" | "ssh"),
         None => !url.contains("::") && !url.starts_with('-'),

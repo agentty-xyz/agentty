@@ -87,9 +87,10 @@ async fn task_publication_awaits_success_and_propagates_blocked_failed_and_panic
                 git.expect_detect_git_info().once().returning(|_| {
                     Box::pin(async { Some(crate::app::session::session_branch("session-id")) })
                 });
+                crate::test_support::expect_session_common_dir(&mut git);
                 git.expect_push_session_branch()
                     .once()
-                    .returning(|_, _, _| {
+                    .returning(|_, _, _, _| {
                         Box::pin(async {
                             Ok(ag_git::SessionBranchPush::Pushed {
                                 outcome: ag_git::BranchPushOutcome {

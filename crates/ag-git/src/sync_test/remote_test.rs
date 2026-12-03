@@ -19,11 +19,10 @@ use crate::repo::{
 use crate::sync::{
     BranchTrackingStatus, PullRebaseResult, SingleCommitMessageStrategy, advertised_commit,
     branch_tracking_statuses, commit_all_preserving_single_commit, current_branch_name,
-    current_branch_remote_name, current_upstream_reference,
-    fetch_remote_branch_commits_with_runner, get_ref_ahead_behind, parse_ahead_behind_counts,
-    parse_branch_tracking_statuses, parse_current_branch_remote_output, primary_upstream_reference,
-    pull_rebase, pull_rebase_with_runner, push_current_branch, push_current_branch_with_runner,
-    remote_branch_exists, remote_branch_exists_with_runner,
+    current_branch_remote_name, current_upstream_reference, fetch_remote_branch_commits,
+    get_ref_ahead_behind, parse_ahead_behind_counts, parse_branch_tracking_statuses,
+    parse_current_branch_remote_output, primary_upstream_reference, pull_rebase,
+    pull_rebase_with_runner, push_current_branch, remote_branch_exists,
 };
 
 #[test]
@@ -50,98 +49,54 @@ fn advertised_commits_require_exact_refs_and_full_object_ids() {
 }
 
 #[tokio::test]
-async fn remote_branch_commits_fetch_advertised_hashes_and_report_command_failures() {
-    // Arrange
-    for (failure, expected_error) in [
-        ("none", ""),
-        ("lookup", "lookup failure"),
-        (
-            "missing-base",
-            "Remote `review-remote` does not advertise review target branch `release`",
-        ),
-        (
-            "missing-source",
-            "Remote `review-remote` does not advertise published branch `review`",
-        ),
-        ("fetch", "fetch failure"),
-    ] {
-        let base = "a".repeat(40);
-        let source = "b".repeat(40);
-        let mut runner = MockAsyncGitCommandRunner::new();
-        let mut sequence = Sequence::new();
-        let source_line = format!("{source}\trefs/heads/review\n");
-        let base_line = format!("{base}\trefs/heads/release\n");
-        let advertisement = match failure {
-            "missing-base" => source_line,
-            "missing-source" => base_line,
-            _ => format!("{source_line}{base_line}"),
-        };
-        let response = async_git_output(
-            i32::from(failure == "lookup"),
-            advertisement,
-            "lookup failure",
-        );
-        let fetches = matches!(failure, "none" | "fetch");
-        runner
-            .expect_run()
-            .once()
-            .in_sequence(&mut sequence)
-            .withf(|command| {
-                command.repo_path == Path::new("project")
-                    && command.arguments
-                        == [
-                            "ls-remote",
-                            "--refs",
-                            "--",
-                            "review-remote",
-                            "refs/heads/release",
-                            "refs/heads/review",
-                        ]
-            })
-            .return_once(move |_| Box::pin(async move { Ok(response) }));
-        if fetches {
-            let arguments = vec![
-                "fetch".into(),
-                "--no-tags".into(),
-                "--no-prune".into(),
-                "--no-prune-tags".into(),
-                "--no-write-fetch-head".into(),
-                "--no-recurse-submodules".into(),
-                "--refmap=".into(),
-                "--".into(),
-                "review-remote".into(),
-                base.clone(),
-                source.clone(),
-            ];
-            let response = async_git_output(i32::from(failure == "fetch"), "", "fetch failure");
-            runner
-                .expect_run()
-                .once()
-                .in_sequence(&mut sequence)
-                .withf(move |command| {
-                    command.repo_path == Path::new("project") && command.arguments == arguments
-                })
-                .return_once(move |_| Box::pin(async move { Ok(response) }));
-        }
-
-        // Act
-        let result = fetch_remote_branch_commits_with_runner(
-            PathBuf::from("project"),
-            "review-remote".into(),
-            "release".into(),
-            "review".into(),
-            &runner,
+async fn remote_branch_commits_fetch_advertised_hashes_and_report_failures() {
+    // Arrange: `review-remote` advertises `release` and `review`; a second
+    // repository names a remote at an address the host does not speak.
+    let temp_dir = tempdir().expect("failed to create temp dir");
+    let remote_dir = tempdir().expect("failed to create remote temp dir");
+    setup_test_git_repo(temp_dir.path());
+    run_git_command(remote_dir.path(), &["init", "--bare"]);
+    let remote_path = remote_dir.path().to_string_lossy().to_string();
+    run_git_command(
+        temp_dir.path(),
+        &["remote", "add", "review-remote", &remote_path],
+    );
+    run_git_command(temp_dir.path(), &["push", "review-remote", "main:release"]);
+    fs::write(temp_dir.path().join("review.txt"), "review").expect("write");
+    run_git_command(temp_dir.path(), &["add", "review.txt"]);
+    run_git_command(temp_dir.path(), &["commit", "-m", "Review"]);
+    run_git_command(temp_dir.path(), &["push", "review-remote", "HEAD:review"]);
+    let base = git_command_stdout(remote_dir.path(), &["rev-parse", "release"]);
+    let source = git_command_stdout(remote_dir.path(), &["rev-parse", "review"]);
+    let git_dir = fs::canonicalize(temp_dir.path().join(".git")).expect("Git directory");
+    run_git_command(
+        temp_dir.path(),
+        &["remote", "add", "plain", "http://example.com/r.git"],
+    );
+    let fetch = |remote: &str, base: &str, source: &str| {
+        fetch_remote_branch_commits(
+            temp_dir.path().to_path_buf(),
+            git_dir.clone(),
+            remote.to_string(),
+            (base.to_string(), source.to_string()),
         )
-        .await;
+    };
 
-        // Assert
-        if failure == "none" {
-            assert_eq!(result.expect("fetched commits"), (base, source));
-        } else {
-            let error = result.expect_err("command failure").to_string();
-            assert!(error.contains(expected_error), "{error}");
-        }
-    }
+    // Act
+    let fetched = fetch("review-remote", "release", "review").await;
+    let no_base = fetch("review-remote", "missing", "review").await;
+    let no_source = fetch("review-remote", "release", "missing").await;
+    let unsafe_address = fetch("plain", "release", "review").await;
+
+    // Assert
+    assert_eq!(fetched.expect("fetched commits"), (base, source));
+    let error = |result: Result<(String, String), crate::error::GitError>| {
+        result.expect_err("refused").to_string()
+    };
+    assert!(error(no_base).contains("does not advertise review target branch `missing`"));
+    assert!(error(no_source).contains("does not advertise published branch `missing`"));
+    assert!(error(unsafe_address).contains("not an HTTPS or SSH address"));
+    assert!(!temp_dir.path().join(".git/FETCH_HEAD").exists());
 }
 
 #[tokio::test]
@@ -472,51 +427,6 @@ async fn pull_rebase_returns_last_index_lock_failure_after_retry_exhaustion() {
 }
 
 #[tokio::test]
-async fn remote_branch_lookup_uses_origin_fallback_through_async_runner() {
-    // Arrange
-    let repo_path = PathBuf::from("test-repo");
-    let mut command_runner = MockAsyncGitCommandRunner::new();
-    let mut sequence = Sequence::new();
-    let expectations = [
-        (
-            vec!["rev-parse", "--abbrev-ref", "HEAD"],
-            async_git_output(0, "main\n", Vec::new()),
-        ),
-        (
-            vec!["config", "--get", "branch.main.remote"],
-            async_git_output(1, Vec::new(), Vec::new()),
-        ),
-        (
-            vec!["ls-remote", "--heads", "origin", "review/topic"],
-            async_git_output(0, "abc123\trefs/heads/review/topic\n", Vec::new()),
-        ),
-    ];
-    for (arguments, output) in expectations {
-        let arguments = arguments
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
-        command_runner
-            .expect_run()
-            .with(function(move |command: &AsyncGitCommand| {
-                command.arguments == arguments
-            }))
-            .times(1)
-            .in_sequence(&mut sequence)
-            .return_once(move |_| Box::pin(async move { Ok(output) }));
-    }
-
-    // Act
-    let exists =
-        remote_branch_exists_with_runner(repo_path, "review/topic".to_string(), &command_runner)
-            .await
-            .expect("remote branch lookup should succeed");
-
-    // Assert
-    assert!(exists);
-}
-
-#[tokio::test]
 async fn remote_branch_lookup_checks_isolated_local_remote() {
     // Arrange
     let temp_dir = tempdir().expect("failed to create temp dir");
@@ -528,7 +438,8 @@ async fn remote_branch_lookup_checks_isolated_local_remote() {
     run_git_command(temp_dir.path(), &["push", "-u", "origin", "main"]);
 
     // Act
-    let exists = remote_branch_exists(temp_dir.path().to_path_buf(), "main".to_string())
+    let git_dir = fs::canonicalize(temp_dir.path().join(".git")).expect("Git directory");
+    let exists = remote_branch_exists(temp_dir.path().to_path_buf(), git_dir, "main".to_string())
         .await
         .expect("local remote branch lookup should succeed");
 
@@ -538,54 +449,32 @@ async fn remote_branch_lookup_checks_isolated_local_remote() {
 
 #[tokio::test]
 async fn push_without_upstream_reuses_configured_remote() {
-    // Arrange
-    let repo_path = PathBuf::from("test-repo");
-    let mut command_runner = MockAsyncGitCommandRunner::new();
-    let mut sequence = Sequence::new();
-    let expectations = [
-        (
-            vec!["push"],
-            async_git_output(128, Vec::new(), "fatal: no upstream branch"),
-        ),
-        (
-            vec!["rev-parse", "--abbrev-ref", "HEAD"],
-            async_git_output(0, "main\n", Vec::new()),
-        ),
-        (
-            vec!["config", "--get", "branch.main.remote"],
-            async_git_output(0, "review-remote\n", Vec::new()),
-        ),
-        (
-            vec!["push", "--set-upstream", "review-remote", "HEAD"],
-            async_git_output(0, Vec::new(), Vec::new()),
-        ),
-        (
-            vec!["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-            async_git_output(0, "review-remote/main\n", Vec::new()),
-        ),
-    ];
-    for (arguments, output) in expectations {
-        let arguments = arguments
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
-        command_runner
-            .expect_run()
-            .with(function(move |command: &AsyncGitCommand| {
-                command.arguments == arguments
-            }))
-            .times(1)
-            .in_sequence(&mut sequence)
-            .return_once(move |_| Box::pin(async move { Ok(output) }));
-    }
+    // Arrange: the branch names its remote, but no upstream branch.
+    let temp_dir = tempdir().expect("failed to create temp dir");
+    let remote_dir = tempdir().expect("failed to create remote temp dir");
+    setup_test_git_repo(temp_dir.path());
+    run_git_command(remote_dir.path(), &["init", "--bare"]);
+    let remote_path = remote_dir.path().to_string_lossy().to_string();
+    run_git_command(
+        temp_dir.path(),
+        &["remote", "add", "review-remote", &remote_path],
+    );
+    run_git_command(
+        temp_dir.path(),
+        &["config", "branch.main.remote", "review-remote"],
+    );
 
     // Act
-    let upstream_reference = push_current_branch_with_runner(repo_path, &command_runner)
+    let upstream_reference = push_current_branch(temp_dir.path().to_path_buf())
         .await
         .expect("configured remote push should succeed");
 
     // Assert
     assert_eq!(upstream_reference, "review-remote/main");
+    assert_eq!(
+        git_command_stdout(remote_dir.path(), &["rev-parse", "main"]),
+        git_command_stdout(temp_dir.path(), &["rev-parse", "HEAD"])
+    );
 }
 
 #[test]

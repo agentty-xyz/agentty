@@ -478,8 +478,12 @@ async fn publish_pull_request(
     )
     .await?;
     if existing_display_id.is_none() {
-        ensure_review_target_published(branch_publish_session, generator.git_client.as_ref())
-            .await?;
+        ensure_review_target_published(
+            branch_publish_session,
+            generator.db,
+            generator.git_client.as_ref(),
+        )
+        .await?;
     }
 
     let push_outcome = push_session_branch_to_remote(
@@ -546,12 +550,20 @@ async fn existing_review_request_display_id(
 /// keeps its own target, so callers skip this check when refreshing one.
 async fn ensure_review_target_published(
     branch_publish_session: &BranchPublishTaskSession,
+    db: &db::AppRepositories,
     git_client: &dyn GitClient,
 ) -> Result<(), BranchPublishTaskFailure> {
     let base_branch = &branch_publish_session.base_branch;
+    let common_dir = recorded_common_dir(
+        db,
+        git_client,
+        branch_publish_session.id.as_str(),
+        PublishBranchAction::PublishPullRequest,
+    )
+    .await?;
     let is_published = remote_branch_exists(
         git_client,
-        branch_publish_session.folder.clone(),
+        (branch_publish_session.folder.clone(), common_dir),
         base_branch,
         PublishBranchAction::PublishPullRequest,
     )
@@ -624,7 +636,6 @@ async fn push_and_record_session_branch(
 ) -> Result<BranchPushOutcome, BranchPublishTaskFailure> {
     let target_branch =
         remote_branch_name.map_or_else(|| session::session_branch(session_id), str::to_string);
-
     ensure_session_branch_push_safe(
         git_client.as_ref(),
         folder.clone(),
@@ -632,13 +643,15 @@ async fn push_and_record_session_branch(
         session_id,
     )
     .await?;
+    let common_dir =
+        recorded_common_dir(db, git_client.as_ref(), session_id, publish_branch_action).await?;
 
     if let Some(target_branch) = remote_branch_name
         && published_upstream_ref.is_none()
     {
         let already_exists = remote_branch_exists(
             git_client.as_ref(),
-            folder.clone(),
+            (folder.clone(), common_dir.clone()),
             target_branch,
             publish_branch_action,
         )
@@ -669,7 +682,7 @@ async fn push_and_record_session_branch(
     };
     let (outcome, commit) = push_without_overwriting(
         git_client.as_ref(),
-        &folder,
+        (&folder, &common_dir),
         &target_branch,
         expectation,
         publish_branch_action,
@@ -699,15 +712,20 @@ async fn push_and_record_session_branch(
 /// refusal stops with a message naming what the remote branch holds.
 async fn push_without_overwriting(
     git_client: &dyn GitClient,
-    folder: &std::path::Path,
+    (folder, common_dir): (&std::path::Path, &std::path::Path),
     target_branch: &str,
     expectation: SessionPushExpectation,
     publish_branch_action: PublishBranchAction,
 ) -> Result<(BranchPushOutcome, String), BranchPublishTaskFailure> {
     let retry_text = retry_action_text(publish_branch_action);
-    let mut pushed = push_branch_under(git_client, folder, target_branch, expectation.clone())
-        .await
-        .map_err(|error| push_failure(publish_branch_action, retry_text, &error))?;
+    let mut pushed = push_branch_under(
+        git_client,
+        (folder, common_dir),
+        target_branch,
+        expectation.clone(),
+    )
+    .await
+    .map_err(|error| push_failure(publish_branch_action, retry_text, &error))?;
     // The branch no longer holds what this session last pushed. Pushing
     // without that record creates it again when it was deleted, replaces it
     // when it holds an earlier tip of the session branch, and otherwise only
@@ -716,7 +734,7 @@ async fn push_without_overwriting(
     if expected_last_push && !matches!(pushed, SessionBranchPush::Pushed { .. }) {
         pushed = push_branch_under(
             git_client,
-            folder,
+            (folder, common_dir),
             target_branch,
             SessionPushExpectation::Unknown,
         )
@@ -783,13 +801,36 @@ async fn published_push_expectation(
 /// `expectation`.
 async fn push_branch_under(
     git_client: &dyn GitClient,
-    folder: &std::path::Path,
+    (folder, common_dir): (&std::path::Path, &std::path::Path),
     target_branch: &str,
     expectation: SessionPushExpectation,
 ) -> Result<SessionBranchPush, ag_git::GitError> {
     git_client
-        .push_session_branch(folder.to_path_buf(), target_branch.to_string(), expectation)
+        .push_session_branch(
+            folder.to_path_buf(),
+            common_dir.to_path_buf(),
+            target_branch.to_string(),
+            expectation,
+        )
         .await
+}
+
+/// The common Git directory the host recorded for `session_id`'s
+/// repository, whose objects its pushes and remote reads use.
+async fn recorded_common_dir(
+    db: &db::AppRepositories,
+    git_client: &dyn GitClient,
+    session_id: &str,
+    publish_branch_action: PublishBranchAction,
+) -> Result<PathBuf, BranchPublishTaskFailure> {
+    crate::app::node_pull_request::session_common_dir(db, git_client, session_id)
+        .await
+        .map_err(|error| {
+            BranchPublishTaskFailure::failed(
+                publish_branch_action,
+                format!("Agentty could not find the session's repository: {error}"),
+            )
+        })
 }
 
 /// Words a failed push: sign-in guidance for a credential failure, the
@@ -831,12 +872,12 @@ fn remote_head_label(remote_head: Option<&str>) -> String {
 /// sign-in guidance.
 async fn remote_branch_exists(
     git_client: &dyn GitClient,
-    folder: PathBuf,
+    (folder, common_dir): (PathBuf, PathBuf),
     branch_name: &str,
     publish_branch_action: PublishBranchAction,
 ) -> Result<bool, BranchPublishTaskFailure> {
     git_client
-        .remote_branch_exists(folder, branch_name.to_string())
+        .remote_branch_exists(folder, common_dir, branch_name.to_string())
         .await
         .map_err(|error| {
             let detail = error.to_string();

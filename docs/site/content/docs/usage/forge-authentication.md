@@ -49,3 +49,36 @@ is on GitLab.
 If `glab auth status` says you are authenticated but Agentty still reports a
 push-authentication failure, the missing piece is Git HTTPS credentials rather than
 `glab` authentication.
+
+## Repository Settings Agentty Ignores
+
+<a id="usage-forge-authentication-repository-settings"></a> Agentty pushes and reads the
+remote without the repository's own Git configuration: only your global and system
+configuration apply. A credential helper, `core.askPass` program, proxy, or
+`core.sshCommand` set in the repository's `.git/config` does not apply to Agentty's
+pushes. Agents can write that file, and Agentty pushes outside their sandbox, so such a
+setting would let an agent run a program as you.
+
+Two settings still give one repository its own credentials:
+
+- An HTTPS credential helper scoped to the repository's URL, in your global
+  configuration:
+  `git config --global credential.https://github.com/owner/repo.git.helper <helper>`.
+
+- An SSH key for one repository, through a host alias in `~/.ssh/config`, used as the
+  remote's address:
+
+  ```text
+  Host github-work
+    HostName github.com
+    IdentityFile ~/.ssh/id_work
+  ```
+
+  with the remote set to `git@github-work:owner/repo.git`.
+
+A token written into the remote's URL keeps working. Agentty removes it from every
+message it shows or logs.
+
+The remote's address, and each address it pushes to, must be HTTPS, SSH, or a local
+path. A push goes to each push address in turn and stops at the first that fails, naming
+it and the addresses that already took it.

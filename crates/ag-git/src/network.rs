@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::GitError;
-use crate::repo::{AsyncGitCommand, run_history_git_command};
+use crate::repo::{AsyncGitCommand, AsyncGitCommandRunner, run_history_git_command};
 
 /// The name the host-owned repository gives the consented address.
 pub(crate) const NETWORK_REMOTE: &str = "agentty";
@@ -240,6 +240,47 @@ fn store_refusal(common_dir: &Path) -> Option<ObjectStoreRefusal> {
     .map(|(_, refusal)| refusal)
 }
 
+/// What a network command answered: its output, its error output with the
+/// address's secrets removed, and whether it succeeded.
+pub(crate) struct NetworkOutput {
+    /// Standard output.
+    pub(crate) stdout: String,
+    /// Standard error, without the user name or token the address carries.
+    pub(crate) stderr: String,
+    /// Whether Git exited successfully.
+    pub(crate) success: bool,
+}
+
+/// Runs Git with `arguments` against `url`, with the objects of the common
+/// Git directory `common_dir`, through a [`NetworkRepository`].
+///
+/// # Errors
+/// Returns what [`NetworkRepository::open`] returns, and an error when Git
+/// cannot be started or runs out of time.
+pub(crate) async fn run_at(
+    common_dir: PathBuf,
+    url: &str,
+    arguments: &[&str],
+) -> Result<NetworkOutput, GitError> {
+    let network = NetworkRepository::open(common_dir, url).await?;
+    let output = crate::repo::ProcessAsyncGitCommandRunner
+        .run(network.command(arguments))
+        .await?;
+
+    Ok(NetworkOutput {
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: network.redact(String::from_utf8_lossy(&output.stderr).trim()),
+        success: output.success(),
+    })
+}
+
+/// `url` without the user name or token it carries, for a message.
+pub(crate) fn redacted_url(url: &str) -> String {
+    secrets(url).iter().fold(url.to_string(), |url, secret| {
+        url.replace(secret.as_str(), REDACTED)
+    })
+}
+
 /// Writes a bare repository at `directory` in the object `format` whose
 /// only configuration names `url` as [`NETWORK_REMOTE`].
 fn write_repository(directory: &Path, url: &str, format: &str) -> Result<(), GitError> {
@@ -267,11 +308,14 @@ fn write_repository(directory: &Path, url: &str, format: &str) -> Result<(), Git
     Ok(())
 }
 
-/// What an HTTPS address `url` carries before its host, a user name or a
-/// token, whole and its password alone, so a message shows neither. An SSH
+/// What an HTTPS or HTTP address `url` carries before its host, a user name
+/// or a token, whole and its password alone, so a message shows neither. An SSH
 /// address's user is a login name, not a credential.
 fn secrets(url: &str) -> Vec<String> {
-    let Some(rest) = url.strip_prefix("https://") else {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
         return Vec::new();
     };
     let authority = rest.split('/').next().unwrap_or_default();

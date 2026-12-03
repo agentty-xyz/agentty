@@ -113,6 +113,11 @@ impl ContractRepository {
         })
     }
 
+    /// The common Git directory of `local`, as the host records it.
+    fn git_dir(&self) -> PathBuf {
+        fs::canonicalize(self.local.join(".git")).unwrap_or_default()
+    }
+
     /// Returns the path of a sibling entry of `local` and `origin`.
     fn path(&self, name: &str) -> PathBuf {
         self.root.join(name)
@@ -570,6 +575,7 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
                 let tips = RealGitClient
                     .fetch_remote_branch_commits(
                         repository.local.clone(),
+                        repository.git_dir(),
                         "origin".to_string(),
                         "main".to_string(),
                         "main".to_string(),
@@ -1218,6 +1224,7 @@ const REMOTE_CASES: &[ContractCase] = &[
                 let upstream = match RealGitClient
                     .push_session_branch(
                         repository.local.clone(),
+                        repository.git_dir(),
                         "review/topic".to_string(),
                         ag_git::SessionPushExpectation::Unknown,
                     )
@@ -1243,10 +1250,18 @@ const REMOTE_CASES: &[ContractCase] = &[
         observe: |repository| {
             Box::pin(async move {
                 let main_exists = RealGitClient
-                    .remote_branch_exists(repository.local.clone(), "main".to_string())
+                    .remote_branch_exists(
+                        repository.local.clone(),
+                        repository.git_dir(),
+                        "main".to_string(),
+                    )
                     .await;
                 let feature_exists = RealGitClient
-                    .remote_branch_exists(repository.local, "feature".to_string())
+                    .remote_branch_exists(
+                        repository.local.clone(),
+                        repository.git_dir(),
+                        "feature".to_string(),
+                    )
                     .await;
 
                 format!("main={main_exists:?} feature={feature_exists:?}")

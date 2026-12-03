@@ -350,38 +350,18 @@ impl SessionManager {
     }
 
     /// Returns the common Git directory the host recorded for the repository
-    /// of `session_id`, recording it the first time. The source is the
-    /// project's path the host stores, the user's own checkout, which agents
-    /// do not work in, never the session folder, whose `.git` pointer the
-    /// session's agent can redirect before any node worktree exists. A
-    /// session older than the record takes it at its first check: trust on
-    /// first use, after which the first record stands.
+    /// of `session_id`; see
+    /// [`crate::app::node_pull_request::session_common_dir`].
     pub(super) async fn session_common_dir(
         services: &AppServices,
         session_id: &str,
     ) -> Result<PathBuf, SessionError> {
-        let sessions = services.db().sessions();
-        if let Some(recorded) = sessions
-            .load_session_repository_common_dir(session_id)
-            .await?
-        {
-            return Ok(PathBuf::from(recorded));
-        }
-        let project = match sessions.load_session_project_id(session_id).await? {
-            Some(project_id) => services.db().projects().get_project(project_id).await?,
-            None => None,
-        };
-        // A missing project names no path, which Git then fails to read.
-        let path = project.map_or_else(String::new, |project| project.path);
-        let derived = services
-            .git_client()
-            .repository_common_dir(PathBuf::from(path))
-            .await?;
-        let recorded = sessions
-            .record_session_repository_common_dir(session_id, &derived.to_string_lossy())
-            .await?;
-
-        Ok(recorded.map_or(derived, PathBuf::from))
+        crate::app::node_pull_request::session_common_dir(
+            services.db(),
+            services.git_client().as_ref(),
+            session_id,
+        )
+        .await
     }
 
     /// Reads what the pull request of `worktree`, on `base`, starts from.
