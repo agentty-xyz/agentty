@@ -40,6 +40,7 @@ mod orchestration_reconcile;
 pub(crate) mod orchestrator;
 pub(crate) mod orchestrator_brief;
 pub(crate) mod platform;
+pub(crate) mod platform_sign_in;
 pub(crate) mod platform_sync;
 mod poll_schedule;
 mod project;

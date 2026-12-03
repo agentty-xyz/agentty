@@ -1,5 +1,7 @@
-//! Sign-in to an Agentty Platform behind the Platform tab: device sign-in,
-//! account checks, instance registration, and sign-out.
+//! Sign-in to an Agentty Platform behind the Platform tab: the device
+//! sign-in, which `agentty auth login` shares through
+//! `app::platform_sign_in`, account checks, instance registration, and
+//! sign-out.
 //!
 //! Platform requests run in the background and report through
 //! [`AppEvent::PlatformUpdated`]; each carries the request it answers, so
@@ -12,19 +14,18 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
-use serde::Deserialize;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
 
 use crate::app::link_copy::LinkCopy;
+use crate::app::platform_sign_in::{
+    clear_sign_in, load_sign_in, save_sign_in, sign_in_failure_text, sign_in_link,
+    sign_in_with_device_code,
+};
 use crate::app::platform_sync::{SyncAccess, SyncTicket};
 use crate::app::{App, AppEvent, spawn};
 use crate::domain::platform_sync::PlatformTaskChoice;
-use crate::domain::setting::SettingName;
 use crate::infra::browser::BrowserClient;
-use crate::infra::db::{DbError, SettingRepository};
 use crate::infra::platform::{
     AccessToken, DeviceAuthorization, PlatformAccount, PlatformClient, PlatformError,
     RemoteControlService, SignIn,
@@ -36,8 +37,6 @@ use crate::presentation::platform::{
 
 /// Longest name a platform accepts for this Agentty, in characters.
 const MAX_INSTANCE_NAME_CHARS: usize = 64;
-/// Wait added after each `slow_down`, as RFC 8628 says.
-const SLOW_DOWN_STEP: Duration = Duration::from_secs(5);
 /// Shown after the platform revoked the token or no longer knows it.
 const SIGNED_OUT_BY_PLATFORM: &str = "The platform no longer accepts this sign-in, so this \
                                       Agentty signed out. Sign in again to use it.";
@@ -291,20 +290,6 @@ impl Drop for Platform {
     }
 }
 
-/// Stored form of a sign-in: the token together with the platform that
-/// issued it, so a token is never sent to another platform, and whether
-/// keep on starts remote control at launch. A fresh sign-in starts with
-/// keep on off, and a sign-out clears it with the token.
-#[derive(Deserialize)]
-struct StoredSignIn {
-    access_token: String,
-    /// Missing in a sign-in saved before keep on existed, which reads as
-    /// off.
-    #[serde(default)]
-    keep_on: bool,
-    platform_url: String,
-}
-
 /// Returns the name this Agentty asks a platform to show for it: `Agentty
 /// on` and the computer's name, without control characters and cut to the
 /// length the platform accepts.
@@ -341,7 +326,12 @@ impl App {
         self.tabs.enable_platform();
         // The tab lists paired devices before remote control starts.
         self.refresh_remote_devices().await;
-        if let Some(stored) = self.stored_platform_sign_in().await {
+        if let Some(stored) = load_sign_in(
+            self.services.db().settings(),
+            &self.platform.view.platform_url,
+        )
+        .await
+        {
             self.platform.token = Some(AccessToken::new(stored.access_token));
             self.platform.view.state = PlatformState::SignedIn(PlatformAccountView {
                 keep_on: stored.keep_on,
@@ -427,19 +417,16 @@ impl App {
         let instance_name = self.platform.instance_name.clone();
         let event_tx = self.services.event_sender();
         self.platform.task = Some(spawn::spawn_detached(async move {
-            let result = match client.start_device_authorization(&instance_name).await {
-                Ok(authorization) => {
+            let result =
+                sign_in_with_device_code(client.as_ref(), &instance_name, |authorization| {
                     let _ = event_tx.send(AppEvent::PlatformUpdated {
                         update: PlatformUpdate::Authorized {
                             request_id,
                             authorization: Box::new(authorization.clone()),
                         },
                     });
-
-                    wait_for_sign_in(client.as_ref(), &authorization).await
-                }
-                Err(error) => Err(error),
-            };
+                })
+                .await;
             let _ = event_tx.send(AppEvent::PlatformUpdated {
                 update: PlatformUpdate::SignInFinished { request_id, result },
             });
@@ -570,11 +557,8 @@ impl App {
                 authorization,
             } => {
                 if request_id == self.platform.request_id {
-                    let authorization = *authorization;
                     self.platform.view.state = PlatformState::SigningIn(PlatformSignInView {
-                        link: authorization
-                            .verification_uri_complete
-                            .unwrap_or(authorization.verification_uri),
+                        link: sign_in_link(&authorization),
                         notice: None,
                         user_code: authorization.user_code,
                     });
@@ -623,15 +607,10 @@ impl App {
         let sign_in = match result {
             Ok(sign_in) => sign_in,
             Err(error) => {
-                let notice = match error {
-                    PlatformError::AccessDenied => {
-                        "The sign-in was denied in the browser.".to_string()
-                    }
-                    PlatformError::ExpiredToken => "The sign-in code expired before it was \
-                                                    approved. Press Enter to try again."
-                        .to_string(),
-                    error => format!("Sign-in failed: {error}"),
-                };
+                let mut notice = sign_in_failure_text(&error);
+                if error == PlatformError::ExpiredToken {
+                    notice.push_str(" Press Enter to try again.");
+                }
                 self.platform.view.state = PlatformState::SignedOut {
                     notice: Some(notice),
                 };
@@ -739,13 +718,7 @@ impl App {
             .platform_tasks()
             .forget_platform_task_claims(&self.platform.view.platform_url)
             .await;
-        // An empty value leaves no token, and no keep on, behind.
-        let cleared = self
-            .services
-            .db()
-            .settings()
-            .upsert_setting(SettingName::PlatformSignIn, "")
-            .await;
+        let cleared = clear_sign_in(self.services.db().settings()).await;
         self.platform.is_saved_sign_in_kept = cleared.is_err();
         self.platform.view.state = PlatformState::SignedOut {
             notice: notice.map(|notice| self.platform.with_kept_sign_in_warning(notice)),
@@ -753,23 +726,6 @@ impl App {
         self.set_platform_relay(None).await;
 
         request_id
-    }
-
-    /// Loads the sign-in saved for the configured platform, ignoring one
-    /// another platform issued together with its keep on.
-    async fn stored_platform_sign_in(&self) -> Option<StoredSignIn> {
-        let stored = self
-            .services
-            .db()
-            .settings()
-            .get_setting(SettingName::PlatformSignIn)
-            .await
-            .ok()
-            .flatten()?;
-        let stored: StoredSignIn = serde_json::from_str(&stored).ok()?;
-        let is_this_platform = stored.platform_url == self.platform.view.platform_url;
-
-        (is_this_platform && !stored.access_token.is_empty()).then_some(stored)
     }
 
     /// Replaces what the signed-in account may use.
@@ -783,51 +739,6 @@ impl App {
     fn set_platform_link_notice(&mut self, notice: Option<String>) {
         if let PlatformState::SigningIn(sign_in) = &mut self.platform.view.state {
             sign_in.notice = notice;
-        }
-    }
-}
-
-/// Polls for the token of `authorization` no faster than the platform
-/// allows, until the user decides or the code expires. The lifetime counts
-/// requests as well as waits.
-pub(crate) async fn wait_for_sign_in(
-    client: &dyn PlatformClient,
-    authorization: &DeviceAuthorization,
-) -> Result<SignIn, PlatformError> {
-    timeout(
-        authorization.expires_in,
-        poll_until_decided(client, authorization),
-    )
-    .await
-    .unwrap_or(Err(PlatformError::ExpiredToken))
-}
-
-/// Polls for the token of `authorization` until the user decides, waiting
-/// the platform's interval, 5 seconds more after each `slow_down`, and at
-/// least as long as a `Retry-After` asks.
-async fn poll_until_decided(
-    client: &dyn PlatformClient,
-    authorization: &DeviceAuthorization,
-) -> Result<SignIn, PlatformError> {
-    let mut interval = authorization.interval;
-    let mut wait = interval;
-
-    loop {
-        sleep(wait).await;
-        wait = interval;
-        match client.poll_device_token(&authorization.device_code).await {
-            Ok(sign_in) => return Ok(sign_in),
-            // A dropped connection may recover before the code expires.
-            Err(PlatformError::AuthorizationPending | PlatformError::Unreachable) => {}
-            Err(PlatformError::SlowDown) => {
-                interval += SLOW_DOWN_STEP;
-                wait = interval;
-            }
-            Err(PlatformError::RateLimited { retry_after }) => {
-                interval += SLOW_DOWN_STEP;
-                wait = retry_after.map_or(interval, |retry_after| retry_after.max(interval));
-            }
-            Err(error) => return Err(error),
         }
     }
 }
@@ -857,25 +768,6 @@ pub(crate) async fn check_account(
     };
 
     (Some(account), result)
-}
-
-/// Saves `token` as the sign-in for the platform at `platform_url`, with
-/// `keep_on`.
-async fn save_sign_in(
-    settings: &dyn SettingRepository,
-    platform_url: &str,
-    token: &AccessToken,
-    keep_on: bool,
-) -> Result<(), DbError> {
-    let stored = serde_json::json!({
-        "access_token": token.expose(),
-        "keep_on": keep_on,
-        "platform_url": platform_url,
-    });
-
-    settings
-        .upsert_setting(SettingName::PlatformSignIn, &stored.to_string())
-        .await
 }
 
 #[cfg(test)]

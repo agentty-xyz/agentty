@@ -24,7 +24,7 @@ use prost::Message as _;
 use uuid::Uuid;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use super::{Cli, Command, host_name, run, run_with_analytics};
+use super::{AuthCommand, Cli, Command, RunArgs, host_name, run, run_with_analytics};
 
 const LOCK_FAILURE_CHILD_ENV: &str = "AGENTTY_LOCK_FAILURE_CHILD";
 const TRACED_STARTUP_CHILD_ENV: &str = "AGENTTY_TRACED_STARTUP_CHILD";
@@ -68,6 +68,14 @@ async fn traced_closed_runtime(app: &mut App) -> Result<(), AppError> {
     closed_runtime(app).await
 }
 
+/// Returns the options of the headless run `cli` parsed, if it is one.
+fn run_args(cli: &Cli) -> Option<&RunArgs> {
+    match &cli.command {
+        Some(Command::Run(args)) => Some(args),
+        Some(Command::Auth(_)) | None => None,
+    }
+}
+
 #[test]
 fn cli_defaults_to_automatic_updates() {
     // Arrange / Act
@@ -76,6 +84,43 @@ fn cli_defaults_to_automatic_updates() {
     // Assert
     assert!(!cli.no_update);
     assert!(!cli.otlp_capture_content);
+}
+
+#[test]
+fn cli_parses_auth_login_with_its_options_and_a_platform_after_it() {
+    // Arrange / Act
+    let plain = Cli::try_parse_from(["agentty", "auth", "login"]).expect("a plain login");
+    let full = Cli::try_parse_from([
+        "agentty",
+        "auth",
+        "login",
+        "--force",
+        "--open",
+        "--platform-url",
+        "http://127.0.0.1:8080",
+    ])
+    .expect("a login with every option");
+    let unknown = Cli::try_parse_from(["agentty", "auth", "login", "--token", "x"])
+        .expect_err("a login takes no token");
+    let missing = Cli::try_parse_from(["agentty", "auth"]).expect_err("an auth action is required");
+
+    // Assert
+    let login_of = |cli: &Cli| match &cli.command {
+        Some(Command::Auth(auth)) => match &auth.command {
+            AuthCommand::Login(args) => Some((args.force, args.open)),
+        },
+        Some(Command::Run(_)) | None => None,
+    };
+    assert_eq!(login_of(&plain), Some((false, false)));
+    assert_eq!(login_of(&full), Some((true, true)));
+    assert_eq!(full.platform_url, "http://127.0.0.1:8080");
+    assert_eq!(plain.platform_url, DEFAULT_PLATFORM_URL);
+    assert!(plain.headless_project().is_none());
+    assert_eq!(unknown.kind(), ErrorKind::UnknownArgument);
+    assert_eq!(
+        missing.kind(),
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
 }
 
 #[test]
@@ -169,11 +214,9 @@ fn cli_parses_a_headless_run_with_the_trace_flags_after_it() {
     // Assert
     assert_eq!(cli.headless_project(), Some(Path::new("/tmp/project")));
     assert!(cli.otlp_capture_content);
-    let request = cli
-        .command
-        .as_ref()
-        .map(|Command::Run(args)| args.request())
+    let request = run_args(&cli)
         .expect("a run command")
+        .request()
         .expect("request");
     assert_eq!(request.prompt, "Hello");
     assert_eq!(request.follow_ups, ["Next", "Last"]);
@@ -181,10 +224,7 @@ fn cli_parses_a_headless_run_with_the_trace_flags_after_it() {
     assert_eq!(request.answer_questions, QuestionPolicy::Fail);
     assert_eq!(request.agent, AgentKind::Harness);
     assert_eq!(
-        on_claude
-            .command
-            .as_ref()
-            .map(|Command::Run(args)| args.agent),
+        run_args(&on_claude).map(|args| args.agent),
         Some(AgentKind::Claude)
     );
     assert_eq!(bad_agent.kind(), ErrorKind::InvalidValue);
