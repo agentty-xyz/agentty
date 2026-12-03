@@ -316,20 +316,13 @@ pub(crate) async fn fetch_branch_tip(
     let Some(tip) = advertised_head(&network, &remote_branch).await? else {
         return Ok(None);
     };
-    let output = ProcessAsyncGitCommandRunner
-        .run(network.command(&[
-            "fetch",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--no-recurse-submodules",
-            "--refmap=",
-            "--",
-            NETWORK_REMOTE,
-            &tip,
-        ]))
-        .await?;
-    if !output.success() {
-        return Err(network_failure("git fetch", &network, &output.stderr));
+    let output = network.fetch(&[&tip]).await?;
+    if !output.success {
+        return Err(network_failure(
+            "git fetch",
+            &network,
+            output.stderr.as_bytes(),
+        ));
     }
 
     Ok(Some(tip))
@@ -368,7 +361,7 @@ fn network_failure(command: &str, network: &NetworkRepository, stderr: &[u8]) ->
         command: command.to_string(),
         stderr: format!(
             "Git could not reach the remote: {}",
-            network.redact(String::from_utf8_lossy(stderr).trim())
+            crate::network::printable(&network.redact(String::from_utf8_lossy(stderr).trim()))
         ),
     }
 }
@@ -511,7 +504,7 @@ fn parse_shallow_answer(answer: &str) -> Result<bool, GitError> {
 /// Whether `url` is an address the host speaks: HTTPS, SSH, either as a
 /// URL or in the `user@host:path` form, or a local path, which a remote
 /// the user consented to on a forge never is.
-fn is_spoken_address(url: &str) -> bool {
+pub(crate) fn is_spoken_address(url: &str) -> bool {
     match url.split_once("://") {
         Some((scheme, _)) => matches!(scheme, "https" | "ssh"),
         None => !url.contains("::") && !url.starts_with('-'),

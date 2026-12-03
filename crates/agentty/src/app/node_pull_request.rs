@@ -208,6 +208,46 @@ impl AppServices {
     }
 }
 
+/// Returns the common Git directory the host recorded for the repository
+/// of `session_id`, recording it the first time. The source is the
+/// project's path the host stores, the user's own checkout, which agents do
+/// not work in, never the session folder, whose `.git` pointer the session's
+/// agent can redirect before any node worktree exists. A session older than
+/// the record takes it at its first use: trust on first use, after which
+/// the first record stands. Node publishing and the session's own pushes and
+/// remote reads take their objects from it.
+///
+/// # Errors
+/// Returns an error when the store cannot be read or written, or Git cannot
+/// name the project's common directory.
+pub(crate) async fn session_common_dir(
+    db: &crate::infra::db::AppRepositories,
+    git_client: &dyn ag_git::GitClient,
+    session_id: &str,
+) -> Result<std::path::PathBuf, crate::app::SessionError> {
+    let sessions = db.sessions();
+    if let Some(recorded) = sessions
+        .load_session_repository_common_dir(session_id)
+        .await?
+    {
+        return Ok(std::path::PathBuf::from(recorded));
+    }
+    let project = match sessions.load_session_project_id(session_id).await? {
+        Some(project_id) => db.projects().get_project(project_id).await?,
+        None => None,
+    };
+    // A missing project names no path, which Git then fails to read.
+    let path = project.map_or_else(String::new, |project| project.path);
+    let derived = git_client
+        .repository_common_dir(std::path::PathBuf::from(path))
+        .await?;
+    let recorded = sessions
+        .record_session_repository_common_dir(session_id, &derived.to_string_lossy())
+        .await?;
+
+    Ok(recorded.map_or(derived, std::path::PathBuf::from))
+}
+
 #[cfg(test)]
 #[path = "node_pull_request_test.rs"]
 mod tests;

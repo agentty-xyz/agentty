@@ -477,24 +477,28 @@ The node worktree publishing check runs once per session at a time; a request wh
 runs makes it go once more. A read it needs that fails is a wait saying so, never an
 earlier status. A worktree whose Env gate a host step holds waits, and a separate task
 checks the session again once the step lets go. It keeps what it found in memory and
-pushes each worktree that may be published in the hold of its gate that read it.
+pushes each worktree that may be published in the hold of its gate that read it. A
+worktree whose commit messages are not in their cleaned form is first
+[reworded](@/docs/core-components/durable-components/node-pull-request.md#rewording)
+under the gate for writing, and read once more.
 
 After a check of a session that may publish, the same run links each chain of open node
 pull requests that gained a member into a GitHub stack, as
-[Pull Request Stacks](@/docs/architecture/execution-graphs.md#pull-request-stacks)
+[Pull Request Stacks](@/docs/core-components/durable-components/node-pull-request.md#pull-request-stacks)
 describes; a link the forge does not make leaves the bases as they were opened. It then
 restacks its node branches, as
-[Restacking](@/docs/architecture/execution-graphs.md#restacking) plans them: a branch
-built on a node that pushed a new commit, and a branch on the base branch whose open
-pull request the forge reports conflicting with it, onto that branch's fetched tip. Each
-restack holds the worktree's Env gate for writing, reads the worktree again, stores the
-restack, rebases with `rebase_onto_start`, and ends it at once: a finished rebase makes
-the run go once more, which pushes the branch under the lease of the commit pushed
-before, so its pull request stays. A rebase that stops for conflicts is aborted, the
-base is put back, and the onto commit goes into the pull request's follow-up ledger, so
-the same move is not tried again; the chat and the record say so once. Startup ends a
-restack a crash left before it reconciles the worktrees, as `recover_restack` decides; a
-stuck one stays stored, which keeps its worktree, and says so once.
+[Restacking](@/docs/core-components/durable-components/node-pull-request.md#restacking)
+plans them: a branch built on a node that pushed a new commit, and a branch on the base
+branch whose open pull request the forge reports conflicting with it, onto that branch's
+fetched tip. Each restack holds the worktree's Env gate for writing, reads the worktree
+again, stores the restack, rebases with `rebase_onto_start`, and ends it at once: a
+finished rebase makes the run go once more, which pushes the branch under the lease of
+the commit pushed before, so its pull request stays. A rebase that stops for conflicts
+is aborted, the base is put back, and the onto commit goes into the pull request's
+follow-up ledger, so the same move is not tried again; the chat and the record say so
+once. Startup ends a restack a crash left before it reconciles the worktrees, as
+`recover_restack` decides; a stuck one stays stored, which keeps its worktree, and says
+so once.
 
 All model-backed tasks use `RunClient` or `SessionRunClient`. Commit hooks, which need
 no model, run through `SessionCommandClient` from `RuntimeConfig::session_commands`

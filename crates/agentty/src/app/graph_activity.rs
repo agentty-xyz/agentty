@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use uuid::Uuid;
 
+use crate::app::node_commit::NodeCommitRegistry;
 use crate::app::service::AppServices;
 use crate::app::session::SessionTaskService;
 use crate::domain::session::{SessionId, Status};
@@ -30,12 +31,19 @@ pub(crate) const GRAPH_ACTIVITY_OPERATION_KIND: &str = "graph_activity";
 /// transitions.
 #[derive(Clone, Default)]
 pub(crate) struct GraphActivityRegistry {
+    /// Commits of running graph nodes, which their rows show.
+    node_commits: NodeCommitRegistry,
     /// Serializes status persistence by leases and worker turns.
     publication: Arc<tokio::sync::Mutex<()>>,
     sessions: Arc<Mutex<HashMap<SessionId, GraphActivityState>>>,
 }
 
 impl GraphActivityRegistry {
+    /// The commits of running graph nodes.
+    pub(crate) fn node_commits(&self) -> NodeCommitRegistry {
+        self.node_commits.clone()
+    }
+
     /// Holds the status publication lock until the guard drops.
     ///
     /// Re-read the in-memory status while holding it and persist that value,

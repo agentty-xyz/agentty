@@ -29,6 +29,7 @@ use super::{SessionTaskService, StatusTransition, published_branch};
 use crate::app::assist::AssistContext;
 use crate::app::automatic_turn::release_automatic_turn;
 use crate::app::graph_activity::GraphActivityRegistry;
+use crate::app::node_commit::NodeCommitSteps;
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, TurnAppliedState};
 use crate::app::{AppEvent, DirectiveBatch};
@@ -95,6 +96,9 @@ pub(super) struct PostTurnContext {
     /// Harness models a Fast default naming one needs ready before
     /// auto-commit prompts use it.
     pub(super) harness_models: HarnessModels,
+    /// Where a graph node's commit reports its steps instead of the session
+    /// transcript and status line; `None` for the session's own turns.
+    pub(super) node_commit: Option<NodeCommitSteps>,
     /// Provider-neutral boundary used by post-turn auto-commit prompts.
     pub(super) run_client: Arc<dyn RunClient>,
     /// In-memory queue checked before starting detached auto-push effects.
@@ -128,6 +132,7 @@ impl PostTurnContext {
             folder: context.folder.clone(),
             git_client: Arc::clone(&context.git_client),
             harness_models: context.harness_models.clone(),
+            node_commit: None,
             run_client,
             queued_messages: Arc::clone(&context.queued_messages),
             review_request_client: Arc::clone(&context.review_request_client),
@@ -663,7 +668,7 @@ pub(super) async fn apply_successful_turn_effects(
         TurnEffectPolicy::TaskWorktree(commit) => AutoCommitBase::TaskWorktree(commit),
         TurnEffectPolicy::Ordinary | TurnEffectPolicy::Task => AutoCommitBase::Session,
     };
-    let (can_auto_push, review_request_commit_message) = run_auto_commit(
+    let commit = run_auto_commit(
         context,
         (turn_metadata.session_agent, base),
         !turn_metadata.review_comment_thread_ids.is_empty(),
@@ -671,11 +676,18 @@ pub(super) async fn apply_successful_turn_effects(
     )
     .await?;
     let is_task_worktree = matches!(policy, TurnEffectPolicy::TaskWorktree(_));
-    if !can_auto_push && (policy == TurnEffectPolicy::Task || is_task_worktree) {
-        return Err(SessionError::Workflow(
-            "Task automatic commit failed".to_string(),
-        ));
+    if let Some(failure) = &commit.failure
+        && (policy == TurnEffectPolicy::Task || is_task_worktree)
+    {
+        // A node fails with what its commit reported, which its settlement
+        // event then carries.
+        return Err(SessionError::Workflow(match &context.node_commit {
+            Some(steps) => steps.failure_message(failure),
+            None => "Task automatic commit failed".to_string(),
+        }));
     }
+    let can_auto_push = commit.failure.is_none();
+    let review_request_commit_message = commit.message;
     // A task worktree's branch is never published.
     if is_task_worktree {
         return Ok(());
@@ -796,7 +808,7 @@ async fn run_auto_commit(
     (session_agent, base): (AgentSelection, AutoCommitBase<'_>),
     has_review_comment_targets: bool,
     review_comment_resolutions: &[NewSessionReviewCommentResolution],
-) -> Result<(bool, Option<String>), SessionError> {
+) -> Result<AutoCommitEffects, SessionError> {
     let phase = Span::child("commit.auto");
     let outcome = SessionTaskService::handle_auto_commit(
         AssistContext {
@@ -809,6 +821,7 @@ async fn run_auto_commit(
             git_client: Arc::clone(&context.git_client),
             harness_models: context.harness_models.clone(),
             id: context.session_id.to_string(),
+            node_commit: context.node_commit.clone(),
             run_client: Arc::clone(&context.run_client),
             session_agent,
             session_update_versions: context.session_update_versions.clone(),
@@ -818,7 +831,7 @@ async fn run_auto_commit(
     )
     .with_context(phase.context())
     .await;
-    phase.finish(if matches!(outcome, AutoCommitOutcome::Failed) {
+    phase.finish(if matches!(outcome, AutoCommitOutcome::Failed { .. }) {
         Outcome::Failed
     } else {
         Outcome::Completed
@@ -839,7 +852,10 @@ async fn run_auto_commit(
                     .await?;
             }
 
-            Ok((true, Some(outcome.commit_message)))
+            Ok(AutoCommitEffects {
+                failure: None,
+                message: Some(outcome.commit_message),
+            })
         }
         AutoCommitOutcome::NoChanges => {
             if !review_comment_resolutions.is_empty() {
@@ -855,9 +871,12 @@ async fn run_auto_commit(
                     .await?;
             }
 
-            Ok((true, None))
+            Ok(AutoCommitEffects {
+                failure: None,
+                message: None,
+            })
         }
-        AutoCommitOutcome::Failed => {
+        AutoCommitOutcome::Failed { summary } => {
             context
                 .db
                 .reviews()
@@ -870,9 +889,22 @@ async fn run_auto_commit(
                 append_review_comment_commit_failure_notice(context).await;
             }
 
-            Ok((false, None))
+            Ok(AutoCommitEffects {
+                failure: Some(summary),
+                message: None,
+            })
         }
     }
+}
+
+/// What the automatic commit leaves for the effects after it.
+#[derive(Debug, Eq, PartialEq)]
+struct AutoCommitEffects {
+    /// Why the commit failed, when it did, so no later effect publishes the
+    /// previous `HEAD` as the agent's latest changes.
+    failure: Option<String>,
+    /// The commit message the commit generated, if it made a commit.
+    message: Option<String>,
 }
 
 /// Result of validating agent-reported outcomes against one turn's thread

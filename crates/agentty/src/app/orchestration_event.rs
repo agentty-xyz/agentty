@@ -342,7 +342,7 @@ pub(crate) fn settlement_label(record: &OrchestrationEventRecord, name: &str) ->
 /// without hidden characters, redacted as node errors are, and cut to at
 /// most `max_bytes` bytes at a character boundary. Folding comes first, so
 /// a credential on its own line stays a word of its own for redaction.
-fn cleaned_excerpt(text: &str, max_bytes: usize) -> String {
+pub(super) fn cleaned_excerpt(text: &str, max_bytes: usize) -> String {
     let visible = text
         .replace("\r\n", "\n")
         .chars()

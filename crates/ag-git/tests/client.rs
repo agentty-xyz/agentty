@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use ag_git::{
     CommitHookRunner, CommitIdentity, CommitRange, GitClient, GitError, GitFuture, HookOutput,
-    RealGitClient, RebaseStepResult, SingleCommitMessageStrategy,
+    RealGitClient, RebaseStepResult, RewordOutcome, SingleCommitMessageStrategy,
 };
 use tempfile::tempdir;
 
@@ -111,6 +111,11 @@ impl ContractRepository {
             origin: root.join("origin"),
             root,
         })
+    }
+
+    /// The common Git directory of `local`, as the host records it.
+    fn git_dir(&self) -> PathBuf {
+        fs::canonicalize(self.local.join(".git")).unwrap_or_default()
     }
 
     /// Returns the path of a sibling entry of `local` and `origin`.
@@ -521,6 +526,43 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
         expected: r#"Ok(["Some(\"Test User\") Some(\"test@example.com\") Text(\"Add feature\\n\")"])"#,
     },
     ContractCase {
+        operation: "reword_commits",
+        prepare: |repository| {
+            repository.git(&["checkout", "--quiet", "feature"])?;
+
+            Ok(())
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let base = repository.observe_git(&["rev-parse", "main"]);
+                let head = repository.observe_git(&["rev-parse", "feature"]);
+                let outcome = RealGitClient
+                    .reword_commits(
+                        repository.local.clone(),
+                        "refs/heads/feature".to_string(),
+                        base,
+                        head.clone(),
+                        vec!["Add feature, reworded\n".to_string()],
+                    )
+                    .await;
+                let moved = repository.observe_git(&["rev-parse", "feature"]);
+                let subject = repository.observe_git(&["log", "-1", "--format=%s"]);
+                let status = repository.observe_git(&["status", "--porcelain"]);
+
+                format!(
+                    "{} moved={} subject={subject} status={status:?}",
+                    match outcome {
+                        Ok(RewordOutcome::Reworded { head }) =>
+                            format!("Reworded={}", head == moved),
+                        other => format!("{other:?}"),
+                    },
+                    head != moved
+                )
+            })
+        },
+        expected: r#"Reworded=true moved=true subject=Add feature, reworded status="""#,
+    },
+    ContractCase {
         operation: "commit_reaches",
         prepare: KEEP_STANDARD_LAYOUT,
         observe: |repository| {
@@ -570,6 +612,7 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
                 let tips = RealGitClient
                     .fetch_remote_branch_commits(
                         repository.local.clone(),
+                        repository.git_dir(),
                         "origin".to_string(),
                         "main".to_string(),
                         "main".to_string(),
@@ -1218,6 +1261,7 @@ const REMOTE_CASES: &[ContractCase] = &[
                 let upstream = match RealGitClient
                     .push_session_branch(
                         repository.local.clone(),
+                        repository.git_dir(),
                         "review/topic".to_string(),
                         ag_git::SessionPushExpectation::Unknown,
                     )
@@ -1243,10 +1287,18 @@ const REMOTE_CASES: &[ContractCase] = &[
         observe: |repository| {
             Box::pin(async move {
                 let main_exists = RealGitClient
-                    .remote_branch_exists(repository.local.clone(), "main".to_string())
+                    .remote_branch_exists(
+                        repository.local.clone(),
+                        repository.git_dir(),
+                        "main".to_string(),
+                    )
                     .await;
                 let feature_exists = RealGitClient
-                    .remote_branch_exists(repository.local, "feature".to_string())
+                    .remote_branch_exists(
+                        repository.local.clone(),
+                        repository.git_dir(),
+                        "feature".to_string(),
+                    )
                     .await;
 
                 format!("main={main_exists:?} feature={feature_exists:?}")

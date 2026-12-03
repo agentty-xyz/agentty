@@ -18,8 +18,10 @@ use super::command_gateway::{
     SessionCallPoolExtension, SessionCommand, SessionMutation,
 };
 use super::{App, SessionManager};
+use crate::app::service::AppServices;
 use crate::app::session::{RECLAIM_MIN_BYTES, session_folder};
 use crate::domain::graph_resource::{ReclaimOffer, format_size};
+use crate::domain::node_commit::NodeCommitProgress;
 use crate::domain::session::SessionId;
 use crate::infra::db::{AppRepositories, TaskWorktreeState};
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
@@ -82,6 +84,7 @@ impl App {
         view.outputs = snapshot.outputs;
         view.kept_worktree = self.selected_kept_worktree(view).await;
         view.pull_requests = self.graph_pull_requests(view).await;
+        view.commits = Self::graph_commits(&self.services, view);
 
         Ok(())
     }
@@ -106,6 +109,19 @@ impl App {
                 .handled_keys
                 .iter()
                 .any(|key| key.starts_with(STACK_UNAVAILABLE_KEY_PREFIX))
+    }
+
+    /// The commits the selected graph's nodes are making, by node id.
+    fn graph_commits(
+        services: &AppServices,
+        view: &GraphView,
+    ) -> BTreeMap<String, NodeCommitProgress> {
+        view.graph().map_or_default(|graph| {
+            services
+                .graph_activity
+                .node_commits()
+                .of_graph(&view.restore.session_id, &graph.id)
+        })
     }
 
     /// The pull requests of the selected graph's standalone nodes, by node
@@ -256,16 +272,17 @@ impl App {
         self.refresh_graph_worktree_use(session_ids).await;
     }
 
-    /// Updates the open inspector's worktree use when one of `session_ids`
-    /// is its session, as a worktree notice or removal reports it. The rest
-    /// of the snapshot stays as the user inspected it, since actions target
-    /// it.
+    /// Updates the open inspector's worktree use and node commits when one
+    /// of `session_ids` is its session, as a worktree notice or removal, or
+    /// a commit step, reports it. The rest of the snapshot stays as the user
+    /// inspected it, since actions target it.
     pub(crate) async fn refresh_graph_worktree_use(&mut self, session_ids: &HashSet<SessionId>) {
         if let AppMode::ExecutionGraph(view) = &mut self.mode
             && session_ids.contains(view.restore.session_id.as_str())
         {
             view.task_worktrees =
                 SessionManager::task_worktree_usage(&self.services, &view.restore.session_id).await;
+            view.commits = Self::graph_commits(&self.services, view);
         }
     }
 

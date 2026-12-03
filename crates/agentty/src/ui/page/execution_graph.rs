@@ -2,7 +2,9 @@
 
 use std::fmt::Write as _;
 
-use ag_session::{EnvId, ForgeKind, GraphNodePlacement, GraphNodeStatus, NodePullRequestLine};
+use ag_session::{
+    EnvId, ForgeKind, GraphNode, GraphNodePlacement, GraphNodeStatus, NodePullRequestLine,
+};
 use ag_tui_text::text_util::{
     borrowed_paint_line, split_line_at_width, truncate_with_ellipsis,
     wrap_lines_breaking_long_words,
@@ -14,6 +16,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::domain::graph_resource::{MeasuredSize, ReclaimOffer};
+use crate::domain::node_commit::NodeCommitProgress;
 use crate::presentation::execution_graph::{
     FOCUSED_REVIEW_NOTE, GraphEditKind, GraphEditor, GraphView, OWNED_WORKTREE_CANCEL_DROPS,
     PROPOSAL_REPLY_HINT, QUESTION_REPLY_HINT, UNAVAILABLE_STATUS_LABEL, blocked_reason_labels,
@@ -178,7 +181,7 @@ fn node_list(view: &GraphView, order: &[GraphNodePlacement], width: usize) -> St
     order.iter().fold(String::new(), |mut text, placement| {
         let node = &progress.nodes[placement.index];
         let row = format!(
-            "{} {}{}: {:?}",
+            "{} {}{}: {:?}{}",
             if placement.index == view.selected_node {
                 ">"
             } else {
@@ -186,7 +189,9 @@ fn node_list(view: &GraphView, order: &[GraphNodePlacement], width: usize) -> St
             },
             if placement.is_child { CHILD_INDENT } else { "" },
             node.node_id,
-            node.status
+            node.status,
+            view.commit_of(&node.node_id)
+                .map_or_default(|commit| format!(", {}", commit.label()))
         );
         let children = ChildrenProgress::of(
             &graph.nodes,
@@ -574,6 +579,21 @@ fn pull_request_details(line: &NodePullRequestLine) -> String {
     text
 }
 
+/// The `Children:` line of node `node_id` with its progress, or nothing for a
+/// node without children.
+fn children_details(view: &GraphView, nodes: &[GraphNode], node_id: &str) -> String {
+    let Some(progress) = ChildrenProgress::of(nodes, view.progress.as_ref(), node_id) else {
+        return String::new();
+    };
+    let children = nodes
+        .iter()
+        .filter(|child| child.parent_id.as_deref() == Some(node_id))
+        .map(|child| child.id.as_str())
+        .collect::<Vec<_>>();
+
+    format!("Children: {} ({})\n", children.join(", "), progress.label())
+}
+
 fn details(view: &GraphView) -> String {
     if let Some(proposal) = view.selected_proposal() {
         return proposal_preview(proposal);
@@ -608,20 +628,7 @@ fn details(view: &GraphView) -> String {
     if let Some(line) = view.pull_request_of(&node.id) {
         text.push_str(&pull_request_details(line));
     }
-    if let Some(progress) = ChildrenProgress::of(&graph.nodes, view.progress.as_ref(), &node.id) {
-        let children = graph
-            .nodes
-            .iter()
-            .filter(|child| child.parent_id.as_deref() == Some(node.id.as_str()))
-            .map(|child| child.id.as_str())
-            .collect::<Vec<_>>();
-        let _ = writeln!(
-            text,
-            "Children: {} ({})",
-            children.join(", "),
-            progress.label()
-        );
-    }
+    text.push_str(&children_details(view, &graph.nodes, &node.id));
     if view.is_focused_review() {
         text.push_str(FOCUSED_REVIEW_NOTE);
         text.push('\n');
@@ -649,6 +656,12 @@ fn details(view: &GraphView) -> String {
         };
         for reason in blocked_reason_labels(progress) {
             let _ = writeln!(text, "{prefix}{reason}");
+        }
+        for line in view
+            .commit_of(&progress.node_id)
+            .map_or_default(NodeCommitProgress::detail_lines)
+        {
+            let _ = writeln!(text, "{line}");
         }
         if let Some(error) = &progress.last_error {
             let _ = writeln!(text, "Error: {error}");

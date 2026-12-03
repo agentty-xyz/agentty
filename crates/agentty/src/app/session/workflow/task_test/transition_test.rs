@@ -63,6 +63,7 @@ async fn test_handle_auto_commit_appends_commit_error_from_mock_git_client() {
         folder: PathBuf::from("/tmp/project"),
         git_client: Arc::new(mock_git_client),
         id: "session-id".to_string(),
+        node_commit: None,
         run_client: Arc::new(run_client),
         session_agent: model_fixture::codex_selection(),
         session_update_versions: Arc::default(),
@@ -79,7 +80,7 @@ async fn test_handle_auto_commit_appends_commit_error_from_mock_git_client() {
         .and_then(|buffer| buffer.replay_text())
         .unwrap_or_default();
     assert!(output_text.contains("[Commit Error] commit failed"));
-    assert!(matches!(outcome, AutoCommitOutcome::Failed));
+    assert!(matches!(outcome, AutoCommitOutcome::Failed { .. }));
 }
 
 #[tokio::test]
@@ -121,6 +122,7 @@ async fn test_handle_auto_commit_returns_last_error_after_assist_attempts_are_ex
         folder: PathBuf::from("/tmp/project"),
         git_client: Arc::new(mock_git_client),
         id: "session-id".to_string(),
+        node_commit: None,
         run_client: Arc::new(run_client),
         session_agent: model_fixture::codex_selection(),
         session_update_versions: Arc::default(),
@@ -136,7 +138,7 @@ async fn test_handle_auto_commit_returns_last_error_after_assist_attempts_are_ex
         .ok()
         .and_then(|buffer| buffer.replay_text())
         .unwrap_or_default();
-    assert!(matches!(outcome, AutoCommitOutcome::Failed));
+    assert!(matches!(outcome, AutoCommitOutcome::Failed { .. }));
     assert_eq!(attempt_counter.load(Ordering::SeqCst), 11);
     assert!(output_text.contains("[Commit Error] commit failed 11"));
 }
@@ -166,6 +168,7 @@ async fn test_handle_auto_commit_reports_missing_session_base_branch() {
         folder: PathBuf::from("/tmp/project"),
         git_client: Arc::new(mock_git_client),
         id: "missing-session".to_string(),
+        node_commit: None,
         run_client: Arc::new(run_client),
         session_agent: model_fixture::codex_selection(),
         session_update_versions: Arc::default(),
@@ -181,7 +184,7 @@ async fn test_handle_auto_commit_reports_missing_session_base_branch() {
         .ok()
         .and_then(|buffer| buffer.replay_text())
         .unwrap_or_default();
-    assert!(matches!(outcome, AutoCommitOutcome::Failed));
+    assert!(matches!(outcome, AutoCommitOutcome::Failed { .. }));
     assert!(output_text.contains("Missing session base branch for auto-commit"));
 }
 
@@ -240,6 +243,7 @@ async fn test_handle_auto_commit_stops_on_index_lock() {
         folder: PathBuf::from("project"),
         git_client: Arc::new(mock_git_client),
         id: "session-id".to_string(),
+        node_commit: None,
         run_client: Arc::new(run_client),
         session_agent: model_fixture::codex_selection(),
         session_update_versions: Arc::default(),
@@ -250,7 +254,7 @@ async fn test_handle_auto_commit_stops_on_index_lock() {
     let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
-    assert!(matches!(outcome, AutoCommitOutcome::Failed));
+    assert!(matches!(outcome, AutoCommitOutcome::Failed { .. }));
     let messages = database
         .sessions()
         .load_session_messages("session-id")
@@ -335,6 +339,7 @@ async fn test_handle_auto_commit_adds_follow_up_commit_to_published_branch() {
         folder: PathBuf::from("project"),
         git_client: Arc::new(mock_git_client),
         id: "session-id".to_string(),
+        node_commit: None,
         run_client: Arc::new(run_client),
         session_agent: model_fixture::codex_selection(),
         session_update_versions: Arc::default(),
@@ -470,6 +475,7 @@ async fn assert_auto_commit_pre_commit_hook_outcome(is_hook_missing: bool) {
         folder: PathBuf::from("/tmp/project"),
         git_client: Arc::new(mock_git_client),
         id: "session-id".to_string(),
+        node_commit: None,
         run_client: Arc::new(run_client),
         session_agent: model_fixture::codex_selection(),
         session_update_versions: Arc::default(),
@@ -522,6 +528,7 @@ async fn test_handle_auto_commit_reports_when_no_changes_exist() {
         folder: PathBuf::from("/tmp/project"),
         git_client: Arc::new(mock_git_client),
         id: "session-id".to_string(),
+        node_commit: None,
         run_client: Arc::new(MockRunClient::new()),
         session_agent: model_fixture::codex_selection(),
         session_update_versions: Arc::default(),
@@ -642,6 +649,7 @@ async fn test_commit_assist_preserves_retained_runtime_accounting() {
             folder: PathBuf::from("project"),
             git_client: Arc::new(MockGitClient::new()),
             id: "session-id".to_string(),
+            node_commit: None,
             run_client: run_client.clone(),
             session_agent: model_fixture::codex_selection(),
             session_update_versions: Arc::default(),
@@ -966,6 +974,7 @@ async fn test_append_pre_commit_hook_warning_ignores_duplicate_advisory() {
         folder: PathBuf::from("/tmp/project"),
         git_client: Arc::new(mock_git_client),
         id: "session-id".to_string(),
+        node_commit: None,
         run_client: Arc::new(MockRunClient::new()),
         session_agent: model_fixture::codex_selection(),
         session_update_versions: Arc::default(),

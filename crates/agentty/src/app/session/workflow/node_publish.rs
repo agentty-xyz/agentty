@@ -162,11 +162,38 @@ impl SessionManager {
     }
 
     /// Returns the status of the node worktree `read.row`, `None` when its
-    /// graph is gone, and pushes it when it may be published. One hold of the
-    /// worktree's Env gate for reading covers everything after the record:
-    /// the settled state, the worktree, its base, the session's stage read
-    /// again, and the push, so the commit pushed is the head that hold read.
+    /// graph is gone, and pushes it when it may be published. A branch whose
+    /// commit messages are not in their cleaned form is reworded first, as
+    /// [`Self::reword_node_worktree`] decides, in a hold of the Env gate for
+    /// writing of its own, and read again once, so the push goes out with the
+    /// head that rewording made.
     async fn worktree_publish_status(
+        services: &AppServices,
+        read: &WorktreeRead<'_>,
+    ) -> Result<Option<NodePublishStatus>, SessionError> {
+        let status = Self::held_worktree_publish_status(services, read).await?;
+        if status
+            != Some(NodePublishStatus::Wait(
+                NodePublishWait::UncleanCommitMessage,
+            ))
+        {
+            return Ok(status);
+        }
+        if let Some(wait) =
+            Self::reword_node_worktree(services, &read.row.id, read.identity).await?
+        {
+            return Ok(Some(NodePublishStatus::Wait(wait)));
+        }
+
+        Self::held_worktree_publish_status(services, read).await
+    }
+
+    /// Returns the status of the node worktree `read.row` as one hold of its
+    /// Env gate for reading finds it, and pushes it when it may be published.
+    /// That hold covers everything after the record: the settled state, the
+    /// worktree, its base, the session's stage read again, and the push, so
+    /// the commit pushed is the head that hold read.
+    async fn held_worktree_publish_status(
         services: &AppServices,
         read: &WorktreeRead<'_>,
     ) -> Result<Option<NodePublishStatus>, SessionError> {
@@ -350,38 +377,18 @@ impl SessionManager {
     }
 
     /// Returns the common Git directory the host recorded for the repository
-    /// of `session_id`, recording it the first time. The source is the
-    /// project's path the host stores, the user's own checkout, which agents
-    /// do not work in, never the session folder, whose `.git` pointer the
-    /// session's agent can redirect before any node worktree exists. A
-    /// session older than the record takes it at its first check: trust on
-    /// first use, after which the first record stands.
+    /// of `session_id`; see
+    /// [`crate::app::node_pull_request::session_common_dir`].
     pub(super) async fn session_common_dir(
         services: &AppServices,
         session_id: &str,
     ) -> Result<PathBuf, SessionError> {
-        let sessions = services.db().sessions();
-        if let Some(recorded) = sessions
-            .load_session_repository_common_dir(session_id)
-            .await?
-        {
-            return Ok(PathBuf::from(recorded));
-        }
-        let project = match sessions.load_session_project_id(session_id).await? {
-            Some(project_id) => services.db().projects().get_project(project_id).await?,
-            None => None,
-        };
-        // A missing project names no path, which Git then fails to read.
-        let path = project.map_or_else(String::new, |project| project.path);
-        let derived = services
-            .git_client()
-            .repository_common_dir(PathBuf::from(path))
-            .await?;
-        let recorded = sessions
-            .record_session_repository_common_dir(session_id, &derived.to_string_lossy())
-            .await?;
-
-        Ok(recorded.map_or(derived, PathBuf::from))
+        crate::app::node_pull_request::session_common_dir(
+            services.db(),
+            services.git_client().as_ref(),
+            session_id,
+        )
+        .await
     }
 
     /// Reads what the pull request of `worktree`, on `base`, starts from.
@@ -463,7 +470,7 @@ type SessionStage = (
 );
 
 /// Whether `found`, an identity a commit names, is `allowed`.
-fn is_identity(
+pub(super) fn is_identity(
     found: Option<&ag_git::CommitIdentity>,
     allowed: Option<&ag_session::CommitIdentity>,
 ) -> bool {

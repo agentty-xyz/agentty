@@ -18,6 +18,7 @@ use super::{
     pull_request_rows_before, render, render_details,
 };
 use crate::domain::input::InputState;
+use crate::domain::node_commit::{NodeCommitAttempt, NodeCommitProgress, NodeCommitStep};
 use crate::presentation::execution_graph::tests::{graph_view, parked_owner_view};
 use crate::presentation::execution_graph::{GraphEditKind, GraphEditor, GraphViewOutput};
 use crate::presentation::graph_chat::gate_label;
@@ -980,6 +981,43 @@ fn details_name_a_base_outside_a_stack_and_a_forge_without_stacks() {
         // Assert
         assert!(shown.contains(expected), "{place:?} should show {expected}");
     }
+}
+
+#[test]
+fn a_node_that_is_committing_shows_its_step_on_its_row_and_its_attempts_in_its_details() {
+    // Arrange
+    let mut view = graph_view();
+    view.commits.insert(
+        "first".into(),
+        NodeCommitProgress {
+            attempts: vec![NodeCommitAttempt {
+                error: "git hook run pre-commit: ruff....Failed".into(),
+                max_attempts: 10,
+                number: 1,
+            }],
+            step: NodeCommitStep::Resolving {
+                attempt: 1,
+                max_attempts: 10,
+            },
+        },
+    );
+
+    // Act
+    let list = node_list(&view, &view.node_order(), 80);
+    let shown = details(&view);
+    view.selected_node = 1;
+    let other = details(&view);
+
+    // Assert
+    assert_eq!(
+        list,
+        "> first: Succeeded, fixing a commit failure, attempt 1/10\n  second: Pending\n"
+    );
+    assert!(shown.contains(
+        "Commit: fixing a commit failure, attempt 1/10\nCommit attempt 1/10 failed: git hook run \
+         pre-commit: ruff....Failed\n"
+    ));
+    assert!(!other.contains("Commit"));
 }
 
 #[test]
