@@ -113,4 +113,8 @@ far.
   and
   [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md).
 
-See [Execution Graphs](@/docs/architecture/execution-graphs.md) for the design reasons.
+See [Graph Chat API](@/docs/core-components/execution-components/graph-chat-api.md),
+[Graph Node API](@/docs/core-components/execution-components/graph-node-api.md), and
+[Graph Service API](@/docs/core-components/execution-components/graph-service-api.md)
+for the interfaces field by field, and
+[Execution Graphs](@/docs/architecture/execution-graphs.md) for the design reasons.

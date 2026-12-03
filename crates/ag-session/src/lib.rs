@@ -114,7 +114,11 @@ pub use node_restack::{
 pub use node_reword::{
     RewordCommit, RewordPlan, is_clean_node_commit_message, reword_plan, reworded_wording,
 };
-pub use node_stack::{NodeStack, StackMember, node_stacks};
+pub use node_stack::{
+    NodeStack, NodeStackPlace, STACK_LINK_KEY, STACK_UNAVAILABLE_KEY_PREFIX, StackMember,
+    node_stack_places, node_stacks, records_in_graph_order, stack_unavailable_key,
+    stack_unavailable_notice,
+};
 pub use orchestration::{
     DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,
     DirectiveTarget, MAX_UNSETTLED_SESSION_NODES, ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE,

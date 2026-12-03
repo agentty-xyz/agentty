@@ -11,9 +11,8 @@ and a session's decision to publish. `ag-store` keeps the records, `ag-session` 
 decisions, `ag-git` the history read and the lease push, and `ag-forge` the pull
 request. A background check decides for each session whether its node worktrees may be
 published, pushes those that may, opens or adopts their draft pull requests, restacks
-their branches, and follows up on their checks. Nothing records the user's decision yet,
-so no worktree gets that far, and the host does not link pull requests into forge stacks
-yet.
+their branches, links them into forge stacks, and follows up on their checks. Nothing
+records the user's decision yet, so no worktree gets that far.
 
 ## Lifecycle
 
@@ -38,9 +37,9 @@ stateDiagram-v2
   graph node, its state, the remote, head, and base branches, the base worktree when it
   stacks on one, the intended and pushed commits, the forge's identifier, kind, address,
   title (at most 256 characters), and draft flag, and a problem of at most 300
-  characters that says why publishing is stuck. A forge stack number is stored, but no
-  step writes it yet. The store reads the latest generation or any earlier one. It
-  outlives its worktree and is deleted with its session.
+  characters that says why publishing is stuck. A forge stack number is stored once the
+  host links a stack and the forge answers one. The store reads the latest generation or
+  any earlier one. It outlives its worktree and is deleted with its session.
 - **What the host last read:** while the latest generation is open, whether the forge
   shows it as a draft, when, and a summary of its checks of at most 300 characters. An
   older read never replaces a newer one.
@@ -243,14 +242,15 @@ Once the branch holds the head, the same hold takes the forge's part.
 ## Inspector Row
 
 The graph inspector draws each record as a row under its node. `NodePullRequestLine::of`
-is a pure projection of one record in the host's words: the forge's short noun and
-display identifier, its state, what the host last read of an open one, and the stored
-problem, never the forge's title. A worktree without a record has no line. The row is
-not a node, so selection and the node list's scrolling treat it separately. `v` opens
-the stored address only when it equals `ForgeRemote::review_request_url` for the
-repository's `origin` remote and the stored display identifier; the record is not
-trusted on its own. Discarding a worktree or canceling a node leaves its open pull
-request open; see
+is a pure projection of one record and its place among the graph's stacks, see
+[Pull Request Stacks](#pull-request-stacks), in the host's words: the forge's short noun
+and display identifier, its state, what the host last read of an open one, its stack,
+and the stored problem, never the forge's title. A worktree without a record has no
+line. The row is not a node, so selection and the node list's scrolling treat it
+separately. `v` opens the stored address only when it equals
+`ForgeRemote::review_request_url` for the repository's `origin` remote and the stored
+display identifier; the record is not trusted on its own. Discarding a worktree or
+canceling a node leaves its open pull request open; see
 [Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
 
 ## Pull Request Stacks
@@ -266,7 +266,27 @@ again counts only once.
 - A member that merged, closed, or has no identifier yet ends the chain below it, and
   the member above it starts a new chain. A chain of one is no stack.
 - The same members always give the same chains, so linking one again repeats the same
-  call. The host does not link stacks yet, so no stack number is recorded.
+  call.
+
+The host reads each graph's records in the order `records_in_graph_order` gives and
+links a chain with `ReviewRequestClient::link_stack`, on the branch its bottom targets,
+once a member holds neither a stack number nor the `stack-link` key in its follow-up
+ledger: when a dependent's pull request opened on it. A number the forge answers, or one
+a member already holds, is stored on each member through
+`record_node_pull_request_stack`, which writes only the open latest generation. A link
+without a number, or one the forge did not make, puts the `stack-link` key in each
+member's ledger instead, so the chain is offered again only once it gains a member. A
+link not made also stores `stack_unavailable_key` of its reason in each ledger, and the
+chat gets the `stack_unavailable_notice` only after one such ledger write applied and
+only while no latest record of the session kept that key before, so it says so once per
+session and kind of reason. The notice names the pull requests by the addresses the
+remote composes, and leaves the command out when the branch or an address holds a
+character a shell could misread. A chain of merge requests on GitLab is never offered. A
+failed call, such as one without authentication, is offered again by the next run.
+`node_stack_places` gives each record its `NodeStackPlace` from the graph's records and
+the worktrees whose ledger keeps the link key without a reason: its stored stack, in a
+stack without a number, `base set by hand` for an open one, left out of a line, or a
+forge without stacks.
 
 ## Restacking
 

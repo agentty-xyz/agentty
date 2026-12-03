@@ -33,6 +33,12 @@ it, review watch still sees failing checks and reports that it could not rerun t
 runs `gh pr merge`, so the account needs permission to merge into the base branch; a
 bypass merge also needs the right to bypass its branch protections.
 
+<a id="usage-forge-authentication-gh-stack"></a> Linking the pull requests of nodes
+built on one another into a
+[GitHub stack](@/docs/usage/workflow.md#usage-node-pull-request-stacks) needs the
+optional `gh-stack` extension: `gh extension install github/gh-stack`. Without it, they
+keep the bases Agentty set by hand.
+
 ## GitLab
 
 <a id="usage-forge-authentication-gitlab"></a> Use this setup when the repository remote

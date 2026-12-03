@@ -1002,7 +1002,7 @@ fn each_push_answer_maps_to_its_outcome_and_a_rejection_keeps_its_lines() {
 
 /// Keeps every field of every event logged, as text.
 #[derive(Clone)]
-struct LogCapture(Arc<Mutex<Vec<String>>>);
+pub(crate) struct LogCapture(pub(crate) Arc<Mutex<Vec<String>>>);
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCapture {
     fn on_event(&self, event: &tracing::Event<'_>, _context: Context<'_, S>) {
