@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use ag_git::{
     CommitHookRunner, GitClient, GitError, GitFuture, HookOutput, RealGitClient, RebaseStepResult,
-    SingleCommitMessageStrategy,
+    RewordOutcome, SingleCommitMessageStrategy,
 };
 use tempfile::tempdir;
 
@@ -463,6 +463,43 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
             })
         },
         expected: r#"Ok(Commits([Text("Add feature\n")]))"#,
+    },
+    ContractCase {
+        operation: "reword_commits",
+        prepare: |repository| {
+            repository.git(&["checkout", "--quiet", "feature"])?;
+
+            Ok(())
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let base = repository.observe_git(&["rev-parse", "main"]);
+                let head = repository.observe_git(&["rev-parse", "feature"]);
+                let outcome = RealGitClient
+                    .reword_commits(
+                        repository.local.clone(),
+                        "refs/heads/feature".to_string(),
+                        base,
+                        head.clone(),
+                        vec!["Add feature, reworded\n".to_string()],
+                    )
+                    .await;
+                let moved = repository.observe_git(&["rev-parse", "feature"]);
+                let subject = repository.observe_git(&["log", "-1", "--format=%s"]);
+                let status = repository.observe_git(&["status", "--porcelain"]);
+
+                format!(
+                    "{} moved={} subject={subject} status={status:?}",
+                    match outcome {
+                        Ok(RewordOutcome::Reworded { head }) =>
+                            format!("Reworded={}", head == moved),
+                        other => format!("{other:?}"),
+                    },
+                    head != moved
+                )
+            })
+        },
+        expected: r#"Reworded=true moved=true subject=Add feature, reworded status="""#,
     },
     ContractCase {
         operation: "commit_reaches",

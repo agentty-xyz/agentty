@@ -347,8 +347,21 @@ pub enum NodePublishWait {
     /// The pull request it stacks on was closed.
     BaseClosed,
     /// A commit message on its branch could mention someone or close an
-    /// issue.
+    /// issue, and the host did not reword it: the branch changed while it
+    /// did, or its pull request is finished.
     UncleanCommitMessage,
+    /// A commit message on its branch could mention someone or close an
+    /// issue, and the host cannot reword it without rewriting a commit it
+    /// did not write.
+    ForeignUncleanCommit,
+    /// A commit message on its branch could mention someone or close an
+    /// issue, and its history holds a commit the host does not rebuild, such
+    /// as a merge.
+    UnrewordableCommitHistory,
+    /// A commit message on its branch could mention someone or close an
+    /// issue, and another worktree without a pull request yet is built on
+    /// its commits, which rewording would leave behind.
+    UncleanCommitUnderDependents,
     /// The worktree it stacks on was pushed again, or its pull request
     /// merged, since this one started: it needs a rebase.
     NeedsRestack,
@@ -433,6 +446,18 @@ impl NodePublishWait {
             Self::BaseClosed => "the pull request it builds on was closed",
             Self::UncleanCommitMessage => {
                 "a commit message on its branch is not safe to publish as written"
+            }
+            Self::ForeignUncleanCommit => {
+                "a commit message on its branch is not safe to publish as written, and Agentty \
+                 does not reword commits it did not write"
+            }
+            Self::UnrewordableCommitHistory => {
+                "a commit message on its branch is not safe to publish as written, and its history \
+                 holds a commit Agentty does not rebuild, such as a merge"
+            }
+            Self::UncleanCommitUnderDependents => {
+                "a commit message on its branch is not safe to publish as written, and work built \
+                 on its commits has no pull request to move to the reworded ones"
             }
             Self::NeedsRestack => "needs to be rebased onto the work it builds on",
             Self::ReadFailed => {

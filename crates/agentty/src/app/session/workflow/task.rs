@@ -41,7 +41,7 @@ const AUTO_COMMIT_ASSIST_POLICY: AssistPolicy = AssistPolicy {
 
 const COMMIT_MESSAGE_MAX_PROVIDER_CALLS: usize = 8;
 
-const SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER: &str =
+pub(super) const SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER: &str =
     "Co-Authored-By: [Agentty](https://github.com/agentty-xyz/agentty)";
 
 const AUTO_COMMIT_ERROR_TRUNCATION_LIMIT: usize = 20_000;
@@ -1582,10 +1582,7 @@ impl SessionTaskService {
         let validated_message = match node_worktree {
             Some(worktree_id) => ag_session::clean_forge_commit_message(&validated_message)
                 .or_else(|| {
-                    ag_session::clean_forge_commit_message(&format!(
-                        "Update node {}",
-                        worktree_id.chars().take(8).collect::<String>()
-                    ))
+                    ag_session::clean_forge_commit_message(&node_fallback_message(worktree_id))
                 })
                 // The host fallback always holds visible text.
                 .unwrap_or_default(),
@@ -2125,13 +2122,16 @@ fn validate_generated_commit_message(commit_message: &str) -> Result<(), Session
 /// is one the host could have committed: in its cleaned form, alone or
 /// followed by a blank line and Agentty's trailer.
 pub(super) fn is_clean_node_commit_message(message: &str) -> bool {
-    let message = message.trim_end();
-    let cleaned_part = message
-        .strip_suffix(SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER)
-        .and_then(|rest| rest.strip_suffix("\n\n"))
-        .unwrap_or(message);
+    ag_session::is_clean_node_commit_message(message, SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER)
+}
 
-    ag_session::clean_forge_commit_message(cleaned_part).as_deref() == Some(cleaned_part)
+/// Returns the message a node worktree commit takes when its own cleans to
+/// nothing, naming the start of the worktree's id.
+pub(super) fn node_fallback_message(worktree_id: &str) -> String {
+    format!(
+        "Update node {}",
+        worktree_id.chars().take(8).collect::<String>()
+    )
 }
 
 /// Appends the Agentty coauthor trailer when the project setting enables it.

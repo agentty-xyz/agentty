@@ -214,6 +214,44 @@ that merged, closed, or has no identifier yet ends the chain below it, and the m
 above it starts a new chain. A chain of one is no stack. The same members always give
 the same chains, so linking one again repeats the same call.
 
+### Rewording
+
+A cleaner that changed since a node's commits were made leaves messages a forge could
+show as a mention or an issue reference. When the publishing check finds one, and only
+then, `reword_plan` decides from the messages of the range, oldest first, what to do. A
+commit is the host's own when its message ends with Agentty's trailer after a blank
+line. From the first unclean commit up, every commit is rebuilt, so every one must be
+the host's own: the unclean messages are cleaned, a message that cleans to nothing
+becomes `Update node` with the start of the worktree's id, and the rest keep their
+messages. An unclean commit that is not the host's own, or one that is not above the
+first unclean commit, makes the plan foreign and the worktree waits with
+`ForeignUncleanCommit`.
+
+`GitClient::reword_commits` rebuilds the commits from objects the host hashed, copying
+each tree, author, and committer line, changing only the parent and the message, and
+dropping a signature; commits below the first change keep their IDs. It moves the branch
+with one compare-and-set `update-ref`, so a crash or a concurrent writer leaves the old
+head or the new one, and a branch that moved since the head was read stays as it is. A
+merge commit, a root commit, odd headers, a head the base already holds, or a range
+larger than the host reads are refused, and the worktree waits with
+`UnrewordableCommitHistory`; the whole range is checked, so a merge below the first
+unclean commit refuses too. The checkout keeps the same trees, so a worktree on the
+branch stays clean.
+
+The host takes the worktree's Env gate for writing, reads again that the worktree is
+settled, clean, and on its own branch with no restack stored, and that its object store
+is still the one recorded. It rewords only when the pull request is not merged or
+closed, which would begin another generation for finished work, and no other worktree
+built on the branch lacks a pull request, since a restack moves only branches that have
+one; the worktree waits with `UncleanCommitMessage` or `UncleanCommitUnderDependents`.
+Then it rewords, writes one notice for the new head, and gives the gate up; the check
+then reads the worktree once more and goes on from the new head. A branch already pushed
+goes out as it does after any new head, under the lease of the commit pushed before, so
+its pull request stays, and a branch built on it restacks onto the new head. A second
+run finds every message clean and changes nothing. A commit written while the project
+leaves out the trailer is not the host's own, so an unclean message in it waits with
+`ForeignUncleanCommit`.
+
 ### Restacking
 
 `plan_restacks` decides which node branches move onto a new base, from facts the host

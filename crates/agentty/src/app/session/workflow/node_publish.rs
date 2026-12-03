@@ -154,11 +154,36 @@ impl SessionManager {
     }
 
     /// Returns the status of the node worktree `read.row`, `None` when its
-    /// graph is gone, and pushes it when it may be published. One hold of the
-    /// worktree's Env gate for reading covers everything after the record:
-    /// the settled state, the worktree, its base, the session's stage read
-    /// again, and the push, so the commit pushed is the head that hold read.
+    /// graph is gone, and pushes it when it may be published. A branch whose
+    /// commit messages are not in their cleaned form is reworded first, as
+    /// [`Self::reword_node_worktree`] decides, in a hold of the Env gate for
+    /// writing of its own, and read again once, so the push goes out with the
+    /// head that rewording made.
     async fn worktree_publish_status(
+        services: &AppServices,
+        read: &WorktreeRead<'_>,
+    ) -> Result<Option<NodePublishStatus>, SessionError> {
+        let status = Self::held_worktree_publish_status(services, read).await?;
+        if status
+            != Some(NodePublishStatus::Wait(
+                NodePublishWait::UncleanCommitMessage,
+            ))
+        {
+            return Ok(status);
+        }
+        if let Some(wait) = Self::reword_node_worktree(services, &read.row.id).await? {
+            return Ok(Some(NodePublishStatus::Wait(wait)));
+        }
+
+        Self::held_worktree_publish_status(services, read).await
+    }
+
+    /// Returns the status of the node worktree `read.row` as one hold of its
+    /// Env gate for reading finds it, and pushes it when it may be published.
+    /// That hold covers everything after the record: the settled state, the
+    /// worktree, its base, the session's stage read again, and the push, so
+    /// the commit pushed is the head that hold read.
+    async fn held_worktree_publish_status(
         services: &AppServices,
         read: &WorktreeRead<'_>,
     ) -> Result<Option<NodePublishStatus>, SessionError> {
