@@ -1133,7 +1133,7 @@ async fn scheduled_refresh_pass_polls_the_active_page_node_pull_requests() {
         ..sync_context_fixture(4, Vec::new())
     };
     let (_context_tx, context_rx) = watch::channel(context);
-    let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx);
+    let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx).await;
 
     // Act
     orchestrator.run_refresh_pass(ReviewPass::Forced).await;
