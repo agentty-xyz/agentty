@@ -500,4 +500,4 @@ fn push_outcome(
 
 #[cfg(test)]
 #[path = "node_push_test.rs"]
-mod tests;
+pub(super) mod tests;

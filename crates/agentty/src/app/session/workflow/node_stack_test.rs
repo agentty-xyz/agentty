@@ -13,11 +13,14 @@ use ag_session::{
 use ag_store::{
     NODE_FOLLOW_UP_KEYS_MAX, NodeFollowUpLedger, NodePublishIntent, NodePullRequestFound,
 };
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::layer::SubscriberExt;
 
 use super::super::node_publish::tests::{
     MOVE_DECISIONS, MOVE_RECORDS, github_forge, graph_of, move_tables, publishing, standalone,
     use_graph,
 };
+use super::super::node_push::tests::LogCapture;
 use super::super::task_worktree::tests::{Fixture, SESSION, worktree};
 use crate::app::SessionManager;
 
@@ -406,12 +409,16 @@ async fn a_failed_link_is_offered_again_by_the_next_run() {
     .await;
     open_on_github(&fixture, "api", None, 1).await;
     open_on_github(&fixture, "ui", Some("api"), 2).await;
+    let logged = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::Registry::default().with(LogCapture(Arc::clone(&logged)));
 
     // Act
-    link(&fixture).await;
+    link(&fixture).with_subscriber(subscriber).await;
     link(&fixture).await;
 
     // Assert
+    let logged = logged.lock().expect("logged").join("\n");
+    assert!(logged.contains("unavailable"), "{logged}");
     assert_eq!(asked(&links), [ids(&["#1", "#2"]), ids(&["#1", "#2"])]);
     assert_eq!(stack_numbers(&fixture, &["api", "ui"]).await, [None, None]);
     assert_eq!(fixture.written_notices(), Vec::<String>::new());

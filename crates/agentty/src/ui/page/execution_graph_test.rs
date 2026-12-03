@@ -978,7 +978,7 @@ fn details_name_a_base_outside_a_stack_and_a_forge_without_stacks() {
         let shown = details(&view);
 
         // Assert
-        assert!(shown.contains(expected), "{place:?}: {shown}");
+        assert!(shown.contains(expected), "{place:?} should show {expected}");
     }
 }
 
