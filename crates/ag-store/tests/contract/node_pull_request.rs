@@ -1002,6 +1002,110 @@ async fn a_status_is_stored_only_on_the_latest_generation_while_open() -> Result
 }
 
 #[tokio::test]
+async fn a_stack_number_is_stored_only_on_the_latest_generation_while_open() -> Result<(), DbError>
+{
+    // Arrange: `web` is only pushed and `api` is open.
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    let web = worktree("web");
+    records
+        .begin_node_publish(&intent("web", FIRST), None)
+        .await?;
+    records.record_node_pushed(&web, 1, FIRST).await?;
+
+    // Act
+    let on_open = records
+        .record_node_pull_request_stack(&api, 1, Some(7))
+        .await?;
+    let stacked = latest(&database, "api").await?.stack_number;
+    let cleared = records
+        .record_node_pull_request_stack(&api, 1, None)
+        .await?;
+    let after_clear = latest(&database, "api").await?.stack_number;
+    let on_pushed = records
+        .record_node_pull_request_stack(&web, 1, Some(7))
+        .await?;
+    let on_missing = records
+        .record_node_pull_request_stack(&api, 2, Some(7))
+        .await?;
+    records
+        .record_node_pull_request_stack(&api, 1, Some(8))
+        .await?;
+    records
+        .record_node_pull_request_finished(&api, 1, NodePullRequestState::Closed)
+        .await?;
+    let on_closed = records
+        .record_node_pull_request_stack(&api, 1, Some(9))
+        .await?;
+
+    // Assert
+    assert!(on_open);
+    assert_eq!(stacked, Some(7));
+    assert!(cleared);
+    assert_eq!(after_clear, None);
+    assert!(!on_pushed);
+    assert!(!on_missing);
+    assert!(!on_closed);
+    assert_eq!(latest(&database, "api").await?.stack_number, Some(8));
+    assert_eq!(latest(&database, "web").await?.stack_number, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_stack_link_of_an_earlier_generation_leaves_the_next_alone() -> Result<(), DbError> {
+    // Arrange: generation 1 closed and generation 2 is open.
+    let database = closed_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+    records
+        .begin_node_publish(&intent_at("api", SECOND, 2), None)
+        .await?;
+    open_generation(&database, "api", 2, SECOND).await?;
+
+    // Act
+    let late = records
+        .record_node_pull_request_stack(&api, 1, Some(7))
+        .await?;
+
+    // Assert
+    assert!(!late);
+    assert_eq!(latest(&database, "api").await?.stack_number, None);
+    let first = records
+        .load_node_pull_request_generation(&api, 1)
+        .await?
+        .map(|record| record.stack_number);
+    assert_eq!(first, Some(None));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stack_number_of_zero_or_past_signed_64_bits_is_invalid() -> Result<(), DbError> {
+    // Arrange
+    let database = open_first_generation().await?;
+    let records = database.node_pull_requests();
+    let api = worktree("api");
+
+    for number in [0, u64::MAX] {
+        // Act
+        let stored = records
+            .record_node_pull_request_stack(&api, 1, Some(number))
+            .await;
+
+        // Assert
+        assert!(
+            matches!(stored, Err(DbError::InvalidData { .. })),
+            "{number}: {stored:?}"
+        );
+    }
+    assert_eq!(latest(&database, "api").await?.stack_number, None);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_late_poll_or_follow_up_of_an_earlier_generation_leaves_the_next_alone()
 -> Result<(), DbError> {
     // Arrange: generation 1 closed and generation 2 is open.

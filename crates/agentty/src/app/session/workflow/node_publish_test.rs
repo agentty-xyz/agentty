@@ -323,6 +323,13 @@ pub(in crate::app::session::workflow) fn drafting_forge_with_checks(
 
             Box::pin(async move { Ok(head) })
         });
+    forge.expect_link_stack().returning(|_, _| {
+        Box::pin(async {
+            Ok(ag_forge::StackLinkOutcome::Linked {
+                stack_number: Some(1),
+            })
+        })
+    });
 
     forge
 }

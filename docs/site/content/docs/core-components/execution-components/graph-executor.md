@@ -155,8 +155,10 @@ A run turns terminal before settlement stores its response, so hosts sample
 running. A finished run without a response that no live executor owns, such as after a
 restart or a failed store, stays failed until an explicit retry.
 
-See [Run Worker](@/docs/core-components/execution-components/run-worker.md) for budgets
-and [Execution Graphs](@/docs/architecture/execution-graphs.md#static-dispatch) for the
+See [Run Worker](@/docs/core-components/execution-components/run-worker.md) for budgets,
+[Graph Node API](@/docs/core-components/execution-components/graph-node-api.md) for what
+a node receives and returns, and
+[Execution Graphs](@/docs/architecture/execution-graphs.md#static-dispatch) for the
 design reasons.
 [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
 graph components fit together.

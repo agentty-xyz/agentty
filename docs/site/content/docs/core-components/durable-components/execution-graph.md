@@ -132,7 +132,9 @@ describes. Remote clients see it as a failed node whose label says it is uncommi
   refused for canceled and completed graphs; launch limits stay as approved.
 - Deleting the owning session removes its graph records.
 
-Hosts act on these records through `SessionService`.
+Hosts act on these records through `SessionService`; see
+[Graph Service API](@/docs/core-components/execution-components/graph-service-api.md#sessionservice)
+for each method.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md) for the design reasons
 and [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals) for
