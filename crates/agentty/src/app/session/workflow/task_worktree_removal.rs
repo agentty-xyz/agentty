@@ -114,7 +114,8 @@ pub(crate) enum TaskWorktreeRemoval {
         /// What it holds.
         work: String,
     },
-    /// A node works in the worktree, so it stays.
+    /// A node works in the worktree, or its branch is being restacked, so
+    /// it stays.
     Busy,
     /// The record or its owner changed since the removal was decided.
     Changed,

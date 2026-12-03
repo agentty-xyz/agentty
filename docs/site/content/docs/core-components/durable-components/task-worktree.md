@@ -28,13 +28,14 @@ stateDiagram-v2
 
 ## Record
 
-| Field       | Meaning                                                                   |
-| ----------- | ------------------------------------------------------------------------- |
-| Owner       | The top-level node that reserved it, its only creator                     |
-| Base branch | The branch it starts from                                                 |
-| Base commit | That branch's tip when it was created, fixed once so a retry starts there |
-| State       | `creating`, `ready`, or `removing`                                        |
-| Size        | Last measured bytes, a lower bound when the walk stopped early            |
+| Field       | Meaning                                                                          |
+| ----------- | -------------------------------------------------------------------------------- |
+| Owner       | The top-level node that reserved it, its only creator                            |
+| Base branch | The branch it starts from                                                        |
+| Base commit | That branch's tip when it was created, fixed so a retry starts there             |
+| Restack     | While its branch moves to a new base: the old head, base branch, and base commit |
+| State       | `creating`, `ready`, or `removing`                                               |
+| Size        | Last measured bytes, a lower bound when the walk stopped early                   |
 
 A `creating` worktree may be partly made and is created again when its owner is retried;
 a `removing` one is never used until its removal ends or is put back.
@@ -70,6 +71,16 @@ commit hooks in their own runtime sandbox; the branch is never pushed. The commi
 message still goes through `clean_forge_commit_message` before Agentty's trailer, so the
 branch can later be published as the node's pull request; one that cleans to nothing
 reads `Update node` and the start of the worktree's id.
+
+### Restack
+
+Only a restack moves a `ready` worktree's base. Before the host rebases the branch, one
+write records the branch head and the base it read and sets the new base, and only while
+the record is `ready`, stores no restack, and still has that base. A commit made after
+that write already belongs to the new base, and after a crash the stored restack lets
+recovery either keep the new base once the branch was rebased or put the old base back
+exactly. A worktree with a restack stored is in use and does not retire until the
+restack is finished or abandoned; a removal put back keeps the restack.
 
 ## Removal
 
