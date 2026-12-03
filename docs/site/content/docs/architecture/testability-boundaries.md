@@ -59,6 +59,10 @@ identifies the owning crates and layers.
 - **Storage** tests use real SQLite adapters with injected timestamps. They prove atomic
   admission, rollback, ownership, idempotent redelivery, and that reopening the database
   restores state without replaying or dispatching work.
+- **History rewrites** run against real Git repositories, since a mock cannot show what
+  Git leaves behind. They prove that only the intended commits move, that a conflict
+  stops with its metadata until an abort restores the head, and that invalid input is
+  refused before any change.
 - **Workers** are tested through injected queues, hosts, persistence, and runtime
   contracts; scripted providers stand in for models. Real process tests verify
   descendant cleanup and inherited pipes.

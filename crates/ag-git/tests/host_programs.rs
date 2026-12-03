@@ -383,6 +383,23 @@ async fn hook_operations(client: &RealGitClient, fixture: &Fixture) -> TestResul
         .rebase_start(fixture.worktree(), "main".to_string())
         .await?;
     assert_eq!(rebase, RebaseStepResult::Completed);
+    let turn = client.head_hash(fixture.worktree()).await?;
+    fs::write(fixture.worktree().join("second-turn.txt"), "second\n")?;
+    client.stage_all(fixture.worktree()).await?;
+    client
+        .commit_all(
+            fixture.worktree(),
+            "Second turn".to_string(),
+            accepting_hooks(),
+        )
+        .await?;
+    let main = client
+        .ref_hash(fixture.worktree(), "main".to_string())
+        .await?;
+    let rebase_onto = client
+        .rebase_onto_start(fixture.worktree(), main, turn)
+        .await?;
+    assert_eq!(rebase_onto, RebaseStepResult::Completed);
     client.fetch_remote(fixture.local()).await?;
     client
         .push_session_branch(
