@@ -108,10 +108,13 @@ already took it. The remote-tracking branch moves to the pushed commit only from
 commit it held before the push, so a fetch that moved it meanwhile keeps its commit.
 
 Syncing your project's checked-out branch and the background fetch read `origin`'s
-addresses as they start and reach only those: the sync pulls the branch of the same name
-from the fetch address and pushes to the branch of the same name at each push address. A
-`pushRemote`, `remote.pushDefault`, or `url.<base>.insteadOf` in the repository's
-configuration does not apply. A branch tracking a branch of another name on `origin` is
-not pushed, and one tracking another remote keeps its upstream. An `origin` on your
-machine, a local path or an SSH address on `localhost`, is refused for them, since
-agents can change it and a push there runs that repository's hooks.
+addresses from the repository's configuration as they start, with its
+`url.<base>.insteadOf` rules applied, and reach only those: the sync pulls the branch of
+the same name from the fetch address and pushes to the branch of the same name at each
+push address. A `pushRemote` or `remote.pushDefault` does not apply. A branch tracking a
+branch of another name on `origin` is neither pulled nor pushed, and one tracking
+another remote keeps its upstream. An `origin` on your machine, a local path or an SSH
+address on `localhost`, is refused for them, since a push there runs that repository's
+hooks. Agents in the sessions' worktrees share the project's configuration and can
+change `origin`'s address, so check it with `git remote -v` before syncing when a
+session touched it.

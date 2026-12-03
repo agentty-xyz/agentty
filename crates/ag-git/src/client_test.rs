@@ -15,7 +15,7 @@ use crate::rebase;
 use crate::rebase::abort_rebase;
 use crate::repo::main_repo_root;
 use crate::sync::{
-    DiffStats, PullRebaseResult, SingleCommitMessageStrategy, WorktreeFileContent,
+    DiffStats, SingleCommitMessageStrategy, WorktreeFileContent,
     commit_all_preserving_single_commit, diff, is_worktree_clean, list_local_commit_titles,
     list_upstream_commit_titles, pull_rebase, push_current_branch, ref_hash,
     tracked_worktree_status, worktree_status,
@@ -758,7 +758,7 @@ async fn test_pull_rebase_returns_error_without_a_reachable_remote() {
 }
 
 #[tokio::test]
-async fn test_pull_rebase_targets_single_upstream_when_merge_targets_are_ambiguous() {
+async fn test_pull_rebase_refuses_a_branch_whose_upstream_names_another_branch() {
     // Arrange
     let dir = tempdir().expect("failed to create temp dir");
     let remote_dir = tempdir().expect("failed to create remote temp dir");
@@ -781,28 +781,16 @@ async fn test_pull_rebase_targets_single_upstream_when_merge_targets_are_ambiguo
         &["config", "--add", "branch.main.merge", "refs/heads/feature"],
     );
 
-    let pull_without_explicit_target = tokio::process::Command::new("git")
-        .args(["pull", "--rebase"])
-        .current_dir(dir.path())
-        .output()
-        .await
-        .expect("failed to run pull --rebase");
-
-    assert!(
-        !pull_without_explicit_target.status.success(),
-        "expected plain pull --rebase to fail in ambiguous merge-target setup"
-    );
-    assert!(
-        String::from_utf8_lossy(&pull_without_explicit_target.stderr)
-            .contains("Cannot rebase onto multiple branches"),
-        "expected ambiguous merge-target failure"
-    );
-
     // Act
     let result = pull_rebase(dir.path().to_path_buf(), remote_path).await;
 
     // Assert
-    assert!(matches!(result, Ok(PullRebaseResult::Completed)));
+    assert!(
+        result
+            .expect_err("refused")
+            .to_string()
+            .contains("a branch of another name")
+    );
 }
 
 #[tokio::test]

@@ -1096,6 +1096,52 @@ async fn a_fetch_moves_only_the_tracking_branches_whose_tips_changed() {
 }
 
 #[tokio::test]
+async fn a_tracking_ref_a_fetch_cannot_move_leaves_the_others_moving() {
+    // Arrange: `origin/topic` exists locally, so `origin/topic/next` cannot
+    // be written; `origin` also advertises a branch named `HEAD`.
+    let (directory, local, _) = checkout_with_two_remotes();
+    run_git_command(&local, &["push", "-q", "origin", "main"]);
+    run_git_command(&local, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    run_git_command(
+        &local,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let main_tip = commit_on_remote(directory.path(), "origin", "origin.txt");
+    let clone = directory.path().join("origin-clone");
+    run_git_command(
+        &clone,
+        &["push", "-q", "origin", "HEAD:refs/heads/topic/next"],
+    );
+    run_git_command(
+        &directory.path().join("origin.git"),
+        &["update-ref", "refs/heads/HEAD", &main_tip],
+    );
+
+    // Act
+    let result = fetch_remote(local.clone(), address(directory.path(), "origin")).await;
+
+    // Assert
+    assert!(
+        result
+            .expect_err("conflicting ref")
+            .to_string()
+            .contains("could not move the remote-tracking branch")
+    );
+    assert_eq!(
+        git_command_stdout(&local, &["rev-parse", "refs/remotes/origin/main"]),
+        main_tip
+    );
+    assert_eq!(
+        git_command_stdout(&local, &["symbolic-ref", "refs/remotes/origin/HEAD"]),
+        "refs/remotes/origin/main"
+    );
+}
+
+#[tokio::test]
 async fn a_fetch_that_cannot_reach_or_receive_is_an_error_naming_the_address() {
     // Arrange: `gone` holds no repository; `origin` advertises a branch
     // whose commit it does not have.

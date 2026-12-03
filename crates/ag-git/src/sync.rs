@@ -1028,8 +1028,9 @@ pub(crate) async fn tracked_worktree_status(repo_path: PathBuf) -> Result<String
 /// agent writes meanwhile changes what the branch is rebased onto.
 ///
 /// # Errors
-/// Returns a [`GitError`] when no branch is checked out, `fetch_url` is not
-/// an address the host reaches, the remote has no branch of that name or
+/// Returns a [`GitError`] when no branch is checked out, its upstream on the
+/// remote has another name (see [`push_target`]), `fetch_url` is not an
+/// address the host reaches, the remote has no branch of that name or
 /// cannot be fetched from, or the rebase fails for a reason other than
 /// conflicts.
 pub(crate) async fn pull_rebase(
@@ -1038,6 +1039,7 @@ pub(crate) async fn pull_rebase(
 ) -> Result<PullRebaseResult, GitError> {
     let command_runner = ProcessAsyncGitCommandRunner;
     let branch = current_branch_name(&repo_path, &command_runner).await?;
+    push_target(&repo_path, &branch, &command_runner).await?;
     let common_dir = crate::network::repository_common_dir(repo_path.clone()).await?;
     let Some(tip) =
         fetch_tracking_branch(repo_path.clone(), common_dir, fetch_url, branch.clone()).await?
@@ -1309,8 +1311,9 @@ pub(crate) async fn push_current_branch(
     Ok(format!("{}/{branch}", crate::SESSION_REMOTE))
 }
 
-/// Checks that the checked-out branch `local_branch` may go to the branch of
-/// the same name on [`crate::SESSION_REMOTE`], as Git's `simple` push does:
+/// Checks that the checked-out branch `local_branch` may be pulled from and
+/// pushed to the branch of the same name on [`crate::SESSION_REMOTE`], as
+/// Git's `simple` push does:
 /// a branch whose upstream there has another name is refused, so a branch
 /// started from `origin/main` never lands on `main`. The repository's
 /// configuration only refuses here; it never names where the push goes.
@@ -1330,7 +1333,7 @@ async fn push_target(
     {
         return Err(GitError::OutputParse(format!(
             "Branch `{local_branch}` tracks `{}` on `{remote}`, a branch of another name, so \
-             Agentty pushed nothing",
+             Agentty neither pulls nor pushes it",
             crate::network::printable(&merge)
         )));
     }
@@ -1520,7 +1523,7 @@ impl TrackingRef {
             command: "git update-ref".to_string(),
             stderr: format!(
                 "Git could not move the remote-tracking branch: {}",
-                command_output_detail(&moved.stdout, &moved.stderr)
+                crate::network::printable(&command_output_detail(&moved.stdout, &moved.stderr))
             ),
         })
     }
@@ -1819,9 +1822,11 @@ pub(crate) async fn current_upstream_reference(repo_path: PathBuf) -> Result<Str
 /// ignored (see [`crate::network`]): the branches are listed there, the
 /// tips `refs/remotes/<remote>/*` of `repo_path` do not hold yet are fetched
 /// by their IDs, and each of those refs moves to its tip only from the
-/// commit it held before (see [`TrackingRef::advance`]). A branch whose
-/// name Git could read as an option or a revision is left out; nothing is
-/// pruned.
+/// commit it held before (see [`TrackingRef::advance`]). A ref that cannot
+/// move keeps the others moving, and the first such failure is returned. A
+/// branch whose name Git could read as an option or a revision, or one
+/// named `HEAD`, whose ref would replace `refs/remotes/<remote>/HEAD`, is
+/// left out; nothing is pruned.
 ///
 /// # Errors
 /// Returns a [`GitError`] when `fetch_url` is not an address the host
@@ -1869,6 +1874,7 @@ pub(crate) async fn fetch_remote(repo_path: PathBuf, fetch_url: String) -> Resul
         .filter(|(commit, branch)| {
             crate::publish::check_object_id(commit).is_ok()
                 && crate::publish::check_name("remote branch", branch).is_ok()
+                && *branch != "HEAD"
                 && held.get(branch) != Some(commit)
         })
         .map(|(commit, branch)| {
@@ -1891,11 +1897,14 @@ pub(crate) async fn fetch_remote(repo_path: PathBuf, fetch_url: String) -> Resul
     if !fetched.success {
         return Err(network_failure("git fetch", &fetch_url, &fetched.stderr));
     }
+    let mut first_failure = None;
     for (tracking, commit) in &moved {
-        tracking.advance(&repo_path, commit).await?;
+        if let Err(error) = tracking.advance(&repo_path, commit).await {
+            first_failure.get_or_insert(error);
+        }
     }
 
-    Ok(())
+    first_failure.map_or(Ok(()), Err)
 }
 
 /// Returns the number of commits ahead and behind the upstream branch.

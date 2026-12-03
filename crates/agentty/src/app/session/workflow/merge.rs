@@ -232,7 +232,8 @@ struct RebaseAssistInput {
     id: SessionId,
     run_client: Arc<dyn RunClient>,
     /// What the rebase goes onto: the local base branch, or the commit the
-    /// host fetched for a published session, never a ref an agent can move.
+    /// host fetched for a published session, never a remote-tracking ref
+    /// that agent-written configuration or a concurrent fetch can move.
     rebase_onto: String,
     /// The name of what the rebase goes onto, as messages and prompts show
     /// it.
