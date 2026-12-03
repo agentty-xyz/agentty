@@ -230,6 +230,24 @@ a restack a crash interrupted: a rebase under way is abandoned, a branch whose h
 reaches the new base finishes, one still on its old head is abandoned, and anything else
 is stuck and left for the user.
 
+### Checks Follow-up
+
+`plan_node_follow_up` chooses what the host does about a node's pull request from the
+forge's report, the generation's follow-up ledger, and what the host knows of its own
+side. It acts only while the worktree branch, the pushed commit, and the forge's head
+are one commit, and never about review threads. Conflicts, failed checks, and reruns
+follow a watched review request: each result is attempted once per head commit, checks a
+fix left failing are rerun once if the forge can, and then left to the user, but not
+while a fixer of the node has not settled. A conflict is ignored while the node's branch
+or its base is missing from the remote, so it does not hold the checks back. Failed
+checks start a fix while fewer than three fixers ran, the worktree exists, and the graph
+is not canceled or paused and has room for a node; otherwise one notice says no fixer
+can be added. The returned ledger counts the fix and remembers the keys; the host stores
+it once the action started. `fixer_node` builds the fixer, a child of the node that owns
+the worktree, named `fix-<worktree>-<generation>-<attempt>`, which waits for its owner
+alone. It refuses a fixer the graph already holds, so one started before a crash is not
+added twice, and an identity another owner's node uses.
+
 ## Controlled Expansion
 
 Because no node changes, work addressed to an earlier revision that only expansions
