@@ -17,6 +17,8 @@ use crate::ui::style::ColorSupport;
 
 #[path = "graph_view_draft_test.rs"]
 mod draft;
+#[path = "graph_view_pull_request_test.rs"]
+mod pull_request;
 
 #[tokio::test]
 async fn the_open_inspector_follows_its_sessions_worktree_use() {

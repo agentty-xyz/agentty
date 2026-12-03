@@ -10,8 +10,10 @@ use ag_session::{
     AgentDefinition, AgentKind, AgentModel, AgentSelection, ContinueGraphNodeRequest, EnvId,
     ExecutionGraph, GraphCompletionGate, GraphContext, GraphDependency, GraphExecutionProfile,
     GraphExecutionRef, GraphNode, GraphNodeContinuation, GraphOutput, GraphPostProcessing,
-    GraphWorkspaceAccess, SettingName, TaskWorktreeId, test_support as model_fixture,
+    GraphWorkspaceAccess, NodePullRequestState, SettingName, TaskWorktreeId,
+    test_support as model_fixture,
 };
+use ag_store::{NodePublishIntent, NodePullRequestFound, NodePullRequestStatus};
 use ag_worker::{GraphAdmission, GraphDispatch, GraphEnvLocation};
 use agentty::db::{Database, GraphOutputReplyRecord};
 use testty::assertion;
@@ -3152,6 +3154,136 @@ async fn o_switches_the_orchestrator_off_and_on() -> E2eResult {
                         "The orchestrator is off: your messages carry no graph",
                         &full,
                     );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds the restored graph `pr-graph` of two standalone writers whose
+/// worktrees the host published: `api` has an open draft pull request whose
+/// checks failed, and `ui` is stuck publishing.
+async fn seed_published_nodes_graph(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let graph = standalone_graph("pr-graph", &["api", "ui"])?;
+    launch_restored_calls(&database, &graph).await?;
+    let commit = "1".repeat(40);
+    let records = database.node_pull_requests();
+    for node_id in ["api", "ui"] {
+        let worktree = TaskWorktreeId::for_node(&SESSION.into(), "pr-graph", node_id);
+        records
+            .begin_node_publish(
+                &NodePublishIntent {
+                    worktree: worktree.clone(),
+                    generation: 1,
+                    graph_id: "pr-graph".into(),
+                    node_id: node_id.into(),
+                    remote_name: "origin".into(),
+                    head_branch: worktree.branch(),
+                    base_branch: "main".into(),
+                    base_worktree: None,
+                    intended_commit: commit.clone(),
+                },
+                None,
+            )
+            .await?;
+    }
+    let api = TaskWorktreeId::for_node(&SESSION.into(), "pr-graph", "api");
+    records.record_node_pushed(&api, 1, &commit).await?;
+    records
+        .record_node_pull_request_found(
+            &api,
+            1,
+            &NodePullRequestFound {
+                display_id: "#12".into(),
+                forge_kind: ag_session::ForgeKind::GitHub,
+                web_url: "https://github.com/acme/repo/pull/12".into(),
+                title: "Add api".into(),
+                is_draft: true,
+            },
+            NodePullRequestState::Open,
+        )
+        .await?;
+    records
+        .record_node_pull_request_status(
+            &api,
+            1,
+            &NodePullRequestStatus {
+                is_draft: true,
+                refreshed_at: 9_000_000_000,
+                status_summary: Some("2 checks failed".into()),
+            },
+        )
+        .await?;
+    let ui = TaskWorktreeId::for_node(&SESSION.into(), "pr-graph", "ui");
+    records
+        .record_node_publish_problem(&ui, 1, Some("Sign in to the forge first".into()))
+        .await?;
+
+    Ok(())
+}
+
+/// The inspector lists each published node's pull request under it, shows
+/// its address and base in the details, and refuses to open an address the
+/// repository's remote does not vouch for, which this fixture's has none
+/// for.
+#[tokio::test]
+async fn graph_nodes_show_their_pull_requests_and_open_only_the_remotes_own() -> E2eResult {
+    // Arrange
+    FeatureTest::new("graph_node_pull_requests")
+        .with_git()
+        .with_terminal_size(140, 36)
+        .setup(|env| Box::pin(seed_published_nodes_graph(env)))
+        .run(
+            |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("PR #12 draft", 5000)
+                    .wait_for_text("Address: https://github.com/acme/repo/pull/12", 5000)
+                    .wait_for_text("v open pull request", 5000)
+                    .capture_labeled("api", "The open draft shows under its node")
+                    .press_key("v")
+                    .wait_for_text("Not opened:", 5000)
+                    .capture_labeled("refused", "An address the remote does not vouch for")
+                    .press_key("j")
+                    .wait_for_text("Pull request: publishing", 5000)
+                    .capture_labeled("ui", "A stuck publish says why")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let api = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(api.cols(), api.rows());
+                    for expected in [
+                        "> api:",
+                        "PR #12 draft · 2 checks failed",
+                        "Base: main",
+                        "ui:",
+                        "publishing",
+                    ] {
+                        assertion::assert_text_in_region(&api, expected, &full);
+                    }
+                    let refused = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(refused.cols(), refused.rows());
+                    assertion::assert_text_in_region(
+                        &refused,
+                        "Not opened: this session's repository remote cannot be read",
+                        &full,
+                    );
+                    let ui = common::frame_from_capture(&report.captures[2]);
+                    let full = Region::full(ui.cols(), ui.rows());
+                    assertion::assert_text_in_region(
+                        &ui,
+                        "Pull request: publishing · problem: Sign in to the forge first",
+                        &full,
+                    );
+                    assertion::assert_not_visible(&ui, "v open pull request");
                 })
             },
         )
