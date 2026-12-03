@@ -477,7 +477,10 @@ The node worktree publishing check runs once per session at a time; a request wh
 runs makes it go once more. A read it needs that fails is a wait saying so, never an
 earlier status. A worktree whose Env gate a host step holds waits, and a separate task
 checks the session again once the step lets go. It keeps what it found in memory and
-pushes each worktree that may be published in the hold of its gate that read it.
+pushes each worktree that may be published in the hold of its gate that read it. A
+worktree whose commit messages are not in their cleaned form is first
+[reworded](@/docs/core-components/durable-components/node-pull-request.md#rewording)
+under the gate for writing, and read once more.
 
 After a check of a session that may publish, the same run restacks its node branches, as
 [Restacking](@/docs/core-components/durable-components/node-pull-request.md#restacking)
