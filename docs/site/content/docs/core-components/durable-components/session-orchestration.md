@@ -86,3 +86,6 @@ The diagram shows what can happen to one directive after its turn is saved.
   allots its calls from the pool, and claims its events, and startup releases every
   automatic turn a previous run left queued. An event of a kind this version does not
   know stays unclaimed.
+
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components fit together.

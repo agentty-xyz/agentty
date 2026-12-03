@@ -20,8 +20,12 @@ mod network;
 mod publish;
 /// Rebase and conflict workflows.
 mod rebase;
+/// The remote addresses a session reaches, as the host records them.
+mod remote;
 /// Repository-level helpers and metadata operations.
 mod repo;
+/// Rewording the messages of a branch's own commits.
+mod reword;
 /// Sleep boundary for retry behavior.
 mod sleeper;
 /// Commit, diff, and remote synchronization workflows.
@@ -67,8 +71,12 @@ pub(crate) use rebase::{
     list_conflicted_files, list_staged_conflict_marker_files, rebase, rebase_continue,
     rebase_onto_start, rebase_start,
 };
+pub(crate) use remote::origin_addresses;
+pub use remote::{RemoteAddresses, SESSION_REMOTE};
 pub use repo::normalize_repo_url;
 pub(crate) use repo::{main_checkout_working_tree, main_repo_root, remote_url, repo_url};
+pub use reword::RewordOutcome;
+pub(crate) use reword::reword_commits;
 pub(crate) use sleeper::{Sleeper, ThreadSleeper};
 pub use sync::{
     BranchPushOutcome, BranchTrackingMap, BranchTrackingStatus, DiffStats, PullRebaseResult,

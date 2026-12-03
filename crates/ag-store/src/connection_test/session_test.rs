@@ -360,3 +360,55 @@ async fn test_record_session_repository_common_dir_keeps_the_first_record() {
     assert_eq!(second.as_deref(), Some("/repo/.git"));
     assert_eq!(missing, None);
 }
+
+/// Verifies the first recorded remote stands, with every push address in
+/// order.
+#[tokio::test]
+async fn test_record_session_remote_keeps_the_first_record() {
+    // Arrange
+    let database = Database::in_memory()
+        .await
+        .expect("failed to open in-memory db");
+    let project_id = database
+        .projects()
+        .upsert_project("/tmp/project", None)
+        .await
+        .expect("failed to upsert project");
+    insert_session_fixture(&database, "session-a", "main", "Review", project_id).await;
+    let sessions = database.sessions();
+    let recorded = crate::SessionRemote {
+        fetch_url: "https://example.com/r.git".to_string(),
+        push_urls: vec![
+            "https://example.com/r.git".to_string(),
+            "/srv/mirror.git".to_string(),
+        ],
+    };
+    let other = crate::SessionRemote {
+        fetch_url: "/tmp/elsewhere.git".to_string(),
+        push_urls: vec!["/tmp/elsewhere.git".to_string()],
+    };
+    let before = sessions
+        .load_session_remote("session-a")
+        .await
+        .expect("failed to load");
+
+    // Act
+    let first = sessions
+        .record_session_remote("session-a", &recorded)
+        .await
+        .expect("failed to record");
+    let second = sessions
+        .record_session_remote("session-a", &other)
+        .await
+        .expect("failed to record");
+    let missing = sessions
+        .record_session_remote("session-b", &recorded)
+        .await
+        .expect("failed to record");
+
+    // Assert
+    assert_eq!(before, None);
+    assert_eq!(first.as_ref(), Some(&recorded));
+    assert_eq!(second.as_ref(), Some(&recorded));
+    assert_eq!(missing, None);
+}

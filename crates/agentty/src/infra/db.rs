@@ -19,7 +19,7 @@ pub use ag_store::{
     PoolGrant, ProjectListRow, ProjectRepository, ProjectRow, ReportedOrchestratorDirective,
     ReviewRepository, SessionAgentModelRow, SessionDetailRow, SessionFocusedReviewRow,
     SessionListRow, SessionMessageRow, SessionOperationRow, SessionOrchestration,
-    SessionPreparationRepository, SessionPreparationRow, SessionPreparationState,
+    SessionPreparationRepository, SessionPreparationRow, SessionPreparationState, SessionRemote,
     SessionRepository, SessionReviewAuditRow, SessionReviewCommentResolutionRow,
     SessionReviewRequestRow, SessionReviewWatchRow, SessionRow, SessionTurnMetadata,
     SessionUsageContextRow, SessionUsageRow, SettingRepository, StoredGraphEvidence,

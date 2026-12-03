@@ -6,8 +6,10 @@ use std::sync::{Arc, Mutex};
 
 use ag_forge::RealReviewRequestClient;
 use ag_git::{GitError, MockGitClient};
-use ag_session::{ForgeKind, NodePullRequestState, TaskWorktreeId};
-use ag_store::{NodePublishIntent, NodePullRequestFound, NodePullRequestStatus};
+use ag_session::{ForgeKind, NodePullRequestState, NodeStackPlace, STACK_LINK_KEY, TaskWorktreeId};
+use ag_store::{
+    NodeFollowUpLedger, NodePublishIntent, NodePullRequestFound, NodePullRequestStatus,
+};
 use crossterm::event::KeyCode;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -282,6 +284,38 @@ async fn a_closed_gitlab_merge_request_is_worded_in_the_forges_own_terms() {
 }
 
 #[tokio::test]
+async fn a_linked_pull_request_shows_its_stack_in_its_row_and_details() {
+    // Arrange
+    let (app, _directory, worktree, _opened) = seeded().await;
+    let url = format!("{GITHUB}/pull/12");
+    publish(
+        &app,
+        &worktree,
+        NodePullRequestState::Open,
+        Some(("#12", ForgeKind::GitHub, &url)),
+    )
+    .await;
+    app.services
+        .db()
+        .node_pull_requests()
+        .record_node_pull_request_stack(&worktree, 1, Some(7))
+        .await
+        .expect("stack");
+
+    // Act
+    let view = inspector(&app).await;
+    let shown = render_inspector_of(&view);
+
+    // Assert
+    assert_eq!(
+        view.pull_requests.get("first").map(|line| line.stack),
+        Some(NodeStackPlace::Stack(7))
+    );
+    assert!(shown.contains("PR #12 draft · stack 7"), "{shown}");
+    assert!(shown.contains("Base: main (stack 7)"), "{shown}");
+}
+
+#[tokio::test]
 async fn only_the_selected_graphs_records_of_the_session_show() {
     // Arrange: another graph's record of a node with the same id.
     let (app, _directory, worktree, _opened) = seeded().await;
@@ -437,6 +471,94 @@ async fn the_inspector_text_of_an_unpublished_session_is_unchanged() {
 
     // Assert
     assert!(!shown.contains("v open"));
+}
+
+#[tokio::test]
+async fn a_chain_linked_without_a_number_shows_in_a_stack_and_a_failed_one_its_hand_set_base() {
+    // Arrange: `second` opened on `first`'s branch, and both were offered
+    // to a link.
+    let (app, _directory, first, _opened) = seeded().await;
+    let url = format!("{GITHUB}/pull/12");
+    publish(
+        &app,
+        &first,
+        NodePullRequestState::Open,
+        Some(("#12", ForgeKind::GitHub, &url)),
+    )
+    .await;
+    let second = TaskWorktreeId::for_node(&"sess".into(), "graph", "second");
+    let records = app.services.db().node_pull_requests();
+    records
+        .begin_node_publish(
+            &NodePublishIntent {
+                worktree: second.clone(),
+                generation: 1,
+                graph_id: "graph".into(),
+                node_id: "second".into(),
+                remote_name: "origin".into(),
+                head_branch: second.branch(),
+                base_branch: first.branch(),
+                base_worktree: Some(first.clone()),
+                intended_commit: COMMIT.into(),
+            },
+            None,
+        )
+        .await
+        .expect("intent");
+    records
+        .record_node_pushed(&second, 1, COMMIT)
+        .await
+        .expect("pushed");
+    records
+        .record_node_pull_request_found(
+            &second,
+            1,
+            &NodePullRequestFound {
+                display_id: "#13".into(),
+                forge_kind: ForgeKind::GitHub,
+                web_url: format!("{GITHUB}/pull/13"),
+                title: "Add second".into(),
+                is_draft: true,
+            },
+            NodePullRequestState::Open,
+        )
+        .await
+        .expect("found");
+    let linked = NodeFollowUpLedger {
+        fix_attempt_count: 0,
+        handled_keys: vec![STACK_LINK_KEY.into()],
+    };
+    for worktree in [&first, &second] {
+        records
+            .record_node_follow_up(worktree, 1, &NodeFollowUpLedger::default(), &linked)
+            .await
+            .expect("offered");
+    }
+
+    // Act
+    let unnumbered = inspector(&app).await;
+    let mut refused = linked.clone();
+    refused
+        .handled_keys
+        .push("stack-unavailable:extension-missing".into());
+    records
+        .record_node_follow_up(&second, 1, &linked, &refused)
+        .await
+        .expect("refused");
+    let hand_set = inspector(&app).await;
+
+    // Assert
+    let place = |view: &GraphView, node: &str| view.pull_requests.get(node).map(|line| line.stack);
+    assert_eq!(
+        place(&unnumbered, "first"),
+        Some(NodeStackPlace::Unnumbered)
+    );
+    assert_eq!(
+        place(&unnumbered, "second"),
+        Some(NodeStackPlace::Unnumbered)
+    );
+    assert_eq!(place(&hand_set, "first"), Some(NodeStackPlace::Unnumbered));
+    assert_eq!(place(&hand_set, "second"), Some(NodeStackPlace::HandSet));
 }
 
 /// Gives the repository of `sess` a bare `origin` that already holds the

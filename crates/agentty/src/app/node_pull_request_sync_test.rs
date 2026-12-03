@@ -557,15 +557,12 @@ async fn a_failing_read_backs_off_and_is_said_once_after_three_failures() {
     assert_eq!(read_passes, [0, 1, 3, 7]);
     assert_eq!(outcomes[0], "failed");
     assert_eq!(outcomes[2], "completed", "a pass in backoff reads nothing");
-    assert_eq!(notices.len(), 1, "{notices:?}");
-    assert!(
-        notices[0].starts_with(
-            "[Pull Request] Could not read pull request #1 of node \"api\" 3 times in a row; \
-             Agentty keeps trying less often. Last error: "
-        ),
-        "{notices:?}"
-    );
-    assert!(notices[0].contains("rate limited"), "{notices:?}");
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].starts_with(
+        "[Pull Request] Could not read pull request #1 of node \"api\" 3 times in a row; Agentty \
+         keeps trying less often. Last error: "
+    ));
+    assert!(notices[0].contains("rate limited"));
 }
 
 #[tokio::test]

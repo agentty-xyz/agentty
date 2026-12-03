@@ -66,10 +66,11 @@ async fn task_push_returns_failures_while_retaining_push_notices() {
     // Arrange
     let db = linked_review_request_db().await;
     let mut git_client = push_git_client();
+    crate::test_support::expect_session_common_dir(&mut git_client);
     git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async { Err(GitError::OutputParse("push rejected".into())) })
         });
     let (mut input, _) = metadata_sync_test_input(db, git_client);
@@ -182,10 +183,13 @@ async fn spawned_push_preserves_cancellation_inner_failures_and_join_errors() {
 
     // Arrange
     let mut git_client = push_git_client();
+    crate::test_support::expect_session_common_dir(&mut git_client);
     git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _| Box::pin(async { Err(GitError::OutputParse("push failed".into())) }));
+        .returning(|_, _, _, _, _| {
+            Box::pin(async { Err(GitError::OutputParse("push failed".into())) })
+        });
     let failed_input = push_start_input(db.clone(), git_client).await;
 
     // Act and Assert
@@ -202,10 +206,11 @@ async fn spawned_push_preserves_cancellation_inner_failures_and_join_errors() {
     // Arrange
     let mut git_client = push_git_client();
     let (started, entered) = tokio::sync::oneshot::channel();
+    crate::test_support::expect_session_common_dir(&mut git_client);
     git_client
         .expect_push_session_branch()
         .once()
-        .return_once(move |_, _, _| {
+        .return_once(move |_, _, _, _, _| {
             Box::pin(async move {
                 let _ = started.send(());
 
@@ -370,11 +375,14 @@ async fn metadata_sync_reconciles_live_remote_metadata_without_persisted_baselin
         git_client.expect_repo_url().once().returning(|_| {
             Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
         });
+        crate::test_support::expect_session_common_dir(&mut git_client);
         git_client
             .expect_fetch_remote_branch_commits()
             .once()
-            .withf(|_, remote, base, source| {
-                remote == "origin" && base == "release" && source == "wt/session-id"
+            .withf(|_, url, base, source| {
+                url == crate::test_support::TEST_ORIGIN
+                    && base == "release"
+                    && source == "wt/session-id"
             })
             .returning(|_, _, _, _| Box::pin(async { Ok(("1".repeat(40), "2".repeat(40))) }));
         git_client
@@ -1396,10 +1404,11 @@ fn push_git_client() -> MockGitClient {
 }
 
 fn expect_successful_push(git_client: &mut MockGitClient) {
+    crate::test_support::expect_session_common_dir(git_client);
     git_client
         .expect_push_session_branch()
         .once()
-        .returning(|_, _, _| {
+        .returning(|_, _, _, _, _| {
             Box::pin(async {
                 Ok(ag_git::SessionBranchPush::Pushed {
                     outcome: BranchPushOutcome {
@@ -1549,6 +1558,7 @@ fn metadata_sync_test_input(
     mut git_client: MockGitClient,
 ) -> (PublishedBranchAutoPushInput, Arc<Mutex<SessionTranscript>>) {
     enable_tracing_log_fallback();
+    crate::test_support::expect_session_common_dir(&mut git_client);
     git_client
         .expect_fetch_remote_branch_commits()
         .returning(|_, _, _, _| Box::pin(async { Ok(("1".repeat(40), "2".repeat(40))) }));

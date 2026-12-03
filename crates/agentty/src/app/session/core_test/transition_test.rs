@@ -993,6 +993,7 @@ async fn test_next_tab() {
 /// Expects one worktree creation and materializes the worktree folder on
 /// disk so agent commands can run inside it.
 fn expect_create_worktree_directory(mock_git_client: &mut git::MockGitClient) {
+    crate::test_support::expect_no_origin(mock_git_client);
     mock_git_client
         .expect_create_worktree()
         .times(1)

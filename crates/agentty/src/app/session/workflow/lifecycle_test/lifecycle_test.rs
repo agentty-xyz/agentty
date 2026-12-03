@@ -278,6 +278,22 @@ async fn test_create_session_worktree_uses_local_base_branch_ref() {
             },
         )
         .returning(|_, _, _, _| Box::pin(async { Ok(()) }));
+    // The user's `origin` is a local path, kept since no agent has worked
+    // in the session yet.
+    let local_origin = git::RemoteAddresses {
+        fetch_url: "/srv/origin.git".to_string(),
+        push_urls: vec!["/srv/origin.git".to_string()],
+    };
+    let found = local_origin.clone();
+    mock_git_client
+        .expect_origin_addresses()
+        .once()
+        .withf(|candidate_repo_root| candidate_repo_root == Path::new("/tmp/project"))
+        .returning(move |_| {
+            let found = found.clone();
+
+            Box::pin(async move { Ok(Some(found)) })
+        });
     let services = test_services_with_fs_client(
         &database,
         Arc::new(crate::infra::clock::RealClock),
@@ -289,15 +305,27 @@ async fn test_create_session_worktree_uses_local_base_branch_ref() {
     // Act
     let result = SessionManager::create_session_worktree(
         &services,
+        &session.id,
         folder.as_path(),
         repo_root.as_path(),
-        "wt/session-id",
-        "main",
+        ("wt/session-id", "main"),
     )
     .await;
 
     // Assert
     assert!(result.is_ok());
+    let recorded = database
+        .sessions()
+        .load_session_remote(&session.id)
+        .await
+        .expect("remote record");
+    assert_eq!(
+        recorded,
+        Some(crate::infra::db::SessionRemote {
+            fetch_url: local_origin.fetch_url,
+            push_urls: local_origin.push_urls,
+        })
+    );
 }
 
 #[tokio::test]
@@ -793,6 +821,7 @@ async fn draft_materialization_creates_the_session_worktree() {
     git.expect_find_git_repo_root()
         .once()
         .returning(|path| Box::pin(async move { Some(path) }));
+    crate::test_support::expect_no_origin(&mut git);
     git.expect_create_worktree()
         .once()
         .returning(|_, _, _, _| Box::pin(async { Ok(()) }));

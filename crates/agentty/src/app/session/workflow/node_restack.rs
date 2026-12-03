@@ -81,7 +81,7 @@ impl SessionManager {
         };
         let mut finished = false;
         for row in rows.iter().filter(|row| row.restack.is_some()) {
-            let Some(_lease) = restack_lease(services, &row.id) else {
+            let Some(_lease) = write_lease(services, &row.id) else {
                 continue;
             };
             match Self::settle_restack(services, &row.id).await {
@@ -305,9 +305,10 @@ impl SessionManager {
         let url = git_client
             .remote_url(folder.to_path_buf(), NODE_PUBLISH_REMOTE.to_string())
             .await?;
-        if ag_git::normalize_repo_url(&url) != stage.repo_url {
+        if url != stage.repo_url {
             return Ok(None);
         }
+        let url = stage.repo_url.clone();
 
         let Some(tip) = git_client
             .remote_branch_head(stage.common_dir.clone(), url.clone(), branch.to_string())
@@ -340,7 +341,7 @@ impl SessionManager {
         services: &AppServices,
         plan: &RestackPlan,
     ) -> Result<bool, SessionError> {
-        let Some(_lease) = restack_lease(services, &plan.worktree) else {
+        let Some(_lease) = write_lease(services, &plan.worktree) else {
             return Ok(false);
         };
         let Some(node_id) = Self::begin_restack(services, plan).await? else {
@@ -529,8 +530,8 @@ impl SessionManager {
     }
 }
 
-/// What planning restacks needs about the session: the forge repository
-/// and the address of `origin`, and the common Git directory the host
+/// What planning restacks needs about the session: the forge repository,
+/// and the address of `origin` and the common Git directory the host
 /// recorded.
 struct RestackStage {
     common_dir: PathBuf,
@@ -539,11 +540,11 @@ struct RestackStage {
 }
 
 /// A graph's revision with its progress, as read for one worktree.
-type GraphRead = (ExecutionGraph, ExecutionGraphProgress);
+pub(super) type GraphRead = (ExecutionGraph, ExecutionGraphProgress);
 
 /// Reads the graph of `owner` at the revision of its progress, or `None`
 /// when it is gone.
-async fn read_graph(
+pub(super) async fn read_graph(
     services: &AppServices,
     owner: &TaskWorktreeOwner,
 ) -> Result<Option<GraphRead>, SessionError> {
@@ -559,8 +560,8 @@ async fn read_graph(
 }
 
 /// Takes the Env gate of the worktree `id` for writing, or `None` while
-/// another holds it.
-fn restack_lease(services: &AppServices, id: &TaskWorktreeId) -> Option<EnvironmentLease> {
+/// another holds it, for a host step that changes the worktree's branch.
+pub(super) fn write_lease(services: &AppServices, id: &TaskWorktreeId) -> Option<EnvironmentLease> {
     let writer = services
         .graph_resources
         .environment(&EnvId::TaskWorktree(id.clone()))
@@ -662,10 +663,10 @@ fn bottom_up(facts: impl Iterator<Item = RestackFacts>) -> Vec<RestackFacts> {
 }
 
 /// The full name of the branch of the worktree `id`.
-fn branch_ref(id: &TaskWorktreeId) -> String {
+pub(super) fn branch_ref(id: &TaskWorktreeId) -> String {
     format!("refs/heads/{}", id.branch())
 }
 
 #[cfg(test)]
 #[path = "node_restack_test.rs"]
-mod tests;
+pub(super) mod tests;

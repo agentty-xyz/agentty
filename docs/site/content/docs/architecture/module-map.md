@@ -13,32 +13,32 @@ the module docstrings directly.
 
 ## Workspace Crates
 
-| Crate            | Responsibility                                                   |
-| ---------------- | ---------------------------------------------------------------- |
-| `ag-clipboard`   | Host clipboard reads                                             |
-| `ag-contracts`   | Transport-independent execution types and interfaces             |
-| `ag-runtime`     | Adapter composition and dispatch                                 |
-| `ag-scheduler`   | Shared session admission                                         |
-| `ag-worker`      | Scheduling, cancellation, heartbeats, recovery, execution policy |
-| `ag-agent`       | CLI, app-server, and native harness adapters; policy enforcement |
-| `ag-forge`       | GitHub/GitLab review requests and comments                       |
-| `ag-git`         | Worktrees, captured diff parsing, sync, rebase, merge            |
-| `ag-harness`     | Native model loop, tools, durable sessions                       |
-| `ag-harness-cli` | Companion harness CLI                                            |
-| `ag-noise`       | Noise handshakes and encrypted sessions for remote control       |
-| `ag-protocol`    | Response schemas, parsing, prompt envelopes                      |
-| `ag-relay`       | Embeddable remote-control relay: device streams and admission    |
-| `ag-remote`      | Remote-control protocol, pairing, and the relay link             |
-| `ag-router`      | Structured chat routing and provider transports                  |
-| `ag-session`     | Session models, policies, catalog, lifecycle API                 |
-| `ag-sqlite`      | Shared SQLite open, locked migration, and transaction helpers    |
-| `ag-store`       | Persistence contracts, SQLite adapters, migrations               |
-| `ag-telemetry`   | Content-free spans, async trace context, and opt-in OTLP export  |
-| `ag-tui-text`    | Markdown, forge HTML, terminal diagrams and text layout          |
-| `agentty`        | Application composition and TUI                                  |
-| `testty`         | PTY assertions and visual recordings                             |
-| `ag-release`     | Release planning, archives, installers, notes, and the workflow  |
-| `ag-xtask`       | Workspace maintenance checks                                     |
+| Crate            | Responsibility                                                    |
+| ---------------- | ----------------------------------------------------------------- |
+| `ag-clipboard`   | Host clipboard reads                                              |
+| `ag-contracts`   | Transport-independent execution types and interfaces              |
+| `ag-runtime`     | Adapter composition and dispatch                                  |
+| `ag-scheduler`   | Shared session admission                                          |
+| `ag-worker`      | Scheduling, cancellation, heartbeats, recovery, execution policy  |
+| `ag-agent`       | CLI, app-server, and native harness adapters; policy enforcement  |
+| `ag-forge`       | GitHub/GitLab review requests and comments                        |
+| `ag-git`         | Worktrees, captured diff parsing, sync, rebase, merge, lease push |
+| `ag-harness`     | Native model loop, tools, durable sessions                        |
+| `ag-harness-cli` | Companion harness CLI                                             |
+| `ag-noise`       | Noise handshakes and encrypted sessions for remote control        |
+| `ag-protocol`    | Response schemas, parsing, prompt envelopes                       |
+| `ag-relay`       | Embeddable remote-control relay: device streams and admission     |
+| `ag-remote`      | Remote-control protocol, pairing, and the relay link              |
+| `ag-router`      | Structured chat routing and provider transports                   |
+| `ag-session`     | Session models, policies, catalog, lifecycle API                  |
+| `ag-sqlite`      | Shared SQLite open, locked migration, and transaction helpers     |
+| `ag-store`       | Persistence contracts, SQLite adapters, migrations                |
+| `ag-telemetry`   | Content-free spans, async trace context, and opt-in OTLP export   |
+| `ag-tui-text`    | Markdown, forge HTML, terminal diagrams and text layout           |
+| `agentty`        | Application composition and TUI                                   |
+| `testty`         | PTY assertions and visual recordings                              |
+| `ag-release`     | Release planning, archives, installers, notes, and the workflow   |
+| `ag-xtask`       | Workspace maintenance checks                                      |
 
 All crates live under `crates/`. See
 [`ag-harness` Design](@/docs/architecture/ag-harness-design.md) for its component
@@ -79,7 +79,9 @@ copies from it into each sandboxed session's `CARGO_HOME`.
   and result bindings, `ag-store` versions, evidence, and atomic admission, and
   `ag-worker` dispatch and resource leases. Agentty owns proposal approval, explicit
   launch, wakeups, and adapters into session workers; focused review owns its own graph
-  construction.
+  construction. See
+  [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) for how the
+  pieces connect.
 - Runtime converts presentation state into typed app requests and applies returned
   navigation effects. `app/` does not import runtime handlers or mutate `AppMode`.
 - `App::view_snapshot()` supplies an immutable frontend view. UI projection cannot
@@ -101,8 +103,9 @@ session and what it found in `app/node_pull_request.rs`, reads a session's remot
 decision, worktrees, and bases in `app/session/workflow/node_publish.rs`, pushes a
 worktree that may be published in `app/session/workflow/node_push.rs`, opens, adopts, or
 reads its pull request in `app/session/workflow/node_forge.rs`, polls its state, checks,
-and conflicts beside the review-request pass in `app/node_pull_request_sync.rs`, and
-decides through the stages and steps in `ag-session`.
+and conflicts beside the review-request pass in `app/node_pull_request_sync.rs`, links
+chains of them into stacks in `app/session/workflow/node_stack.rs`, and decides through
+the stages and steps in `ag-session`.
 
 See [Testability Boundaries](@/docs/architecture/testability-boundaries.md) for external
 ports and [Change Recipes](@/docs/architecture/change-recipes.md) for contribution

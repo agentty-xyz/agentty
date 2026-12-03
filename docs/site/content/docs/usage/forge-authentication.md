@@ -33,6 +33,12 @@ it, review watch still sees failing checks and reports that it could not rerun t
 runs `gh pr merge`, so the account needs permission to merge into the base branch; a
 bypass merge also needs the right to bypass its branch protections.
 
+<a id="usage-forge-authentication-gh-stack"></a> Linking the pull requests of nodes
+built on one another into a
+[GitHub stack](@/docs/usage/workflow.md#usage-node-pull-request-stacks) needs the
+optional `gh-stack` extension: `gh extension install github/gh-stack`. Without it, they
+keep the bases Agentty set by hand.
+
 ## GitLab
 
 <a id="usage-forge-authentication-gitlab"></a> Use this setup when the repository remote
@@ -49,3 +55,59 @@ is on GitLab.
 If `glab auth status` says you are authenticated but Agentty still reports a
 push-authentication failure, the missing piece is Git HTTPS credentials rather than
 `glab` authentication.
+
+## Repository Settings Agentty Ignores
+
+<a id="usage-forge-authentication-repository-settings"></a> Agentty pushes and reads the
+remote without the repository's own Git configuration: only your global and system
+configuration apply. A credential helper, `core.askPass` program, proxy, or
+`core.sshCommand` set in the repository's `.git/config` does not apply to Agentty's
+pushes. Agents can write that file, and Agentty pushes outside their sandbox, so such a
+setting would let an agent run a program as you.
+
+Two settings still give one repository its own credentials:
+
+- An HTTPS credential helper scoped to the repository's URL, in your global
+  configuration:
+  `git config --global credential.https://github.com/owner/repo.git.helper <helper>`.
+
+- An SSH key for one repository, through a host alias in `~/.ssh/config`, used as the
+  remote's address:
+
+  ```text
+  Host github-work
+    HostName github.com
+    IdentityFile ~/.ssh/id_work
+  ```
+
+  with the remote set to `git@github-work:owner/repo.git`.
+
+Other repository-level settings, such as `http.extraHeader`, `http.sslCAInfo`, and
+global settings keyed on the repository's folder (`includeIf "gitdir:..."` or
+`onbranch:`), do not apply either; set them globally for the remote's address instead.
+
+A token written into the remote's URL keeps working, and Agentty removes it from the
+messages it writes, but Git itself shows the URL to the programs it starts, so a
+credential helper is the safer place for it.
+
+A session's pushes, its node branches, the check for its remote branch, and the fetch of
+a review's branches reach `origin` only at the addresses Agentty recorded when it made
+the session's worktree, before any agent worked in it. Changing `origin`'s address or
+push address later does not move them, and node branches wait while the session's
+`origin` names another address. A local path inside the project or among the sessions'
+worktrees, where other sessions' agents write, is not recorded. A session with no record
+reads `origin` at its first push and refuses an address on your machine at that point, a
+local path or an SSH address on `localhost`, because a push to a repository on your
+machine runs its hooks there. A branch published to a remote other than `origin` is not
+pushed again.
+
+Every address must be HTTPS, SSH, or a local path, and a relative local path is read
+from the repository's root. A push goes to each push address in turn and stops at the
+first that fails, naming it and the addresses that already took it. The remote-tracking
+branch moves to the pushed commit only from the commit it held before the push, so a
+fetch that moved it meanwhile keeps its commit.
+
+When a session syncs your project's checked-out branch, that branch pushes to the branch
+of its own name on its `pushRemote`, the `remote.pushDefault`, or its upstream's remote,
+read from the repository's configuration; a branch tracking a branch of another name is
+not pushed. A push to a remote other than the upstream's leaves the upstream alone.

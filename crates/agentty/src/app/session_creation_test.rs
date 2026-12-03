@@ -47,6 +47,7 @@ async fn delayed_creation_app_with_attempts(
     git.expect_find_git_repo_root()
         .times(repo_lookups)
         .returning(|path| Box::pin(async move { Some(path) }));
+    crate::test_support::expect_no_origin(&mut git);
     git.expect_create_worktree().times(attempts).returning({
         let release = Arc::clone(&release);
         move |_, _, _, _| {

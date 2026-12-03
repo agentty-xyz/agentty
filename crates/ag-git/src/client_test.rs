@@ -11,6 +11,7 @@ use tempfile::tempdir;
 use crate::client::{GitClient, RealGitClient};
 use crate::hook_support::HostHooks;
 use crate::merge::{SquashMergeOutcome, squash_merge};
+use crate::rebase;
 use crate::rebase::abort_rebase;
 use crate::repo::main_repo_root;
 use crate::sync::{
@@ -20,7 +21,6 @@ use crate::sync::{
     tracked_worktree_status, worktree_status,
 };
 use crate::worktree::create_worktree;
-use crate::{rebase, sync};
 
 /// Canonicalizes a test path for stable comparisons across symlinked
 /// temporary directory roots (for example `/var` vs `/private/var`).
@@ -203,11 +203,18 @@ async fn test_real_git_client_pushes_new_remote_branch() {
     let remote_path = remote_dir.path().to_string_lossy().to_string();
     run_git_command(repo_dir.path(), &["remote", "add", "origin", &remote_path]);
     let client = RealGitClient;
+    let recorded = client
+        .origin_addresses(repo_dir.path().to_path_buf())
+        .await
+        .expect("origin is readable")
+        .expect("origin is configured");
 
     // Act
     let pushed = client
         .push_session_branch(
             repo_dir.path().to_path_buf(),
+            fs::canonicalize(repo_dir.path().join(".git")).expect("Git directory"),
+            recorded,
             "review/new-branch".to_string(),
             crate::SessionPushExpectation::Absent,
         )
@@ -993,18 +1000,6 @@ async fn test_push_current_branch_returns_upstream_reference() {
 
     // Assert
     assert_eq!(upstream_reference, "origin/main");
-}
-
-#[test]
-fn test_is_no_upstream_error_detects_upstream_hint() {
-    // Arrange
-    let detail = "fatal: The current branch main has no upstream branch.";
-
-    // Act
-    let is_no_upstream = sync::is_no_upstream_error(detail);
-
-    // Assert
-    assert!(is_no_upstream);
 }
 
 #[test]

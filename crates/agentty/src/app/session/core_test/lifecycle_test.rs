@@ -503,6 +503,7 @@ async fn test_create_session_cleans_up_on_error() {
             let repo_root = repo_root.clone();
             Box::pin(async move { Some(repo_root) })
         });
+    crate::test_support::expect_no_origin(&mut mock_git_client);
     mock_git_client
         .expect_create_worktree()
         .times(1)

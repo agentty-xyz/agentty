@@ -2143,6 +2143,7 @@ async fn a_brief_shows_where_a_nodes_pull_request_stands_in_the_hosts_words() {
             1,
             &NodePullRequestStatus {
                 is_draft: true,
+                pushed_commit: Some(commit.into()),
                 refreshed_at: 4_102_444_800,
                 status_summary: Some("checks failing".into()),
             },

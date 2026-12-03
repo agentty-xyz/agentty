@@ -34,6 +34,7 @@ pub(crate) mod graph_view;
 mod link_copy;
 mod merge_queue;
 mod message_admission;
+mod node_commit;
 #[cfg_attr(
     not(test),
     expect(

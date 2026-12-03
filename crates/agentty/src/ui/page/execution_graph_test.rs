@@ -5,7 +5,7 @@ use ag_protocol::{ProtocolRequestProfile, QuestionItem};
 use ag_session::{
     ExecutionGraphStatus, ForgeKind, GraphBlockedReason, GraphCompletionGate, GraphDependency,
     GraphNodeStatus, GraphNodeWithdrawal, GraphWorkspaceAccess, NodePullRequestLine,
-    NodePullRequestState,
+    NodePullRequestState, NodeStackPlace,
 };
 use ag_tui_text::text_util::wrap_lines_breaking_long_words;
 use ratatui::Terminal;
@@ -18,6 +18,7 @@ use super::{
     pull_request_rows_before, render, render_details,
 };
 use crate::domain::input::InputState;
+use crate::domain::node_commit::{NodeCommitAttempt, NodeCommitProgress, NodeCommitStep};
 use crate::presentation::execution_graph::tests::{graph_view, parked_owner_view};
 use crate::presentation::execution_graph::{GraphEditKind, GraphEditor, GraphViewOutput};
 use crate::presentation::graph_chat::gate_label;
@@ -882,7 +883,7 @@ fn pull_request_line(text: &str) -> NodePullRequestLine {
         forge: Some(ForgeKind::GitHub),
         is_draft: true,
         problem: None,
-        stack_number: None,
+        stack: NodeStackPlace::Alone,
         state: NodePullRequestState::Open,
         text: text.into(),
         url: Some("https://github.com/acme/repo/pull/12".into()),
@@ -931,8 +932,8 @@ fn the_selected_node_stays_in_view_below_pull_request_rows() {
 fn details_name_the_pull_request_its_address_base_and_stack() {
     // Arrange
     let mut view = graph_view();
-    let mut line = pull_request_line("PR #12 draft · checks running");
-    line.stack_number = Some(7);
+    let mut line = pull_request_line("PR #12 draft · checks running · stack 7");
+    line.stack = NodeStackPlace::Stack(7);
     view.pull_requests.insert("first".into(), line);
 
     // Act
@@ -942,10 +943,81 @@ fn details_name_the_pull_request_its_address_base_and_stack() {
 
     // Assert
     assert!(shown.contains(
-        "Pull request: PR #12 draft · checks running\nAddress: \
-         https://github.com/acme/repo/pull/12\nBase: main\nStack: 7\n"
+        "Pull request: PR #12 draft · checks running · stack 7\nAddress: \
+         https://github.com/acme/repo/pull/12\nBase: main (stack 7)\n"
     ));
     assert!(!other.contains("Pull request:"));
+}
+
+#[test]
+fn details_name_a_base_outside_a_stack_and_a_forge_without_stacks() {
+    // Arrange
+    let cases = [
+        (
+            NodeStackPlace::HandSet,
+            "Base: wt/s-api (base set by hand)\n",
+        ),
+        (
+            NodeStackPlace::LeftOut,
+            "Base: wt/s-api (not in a stack: GitHub stacks are a line)\n",
+        ),
+        (
+            NodeStackPlace::NoStacks,
+            "Base: wt/s-api (GitLab has no stacks; the merge request targets the branch it builds \
+             on)\n",
+        ),
+    ];
+
+    for (place, expected) in cases {
+        let mut view = graph_view();
+        let mut line = pull_request_line("PR #12 draft");
+        line.base = "wt/s-api".into();
+        line.stack = place;
+        view.pull_requests.insert("first".into(), line);
+
+        // Act
+        let shown = details(&view);
+
+        // Assert
+        assert!(shown.contains(expected), "{place:?} should show {expected}");
+    }
+}
+
+#[test]
+fn a_node_that_is_committing_shows_its_step_on_its_row_and_its_attempts_in_its_details() {
+    // Arrange
+    let mut view = graph_view();
+    view.commits.insert(
+        "first".into(),
+        NodeCommitProgress {
+            attempts: vec![NodeCommitAttempt {
+                error: "git hook run pre-commit: ruff....Failed".into(),
+                max_attempts: 10,
+                number: 1,
+            }],
+            step: NodeCommitStep::Resolving {
+                attempt: 1,
+                max_attempts: 10,
+            },
+        },
+    );
+
+    // Act
+    let list = node_list(&view, &view.node_order(), 80);
+    let shown = details(&view);
+    view.selected_node = 1;
+    let other = details(&view);
+
+    // Assert
+    assert_eq!(
+        list,
+        "> first: Succeeded, fixing a commit failure, attempt 1/10\n  second: Pending\n"
+    );
+    assert!(shown.contains(
+        "Commit: fixing a commit failure, attempt 1/10\nCommit attempt 1/10 failed: git hook run \
+         pre-commit: ruff....Failed\n"
+    ));
+    assert!(!other.contains("Commit"));
 }
 
 #[test]
@@ -963,7 +1035,7 @@ fn a_pull_request_without_an_address_shows_no_address_and_no_stack() {
 
     // Assert
     assert!(shown.contains("Pull request: pushed, no pull request yet\nBase: main\n"));
-    assert!(!shown.contains("Address:") && !shown.contains("Stack:"));
+    assert!(!shown.contains("Address:") && !shown.contains("Base: main ("));
 }
 
 #[test]

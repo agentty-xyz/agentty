@@ -352,11 +352,7 @@ impl NodePullRequestPoller {
             .schedule
             .record(&target.key(), pass_index, PollOutcome::Failed);
         let detail = error.detail_message();
-        tracing::warn!(
-            failures,
-            error = detail,
-            "Reading a node's pull request failed"
-        );
+        tracing::warn!(failures, error = detail, "Node pull request read failed");
         if failures == FAILURE_NOTICE_THRESHOLD {
             let notice = format!(
                 "Could not read {} {} of node \"{}\" {failures} times in a row; Agentty keeps \

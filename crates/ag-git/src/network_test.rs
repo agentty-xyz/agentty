@@ -354,18 +354,23 @@ fn an_unknown_object_format_is_refused() {
 }
 
 #[test]
-fn only_what_an_https_address_carries_before_its_host_is_secret() {
+fn only_what_a_non_ssh_address_carries_before_its_host_is_secret() {
     // Arrange
-    let cases: [(&str, &[&str]); 8] = [
+    let cases: [(&str, &[&str]); 10] = [
         (
             "https://user:token@github.com/o/r.git",
             &["user:token", "token"],
         ),
         ("https://token@github.com/o/r.git", &["token"]),
+        (
+            "http://user:token@example.com/r.git",
+            &["user:token", "token"],
+        ),
         ("https://user:@github.com/o/r.git", &["user:"]),
         ("https://@github.com/o/r.git", &[]),
         ("https://github.com/o/r.git", &[]),
         ("https://github.com/o/a@b.git", &[]),
+        ("ftp://user:pw@example.com/r.git", &["user:pw", "pw"]),
         ("ssh://git@github.com/o/r.git", &[]),
         ("git@github.com:o/r.git", &[]),
     ];
@@ -522,4 +527,105 @@ async fn linked_objects_or_another_common_directory_are_refused() {
         "{pushed:?}"
     );
     assert_eq!(recorded.expect("recorded"), other.git_dir());
+}
+
+/// How many objects the repository at `repo` holds, loose and packed.
+fn object_count(repo: &Path) -> u64 {
+    output(repo, &["count-objects", "-v"])
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .filter(|(key, _)| matches!(*key, "count" | "in-pack"))
+        .map(|(_, value)| value.parse::<u64>().expect("number"))
+        .sum()
+}
+
+#[tokio::test]
+async fn a_fetch_negotiates_with_the_repository_s_branches_and_receives_only_what_is_new() {
+    // Arrange: `origin` holds a long history the repository already has as
+    // a remote-tracking branch, and then one commit more.
+    let repositories = Repositories::new("sha1");
+    let history = (0..60)
+        .map(|index| {
+            let message = format!("commit {index}");
+            let parent = if index == 0 {
+                "from refs/heads/main^0\n"
+            } else {
+                ""
+            };
+
+            format!(
+                "commit refs/heads/main\ncommitter T <t@example.com> {index} +0000\ndata \
+                 {}\n{message}\n{parent}M 100644 inline file{index}.txt\ndata 2\nx\n\n",
+                message.len()
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let mut importer = Command::new("git")
+        .args(["fast-import", "--quiet"])
+        .current_dir(&repositories.origin)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("fast-import runs");
+    std::io::Write::write_all(
+        &mut importer.stdin.take().expect("stdin"),
+        history.as_bytes(),
+    )
+    .expect("history written");
+    assert!(importer.wait().expect("fast-import ends").success());
+    git(
+        &repositories.local,
+        &[
+            "fetch",
+            "-q",
+            &repositories.origin(),
+            "main:refs/remotes/origin/main",
+        ],
+    );
+    let clone = repositories.directory.path().join("clone");
+    git(
+        repositories.directory.path(),
+        &["clone", "-q", &repositories.origin(), path(&clone)],
+    );
+    git(
+        &clone,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "theirs",
+        ],
+    );
+    git(&clone, &["push", "-q", "origin", &format!("HEAD:{BRANCH}")]);
+    let theirs = output(&clone, &["rev-parse", "HEAD"]);
+    let before = object_count(&repositories.local);
+
+    // Act
+    let tip = RealGitClient
+        .fetch_branch_tip(repositories.git_dir(), repositories.origin(), BRANCH.into())
+        .await;
+
+    // Assert
+    assert_eq!(tip.expect("fetched"), Some(theirs));
+    let received = object_count(&repositories.local) - before;
+    assert!(received <= 5, "received {received} objects");
+}
+
+#[test]
+fn a_message_shows_no_control_character_and_is_cut() {
+    // Arrange
+    let long = "x".repeat(1000);
+
+    // Act
+    let shown = super::printable("a\u{1b}[31mb\nc\td");
+    let cut = super::printable(&long);
+
+    // Assert
+    assert_eq!(shown, "a[31mb cd");
+    assert_eq!(cut.chars().count(), crate::REMOTE_LINES_MAX_CHARS);
 }

@@ -45,9 +45,8 @@ async fn a_remote_agentty_cannot_publish_to_is_read_and_nothing_else_is() {
     ] {
         // Arrange: no store table the run could read is left.
         let mut fixture = publishing(None).await;
-        fixture
-            .services
-            .set_git_client(Arc::new(remote_at(repo_url, None)));
+        record_remote_at(&fixture, repo_url).await;
+        fixture.services.set_git_client(Arc::new(refused_as(None)));
         move_tables(&fixture, &[MOVE_DECISIONS, MOVE_WORKTREES]).await;
 
         // Act
@@ -66,9 +65,7 @@ async fn a_remote_agentty_cannot_publish_to_is_read_and_nothing_else_is() {
 async fn without_a_decision_the_remote_and_the_decision_are_all_that_is_read() {
     // Arrange: the decision is the only store table left.
     let mut fixture = publishing(None).await;
-    fixture
-        .services
-        .set_git_client(Arc::new(remote_at(&format!("{REPOSITORY}.git"), None)));
+    fixture.services.set_git_client(Arc::new(refused_as(None)));
     move_tables(&fixture, &[MOVE_WORKTREES]).await;
 
     // Act
@@ -82,14 +79,12 @@ async fn without_a_decision_the_remote_and_the_decision_are_all_that_is_read() {
 async fn a_declined_decision_a_repointed_remote_or_an_allowed_one_is_found() {
     // Arrange
     let mut declined = publishing(Some(false)).await;
-    declined
-        .services
-        .set_git_client(Arc::new(remote_at(&format!("{REPOSITORY}.git"), None)));
+    declined.services.set_git_client(Arc::new(refused_as(None)));
     let mut repointed = publishing(Some(true)).await;
-    repointed.services.set_git_client(Arc::new(remote_at(
-        "https://github.com/other/repo.git",
-        None,
-    )));
+    record_remote_at(&repointed, "https://github.com/other/repo.git").await;
+    repointed
+        .services
+        .set_git_client(Arc::new(refused_as(None)));
     let allowed = publishing(Some(true)).await;
 
     // Act
@@ -136,9 +131,6 @@ async fn a_remote_git_refuses_to_push_to_is_the_problem_before_any_decision_is_r
         let mut fixture = publishing(None).await;
         let mut git_client = ag_git::MockGitClient::new();
         git_client
-            .expect_repo_url()
-            .returning(|_| Box::pin(async { Ok(format!("{REPOSITORY}.git")) }));
-        git_client
             .expect_remote_refusal()
             .returning(move |_, _| Box::pin(async move { Ok(Some(refusal)) }));
         fixture.services.set_git_client(Arc::new(git_client));
@@ -153,6 +145,37 @@ async fn a_remote_git_refuses_to_push_to_is_the_problem_before_any_decision_is_r
             held(NodePublishStatus::Problem(problem)),
             "{refusal:?}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_recorded_remote_that_pushes_elsewhere_than_it_fetches_from_is_the_problem() {
+    for (push_urls, problem) in [
+        (
+            "https://github.com/owner/fork.git",
+            NodePublishProblem::PushUrlDiffers,
+        ),
+        (
+            "https://github.com/owner/repo.git\nhttps://github.com/owner/fork.git",
+            NodePublishProblem::SeveralUrls,
+        ),
+    ] {
+        // Arrange: the folder's own configuration is not refused.
+        let mut fixture = publishing(Some(true)).await;
+        record_remote_at(&fixture, "https://github.com/owner/repo.git").await;
+        sqlx::query("UPDATE session SET remote_push_urls = ? WHERE id = ?")
+            .bind(push_urls)
+            .bind(SESSION)
+            .execute(&fixture.pool)
+            .await
+            .expect("push addresses recorded");
+        fixture.services.set_git_client(Arc::new(refused_as(None)));
+
+        // Act
+        let found = find(&fixture).await;
+
+        // Assert
+        assert_eq!(found, held(NodePublishStatus::Problem(problem)));
     }
 }
 
@@ -187,14 +210,14 @@ async fn a_read_the_session_needs_that_fails_is_a_wait_that_says_so() {
         .services
         .set_git_client(Arc::new(git_client));
     let mut no_address = publishing(Some(true)).await;
-    let mut git_client = ag_git::MockGitClient::new();
-    git_client
-        .expect_remote_refusal()
-        .returning(|_, _| Box::pin(async { Ok(None) }));
-    git_client
-        .expect_repo_url()
-        .returning(|_| Box::pin(async { Err(git_error()) }));
-    no_address.services.set_git_client(Arc::new(git_client));
+    no_address
+        .services
+        .set_git_client(Arc::new(refused_as(None)));
+    move_tables(
+        &no_address,
+        &["ALTER TABLE session RENAME COLUMN remote_fetch_url TO fetch_url_moved"],
+    )
+    .await;
     let no_decision = publishing(None).await;
     move_tables(&no_decision, &[MOVE_DECISIONS]).await;
 
@@ -219,6 +242,15 @@ pub(in crate::app::session::workflow) async fn publishing(is_enabled: Option<boo
     let origin = origin.to_str().expect("UTF-8 origin");
     fixture.git(&["clone", "--quiet", "--bare", ".", origin]);
     fixture.git(&["remote", "add", "origin", origin]);
+    // As the host does when it makes the session's worktree.
+    crate::app::node_pull_request::record_session_remote(
+        fixture.services.db(),
+        &RealGitClient,
+        SESSION,
+        (fixture.repository.clone(), &fixture.base),
+    )
+    .await
+    .expect("remote record");
     fixture
         .services
         .set_review_request_client(Arc::new(drafting_forge(Vec::new())));
@@ -323,6 +355,13 @@ pub(in crate::app::session::workflow) fn drafting_forge_with_checks(
 
             Box::pin(async move { Ok(head) })
         });
+    forge.expect_link_stack().returning(|_, _| {
+        Box::pin(async {
+            Ok(ag_forge::StackLinkOutcome::Linked {
+                stack_number: Some(1),
+            })
+        })
+    });
 
     forge
 }
@@ -344,25 +383,30 @@ pub(in crate::app::session::workflow) fn created(
     }
 }
 
-/// Git whose `origin` is at `repo_url` and refused as `refusal`, each read
-/// once, and nothing else unless a test adds it.
-pub(in crate::app::session::workflow) fn remote_at(
-    repo_url: &str,
+/// Git whose `origin` is refused as `refusal`, read once, and nothing else
+/// unless a test adds it.
+pub(in crate::app::session::workflow) fn refused_as(
     refusal: Option<ag_git::RemoteRefusal>,
 ) -> ag_git::MockGitClient {
-    let repo_url = repo_url.to_string();
     let mut git_client = ag_git::MockGitClient::new();
     git_client
         .expect_remote_refusal()
         .times(1)
         .returning(move |_, _| Box::pin(async move { Ok(refusal) }));
-    git_client.expect_repo_url().times(1).returning(move |_| {
-        let repo_url = repo_url.clone();
-
-        Box::pin(async move { Ok(repo_url) })
-    });
 
     git_client
+}
+
+/// Replaces the address the host recorded for the fixture session's
+/// `origin` with `url`, for fetches and pushes alike.
+pub(in crate::app::session::workflow) async fn record_remote_at(fixture: &Fixture, url: &str) {
+    sqlx::query("UPDATE session SET remote_fetch_url = ?, remote_push_urls = ? WHERE id = ?")
+        .bind(url)
+        .bind(url)
+        .bind(SESSION)
+        .execute(&fixture.pool)
+        .await
+        .expect("remote recorded");
 }
 
 /// Runs each of the `moves`, which move a table aside.
@@ -485,7 +529,7 @@ async fn a_worktree_waits_for_its_record_its_changes_its_branch_and_clean_commit
             NodePublishWait::NothingToPublish,
             NodePublishWait::Uncommitted,
             NodePublishWait::OtherBranch,
-            NodePublishWait::UncleanCommitMessage,
+            NodePublishWait::ForeignUncleanCommit,
         ]
         .map(waits)
     );
@@ -989,8 +1033,8 @@ async fn a_ready_range_is_read_again_once_its_head_or_its_base_differs() {
     );
 
     // Assert
-    assert_eq!(again[&api], waits(NodePublishWait::UncleanCommitMessage));
-    assert_eq!(again[&ui], waits(NodePublishWait::UncleanCommitMessage));
+    assert_eq!(again[&api], waits(NodePublishWait::ForeignUncleanCommit));
+    assert_eq!(again[&ui], waits(NodePublishWait::ForeignUncleanCommit));
 }
 
 #[tokio::test]
@@ -1395,6 +1439,8 @@ fn real_git_with_range_and_hook(
         .returning(|folder, common_dir| RealGitClient.object_store_refusal(folder, common_dir));
     git.expect_repository_common_dir()
         .returning(|folder| RealGitClient.repository_common_dir(folder));
+    git.expect_origin_addresses()
+        .returning(|folder| RealGitClient.origin_addresses(folder));
     match range {
         Some(range) => {
             git.expect_read_commit_range().returning(move |_, _, _| {
@@ -1496,4 +1542,84 @@ async fn a_decision_whose_identity_changed_during_the_run_holds_the_push() {
 
     // Assert
     assert_eq!(statuses(found)[&api], waits(NodePublishWait::NotConsented));
+}
+
+#[tokio::test]
+async fn a_remote_that_changed_during_the_run_holds_the_push() {
+    // Arrange: `api` was found ready under the address the session recorded
+    // at the start of the run; the record names another by the time the
+    // worktree is about to be pushed.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = committed_worktree(&fixture, "api", "main").await;
+    let previous =
+        SessionNodePublishStatus::Worktrees([(api.clone(), ready_at(&fixture, &api).await)].into());
+    let pool = fixture.pool.clone();
+    let change: AfterCleanRead = Arc::new(move || {
+        let pool = pool.clone();
+
+        Box::pin(async move {
+            sqlx::query("UPDATE session SET remote_fetch_url = ?, remote_push_urls = ?")
+                .bind(format!("{REPOSITORY}.git"))
+                .bind(format!("{REPOSITORY}.git"))
+                .execute(&pool)
+                .await
+                .expect("remote recorded");
+        })
+    });
+    fixture
+        .services
+        .set_git_client(Arc::new(real_git_with_range_and_hook(None, Some(change))));
+
+    // Act
+    let found = find_after(&fixture, &previous).await.status;
+
+    // Assert
+    assert_eq!(statuses(found)[&api], waits(NodePublishWait::NotConsented));
+}
+
+#[tokio::test]
+async fn a_decision_declined_during_the_run_holds_the_push() {
+    // Arrange: `api` was found ready while publishing was allowed; the user
+    // declines before the worktree is about to be pushed.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = committed_worktree(&fixture, "api", "main").await;
+    let previous =
+        SessionNodePublishStatus::Worktrees([(api.clone(), ready_at(&fixture, &api).await)].into());
+    let db = fixture.services.db().clone();
+    let change: AfterCleanRead = Arc::new(move || {
+        let db = db.clone();
+
+        Box::pin(async move {
+            db.node_pull_requests()
+                .record_session_node_publish(&SessionNodePublish {
+                    session_id: SESSION.into(),
+                    remote_name: "origin".into(),
+                    repository_url: REPOSITORY.into(),
+                    is_enabled: false,
+                    identity: Some(allowed_identity()),
+                    decided_at: 2,
+                })
+                .await
+                .expect("a decision");
+        })
+    });
+    fixture
+        .services
+        .set_git_client(Arc::new(real_git_with_range_and_hook(None, Some(change))));
+
+    // Act
+    let found = find_after(&fixture, &previous).await.status;
+
+    // Assert
+    assert_eq!(statuses(found)[&api], waits(NodePublishWait::Declined));
 }

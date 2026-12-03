@@ -53,6 +53,7 @@ async fn test_run_agent_assist_uses_injected_run_client_and_records_usage_under_
         folder: temp_directory.path().to_path_buf(),
         git_client: Arc::new(MockGitClient::new()),
         id: "session-id".to_string(),
+        node_commit: None,
         run_client: run_client.clone(),
         session_agent: AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55),
         session_update_versions: Arc::default(),

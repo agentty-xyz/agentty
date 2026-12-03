@@ -2,7 +2,7 @@
 //! terms, per forge, and carries the stored address and stack unchanged.
 
 use super::NodePullRequestLine;
-use crate::{ForgeKind, NodePullRequest, NodePullRequestState, TaskWorktreeId};
+use crate::{ForgeKind, NodePullRequest, NodePullRequestState, NodeStackPlace, TaskWorktreeId};
 
 /// A record in `state`, with the pull request `display_id` of `forge` when
 /// both are given.
@@ -66,7 +66,7 @@ fn each_state_is_worded_per_forge() {
 
     for (state, found, is_draft, expected) in cases {
         // Act
-        let line = NodePullRequestLine::of(&record(state, found, is_draft));
+        let line = NodePullRequestLine::of(&record(state, found, is_draft), NodeStackPlace::Alone);
 
         // Assert
         assert_eq!(line.text, expected, "{state:?} {found:?} {is_draft}");
@@ -86,16 +86,48 @@ fn the_line_carries_the_stored_base_address_and_stack() {
         true,
     );
     stored.base_branch = "wt/s-base".into();
-    stored.stack_number = Some(3);
 
     // Act
-    let line = NodePullRequestLine::of(&stored);
+    let line = NodePullRequestLine::of(&stored, NodeStackPlace::Stack(3));
 
     // Assert
     assert_eq!(line.base, "wt/s-base");
     assert_eq!(line.url.as_deref(), Some("https://forge.test/#7"));
-    assert_eq!(line.stack_number, Some(3));
+    assert_eq!(line.stack, NodeStackPlace::Stack(3));
     assert_eq!(line.problem, None);
+}
+
+#[test]
+fn the_row_says_the_stack_place_on_a_forge_with_stacks() {
+    // Arrange
+    let github = Some(("#7", ForgeKind::GitHub));
+    let gitlab = Some(("!7", ForgeKind::GitLab));
+    let cases = [
+        (github, NodeStackPlace::Alone, "PR #7"),
+        (github, NodeStackPlace::Stack(3), "PR #7 · stack 3"),
+        (github, NodeStackPlace::HandSet, "PR #7 · base set by hand"),
+        (
+            github,
+            NodeStackPlace::LeftOut,
+            "PR #7 · not in a stack: GitHub stacks are a line",
+        ),
+        (gitlab, NodeStackPlace::NoStacks, "MR !7"),
+    ];
+
+    for (found, place, expected) in cases {
+        let mut stored = record(NodePullRequestState::Open, found, false);
+        stored.problem = Some("stuck".into());
+
+        // Act
+        let line = NodePullRequestLine::of(&stored, place);
+
+        // Assert
+        assert_eq!(
+            line.text,
+            format!("{expected} · problem: stuck"),
+            "{place:?}"
+        );
+    }
 }
 
 #[test]
@@ -108,8 +140,8 @@ fn what_the_host_read_follows_only_an_open_pull_request() {
     merged.status_summary = Some("checks running".into());
 
     // Act
-    let open = NodePullRequestLine::of(&open);
-    let merged = NodePullRequestLine::of(&merged);
+    let open = NodePullRequestLine::of(&open, NodeStackPlace::Alone);
+    let merged = NodePullRequestLine::of(&merged, NodeStackPlace::Alone);
 
     // Assert
     assert_eq!(open.text, "PR #12 draft · 2 checks failed");
@@ -136,7 +168,7 @@ fn a_stuck_publish_says_its_problem_in_every_state() {
         stuck.problem = Some(problem.into());
 
         // Act
-        let line = NodePullRequestLine::of(&stuck);
+        let line = NodePullRequestLine::of(&stuck, NodeStackPlace::Alone);
 
         // Assert
         assert_eq!(line.text, format!("{expected} · problem: {problem}"));
@@ -157,7 +189,7 @@ fn stored_text_never_adds_a_row_to_a_view() {
     stored.base_branch = "ma\nin".into();
 
     // Act
-    let line = NodePullRequestLine::of(&stored);
+    let line = NodePullRequestLine::of(&stored, NodeStackPlace::Alone);
 
     // Assert
     assert_eq!(
@@ -170,11 +202,14 @@ fn stored_text_never_adds_a_row_to_a_view() {
 
 /// The line of an open pull request `display_id` on `forge`.
 fn open_line(display_id: &str, forge: ForgeKind, is_draft: bool) -> NodePullRequestLine {
-    NodePullRequestLine::of(&record(
-        NodePullRequestState::Open,
-        Some((display_id, forge)),
-        is_draft,
-    ))
+    NodePullRequestLine::of(
+        &record(
+            NodePullRequestState::Open,
+            Some((display_id, forge)),
+            is_draft,
+        ),
+        NodeStackPlace::Alone,
+    )
 }
 
 #[test]
@@ -187,8 +222,11 @@ fn no_open_pull_request_adds_no_clause() {
         NodePullRequestState::Merged,
         NodePullRequestState::Closed,
     ]
-    .map(|state| NodePullRequestLine::of(&record(state, found, true)));
-    let identityless = NodePullRequestLine::of(&record(NodePullRequestState::Open, None, true));
+    .map(|state| NodePullRequestLine::of(&record(state, found, true), NodeStackPlace::Alone));
+    let identityless = NodePullRequestLine::of(
+        &record(NodePullRequestState::Open, None, true),
+        NodeStackPlace::Alone,
+    );
 
     // Act
     let none = NodePullRequestLine::stay_open_clause([]);

@@ -322,6 +322,9 @@ pub(super) fn setup_mock_worktree_expectations(mock: &mut git::MockGitClient, re
             let repo_root = find_repo_root.clone();
             Box::pin(async move { Some(repo_root) })
         });
+    mock.expect_origin_addresses()
+        .times(0..)
+        .returning(|_| Box::pin(async { Ok(None) }));
     mock.expect_create_worktree()
         .times(0..)
         .returning(|_, worktree_path, _, _| {

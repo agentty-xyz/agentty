@@ -270,6 +270,15 @@ pub struct SessionFocusedReviewRow {
     pub text: String,
 }
 
+/// The addresses of a session's remote as the host recorded them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionRemote {
+    /// The address the remote fetches from.
+    pub fetch_url: String,
+    /// The addresses a push goes to, in order; none holds a line break.
+    pub push_urls: Vec<String>,
+}
+
 /// Session-focused persistence boundary used by app orchestration and tests.
 #[async_trait]
 pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
@@ -618,6 +627,19 @@ pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
         id: &str,
         common_dir: &str,
     ) -> Result<Option<String>, DbError>;
+
+    /// Loads the remote addresses the host recorded for the session, if it
+    /// recorded them.
+    async fn load_session_remote(&self, id: &str) -> Result<Option<SessionRemote>, DbError>;
+
+    /// Records `remote` as the session's remote addresses unless they are
+    /// recorded already, and returns the ones the session holds afterwards:
+    /// the first record stands.
+    async fn record_session_remote(
+        &self,
+        id: &str,
+        remote: &SessionRemote,
+    ) -> Result<Option<SessionRemote>, DbError>;
 
     /// Updates the status for a session row and opens or closes the persisted
     /// cumulative active-work interval when crossing the `InProgress`
@@ -2284,6 +2306,49 @@ WHERE id = ? AND repository_common_dir IS NULL
         .await?;
 
         self.load_session_repository_common_dir(id).await
+    }
+
+    async fn load_session_remote(&self, id: &str) -> Result<Option<SessionRemote>, DbError> {
+        let row = sqlx::query!(
+            r"SELECT remote_fetch_url, remote_push_urls FROM session WHERE id = ?",
+            id
+        )
+        .fetch_optional(&self.0)
+        .await?;
+
+        Ok(row.and_then(|row| {
+            Some(SessionRemote {
+                fetch_url: row.remote_fetch_url?,
+                push_urls: row
+                    .remote_push_urls?
+                    .lines()
+                    .filter(|url| !url.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+            })
+        }))
+    }
+
+    async fn record_session_remote(
+        &self,
+        id: &str,
+        remote: &SessionRemote,
+    ) -> Result<Option<SessionRemote>, DbError> {
+        let push_urls = remote.push_urls.join("\n");
+        sqlx::query!(
+            r"
+UPDATE session
+SET remote_fetch_url = ?, remote_push_urls = ?
+WHERE id = ? AND remote_fetch_url IS NULL
+",
+            remote.fetch_url,
+            push_urls,
+            id
+        )
+        .execute(&self.0)
+        .await?;
+
+        self.load_session_remote(id).await
     }
 
     async fn load_session_published_commit(&self, id: &str) -> Result<Option<String>, DbError> {

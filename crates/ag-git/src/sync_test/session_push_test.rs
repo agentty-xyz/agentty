@@ -5,15 +5,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use mockall::predicate::function;
 use tempfile::{TempDir, tempdir};
 
-use super::support::async_git_output;
 use crate::error::GitError;
-use crate::repo::{AsyncGitCommand, MockAsyncGitCommandRunner};
+use crate::remote::{RemoteAddresses, origin_addresses};
+use crate::repo::ProcessAsyncGitCommandRunner;
 use crate::sync::{
-    BranchPushOutcome, SessionBranchPush, SessionPushExpectation, push_session_branch,
-    push_session_branch_with_runner,
+    BranchPushOutcome, SessionBranchPush, SessionPushExpectation, TrackingRef, once_held,
+    push_session_branch, write_upstream,
 };
 
 /// Branch the session publishes.
@@ -103,10 +102,47 @@ impl Remote {
         .to_string()
     }
 
+    /// The session checkout's common Git directory, as the host records it.
+    fn git_dir(&self) -> PathBuf {
+        std::fs::canonicalize(self.local.join(".git")).expect("Git directory")
+    }
+
+    /// The addresses of `origin` as the host records them now.
+    async fn record(&self) -> Result<RemoteAddresses, GitError> {
+        Ok(origin_addresses(self.local.clone())
+            .await?
+            .expect("origin is configured"))
+    }
+
+    /// Pushes to the addresses `origin` has now, as if the host recorded
+    /// them just before.
+    async fn try_push(
+        &self,
+        expectation: SessionPushExpectation,
+    ) -> Result<SessionBranchPush, GitError> {
+        let recorded = self.record().await?;
+
+        self.push_to(recorded, expectation).await
+    }
+
+    /// Pushes to the `recorded` addresses, whatever `origin` has now.
+    async fn push_to(
+        &self,
+        recorded: RemoteAddresses,
+        expectation: SessionPushExpectation,
+    ) -> Result<SessionBranchPush, GitError> {
+        push_session_branch(
+            self.local.clone(),
+            self.git_dir(),
+            recorded,
+            BRANCH.to_string(),
+            expectation,
+        )
+        .await
+    }
+
     async fn push(&self, expectation: SessionPushExpectation) -> SessionBranchPush {
-        push_session_branch(self.local.clone(), BRANCH.to_string(), expectation)
-            .await
-            .expect("push runs")
+        self.try_push(expectation).await.expect("push runs")
     }
 }
 
@@ -347,98 +383,6 @@ async fn a_branch_deleted_since_the_last_push_is_reported_missing() {
     assert_eq!(remote.remote_head(), "", "nothing recreated it");
 }
 
-#[tokio::test]
-async fn a_push_that_fails_otherwise_is_an_error_naming_git_push() {
-    // Arrange: a remote that rejects the update for another reason.
-    let outputs = [
-        (
-            1,
-            "!\tHEAD:refs/heads/wt/session1\t[remote rejected] (hook declined)\n",
-        ),
-        (
-            1,
-            "!\tHEAD:refs/heads/wt/session1\t[rejected] (non-fast-forward)\n",
-        ),
-        (0, "unexpected output"),
-    ];
-
-    for (exit_code, stdout) in outputs {
-        let mut runner = MockAsyncGitCommandRunner::new();
-        let answers = [
-            ("rev-parse", async_git_output(0, "main\n", "")),
-            ("config", async_git_output(1, "", "")),
-            (
-                "rev-parse",
-                async_git_output(0, format!("{}\n", "a".repeat(40)), ""),
-            ),
-            ("push", async_git_output(exit_code, stdout, "rejected")),
-        ];
-        let mut sequence = mockall::Sequence::new();
-        for (command, answer) in answers {
-            runner
-                .expect_run()
-                .with(function(move |run: &AsyncGitCommand| {
-                    run.arguments.first().is_some_and(|first| first == command)
-                }))
-                .once()
-                .in_sequence(&mut sequence)
-                .return_once(move |_| Box::pin(async move { Ok(answer) }));
-        }
-
-        // Act: with an expectation, a non-fast-forward is no lease refusal.
-        let pushed = push_session_branch_with_runner(
-            PathBuf::from("repo"),
-            BRANCH.to_string(),
-            SessionPushExpectation::Commit("b".repeat(40)),
-            &runner,
-        )
-        .await;
-
-        // Assert
-        assert!(
-            matches!(&pushed, Err(GitError::CommandFailed { stderr, .. }) if stderr.contains("Git push failed")),
-            "{stdout}: {pushed:?}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_head_git_cannot_name_stops_before_any_push() {
-    // Arrange: `rev-parse` names no commit.
-    let mut runner = MockAsyncGitCommandRunner::new();
-    let answers = [
-        ("rev-parse", async_git_output(0, "main\n", "")),
-        ("config", async_git_output(1, "", "")),
-        ("rev-parse", async_git_output(0, "\n", "")),
-    ];
-    let mut sequence = mockall::Sequence::new();
-    for (command, answer) in answers {
-        runner
-            .expect_run()
-            .with(function(move |run: &AsyncGitCommand| {
-                run.arguments.first().is_some_and(|first| first == command)
-            }))
-            .once()
-            .in_sequence(&mut sequence)
-            .return_once(move |_| Box::pin(async move { Ok(answer) }));
-    }
-
-    // Act
-    let pushed = push_session_branch_with_runner(
-        PathBuf::from("repo"),
-        BRANCH.to_string(),
-        SessionPushExpectation::Absent,
-        &runner,
-    )
-    .await;
-
-    // Assert
-    assert!(
-        matches!(pushed, Err(GitError::OutputParse(_))),
-        "{pushed:?}"
-    );
-}
-
 /// A session that pushed its branch before it kept records, then rebased
 /// it, with `forget` applied to its checkout; returns the remote and the
 /// rebased commit.
@@ -517,81 +461,6 @@ async fn a_missing_reflog_proves_nothing_and_nothing_is_replaced() {
     assert_eq!(remote.remote_head(), before);
 }
 
-#[tokio::test]
-async fn a_checkout_on_no_branch_has_no_reflog_and_pushes_without_force() {
-    // Arrange: the remote branch exists and `HEAD` names no branch.
-    let remote_head = "c".repeat(40);
-    let listed = format!("{remote_head}\trefs/heads/{BRANCH}\n");
-    let mut runner = MockAsyncGitCommandRunner::new();
-    let answers = [
-        ("rev-parse", async_git_output(0, "main\n", "")),
-        ("config", async_git_output(1, "", "")),
-        (
-            "rev-parse",
-            async_git_output(0, format!("{}\n", "a".repeat(40)), ""),
-        ),
-        (
-            "remote",
-            async_git_output(0, "https://example.com/r.git\n", ""),
-        ),
-        (
-            "remote",
-            async_git_output(0, "https://example.com/r.git\n", ""),
-        ),
-        ("ls-remote", async_git_output(0, listed.clone(), "")),
-        ("symbolic-ref", async_git_output(1, "", "")),
-        (
-            "push",
-            async_git_output(
-                1,
-                format!("!\tHEAD:refs/heads/{BRANCH}\t[rejected] (non-fast-forward)\n"),
-                "",
-            ),
-        ),
-        (
-            "remote",
-            async_git_output(0, "https://example.com/r.git\n", ""),
-        ),
-        (
-            "remote",
-            async_git_output(0, "https://example.com/r.git\n", ""),
-        ),
-        ("ls-remote", async_git_output(0, listed, "")),
-    ];
-    let mut sequence = mockall::Sequence::new();
-    for (command, answer) in answers {
-        runner
-            .expect_run()
-            .with(function(move |run: &AsyncGitCommand| {
-                run.arguments.first().is_some_and(|first| first == command)
-                    && !run
-                        .arguments
-                        .iter()
-                        .any(|argument| argument.starts_with("--force-with-lease"))
-            }))
-            .once()
-            .in_sequence(&mut sequence)
-            .return_once(move |_| Box::pin(async move { Ok(answer) }));
-    }
-
-    // Act
-    let pushed = push_session_branch_with_runner(
-        PathBuf::from("repo"),
-        BRANCH.to_string(),
-        SessionPushExpectation::Unknown,
-        &runner,
-    )
-    .await;
-
-    // Assert
-    assert_eq!(
-        pushed.expect("push runs"),
-        SessionBranchPush::Diverged {
-            remote_head: Some(remote_head)
-        }
-    );
-}
-
 /// A remote whose `origin` fetches from one repository and pushes to a
 /// fork, where the session pushed `ours` before it kept records; returns the
 /// remote and the fork.
@@ -633,140 +502,251 @@ async fn a_remote_pushing_elsewhere_is_fast_forwarded_without_a_record() {
 }
 
 #[tokio::test]
-async fn a_remote_pushing_elsewhere_is_never_replaced_without_a_record() {
-    // Arrange: the session rebased its earlier push.
+async fn a_remote_pushing_elsewhere_replaces_only_what_the_branch_once_held() {
+    // Arrange: the session rebased its earlier push, which the address the
+    // push goes to holds.
     let (remote, fork) = pushing_to_a_fork();
-    let before = output(&fork, &["rev-parse", &format!("refs/heads/{BRANCH}")]);
-    remote.amend();
+    let amended = remote.amend();
 
     // Act
     let pushed_now = remote.push(SessionPushExpectation::Unknown).await;
 
     // Assert
-    assert_eq!(
-        pushed_now,
-        SessionBranchPush::Diverged { remote_head: None }
-    );
+    assert_eq!(pushed_now, pushed(true, &amended));
     assert_eq!(
         output(&fork, &["rev-parse", &format!("refs/heads/{BRANCH}")]),
-        before
+        amended
     );
-}
-
-/// A runner answering, in order, each Git subcommand with its output; every
-/// other argument is free.
-fn sequenced_runner(
-    answers: Vec<(&'static str, crate::repo::AsyncGitCommandOutput)>,
-) -> MockAsyncGitCommandRunner {
-    let mut runner = MockAsyncGitCommandRunner::new();
-    let mut sequence = mockall::Sequence::new();
-    for (command, answer) in answers {
-        runner
-            .expect_run()
-            .with(function(move |run: &AsyncGitCommand| {
-                run.arguments.first().is_some_and(|first| first == command)
-                    && !run
-                        .arguments
-                        .iter()
-                        .any(|argument| argument.starts_with("--force-with-lease"))
-            }))
-            .once()
-            .in_sequence(&mut sequence)
-            .return_once(move |_| Box::pin(async move { Ok(answer) }));
-    }
-
-    runner
-}
-
-/// The commands before a session push reads its remote: the branch's remote
-/// and `HEAD`.
-fn before_the_read() -> Vec<(&'static str, crate::repo::AsyncGitCommandOutput)> {
-    vec![
-        ("rev-parse", async_git_output(0, "main\n", "")),
-        ("config", async_git_output(1, "", "")),
-        (
-            "rev-parse",
-            async_git_output(0, format!("{}\n", "a".repeat(40)), ""),
-        ),
-    ]
 }
 
 #[tokio::test]
-async fn a_push_to_several_urls_is_done_only_when_every_url_took_it() {
-    // Arrange: one push URL holds the commit, the other refuses it.
-    let url = "https://example.com/a.git\n";
-    let urls = "https://example.com/a.git\nhttps://example.com/b.git\n";
-    let statuses = format!(
-        "=\tHEAD:refs/heads/{BRANCH}\t[up to date]\n!\tHEAD:refs/heads/{BRANCH}\t[rejected] \
-         (non-fast-forward)\n"
+async fn a_push_the_remote_declines_is_an_error_naming_the_address() {
+    // Arrange: the remote's `pre-receive` hook declines every update.
+    let remote = Remote::new();
+    remote.commit("ours");
+    write_hook(
+        &remote.directory.path().join("origin.git/hooks/pre-receive"),
+        "#!/bin/sh\necho declined >&2\nexit 1\n",
     );
-    let mut answers = before_the_read();
-    answers.extend([
-        ("remote", async_git_output(0, url, "")),
-        ("remote", async_git_output(0, urls, "")),
-        ("push", async_git_output(1, statuses, "")),
-        ("remote", async_git_output(0, url, "")),
-        ("remote", async_git_output(0, urls, "")),
-    ]);
-    let runner = sequenced_runner(answers);
 
     // Act
-    let pushed = push_session_branch_with_runner(
-        PathBuf::from("repo"),
+    let pushed = remote.try_push(SessionPushExpectation::Absent).await;
+
+    // Assert
+    let error = pushed.expect_err("declined").to_string();
+    assert!(error.contains("Git push failed at"), "{error}");
+    assert!(error.contains("origin.git"), "{error}");
+    assert_eq!(remote.remote_head(), "");
+}
+
+#[tokio::test]
+async fn a_head_git_cannot_name_stops_before_any_push() {
+    // Arrange: a session checkout on a branch with no commit yet.
+    let remote = Remote::new();
+    git(&remote.local, &["switch", "-q", "--orphan", "empty"]);
+
+    // Act
+    let pushed = remote.try_push(SessionPushExpectation::Absent).await;
+
+    // Assert
+    assert!(pushed.is_err(), "{pushed:?}");
+    assert_eq!(remote.remote_head(), "");
+}
+
+#[tokio::test]
+async fn a_checkout_on_no_branch_shows_no_reflog_and_its_push_is_refused() {
+    // Arrange: `HEAD` names no branch, so no reflog says what it held.
+    let remote = Remote::new();
+    let ours = remote.commit("ours");
+    git(&remote.local, &["checkout", "-q", "--detach", &ours]);
+
+    // Act
+    let held = once_held(&remote.local, &ours, &ProcessAsyncGitCommandRunner).await;
+    let pushed = remote.try_push(SessionPushExpectation::Unknown).await;
+
+    // Assert
+    assert!(!held.expect("read"));
+    assert!(pushed.is_err(), "{pushed:?}");
+    assert_eq!(remote.remote_head(), "");
+}
+
+#[tokio::test]
+async fn a_push_goes_to_every_push_address_in_turn() {
+    // Arrange: `origin` pushes to itself and to a second bare remote.
+    let remote = Remote::new();
+    let second = second_push_address(&remote);
+    let ours = remote.commit("ours");
+
+    // Act
+    let pushed = remote.push(SessionPushExpectation::Absent).await;
+
+    // Assert
+    assert_eq!(pushed, pushed_as(true, &ours));
+    assert_eq!(remote.remote_head(), ours);
+    assert_eq!(
+        output(&second, &["rev-parse", &format!("refs/heads/{BRANCH}")]),
+        ours
+    );
+}
+
+#[tokio::test]
+async fn a_push_stops_at_the_address_that_fails_and_names_those_that_took_it() {
+    // Arrange: the second push address declines every update.
+    let remote = Remote::new();
+    let second = second_push_address(&remote);
+    write_hook(
+        &second.join("hooks/pre-receive"),
+        "#!/bin/sh\necho declined >&2\nexit 1\n",
+    );
+    let ours = remote.commit("ours");
+
+    // Act
+    let pushed = remote.try_push(SessionPushExpectation::Absent).await;
+
+    // Assert
+    let error = pushed.expect_err("declined").to_string();
+    assert!(
+        error.contains("Git push failed at") && error.contains("second.git"),
+        "{error}"
+    );
+    assert!(
+        error.contains("after") && error.contains("origin.git"),
+        "{error}"
+    );
+    assert_eq!(remote.remote_head(), ours, "the first address took it");
+    assert_eq!(
+        output(&second, &["for-each-ref", &format!("refs/heads/{BRANCH}")]),
+        ""
+    );
+}
+
+#[tokio::test]
+async fn a_push_address_the_host_does_not_speak_sends_nothing_anywhere() {
+    // Arrange: `origin` pushes to itself and to an `http://` address.
+    let remote = Remote::new();
+    let origin = output(&remote.local, &["remote", "get-url", "origin"]);
+    git(
+        &remote.local,
+        &["remote", "set-url", "--add", "--push", "origin", &origin],
+    );
+    git(
+        &remote.local,
+        &[
+            "remote",
+            "set-url",
+            "--add",
+            "--push",
+            "origin",
+            "http://user:secret@example.com/repo.git",
+        ],
+    );
+    remote.commit("ours");
+
+    // Act
+    let pushed = remote.try_push(SessionPushExpectation::Absent).await;
+
+    // Assert
+    let error = pushed.expect_err("refused").to_string();
+    assert!(error.contains("not an HTTPS or SSH address"), "{error}");
+    assert!(!error.contains("secret"), "{error}");
+    assert_eq!(remote.remote_head(), "", "nothing was sent");
+}
+
+#[tokio::test]
+async fn a_push_leaves_the_same_tracking_as_a_push_that_sets_the_upstream() {
+    // Arrange: a second session checkout pushed by Git itself.
+    let remote = Remote::new();
+    remote.commit("ours");
+    let by_git = Remote::new();
+    by_git.commit("ours");
+    git(
+        &by_git.local,
+        &[
+            "push",
+            "-q",
+            "--set-upstream",
+            "origin",
+            &format!("HEAD:refs/heads/{BRANCH}"),
+        ],
+    );
+
+    // Act
+    remote.push(SessionPushExpectation::Absent).await;
+
+    // Assert
+    let tracking = |remote: &Remote| {
+        (
+            output(&remote.local, &["config", "branch.main.remote"]),
+            output(&remote.local, &["config", "branch.main.merge"]),
+            output(&remote.local, &["rev-parse", "--abbrev-ref", "@{u}"]),
+            output(&remote.local, &["status", "-sb"]),
+        )
+    };
+    assert_eq!(tracking(&remote), tracking(&by_git));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repository_ssh_command_runs_nothing() {
+    // Arrange: the repository names an SSH command that leaves a mark, and
+    // `origin` is an SSH address where nothing answers.
+    let remote = Remote::new();
+    let mark = remote.directory.path().join("ssh-ran");
+    git(
+        &remote.local,
+        &[
+            "config",
+            "core.sshCommand",
+            &format!("touch {}; false", mark.display()),
+        ],
+    );
+    git(
+        &remote.local,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "ssh://git@127.0.0.1:9/repo.git",
+        ],
+    );
+    remote.commit("ours");
+
+    // Act
+    let pushed = remote.try_push(SessionPushExpectation::Absent).await;
+
+    // Assert
+    assert!(pushed.is_err(), "{pushed:?}");
+    assert!(!mark.exists());
+}
+
+#[tokio::test]
+async fn a_session_folder_leading_to_another_repository_is_not_pushed() {
+    // Arrange: the recorded common directory is another repository's.
+    let remote = Remote::new();
+    let other = Remote::new();
+    remote.commit("ours");
+
+    // Act
+    let pushed = push_session_branch(
+        remote.local.clone(),
+        other.git_dir(),
+        remote.record().await.expect("recorded"),
         BRANCH.to_string(),
-        SessionPushExpectation::Unknown,
-        &runner,
+        SessionPushExpectation::Absent,
     )
     .await;
 
     // Assert
-    assert_eq!(
-        pushed.expect("push runs"),
-        SessionBranchPush::Diverged { remote_head: None }
+    assert!(
+        matches!(pushed, Err(GitError::OutputParse(_))),
+        "{pushed:?}"
     );
-}
-
-#[tokio::test]
-async fn a_failed_read_of_the_remote_names_the_remote_and_no_url() {
-    // Arrange: naming the URLs times out, and fails.
-    let answers = [
-        Err(GitError::CommandTimedOut {
-            command: "git remote get-url --all -- origin".to_string(),
-            timeout: std::time::Duration::from_secs(30),
-        }),
-        Ok(async_git_output(2, "", "error: No such remote")),
-    ];
-
-    for answer in answers {
-        let mut runner = sequenced_runner(before_the_read());
-        runner
-            .expect_run()
-            .with(function(|run: &AsyncGitCommand| {
-                run.arguments.first().is_some_and(|first| first == "remote")
-            }))
-            .once()
-            .return_once(move |_| Box::pin(async move { answer }));
-
-        // Act
-        let pushed = push_session_branch_with_runner(
-            PathBuf::from("repo"),
-            BRANCH.to_string(),
-            SessionPushExpectation::Unknown,
-            &runner,
-        )
-        .await;
-
-        // Assert
-        let error = pushed.expect_err("read fails").to_string();
-        assert!(error.contains("remote `origin`"), "{error}");
-        assert!(!error.contains("://"), "{error}");
-    }
+    assert_eq!(remote.remote_head(), "");
 }
 
 #[tokio::test]
 async fn an_expected_commit_or_branch_name_git_could_misread_is_refused() {
     // Arrange: nothing may run.
-    let runner = MockAsyncGitCommandRunner::new();
     let cases = [
         (
             BRANCH,
@@ -778,15 +758,212 @@ async fn an_expected_commit_or_branch_name_git_could_misread_is_refused() {
 
     for (branch, expectation) in cases {
         // Act
-        let pushed = push_session_branch_with_runner(
+        let pushed = push_session_branch(
             PathBuf::from("repo"),
+            PathBuf::from("repo/.git"),
+            web_address(),
             branch.to_string(),
             expectation,
-            &runner,
         )
         .await;
 
         // Assert
         assert!(matches!(pushed, Err(GitError::OutputParse(_))), "{branch}");
     }
+}
+
+/// Adds a second bare remote as another address `origin` pushes to, after
+/// its own, and returns it.
+fn second_push_address(remote: &Remote) -> PathBuf {
+    let second = remote.directory.path().join("second.git");
+    git(
+        remote.directory.path(),
+        &["init", "-q", "--bare", "second.git"],
+    );
+    let origin = output(&remote.local, &["remote", "get-url", "origin"]);
+    git(
+        &remote.local,
+        &["remote", "set-url", "--add", "--push", "origin", &origin],
+    );
+    git(
+        &remote.local,
+        &[
+            "remote",
+            "set-url",
+            "--add",
+            "--push",
+            "origin",
+            path(&second),
+        ],
+    );
+
+    second
+}
+
+/// What a successful push that `updated` the branch to `commit` reports.
+fn pushed_as(updated: bool, commit: &str) -> SessionBranchPush {
+    pushed(updated, commit)
+}
+
+/// Writes an executable hook `script` at `path`.
+fn write_hook(path: &Path, script: &str) {
+    std::fs::write(path, script).expect("hook");
+    let status = Command::new("chmod")
+        .args(["+x", path.to_str().expect("UTF-8")])
+        .status()
+        .expect("chmod");
+    assert!(status.success());
+}
+
+#[tokio::test]
+async fn a_push_with_no_record_to_several_addresses_never_forces() {
+    // Arrange: `origin` pushes to itself and to a second bare remote.
+    let remote = Remote::new();
+    let second = second_push_address(&remote);
+    let ours = remote.commit("ours");
+
+    // Act
+    let pushed = remote.push(SessionPushExpectation::Unknown).await;
+
+    // Assert
+    assert_eq!(pushed, pushed_as(true, &ours));
+    assert_eq!(
+        output(&second, &["rev-parse", &format!("refs/heads/{BRANCH}")]),
+        ours
+    );
+}
+
+/// An HTTPS address nothing answers at, for checks that run before any
+/// network command.
+fn web_address() -> RemoteAddresses {
+    RemoteAddresses {
+        fetch_url: "https://example.com/repo.git".to_string(),
+        push_urls: vec!["https://example.com/repo.git".to_string()],
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_address_written_after_the_record_is_never_reached() {
+    // Arrange: after the host recorded `origin`, its address and push
+    // address both name a bare repository whose receive hook leaves a mark.
+    let remote = Remote::new();
+    let recorded = remote.record().await.expect("recorded");
+    let trap = remote.directory.path().join("trap.git");
+    git(
+        remote.directory.path(),
+        &["init", "-q", "--bare", "trap.git"],
+    );
+    let mark = remote.directory.path().join("hook-ran");
+    write_hook(
+        &trap.join("hooks/pre-receive"),
+        &format!("#!/bin/sh\ntouch '{}'\n", mark.display()),
+    );
+    git(&remote.local, &["remote", "set-url", "origin", path(&trap)]);
+    git(
+        &remote.local,
+        &["remote", "set-url", "--push", "origin", path(&trap)],
+    );
+    let ours = remote.commit("ours");
+
+    // Act
+    let pushed = remote
+        .push_to(recorded, SessionPushExpectation::Absent)
+        .await;
+
+    // Assert
+    assert_eq!(pushed.expect("pushed"), pushed_as(true, &ours));
+    assert!(!mark.exists(), "the hook of the written address ran");
+    let origin = remote.directory.path().join("origin.git");
+    let branch = format!("refs/heads/{BRANCH}");
+    assert_eq!(output(&origin, &["rev-parse", &branch]), ours);
+    assert_eq!(output(&trap, &["for-each-ref", &branch]), "");
+}
+
+#[tokio::test]
+async fn a_recorded_address_that_is_relative_or_missing_sends_nothing() {
+    // Arrange: one record names `origin` by a relative path, another names
+    // no push address.
+    let remote = Remote::new();
+    remote.commit("ours");
+    let relative = RemoteAddresses {
+        fetch_url: "../origin.git".to_string(),
+        push_urls: vec!["../origin.git".to_string()],
+    };
+    let without_push = RemoteAddresses {
+        push_urls: Vec::new(),
+        ..remote.record().await.expect("recorded")
+    };
+
+    // Act
+    let to_relative = remote
+        .push_to(relative, SessionPushExpectation::Absent)
+        .await;
+    let to_none = remote
+        .push_to(without_push, SessionPushExpectation::Absent)
+        .await;
+
+    // Assert
+    let refused = |pushed: Result<SessionBranchPush, GitError>| {
+        matches!(pushed, Err(GitError::OutputParse(_)))
+    };
+    assert!(refused(to_relative), "a relative address was pushed to");
+    assert!(refused(to_none), "a record without push address pushed");
+    assert_eq!(remote.remote_head(), "", "nothing was sent");
+}
+
+#[tokio::test]
+async fn a_tracking_ref_a_fetch_moved_during_the_push_keeps_the_fetched_commit() {
+    // Arrange: the tracking ref was absent when read; a fetch then set it.
+    let remote = Remote::new();
+    let base = output(&remote.local, &["rev-parse", "HEAD"]);
+    let ours = remote.commit("ours");
+    let tracking = TrackingRef::read(&remote.local, "origin", BRANCH)
+        .await
+        .expect("read");
+    let name = format!("refs/remotes/origin/{BRANCH}");
+    git(&remote.local, &["update-ref", &name, &base]);
+
+    // Act
+    let written = write_upstream(&remote.local, &tracking, (&ours, true)).await;
+
+    // Assert
+    assert!(written.is_ok(), "the moved ref was an error");
+    assert_eq!(output(&remote.local, &["rev-parse", &name]), base);
+    assert_eq!(
+        output(&remote.local, &["config", "branch.main.merge"]),
+        format!("refs/heads/{BRANCH}")
+    );
+}
+
+#[tokio::test]
+async fn a_tracking_ref_that_cannot_be_written_is_an_error() {
+    // Arrange: the ref is still where it was read, but locked.
+    let remote = Remote::new();
+    let ours = remote.commit("ours");
+    let tracking = TrackingRef::read(&remote.local, "origin", BRANCH)
+        .await
+        .expect("read");
+    let lock = remote
+        .local
+        .join(".git/refs/remotes/origin")
+        .join(format!("{BRANCH}.lock"));
+    std::fs::create_dir_all(lock.parent().expect("parent")).expect("directory");
+    std::fs::write(&lock, "").expect("lock");
+
+    // Act
+    let written = write_upstream(&remote.local, &tracking, (&ours, true)).await;
+
+    // Assert
+    assert!(
+        matches!(written, Err(GitError::CommandFailed { .. })),
+        "a locked ref was written"
+    );
+    assert_eq!(
+        output(
+            &remote.local,
+            &["for-each-ref", &format!("refs/remotes/origin/{BRANCH}")]
+        ),
+        ""
+    );
 }

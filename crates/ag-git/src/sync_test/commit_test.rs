@@ -16,7 +16,7 @@ use super::support::{git_command_stdout, run_git_command, setup_test_git_repo};
 use crate::CommitIdentity;
 use crate::error::GitError;
 #[cfg(unix)]
-use crate::hook::{HookOutput, MockCommitHookRunner};
+use crate::hook::{HookOutput, MockCommitHookRunner, PRE_COMMIT_HOOK_LABEL};
 use crate::hook_support::HostHooks;
 use crate::sync::{
     SingleCommitMessageStrategy, commit_all, commit_all_preserving_single_commit,
@@ -207,7 +207,7 @@ async fn commit_all_preserves_hook_rejection_output() {
     assert!(matches!(
         result,
         Err(GitError::CommandFailed { ref command, ref stderr })
-            if command == "git commit" && stderr.contains("lint failed")
+            if command == PRE_COMMIT_HOOK_LABEL && stderr.contains("lint failed")
     ));
     assert_eq!(hook_attempt_count(&attempt_log), 1);
     assert_eq!(

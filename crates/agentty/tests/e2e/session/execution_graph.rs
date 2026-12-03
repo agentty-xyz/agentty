@@ -2368,6 +2368,74 @@ async fn discard_graph_worktree_confirms() -> E2eResult {
     Ok(())
 }
 
+/// Seeds the restored graph `hook-failure` of one standalone writer whose
+/// commit the repository's `pre-commit` hook rejects every time.
+async fn seed_rejected_commit_writer(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    let graph = standalone_graph("hook-failure", &["api"])?;
+    // Room for the turn and every assistance run the commit may start.
+    database
+        .graphs()
+        .launch_graph(&graph, &BTreeMap::from([("calls".into(), 40)]))
+        .await?;
+    let hook = env.workdir.join(".git").join("hooks").join("pre-commit");
+    std::fs::create_dir_all(hook.parent().ok_or("Hooks folder missing")?)?;
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho 'lint....Failed'\necho '- hook id: lint'\necho 'E501 line too \
+         long'\nexit 1\n",
+    )?;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))?;
+
+    install_writer_stub(env, "*'Build api'*")
+}
+
+/// A writer whose commit a hook rejects, whatever assistance tries, fails
+/// with one outcome line in the chat that names the hook and its first
+/// error line; the attempts stay on the node and the status line.
+#[tokio::test]
+async fn graph_node_commit_failure_leaves_one_outcome_line_in_the_chat() -> E2eResult {
+    // Arrange
+    FeatureTest::new("graph_node_commit_failure_leaves_one_outcome_line_in_the_chat")
+        .with_git()
+        .with_terminal_size(160, 40)
+        .setup(|env| Box::pin(seed_rejected_commit_writer(env)))
+        .run(
+            |scenario| {
+                // Act: run the writer, and read the chat once it fails.
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("w")
+                    .wait_for_text("resume required", 5000)
+                    .press_key("s")
+                    .press_key("q")
+                    .wait_for_text("could not be committed", 60000)
+                    .capture_labeled("outcome", "The chat holds only the outcome line")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let outcome = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(outcome.cols(), outcome.rows());
+                    assertion::assert_text_in_region(
+                        &outcome,
+                        "Node api could not be committed: the pre-commit hook failed: \
+                         lint....Failed",
+                        &full,
+                    );
+                    for hidden in ["Auto-commit assistance", "Commit attempt", "Attempt 1/"] {
+                        assertion::assert_not_visible(&outcome, hidden);
+                    }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// Seeds the restored graph `discard-worktrees` of two standalone writers
 /// like [`seed_discardable_writers`], and records an open draft pull request
 /// `#12` for the worktree of `api`.
@@ -3384,6 +3452,170 @@ async fn graph_nodes_show_their_pull_requests_and_open_only_the_remotes_own() ->
                         &full,
                     );
                     assertion::assert_not_visible(&ui, "v open pull request");
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Records node `node_id`'s pull request `#<number>` of graph `graph_id`
+/// open on GitHub, built on node `base`'s branch, or on `main` without one.
+async fn seed_open_node_pull_request(
+    database: &Database,
+    graph_id: &str,
+    node_id: &str,
+    base: Option<&str>,
+    number: u32,
+) -> E2eResult {
+    let commit = format!("{number:040}");
+    let worktree = TaskWorktreeId::for_node(&SESSION.into(), graph_id, node_id);
+    let base_worktree = base.map(|base| TaskWorktreeId::for_node(&SESSION.into(), graph_id, base));
+    let records = database.node_pull_requests();
+    records
+        .begin_node_publish(
+            &NodePublishIntent {
+                worktree: worktree.clone(),
+                generation: 1,
+                graph_id: graph_id.into(),
+                node_id: node_id.into(),
+                remote_name: "origin".into(),
+                head_branch: worktree.branch(),
+                base_branch: base_worktree
+                    .as_ref()
+                    .map_or_else(|| "main".into(), TaskWorktreeId::branch),
+                base_worktree,
+                intended_commit: commit.clone(),
+            },
+            None,
+        )
+        .await?;
+    records.record_node_pushed(&worktree, 1, &commit).await?;
+    records
+        .record_node_pull_request_found(
+            &worktree,
+            1,
+            &NodePullRequestFound {
+                display_id: format!("#{number}"),
+                forge_kind: ag_session::ForgeKind::GitHub,
+                web_url: format!("https://github.com/acme/repo/pull/{number}"),
+                title: format!("Add {node_id}"),
+                is_draft: true,
+            },
+            NodePullRequestState::Open,
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds the restored graph `stack-graph` whose node `ui` has a draft open
+/// on node `api`'s, in a session the user allowed to publish to the GitHub
+/// repository `origin` names, where `gh` has no `stack` command. Node
+/// `api`'s claimed worktree makes startup check the session's publishing.
+async fn seed_unlinkable_node_stack(env: &BuilderEnv) -> E2eResult {
+    let database = seed_claude_worktree_session(env).await?;
+    run_git(
+        &env.workdir,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/repo.git",
+        ],
+    )?;
+    let graph = standalone_graph("stack-graph", &["api", "ui"])?;
+    launch_restored_calls(&database, &graph).await?;
+    database
+        .graph_dispatch()
+        .claim(
+            &graph.id,
+            graph.revision,
+            "api",
+            &uuid::Uuid::from_u128(1).to_string(),
+            &GraphEnvLocation::Folder(env.workdir.clone()),
+        )
+        .await?;
+    database
+        .node_pull_requests()
+        .record_session_node_publish(&ag_session::SessionNodePublish {
+            session_id: SESSION.into(),
+            remote_name: "origin".into(),
+            repository_url: "https://github.com/acme/repo".into(),
+            is_enabled: true,
+            identity: Some(ag_session::CommitIdentity {
+                name: "Test".into(),
+                email: "test@test.com".into(),
+            }),
+            decided_at: 1,
+        })
+        .await?;
+    seed_open_node_pull_request(&database, "stack-graph", "api", None, 12).await?;
+    seed_open_node_pull_request(&database, "stack-graph", "ui", Some("api"), 13).await?;
+    let gh_path = env.stub_bin.join("gh");
+    std::fs::write(
+        &gh_path,
+        r#"#!/bin/sh
+case "$*" in
+  *"auth status"*) exit 0 ;;
+  "stack "*) echo 'unknown command "stack" for "gh"' >&2; exit 1 ;;
+  *) echo "unexpected gh invocation: $*" >&2; exit 1 ;;
+esac
+"#,
+    )?;
+    std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o750))?;
+
+    Ok(())
+}
+
+/// When `gh` cannot link a stack, the chat says once how to link the pull
+/// requests by hand, and the inspector shows that the dependent's base is
+/// the branch of the node it builds on, set by hand.
+#[tokio::test]
+async fn an_unlinkable_node_stack_keeps_its_hand_set_base_and_says_how_to_link_it() -> E2eResult {
+    // Arrange
+    FeatureTest::new("an_unlinkable_node_stack")
+        .with_git()
+        .with_terminal_size(160, 40)
+        .setup(|env| Box::pin(seed_unlinkable_node_stack(env)))
+        .run(
+            |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .wait_for_text("Could not link the pull requests", 10000)
+                    .capture_labeled("notice", "The chat says how to link them by hand")
+                    .press_key("w")
+                    .wait_for_text("PR #13 draft · base set by hand", 5000)
+                    .press_key("j")
+                    .wait_for_text("(base set by hand)", 5000)
+                    .capture_labeled("ui", "The dependent targets the branch it builds on")
+            },
+            |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let notice = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(notice.cols(), notice.rows());
+                    for expected in [
+                        "the gh stack extension is not installed",
+                        "Their bases are set by hand.",
+                        "gh stack link --base main https://github.com/acme/repo/pull/12 \
+                         https://github.com/acme/repo/pull/13",
+                    ] {
+                        assertion::assert_text_in_region(&notice, expected, &full);
+                    }
+                    let ui = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(ui.cols(), ui.rows());
+                    let api = TaskWorktreeId::for_node(&SESSION.into(), "stack-graph", "api");
+                    assertion::assert_text_in_region(
+                        &ui,
+                        &format!("Base: {} (base set by hand)", api.branch()),
+                        &full,
+                    );
+                    assertion::assert_text_in_region(&ui, "PR #12 draft", &full);
                 })
             },
         )

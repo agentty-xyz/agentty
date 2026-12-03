@@ -241,6 +241,22 @@ pub trait NodePullRequestRepository: Send + Sync {
         status: &NodePullRequestStatus,
     ) -> Result<bool, DbError>;
 
+    /// Stores the forge stack `stack_number` that the pull request of
+    /// `generation` of `worktree` was linked into, or clears it with `None`,
+    /// while that generation is the latest and open, so a link answered
+    /// after the pull request merged, closed, or gave way to a later
+    /// generation changes nothing. Returns whether it was stored.
+    ///
+    /// # Errors
+    /// Returns [`DbError::InvalidData`] for a stack number that is 0 or does
+    /// not fit a signed 64-bit integer.
+    async fn record_node_pull_request_stack(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        stack_number: Option<u64>,
+    ) -> Result<bool, DbError>;
+
     /// Loads the follow-up ledger of `generation` of `worktree`, if that
     /// generation exists.
     ///
@@ -946,6 +962,48 @@ WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
             generation,
             status.pushed_commit,
             status.refreshed_at,
+            session_id,
+            worktree.worktree_id
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        Ok(rows == 1)
+    }
+
+    async fn record_node_pull_request_stack(
+        &self,
+        worktree: &TaskWorktreeId,
+        generation: u32,
+        stack_number: Option<u64>,
+    ) -> Result<bool, DbError> {
+        let stack_number = stack_number
+            .map(|number| {
+                i64::try_from(number)
+                    .ok()
+                    .filter(|number| *number > 0)
+                    .ok_or_else(|| invalid("a stack number is positive and fits 64 signed bits"))
+            })
+            .transpose()?;
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let session_id = worktree.session_id.as_str();
+        let generation = i64::from(generation);
+        let rows = sqlx::query!(
+            r"
+UPDATE node_pull_request
+SET stack_number = ?, updated_at = ?
+WHERE session_id = ? AND worktree_id = ? AND generation = ? AND state = 'open'
+    AND generation = (
+        SELECT MAX(generation) FROM node_pull_request
+        WHERE session_id = ? AND worktree_id = ?
+    )
+",
+            stack_number,
+            now,
+            session_id,
+            worktree.worktree_id,
+            generation,
             session_id,
             worktree.worktree_id
         )

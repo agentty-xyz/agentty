@@ -79,6 +79,7 @@ async fn test_handle_auto_commit_stops_on_input_size() {
         folder: PathBuf::from("project"),
         git_client: Arc::new(mock_git_client),
         id: "session-id".to_string(),
+        node_commit: None,
         run_client: Arc::new(run_client),
         session_agent: model_fixture::codex_selection(),
         session_update_versions: Arc::default(),
@@ -89,7 +90,7 @@ async fn test_handle_auto_commit_stops_on_input_size() {
     let outcome = SessionTaskService::handle_auto_commit(context, AutoCommitBase::Session).await;
 
     // Assert
-    assert!(matches!(outcome, AutoCommitOutcome::Failed));
+    assert!(matches!(outcome, AutoCommitOutcome::Failed { .. }));
     let messages = database
         .sessions()
         .load_session_messages("session-id")
