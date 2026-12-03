@@ -51,8 +51,9 @@ pub struct LoginRequest<'request> {
 ///
 /// # Errors
 /// Returns an error when the sign-in could not start or ended without a
-/// token for another reason, or when its token could not be saved; the
-/// token is then revoked as far as the platform answers.
+/// token for another reason, when a saved sign-in could not be checked, or
+/// when the new token could not be saved, which revokes it as far as the
+/// platform answers.
 pub async fn login(
     request: LoginRequest<'_>,
     client: &dyn PlatformClient,
@@ -64,7 +65,7 @@ pub async fn login(
     let platform_url = request.platform_url;
     let saved = load_sign_in(settings, platform_url).await;
     if let Some(saved) = saved.as_ref().filter(|_| !request.force)
-        && is_still_signed_in(client, saved, platform_url, out).await
+        && is_still_signed_in(client, saved, platform_url, out).await?
     {
         return Ok(0);
     }
@@ -98,7 +99,9 @@ pub async fn login(
             "Could not save the sign-in, so this computer is not signed in.".to_string(),
         ));
     }
-    if let Some(replaced) = saved {
+    if let Some(replaced) =
+        saved.filter(|replaced| replaced.access_token != sign_in.access_token.expose())
+    {
         let _ = client
             .revoke_token(&AccessToken::new(replaced.access_token))
             .await;
@@ -120,14 +123,17 @@ pub async fn login(
 }
 
 /// Says that a saved sign-in is still in use and returns `true` when the
-/// platform accepts it, or cannot say it does not. Returns `false` when the
-/// platform no longer accepts it, which a new sign-in replaces.
+/// platform accepts it. Returns `false` when the platform no longer accepts
+/// it, which a new sign-in replaces.
+///
+/// # Errors
+/// Returns an error when the platform could not say whether it accepts it.
 async fn is_still_signed_in(
     client: &dyn PlatformClient,
     saved: &StoredSignIn,
     platform_url: &str,
     out: &mut dyn Write,
-) -> bool {
+) -> Result<bool, AppError> {
     let token = AccessToken::new(saved.access_token.clone());
     let standing = match client.account(&token).await {
         Ok(account) => format!(" as {}.", account.login),
@@ -138,19 +144,24 @@ async fn is_still_signed_in(
                  again."
             );
 
-            return false;
+            return Ok(false);
         }
         Err(PlatformError::Waitlisted) => {
             ", but the account is on the platform's waitlist and has no access yet.".to_string()
         }
-        Err(error) => format!(". Could not check the account: {error}"),
+        Err(error) => {
+            return Err(AppError::Workflow(format!(
+                "A sign-in is saved for {platform_url}, but the platform could not confirm that \
+                 it is still accepted: {error} Try again, or use --force to sign in again."
+            )));
+        }
     };
     let _ = writeln!(
         out,
         "Already signed in to {platform_url}{standing}\nUse --force to sign in again."
     );
 
-    true
+    Ok(true)
 }
 
 /// Reports why the sign-in ended without a token and returns the exit code

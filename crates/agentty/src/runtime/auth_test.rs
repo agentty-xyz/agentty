@@ -269,7 +269,7 @@ async fn login_stays_signed_in_when_the_account_cannot_be_checked() {
 #[tokio::test]
 async fn login_with_an_accepted_sign_in_says_so_and_asks_the_platform_for_no_code() {
     // Arrange
-    let cases: [(Result<PlatformAccount, PlatformError>, &str); 3] = [
+    let cases: [(Result<PlatformAccount, PlatformError>, &str); 2] = [
         (
             Ok(account()),
             "Already signed in to https://platform.example as octocat.\n",
@@ -278,11 +278,6 @@ async fn login_with_an_accepted_sign_in_says_so_and_asks_the_platform_for_no_cod
             Err(PlatformError::Waitlisted),
             "Already signed in to https://platform.example, but the account is on the platform's \
              waitlist and has no access yet.\n",
-        ),
-        (
-            Err(PlatformError::Unreachable),
-            "Already signed in to https://platform.example. Could not check the account: Could \
-             not reach the platform.\n",
         ),
     ];
 
@@ -311,6 +306,36 @@ async fn login_with_an_accepted_sign_in_says_so_and_asks_the_platform_for_no_cod
         );
         assert_eq!(saved_token(&run).await.as_deref(), Some(OLD_TOKEN));
     }
+}
+
+#[tokio::test]
+async fn a_saved_sign_in_the_platform_cannot_confirm_is_an_error_not_a_success() {
+    // Arrange
+    let mut client = MockPlatformClient::new();
+    client
+        .expect_account()
+        .times(1)
+        .returning(|_| Err(PlatformError::Unreachable));
+
+    // Act
+    let run = run(
+        request(false, false),
+        client,
+        MockBrowserClient::new(),
+        signed_in_repositories().await,
+    )
+    .await;
+
+    // Assert
+    let error = run.code.as_ref().expect_err("an unconfirmed sign-in");
+    assert!(
+        error
+            .to_string()
+            .ends_with("Could not reach the platform. Try again, or use --force to sign in again."),
+        "{error}"
+    );
+    assert_eq!(run.out, "");
+    assert_eq!(saved_token(&run).await.as_deref(), Some(OLD_TOKEN));
 }
 
 #[tokio::test]

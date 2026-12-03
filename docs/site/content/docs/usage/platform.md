@@ -52,18 +52,19 @@ agentty auth login --force    # sign in again over a saved sign-in
 ```
 
 - **Already signed in.** A saved sign-in the platform still accepts is kept: the command
-  says so and exits `0`. A sign-in the platform no longer accepts is replaced. `--force`
-  signs in again regardless, and revokes the sign-in it replaces, as far as the platform
-  answers. A new sign-in starts with [keep on](#usage-platform-keep-on) off, as in the
-  tab.
+  says so and exits `0`. When the platform cannot say whether it still accepts it, the
+  command fails with exit `1` and leaves it alone. A sign-in the platform no longer
+  accepts is replaced. `--force` signs in again regardless, and revokes the sign-in it
+  replaces, as far as the platform answers. A new sign-in starts with
+  [keep on](#usage-platform-keep-on) off, as in the tab.
 - **Waitlist.** The sign-in succeeds, and the command says the account is on the
   [waitlist](#usage-platform-waitlist).
 - **One owner.** Like the terminal UI, the command needs the Agentty root to itself, so
   close the terminal UI first. The next launch registers this Agentty with the platform
   and checks the account, as it does for any saved sign-in.
 - **Another platform.** `--platform-url <URL>` works as in
-  [Use Another Platform](#usage-platform-url). A sign-in saved for another platform is
-  replaced, since Agentty keeps one.
+  [Use Another Platform](#usage-platform-url). Agentty keeps one sign-in, so one saved
+  for another platform is replaced without being revoked there.
 
 | Code | Meaning                                                           |
 | ---- | ----------------------------------------------------------------- |

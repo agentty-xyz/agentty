@@ -108,9 +108,10 @@ enum AuthCommand {
     /// terminal UI first.
     ///
     /// Exits 0 when this computer is signed in, including an account on the
-    /// platform's waitlist, 1 when the sign-in failed or could not be
-    /// saved, 3 when it was denied in the browser, and 4 when its code
-    /// expired before it was approved.
+    /// platform's waitlist, 1 when the sign-in failed, could not be saved, or
+    /// a saved sign-in could not be confirmed, or the Agentty root is in use, 2
+    /// when the arguments are invalid, 3 when it was denied in the browser, and
+    /// 4 when its code expired before it was approved.
     Login(LoginArgs),
 }
 
