@@ -17,6 +17,7 @@ mod message;
 mod model;
 mod node_publish;
 mod node_pull_request;
+mod node_pull_request_line;
 mod node_pull_request_text;
 mod node_restack;
 mod node_stack;
@@ -102,6 +103,7 @@ pub use node_pull_request::{
     NodePublishWorktree, NodePublishWorktreeChecked, NodePullRequest, NodePullRequestState,
     SessionNodePublish,
 };
+pub use node_pull_request_line::NodePullRequestLine;
 pub use node_pull_request_text::{NodePullRequestBaseLine, NodePullRequestText, NodeTextCleaners};
 pub use node_restack::{
     RestackBase, RestackCause, RestackFacts, RestackMerge, RestackPlan, RestackRecovery,

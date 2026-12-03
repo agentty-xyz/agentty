@@ -238,6 +238,7 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `b`                              | Add provider calls to a spent budget, or raise the chat's call pool when none is selected |
 | `x`                              | Confirm cancellation of the whole graph                                                   |
 | `f`                              | List ignored worktree directories to free                                                 |
+| `v`                              | Open the selected node's pull request in the browser                                      |
 | `O`                              | Switch the session's orchestrator, and its automatic turns, off or on                     |
 | `Enter`                          | Submit graph input                                                                        |
 | `Ctrl+r`                         | Refresh and reconcile a rejected draft                                                    |
@@ -249,6 +250,11 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 On a stopped standalone node, or on any standalone node once its session has merged or
 been canceled, `d` discards its worktree and branch instead, asking you to type
 `discard` first when it holds commits or uncommitted changes.
+
+`v` opens the pull request of the selected standalone node, or its merge request on
+GitLab, only at the address your repository's own remote gives that number; any other
+stored address is refused with a notice. See
+[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
 
 `f` lists the ignored directories your committed `.gitignore` files name in the
 session's parked worktrees, with their sizes, and deletes them only once you type

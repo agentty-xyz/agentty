@@ -1,0 +1,145 @@
+//! A node's pull request line words every stored state in the host's own
+//! terms, per forge, and carries the stored address and stack unchanged.
+
+use super::NodePullRequestLine;
+use crate::{ForgeKind, NodePullRequest, NodePullRequestState, TaskWorktreeId};
+
+/// A record in `state`, with the pull request `display_id` of `forge` when
+/// both are given.
+fn record(
+    state: NodePullRequestState,
+    found: Option<(&str, ForgeKind)>,
+    is_draft: bool,
+) -> NodePullRequest {
+    NodePullRequest {
+        worktree: TaskWorktreeId {
+            session_id: "s".into(),
+            worktree_id: "w".into(),
+        },
+        generation: 1,
+        graph_id: "g".into(),
+        node_id: "api".into(),
+        state,
+        problem: None,
+        remote_name: "origin".into(),
+        head_branch: "wt/s-w".into(),
+        base_branch: "main".into(),
+        base_worktree: None,
+        intended_commit: None,
+        pushed_commit: None,
+        display_id: found.map(|(display_id, _)| display_id.to_string()),
+        forge_kind: found.map(|(_, forge)| forge),
+        web_url: found.map(|(display_id, _)| format!("https://forge.test/{display_id}")),
+        title: None,
+        status_summary: None,
+        is_draft,
+        stack_number: None,
+        last_refreshed_at: None,
+        created_at: 1,
+        updated_at: 1,
+    }
+}
+
+#[test]
+fn each_state_is_worded_per_forge() {
+    // Arrange
+    let github = Some(("#12", ForgeKind::GitHub));
+    let gitlab = Some(("!12", ForgeKind::GitLab));
+    let cases = [
+        (NodePullRequestState::Publishing, None, true, "publishing"),
+        (
+            NodePullRequestState::Pushed,
+            None,
+            true,
+            "pushed, no pull request yet",
+        ),
+        (NodePullRequestState::Open, github, true, "PR #12 draft"),
+        (NodePullRequestState::Open, github, false, "PR #12"),
+        (NodePullRequestState::Open, gitlab, true, "MR !12 draft"),
+        (NodePullRequestState::Open, gitlab, false, "MR !12"),
+        (NodePullRequestState::Merged, github, true, "PR #12 merged"),
+        (NodePullRequestState::Merged, gitlab, false, "MR !12 merged"),
+        (NodePullRequestState::Closed, github, false, "PR #12 closed"),
+        (NodePullRequestState::Closed, gitlab, true, "MR !12 closed"),
+        (NodePullRequestState::Open, None, false, "open"),
+    ];
+
+    for (state, found, is_draft, expected) in cases {
+        // Act
+        let line = NodePullRequestLine::of(&record(state, found, is_draft));
+
+        // Assert
+        assert_eq!(line.text, expected, "{state:?} {found:?} {is_draft}");
+        assert_eq!(line.state, state);
+        assert_eq!(line.forge, found.map(|(_, forge)| forge));
+        assert_eq!(line.display_id.as_deref(), found.map(|(id, _)| id));
+        assert_eq!(line.is_draft, is_draft);
+    }
+}
+
+#[test]
+fn the_line_carries_the_stored_base_address_and_stack() {
+    // Arrange
+    let mut stored = record(
+        NodePullRequestState::Open,
+        Some(("#7", ForgeKind::GitHub)),
+        true,
+    );
+    stored.base_branch = "wt/s-base".into();
+    stored.stack_number = Some(3);
+
+    // Act
+    let line = NodePullRequestLine::of(&stored);
+
+    // Assert
+    assert_eq!(line.base, "wt/s-base");
+    assert_eq!(line.url.as_deref(), Some("https://forge.test/#7"));
+    assert_eq!(line.stack_number, Some(3));
+    assert_eq!(line.problem, None);
+}
+
+#[test]
+fn what_the_host_read_follows_only_an_open_pull_request() {
+    // Arrange
+    let found = Some(("#12", ForgeKind::GitHub));
+    let mut open = record(NodePullRequestState::Open, found, true);
+    open.status_summary = Some("2 checks failed".into());
+    let mut merged = record(NodePullRequestState::Merged, found, false);
+    merged.status_summary = Some("checks running".into());
+
+    // Act
+    let open = NodePullRequestLine::of(&open);
+    let merged = NodePullRequestLine::of(&merged);
+
+    // Assert
+    assert_eq!(open.text, "PR #12 draft · 2 checks failed");
+    assert_eq!(merged.text, "PR #12 merged");
+}
+
+#[test]
+fn a_stuck_publish_says_its_problem_in_every_state() {
+    // Arrange
+    let found = Some(("!4", ForgeKind::GitLab));
+    let problem = "Sign in to the forge's command line first";
+    let cases = [
+        (NodePullRequestState::Publishing, None, "publishing"),
+        (
+            NodePullRequestState::Pushed,
+            None,
+            "pushed, no pull request yet",
+        ),
+        (NodePullRequestState::Open, found, "MR !4 draft"),
+    ];
+
+    for (state, found, expected) in cases {
+        let mut stuck = record(state, found, true);
+        stuck.problem = Some(problem.into());
+
+        // Act
+        let line = NodePullRequestLine::of(&stuck);
+
+        // Assert
+        assert_eq!(line.text, format!("{expected} · problem: {problem}"));
+        assert_eq!(line.problem.as_deref(), Some(problem));
+    }
+}

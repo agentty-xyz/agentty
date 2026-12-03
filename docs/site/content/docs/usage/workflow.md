@@ -802,6 +802,15 @@ session keeps at most 10 worktrees; the inspector header shows the use and the s
 they take, such as `Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
 `Waiting for a worktree (10 of 10 in use)`.
 
+Once Agentty has recorded a pull request for a standalone node's branch, the inspector
+shows it in a row under the node, in the forge's words: `PR #12 draft` or `MR !12`, then
+`merged` or `closed` when it ended, what Agentty last read about an open one, and, after
+`problem:`, the reason publishing is stuck. The row is not a node, so `j` and `k` skip
+it. The node's details give the address, the branch it merges into, and its stack, and
+`v` opens the address in your browser, but only when it is the one your repository's
+`origin` remote gives that number on that forge; otherwise a notice says it was not
+opened. A node whose worktree Agentty has not decided to publish shows no row.
+
 Agentty keeps the space these worktrees take in check:
 
 - A new worktree is created only while the disk keeps `Free Disk Floor` free, or twice

@@ -7,7 +7,7 @@ use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
     ExecutionGraphProgress, ExtendGraphBudgetRequest, GraphControlRequest, GraphNode,
     GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState,
-    ResumeExecutionGraphRequest, WithdrawGraphNodeRequest,
+    NodePullRequestLine, ResumeExecutionGraphRequest, WithdrawGraphNodeRequest,
 };
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ use super::command_gateway::{
     SessionCallPoolExtension, SessionCommand, SessionMutation,
 };
 use super::{App, SessionManager};
-use crate::app::session::RECLAIM_MIN_BYTES;
+use crate::app::session::{RECLAIM_MIN_BYTES, session_folder};
 use crate::domain::graph_resource::{ReclaimOffer, format_size};
 use crate::domain::session::SessionId;
 use crate::infra::db::{AppRepositories, TaskWorktreeState};
@@ -25,6 +25,10 @@ use crate::presentation::execution_graph::{
     GraphActionTarget, GraphEditKind, GraphEditor, GraphView, GraphViewOutput, KeptWorktree,
 };
 use crate::presentation::graph_names::GraphNames;
+
+/// What `v` says when the repository's remote is unreadable or on no
+/// supported forge.
+const NO_REMOTE: &str = "Not opened: this repository's remote is not on a supported forge";
 
 impl App {
     pub(crate) async fn open_graph_view(&mut self, restore: ConfirmationViewMode) {
@@ -71,8 +75,65 @@ impl App {
         view.progress = snapshot.progress;
         view.outputs = snapshot.outputs;
         view.kept_worktree = self.selected_kept_worktree(view).await;
+        view.pull_requests = self.graph_pull_requests(view).await;
 
         Ok(())
+    }
+
+    /// The pull requests of the selected graph's standalone nodes, by node
+    /// id, as the host stored them. A worktree the host has not decided to
+    /// publish has no record, so its node has none; unreadable records show
+    /// none, since the lines are informational.
+    async fn graph_pull_requests(&self, view: &GraphView) -> BTreeMap<String, NodePullRequestLine> {
+        let Some(graph) = view.graph() else {
+            return BTreeMap::new();
+        };
+        let records = self
+            .services
+            .db()
+            .node_pull_requests()
+            .list_node_pull_requests(&view.restore.session_id)
+            .await
+            .unwrap_or_default();
+
+        records
+            .iter()
+            .filter(|record| record.graph_id == graph.id)
+            .map(|record| (record.node_id.clone(), NodePullRequestLine::of(record)))
+            .collect()
+    }
+
+    /// Opens the pull request of the selected node in the browser and says
+    /// what it did. The stored address opens only when it is exactly the
+    /// one this repository's remote composes for the pull request's number
+    /// on its forge, so a record never sends the user anywhere else.
+    pub(crate) async fn open_node_pull_request(&self, view: &GraphView) -> String {
+        let Some(line) = view.selected_pull_request() else {
+            return "This node has no pull request yet".into();
+        };
+        let (Some(display_id), Some(url)) = (&line.display_id, &line.url) else {
+            return "Its pull request has no address to open yet".into();
+        };
+        let folder = session_folder(self.services.base_path(), &view.restore.session_id);
+        let remote = match self.services.git_client().repo_url(folder).await {
+            Ok(repo_url) => self
+                .services
+                .review_request_client()
+                .detect_remote(repo_url),
+            Err(_) => return NO_REMOTE.into(),
+        };
+        let Ok(remote) = remote else {
+            return NO_REMOTE.into();
+        };
+        if remote.review_request_url(display_id).as_deref() != Some(url.as_str()) {
+            return format!(
+                "Not opened: the address stored for {display_id} is not on this repository's \
+                 remote"
+            );
+        }
+        self.open_screen_link(url);
+
+        format!("Opening {display_id} in the browser")
     }
 
     /// The worktree the selected node of `view` owns, kept ready or with a
