@@ -21,7 +21,10 @@ use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ag_forge::{ForgeKind, ReviewCheckFailure};
+use ag_forge::{
+    ForgeKind, ForgeRemote, ReviewCheckFailure, ReviewCheckHold, ReviewCheckHoldReason,
+    ReviewRequestClient,
+};
 use ag_protocol::TurnPrompt;
 use ag_session::{
     ExecutionGraph, ExecutionGraphProgress, ExpandExecutionGraphRequest, GraphControlRequest,
@@ -32,7 +35,8 @@ use ag_store::NodeFollowUpLedger;
 
 use crate::app::node_follow_up::{
     FixerHold, FixerNodeError, FixerNodeSpec, FixersExhaustedReason, MAX_FIX_ATTEMPTS,
-    NodeFollowUp, NodeFollowUpFacts, fixer_node, fixer_node_id, plan_node_follow_up, resume_key,
+    NodeFollowUp, NodeFollowUpFacts, ReviewStage, fixer_node, fixer_node_id, plan_node_follow_up,
+    resume_key,
 };
 use crate::app::node_pull_request_sync::{NodeChecksReading, NodePullRequestPoll};
 use crate::app::orchestrator::unsettled_nodes;
@@ -45,15 +49,16 @@ use crate::infra::db::TaskWorktreeState;
 /// Prompt template of a fixer node's first request.
 const FIX_NODE_CHECKS_PROMPT_TEMPLATE: &str = include_str!("template/fix_node_checks_prompt.md");
 
-/// Node worktrees whose failed checks the forge is being asked to rerun.
+/// Node worktrees whose pull requests the forge is being asked to change: to
+/// rerun failed checks, or to mark a draft ready for review.
 ///
-/// A report read while the rerun requests are still being sent may predate
-/// them, so the checks follow-up of a worktree waits until they are sent.
+/// A report read while such a request is still being sent may predate it, so
+/// the checks follow-up of a worktree waits until the forge has answered.
 #[derive(Clone, Default)]
-pub(crate) struct NodeCheckReruns(Arc<Mutex<HashSet<TaskWorktreeId>>>);
+pub(crate) struct NodeForgeRequests(Arc<Mutex<HashSet<TaskWorktreeId>>>);
 
-impl NodeCheckReruns {
-    /// Whether reruns of `worktree`'s checks are being requested.
+impl NodeForgeRequests {
+    /// Whether the forge is being asked to change `worktree`'s pull request.
     pub(crate) fn contains(&self, worktree: &TaskWorktreeId) -> bool {
         self.0
             .lock()
@@ -61,31 +66,31 @@ impl NodeCheckReruns {
             .contains(worktree)
     }
 
-    /// Marks reruns of `worktree`'s checks as being requested until the
-    /// returned guard drops.
-    fn start(&self, worktree: TaskWorktreeId) -> RerunGuard {
+    /// Marks `worktree`'s pull request as being changed until the returned
+    /// guard drops.
+    pub(crate) fn start(&self, worktree: TaskWorktreeId) -> RequestGuard {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(worktree.clone());
 
-        RerunGuard {
-            reruns: self.clone(),
+        RequestGuard {
+            requests: self.clone(),
             worktree,
         }
     }
 }
 
-/// Ends the rerun mark of one worktree when dropped, also when the task
+/// Ends the request mark of one worktree when dropped, also when the task
 /// sending the requests ends early.
-struct RerunGuard {
-    reruns: NodeCheckReruns,
+pub(crate) struct RequestGuard {
+    requests: NodeForgeRequests,
     worktree: TaskWorktreeId,
 }
 
-impl Drop for RerunGuard {
+impl Drop for RequestGuard {
     fn drop(&mut self) {
-        self.reruns
+        self.requests
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -99,6 +104,8 @@ struct FollowUpTarget<'a> {
     checks: &'a NodeChecksReading,
     /// The owner's graph as it is now.
     graph: ExecutionGraph,
+    /// Whether the forge showed the pull request as a draft in the poll.
+    is_draft: bool,
     /// The worktree's top-level node in `graph`, whose pull request it is.
     owner: GraphNode,
     /// The graph's progress, as the host projects it with its live drivers,
@@ -191,14 +198,15 @@ impl App {
     /// notice of what the host did, already formatted.
     ///
     /// Nothing happens while the poll is not of the record's latest open
-    /// generation and pushed commit, while reruns of the worktree's checks
-    /// are being requested, or when a read fails; the next poll tries again.
+    /// generation and pushed commit, while the forge is being asked to
+    /// change the worktree's pull request, or when a read fails; the next
+    /// poll tries again.
     pub(crate) async fn follow_up_node_checks(
         &mut self,
         poll: &NodePullRequestPoll,
     ) -> Option<String> {
         let checks = poll.reading.checks.as_ref()?;
-        if self.node_check_reruns.contains(&poll.worktree) {
+        if self.node_forge_requests.contains(&poll.worktree) {
             return None;
         }
         let target = self.follow_up_target(poll, checks).await?;
@@ -247,6 +255,7 @@ impl App {
         Some(FollowUpTarget {
             checks,
             graph,
+            is_draft: poll.reading.is_draft,
             owner,
             progress: progress?,
             record,
@@ -288,6 +297,7 @@ impl App {
             graph_status: target.progress.status,
             local_head: &local_head,
             pushed_head,
+            review_stage: ReviewStage::of_draft_flag(target.is_draft),
             unsettled_nodes: target.unsettled_nodes,
             worktree_exists,
         };
@@ -316,6 +326,15 @@ impl App {
                     |error| EffectOutcome::Failed(error.to_string()),
                     FixerStart::outcome,
                 ),
+            NodeFollowUp::MarkReady { head_commit } => {
+                let outcome = self.start_node_mark_ready(record, subject, head_commit, attention);
+                if outcome == EffectOutcome::Started {
+                    // The background task says what the forge answered.
+                    return None;
+                }
+
+                outcome
+            }
             NodeFollowUp::Rerun { failed_checks, .. } => {
                 self.start_node_checks_rerun(record, failed_checks)
             }
@@ -510,17 +529,7 @@ impl App {
         failed_checks: &[ReviewCheckFailure],
     ) -> EffectOutcome {
         let client = self.services.review_request_client();
-        let remote = record
-            .forge_kind
-            .zip(record.web_url.as_deref())
-            .and_then(|(forge_kind, web_url)| repository_url_of_review_request(forge_kind, web_url))
-            .ok_or_else(|| "the stored address names no pull request".to_string())
-            .and_then(|repository_url| {
-                client
-                    .detect_remote(repository_url)
-                    .map_err(|error| error.detail_message())
-            });
-        let remote = match remote {
+        let remote = match forge_remote_of_record(client.as_ref(), record) {
             Ok(remote) => remote,
             Err(error) => return EffectOutcome::Failed(error),
         };
@@ -531,7 +540,7 @@ impl App {
         let event_sender = self.services.event_sender();
         let session_id = record.worktree.session_id.clone();
         let display_id = record.display_id.clone().unwrap_or_default();
-        let guard = self.node_check_reruns.start(record.worktree.clone());
+        let guard = self.node_forge_requests.start(record.worktree.clone());
 
         spawn::spawn_detached(async move {
             if let Err(error) = client.rerun_failed_checks(remote, rerun_ids).await {
@@ -552,6 +561,24 @@ impl App {
     }
 }
 
+/// The forge remote of `record`'s pull request, read from the address the
+/// host composed for it, or why it cannot be named.
+pub(crate) fn forge_remote_of_record(
+    client: &dyn ReviewRequestClient,
+    record: &NodePullRequest,
+) -> Result<ForgeRemote, String> {
+    record
+        .forge_kind
+        .zip(record.web_url.as_deref())
+        .and_then(|(forge_kind, web_url)| repository_url_of_review_request(forge_kind, web_url))
+        .ok_or_else(|| "the stored address names no pull request".to_string())
+        .and_then(|repository_url| {
+            client
+                .detect_remote(repository_url)
+                .map_err(|error| error.detail_message())
+        })
+}
+
 /// The chat notice of `action` about `subject`, once its effect came to
 /// `outcome`; `fix_attempt_count` counts the fixers after a fix started.
 pub(crate) fn follow_up_notice(
@@ -568,11 +595,15 @@ pub(crate) fn follow_up_notice(
         notice.node
     );
     if let EffectOutcome::Failed(error) = outcome {
-        let doing = match action {
-            NodeFollowUp::Rerun { .. } => "rerun",
-            _ => "add a node to fix",
+        return match action {
+            NodeFollowUp::MarkReady { .. } => {
+                format!("Could not mark {named} ready for review: {error}")
+            }
+            NodeFollowUp::Rerun { .. } => {
+                format!("Could not rerun the failing checks of {named}: {error}")
+            }
+            _ => format!("Could not add a node to fix the failing checks of {named}: {error}"),
         };
-        return format!("Could not {doing} the failing checks of {named}: {error}");
     }
 
     match action {
@@ -612,10 +643,32 @@ pub(crate) fn follow_up_notice(
             counted_checks(failed_checks.len()),
             failed_check_names(failed_checks)
         ),
+        NodeFollowUp::MarkReady { .. } => format!(
+            "{} passed its checks and is ready for review. Merge it on {}.",
+            capitalized(&named),
+            notice.forge.display_name()
+        ),
         NodeFollowUp::ReportConflict { .. } => format!(
             "{} conflicts with {}",
             capitalized(&named),
             subject.base_branch
+        ),
+        NodeFollowUp::ReportHeld { held_checks, .. } => format!(
+            "{} stays a draft while {} held: {}; mark it ready for review yourself when you want \
+             it reviewed",
+            capitalized(&named),
+            counted_held_checks(held_checks.len()),
+            held_check_names(held_checks)
+        ),
+        NodeFollowUp::ReportNoChecks { .. } => format!(
+            "{} stays a draft: no check ran on its head commit; mark it ready for review yourself \
+             when you want it reviewed",
+            capitalized(&named)
+        ),
+        NodeFollowUp::ReportOnlySkipped { .. } => format!(
+            "{} stays a draft: every check on its head commit was skipped; mark it ready for \
+             review yourself when you want it reviewed",
+            capitalized(&named)
         ),
         NodeFollowUp::Rerun { failed_checks, .. } => format!(
             "Rerunning {} of {named}",
@@ -691,6 +744,33 @@ fn exhausted_reason(reason: FixersExhaustedReason) -> String {
     }
 }
 
+/// `count` held checks with their verb, such as `1 check is` or `2 checks
+/// are`.
+fn counted_held_checks(count: usize) -> String {
+    if count == 1 {
+        "1 check is".to_string()
+    } else {
+        format!("{count} checks are")
+    }
+}
+
+/// The names of `held_checks` with why each is held, such as
+/// `build (cancelled), deploy (waits for a person)`.
+fn held_check_names(held_checks: &[ReviewCheckHold]) -> String {
+    held_checks
+        .iter()
+        .map(|check| {
+            let reason = match check.reason {
+                ReviewCheckHoldReason::Cancelled => "cancelled",
+                ReviewCheckHoldReason::WaitsForPerson => "waits for a person",
+            };
+
+            format!("{} ({reason})", check.name)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// `count` failing checks, such as `2 failing checks`.
 fn counted_checks(count: usize) -> String {
     let noun = if count == 1 { "check" } else { "checks" };
@@ -754,7 +834,7 @@ fn capitalized(text: &str) -> String {
 
 /// The value of `result`, or `None` after logging its error with `failure`,
 /// for reads the next poll repeats.
-fn logged<T, E: Display>(result: Result<T, E>, failure: &str) -> Option<T> {
+pub(crate) fn logged<T, E: Display>(result: Result<T, E>, failure: &str) -> Option<T> {
     match result {
         Ok(value) => Some(value),
         Err(error) => {

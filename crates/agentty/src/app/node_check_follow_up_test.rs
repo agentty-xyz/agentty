@@ -9,16 +9,18 @@ use std::num::NonZeroU64;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ag_forge::{
-    ForgeKind, ForgeRemote, MockReviewRequestClient, ReviewRequestAttention, ReviewRequestError,
+    ForgeKind, ForgeRemote, MockReviewRequestClient, ReviewCheckHold, ReviewCheckHoldReason,
+    ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestState,
 };
 use ag_protocol::{ProtocolRequestProfile, TurnPrompt};
 use ag_session::{
     AgentDefinition, AgentKind, AgentModel, AgentSelection, EnvId, ExecutionGraph, GraphContext,
     GraphControlRequest, GraphExecutionProfile, GraphNode, GraphOutput, GraphPostProcessing,
-    GraphWorkspaceAccess, MAX_UNSETTLED_SESSION_NODES, NodePullRequestNotice, NodePullRequestState,
-    ResumeExecutionGraphRequest, TaskWorktreeId,
+    GraphWorkspaceAccess, MAX_UNSETTLED_SESSION_NODES, NodePullRequest, NodePullRequestNotice,
+    NodePullRequestState, ResumeExecutionGraphRequest, SessionId, TaskWorktreeId,
 };
 use ag_store::{NodeFollowUpLedger, NodePublishIntent, NodePullRequestFound};
 use tempfile::TempDir;
@@ -30,7 +32,7 @@ use crate::app::node_pull_request_sync::{
 };
 use crate::app::orchestrator::tests::orchestrated_app;
 use crate::app::review_follow_up::test_support::{failed_check, rerunnable_check};
-use crate::app::{App, SessionManager};
+use crate::app::{App, AppEvent, SessionManager};
 use crate::infra::db::TaskWorktreeOwner;
 
 /// The graph that owns the node worktree.
@@ -670,7 +672,7 @@ async fn checks_a_fix_left_failing_are_rerun_in_the_background_and_a_refusal_is_
     let while_sent = app.follow_up_node_checks(&read).await;
     let ledger_while_sent = ledger(&app).await;
     answer.send(()).expect("the rerun waits");
-    while app.node_check_reruns.contains(&worktree()) {
+    while app.node_forge_requests.contains(&worktree()) {
         tokio::task::yield_now().await;
     }
 
@@ -708,7 +710,7 @@ async fn a_rerun_the_forge_accepts_is_said_once_and_frees_the_worktree() {
 
     // Act
     let notice = app.follow_up_node_checks(&read).await;
-    while app.node_check_reruns.contains(&worktree()) {
+    while app.node_forge_requests.contains(&worktree()) {
         tokio::task::yield_now().await;
     }
 
@@ -754,7 +756,7 @@ async fn a_rerun_whose_remote_cannot_be_named_is_said_at_once() {
             notice.contains("Could not rerun the failing checks of draft #12")
                 && notice.contains(reason)
         }));
-        assert!(!app.node_check_reruns.contains(&worktree()));
+        assert!(!app.node_forge_requests.contains(&worktree()));
     }
 }
 
@@ -795,6 +797,330 @@ async fn nothing_follows_up_a_stale_poll_another_head_or_an_unreadable_worktree(
     // Assert
     assert_eq!(notices, [None, None, None, None, None]);
     assert_eq!(ledger(&app).await, NodeFollowUpLedger::default());
+}
+
+/// A poll of draft `#12` at `head` whose checks all passed.
+fn passed_checks(head: &str) -> NodePullRequestPoll {
+    poll(
+        head,
+        ReviewRequestAttention {
+            head_commit: head.into(),
+            succeeded_check_count: 2,
+            ..ReviewRequestAttention::default()
+        },
+    )
+}
+
+/// `read`, as the forge reports it once the pull request is no longer a
+/// draft.
+fn not_a_draft(read: NodePullRequestPoll) -> NodePullRequestPoll {
+    NodePullRequestPoll {
+        reading: NodePullRequestReading {
+            is_draft: false,
+            ..read.reading
+        },
+        ..read
+    }
+}
+
+fn held_check(name: &str, reason: ReviewCheckHoldReason) -> ReviewCheckHold {
+    ReviewCheckHold {
+        name: name.to_string(),
+        reason,
+        web_url: None,
+    }
+}
+
+/// What the forge answers when asked for the head of `#12`.
+fn forge_head(is_draft: bool) -> ReviewRequestHead {
+    ReviewRequestHead {
+        display_id: "#12".into(),
+        head_commit: "1".repeat(40),
+        is_draft,
+        state: ReviewRequestState::Open,
+        target_branch: "main".into(),
+        title: "Add api".into(),
+        web_url: PULL_REQUEST_URL.into(),
+    }
+}
+
+/// Waits for the next lasting notice a background task writes to the chat of
+/// the session, and returns it.
+async fn written_notice(app: &mut App) -> String {
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(2), app.next_app_event())
+            .await
+            .expect("a notice arrives")
+            .expect("the event channel is open");
+        if let AppEvent::SessionWorkflowNoticeWritten { notice, session_id } = event {
+            assert_eq!(session_id, SessionId::from(SESSION));
+
+            return notice;
+        }
+    }
+}
+
+/// Waits until the forge is no longer being asked to change draft `#12`.
+async fn wait_for_forge_requests(app: &App) {
+    while app.node_forge_requests.contains(&worktree()) {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The latest stored record of draft `#12`.
+async fn record(app: &App) -> NodePullRequest {
+    app.services
+        .db()
+        .node_pull_requests()
+        .load_node_pull_request(&worktree())
+        .await
+        .expect("record")
+        .expect("generation")
+}
+
+#[tokio::test]
+async fn a_green_draft_is_marked_ready_in_the_background_after_its_ledger_and_only_once() {
+    // Arrange
+    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
+    let (answer, answered) = tokio::sync::oneshot::channel::<()>();
+    let answered = std::sync::Mutex::new(Some(answered));
+    let mut forge = MockReviewRequestClient::new();
+    forge
+        .expect_detect_remote()
+        .returning(|_| Ok(forge_remote()));
+    forge
+        .expect_mark_ready_for_review()
+        .times(1)
+        .withf(|_, display_id| display_id == "#12")
+        .returning(move |_, _| {
+            let answered = answered.lock().expect("answer").take();
+            Box::pin(async move {
+                if let Some(answered) = answered {
+                    let _ = answered.await;
+                }
+
+                Ok(())
+            })
+        });
+    forge
+        .expect_review_request_head()
+        .times(1)
+        .returning(|_, _| Box::pin(async { Ok(forge_head(false)) }));
+    app.services.set_review_request_client(Arc::new(forge));
+    let read = passed_checks(&head);
+
+    // Act
+    let started = app.follow_up_node_checks(&read).await;
+    let ledger_while_sent = ledger(&app).await;
+    let record_while_sent = record(&app).await;
+    let while_sent = app.follow_up_node_checks(&read).await;
+    answer.send(()).expect("the request waits");
+    let notice = written_notice(&mut app).await;
+    wait_for_forge_requests(&app).await;
+    let redelivered = app.follow_up_node_checks(&read).await;
+    let record_after = record(&app).await;
+
+    // Assert
+    assert_eq!(started, None);
+    assert_eq!(ledger_while_sent, ledger_of(0, &[format!("ready:{head}")]));
+    assert!(record_while_sent.is_draft);
+    assert_eq!(while_sent, None);
+    assert!(notice.contains(
+        "Draft #12 for node \"api\" passed its checks and is ready for review. Merge it on GitHub."
+    ));
+    assert_eq!(redelivered, None);
+    assert!(!record_after.is_draft);
+    assert_eq!(
+        record_after.status_summary.as_deref(),
+        Some("ready for review, checks passed")
+    );
+}
+
+#[tokio::test]
+async fn a_draft_the_forge_cannot_mark_ready_is_said_once_and_not_asked_again() {
+    // Arrange
+    let cases = [
+        (Err("refused"), None, "refused"),
+        (
+            Ok(()),
+            Some(Err("forge down")),
+            "it could not be read back: ",
+        ),
+        (
+            Ok(()),
+            Some(Ok(forge_head(true))),
+            "the forge still shows it as a draft",
+        ),
+    ];
+    for (marked, read_back, reason) in cases {
+        let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
+        let mut forge = MockReviewRequestClient::new();
+        forge
+            .expect_detect_remote()
+            .returning(|_| Ok(forge_remote()));
+        forge
+            .expect_mark_ready_for_review()
+            .times(1)
+            .returning(move |_, _| {
+                let marked = marked.map_err(|message| ReviewRequestError::OperationFailed {
+                    forge_kind: ForgeKind::GitHub,
+                    message: message.into(),
+                });
+
+                Box::pin(async move { marked })
+            });
+        match read_back {
+            Some(read_back) => {
+                forge
+                    .expect_review_request_head()
+                    .times(1)
+                    .returning(move |_, _| {
+                        let read_back = read_back.clone().map_err(|message| {
+                            ReviewRequestError::OperationFailed {
+                                forge_kind: ForgeKind::GitHub,
+                                message: message.into(),
+                            }
+                        });
+
+                        Box::pin(async move { read_back })
+                    });
+            }
+            None => {
+                forge.expect_review_request_head().never();
+            }
+        }
+        app.services.set_review_request_client(Arc::new(forge));
+        let read = passed_checks(&head);
+
+        // Act
+        app.follow_up_node_checks(&read).await;
+        let notice = written_notice(&mut app).await;
+        wait_for_forge_requests(&app).await;
+        let again = app.follow_up_node_checks(&read).await;
+
+        // Assert
+        assert!(notice.contains("Could not mark draft #12 for node \"api\" ready for review: "));
+        assert!(notice.contains(reason));
+        assert_eq!(again, None);
+        assert!(record(&app).await.is_draft);
+        assert_eq!(ledger(&app).await, ledger_of(0, &[format!("ready:{head}")]));
+    }
+}
+
+#[tokio::test]
+async fn a_draft_whose_remote_cannot_be_named_is_said_at_once_and_not_asked_again() {
+    // Arrange
+    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
+    let mut forge = MockReviewRequestClient::new();
+    forge.expect_detect_remote().returning(|_| {
+        Err(ReviewRequestError::OperationFailed {
+            forge_kind: ForgeKind::GitHub,
+            message: "unknown host".into(),
+        })
+    });
+    app.services.set_review_request_client(Arc::new(forge));
+    let read = passed_checks(&head);
+
+    // Act
+    let notice = app.follow_up_node_checks(&read).await;
+    let again = app.follow_up_node_checks(&read).await;
+
+    // Assert
+    assert!(notice.is_some_and(|notice| {
+        notice.contains("Could not mark draft #12 for node \"api\" ready for review: ")
+            && notice.contains("unknown host")
+    }));
+    assert_eq!(again, None);
+    assert!(!app.node_forge_requests.contains(&worktree()));
+    assert_eq!(ledger(&app).await, ledger_of(0, &[format!("ready:{head}")]));
+}
+
+#[tokio::test]
+async fn a_draft_whose_ready_request_was_stored_before_a_crash_is_not_marked_again() {
+    // Arrange: the ledger holds the key, and no forge call is expected.
+    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
+    let stored = ledger_of(0, &[format!("ready:{head}")]);
+    store_ledger(&app, &stored).await;
+    app.services
+        .set_review_request_client(Arc::new(MockReviewRequestClient::new()));
+
+    // Act
+    let notice = app.follow_up_node_checks(&passed_checks(&head)).await;
+
+    // Assert
+    assert_eq!(notice, None);
+    assert_eq!(ledger(&app).await, stored);
+    assert!(record(&app).await.is_draft);
+}
+
+#[tokio::test]
+async fn a_pull_request_that_is_not_a_draft_is_never_marked_ready() {
+    // Arrange
+    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
+    app.services
+        .set_review_request_client(Arc::new(MockReviewRequestClient::new()));
+
+    // Act
+    let notice = app
+        .follow_up_node_checks(&not_a_draft(passed_checks(&head)))
+        .await;
+
+    // Assert
+    assert_eq!(notice, None);
+    assert_eq!(ledger(&app).await, NodeFollowUpLedger::default());
+}
+
+#[tokio::test]
+async fn a_draft_without_a_green_result_says_so_once_and_stays_a_draft() {
+    // Arrange
+    let cases = [
+        (
+            ReviewRequestAttention {
+                held_checks: vec![held_check("deploy", ReviewCheckHoldReason::WaitsForPerson)],
+                succeeded_check_count: 1,
+                ..ReviewRequestAttention::default()
+            },
+            "stays a draft while 1 check is held: deploy (waits for a person)",
+            "held",
+        ),
+        (
+            ReviewRequestAttention {
+                has_only_skipped_checks: true,
+                ..ReviewRequestAttention::default()
+            },
+            "stays a draft: every check on its head commit was skipped",
+            "skipped",
+        ),
+        (
+            ReviewRequestAttention::default(),
+            "stays a draft: no check ran on its head commit",
+            "no-checks",
+        ),
+    ];
+    for (attention, expected, key) in cases {
+        let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
+        app.services
+            .set_review_request_client(Arc::new(MockReviewRequestClient::new()));
+        let read = poll(
+            &head,
+            ReviewRequestAttention {
+                head_commit: head.clone(),
+                ..attention
+            },
+        );
+
+        // Act
+        let notice = app.follow_up_node_checks(&read).await;
+        let again = app.follow_up_node_checks(&read).await;
+
+        // Assert
+        assert!(notice.is_some_and(|notice| {
+            notice.contains(&format!("Draft #12 for node \"api\" {expected}"))
+        }));
+        assert_eq!(again, None);
+        assert_eq!(ledger(&app).await, ledger_of(0, &[format!("{key}:{head}")]));
+        assert!(record(&app).await.is_draft);
+    }
 }
 
 /// The forge remote of `acme/repo` on GitHub.
@@ -934,6 +1260,98 @@ fn each_follow_up_is_worded_for_its_forge() {
             subject(ForgeKind::GitHub, true),
             EffectOutcome::Started,
             "Rerunning 2 failing checks: lint, test of draft !7 for node \"api\"",
+        ),
+    ];
+
+    for (action, subject, outcome, expected) in cases {
+        // Act
+        let notice = follow_up_notice(&action, subject, 2, &outcome);
+
+        // Assert
+        assert_eq!(notice, expected);
+    }
+}
+
+#[test]
+fn each_draft_outcome_is_worded_for_its_forge() {
+    // Arrange
+    let head = "abc123".to_string();
+    let subject = |forge, is_draft| NoticeSubject {
+        base_branch: "main",
+        notice: NodePullRequestNotice {
+            display_id: "!7",
+            forge,
+            is_draft,
+            node: "api",
+        },
+    };
+    let cases = [
+        (
+            NodeFollowUp::MarkReady {
+                head_commit: head.clone(),
+            },
+            subject(ForgeKind::GitHub, true),
+            EffectOutcome::Started,
+            "Draft !7 for node \"api\" passed its checks and is ready for review. Merge it on \
+             GitHub.",
+        ),
+        (
+            NodeFollowUp::MarkReady {
+                head_commit: head.clone(),
+            },
+            subject(ForgeKind::GitLab, true),
+            EffectOutcome::Started,
+            "Draft !7 for node \"api\" passed its checks and is ready for review. Merge it on \
+             GitLab.",
+        ),
+        (
+            NodeFollowUp::MarkReady {
+                head_commit: head.clone(),
+            },
+            subject(ForgeKind::GitLab, true),
+            EffectOutcome::Failed("the forge still shows it as a draft".into()),
+            "Could not mark draft !7 for node \"api\" ready for review: the forge still shows it \
+             as a draft",
+        ),
+        (
+            NodeFollowUp::ReportHeld {
+                head_commit: head.clone(),
+                held_checks: vec![held_check("deploy", ReviewCheckHoldReason::WaitsForPerson)],
+            },
+            subject(ForgeKind::GitHub, true),
+            EffectOutcome::Started,
+            "Draft !7 for node \"api\" stays a draft while 1 check is held: deploy (waits for a \
+             person); mark it ready for review yourself when you want it reviewed",
+        ),
+        (
+            NodeFollowUp::ReportHeld {
+                head_commit: head.clone(),
+                held_checks: vec![
+                    held_check("deploy", ReviewCheckHoldReason::WaitsForPerson),
+                    held_check("build", ReviewCheckHoldReason::Cancelled),
+                ],
+            },
+            subject(ForgeKind::GitLab, true),
+            EffectOutcome::Started,
+            "Draft !7 for node \"api\" stays a draft while 2 checks are held: deploy (waits for a \
+             person), build (cancelled); mark it ready for review yourself when you want it \
+             reviewed",
+        ),
+        (
+            NodeFollowUp::ReportOnlySkipped {
+                head_commit: head.clone(),
+            },
+            subject(ForgeKind::GitHub, true),
+            EffectOutcome::Started,
+            "Draft !7 for node \"api\" stays a draft: every check on its head commit was skipped; \
+             mark it ready for review yourself when you want it reviewed",
+        ),
+        (
+            NodeFollowUp::ReportNoChecks { head_commit: head },
+            subject(ForgeKind::GitHub, true),
+            EffectOutcome::Started,
+            "Draft !7 for node \"api\" stays a draft: no check ran on its head commit; mark it \
+             ready for review yourself when you want it reviewed",
         ),
     ];
 

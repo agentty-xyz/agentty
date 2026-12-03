@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU64;
 
-use ag_forge::ReviewRequestAttention;
+use ag_forge::{ReviewCheckHold, ReviewCheckHoldReason, ReviewRequestAttention};
 use ag_protocol::{ProtocolRequestProfile, TurnPrompt};
 use ag_session::{
     EnvId, ExecutionGraph, ExecutionGraphStatus, GraphCompletionGate, GraphContext,
@@ -13,7 +13,8 @@ use ag_store::{NODE_FOLLOW_UP_KEY_MAX_CHARS, NODE_FOLLOW_UP_KEYS_MAX, NodeFollow
 
 use super::{
     FixerNodeError, FixerNodeSpec, FixersExhaustedReason, MAX_FIX_ATTEMPTS, NodeFollowUp,
-    NodeFollowUpFacts, NodeFollowUpPlan, fixer_node, plan_node_follow_up, start_follow_up,
+    NodeFollowUpFacts, NodeFollowUpPlan, ReviewStage, fixer_node, plan_node_follow_up,
+    start_follow_up,
 };
 use crate::app::review_follow_up::ReviewFollowUp;
 use crate::app::review_follow_up::test_support::{failed_check, rerunnable_check, review_thread};
@@ -28,8 +29,26 @@ fn ready() -> NodeFollowUpFacts<'static> {
         graph_status: ExecutionGraphStatus::Running,
         local_head: HEAD,
         pushed_head: HEAD,
+        review_stage: ReviewStage::Published,
         unsettled_nodes: 1,
         worktree_exists: true,
+    }
+}
+
+/// [`ready`] for a pull request the forge shows as a draft.
+fn drafting() -> NodeFollowUpFacts<'static> {
+    NodeFollowUpFacts {
+        review_stage: ReviewStage::Draft,
+        ..ready()
+    }
+}
+
+/// Forge facts of a head whose checks all finished and two succeeded.
+fn green() -> ReviewRequestAttention {
+    ReviewRequestAttention {
+        head_commit: HEAD.to_string(),
+        succeeded_check_count: 2,
+        ..ReviewRequestAttention::default()
     }
 }
 
@@ -600,6 +619,305 @@ fn a_review_with_threads_is_handled_like_its_failed_checks() {
     // Assert
     assert!(matches!(action, Some(NodeFollowUp::Fix { .. })));
     assert_eq!(next, ledger(1, &["checks:abc123"]));
+}
+
+fn held_check(name: &str, reason: ReviewCheckHoldReason) -> ReviewCheckHold {
+    ReviewCheckHold {
+        name: name.to_string(),
+        reason,
+        web_url: None,
+    }
+}
+
+#[test]
+fn a_green_draft_is_marked_ready_once_per_head() {
+    // Arrange
+    let skipped_beside_success = ReviewRequestAttention {
+        has_only_skipped_checks: false,
+        ..green()
+    };
+
+    // Act
+    let first = plan_node_follow_up(&green(), &NodeFollowUpLedger::default(), &drafting());
+    let again = plan_node_follow_up(&green(), &first.ledger, &drafting());
+    let beside = plan_node_follow_up(
+        &skipped_beside_success,
+        &NodeFollowUpLedger::default(),
+        &drafting(),
+    );
+
+    // Assert
+    assert_eq!(
+        first,
+        NodeFollowUpPlan {
+            action: Some(NodeFollowUp::MarkReady {
+                head_commit: HEAD.to_string(),
+            }),
+            ledger: ledger(0, &["ready:abc123"]),
+        }
+    );
+    assert_eq!(again, waits(ledger(0, &["ready:abc123"])));
+    assert_eq!(beside.action, first.action);
+}
+
+#[test]
+fn a_draft_is_not_marked_ready_without_a_succeeded_check() {
+    // Arrange
+    let attention = ReviewRequestAttention {
+        succeeded_check_count: 0,
+        has_only_skipped_checks: false,
+        ..green()
+    };
+
+    // Act
+    let plan = plan_node_follow_up(&attention, &NodeFollowUpLedger::default(), &drafting());
+
+    // Assert
+    assert_eq!(
+        plan.action,
+        Some(NodeFollowUp::ReportNoChecks {
+            head_commit: HEAD.to_string(),
+        })
+    );
+}
+
+#[test]
+fn a_draft_is_not_marked_ready_while_checks_run_fail_or_conflict() {
+    // Arrange
+    let pending = ReviewRequestAttention {
+        has_pending_checks: true,
+        ..green()
+    };
+    let failed = ReviewRequestAttention {
+        failed_checks: vec![failed_check("test", None)],
+        ..green()
+    };
+    let conflicting = ReviewRequestAttention {
+        has_merge_conflict: true,
+        ..green()
+    };
+    let after_failure = ledger(1, &["checks:abc123", "checks-left:abc123"]);
+    let after_conflict = ledger(0, &["conflict:abc123"]);
+
+    // Act
+    let while_pending = plan_node_follow_up(&pending, &NodeFollowUpLedger::default(), &drafting());
+    let after_leaving = plan_node_follow_up(&failed, &after_failure, &drafting());
+    let while_conflicting = plan_node_follow_up(&conflicting, &after_conflict, &drafting());
+
+    // Assert
+    assert_eq!(while_pending, waits(NodeFollowUpLedger::default()));
+    assert_eq!(after_leaving, waits(after_failure));
+    assert_eq!(while_conflicting, waits(after_conflict));
+}
+
+#[test]
+fn a_conflict_with_a_missing_branch_does_not_hold_a_green_draft_back() {
+    // Arrange
+    let conflicting = ReviewRequestAttention {
+        has_merge_conflict: true,
+        ..green()
+    };
+    let absent = NodeFollowUpFacts {
+        branches_present: false,
+        ..drafting()
+    };
+
+    // Act
+    let plan = plan_node_follow_up(&conflicting, &NodeFollowUpLedger::default(), &absent);
+
+    // Assert
+    assert!(matches!(plan.action, Some(NodeFollowUp::MarkReady { .. })));
+}
+
+#[test]
+fn a_pull_request_that_is_not_a_draft_is_left_alone() {
+    // Arrange
+    let held = ReviewRequestAttention {
+        held_checks: vec![held_check("deploy", ReviewCheckHoldReason::Cancelled)],
+        ..green()
+    };
+    let skipped = ReviewRequestAttention {
+        has_only_skipped_checks: true,
+        succeeded_check_count: 0,
+        ..green()
+    };
+    let none = ReviewRequestAttention {
+        succeeded_check_count: 0,
+        ..green()
+    };
+
+    // Act
+    let plans = [green(), held, skipped, none]
+        .map(|attention| plan_node_follow_up(&attention, &NodeFollowUpLedger::default(), &ready()));
+
+    // Assert
+    for plan in plans {
+        assert_eq!(plan, waits(NodeFollowUpLedger::default()));
+    }
+}
+
+#[test]
+fn a_draft_waits_while_a_fixer_has_not_settled_or_the_heads_disagree() {
+    // Arrange
+    let fixing = NodeFollowUpFacts {
+        fixer_unsettled: true,
+        ..drafting()
+    };
+    let behind = NodeFollowUpFacts {
+        local_head: "older",
+        ..drafting()
+    };
+
+    // Act
+    let while_fixing = plan_node_follow_up(&green(), &NodeFollowUpLedger::default(), &fixing);
+    let while_behind = plan_node_follow_up(&green(), &NodeFollowUpLedger::default(), &behind);
+
+    // Assert
+    assert_eq!(while_fixing, waits(NodeFollowUpLedger::default()));
+    assert_eq!(while_behind, waits(NodeFollowUpLedger::default()));
+}
+
+#[test]
+fn held_checks_are_reported_once_and_never_marked_ready() {
+    // Arrange
+    let held = ReviewRequestAttention {
+        held_checks: vec![
+            held_check("deploy", ReviewCheckHoldReason::WaitsForPerson),
+            held_check("build", ReviewCheckHoldReason::Cancelled),
+        ],
+        ..green()
+    };
+
+    // Act
+    let first = plan_node_follow_up(&held, &NodeFollowUpLedger::default(), &drafting());
+    let again = plan_node_follow_up(&held, &first.ledger, &drafting());
+
+    // Assert
+    assert_eq!(
+        first,
+        NodeFollowUpPlan {
+            action: Some(NodeFollowUp::ReportHeld {
+                head_commit: HEAD.to_string(),
+                held_checks: held.held_checks,
+            }),
+            ledger: ledger(0, &["held:abc123"]),
+        }
+    );
+    assert_eq!(again, waits(ledger(0, &["held:abc123"])));
+}
+
+#[test]
+fn skipped_checks_and_no_checks_are_each_reported_once() {
+    // Arrange
+    let skipped = ReviewRequestAttention {
+        has_only_skipped_checks: true,
+        succeeded_check_count: 0,
+        ..green()
+    };
+    let none = ReviewRequestAttention {
+        succeeded_check_count: 0,
+        ..green()
+    };
+
+    // Act
+    let skipped_first = plan_node_follow_up(&skipped, &NodeFollowUpLedger::default(), &drafting());
+    let skipped_again = plan_node_follow_up(&skipped, &skipped_first.ledger, &drafting());
+    let none_first = plan_node_follow_up(&none, &NodeFollowUpLedger::default(), &drafting());
+    let none_again = plan_node_follow_up(&none, &none_first.ledger, &drafting());
+
+    // Assert
+    assert_eq!(
+        skipped_first.action,
+        Some(NodeFollowUp::ReportOnlySkipped {
+            head_commit: HEAD.to_string(),
+        })
+    );
+    assert_eq!(skipped_first.ledger, ledger(0, &["skipped:abc123"]));
+    assert_eq!(skipped_again, waits(ledger(0, &["skipped:abc123"])));
+    assert_eq!(
+        none_first.action,
+        Some(NodeFollowUp::ReportNoChecks {
+            head_commit: HEAD.to_string(),
+        })
+    );
+    assert_eq!(none_first.ledger, ledger(0, &["no-checks:abc123"]));
+    assert_eq!(none_again, waits(ledger(0, &["no-checks:abc123"])));
+}
+
+#[test]
+fn a_head_that_turns_green_after_a_notice_is_marked_ready_and_old_keys_are_dropped() {
+    // Arrange
+    let none = ReviewRequestAttention {
+        succeeded_check_count: 0,
+        ..green()
+    };
+    let reported = ledger(1, &["no-checks:abc123", "ready:older", "checks:older"]);
+
+    // Act
+    let reported_again = plan_node_follow_up(&none, &reported, &drafting());
+    let green_now = plan_node_follow_up(&green(), &reported, &drafting());
+
+    // Assert
+    assert_eq!(reported_again, waits(ledger(1, &["no-checks:abc123"])));
+    assert_eq!(
+        green_now.action,
+        Some(NodeFollowUp::MarkReady {
+            head_commit: HEAD.to_string(),
+        })
+    );
+    assert_eq!(
+        green_now.ledger,
+        ledger(1, &["no-checks:abc123", "ready:abc123"])
+    );
+}
+
+#[test]
+fn a_fix_that_turns_the_checks_green_leads_to_marking_the_draft_ready() {
+    // Arrange
+    let after_fix = plan_node_follow_up(&failing(), &NodeFollowUpLedger::default(), &drafting());
+    let fixed = ReviewRequestAttention {
+        head_commit: "def456".to_string(),
+        ..green()
+    };
+    let fixed_facts = NodeFollowUpFacts {
+        local_head: "def456",
+        pushed_head: "def456",
+        ..drafting()
+    };
+
+    // Act
+    let marked = plan_node_follow_up(&fixed, &after_fix.ledger, &fixed_facts);
+
+    // Assert
+    assert!(matches!(after_fix.action, Some(NodeFollowUp::Fix { .. })));
+    assert_eq!(
+        marked.action,
+        Some(NodeFollowUp::MarkReady {
+            head_commit: "def456".to_string(),
+        })
+    );
+    assert_eq!(marked.ledger, ledger(1, &["ready:def456"]));
+}
+
+#[test]
+fn a_green_head_whose_keys_the_store_would_refuse_is_left_alone() {
+    // Arrange
+    let head = "a".repeat(NODE_FOLLOW_UP_KEY_MAX_CHARS);
+    let attention = ReviewRequestAttention {
+        head_commit: head.clone(),
+        ..green()
+    };
+    let facts = NodeFollowUpFacts {
+        local_head: &head,
+        pushed_head: &head,
+        ..drafting()
+    };
+
+    // Act
+    let plan = plan_node_follow_up(&attention, &NodeFollowUpLedger::default(), &facts);
+
+    // Assert
+    assert_eq!(plan, waits(NodeFollowUpLedger::default()));
 }
 
 fn session() -> SessionId {
