@@ -139,8 +139,8 @@ pub enum TaskWorktreeRetirement {
     /// The record is now [`TaskWorktreeState::Removing`]; this is the record
     /// as it was before, so the host can reinstate it.
     Retired(Box<TaskWorktreeRow>),
-    /// A queued or running graph node execution works in the worktree, so
-    /// it stays.
+    /// A queued or running graph node execution works in the worktree, or
+    /// a restack of its branch is in progress, so it stays.
     Busy,
     /// The owner is no longer parked on the execution the check names: it
     /// was retried, continued, or replaced.
@@ -223,7 +223,8 @@ pub trait TaskWorktreeRepository: Send + Sync {
     async fn begin_task_worktree_removal(&self, id: &TaskWorktreeId) -> Result<bool, DbError>;
 
     /// Moves a worktree to [`TaskWorktreeState::Removing`] unless a queued or
-    /// running graph node execution works in it or `check` fails, in the
+    /// running graph node execution works in it, a restack is in progress,
+    /// or `check` fails, in the
     /// writer transaction graph claims and expansions take: a claim either
     /// precedes the retirement, which then sees its execution, or follows
     /// it and finds the worktree being removed, and an expansion's new
@@ -292,8 +293,8 @@ pub trait TaskWorktreeRepository: Send + Sync {
     /// base `restack` says the host read.
     ///
     /// # Errors
-    /// Fails when it would record a blank commit or branch, or the record
-    /// cannot be written.
+    /// Fails when the record matches but `restack.from_commit`, `onto_ref`,
+    /// or `onto_commit` is blank, or the record cannot be written.
     async fn begin_task_worktree_restack(
         &self,
         id: &TaskWorktreeId,
@@ -663,6 +664,11 @@ WHERE session_id = ? AND id = ?
         let Some(row) = Self::load_in(&mut transaction, id).await? else {
             return Ok(TaskWorktreeRetirement::Missing);
         };
+        // The host may be rebasing in the checkout; it finishes or
+        // abandons the restack before the worktree can go.
+        if row.restack.is_some() {
+            return Ok(TaskWorktreeRetirement::Busy);
+        }
         let env = EnvId::TaskWorktree(id.clone());
         let active =
             SqliteGraphRepository::active_work(&mut transaction, id.session_id.as_str()).await?;

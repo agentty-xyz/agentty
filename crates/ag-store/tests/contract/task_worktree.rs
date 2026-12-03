@@ -5,7 +5,8 @@ use std::sync::Arc;
 use ag_session::{TASK_WORKTREE_LIMIT, TaskWorktreeId};
 use ag_store::{
     Database, DbError, TaskWorktreeOwner, TaskWorktreeRepository, TaskWorktreeReservation,
-    TaskWorktreeRestack, TaskWorktreeRow, TaskWorktreeState,
+    TaskWorktreeRestack, TaskWorktreeRetirement, TaskWorktreeRetirementCheck, TaskWorktreeRow,
+    TaskWorktreeState,
 };
 
 #[tokio::test]
@@ -317,7 +318,8 @@ async fn a_restack_begins_only_on_a_ready_record_with_the_base_read_and_none_sto
 }
 
 #[tokio::test]
-async fn a_retired_record_keeps_its_restack_when_it_returns() -> Result<(), DbError> {
+async fn a_restack_in_progress_stops_retirement_and_survives_a_returned_removal()
+-> Result<(), DbError> {
     // Arrange
     let database = session_database().await?;
     let worktrees = database.task_worktrees();
@@ -331,12 +333,18 @@ async fn a_retired_record_keeps_its_restack_when_it_returns() -> Result<(), DbEr
         .expect("restacking record");
 
     // Act
+    let retirement = worktrees
+        .retire_task_worktree(&writer, &TaskWorktreeRetirementCheck::Unconditional)
+        .await?;
+    let after_retirement = worktrees.load_task_worktree(&writer).await?;
     worktrees.begin_task_worktree_removal(&writer).await?;
     let removing = worktrees.load_task_worktree(&writer).await?;
     let reinstated = worktrees.reinstate_task_worktree(&restacking).await?;
     let returned = worktrees.load_task_worktree(&writer).await?;
 
     // Assert
+    assert_eq!(retirement, TaskWorktreeRetirement::Busy);
+    assert_eq!(after_retirement.as_ref(), Some(&restacking));
     assert_eq!(
         removing.and_then(|row| row.restack),
         Some(restack_from("main", "base"))

@@ -79,7 +79,8 @@ write records the branch head and the base it read and sets the new base, and on
 the record is `ready`, stores no restack, and still has that base. A commit made after
 that write already belongs to the new base, and after a crash the stored restack lets
 recovery either keep the new base once the branch was rebased or put the old base back
-exactly. Removing and putting a worktree back keeps its restack.
+exactly. A worktree with a restack stored is in use and does not retire until the
+restack is finished or abandoned; a removal put back keeps the restack.
 
 ## Removal
 
