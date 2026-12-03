@@ -125,9 +125,12 @@ decides, they go under the identity the user's global Git configuration sets, wh
 names one (`GitClient::global_commit_identity`), never the repository's, which an agent
 can write; a commit made without one waits at the check.
 
-`clean_forge_title` removes hidden characters and breaks mentions and issue references,
-keeping a title's markup as plain text, within 120 characters; `clean_forge_markdown`
-also breaks or escapes markup that could hide text, within 4,000.
+`clean_forge_title` removes hidden characters and breaks mentions, issue references, and
+CI skip markers, keeping a title's markup as plain text, within 120 characters; it also
+drops leading draft markers such as `Draft:` and `[WIP]`. `clean_forge_markdown` also
+breaks or escapes markup that could hide text, within 4,000: HTML, images, definitions,
+and quick actions, with the info string of every code fence dropped. The header of
+`forge_text.rs` lists every rule and what they leave uncovered.
 
 ## Rewording
 
