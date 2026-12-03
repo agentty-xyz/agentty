@@ -2204,18 +2204,21 @@ impl App {
     }
 
     /// Stores what each node pull request poll of the current sync
-    /// generation read, and queues the notice of each merge or close it
-    /// recorded first, which the written-notice step stores and shows.
+    /// generation read, then follows up its failed checks or conflicts, and
+    /// queues the notice of each merge or close it recorded first and of
+    /// each follow-up, which the written-notice step stores and shows.
     /// Readings polled under an earlier generation are dropped.
     async fn apply_node_polls(&mut self, event_batch: &mut AppEventBatch, sync_generation: u64) {
         for (generation, poll) in std::mem::take(&mut event_batch.node_pull_request_polls) {
             if generation != sync_generation {
                 continue;
             }
-            if let Some(notice) = store_poll(self.services.db(), &poll).await {
+            let finished = store_poll(self.services.db(), &poll).await;
+            let follow_up = self.follow_up_node_checks(&poll).await;
+            for notice in finished.into_iter().chain(follow_up) {
                 event_batch
                     .session_workflow_notices_written
-                    .push((poll.worktree.session_id, notice));
+                    .push((poll.worktree.session_id.clone(), notice));
             }
         }
     }

@@ -22,8 +22,8 @@ use ag_telemetry::Outcome;
 use tokio::sync::mpsc;
 
 use super::{
-    NodePullRequestPoll, NodePullRequestPoller, NodePullRequestReading, NodePullRequestSources,
-    check_facts, is_forge_unreachable, status_text, store_poll,
+    NodeChecksReading, NodePullRequestPoll, NodePullRequestPoller, NodePullRequestReading,
+    NodePullRequestSources, check_facts, is_forge_unreachable, status_text, store_poll,
 };
 use crate::app::AppEvent;
 use crate::app::service::test_support::accepting_session_commands;
@@ -355,10 +355,32 @@ fn readings(sent: &Sent) -> Vec<NodePullRequestReading> {
 /// An open draft's reading of `summary`.
 fn open_reading(summary: &str, has_pending_checks: bool) -> NodePullRequestReading {
     NodePullRequestReading {
+        checks: None,
         has_pending_checks,
         is_draft: true,
         state: NodePullRequestState::Open,
         status_summary: Some(summary.to_string()),
+    }
+}
+
+/// [`open_reading`] carrying `attention` on the pushed commit, read with
+/// both branches on the remote when `branches_present`.
+fn checked_reading(
+    summary: &str,
+    attention: ReviewRequestAttention,
+    branches_present: bool,
+) -> NodePullRequestReading {
+    let reading = open_reading(summary, attention.has_pending_checks);
+
+    NodePullRequestReading {
+        checks: Some(NodeChecksReading {
+            attention: ReviewRequestAttention {
+                head_commit: PUSHED.to_string(),
+                ..attention
+            },
+            branches_present,
+        }),
+        ..reading
     }
 }
 
@@ -425,7 +447,14 @@ async fn a_pass_reads_the_open_records_of_its_sessions_only() {
                 is_draft: true,
                 node_id: "api".into(),
                 pushed_commit: Some(PUSHED.into()),
-                reading: open_reading("checks running", true),
+                reading: checked_reading(
+                    "checks running",
+                    ReviewRequestAttention {
+                        has_pending_checks: true,
+                        ..ReviewRequestAttention::default()
+                    },
+                    true,
+                ),
                 refreshed_at: NOW,
                 worktree: open,
             }
@@ -681,6 +710,7 @@ async fn a_merged_or_closed_pull_request_is_read_without_its_checks() {
         assert_eq!(
             readings(&sent),
             [NodePullRequestReading {
+                checks: None,
                 has_pending_checks: false,
                 is_draft: false,
                 state: expected,
@@ -851,13 +881,12 @@ fn git_failure() -> GitError {
 
 #[tokio::test]
 async fn a_conflict_is_said_as_a_missing_branch_when_the_remote_lacks_one() {
-    let conflicting = || {
-        checks_of(ReviewRequestAttention {
-            has_merge_conflict: true,
-            succeeded_check_count: 1,
-            ..ReviewRequestAttention::default()
-        })
+    let conflict = ReviewRequestAttention {
+        has_merge_conflict: true,
+        succeeded_check_count: 1,
+        ..ReviewRequestAttention::default()
     };
+    let conflicting = || checks_of(conflict.clone());
     let mut no_repository = MockGitClient::new();
     no_repository
         .expect_repository_common_dir()
@@ -873,13 +902,25 @@ async fn a_conflict_is_said_as_a_missing_branch_when_the_remote_lacks_one() {
     unreachable
         .expect_remote_branch_head()
         .returning(|_, _, _| Box::pin(async { Err(git_failure()) }));
-    for (git_client, expected) in [
-        (remote_holding(&["main", "wt/api"]), "conflicts with main"),
-        (remote_holding(&["wt/api"]), "main is not on the remote"),
-        (remote_holding(&["main"]), "its branch is not on the remote"),
-        (no_repository, "conflicts with main"),
-        (no_remote, "conflicts with main"),
-        (unreachable, "conflicts with main"),
+    for (git_client, expected, branches_present) in [
+        (
+            remote_holding(&["main", "wt/api"]),
+            "conflicts with main",
+            true,
+        ),
+        (
+            remote_holding(&["wt/api"]),
+            "main is not on the remote",
+            false,
+        ),
+        (
+            remote_holding(&["main"]),
+            "its branch is not on the remote",
+            false,
+        ),
+        (no_repository, "conflicts with main", true),
+        (no_remote, "conflicts with main", true),
+        (unreachable, "conflicts with main", true),
     ] {
         // Arrange
         let db = store().await;
@@ -894,7 +935,11 @@ async fn a_conflict_is_said_as_a_missing_branch_when_the_remote_lacks_one() {
         // Assert
         assert_eq!(
             readings(&sent),
-            [open_reading(&format!("{expected}, checks passed"), false)]
+            [checked_reading(
+                &format!("{expected}, checks passed"),
+                conflict.clone(),
+                branches_present
+            )]
         );
     }
 }
@@ -1049,6 +1094,7 @@ fn poll_of(worktree: &TaskWorktreeId, reading: NodePullRequestReading) -> NodePu
 /// A reading in final `state`, which a forge shows as no draft.
 fn finished(state: NodePullRequestState) -> NodePullRequestReading {
     NodePullRequestReading {
+        checks: None,
         has_pending_checks: false,
         is_draft: false,
         state,

@@ -16,7 +16,7 @@ use ag_protocol::{ProtocolRequestProfile, TurnPrompt};
 use ag_session::{
     AgentDefinition, EnvId, ExecutionGraphStatus, GraphCompletionGate, GraphContext,
     GraphDependency, GraphExecutionProfile, GraphNode, GraphPostProcessing, GraphWorkspaceAccess,
-    MAX_UNSETTLED_SESSION_NODES, RESTACK_CONFLICT_KEY_PREFIX,
+    MAX_UNSETTLED_SESSION_NODES, RESTACK_CONFLICT_KEY_PREFIX, TaskWorktreeId,
 };
 use ag_store::{NODE_FOLLOW_UP_KEY_MAX_CHARS, NODE_FOLLOW_UP_KEYS_MAX, NodeFollowUpLedger};
 
@@ -37,6 +37,15 @@ const FIXER_WORKTREE_CHARS: usize = 8;
 /// request.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum NodeFollowUp {
+    /// Asks the user, once for the head commit, to resume the node's paused
+    /// graph so a fixer can be added. The failed checks stay unhandled, so
+    /// the fix starts once the graph runs again.
+    AwaitResume {
+        /// Checks that failed for `head_commit`.
+        failed_checks: Vec<ReviewCheckFailure>,
+        /// Commit the checks ran against.
+        head_commit: String,
+    },
     /// Adds a fixer node that fixes the failed checks.
     Fix {
         /// Checks that failed for `head_commit`.
@@ -85,10 +94,21 @@ pub(crate) enum NodeFollowUp {
 pub(crate) enum FixersExhaustedReason {
     /// [`MAX_FIX_ATTEMPTS`] fixers already ran for this generation.
     AttemptsUsed,
-    /// The graph is canceled or paused, or has no room for another node.
-    GraphCannotExpand,
+    /// The node's graph was canceled, so it takes no more nodes.
+    GraphCanceled,
+    /// The session's graphs already hold [`MAX_UNSETTLED_SESSION_NODES`]
+    /// nodes still to run or settle.
+    SessionPoolFull,
     /// The node's worktree no longer exists, so nothing can be fixed in it.
     WorktreeGone,
+}
+
+/// Why a fix waits rather than starts or is given up.
+enum FixerHold {
+    /// No fixer can be added; the attempt is spent.
+    Exhausted(FixersExhaustedReason),
+    /// The graph is paused; the fix starts once it is resumed.
+    Paused,
 }
 
 /// What the host knows about its own side of a node's pull request.
@@ -115,24 +135,24 @@ pub(crate) struct NodeFollowUpFacts<'a> {
 }
 
 impl NodeFollowUpFacts<'_> {
-    /// Returns why a fixer cannot be added, if it cannot, for a ledger that
-    /// counts `fix_attempt_count` fixers so far.
-    fn fixer_blocker(&self, fix_attempt_count: u32) -> Option<FixersExhaustedReason> {
-        if fix_attempt_count >= MAX_FIX_ATTEMPTS {
-            return Some(FixersExhaustedReason::AttemptsUsed);
-        }
-        if !self.worktree_exists {
-            return Some(FixersExhaustedReason::WorktreeGone);
-        }
-        let graph_is_open = !matches!(
-            self.graph_status,
-            ExecutionGraphStatus::Cancelled | ExecutionGraphStatus::Paused
-        );
-        if !graph_is_open || self.unsettled_nodes >= MAX_UNSETTLED_SESSION_NODES {
-            return Some(FixersExhaustedReason::GraphCannotExpand);
-        }
+    /// Returns why a fixer cannot be added now, if it cannot, for a ledger
+    /// that counts `fix_attempt_count` fixers so far.
+    fn fixer_hold(&self, fix_attempt_count: u32) -> Option<FixerHold> {
+        let reason = if fix_attempt_count >= MAX_FIX_ATTEMPTS {
+            FixersExhaustedReason::AttemptsUsed
+        } else if !self.worktree_exists {
+            FixersExhaustedReason::WorktreeGone
+        } else if self.graph_status == ExecutionGraphStatus::Cancelled {
+            FixersExhaustedReason::GraphCanceled
+        } else if self.graph_status == ExecutionGraphStatus::Paused {
+            return Some(FixerHold::Paused);
+        } else if self.unsettled_nodes >= MAX_UNSETTLED_SESSION_NODES {
+            FixersExhaustedReason::SessionPoolFull
+        } else {
+            return None;
+        };
 
-        None
+        Some(FixerHold::Exhausted(reason))
     }
 
     /// Whether the local branch, the pushed commit, and the forge's head
@@ -170,9 +190,11 @@ pub(crate) struct NodeFollowUpPlan {
 ///   node's branch or its base is missing from the remote, so it does not hold
 ///   the checks back.
 /// - Finished failing checks start a fix while fewer than [`MAX_FIX_ATTEMPTS`]
-///   fixers ran, the worktree exists, and the graph can take another node;
-///   otherwise [`NodeFollowUp::FixersExhausted`] says so once and the checks go
-///   on to a rerun and then to the user.
+///   fixers ran, the worktree exists, and the graph can take another node.
+///   While the graph is paused, [`NodeFollowUp::AwaitResume`] asks once to
+///   resume it and the checks wait for the fix. Otherwise
+///   [`NodeFollowUp::FixersExhausted`] says once that no fixer can be added and
+///   the checks go on to a rerun and then to the user.
 /// - Checks still failing at a head a fix left unchanged are rerun once if the
 ///   forge can, and then left to the user, but not while a fixer of the node
 ///   has not settled.
@@ -206,7 +228,7 @@ pub(crate) fn plan_node_follow_up(
     record_rerun_progress(&mut next.handled_keys, &checks_only);
     let action = ReviewFollowUp::plan(&checks_only, &next.handled_keys)
         .filter(|follow_up| !(facts.fixer_unsettled && follow_up.follows_up_attempted_checks()))
-        .map(|follow_up| start_follow_up(follow_up, facts, &mut next));
+        .and_then(|follow_up| start_follow_up(follow_up, facts, &mut next));
     if !fits_ledger(&next) {
         return NodeFollowUpPlan {
             action: None,
@@ -221,17 +243,17 @@ pub(crate) fn plan_node_follow_up(
 }
 
 /// Turns the planned review follow-up into a node action and records it in
-/// `next`.
+/// `next`; `None` while a paused graph was already asked to resume.
 fn start_follow_up(
     follow_up: ReviewFollowUp,
     facts: &NodeFollowUpFacts<'_>,
     next: &mut NodeFollowUpLedger,
-) -> NodeFollowUp {
+) -> Option<NodeFollowUp> {
     match follow_up {
         ReviewFollowUp::ResolveConflicts { head_commit } => {
             next.handled_keys.push(conflict_key(&head_commit));
 
-            NodeFollowUp::ReportConflict { head_commit }
+            Some(NodeFollowUp::ReportConflict { head_commit })
         }
         // The review threads are cleared, so only the checks remain.
         ReviewFollowUp::AddressReview {
@@ -243,21 +265,37 @@ fn start_follow_up(
             failed_checks,
             head_commit,
         } => {
-            next.handled_keys.push(checks_key(&head_commit));
-            let blocker = facts.fixer_blocker(next.fix_attempt_count);
-            if let Some(reason) = blocker {
-                return NodeFollowUp::FixersExhausted {
-                    failed_checks,
-                    head_commit,
-                    reason,
-                };
+            match facts.fixer_hold(next.fix_attempt_count) {
+                Some(FixerHold::Paused) => {
+                    let key = resume_key(&head_commit);
+                    if next.handled_keys.contains(&key) {
+                        return None;
+                    }
+                    next.handled_keys.push(key);
+
+                    return Some(NodeFollowUp::AwaitResume {
+                        failed_checks,
+                        head_commit,
+                    });
+                }
+                Some(FixerHold::Exhausted(reason)) => {
+                    next.handled_keys.push(checks_key(&head_commit));
+
+                    return Some(NodeFollowUp::FixersExhausted {
+                        failed_checks,
+                        head_commit,
+                        reason,
+                    });
+                }
+                None => {}
             }
+            next.handled_keys.push(checks_key(&head_commit));
             next.fix_attempt_count = next.fix_attempt_count.saturating_add(1);
 
-            NodeFollowUp::Fix {
+            Some(NodeFollowUp::Fix {
                 failed_checks,
                 head_commit,
-            }
+            })
         }
         ReviewFollowUp::RerunChecks {
             failed_checks,
@@ -265,10 +303,10 @@ fn start_follow_up(
         } => {
             next.handled_keys.push(rerun_key(&head_commit));
 
-            NodeFollowUp::Rerun {
+            Some(NodeFollowUp::Rerun {
                 failed_checks,
                 head_commit,
-            }
+            })
         }
         ReviewFollowUp::LeaveChecks {
             failed_checks,
@@ -276,12 +314,18 @@ fn start_follow_up(
         } => {
             next.handled_keys.push(checks_left_key(&head_commit));
 
-            NodeFollowUp::Leave {
+            Some(NodeFollowUp::Leave {
                 failed_checks,
                 head_commit,
-            }
+            })
         }
     }
+}
+
+/// Key of the one request to resume a paused graph so the failed checks at
+/// `head_commit` can be fixed.
+pub(crate) fn resume_key(head_commit: &str) -> String {
+    format!("fix-resume:{head_commit}")
 }
 
 /// Returns the keys of `handled_keys` that still describe `attention`, and
@@ -291,10 +335,13 @@ fn retain_current_node_keys(
     attention: &ReviewRequestAttention,
 ) -> Vec<String> {
     let current = retain_current_keys(handled_keys, attention);
+    let resume = resume_key(&attention.head_commit);
 
     handled_keys
         .iter()
-        .filter(|key| key.starts_with(RESTACK_CONFLICT_KEY_PREFIX) || current.contains(key))
+        .filter(|key| {
+            key.starts_with(RESTACK_CONFLICT_KEY_PREFIX) || current.contains(key) || **key == resume
+        })
         .cloned()
         .collect()
 }
@@ -355,6 +402,20 @@ pub(crate) enum FixerNodeError {
     OwnerWithoutWorktree,
 }
 
+impl std::fmt::Display for FixerNodeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::AlreadyAdded => "the fixer is already in the graph",
+            Self::AttemptOutOfBounds | Self::GenerationOutOfBounds => {
+                "the fixer's attempt is out of bounds"
+            }
+            Self::DefinitionReadOnly => "the node's agent cannot change files",
+            Self::IdentityTaken => "another node already has the fixer's identity",
+            Self::OwnerIsChild | Self::OwnerWithoutWorktree => "the node owns no worktree",
+        })
+    }
+}
+
 /// Builds the child node `fix-<worktree8>-<generation>-<attempt>` of
 /// `spec.owner`, where `worktree8` is the first characters of its worktree's
 /// identity.
@@ -385,12 +446,7 @@ pub(crate) fn fixer_node(spec: &FixerNodeSpec<'_>) -> Result<GraphNode, FixerNod
     let EnvId::TaskWorktree(worktree) = &spec.owner.env_id else {
         return Err(FixerNodeError::OwnerWithoutWorktree);
     };
-    let worktree_prefix = worktree
-        .worktree_id
-        .chars()
-        .take(FIXER_WORKTREE_CHARS)
-        .collect::<String>();
-    let id = format!("fix-{worktree_prefix}-{}-{}", spec.generation, spec.attempt);
+    let id = fixer_node_id(worktree, spec.generation, spec.attempt);
     if let Some(taken) = spec.graph_nodes.iter().find(|node| node.id == id) {
         return Err(
             if taken.parent_id.as_deref() == Some(spec.owner.id.as_str()) {
@@ -425,6 +481,19 @@ pub(crate) fn fixer_node(spec: &FixerNodeSpec<'_>) -> Result<GraphNode, FixerNod
         parent_id: Some(spec.owner.id.clone()),
         request: spec.request.clone(),
     })
+}
+
+/// The identity `fix-<worktree8>-<generation>-<attempt>` of the fixer
+/// [`fixer_node`] builds for attempt `attempt` of `generation` of the pull
+/// request of `worktree`.
+pub(crate) fn fixer_node_id(worktree: &TaskWorktreeId, generation: u32, attempt: u32) -> String {
+    let worktree_prefix = worktree
+        .worktree_id
+        .chars()
+        .take(FIXER_WORKTREE_CHARS)
+        .collect::<String>();
+
+    format!("fix-{worktree_prefix}-{generation}-{attempt}")
 }
 
 #[cfg(test)]

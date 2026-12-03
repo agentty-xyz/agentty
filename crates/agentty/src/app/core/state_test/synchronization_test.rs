@@ -2137,6 +2137,7 @@ fn node_pull_request_polled(
             node_id: "api".to_string(),
             pushed_commit: Some("1".repeat(40)),
             reading: crate::app::node_pull_request_sync::NodePullRequestReading {
+                checks: None,
                 has_pending_checks: false,
                 is_draft: !state.is_final(),
                 state,

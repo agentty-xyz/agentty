@@ -301,15 +301,17 @@ fn fixers_are_exhausted_without_attempts_left_a_worktree_or_a_graph_with_room() 
                 ..ready()
             },
             0,
-            FixersExhaustedReason::GraphCannotExpand,
+            FixersExhaustedReason::GraphCanceled,
         ),
         (
             NodeFollowUpFacts {
                 graph_status: ExecutionGraphStatus::Paused,
+                unsettled_nodes: MAX_UNSETTLED_SESSION_NODES,
+                worktree_exists: false,
                 ..ready()
             },
             2,
-            FixersExhaustedReason::GraphCannotExpand,
+            FixersExhaustedReason::WorktreeGone,
         ),
         (
             NodeFollowUpFacts {
@@ -317,7 +319,7 @@ fn fixers_are_exhausted_without_attempts_left_a_worktree_or_a_graph_with_room() 
                 ..ready()
             },
             0,
-            FixersExhaustedReason::GraphCannotExpand,
+            FixersExhaustedReason::SessionPoolFull,
         ),
         (
             NodeFollowUpFacts {
@@ -376,6 +378,38 @@ fn a_fix_starts_in_any_graph_that_is_neither_canceled_nor_paused_with_room_left(
         );
         assert_eq!(plan.ledger.fix_attempt_count, MAX_FIX_ATTEMPTS);
     }
+}
+
+#[test]
+fn a_paused_graph_is_asked_to_resume_once_and_the_fix_starts_after_it_resumes() {
+    // Arrange
+    let paused = NodeFollowUpFacts {
+        graph_status: ExecutionGraphStatus::Paused,
+        ..ready()
+    };
+
+    // Act
+    let asked = plan_node_follow_up(&failing(), &ledger(1, &[]), &paused);
+    let again = plan_node_follow_up(&failing(), &asked.ledger, &paused);
+    let resumed = plan_node_follow_up(&failing(), &asked.ledger, &ready());
+
+    // Assert
+    assert_eq!(
+        asked,
+        NodeFollowUpPlan {
+            action: Some(NodeFollowUp::AwaitResume {
+                failed_checks: vec![failed_check("test", None)],
+                head_commit: HEAD.to_string(),
+            }),
+            ledger: ledger(1, &["fix-resume:abc123"]),
+        }
+    );
+    assert_eq!(again, waits(asked.ledger));
+    assert!(matches!(resumed.action, Some(NodeFollowUp::Fix { .. })));
+    assert_eq!(
+        resumed.ledger,
+        ledger(2, &["fix-resume:abc123", "checks:abc123"])
+    );
 }
 
 #[test]
@@ -564,7 +598,7 @@ fn a_review_with_threads_is_handled_like_its_failed_checks() {
     let action = start_follow_up(follow_up, &ready(), &mut next);
 
     // Assert
-    assert!(matches!(action, NodeFollowUp::Fix { .. }));
+    assert!(matches!(action, Some(NodeFollowUp::Fix { .. })));
     assert_eq!(next, ledger(1, &["checks:abc123"]));
 }
 
@@ -800,4 +834,35 @@ fn a_fixer_already_in_the_graph_is_not_added_again_and_a_clashing_identity_is_re
     assert_eq!(again, Err(FixerNodeError::AlreadyAdded));
     assert_eq!(clash, Err(FixerNodeError::IdentityTaken));
     assert!(next_attempt.is_ok());
+}
+
+#[test]
+fn each_fixer_refusal_reads_as_a_reason() {
+    // Arrange
+    let errors = [
+        FixerNodeError::AlreadyAdded,
+        FixerNodeError::AttemptOutOfBounds,
+        FixerNodeError::DefinitionReadOnly,
+        FixerNodeError::GenerationOutOfBounds,
+        FixerNodeError::IdentityTaken,
+        FixerNodeError::OwnerIsChild,
+        FixerNodeError::OwnerWithoutWorktree,
+    ];
+
+    // Act
+    let reasons = errors.map(|error| error.to_string());
+
+    // Assert
+    assert_eq!(
+        reasons,
+        [
+            "the fixer is already in the graph",
+            "the fixer's attempt is out of bounds",
+            "the node's agent cannot change files",
+            "the fixer's attempt is out of bounds",
+            "another node already has the fixer's identity",
+            "the node owns no worktree",
+            "the node owns no worktree",
+        ]
+    );
 }
