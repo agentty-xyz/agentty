@@ -107,3 +107,5 @@ project's unmeasured worktrees measured.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md#resource-limits) for why
 the checks run in this order.
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components fit together.

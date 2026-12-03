@@ -21,7 +21,7 @@ boundaries, orchestration, and change paths.
   trait boundaries and deterministic testing guidance for external integrations.
 - [`ag-harness` Design](@/docs/architecture/ag-harness-design.md) documents the native
   model loop, durable sessions, tools, and provider transports.
-- [Execution Graphs](@/docs/architecture/execution-graphs.md) documents static graph
-  snapshots, dispatch, exact result handoffs, and recovery.
+- [Execution Graphs](@/docs/architecture/execution-graphs.md) documents the design
+  reasons behind graph snapshots, dispatch, exact result handoffs, and recovery.
 - [Remote Control Design](@/docs/architecture/remote-control-design.md) documents the
   remote-control relay transport, keys, platform trust model, and design decisions.

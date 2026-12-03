@@ -127,3 +127,5 @@ of superseded attempts go. Freeing space always asks the user; see
 `f`, and
 [Graph Resources](@/docs/core-components/execution-components/graph-resources.md) for
 the limit and disk waits.
+[Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
+graph components fit together.
