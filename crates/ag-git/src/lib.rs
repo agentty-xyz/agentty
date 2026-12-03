@@ -22,6 +22,8 @@ mod publish;
 mod rebase;
 /// Repository-level helpers and metadata operations.
 mod repo;
+/// Rewording the messages of a branch's own commits.
+mod reword;
 /// Sleep boundary for retry behavior.
 mod sleeper;
 /// Commit, diff, and remote synchronization workflows.
@@ -69,6 +71,8 @@ pub(crate) use rebase::{
 };
 pub use repo::normalize_repo_url;
 pub(crate) use repo::{main_checkout_working_tree, main_repo_root, remote_url, repo_url};
+pub use reword::RewordOutcome;
+pub(crate) use reword::reword_commits;
 pub(crate) use sleeper::{Sleeper, ThreadSleeper};
 pub use sync::{
     BranchPushOutcome, BranchTrackingMap, BranchTrackingStatus, DiffStats, PullRebaseResult,

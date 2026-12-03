@@ -69,7 +69,10 @@ that a dependency names must commit its work
 (`GraphContractError::UncommittedDependency`). Nodes amend the branch's one commit with
 commit hooks in their own runtime sandbox. The commit message goes through
 `clean_forge_commit_message` before Agentty's trailer, and one that cleans to nothing
-reads `Update node` and the start of the worktree's id. Only the publishing that
+reads `Update node` and the start of the worktree's id. Commits made before the cleaner
+last changed are
+[reworded](@/docs/core-components/durable-components/node-pull-request.md#rewording)
+before the branch is published. Only the publishing that
 [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md)
 describes pushes the branch, and nothing records the user's decision for it yet.
 

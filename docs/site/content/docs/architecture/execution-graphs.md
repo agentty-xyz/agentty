@@ -124,10 +124,12 @@ so there they are defence in depth, not a guarantee.
 
 A branch is restacked only while it is settled and holds exactly the commit last pushed,
 so work the user added is never rebased, and bottom up, so each branch moves onto a base
-that has already moved. A rebase that conflicts is abandoned and not tried again onto
-the same commit, because another try meets the same conflict. The host follows up on a
-pull request's checks only while its branch, its pushed commit, and the forge's head are
-one commit, attempts each result once per head commit, and caps the fixers it starts for
+that has already moved. Only commits the host wrote are reworded, from objects it hashed
+itself and moved in one compare-and-set, so rewording never rewrites work the user or an
+agent added. A rebase that conflicts is abandoned and not tried again onto the same
+commit, because another try meets the same conflict. The host follows up on a pull
+request's checks only while its branch, its pushed commit, and the forge's head are one
+commit, attempts each result once per head commit, and caps the fixers it starts for
 each generation of a pull request, so unattended fixing stays bounded. See
 [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md) for
 the records, checks, push, stacks, restacks, and follow-up that rest on it.
