@@ -1073,6 +1073,28 @@ fn session_event_labels_preserve_variant_identity() {
             result: Err("offline".to_string()),
             session_id: session_id.clone(),
         },
+        AppEvent::NodePullRequestPolled {
+            generation: 1,
+            poll: Box::new(crate::app::node_pull_request_sync::NodePullRequestPoll {
+                display_id: "#1".to_string(),
+                forge_kind: ag_forge::ForgeKind::GitHub,
+                generation: 1,
+                is_draft: true,
+                node_id: "api".to_string(),
+                pushed_commit: None,
+                reading: crate::app::node_pull_request_sync::NodePullRequestReading {
+                    has_pending_checks: false,
+                    is_draft: true,
+                    state: ag_session::NodePullRequestState::Merged,
+                    status_summary: None,
+                },
+                refreshed_at: 0,
+                worktree: ag_session::TaskWorktreeId {
+                    session_id: session_id.clone(),
+                    worktree_id: "api".to_string(),
+                },
+            }),
+        },
         AppEvent::ReviewWatchRerunFinished {
             session_id: session_id.clone(),
         },

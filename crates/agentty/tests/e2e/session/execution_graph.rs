@@ -3484,6 +3484,7 @@ async fn seed_published_nodes_graph(env: &BuilderEnv) -> E2eResult {
             1,
             &NodePullRequestStatus {
                 is_draft: true,
+                pushed_commit: Some(commit.clone()),
                 refreshed_at: 9_000_000_000,
                 status_summary: Some("2 checks failed".into()),
             },

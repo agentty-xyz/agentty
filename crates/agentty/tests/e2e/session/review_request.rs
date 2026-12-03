@@ -285,6 +285,82 @@ esac
     install_delayed_worktree_remove_stub(env, 4)
 }
 
+/// Session the review-ready fixture seeds.
+const REVIEW_READY_SESSION: &str = "review-shortcut-0001";
+
+/// Seeds a review-ready session whose graph node `api` holds open draft
+/// `#12`, which a `gh` stub reports merged since.
+async fn seed_merged_node_pull_request(env: &BuilderEnv) -> Result<(), Box<dyn std::error::Error>> {
+    seed_review_ready_session(env).await?;
+    seed_sessions_tab(env).await?;
+    let worktree = ag_session::TaskWorktreeId {
+        session_id: REVIEW_READY_SESSION.into(),
+        worktree_id: "api".to_string(),
+    };
+    let pushed = "1".repeat(40);
+    (async {
+        let database = common::open_database(env).await?;
+        let records = database.node_pull_requests();
+        records
+            .begin_node_publish(
+                &ag_store::NodePublishIntent {
+                    worktree: worktree.clone(),
+                    generation: 1,
+                    graph_id: "graph".to_string(),
+                    node_id: "api".to_string(),
+                    remote_name: "origin".to_string(),
+                    head_branch: "wt/review-s-api".to_string(),
+                    base_branch: "main".to_string(),
+                    base_worktree: None,
+                    intended_commit: pushed.clone(),
+                },
+                None,
+            )
+            .await?;
+        records.record_node_pushed(&worktree, 1, &pushed).await?;
+        records
+            .record_node_pull_request_found(
+                &worktree,
+                1,
+                &ag_store::NodePullRequestFound {
+                    display_id: "#12".to_string(),
+                    forge_kind: ag_session::ForgeKind::GitHub,
+                    web_url: "https://github.com/agentty-xyz/agentty/pull/12".to_string(),
+                    title: "Add api".to_string(),
+                    is_draft: true,
+                },
+                ag_session::NodePullRequestState::Open,
+            )
+            .await
+    })
+    .await?;
+
+    let gh_path = env.stub_bin.join("gh");
+    std::fs::write(
+        &gh_path,
+        format!(
+            r#"#!/bin/sh
+case "$*" in
+  *"auth status"*)
+    exit 0
+    ;;
+  *"repos/agentty-xyz/agentty/pulls/12")
+    printf '%s\n' '{{"number":12,"title":"Add api","state":"closed","merged_at":"2026-01-01T00:00:00Z","draft":false,"base":{{"ref":"main","repo":{{"id":1}}}},"head":{{"sha":"{pushed}","repo":{{"id":1}}}}}}'
+    ;;
+  *)
+    echo "unexpected gh invocation: $*" >&2
+    exit 1
+    ;;
+esac
+"#
+        ),
+    )?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o750))?;
+
+    Ok(())
+}
+
 /// Seeds one linked PR whose merge state reports readiness.
 async fn seed_ready_pr_status(env: &BuilderEnv) -> Result<(), Box<dyn std::error::Error>> {
     seed_review_ready_session_with_review_request(env).await?;
@@ -843,6 +919,44 @@ async fn review_request_notice_follows_completed_review() -> E2eResult {
                     assert!(
                         review_finding.rect.row < review_request_notice.rect.row,
                         "review-request notice should follow the earlier focused review"
+                    );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Verify that the background poll records a graph node's draft merged on
+/// the forge and says so once in its session's chat.
+#[tokio::test]
+async fn node_pull_request_merge_is_noticed_by_the_background_poll() -> E2eResult {
+    // Arrange
+    FeatureTest::new("node_pull_request_merged_notice")
+        .with_git()
+        .setup(|env| Box::pin(async move { seed_merged_node_pull_request(env).await }))
+        .run(
+            |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::open_selected_session_view())
+                    .wait_for_text("was merged", 15000)
+                    .wait_for_stable_frame(300, 5000)
+                    .capture_labeled(
+                        "node_pull_request_merged_notice",
+                        "A graph node's draft merged on the forge, noticed in the chat",
+                    )
+            },
+            |frame, _report| {
+                Box::pin(async move {
+                    // Assert
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(
+                        frame,
+                        "[Pull Request] Draft #12 for node \"api\" was merged",
+                        &full,
                     );
                 })
             },

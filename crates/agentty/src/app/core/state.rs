@@ -16,6 +16,7 @@ use app::branch_publish::{
 };
 use app::command_gateway::ReviewRequestCommand;
 use app::merge_queue::{MergeQueue, MergeQueueProgress, MergeQueueStart};
+use app::node_pull_request_sync::NodePullRequestSources;
 use app::project::ProjectManager;
 use app::review::{
     FocusedReviewPersistence, ReviewCacheEntry, mark_session_agent_review, review_failure_message,
@@ -2326,6 +2327,23 @@ impl App {
             .collect()
     }
 
+    /// The active page's sessions whose node pull requests are polled,
+    /// done ones included, since a node's pull request often merges after
+    /// its session ends. Sorted, so a page that only reorders keeps the
+    /// sync context, and its generation, unchanged.
+    fn node_pull_request_session_ids(sessions: &SessionManager) -> Vec<SessionId> {
+        let mut session_ids = sessions
+            .state()
+            .active_page()
+            .sessions()
+            .iter()
+            .map(|session| session.id.clone())
+            .collect::<Vec<_>>();
+        session_ids.sort_unstable();
+
+        session_ids
+    }
+
     /// Builds the versioned sync context for the active project and session
     /// snapshot.
     pub(crate) fn sync_context_for(
@@ -2338,6 +2356,11 @@ impl App {
             generation: 0,
             fs_client: services.fs_client(),
             git_client: services.git_client(),
+            node_pull_requests: Some(NodePullRequestSources {
+                clock: services.clock(),
+                db: services.db().clone(),
+                session_ids: Self::node_pull_request_session_ids(sessions),
+            }),
             project_branch_name: projects.git_branch().map(str::to_string),
             project_id: projects.active_project_id(),
             project_name: projects.project_name().to_string(),

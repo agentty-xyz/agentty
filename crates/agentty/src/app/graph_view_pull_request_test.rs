@@ -221,6 +221,7 @@ async fn each_stage_of_a_published_node_shows_in_its_row_and_details() {
             1,
             &NodePullRequestStatus {
                 is_draft: false,
+                pushed_commit: Some(COMMIT.into()),
                 refreshed_at: 9_000_000_000,
                 status_summary: Some("2 checks failed".into()),
             },
