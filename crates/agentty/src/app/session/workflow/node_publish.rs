@@ -46,7 +46,7 @@ impl SessionManager {
             Ok(Err(held)) => Err(held),
             Err(error) => Err(read_failed(&error, session_id)),
         };
-        let (consented, repo_url, remote) = match stage {
+        let (consented, repo_url, remote, identity) = match stage {
             Ok(stage) => stage,
             Err(held) => {
                 found.status = SessionNodePublishStatus::Session(held);
@@ -77,11 +77,16 @@ impl SessionManager {
             let read_range = earlier
                 .and_then(|earlier| earlier.get(&row.id))
                 .and_then(|status| match status {
-                    NodePublishStatus::Ready { base, head } => Some((base.as_str(), head.as_str())),
+                    NodePublishStatus::Ready {
+                        base,
+                        head,
+                        identity,
+                    } => Some((base.as_str(), head.as_str(), identity.as_ref())),
                     NodePublishStatus::Wait(_) | NodePublishStatus::Problem(_) => None,
                 });
             let worktree = WorktreeRead {
                 consented,
+                identity: identity.as_ref(),
                 read_range,
                 remote: &remote,
                 repo_url: &repo_url,
@@ -106,7 +111,8 @@ impl SessionManager {
     /// Goes through the session's stages: the remote must be configured,
     /// on an admitted forge, one Git pushes to, and allowed by the user.
     /// Reads the remote's configuration first and the decision last, and
-    /// returns the remote's address and the forge repository it names.
+    /// returns the remote's address, the forge repository it names, and the
+    /// identity the decision allows.
     pub(super) async fn session_publish_stage(
         services: &AppServices,
         session_id: &str,
@@ -147,9 +153,11 @@ impl SessionManager {
         let consent =
             NodePublishConsent::of(decision.as_ref(), NODE_PUBLISH_REMOTE, &remote.web_url);
 
+        let identity = decision.and_then(|decision| decision.identity);
+
         Ok(on_remote
             .consent(consent)
-            .map(|consented| (consented, repo_url, remote))
+            .map(|consented| (consented, repo_url, remote, identity))
             .map_err(NodePublishStatus::Wait))
     }
 
@@ -171,7 +179,9 @@ impl SessionManager {
         {
             return Ok(status);
         }
-        if let Some(wait) = Self::reword_node_worktree(services, &read.row.id).await? {
+        if let Some(wait) =
+            Self::reword_node_worktree(services, &read.row.id, read.identity).await?
+        {
             return Ok(Some(NodePublishStatus::Wait(wait)));
         }
 
@@ -237,10 +247,14 @@ impl SessionManager {
         }
         // The decision and the remote read again beside the push: a run reads
         // and pushes worktrees one after another, and either can change. The
-        // worktree's address was compared with the one read first.
+        // worktree's address and its commits' identity were compared with the
+        // ones read first; a decision that moved either is, for this run,
+        // none, and the next run reads again.
         match Self::session_publish_stage(services, row.id.session_id.as_str()).await? {
             Err(stopped) => return Ok(Some(stopped)),
-            Ok((_, repo_url, _)) if repo_url != read.repo_url => {
+            Ok((_, repo_url, _, identity))
+                if repo_url != read.repo_url || identity.as_ref() != read.identity =>
+            {
                 return waiting_on(NodePublishWorktree::OtherRemote);
             }
             Ok(_) => {}
@@ -258,6 +272,7 @@ impl SessionManager {
             row,
             url,
             common_dir,
+            identity: read.identity.cloned(),
         };
 
         Self::push_node_worktree(services, &ready).await.map(Some)
@@ -315,14 +330,14 @@ impl SessionManager {
         // A shallow file written after this check cannot shorten the read:
         // it takes each commit's parents from objects it hashed itself. The
         // check gives a shallow repository its own wording.
-        if read.read_range == Some((base_commit, head.as_str())) {
+        if read.read_range == Some((base_commit, head.as_str(), read.identity)) {
             return Ok((NodePublishWorktree::Publishable, Some((head, url))));
         }
-        let messages = match git_client
+        let commits = match git_client
             .read_commit_range(folder, base_commit.to_string(), head.clone())
             .await?
         {
-            ag_git::CommitRange::Commits(messages) => messages,
+            ag_git::CommitRange::Commits(commits) => commits,
             ag_git::CommitRange::TooManyCommits => {
                 return Ok((NodePublishWorktree::TooManyCommits, None));
             }
@@ -333,15 +348,29 @@ impl SessionManager {
                 return Ok((NodePublishWorktree::ReachesBelowBase, None));
             }
         };
-        if messages.is_empty() {
+        if commits.is_empty() {
             return Ok((NodePublishWorktree::NoCommits, None));
         }
-        let clean = messages.iter().all(|message| match message {
+        let clean = commits.iter().all(|commit| match &commit.message {
             ag_git::CommitMessage::Text(text) => is_clean_node_commit_message(text),
             ag_git::CommitMessage::Opaque => false,
         });
         if !clean {
             return Ok((NodePublishWorktree::UncleanCommitMessage, None));
+        }
+        // An agent can write the repository's configuration, so only the
+        // identity the user allowed may write or commit what is published.
+        let by_someone_else = commits.iter().find(|commit| {
+            !is_identity(commit.author.as_ref(), read.identity)
+                || !is_identity(commit.committer.as_ref(), read.identity)
+        });
+        if let Some(commit) = by_someone_else {
+            return Ok((
+                NodePublishWorktree::OtherIdentity {
+                    commit: commit.id.clone(),
+                },
+                None,
+            ));
         }
 
         Ok((NodePublishWorktree::Publishable, Some((head, url))))
@@ -452,16 +481,38 @@ fn store_wait(refusal: ag_git::ObjectStoreRefusal, common_dir: &Path) -> NodePub
 }
 
 /// What the session's stages found: the decision allows publishing to the
-/// remote at the address, on the forge repository.
-type SessionStage = (NodePublishConsented, String, ForgeRemote);
+/// remote at the address, on the forge repository, under an identity.
+type SessionStage = (
+    NodePublishConsented,
+    String,
+    ForgeRemote,
+    Option<ag_session::CommitIdentity>,
+);
+
+/// Whether `found`, an identity a commit names, is `allowed`.
+pub(super) fn is_identity(
+    found: Option<&ag_git::CommitIdentity>,
+    allowed: Option<&ag_session::CommitIdentity>,
+) -> bool {
+    found
+        .zip(allowed)
+        .is_some_and(|(found, allowed)| found.name == allowed.name && found.email == allowed.email)
+}
 
 /// One node worktree to read, with what the session's stages found.
 struct WorktreeRead<'run> {
     /// The session's decision allows publishing.
     consented: NodePublishConsented,
-    /// The base and head of the range the last run found ready, whose
-    /// history needs no new read while the worktree is at both.
-    read_range: Option<(&'run str, &'run str)>,
+    /// The identity the decision allows publishing under.
+    identity: Option<&'run ag_session::CommitIdentity>,
+    /// The base, head, and identity of the range the last run found ready,
+    /// whose history needs no new read while the worktree is at both and the
+    /// decision allows the same identity.
+    read_range: Option<(
+        &'run str,
+        &'run str,
+        Option<&'run ag_session::CommitIdentity>,
+    )>,
     /// The forge repository `origin` names.
     remote: &'run ForgeRemote,
     /// The address of `origin` in the session's folder.

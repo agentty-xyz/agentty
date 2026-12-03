@@ -5,15 +5,16 @@
 use std::sync::Arc;
 
 use ag_session::{
-    ForgeKind, NodePublishProblem, NodePullRequest, NodePullRequestState, NodePushNext,
-    NodeRemoteRead, NodeRemoteReadReason, SessionId, SessionNodePublish, TaskWorktreeId,
+    CommitIdentity, ForgeKind, NodePublishProblem, NodePullRequest, NodePullRequestState,
+    NodePushNext, NodeRemoteRead, NodeRemoteReadReason, SessionId, SessionNodePublish,
+    TaskWorktreeId,
 };
 use ag_store::{
-    Database, DbError, NODE_FOLLOW_UP_KEY_MAX_CHARS, NODE_FOLLOW_UP_KEYS_MAX,
-    NODE_PUBLISH_PROBLEM_MAX_CHARS, NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS,
-    NODE_PULL_REQUEST_STATUS_MAX_CHARS, NODE_PULL_REQUEST_TITLE_MAX_CHARS,
-    NODE_PULL_REQUEST_URL_MAX_CHARS, NodeFollowUpLedger, NodePublishIntent, NodePublishTransition,
-    NodePullRequestFound, NodePullRequestStatus,
+    COMMIT_IDENTITY_MAX_CHARS, Database, DbError, NODE_FOLLOW_UP_KEY_MAX_CHARS,
+    NODE_FOLLOW_UP_KEYS_MAX, NODE_PUBLISH_PROBLEM_MAX_CHARS,
+    NODE_PULL_REQUEST_DISPLAY_ID_MAX_CHARS, NODE_PULL_REQUEST_STATUS_MAX_CHARS,
+    NODE_PULL_REQUEST_TITLE_MAX_CHARS, NODE_PULL_REQUEST_URL_MAX_CHARS, NodeFollowUpLedger,
+    NodePublishIntent, NodePublishTransition, NodePullRequestFound, NodePullRequestStatus,
 };
 
 const FIRST: &str = "1111111111111111111111111111111111111111";
@@ -867,6 +868,10 @@ async fn a_sessions_publish_decision_is_stored_replaced_and_dropped_with_it() ->
         remote_name: "origin".into(),
         repository_url: "https://github.com/owner/repo".into(),
         is_enabled,
+        identity: is_enabled.then(|| CommitIdentity {
+            name: "Ann Writer".into(),
+            email: "ann@example.com".into(),
+        }),
         decided_at,
     };
 
@@ -1275,6 +1280,51 @@ async fn bounds_count_characters_not_bytes() -> Result<(), DbError> {
         records.load_node_follow_up(&api, 1).await?,
         Some(ledger(1, &[longest_key.as_str()]))
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_identity_git_would_not_write_as_given_is_refused() -> Result<(), DbError> {
+    // Arrange
+    let database = session_database().await?;
+    let records = database.node_pull_requests();
+    let decision = |name: &str, email: &str| SessionNodePublish {
+        session_id: SessionId::from("session"),
+        remote_name: "origin".into(),
+        repository_url: "https://github.com/owner/repo".into(),
+        is_enabled: true,
+        identity: Some(CommitIdentity {
+            name: name.into(),
+            email: email.into(),
+        }),
+        decided_at: 1,
+    };
+    let long = "a".repeat(COMMIT_IDENTITY_MAX_CHARS + 1);
+    let cases = [
+        decision("", "ann@example.com"),
+        decision(" Ann", "ann@example.com"),
+        decision("Ann <ann@evil.example>", "ann@example.com"),
+        decision("Ann", "ann@example.com>"),
+        decision("Ann Writer Jr.", "ann@example.com"),
+        decision("Ann", ".ann@example.com"),
+        decision("'Ann", "ann@example.com"),
+        decision("Ann\nWriter", "ann@example.com"),
+        decision(&long, "ann@example.com"),
+    ];
+
+    for case in cases {
+        // Act
+        let recorded = records.record_session_node_publish(&case).await;
+
+        // Assert
+        assert!(
+            matches!(recorded, Err(DbError::InvalidData { .. })),
+            "{:?}",
+            case.identity
+        );
+    }
+    assert_eq!(records.load_session_node_publish("session").await?, None);
 
     Ok(())
 }

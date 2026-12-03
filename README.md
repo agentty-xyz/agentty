@@ -135,8 +135,8 @@ agentty --version            # Show the installed Agentty version
   one session without the terminal UI. See
   [Headless Runs](https://agentty.xyz/docs/usage/headless-runs/).
 - **Remote control** (preview): follow and steer sessions from a phone or browser
-  through the `Platform` tab, or sign in without the terminal UI with
-  `agentty auth login`. See
+  through the `Platform` tab, or sign in and out without the terminal UI with
+  `agentty auth login` and `agentty auth logout`. See
   [Remote Control](https://agentty.xyz/docs/usage/remote-control/) and
   [Agentty Platform](https://agentty.xyz/docs/usage/platform/).
 - **Telemetry**: release builds send usage events to the Agentty PostHog project unless

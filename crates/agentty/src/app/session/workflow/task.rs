@@ -224,6 +224,9 @@ pub(crate) enum SessionCommitMode<'a> {
         base_commit: &'a str,
         /// The task worktree's id, which a message cleaned to nothing names.
         worktree_id: &'a str,
+        /// Who the commit is written and committed by, whatever Git's
+        /// configuration names; `None` leaves it to that configuration.
+        identity: Option<&'a git::CommitIdentity>,
     },
 }
 
@@ -266,9 +269,21 @@ impl<'a> SessionCommitMode<'a> {
         hooks: Arc<dyn git::CommitHookRunner>,
     ) -> git::GitFuture<Result<(), git::GitError>> {
         match self {
+            Self::Node {
+                base_commit,
+                identity: Some(identity),
+                ..
+            } => git_client.commit_node_changes(
+                folder,
+                base_commit.to_string(),
+                commit_message,
+                identity.clone(),
+                hooks,
+            ),
             Self::Evolving { base_branch }
             | Self::Node {
                 base_commit: base_branch,
+                identity: None,
                 ..
             } => git_client.commit_all_preserving_single_commit(
                 folder,
@@ -1035,6 +1050,10 @@ impl SessionTaskService {
             Self::load_auto_commit_reasoning_level(&context.db, &context.id).await;
         let auto_commit_speed_mode =
             Self::load_auto_commit_speed_mode(&context.db, &context.id).await;
+        let identity = match base {
+            AutoCommitBase::Session => None,
+            AutoCommitBase::TaskWorktree(_) => Self::node_commit_identity(context).await?,
+        };
         let commit_mode = match base {
             AutoCommitBase::Session => {
                 Self::session_commit_mode(&context.db, &context.id, &base_branch).await?
@@ -1042,6 +1061,7 @@ impl SessionTaskService {
             AutoCommitBase::TaskWorktree(commit) => SessionCommitMode::Node {
                 base_commit: &base_branch,
                 worktree_id: commit.worktree_id,
+                identity: identity.as_ref(),
             },
         };
 
@@ -1062,6 +1082,38 @@ impl SessionTaskService {
             context.transcript.as_ref(),
         )
         .await
+    }
+
+    /// Returns who a node commit of the session is written and committed
+    /// by: the identity the user allowed publishing under, or, before they
+    /// decide, the one their global Git configuration sets, which is the one
+    /// they are then shown. An agent can write the repository's
+    /// configuration, so its identity never names who a published commit is
+    /// by.
+    async fn node_commit_identity(
+        context: &AssistContext,
+    ) -> Result<Option<git::CommitIdentity>, SessionError> {
+        let decided = context
+            .db
+            .node_pull_requests()
+            .load_session_node_publish(&context.id)
+            .await?
+            .and_then(|decision| decision.identity);
+        if let Some(identity) = decided {
+            return Ok(Some(git::CommitIdentity {
+                name: identity.name,
+                email: identity.email,
+            }));
+        }
+
+        // A global configuration that cannot be read names no one; the
+        // publishing check then holds the commit back.
+        Ok(context
+            .git_client
+            .global_commit_identity()
+            .await
+            .ok()
+            .flatten())
     }
 
     async fn append_commit_assist_header(

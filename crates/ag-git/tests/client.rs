@@ -9,8 +9,8 @@ use std::process::{Command, Output};
 use std::sync::Arc;
 
 use ag_git::{
-    CommitHookRunner, GitClient, GitError, GitFuture, HookOutput, RealGitClient, RebaseStepResult,
-    RewordOutcome, SingleCommitMessageStrategy,
+    CommitHookRunner, CommitIdentity, CommitRange, GitClient, GitError, GitFuture, HookOutput,
+    RealGitClient, RebaseStepResult, RewordOutcome, SingleCommitMessageStrategy,
 };
 use tempfile::tempdir;
 
@@ -273,6 +273,48 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
         expected: "Ok(()) commits=1 subject=Session commit",
     },
     ContractCase {
+        operation: "commit_node_changes",
+        prepare: |repository| {
+            repository.git(&["checkout", "--quiet", "feature"])?;
+
+            repository.write("work.txt", "work\n")
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let main = repository.observe_git(&["rev-parse", "main"]);
+                let result = RealGitClient
+                    .commit_node_changes(
+                        repository.local.clone(),
+                        main,
+                        "Node commit".to_string(),
+                        CommitIdentity {
+                            name: "Ann Writer".to_string(),
+                            email: "ann@example.com".to_string(),
+                        },
+                        Arc::new(AcceptingHooks),
+                    )
+                    .await;
+                let commits = repository.observe_git(&["rev-list", "--count", "main..HEAD"]);
+                let people = repository.observe_git(&["log", "-1", "--format=%an <%ae>|%cn <%ce>"]);
+
+                format!("{result:?} commits={commits} {people}")
+            })
+        },
+        expected: "Ok(()) commits=1 Ann Writer <ann@example.com>|Ann Writer <ann@example.com>",
+    },
+    ContractCase {
+        operation: "global_commit_identity",
+        prepare: KEEP_STANDARD_LAYOUT,
+        observe: |_repository| {
+            Box::pin(async move {
+                let read = RealGitClient.global_commit_identity().await.map(|_| ());
+
+                format!("{read:?}")
+            })
+        },
+        expected: "Ok(())",
+    },
+    ContractCase {
         operation: "stage_all",
         prepare: |repository| repository.write("new.txt", "new\n"),
         observe: |repository| {
@@ -457,12 +499,26 @@ const LOCAL_HISTORY_CASES: &[ContractCase] = &[
                 let head = repository.observe_git(&["rev-parse", "feature"]);
                 let range = RealGitClient
                     .read_commit_range(repository.local, base, head)
-                    .await;
+                    .await
+                    .map(|range| match range {
+                        CommitRange::Commits(commits) => commits
+                            .into_iter()
+                            .map(|commit| {
+                                format!(
+                                    "{:?} {:?} {:?}",
+                                    commit.author.map(|author| author.name),
+                                    commit.committer.map(|committer| committer.email),
+                                    commit.message
+                                )
+                            })
+                            .collect::<Vec<_>>(),
+                        other => vec![format!("{other:?}")],
+                    });
 
                 format!("{range:?}")
             })
         },
-        expected: r#"Ok(Commits([Text("Add feature\n")]))"#,
+        expected: r#"Ok(["Some(\"Test User\") Some(\"test@example.com\") Text(\"Add feature\\n\")"])"#,
     },
     ContractCase {
         operation: "reword_commits",

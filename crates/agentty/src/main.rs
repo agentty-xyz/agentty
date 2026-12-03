@@ -113,6 +113,23 @@ enum AuthCommand {
     /// when the arguments are invalid, 3 when it was denied in the browser, and
     /// 4 when its code expired before it was approved.
     Login(LoginArgs),
+    /// Signs out of the platform, as the `Platform` tab does: forgets the
+    /// saved sign-in, then asks the platform to remove this Agentty's
+    /// registration and revoke the token.
+    ///
+    /// The sign-in is removed from this computer first, so a platform that
+    /// cannot be reached or refuses leaves it signed out all the same; the
+    /// token may then stay valid on the platform until you revoke it from
+    /// your account page there. Does nothing when not signed in. Needs the
+    /// Agentty root to itself, so close the terminal UI first.
+    ///
+    /// Exits 0 when this computer is signed out, including when it was not
+    /// signed in, 1 when the saved sign-in could not be removed, the Agentty
+    /// root is in use, or the platform address or database could not be
+    /// opened, 2 when the arguments are invalid, and 3 when it is signed out
+    /// but the platform did not confirm revoking the token or removing this
+    /// Agentty's registration.
+    Logout,
 }
 
 /// Options of `agentty auth login`.
@@ -215,6 +232,7 @@ async fn application() -> ExitCode {
     let result = match &cli.command {
         Some(Command::Auth(auth)) => match &auth.command {
             AuthCommand::Login(args) => run_login(args, &cli.platform_url).await,
+            AuthCommand::Logout => run_logout(&cli.platform_url).await,
         },
         Some(Command::Run(args)) => run_headless(args.request(), args.json_out.clone(), cli).await,
         None => run(cli, agentty::runtime::run)
@@ -273,10 +291,7 @@ async fn run_headless(
 /// opened, or the sign-in failed or could not be saved.
 async fn run_login(args: &LoginArgs, platform_url: &str) -> Result<ExitCode, AppError> {
     let client = HttpPlatformClient::new(platform_url)?;
-    let home = agentty_home();
-    let _instance_lock = acquire_root(&home).await?;
-    let (db, _) = open_database(&home).await?;
-    let repositories = AppRepositories::from(db);
+    let (_instance_lock, repositories) = open_sign_in_root().await?;
     let client_name = platform_instance_name(&host_name());
     let request = LoginRequest {
         client_name: &client_name,
@@ -295,6 +310,46 @@ async fn run_login(args: &LoginArgs, platform_url: &str) -> Result<ExitCode, App
     .await?;
 
     Ok(ExitCode::from(code))
+}
+
+/// Signs out of the platform at `platform_url` for `agentty auth logout`,
+/// printing its steps to standard output, and returns the exit code of its
+/// outcome.
+///
+/// The command holds the Agentty root while it runs, as the terminal UI
+/// does, since it removes the sign-in the terminal UI reads.
+///
+/// # Errors
+/// Returns an error when the Agentty root or its database cannot be
+/// opened, or the saved sign-in could not be removed.
+async fn run_logout(platform_url: &str) -> Result<ExitCode, AppError> {
+    let client = HttpPlatformClient::new(platform_url)?;
+    let (_instance_lock, repositories) = open_sign_in_root().await?;
+    let code = auth::logout(
+        platform_url,
+        &client,
+        &repositories,
+        &mut io::stdout(),
+        &mut io::stderr(),
+    )
+    .await?;
+
+    Ok(ExitCode::from(code))
+}
+
+/// Takes the Agentty root and opens its database for a command that reads
+/// or writes the saved sign-in without the terminal UI. The root stays
+/// taken until the returned file is dropped.
+///
+/// # Errors
+/// Returns an error when another instance owns the root or the database
+/// cannot be opened.
+async fn open_sign_in_root() -> Result<(File, AppRepositories), AppError> {
+    let home = agentty_home();
+    let instance_lock = acquire_root(&home).await?;
+    let (db, _) = open_database(&home).await?;
+
+    Ok((instance_lock, AppRepositories::from(db)))
 }
 
 /// Builds startup dependencies, then launches the `agentty` runtime.

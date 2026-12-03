@@ -232,6 +232,7 @@ pub(in crate::app::session::workflow) async fn publishing(is_enabled: Option<boo
                 remote_name: "origin".into(),
                 repository_url: REPOSITORY.into(),
                 is_enabled,
+                identity: Some(allowed_identity()),
                 decided_at: 1,
             })
             .await
@@ -824,6 +825,135 @@ async fn a_head_found_ready_before_is_not_read_again() {
 }
 
 #[tokio::test]
+async fn a_ready_range_is_read_again_once_the_allowed_identity_differs() {
+    // Arrange: a run found `api` ready under another identity than the one
+    // the decision allows now; reading its history again finds too many
+    // commits.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = committed_worktree(&fixture, "api", "main").await;
+    let NodePublishStatus::Ready { base, head, .. } = ready_at(&fixture, &api).await else {
+        return;
+    };
+    let previous = SessionNodePublishStatus::Worktrees(
+        [(
+            api.clone(),
+            NodePublishStatus::Ready {
+                base,
+                head,
+                identity: Some(ag_session::CommitIdentity {
+                    name: "Someone".into(),
+                    email: "someone@example.com".into(),
+                }),
+            },
+        )]
+        .into(),
+    );
+    fixture
+        .services
+        .set_git_client(Arc::new(real_git_with_range(Some(
+            ag_git::CommitRange::TooManyCommits,
+        ))));
+
+    // Act
+    let again = find_after(&fixture, &previous).await.status;
+
+    // Assert
+    assert_eq!(
+        statuses(again)[&api],
+        waits(NodePublishWait::TooManyCommits)
+    );
+}
+
+#[tokio::test]
+async fn a_commit_another_identity_wrote_or_committed_waits_naming_it() {
+    // Arrange: one worktree holds a commit someone else wrote, another one
+    // the allowed identity wrote and someone else committed.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[]), standalone("ui", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = ready_worktree(&fixture, "api", "main").await;
+    let ui = ready_worktree(&fixture, "ui", "main").await;
+    let someone = [
+        "-c",
+        "user.name=Someone",
+        "-c",
+        "user.email=someone@example.com",
+    ];
+    git_in(
+        &fixture.folder(&api),
+        &[
+            someone.as_slice(),
+            &["commit", "--quiet", "--allow-empty", "-m", "Add api"],
+        ]
+        .concat(),
+    );
+    git_in(
+        &fixture.folder(&ui),
+        &[
+            someone.as_slice(),
+            &[
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--author",
+                "Test <test@test.com>",
+                "-m",
+                "Add ui",
+            ],
+        ]
+        .concat(),
+    );
+    let head = |id: &TaskWorktreeId| git_in(&fixture.folder(id), &["rev-parse", "HEAD"]);
+
+    // Act
+    let found = statuses(find(&fixture).await);
+
+    // Assert
+    assert_eq!(
+        found[&api],
+        waits(NodePublishWait::OtherIdentity { commit: head(&api) })
+    );
+    assert_eq!(
+        found[&ui],
+        waits(NodePublishWait::OtherIdentity { commit: head(&ui) })
+    );
+}
+
+#[tokio::test]
+async fn a_decision_naming_no_identity_allows_nothing() {
+    // Arrange
+    let fixture = publishing(None).await;
+    fixture
+        .services
+        .db()
+        .node_pull_requests()
+        .record_session_node_publish(&SessionNodePublish {
+            session_id: SESSION.into(),
+            remote_name: "origin".into(),
+            repository_url: REPOSITORY.into(),
+            is_enabled: true,
+            identity: None,
+            decided_at: 1,
+        })
+        .await
+        .expect("decision");
+
+    // Act
+    let found = find(&fixture).await;
+
+    // Assert
+    assert_eq!(found, held(waits(NodePublishWait::AwaitingConsent)));
+}
+
+#[tokio::test]
 async fn a_ready_range_is_read_again_once_its_head_or_its_base_differs() {
     // Arrange: a run found `api` ready; then an unclean commit lands on it.
     // Another worktree holds an unclean commit below a clean head, and an
@@ -847,6 +977,7 @@ async fn a_ready_range_is_read_again_once_its_head_or_its_base_differs() {
         NodePublishStatus::Ready {
             base: unclean,
             head: git_in(&fixture.folder(&ui), &["rev-parse", "HEAD"]),
+            identity: Some(allowed_identity()),
         },
     );
 
@@ -994,6 +1125,7 @@ fn ready_before() -> SessionNodePublishStatus {
             NodePublishStatus::Ready {
                 base: "e".repeat(40),
                 head: "f".repeat(40),
+                identity: Some(allowed_identity()),
             },
         )]
         .into(),
@@ -1008,6 +1140,16 @@ pub(in crate::app::session::workflow) async fn ready_at(
     NodePublishStatus::Ready {
         base: fixture.row(id).await.base_commit.expect("base commit"),
         head: git_in(&fixture.folder(id), &["rev-parse", "HEAD"]),
+        identity: Some(allowed_identity()),
+    }
+}
+
+/// The identity the fixture's decision allows: the one its repository's
+/// configuration commits under.
+pub(in crate::app::session::workflow) fn allowed_identity() -> ag_session::CommitIdentity {
+    ag_session::CommitIdentity {
+        name: "Test".into(),
+        email: "test@test.com".into(),
     }
 }
 
@@ -1209,6 +1351,20 @@ fn real_git_without_history_reads() -> ag_git::MockGitClient {
 /// Git that runs real Git for every read of a check except the history
 /// read, which answers `range`, or is never expected without one.
 fn real_git_with_range(range: Option<ag_git::CommitRange>) -> ag_git::MockGitClient {
+    real_git_with_range_and_hook(range, None)
+}
+
+/// A step run once a worktree's cleanliness was read.
+type AfterCleanRead =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+/// [`real_git_with_range`] that also runs `after_clean_read`, if any, once a
+/// worktree's cleanliness was read: between the first reads of a check and
+/// the ones beside the push.
+fn real_git_with_range_and_hook(
+    range: Option<ag_git::CommitRange>,
+    after_clean_read: Option<AfterCleanRead>,
+) -> ag_git::MockGitClient {
     let mut git = ag_git::MockGitClient::new();
     git.expect_repo_url()
         .returning(|folder| RealGitClient.repo_url(folder));
@@ -1216,8 +1372,19 @@ fn real_git_with_range(range: Option<ag_git::CommitRange>) -> ag_git::MockGitCli
         .returning(|folder, remote| RealGitClient.remote_refusal(folder, remote));
     git.expect_remote_url()
         .returning(|folder, remote| RealGitClient.remote_url(folder, remote));
-    git.expect_is_worktree_clean()
-        .returning(|folder| RealGitClient.is_worktree_clean(folder));
+    git.expect_is_worktree_clean().returning(move |folder| {
+        let read = RealGitClient.is_worktree_clean(folder);
+        let after = after_clean_read.clone();
+
+        Box::pin(async move {
+            let clean = read.await;
+            if let Some(after) = after {
+                after().await;
+            }
+
+            clean
+        })
+    });
     git.expect_head_hash()
         .returning(|folder| RealGitClient.head_hash(folder));
     git.expect_ref_hash()
@@ -1283,4 +1450,50 @@ fn each_object_store_refusal_holds_the_worktree_at_its_own_stage() {
         // Assert
         assert_eq!(stage, expected);
     }
+}
+
+#[tokio::test]
+async fn a_decision_whose_identity_changed_during_the_run_holds_the_push() {
+    // Arrange: `api` was found ready under the identity the decision allowed
+    // at the start of the run; the decision names another by the time the
+    // worktree is about to be pushed.
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = committed_worktree(&fixture, "api", "main").await;
+    let previous =
+        SessionNodePublishStatus::Worktrees([(api.clone(), ready_at(&fixture, &api).await)].into());
+    let db = fixture.services.db().clone();
+    let change: AfterCleanRead = Arc::new(move || {
+        let db = db.clone();
+
+        Box::pin(async move {
+            db.node_pull_requests()
+                .record_session_node_publish(&SessionNodePublish {
+                    session_id: SESSION.into(),
+                    remote_name: "origin".into(),
+                    repository_url: REPOSITORY.into(),
+                    is_enabled: true,
+                    identity: Some(ag_session::CommitIdentity {
+                        name: "Someone".into(),
+                        email: "someone@example.com".into(),
+                    }),
+                    decided_at: 2,
+                })
+                .await
+                .expect("a decision");
+        })
+    });
+    fixture
+        .services
+        .set_git_client(Arc::new(real_git_with_range_and_hook(None, Some(change))));
+
+    // Act
+    let found = find_after(&fixture, &previous).await.status;
+
+    // Assert
+    assert_eq!(statuses(found)[&api], waits(NodePublishWait::NotConsented));
 }

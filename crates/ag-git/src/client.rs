@@ -308,6 +308,31 @@ pub trait GitClient: Send + Sync {
         hooks: Arc<dyn CommitHookRunner>,
     ) -> GitFuture<Result<(), GitError>>;
 
+    /// Commits all changes in the node worktree `repo_path` as its one
+    /// evolving commit since `base_commit`, with `message` and the
+    /// `pre-commit` hook as [`Self::commit_all_preserving_single_commit`]
+    /// runs them, written and committed by `identity` alone: an amend takes
+    /// `identity` as its author too, whatever Git's configuration names.
+    ///
+    /// # Errors
+    /// Returns an error when staging, the hook, or the commit fails.
+    fn commit_node_changes(
+        &self,
+        repo_path: PathBuf,
+        base_commit: String,
+        message: String,
+        identity: crate::CommitIdentity,
+        hooks: Arc<dyn CommitHookRunner>,
+    ) -> GitFuture<Result<(), GitError>>;
+
+    /// Returns the name and email the user's global Git configuration
+    /// sets, or `None` when it sets either not at all or one Git would not
+    /// write as given.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot be run.
+    fn global_commit_identity(&self) -> GitFuture<Result<Option<crate::CommitIdentity>, GitError>>;
+
     /// Stages all tracked and untracked changes in `repo_path`, except
     /// repositories embedded in it, untracked or tracked as gitlinks: staging
     /// one would make later Git commands run its configuration.
@@ -1006,6 +1031,23 @@ impl GitClient for RealGitClient {
         hooks: Arc<dyn CommitHookRunner>,
     ) -> GitFuture<Result<(), GitError>> {
         Box::pin(async move { commit_all(repo_path, message, hooks).await })
+    }
+
+    fn commit_node_changes(
+        &self,
+        repo_path: PathBuf,
+        base_commit: String,
+        message: String,
+        identity: crate::CommitIdentity,
+        hooks: Arc<dyn CommitHookRunner>,
+    ) -> GitFuture<Result<(), GitError>> {
+        Box::pin(async move {
+            crate::sync::commit_node_changes(repo_path, base_commit, message, identity, hooks).await
+        })
+    }
+
+    fn global_commit_identity(&self) -> GitFuture<Result<Option<crate::CommitIdentity>, GitError>> {
+        Box::pin(async move { crate::sync::global_commit_identity(None).await })
     }
 
     fn commit_all_preserving_single_commit(

@@ -6,14 +6,14 @@
 
 use std::sync::Arc;
 
-use ag_git::{CommitMessage, CommitRange, RewordOutcome};
+use ag_git::{CommitIdentity, CommitMessage, CommitRange, RangeCommit, RewordOutcome};
 use ag_session::{
     EnvId, GraphNodeStatus, NodePublishWait, NodePullRequestState, TaskWorktreeId, reworded_wording,
 };
 use ag_store::{NodePublishIntent, TaskWorktreeRestack};
 
 use super::super::node_publish::tests::{
-    find, graph_of, publishing, ready_worktree, standalone, use_graph, waits,
+    allowed_identity, find, graph_of, publishing, ready_worktree, standalone, use_graph, waits,
 };
 use super::super::node_restack::tests::{
     head_of, latest, notice, real_git, remote_head, write_commit,
@@ -157,6 +157,36 @@ async fn a_pull_request_that_merged_or_closed_is_left_as_it_is_and_the_branch_wa
         assert_eq!(remote_head(&fixture, &api), Some(pushed), "{state:?}");
         assert_eq!(fixture.written_notices(), Vec::<String>::new());
     }
+}
+
+#[tokio::test]
+async fn a_commit_another_identity_wrote_is_not_rebuilt() {
+    // Arrange: the host's own trailer on a commit someone else wrote.
+    let (fixture, api) = node_on_trunk().await;
+    let folder = fixture.folder(&api);
+    std::fs::write(folder.join("one.txt"), "one\n").expect("file");
+    git_in(&folder, &["add", "one.txt"]);
+    git_in(
+        &folder,
+        &[
+            "-c",
+            "user.name=Someone",
+            "-c",
+            "user.email=someone@example.com",
+            "commit",
+            "--quiet",
+            "-m",
+            &format!("Fix #12 for @alice\n\n{TRAILER}"),
+        ],
+    );
+    let head = head_of(&fixture, &api);
+
+    // Act
+    let found = statuses(find(&fixture).await);
+
+    // Assert
+    assert_eq!(found[&api], waits(NodePublishWait::UncleanCommitMessage));
+    assert_eq!(head_of(&fixture, &api), head);
 }
 
 #[tokio::test]
@@ -364,7 +394,9 @@ async fn a_worktree_whose_gate_another_holds_is_busy_and_unchanged() {
         .expect("gate");
 
     // Act
-    let busy = SessionManager::reword_node_worktree(&fixture.services, &api).await;
+    let busy =
+        SessionManager::reword_node_worktree(&fixture.services, &api, Some(&allowed_identity()))
+            .await;
 
     // Assert
     drop(gate);
@@ -387,7 +419,9 @@ async fn a_worktree_that_is_not_settled_where_a_reword_needs_is_left_for_the_nex
     let reword = |fixture: &Fixture, id: TaskWorktreeId| {
         let services = fixture.services.clone();
 
-        async move { SessionManager::reword_node_worktree(&services, &id).await }
+        async move {
+            SessionManager::reword_node_worktree(&services, &id, Some(&allowed_identity())).await
+        }
     };
     answers.push(("gone", reword(&fixture, gone).await));
     store_restack(&fixture, &api).await;
@@ -428,7 +462,9 @@ async fn a_branch_with_clean_messages_is_left_alone() {
     let head = head_of(&fixture, &api);
 
     // Act
-    let answer = SessionManager::reword_node_worktree(&fixture.services, &api).await;
+    let answer =
+        SessionManager::reword_node_worktree(&fixture.services, &api, Some(&allowed_identity()))
+            .await;
 
     // Assert
     assert_eq!(answer.expect("answered"), None);
@@ -458,9 +494,12 @@ async fn pushed_unclean_node() -> (Fixture, TaskWorktreeId, String) {
     let mut older = real_git(&["read_commit_range"]);
     older.expect_read_commit_range().returning(|_, _, _| {
         Box::pin(async {
-            Ok(CommitRange::Commits(vec![CommitMessage::Text(
-                "Fix\n".into(),
-            )]))
+            Ok(CommitRange::Commits(vec![RangeCommit {
+                id: "0".repeat(40),
+                author: Some(allowed_commit_identity()),
+                committer: Some(allowed_commit_identity()),
+                message: CommitMessage::Text("Fix\n".into()),
+            }]))
         })
     });
     fixture.services.set_git_client(Arc::new(older));
@@ -539,6 +578,7 @@ async fn ready_at(fixture: &Fixture, id: &TaskWorktreeId, head: &str) -> NodePub
     NodePublishStatus::Ready {
         base: fixture.row(id).await.base_commit.expect("base commit"),
         head: head.to_string(),
+        identity: Some(allowed_identity()),
     }
 }
 
@@ -549,5 +589,15 @@ fn statuses(
     match status {
         SessionNodePublishStatus::Worktrees(statuses) => statuses,
         SessionNodePublishStatus::Session(_) => std::collections::HashMap::new(),
+    }
+}
+
+/// The identity of [`allowed_identity`] as a commit names it.
+fn allowed_commit_identity() -> CommitIdentity {
+    let allowed = allowed_identity();
+
+    CommitIdentity {
+        name: allowed.name,
+        email: allowed.email,
     }
 }

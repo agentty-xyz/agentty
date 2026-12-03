@@ -108,6 +108,7 @@ fn cli_parses_auth_login_with_its_options_and_a_platform_after_it() {
     let login_of = |cli: &Cli| match &cli.command {
         Some(Command::Auth(auth)) => match &auth.command {
             AuthCommand::Login(args) => Some((args.force, args.open)),
+            AuthCommand::Logout => None,
         },
         Some(Command::Run(_)) | None => None,
     };
@@ -121,6 +122,35 @@ fn cli_parses_auth_login_with_its_options_and_a_platform_after_it() {
         missing.kind(),
         ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
     );
+}
+
+#[test]
+fn cli_parses_auth_logout_with_a_platform_after_it_and_no_other_option() {
+    // Arrange / Act
+    let plain = Cli::try_parse_from(["agentty", "auth", "logout"]).expect("a plain logout");
+    let platform = Cli::try_parse_from([
+        "agentty",
+        "auth",
+        "logout",
+        "--platform-url",
+        "http://127.0.0.1:8080",
+    ])
+    .expect("a logout of another platform");
+    let unknown = Cli::try_parse_from(["agentty", "auth", "logout", "--force"])
+        .expect_err("a logout takes no options of its own");
+
+    // Assert
+    let is_logout = |cli: &Cli| {
+        matches!(
+            &cli.command,
+            Some(Command::Auth(auth)) if matches!(auth.command, AuthCommand::Logout)
+        )
+    };
+    assert!(is_logout(&plain));
+    assert!(is_logout(&platform));
+    assert_eq!(platform.platform_url, "http://127.0.0.1:8080");
+    assert!(plain.headless_project().is_none());
+    assert_eq!(unknown.kind(), ErrorKind::UnknownArgument);
 }
 
 #[test]

@@ -18,6 +18,7 @@ use ag_session::{
 };
 
 use super::node_forge::write_node_notice;
+use super::node_publish::is_identity;
 use super::node_restack::{GraphRead, branch_ref, read_graph, write_lease};
 use super::task::{SESSION_COMMIT_COAUTHORED_BY_AGENTTY_TRAILER, node_fallback_message};
 use crate::app::{AppServices, SessionError, SessionManager};
@@ -32,14 +33,16 @@ impl SessionManager {
     ///
     /// Settled means its record ready with no restack stored, every node there
     /// done, nothing uncommitted, no Git operation under way, its branch
-    /// checked out at the head the range is read to, and the object store the
-    /// one the host recorded. A pull request that merged or closed is left as
-    /// it is, since a new head would begin another generation for finished
-    /// work, and so is a branch another worktree without a pull request is
-    /// built on, which a restack cannot move.
+    /// checked out at the head the range is read to, the object store the
+    /// one the host recorded, and every commit written and committed by the
+    /// `identity` the decision allows. A pull request that merged or closed is
+    /// left as it is, since a new head would begin another generation for
+    /// finished work, and so is a branch another worktree without a pull
+    /// request is built on, which a restack cannot move.
     pub(super) async fn reword_node_worktree(
         services: &AppServices,
         id: &TaskWorktreeId,
+        identity: Option<&ag_session::CommitIdentity>,
     ) -> Result<Option<NodePublishWait>, SessionError> {
         let Some(_lease) = write_lease(services, id) else {
             return Ok(Some(NodePublishWait::WorktreeBusy));
@@ -83,9 +86,18 @@ impl SessionManager {
         let ag_git::CommitRange::Commits(commits) = range else {
             return Ok(None);
         };
+        // Only commits the allowed identity wrote and committed are rebuilt;
+        // the next read reports the rest.
+        let is_allowed = commits.iter().all(|commit| {
+            is_identity(commit.author.as_ref(), identity)
+                && is_identity(commit.committer.as_ref(), identity)
+        });
+        if !is_allowed {
+            return Ok(None);
+        }
         let commits = commits
             .into_iter()
-            .map(|commit| match commit {
+            .map(|commit| match commit.message {
                 ag_git::CommitMessage::Text(text) => RewordCommit::Message(text),
                 ag_git::CommitMessage::Opaque => RewordCommit::Unreadable,
             })

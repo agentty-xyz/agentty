@@ -226,3 +226,35 @@ When the platform revokes the token itself, the tab returns to signed out.
 
 Agentty keeps the token in its database, as it does its instance key, together with the
 platform that issued it, and never sends it to another platform or to the relay.
+
+## Sign Out From the Command Line
+
+<a id="usage-platform-logout"></a> `agentty auth logout` runs the same sign-out without
+the terminal UI: it forgets the saved sign-in and its keep on, then asks the platform to
+remove this Agentty's registration and revoke the token. It never prints the token.
+
+```bash
+agentty auth logout           # sign out of the platform
+```
+
+- **Not signed in.** The command says so and exits `0`, without contacting the platform.
+  A sign-in saved for another platform is left alone.
+- **Offline or refused.** The sign-in is removed from this computer first, so a platform
+  that cannot be reached, or refuses, leaves it signed out all the same. The command
+  then says the platform did not confirm the sign-out and exits `3`: the token may stay
+  valid on the platform until you revoke it from your account page there, and a
+  registration the platform did not remove stays on your account until you remove it
+  there. A token the platform no longer accepts counts as revoked. If the saved sign-in
+  cannot be removed from this computer, the command still asks the platform to revoke
+  the token, then fails with exit `1`.
+- **One owner.** Like the terminal UI, the command needs the Agentty root to itself, so
+  close the terminal UI first.
+- **Another platform.** `--platform-url <URL>` works as in
+  [Use Another Platform](#usage-platform-url).
+
+| Code | Meaning                                                                                                        |
+| ---- | -------------------------------------------------------------------------------------------------------------- |
+| `0`  | This computer is signed out, including when it was not signed in.                                              |
+| `1`  | The sign-in could not be removed, the root is in use, or the platform address or database could not be opened. |
+| `2`  | The arguments are invalid.                                                                                     |
+| `3`  | Signed out here, but the platform did not confirm revoking the token or removing the registration.             |
