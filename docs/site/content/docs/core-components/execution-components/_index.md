@@ -25,3 +25,10 @@ graph components among them fit together.
   how a `/graph` request becomes a graph, and how chat replies reach waiting graph work.
 - [Orchestrator](@/docs/core-components/execution-components/orchestrator.md): how an
   orchestrated session's chat turn reads its graphs and asks for graph actions.
+- [Graph Chat API](@/docs/core-components/execution-components/graph-chat-api.md): the
+  directives, brief, events, and routes between a session's chat and its graphs.
+- [Graph Node API](@/docs/core-components/execution-components/graph-node-api.md): what
+  a graph node receives in its prompt and settings, and what of its response the host
+  reads.
+- [Graph Service API](@/docs/core-components/execution-components/graph-service-api.md):
+  the `SessionService` methods, store traits, and remote messages that drive graphs.
