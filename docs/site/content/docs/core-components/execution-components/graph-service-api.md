@@ -52,11 +52,14 @@ graph work: a message answers a waiting item first, in the order of
 `get_session` returns the session's graph summary and `graph_question_target`, which
 `answer_questions` echoes to answer a node's questions.
 
-`GraphNodeContinuation` is `Retry`, `Answer {answers}`, `Reply {attachments, message}`,
-or `OrchestratorReply {message}`; the host's own routes send `Reply`, and `Answer` is
-the structured form a service caller may send. `SessionGraphAction` is
-`Accept {node_id, output_id}`, `Cancel`, `ExtendBudget {additional_calls, budget_id}`,
-`Reply {message, node_id}`, `Resume`, or `Retry {node_id}`.
+`GraphNodeContinuation` is `Retry`, `RetryCommit`, `Answer {answers}`,
+`Reply {attachments, message}`, or `OrchestratorReply {message}`; the host's own routes
+send `Reply`, and `Answer` is the structured form a service caller may send.
+`RetryCommit` runs only the commit steps of an `Uncommitted` node on its saved turn, and
+the store refuses it for any other node; `Retry {node_id}` sends it for such a node.
+`SessionGraphAction` is `Accept {node_id, output_id}`, `Cancel`,
+`ExtendBudget {additional_calls, budget_id}`, `Reply {message, node_id}`, `Resume`, or
+`Retry {node_id}`.
 
 ## Store Traits
 
