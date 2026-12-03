@@ -1020,3 +1020,38 @@ async fn a_push_address_with_a_control_character_sends_nothing() {
     assert!(error.contains("not an HTTPS or SSH address"), "{error}");
     assert_eq!(remote_head(directory.path(), "origin", "main"), "");
 }
+
+#[tokio::test]
+async fn a_review_fetch_that_cannot_reach_or_receive_is_an_error_naming_the_address() {
+    // Arrange: `gone` is a folder that holds no repository; `lacking`
+    // advertises two branches whose commits it does not have.
+    let (directory, local, git_dir) = checkout_with_two_remotes();
+    let gone = directory.path().join("gone.git");
+    run_git_command(&local, &["remote", "add", "gone", &gone.to_string_lossy()]);
+    let lacking = directory.path().join("origin.git");
+    for (branch, hash) in [("release", "1"), ("review", "2")] {
+        fs::write(
+            lacking.join(format!("refs/heads/{branch}")),
+            format!("{}\n", hash.repeat(40)),
+        )
+        .expect("ref");
+    }
+    let fetch = |remote: &str| {
+        fetch_remote_branch_commits(
+            local.clone(),
+            git_dir.clone(),
+            remote.to_string(),
+            ("release".to_string(), "review".to_string()),
+        )
+    };
+
+    // Act
+    let unreachable = fetch("gone").await;
+    let unreceivable = fetch("origin").await;
+
+    // Assert
+    let message =
+        |result: Result<(String, String), GitError>| result.expect_err("fails").to_string();
+    assert!(message(unreachable).contains("Git could not reach"));
+    assert!(message(unreceivable).contains("Git could not reach"));
+}

@@ -789,3 +789,21 @@ fn write_hook(path: &Path, script: &str) {
         .expect("chmod");
     assert!(status.success());
 }
+
+#[tokio::test]
+async fn a_push_with_no_record_to_several_addresses_never_forces() {
+    // Arrange: `origin` pushes to itself and to a second bare remote.
+    let remote = Remote::new();
+    let second = second_push_address(&remote);
+    let ours = remote.commit("ours");
+
+    // Act
+    let pushed = remote.push(SessionPushExpectation::Unknown).await;
+
+    // Assert
+    assert_eq!(pushed, pushed_as(true, &ours));
+    assert_eq!(
+        output(&second, &["rev-parse", &format!("refs/heads/{BRANCH}")]),
+        ours
+    );
+}

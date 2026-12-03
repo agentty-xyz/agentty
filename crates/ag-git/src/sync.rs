@@ -1494,17 +1494,14 @@ fn partial_push_failure(
 /// checked out at `repo_path`, as `git push --set-upstream` does, and moves
 /// `refs/remotes/<remote>/<branch>` to `commit`, which the push put there.
 /// With `set_upstream` false, the branch keeps the upstream it has and only
-/// the remote-tracking ref moves, as a push to another remote does. A
-/// detached `HEAD` has no upstream to write.
+/// the remote-tracking ref moves, as a push to another remote does. Its
+/// callers refuse a detached `HEAD` before they send anything.
 async fn write_upstream(
     repo_path: &Path,
     (remote, branch): (&str, &str),
     (commit, set_upstream): (&str, bool),
 ) -> Result<(), GitError> {
-    let Ok(local_branch) = current_branch_name(repo_path, &ProcessAsyncGitCommandRunner).await
-    else {
-        return Ok(());
-    };
+    let local_branch = current_branch_name(repo_path, &ProcessAsyncGitCommandRunner).await?;
     let write = |arguments: Vec<String>| {
         run_git_command(
             repo_path.to_path_buf(),
