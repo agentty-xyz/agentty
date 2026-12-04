@@ -72,10 +72,8 @@ impl GitHubReviewRequestAdapter {
             arguments.push(format!("{}/pull/{number}", remote.web_url));
         }
 
-        Ok(Self::github_command(arguments).with_environment(
-            "GH_REPO",
-            format!("{}/{}/{}", remote.host, remote.namespace, remote.project),
-        ))
+        Ok(Self::github_command(remote, arguments)
+            .with_environment("GH_REPO", Self::repository(remote)))
     }
 
     /// Runs one `gh stack link` command after authentication; every outcome

@@ -166,9 +166,15 @@ fn result_command() -> ForgeCommand {
 /// Returns the `gh pr merge` arguments Agentty sends for pull request `#42`
 /// with `flags` between the repository and the head-commit guard.
 fn merge_arguments(flags: &[&str]) -> Vec<String> {
-    let mut arguments = ["pr", "merge", "42", "--repo", "agentty-xyz/agentty"]
-        .map(str::to_string)
-        .to_vec();
+    let mut arguments = [
+        "pr",
+        "merge",
+        "42",
+        "--repo",
+        "github.com/agentty-xyz/agentty",
+    ]
+    .map(str::to_string)
+    .to_vec();
     arguments.extend(flags.iter().map(|flag| (*flag).to_string()));
     arguments.extend(["--match-head-commit".to_string(), HEAD_COMMIT.to_string()]);
 
@@ -342,9 +348,15 @@ async fn draft_is_marked_ready_for_review_before_its_bypass_merge() {
             success_output(draft_bypass_candidate().to_string()),
         )
         .expect_arguments(
-            ["pr", "ready", "42", "--repo", "agentty-xyz/agentty"]
-                .map(str::to_string)
-                .to_vec(),
+            [
+                "pr",
+                "ready",
+                "42",
+                "--repo",
+                "github.com/agentty-xyz/agentty",
+            ]
+            .map(str::to_string)
+            .to_vec(),
             merge_output(
                 "✓ Pull request agentty-xyz/agentty#42 is marked as \"ready for review\"\n",
             ),
@@ -374,9 +386,15 @@ async fn merge_failure_after_marking_a_draft_ready_says_it_stays_ready() {
             success_output(draft_bypass_candidate().to_string()),
         )
         .expect_arguments(
-            ["pr", "ready", "42", "--repo", "agentty-xyz/agentty"]
-                .map(str::to_string)
-                .to_vec(),
+            [
+                "pr",
+                "ready",
+                "42",
+                "--repo",
+                "github.com/agentty-xyz/agentty",
+            ]
+            .map(str::to_string)
+            .to_vec(),
             merge_output(""),
         )
         .expect_arguments(
@@ -440,9 +458,15 @@ async fn failed_ready_for_review_stops_before_merging() {
             success_output(draft_bypass_candidate().to_string()),
         )
         .expect_arguments(
-            ["pr", "ready", "42", "--repo", "agentty-xyz/agentty"]
-                .map(str::to_string)
-                .to_vec(),
+            [
+                "pr",
+                "ready",
+                "42",
+                "--repo",
+                "github.com/agentty-xyz/agentty",
+            ]
+            .map(str::to_string)
+            .to_vec(),
             failure_output("GraphQL: Resource not accessible by integration\n".to_string()),
         );
 

@@ -395,7 +395,7 @@ case "$*" in
     if [ -e '{ready}' ]; then draft=false; fi
     printf '{{"number":12,"title":"Add api","state":"open","merged_at":null,"draft":%s,"base":{{"ref":"main","repo":{{"id":1}}}},"head":{{"sha":"%s","repo":{{"id":1}}}}}}\n' "$draft" "$tip"
     ;;
-  "pr ready 12 --repo acme/repo") : > '{ready}' ;;
+  "pr ready 12 --repo github.com/acme/repo") : > '{ready}' ;;
   *headRefOid*" owner=acme "*" repo=repo "*" number=12"|*headRefOid*" owner=acme "*" repo=repo "*" number=12 "*)
     conclusion=SUCCESS
     if [ "$tip" = "$(cat '{red}')" ]; then conclusion=FAILURE; fi

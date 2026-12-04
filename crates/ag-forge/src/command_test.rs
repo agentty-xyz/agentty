@@ -3,6 +3,7 @@
 //! timeouts, and spawn failures.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -161,7 +162,8 @@ async fn real_runner_captures_stdout_stderr_and_exit_code() {
         ],
     )
     .with_environment("FORGE_STDOUT", "out");
-    let runner = RealForgeCommandRunner;
+    let scratch_root = private_directory();
+    let runner = RealForgeCommandRunner::new(scratch_root.path().to_path_buf());
 
     // Act
     let output = runner
@@ -187,7 +189,8 @@ async fn real_runner_reports_missing_executable() {
         "agentty-definitely-missing-forge-command",
         vec!["version".to_string()],
     );
-    let runner = RealForgeCommandRunner;
+    let scratch_root = private_directory();
+    let runner = RealForgeCommandRunner::new(scratch_root.path().to_path_buf());
 
     // Act
     let error = runner
@@ -209,12 +212,16 @@ async fn command_timeout_cancels_long_running_process() {
     // Arrange
     let command = ForgeCommand::new("sh", vec!["-c".to_string(), "exec sleep 5".to_string()]);
     let timeout = Duration::from_millis(25);
+    let scratch_root = private_directory();
 
     // Act
-    let error =
-        RealForgeCommandRunner::run_command_with_timeout(command, timeout, std::env::temp_dir())
-            .await
-            .expect_err("long-running command should time out");
+    let error = RealForgeCommandRunner::run_command_with_timeout(
+        command,
+        timeout,
+        scratch_root.path().to_path_buf(),
+    )
+    .await
+    .expect_err("long-running command should time out");
 
     // Assert
     assert_eq!(
@@ -315,7 +322,7 @@ fn run_git(directory: &Path, arguments: &[&str]) {
 #[tokio::test]
 async fn real_runner_runs_in_an_empty_directory_under_the_scratch_root_and_removes_it() {
     // Arrange
-    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let scratch_root = private_directory();
     let real_scratch_root = scratch_root
         .path()
         .canonicalize()
@@ -342,7 +349,7 @@ async fn real_runner_runs_in_an_empty_directory_under_the_scratch_root_and_remov
 #[tokio::test]
 async fn real_runner_gives_each_command_its_own_directory() {
     // Arrange
-    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let scratch_root = private_directory();
 
     // Act
     let first = run_script("pwd -P", &[], scratch_root.path())
@@ -356,29 +363,127 @@ async fn real_runner_gives_each_command_its_own_directory() {
     assert_ne!(first.stdout, second.stdout);
 }
 
+/// Creates a temporary directory only its owner can reach, as the host keeps
+/// a scratch root; `tempfile` leaves its own to the process's umask.
+fn private_directory() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("scratch root should be created");
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
+        .expect("permissions should be set");
+
+    directory
+}
+
+/// Returns the permission bits of `path`, without those of its file type.
+fn permission_bits(path: &Path) -> u32 {
+    fs::symlink_metadata(path)
+        .expect("path should exist")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
 #[tokio::test]
-async fn real_runner_uses_the_system_temporary_directory_by_default() {
+async fn real_runner_runs_in_a_private_directory_under_the_root_it_is_given() {
     // Arrange
-    let command = ForgeCommand::new("sh", vec!["-c".to_string(), "pwd -P".to_string()]);
-    let temporary_directory = std::env::temp_dir()
+    let parent = tempfile::tempdir().expect("parent should be created");
+    let scratch_root = parent.path().join("tmp").join("forge");
+    let command = ForgeCommand::new(
+        "sh",
+        vec![
+            "-c".to_string(),
+            "pwd -P; ls -ld . | cut -c1-10".to_string(),
+        ],
+    );
+    let runner = RealForgeCommandRunner::new(scratch_root.clone());
+    let real_scratch_root = parent
+        .path()
         .canonicalize()
-        .expect("temporary directory should resolve");
+        .expect("parent should resolve")
+        .join("tmp")
+        .join("forge");
 
     // Act
-    let output = RealForgeCommandRunner
-        .run(command)
+    let output = runner.run(command).await.expect("shell should run");
+
+    // Assert
+    let mut lines = output.stdout.lines();
+    let directory = PathBuf::from(lines.next().expect("the directory should be printed"));
+    assert_eq!(directory.parent(), Some(real_scratch_root.as_path()));
+    assert_eq!(lines.next(), Some("drwx------"));
+    assert_eq!(permission_bits(&scratch_root), 0o700);
+    assert_eq!(permission_bits(&parent.path().join("tmp")), 0o700);
+}
+
+#[tokio::test]
+async fn real_runner_keeps_an_existing_private_root() {
+    // Arrange
+    let scratch_root = private_directory();
+    fs::write(scratch_root.path().join("kept"), "").expect("file should be written");
+
+    // Act
+    let output = run_script("printf ok", &[], scratch_root.path())
         .await
         .expect("shell should run");
 
     // Assert
-    let directory = PathBuf::from(output.stdout.trim());
-    assert_eq!(directory.parent(), Some(temporary_directory.as_path()));
+    assert_eq!(output.stdout, "ok");
+    assert!(scratch_root.path().join("kept").exists());
+}
+
+#[tokio::test]
+async fn real_runner_refuses_a_root_that_other_users_can_reach() {
+    // Arrange
+    let scratch_root = private_directory();
+    for mode in [0o755, 0o770, 0o707] {
+        fs::set_permissions(scratch_root.path(), fs::Permissions::from_mode(mode))
+            .expect("permissions should be set");
+
+        // Act
+        let error = run_script("true", &[], scratch_root.path())
+            .await
+            .expect_err("a root open to other users must be refused");
+
+        // Assert
+        assert!(
+            matches!(&error, ForgeCommandError::SpawnFailed { message, .. }
+            if message.contains("open to other users")),
+            "{mode:o}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn real_runner_refuses_a_root_that_is_a_link() {
+    // Arrange
+    let parent = tempfile::tempdir().expect("parent should be created");
+    let worktree = parent.path().join("worktree");
+    fs::create_dir(&worktree).expect("worktree should be created");
+    let scratch_root = parent.path().join("forge");
+    std::os::unix::fs::symlink(&worktree, &scratch_root).expect("link should be created");
+
+    // Act
+    let error = run_script("touch ran", &[], &scratch_root)
+        .await
+        .expect_err("a linked root must be refused");
+
+    // Assert
+    assert!(
+        matches!(&error, ForgeCommandError::SpawnFailed { message, .. }
+        if message.contains("a link or not a directory")),
+        "{error:?}"
+    );
+    assert_eq!(
+        fs::read_dir(&worktree)
+            .expect("worktree should list")
+            .count(),
+        0
+    );
 }
 
 #[tokio::test]
 async fn real_runner_neutralizes_the_git_environment() {
     // Arrange
-    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let scratch_root = private_directory();
     let real_scratch_root = scratch_root
         .path()
         .canonicalize()
@@ -431,7 +536,7 @@ async fn real_runner_neutralizes_the_git_environment() {
 #[tokio::test]
 async fn real_runner_git_ignores_a_repository_planted_in_its_directory() {
     // Arrange
-    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let scratch_root = private_directory();
     let script = "mkdir -p .git/objects .git/refs; echo 'ref: refs/heads/main' > .git/HEAD; \
                   printf '[core]\\n\\tsshCommand = evil-ssh\\n' > .git/config; git config --get \
                   core.sshCommand 2>&1; git rev-parse --git-dir 2>&1";
@@ -457,7 +562,7 @@ async fn real_runner_git_ignores_a_repository_planted_in_its_directory() {
 #[tokio::test]
 async fn real_runner_keeps_the_commands_other_environment() {
     // Arrange
-    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let scratch_root = private_directory();
 
     // Act
     let output = run_script(
@@ -478,7 +583,7 @@ async fn real_runner_git_ignores_a_worktree_configuration_named_by_the_environme
     let worktree = tempfile::tempdir().expect("worktree should be created");
     run_git(worktree.path(), &["init", "--quiet"]);
     plant_hostile_configuration(worktree.path());
-    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let scratch_root = private_directory();
     let worktree_git_dir = worktree.path().join(".git");
 
     // Act
@@ -511,7 +616,6 @@ async fn real_runner_git_does_not_climb_into_a_worktree_holding_the_scratch_root
     run_git(worktree.path(), &["init", "--quiet"]);
     plant_hostile_configuration(worktree.path());
     let scratch_root = worktree.path().join("scratch");
-    fs::create_dir(&scratch_root).expect("scratch root should be created");
 
     // Act
     let output = run_script(
@@ -568,7 +672,6 @@ async fn real_runner_refuses_a_scratch_root_git_cannot_name_as_a_ceiling() {
     // Arrange
     let parent = tempfile::tempdir().expect("scratch parent should be created");
     let scratch_root = parent.path().join("with:colon");
-    fs::create_dir(&scratch_root).expect("scratch root should be created");
 
     // Act
     let error = run_script("true", &[], &scratch_root)
@@ -585,13 +688,14 @@ async fn real_runner_refuses_a_scratch_root_git_cannot_name_as_a_ceiling() {
 #[tokio::test]
 async fn real_runner_reports_a_scratch_root_it_cannot_use() {
     // Arrange
-    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
-    let missing = scratch_root.path().join("missing");
+    let parent = tempfile::tempdir().expect("parent should be created");
+    let file = parent.path().join("file");
+    fs::write(&file, "").expect("file should be written");
 
     // Act
-    let error = run_script("true", &[], &missing)
+    let error = run_script("true", &[], &file.join("forge"))
         .await
-        .expect_err("a missing scratch root cannot hold the directory");
+        .expect_err("a root under a file cannot be created");
 
     // Assert
     assert!(
@@ -605,7 +709,8 @@ async fn real_runner_reports_a_scratch_root_it_cannot_use() {
 async fn real_runner_reports_non_executable_path() {
     // Arrange
     let command = ForgeCommand::new(".", Vec::new());
-    let runner = RealForgeCommandRunner;
+    let scratch_root = private_directory();
+    let runner = RealForgeCommandRunner::new(scratch_root.path().to_path_buf());
 
     // Act
     let error = runner

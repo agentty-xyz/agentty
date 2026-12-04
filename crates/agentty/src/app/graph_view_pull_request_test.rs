@@ -2,6 +2,7 @@
 //! opened, and `v` opens it only at the address the repository's remote
 //! composes.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ag_forge::RealReviewRequestClient;
@@ -135,7 +136,9 @@ async fn point_remote_at(app: &mut crate::app::App, origin: Origin) {
             .expect("remote");
     }
     app.services
-        .set_review_request_client(Arc::new(RealReviewRequestClient::default()));
+        .set_review_request_client(Arc::new(RealReviewRequestClient::in_scratch_root(
+            PathBuf::from("/dev/null/agentty-test-home/tmp/forge"),
+        )));
 }
 
 /// Shows `view` in `app` over a remote at `origin` and presses `v`,

@@ -88,6 +88,12 @@ pub const AGENTTY_HARNESS_DIR: &str = "harness";
 /// copy from within the `agentty` home directory.
 const CARGO_CACHE_DIRECTORY: &str = "cache/cargo";
 
+/// Relative directory holding the empty directories the forge CLIs run in,
+/// within the `agentty` home directory. It sits under `tmp/`, which the
+/// harness sandbox hides from commands and no agent sandbox grants for
+/// writing, unlike the system temporary directory.
+const FORGE_SCRATCH_DIRECTORY: &str = "tmp/forge";
+
 /// Cargo executable the cache fetch runs, found on the user's `PATH`.
 const CARGO_EXECUTABLE: &str = "cargo";
 
@@ -171,8 +177,9 @@ pub(crate) struct AppClients {
 
 impl AppClients {
     /// Builds one client bundle with real implementations for each external
-    /// boundary.
-    pub(crate) fn new() -> Self {
+    /// boundary. The forge CLIs run from directories under the `agentty`
+    /// home directory `agentty_root`, never from a session worktree.
+    pub(crate) fn new(agentty_root: &Path) -> Self {
         Self {
             agent_availability_probe: Arc::new(RealAgentAvailabilityProbe),
             agent_cli_version_task_enabled: true,
@@ -189,7 +196,9 @@ impl AppClients {
             remote_control_launcher: Arc::new(RealRemoteControlLauncher),
             terminal_clipboard: Arc::new(TmuxAwareClipboard::stdout()),
             resource_client: Arc::new(RealResourceClient),
-            review_request_client: Arc::new(RealReviewRequestClient::default()),
+            review_request_client: Arc::new(RealReviewRequestClient::in_scratch_root(
+                agentty_root.join(FORGE_SCRATCH_DIRECTORY),
+            )),
             session_run_factory: Arc::new(RealSessionRunFactory::new(RuntimeConfig::default())),
             sync_main_runner: None,
             tmux_client: Arc::new(RealTmuxClient),
