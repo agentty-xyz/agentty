@@ -35,3 +35,20 @@ pub(crate) fn persisting_run_worker(
         std::num::NonZeroUsize::MIN,
     ))
 }
+
+/// Scopes `worker` the way `AppServices::session_run_client` scopes the
+/// client that session workflows submit through: owned by `session_id`, with
+/// the catch-all usage purpose.
+pub(crate) fn session_run_client(
+    worker: Arc<ag_worker::RunWorker>,
+    session_id: &str,
+) -> Arc<dyn ag_worker::RunClient> {
+    ag_worker::scoped_client(
+        worker,
+        ag_worker::RunScope {
+            session_id: Some(session_id.to_string()),
+            usage_purpose: Some(ag_contracts::UsagePurpose::Other),
+            ..ag_worker::RunScope::default()
+        },
+    )
+}

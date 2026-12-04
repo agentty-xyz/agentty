@@ -30,7 +30,9 @@ pub struct RunScope {
     /// Owning session, when applicable.
     pub session_id: Option<String>,
     /// Work the run's usage is recorded under for its session; runs without
-    /// one, or without a session, record none.
+    /// one, or without a session, record none. [`UsagePurpose::Other`] is a
+    /// default: a named purpose replaces it, whether a nested scope, a
+    /// wrapping client, or the scope submitting through a client names it.
     pub usage_purpose: Option<UsagePurpose>,
 }
 
@@ -86,10 +88,30 @@ impl RunContext {
             project_id: self.scope.project_id.or(parent.scope.project_id),
             purpose: self.scope.purpose.or(parent.scope.purpose),
             session_id: self.scope.session_id.or(parent.scope.session_id),
-            usage_purpose: self.scope.usage_purpose.or(parent.scope.usage_purpose),
+            usage_purpose: Self::named_usage_purpose(
+                self.scope.usage_purpose,
+                parent.scope.usage_purpose,
+            ),
         };
 
         self
+    }
+
+    /// Returns the usage purpose of a scope merged over its enclosing one:
+    /// its own, unless that is absent or the catch-all
+    /// [`UsagePurpose::Other`] while the enclosing scope has one.
+    ///
+    /// A client captured for a session carries the catch-all, and a submission
+    /// merges that client over the scope submitting through it. Preferring a
+    /// named purpose keeps title or commit work labeled on either side.
+    fn named_usage_purpose(
+        own: Option<UsagePurpose>,
+        enclosing: Option<UsagePurpose>,
+    ) -> Option<UsagePurpose> {
+        match (own, enclosing) {
+            (None | Some(UsagePurpose::Other), Some(_)) => enclosing,
+            _ => own,
+        }
     }
 
     /// Retains a resource in every child submitted from this context until
