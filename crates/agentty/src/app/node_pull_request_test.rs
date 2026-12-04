@@ -187,7 +187,7 @@ async fn a_recorded_remote_is_read_without_asking_git_and_names_the_forge_reposi
     // Arrange: a Git client with no expectation fails on any read.
     let db = session_database().await;
     db.sessions()
-        .record_session_remote(SESSION, &stored(addresses(FORGE_URL)))
+        .record_session_remote(SESSION, &stored(addresses(FORGE_URL)), Some(CONFIRMED_AT))
         .await
         .expect("record");
 
@@ -257,7 +257,7 @@ async fn a_session_without_a_record_can_still_be_given_one_by_a_later_confirmati
 
     // Act
     db.sessions()
-        .record_session_remote(SESSION, &stored(addresses(FORGE_URL)))
+        .record_session_remote(SESSION, &stored(addresses(FORGE_URL)), Some(CONFIRMED_AT))
         .await
         .expect("record");
     let after = super::session_remote_record(&db, SESSION).await.ok();
@@ -392,7 +392,7 @@ async fn a_session_that_holds_a_record_or_a_reason_is_not_recorded_again() {
         let db = session_database().await;
         if recorded {
             db.sessions()
-                .record_session_remote(SESSION, &stored(addresses(FORGE_URL)))
+                .record_session_remote(SESSION, &stored(addresses(FORGE_URL)), Some(CONFIRMED_AT))
                 .await
                 .expect("record");
         } else {
@@ -462,7 +462,7 @@ async fn a_fork_inherits_what_its_source_holds_and_never_reads_the_configuration
         match source {
             Some(Ok(remote)) => {
                 db.sessions()
-                    .record_session_remote(SESSION, &stored(remote))
+                    .record_session_remote(SESSION, &stored(remote), Some(CONFIRMED_AT))
                     .await
                     .expect("record");
             }
@@ -499,6 +499,183 @@ async fn a_fork_inherits_what_its_source_holds_and_never_reads_the_configuration
         );
     }
 }
+
+#[tokio::test]
+async fn an_unconfirmed_record_is_never_pushed_to_or_fetched_from() {
+    // Arrange
+    let db = session_database().await;
+    db.sessions()
+        .record_session_remote(SESSION, &stored(addresses(FORGE_URL)), None)
+        .await
+        .expect("record");
+
+    // Act
+    let record = super::session_remote_record(&db, SESSION).await.ok();
+    let remote = super::session_remote(&db, SESSION).await;
+    let repo_url = super::session_repo_url(&db, SESSION).await;
+
+    // Assert
+    assert_eq!(
+        record,
+        Some(super::SessionRemoteRecord::Unconfirmed(addresses(
+            FORGE_URL
+        )))
+    );
+    for result in [remote.map(|_| ()), repo_url.map(|_| ())] {
+        let message = result.expect_err("unconfirmed").to_string();
+        assert!(
+            message.contains("its remote is not confirmed yet; confirm the remote first"),
+            "{message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_new_worktree_is_confirmed_only_when_its_origin_is_the_projects_confirmed_remote() {
+    for (case, confirmed, origin, expected) in [
+        (
+            "equal to the confirmed remote",
+            Some(FORGE_URL),
+            FORGE_URL,
+            Some(CONFIRMED_AT),
+        ),
+        (
+            "another address than the confirmed remote",
+            Some(FORGE_URL),
+            "https://example.com/planted.git",
+            None,
+        ),
+        ("no confirmed remote yet", None, FORGE_URL, None),
+    ] {
+        // Arrange
+        let db = session_database().await;
+        if let Some(confirmed) = confirmed {
+            confirm_project_remote(&db, addresses(confirmed)).await;
+        }
+        let mut git_client = ag_git::MockGitClient::new();
+        let found = addresses(origin);
+        git_client
+            .expect_origin_addresses()
+            .once()
+            .returning(move |_| {
+                let found = found.clone();
+
+                Box::pin(async move { Ok(Some(found)) })
+            });
+
+        // Act
+        let notice = super::record_session_remote(
+            &db,
+            &git_client,
+            SESSION,
+            (
+                std::path::PathBuf::from("/tmp/project"),
+                std::path::Path::new("/tmp/worktrees"),
+            ),
+        )
+        .await;
+
+        // Assert
+        assert_eq!(notice.expect(case), None, "{case}");
+        assert_eq!(
+            db.sessions()
+                .load_session_remote(SESSION)
+                .await
+                .expect("record read"),
+            Some(stored(addresses(origin))),
+            "{case}"
+        );
+        assert_eq!(
+            db.sessions()
+                .load_session_remote_confirmed_at(SESSION)
+                .await
+                .expect("confirmation read"),
+            expected,
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_fork_keeps_whether_its_source_was_confirmed() {
+    for (case, confirmed_at) in [("confirmed", Some(CONFIRMED_AT)), ("unconfirmed", None)] {
+        // Arrange
+        let db = session_database().await;
+        let fork = "fork-session";
+        let project_id = db
+            .projects()
+            .upsert_project("/tmp/project", Some("main".to_string()))
+            .await
+            .expect("project");
+        db.sessions()
+            .insert_session(
+                fork,
+                ag_session::test_support::CODEX_MODEL_ID,
+                "main",
+                "Review",
+                project_id,
+            )
+            .await
+            .expect("fork");
+        db.sessions()
+            .record_session_remote(SESSION, &stored(addresses(FORGE_URL)), confirmed_at)
+            .await
+            .expect("record");
+
+        // Act
+        super::inherit_session_remote(&db, SESSION, fork)
+            .await
+            .expect(case);
+
+        // Assert
+        assert_eq!(
+            db.sessions()
+                .load_session_remote_confirmed_at(fork)
+                .await
+                .expect("confirmation read"),
+            confirmed_at,
+            "{case}"
+        );
+    }
+}
+
+/// Makes `remote` the confirmed remote of the project of [`SESSION`], through
+/// another session of the project, so [`SESSION`] keeps whatever it holds
+/// until it is recorded.
+async fn confirm_project_remote(
+    db: &crate::infra::db::AppRepositories,
+    remote: ag_git::RemoteAddresses,
+) {
+    let project_id = db
+        .sessions()
+        .load_session_project_id(SESSION)
+        .await
+        .expect("project read")
+        .expect("project");
+    db.sessions()
+        .insert_session(
+            "confirming-session",
+            ag_session::test_support::CODEX_MODEL_ID,
+            "main",
+            "Review",
+            project_id,
+        )
+        .await
+        .expect("session");
+    db.sessions()
+        .record_session_remote("confirming-session", &stored(remote.clone()), None)
+        .await
+        .expect("record");
+    assert!(
+        db.sessions()
+            .confirm_project_remote("confirming-session", &stored(remote), CONFIRMED_AT)
+            .await
+            .expect("confirm")
+    );
+}
+
+/// When the user confirmed the remote the tests record.
+const CONFIRMED_AT: i64 = 1_700_000_000;
 
 /// An address on a forge Agentty publishes to.
 const FORGE_URL: &str = "https://github.com/owner/repo.git";
@@ -567,6 +744,7 @@ async fn record_unsupported_remote(app: &crate::app::App) {
         .record_session_remote(
             SESSION,
             &stored(addresses("https://git.example.com/owner/repo.git")),
+            Some(CONFIRMED_AT),
         )
         .await
         .expect("remote");
@@ -591,4 +769,24 @@ fn forge() -> ag_forge::MockReviewRequestClient {
         .returning(|repo_url| ag_forge::detect_remote(&repo_url));
 
     forge
+}
+
+#[tokio::test]
+async fn a_session_without_a_project_starts_unconfirmed() {
+    // Arrange
+    let database = crate::infra::db::AppRepositories::in_memory()
+        .await
+        .expect("database");
+    let remote = crate::infra::db::SessionRemote {
+        fetch_url: "https://example.com/team/repo.git".to_string(),
+        push_urls: vec!["https://example.com/team/repo.git".to_string()],
+    };
+
+    // Act
+    let confirmed_at = super::project_confirmation_of(&database, "missing", &remote)
+        .await
+        .expect("read");
+
+    // Assert
+    assert_eq!(confirmed_at, None);
 }

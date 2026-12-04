@@ -220,6 +220,7 @@ async fn repositories_with_recorded_remote() -> AppRepositories {
                 fetch_url: origin.fetch_url,
                 push_urls: origin.push_urls,
             },
+            Some(1_700_000_000),
         )
         .await
         .expect("remote");

@@ -395,6 +395,7 @@ pub(crate) async fn record_test_origin(db: &crate::infra::db::AppRepositories, s
                 fetch_url: origin.fetch_url,
                 push_urls: origin.push_urls,
             },
+            Some(1_700_000_000),
         )
         .await
         .expect("remote");
@@ -433,6 +434,7 @@ pub(crate) async fn database_with_session(
                     fetch_url: remote.fetch_url,
                     push_urls: remote.push_urls,
                 },
+                Some(1_700_000_000),
             )
             .await
             .expect("remote");

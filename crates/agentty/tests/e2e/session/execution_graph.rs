@@ -3645,6 +3645,7 @@ async fn seed_unlinkable_node_stack(env: &BuilderEnv) -> E2eResult {
                 fetch_url: "https://github.com/acme/repo.git".to_string(),
                 push_urls: vec!["https://github.com/acme/repo.git".to_string()],
             },
+            Some(1_700_000_000),
         )
         .await?;
     let graph = standalone_graph("stack-graph", &["api", "ui"])?;

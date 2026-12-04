@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session\nSET remote_confirmed_at = ?\nWHERE project_id = ?\n  AND id != ?\n  AND remote_confirmed_at IS NULL\n  AND remote_fetch_url = ?\n  AND remote_push_urls = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "91a2462c8007b6257d88fdfa1bd3d59bd076f18e3abffb4cdfe17082ef368895"
+}

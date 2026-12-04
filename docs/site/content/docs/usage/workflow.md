@@ -366,6 +366,9 @@ unfinished ones target their root session's base branch.
 <a id="usage-review-request-flow"></a> Press `p` to publish a GitHub pull request or
 GitLab merge request. During a turn or rebase, publishing waits in the queue.
 
+1. When the session's remote is not confirmed yet, Agentty asks you to confirm the
+   remote it pushes to; see
+   [Confirming the remote](@/docs/usage/forge-authentication.md#usage-forge-authentication-confirm-remote).
 1. Keep the default branch name or enter one that does not exist remotely. The name is
    fixed after publishing. A new review request targets the session's base branch, so
    publishing stops before pushing when that branch is missing from the remote. An open

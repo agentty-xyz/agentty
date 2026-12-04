@@ -180,6 +180,30 @@ async fn a_recorded_remote_that_pushes_elsewhere_than_it_fetches_from_is_the_pro
 }
 
 #[tokio::test]
+async fn a_remote_the_user_has_not_confirmed_is_the_problem_before_any_decision_is_read() {
+    // Arrange: the host recorded the address, and the user never confirmed it.
+    let mut fixture = publishing(None).await;
+    sqlx::query("UPDATE session SET remote_confirmed_at = NULL WHERE id = ?")
+        .bind(SESSION)
+        .execute(&fixture.pool)
+        .await
+        .expect("remote unconfirmed");
+    fixture.services.set_git_client(Arc::new(refused_as(None)));
+    move_tables(&fixture, &[MOVE_DECISIONS]).await;
+
+    // Act
+    let found = find(&fixture).await;
+
+    // Assert
+    assert_eq!(
+        found,
+        held(NodePublishStatus::Problem(
+            NodePublishProblem::RemoteNotConfirmed
+        ))
+    );
+}
+
+#[tokio::test]
 async fn a_repository_without_origin_says_so() {
     // Arrange
     let fixture = publishing(Some(true)).await;
@@ -251,6 +275,12 @@ pub(in crate::app::session::workflow) async fn publishing(is_enabled: Option<boo
     )
     .await
     .expect("remote record");
+    // As the user did when the host asked about the address.
+    sqlx::query("UPDATE session SET remote_confirmed_at = 1700000000 WHERE id = ?")
+        .bind(SESSION)
+        .execute(&fixture.pool)
+        .await
+        .expect("remote confirmed");
     fixture
         .services
         .set_review_request_client(Arc::new(drafting_forge(Vec::new())));

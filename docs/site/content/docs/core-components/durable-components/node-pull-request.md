@@ -61,6 +61,12 @@ stateDiagram-v2
   writes them. The first record stands. The publish decision's repository comes from it,
   every push and remote read names it, and a node folder whose `origin` names another
   address is not published.
+- **Confirmed remote:** `session.remote_confirmed_at`, set when the user confirms the
+  session's addresses, or when the session records the addresses the project already
+  confirmed in `project_remote`; see
+  [Confirming the remote](@/docs/usage/forge-authentication.md#usage-forge-authentication-confirm-remote).
+  A recorded remote that is not confirmed is never pushed to or fetched from, and the
+  node worktrees of such a session report `RemoteNotConfirmed`.
 - **Why there is no remote:** `session.remote_unavailable`, the reason the host kept no
   remote when it made the worktree: no `origin`, a local path where agents write, or a
   failed read. A session with neither a remote nor a reason started before the record.

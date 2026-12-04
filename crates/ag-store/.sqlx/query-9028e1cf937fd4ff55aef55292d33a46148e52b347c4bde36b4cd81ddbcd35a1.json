@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT project_remote.project_id AS \"project_id!\"\nFROM session\nJOIN project_remote ON project_remote.project_id = session.project_id\nWHERE session.id = ?\n  AND project_remote.fetch_url = ?\n  AND project_remote.push_urls = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "project_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "project_remote",
+            "name": "project_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9028e1cf937fd4ff55aef55292d33a46148e52b347c4bde36b4cd81ddbcd35a1"
+}

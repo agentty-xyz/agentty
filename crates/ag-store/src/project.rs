@@ -58,12 +58,25 @@ pub struct ProjectListRow {
     pub updated_at: i64,
 }
 
+/// The remote the user confirmed for a project: the addresses its sessions
+/// fetch from and push to, and when the user confirmed them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectRemote {
+    /// When the user confirmed the addresses, in Unix seconds.
+    pub confirmed_at: i64,
+    /// The confirmed addresses.
+    pub remote: crate::SessionRemote,
+}
+
 /// Project-focused persistence boundary used by app orchestration and tests.
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait ProjectRepository: Send + Sync {
     /// Looks up a project by identifier.
     async fn get_project(&self, id: i64) -> Result<Option<ProjectRow>, DbError>;
+
+    /// Loads the remote the user confirmed for the project, if they did.
+    async fn load_project_remote(&self, project_id: i64) -> Result<Option<ProjectRemote>, DbError>;
 
     /// Loads all configured projects with aggregated session stats.
     async fn load_projects_with_stats(&self) -> Result<Vec<ProjectListRow>, DbError>;
@@ -115,6 +128,23 @@ WHERE id = ?
         .await?;
 
         Ok(row)
+    }
+
+    async fn load_project_remote(&self, project_id: i64) -> Result<Option<ProjectRemote>, DbError> {
+        let row = sqlx::query!(
+            r"SELECT fetch_url, push_urls, confirmed_at FROM project_remote WHERE project_id = ?",
+            project_id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|row| ProjectRemote {
+            confirmed_at: row.confirmed_at,
+            remote: crate::SessionRemote {
+                fetch_url: row.fetch_url,
+                push_urls: crate::session::split_push_urls(&row.push_urls),
+            },
+        }))
     }
 
     async fn load_projects_with_stats(&self) -> Result<Vec<ProjectListRow>, DbError> {

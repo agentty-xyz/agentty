@@ -45,3 +45,6 @@ mod project;
 
 #[path = "connection_test/support_test.rs"]
 mod support;
+
+#[path = "connection_test/remote_test.rs"]
+mod remote;

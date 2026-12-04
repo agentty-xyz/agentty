@@ -417,7 +417,8 @@ fn surface_for_mode(mode: &AppMode) -> Surface<'_> {
         }
         | AppMode::ViewInfoPopup { restore_view, .. }
         | AppMode::LaunchConfigurationSelector { restore_view, .. }
-        | AppMode::PublishBranchInput { restore_view, .. } => Surface::Session {
+        | AppMode::PublishBranchInput { restore_view, .. }
+        | AppMode::RemoteConfirmation { restore_view, .. } => Surface::Session {
             mode: SessionSurfaceMode::View,
             scroll_offset: restore_view.scroll_offset,
             session_id: &restore_view.session_id,
@@ -492,13 +493,16 @@ fn surface_for_mode(mode: &AppMode) -> Surface<'_> {
             scroll_offset: *scroll_offset,
             selected_diff_line_index: *selected_diff_line_index,
             session_id,
-            sidebar_focus: review_comments
-                .as_ref()
-                .map_or(DiffSidebarFocus::Files, |review_comments| {
-                    review_comments.sidebar_focus
-                }),
+            sidebar_focus: diff_sidebar_focus(review_comments.as_ref()),
         },
     }
+}
+
+/// The sidebar section a diff focuses: the files unless comments are shown.
+fn diff_sidebar_focus(review_comments: Option<&DiffReviewComments>) -> DiffSidebarFocus {
+    review_comments.map_or(DiffSidebarFocus::Files, |review_comments| {
+        review_comments.sidebar_focus
+    })
 }
 
 /// Resolves the session view of `session_id` at `scroll_offset`, painted
@@ -759,6 +763,10 @@ fn render_mode_overlay(
             locked_upstream_ref.as_deref(),
         )
         .render(frame, area),
+        AppMode::RemoteConfirmation { confirmation, .. } => {
+            component::remote_confirmation_overlay::RemoteConfirmationOverlay::new(confirmation)
+                .render(frame, area);
+        }
     }
 }
 

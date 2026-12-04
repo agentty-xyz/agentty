@@ -73,6 +73,7 @@ use crate::presentation::app_mode::{
     PromptModeSnapshot,
 };
 use crate::presentation::graph_chat::GraphChatCache;
+use crate::presentation::remote_confirmation::RemoteConfirmedAction;
 use crate::presentation::setting::SettingsPresentationState;
 
 /// Relative directory name used for session git worktrees within the
@@ -1755,6 +1756,15 @@ impl App {
                 .await
                 .is_some();
         }
+        let push = RemoteConfirmedAction::Push {
+            remote_branch_name: remote_branch_name.clone(),
+        };
+        if !self
+            .confirm_remote_before(&restore_view, session_id, push)
+            .await
+        {
+            return false;
+        }
 
         let Some(branch_publish_context) = self.branch_publish_task_context(session_id) else {
             self.mode = Self::view_info_popup_mode(
@@ -1820,6 +1830,16 @@ impl App {
         session_id: &str,
         remote_branch_name: Option<String>,
     ) -> Option<String> {
+        let publish = RemoteConfirmedAction::PublishReviewRequest {
+            is_branch_pushed: false,
+            remote_branch_name: remote_branch_name.clone(),
+        };
+        if !self
+            .confirm_remote_before(&restore_view, session_id, publish)
+            .await
+        {
+            return None;
+        }
         let command = ReviewRequestCommand::new(session_id.into(), remote_branch_name);
         let operation_id = command.operation_id().to_string();
         let admission = self.admit_review_request(command, None).await;

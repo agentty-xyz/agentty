@@ -71,6 +71,22 @@ impl App {
         {
             return delivery.refuse(refusal);
         }
+        // Only the terminal can ask the user where the project publishes: a
+        // paired device or `agentty run` publishes once the user confirmed
+        // that on the host.
+        let publishes = matches!(
+            delivery,
+            CommandDelivery::Review { .. } | CommandDelivery::ReviewRequestMerge { .. }
+        );
+        if initiator != CommandInitiator::SessionView
+            && publishes
+            && let Some(session_id) = session_id
+            && self.remote_needs_confirmation(session_id).await
+        {
+            return delivery.refuse(SessionError::Operation(
+                crate::app::remote_confirmation::CONFIRM_ON_THE_HOST.to_string(),
+            ));
+        }
         // The orchestrator admits only the mutations its directives apply.
         if initiator == CommandInitiator::Orchestrator
             && !matches!(

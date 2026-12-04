@@ -102,8 +102,38 @@ from a later read or push, and never takes them from the repository's configurat
 afterwards, because an agent can write it. When nothing is recorded, the session says
 that publishing is unavailable and why, and every push, review request, and node branch
 refuses with that reason. A session that started before Agentty recorded addresses
-refuses the same way. A branch published to a remote other than `origin` is not pushed
-again.
+refuses the same way, unless the project has a confirmed remote to offer it. A branch
+published to a remote other than `origin` is not pushed again.
+
+<a id="usage-forge-authentication-confirm-remote"></a> Recording is not consent: nothing
+is pushed to, or fetched from, the recorded addresses until you confirm them. When a
+session whose remote is not confirmed publishes, syncs on a fetched base, or merges its
+review request, Agentty asks, in a prompt that shows every fetch and push address in
+full. Credentials are removed, and a control or invisible character is written out as
+`\u{..}`. The prompt also warns when an address is a local path or loopback address,
+since a push there runs that repository's hooks. When the terminal is too small to show
+everything, the prompt asks for a larger one and only cancels. `y` confirms the
+addresses for the session and makes them the project's confirmed remote, which also
+confirms the project's other sessions that record the same addresses and gives them to
+those with other addresses that have published nothing; `n` or `Esc` cancels, and the
+prompt starts on cancel. Once the project's remote is confirmed, a session that records
+the same addresses needs no question, and the confirmation survives a restart. Sessions
+that exist when Agentty first asks start unconfirmed, and nothing is backfilled from
+your current configuration.
+
+When a session records other addresses than the project's confirmed remote, as when an
+agent rewrote `origin` before the session started, the prompt shows both. `y` confirms
+the session's addresses for the project, and `k` keeps the project's remote instead,
+which gives it to a session that has not published yet; a session that already published
+keeps its own addresses and offers only `y` and `n`. A session from before Agentty
+recorded addresses has none to show, so the prompt offers the project's remote, when it
+has one. A session that recorded no address for a reason still refuses with that reason.
+
+Only the terminal asks. `agentty run` and a
+[paired device](@/docs/usage/remote-control.md) never prompt: a request to publish or
+merge from either is refused with a message that names the confirmation, until you
+confirm in the terminal, and node branches wait for it, with the session open in the
+terminal to publish or sync it.
 
 Every address must be HTTPS, SSH, or an absolute local path. A push goes to each push
 address in turn and stops at the first that fails, naming it and the addresses that
